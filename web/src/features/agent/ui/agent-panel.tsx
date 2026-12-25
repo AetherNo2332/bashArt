@@ -157,7 +157,12 @@ export function AgentPanel(props: AgentPanelProps) {
         }
       />
 
-      <AgentSkillLibraryModal open={skillsOpen} onClose={() => setSkillsOpen(false)} store={panelStore} />
+      <AgentSkillLibraryModal
+        open={skillsOpen}
+        onClose={() => setSkillsOpen(false)}
+        store={panelStore}
+        onToggleSkill={conversation.toggleSkill}
+      />
     </aside>
   )
 }

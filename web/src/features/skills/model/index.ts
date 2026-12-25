@@ -3,14 +3,8 @@
  * 不持有 React / IO / 兄弟层依赖（守卫 G3）。
  */
 
-export type { SkillsPorts } from './ports'
+export type { SkillsPorts, SkillListQuery, SkillListResult } from './ports'
 export type {
-  PluginFilter,
-  PluginItem,
-  PluginManifestField,
-  PluginSettings,
-  PluginSource,
-  PluginStatus,
   SkillEditorDraft,
   SkillFilter,
   SkillInstallDraft,
@@ -21,33 +15,29 @@ export type {
   SkillPackageFile,
   SkillScope,
   SkillSort,
+  SkillStatus,
   DetailFileView,
   IdeViewMode,
 } from './types'
 export {
-  PLUGIN_CATEGORIES,
   SKILL_PAGE_SIZES,
   SKILL_SCOPES,
   SKILL_SORTS,
   emptyEditorDraft,
   emptyInstallDraft,
-  emptyPluginFilter,
   emptySkillFilter,
 } from './types'
 
 export {
-  filterPlugins,
   filterSkills,
   matchesKeyword,
   paginateSkills,
-  pluginMatchesKeyword,
   sortSkills,
 } from './filters'
 export type { SkillPage } from './filters'
 export { buildFileTree, defaultSelectedPath, filterFileTree } from './file-tree'
 export type { FileTreeNode } from './file-tree'
 export { formatCompactCount, normalizeCategory, uniqueCategories } from './catalog'
-export { emptyPluginSettings, normalizeManifestFields } from './manifest'
 export { matchShortcut, SHORTCUTS } from './shortcuts'
 export type { ShortcutEvent, ShortcutId, ShortcutBinding } from './shortcuts'
 export {

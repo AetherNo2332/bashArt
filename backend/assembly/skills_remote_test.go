@@ -491,4 +491,20 @@ func TestWireSkillsInjectsRemoteFetcher(t *testing.T) {
 	if errors.Is(err, skillsapi.ErrUnsupported) {
 		t.Fatalf("expected RemoteFetcher to be wired (not ErrUnsupported), got %v", err)
 	}
+
+	// PackageExtractor must extract local ZIP uploads using the same rules.
+	archive := buildTestZIP(t, []testZipEntry{
+		{name: "my-skill/SKILL.md", body: []byte("---\nname: Local Archive\ndescription: From upload\n---\n# Local Archive\n")},
+		{name: "my-skill/ref.txt", body: []byte("reference text")},
+	})
+	detail, err := module.InstallSkillZip(ctx, principal, skillsapi.InstallSkillZipInput{
+		Archive:  archive,
+		Filename: "my-skill.zip",
+	})
+	if err != nil {
+		t.Fatalf("InstallSkillZip: %v", err)
+	}
+	if detail.Name != "Local Archive" || detail.Summary != "From upload" || len(detail.Files) != 2 {
+		t.Fatalf("unexpected detail from InstallSkillZip: %+v", detail)
+	}
 }

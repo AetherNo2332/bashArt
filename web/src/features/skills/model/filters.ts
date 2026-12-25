@@ -1,4 +1,4 @@
-import type { PluginFilter, PluginItem, SkillFilter, SkillItem, SkillSort } from './types'
+import type { SkillFilter, SkillItem, SkillSort } from './types'
 
 /** 关键词匹配：名称 / 作者 / 分类 / 简介，小写包含。 */
 export function matchesKeyword(skill: SkillItem, keyword: string): boolean {
@@ -55,32 +55,4 @@ export function paginateSkills(
   const safePage = Math.min(Math.max(1, page), pageCount)
   const start = (safePage - 1) * pageSize
   return { items: skills.slice(start, start + pageSize), total, page: safePage, pageCount }
-}
-
-/** 插件关键词匹配：名称 / 描述 / 标签 / 贡献类型。 */
-export function pluginMatchesKeyword(plugin: PluginItem, keyword: string): boolean {
-  const query = keyword.trim().toLowerCase()
-  if (query === '') return true
-  const haystack = [
-    plugin.name,
-    plugin.description,
-    plugin.contributionType,
-    plugin.entryPosition,
-    ...plugin.capabilityTags,
-  ]
-    .join(' ')
-    .toLowerCase()
-  return haystack.includes(query)
-}
-
-/** 按分类 / 状态 / 来源 / 关键词过滤插件目录。 */
-export function filterPlugins(plugins: readonly PluginItem[], filter: PluginFilter): PluginItem[] {
-  return plugins.filter((plugin) => {
-    if (filter.category !== null && filter.category !== 'all' && !plugin.categories.includes(filter.category))
-      return false
-    if (filter.status !== 'all' && plugin.status !== filter.status) return false
-    if (filter.source !== 'all' && plugin.source !== filter.source) return false
-    if (!pluginMatchesKeyword(plugin, filter.keyword)) return false
-    return true
-  })
 }

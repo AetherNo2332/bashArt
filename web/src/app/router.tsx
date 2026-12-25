@@ -28,7 +28,7 @@ import {
 import { EcommerceRoute } from './routes/ecommerce-route'
 import { RequireAuth, RequireFeature, RequireRole } from './routes/route-guards'
 import { ADMIN_ROLE } from './providers/identity-session'
-import { PluginsRoute, SkillIdeRoute, SkillsRoute } from './routes/skills-route'
+import { SkillIdeRoute, SkillsRoute } from './routes/skills-route'
 import { TasksRoute } from './routes/tasks-route'
 import { ImageWorkbenchRoute, VideoWorkbenchRoute } from './routes/workbench-route'
 
@@ -86,7 +86,6 @@ export const router = createBrowserRouter([
       },
       { path: 'skills', element: <SkillsRoute />, handle: { feature: 'skills' } },
       { path: 'skills/:skillId/edit', element: <SkillIdeRoute />, handle: { feature: 'skills' } },
-      { path: 'plugins', element: <PluginsRoute />, handle: { feature: 'skills' } },
       { path: 'settings', element: <SettingsRoute />, handle: { feature: 'account' } },
       { path: 'referral', element: <ReferralRoute />, handle: { feature: 'affiliate' } },
       {

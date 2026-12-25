@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronRight, FileText, Folder, FolderPlus, Pencil, Plus, Trash2 } from 'lucide-react'
+import { ChevronRight, FileText, Folder, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
@@ -15,7 +15,6 @@ export interface IdeExplorerProps {
   disabled: boolean
   onOpen: (path: string) => void
   onNewFile: () => void
-  onNewFolder: () => void
   onRename: () => void
   onDelete: () => void
 }
@@ -52,7 +51,11 @@ function Branch(props: {
             <FileText className="size-3.5" />
           </span>
         )}
-        <button type="button" className="min-w-0 flex-1 truncate text-left" onClick={() => onOpen(node.path)}>
+        <button
+          type="button"
+          className="min-w-0 flex-1 truncate text-left"
+          onClick={() => (node.isDir ? setExpanded((value) => !value) : onOpen(node.path))}
+        >
           {node.name}
         </button>
       </div>
@@ -67,7 +70,7 @@ function Branch(props: {
   )
 }
 
-/** 资源管理器：文件树 + 快速打开过滤；新建 / 重命名 / 删除入口在后端未接入时 disabled。 */
+/** 资源管理器：文件树 + 快速打开过滤 + 新建/重命名/删除草稿入口。 */
 export function IdeExplorer(props: IdeExplorerProps) {
   const t = useT()
   const { files, activePath, width, quickOpenSignal, disabled, onOpen } = props
@@ -87,16 +90,31 @@ export function IdeExplorer(props: IdeExplorerProps) {
           {t('skills.ide.explorer.title')}
         </span>
         <div className="flex items-center gap-1">
-          <Button variant="ghost" size="icon-sm" disabled={disabled} onClick={props.onNewFile}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t('skills.ide.file.new')}
+            disabled={disabled}
+            onClick={props.onNewFile}
+          >
             <Plus />
           </Button>
-          <Button variant="ghost" size="icon-sm" disabled={disabled} onClick={props.onNewFolder}>
-            <FolderPlus />
-          </Button>
-          <Button variant="ghost" size="icon-sm" disabled={disabled} onClick={props.onRename}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t('skills.ide.file.rename')}
+            disabled={disabled || !activePath}
+            onClick={props.onRename}
+          >
             <Pencil />
           </Button>
-          <Button variant="ghost" size="icon-sm" disabled={disabled} onClick={props.onDelete}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t('skills.ide.file.delete')}
+            disabled={disabled || !activePath || files.length <= 1}
+            onClick={props.onDelete}
+          >
             <Trash2 />
           </Button>
         </div>

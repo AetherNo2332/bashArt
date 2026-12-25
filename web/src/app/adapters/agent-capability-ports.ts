@@ -585,13 +585,16 @@ export function createAgentCapabilityPorts(
   ): Promise<AgentSessionSnapshot> => {
     let approval: AgentApprovalSnapshot | null = null
     let run: AgentRunSummary | undefined
+    let lastRunSkillIds: string[] | undefined
     try {
       const history = await management.sessionHistory(sessionId, { limit: 1 }, signal)
       const latest = history.runs[0]
       if (latest) {
+        if (Array.isArray(latest.skill_ids)) lastRunSkillIds = [...latest.skill_ids]
         run = toRunSummary(latest)
         try {
           const detail = await management.getRun(latest.id, signal)
+          if (Array.isArray(detail.run.skill_ids)) lastRunSkillIds = [...detail.run.skill_ids]
           run = toRunSummary(detail.run)
           approval = pendingApproval(detail.approvals)
         } catch (error) {
@@ -641,6 +644,7 @@ export function createAgentCapabilityPorts(
       ...(run && !isTerminalRunStatus(run.status) ? { run } : {}),
       ...(lastModelId !== undefined ? { modelId: lastModelId } : {}),
       ...(lastReasoningLevel !== undefined ? { reasoningLevel: lastReasoningLevel } : {}),
+      ...(lastRunSkillIds !== undefined ? { skillIds: lastRunSkillIds } : {}),
     }
   }
 

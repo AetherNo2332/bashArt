@@ -75,12 +75,19 @@ type RemoteFetcher interface {
 	FetchSkill(ctx context.Context, req RemoteFetchRequest) (RemoteSkillPackage, error)
 }
 
+// PackageExtractor parses an uploaded local ZIP archive into normalized skill files.
+// When nil, local ZIP uploads fail closed with ErrUnsupported.
+type PackageExtractor interface {
+	ExtractZIP(archive []byte, filename, subdir string) (RemoteSkillPackage, error)
+}
+
 // Deps is the complete dependency statement of capability/skills.
 type Deps struct {
-	Store         Store
-	Clock         Clock
-	IDGen         IDGen
-	Audit         Audit
-	Authorizer    Authorizer
-	RemoteFetcher RemoteFetcher
+	Store            Store
+	Clock            Clock
+	IDGen            IDGen
+	Audit            Audit
+	Authorizer       Authorizer
+	RemoteFetcher    RemoteFetcher
+	PackageExtractor PackageExtractor
 }

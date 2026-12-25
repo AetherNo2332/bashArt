@@ -18,6 +18,7 @@ type (
 	UpdateSkillInput              = api.UpdateSkillInput
 	UpdateSkillStatusInput        = api.UpdateSkillStatusInput
 	InstallSkillInput             = api.InstallSkillInput
+	InstallSkillZipInput          = api.InstallSkillZipInput
 	SaveSkillFilesInput           = api.SaveSkillFilesInput
 	SaveSkillFilesResult          = api.SaveSkillFilesResult
 	SkillLibraryCategory          = api.SkillLibraryCategory
@@ -61,6 +62,7 @@ const (
 	InstallSourceZIP      = api.InstallSourceZIP
 	DefaultPageSize       = api.DefaultPageSize
 	MaxPageSize           = api.MaxPageSize
+	MaxUploadedZipBytes   = api.MaxUploadedZipBytes
 	ResolvedSourceDefault = api.ResolvedSourceDefault
 	ResolvedSourceUser    = api.ResolvedSourceUser
 )

@@ -52,6 +52,7 @@ export function useAgentData(args: {
   const setRun = useStore(dataStore, (state) => state.setRun)
   const setModelId = useStore(dataStore, (state) => state.setModelId)
   const setReasoningLevel = useStore(dataStore, (state) => state.setReasoningLevel)
+  const setSkillIds = useStore(dataStore, (state) => state.setSkillIds)
   const setMessages = useStore(dataStore, (state) => state.setMessages)
   const setApproval = useStore(dataStore, (state) => state.setApproval)
   const setContext = useStore(dataStore, (state) => state.setContext)
@@ -159,6 +160,7 @@ export function useAgentData(args: {
           else setRun(null, null)
           if (snapshot.modelId) setModelId(snapshot.modelId)
           if (snapshot.reasoningLevel) setReasoningLevel(snapshot.reasoningLevel, { explicit: true })
+          if (snapshot.skillIds) setSkillIds(snapshot.skillIds)
           setMessages(snapshot.messages)
           setApproval(snapshot.approval)
           setContext(snapshot.context)
@@ -193,6 +195,7 @@ export function useAgentData(args: {
         if (snapshot.run) setRun(snapshot.run.runId, snapshot.run.status)
         if (snapshot.modelId) setModelId(snapshot.modelId)
         if (snapshot.reasoningLevel) setReasoningLevel(snapshot.reasoningLevel, { explicit: true })
+        if (snapshot.skillIds) setSkillIds(snapshot.skillIds)
         setMessages(snapshot.messages)
         setApproval(snapshot.approval)
         setContext(snapshot.context)
@@ -220,6 +223,7 @@ export function useAgentData(args: {
     targetSessionId,
     setSessionId,
     setRun,
+    setSkillIds,
     setMessages,
     setApproval,
     setContext,

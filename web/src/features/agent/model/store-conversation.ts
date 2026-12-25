@@ -51,6 +51,7 @@ export interface ConversationSlice {
   setReasoningLevel(level: string, options?: { explicit?: boolean }): void
   setPermissionMode(mode: AgentPermissionMode): void
   toggleSkill(id: string): void
+  setSkillIds(ids: string[]): void
   resetConversation(options?: { clearPreferences?: boolean }): void
 }
 
@@ -145,6 +146,10 @@ export const createConversationSlice: StateCreator<
         ? state.skillIds.filter((entry) => entry !== id)
         : [...state.skillIds, id],
     }))
+  },
+
+  setSkillIds(ids) {
+    set({ skillIds: [...new Set(ids.map((id) => id.trim()).filter((id) => id !== ''))] })
   },
 
   resetConversation(options) {

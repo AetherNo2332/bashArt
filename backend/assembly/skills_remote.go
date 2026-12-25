@@ -49,7 +49,10 @@ type skillsRemoteFetcher struct {
 	codeloadBase   string
 }
 
-var _ skillsapi.RemoteFetcher = (*skillsRemoteFetcher)(nil)
+var (
+	_ skillsapi.RemoteFetcher    = (*skillsRemoteFetcher)(nil)
+	_ skillsapi.PackageExtractor = (*skillsRemoteFetcher)(nil)
+)
 
 func strictRemotePolicy() outbound.Policy {
 	return outbound.Policy{
@@ -170,6 +173,41 @@ func (f *skillsRemoteFetcher) FetchSkill(ctx context.Context, req skillsapi.Remo
 		Summary:      summary,
 		Slug:         strings.TrimSpace(meta.slug),
 		VersionLabel: versionLabel,
+		Tags:         meta.tags,
+		Files:        files,
+	}, nil
+}
+
+// ExtractZIP parses an uploaded local ZIP archive using the same bounded,
+// zip-slip-safe extractor and frontmatter rules as remote ZIP installs.
+func (f *skillsRemoteFetcher) ExtractZIP(archive []byte, filename, subdir string) (skillsapi.RemoteSkillPackage, error) {
+	cleanSubdir, err := sanitizeRemoteSubdir(strings.TrimSpace(subdir))
+	if err != nil {
+		return skillsapi.RemoteSkillPackage{}, err
+	}
+	files, entryContent, err := extractSkillZIP(archive, cleanSubdir, false)
+	if err != nil {
+		return skillsapi.RemoteSkillPackage{}, err
+	}
+	fallbackName := ""
+	if cleanSubdir != "" {
+		fallbackName = path.Base(cleanSubdir)
+	} else {
+		fallbackName = zipBaseName(strings.TrimSpace(filename))
+	}
+	meta := parseSkillMarkdownMeta(entryContent)
+	name := strings.TrimSpace(meta.name)
+	if name == "" {
+		name = strings.TrimSpace(fallbackName)
+	}
+	if name == "" {
+		name = "imported-skill"
+	}
+	return skillsapi.RemoteSkillPackage{
+		Name:         truncateRunes(name, maxRemoteNameRunes),
+		Summary:      truncateRunes(strings.TrimSpace(meta.summary), maxRemoteSummaryRunes),
+		Slug:         strings.TrimSpace(meta.slug),
+		VersionLabel: defaultRemoteVersionLabel,
 		Tags:         meta.tags,
 		Files:        files,
 	}, nil

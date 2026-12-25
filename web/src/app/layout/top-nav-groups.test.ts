@@ -31,10 +31,10 @@ const itemPaths = (groups: ReturnType<typeof visibleTopNavGroups>) =>
   groups.map((group) => [group.id, group.items.map((item) => item.to)] as const)
 
 describe('公共顶栏入口声明', () => {
-  test('保留四组分类，并补齐 /plugins 到资源组；不恢复 shortplay', () => {
+  test('保留四组分类，不含已下线的 /plugins 与 shortplay', () => {
     expect(TOP_NAV_GROUPS.map((group) => group.id)).toEqual(['create', 'tools', 'resources', 'history'])
     const resources = TOP_NAV_GROUPS.find((group) => group.id === 'resources')
-    expect(resources?.items.map((item) => item.to)).toContain('/plugins')
+    expect(resources?.items.map((item) => item.to)).not.toContain('/plugins')
     expect(resources?.items.map((item) => item.to)).toContain('/skills')
     expect(resources?.items.map((item) => item.to)).toContain('/assets')
     expect(TOP_NAV_GROUPS.flatMap((group) => group.items).some((item) => item.to.includes('shortplay'))).toBe(false)
@@ -43,7 +43,7 @@ describe('公共顶栏入口声明', () => {
   test('每个入口都是真实路由声明并可推导当前分类', () => {
     const all = TOP_NAV_GROUPS.flatMap((group) => group.items)
     expect(all.every((item) => item.to.startsWith('/') && item.labelKey.length > 0)).toBe(true)
-    expect(activeTopNavGroupId('/plugins')).toBe('resources')
+    expect(activeTopNavGroupId('/skills')).toBe('resources')
     expect(activeTopNavGroupId('/toolbox/image')).toBe('tools')
     expect(activeTopNavGroupId('/projects/work-1')).toBe('create')
     expect(activeTopNavGroupId('/tasks')).toBe('history')
@@ -56,7 +56,6 @@ describe('公共顶栏入口声明', () => {
       '/toolbox/video': 'videoWorkbenchEnabled',
       '/tasks': 'taskCenterEnabled',
     })
-    expect(TOP_NAV_ITEM_FEATURES['/plugins']).toBeUndefined()
     expect(TOP_NAV_ITEM_FEATURES['/ecommerce']).toBeUndefined()
   })
 
@@ -74,7 +73,7 @@ describe('公共顶栏入口声明', () => {
       expect(itemPaths(groups)).toEqual([
         ['create', ['/canvas']],
         ['tools', ['/ecommerce']],
-        ['resources', ['/skills', '/plugins', '/assets']],
+        ['resources', ['/skills', '/assets']],
         ['history', ['/agent']],
       ])
     }
@@ -93,7 +92,7 @@ describe('公共顶栏入口声明', () => {
     expect(itemPaths(groups)).toEqual([
       ['create', ['/canvas', '/projects']],
       ['tools', ['/ecommerce', '/toolbox/image']],
-      ['resources', ['/skills', '/plugins', '/assets']],
+      ['resources', ['/skills', '/assets']],
       ['history', ['/agent', '/tasks']],
     ])
     expect(activeTopNavGroupId('/projects', groups)).toBe('create')
@@ -103,7 +102,7 @@ describe('公共顶栏入口声明', () => {
     expect(itemPaths(withoutTasks)).toEqual([
       ['create', ['/canvas']],
       ['tools', ['/ecommerce']],
-      ['resources', ['/skills', '/plugins', '/assets']],
+      ['resources', ['/skills', '/assets']],
       ['history', ['/agent']],
     ])
     expect(activeTopNavGroupId('/tasks', withoutTasks)).toBeNull()

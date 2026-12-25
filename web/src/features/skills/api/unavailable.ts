@@ -1,9 +1,6 @@
-import type { SkillsPorts } from '../model/ports'
+import type { SkillListResult, SkillsPorts } from '../model/ports'
 import type {
-  PluginItem,
-  PluginSettings,
   SkillEditorDraft,
-  SkillItem,
   SkillInstallDraft,
   SkillLibraryCategory,
   SkillPackageFile,
@@ -22,32 +19,35 @@ function rejectUnavailable(port: string): Promise<never> {
 }
 
 /**
- * 缺省端口：后端合同未接入时的回退实现（B-05：capability/skills、tools 不存在；B-06：业务域 module 缺失）。
- *
- * 读类方法返回空数组 / null；写类 / 保存类方法拒绝，由 UI 标注缺口。
- * 真实端口由 app 装配层注入实现了 `SkillsPorts` 的适配器替换本回退。
+ * 缺省端口：未注入真实适配器时的回退实现。
+ * 读类方法返回空结果 / null；写类方法拒绝，不造假成功回执。
  */
 export function createUnavailableSkillsPorts(): SkillsPorts {
-  const emptySkills = (): Promise<SkillItem[]> => Promise.resolve([])
+  const emptyList = (): Promise<SkillListResult> =>
+    Promise.resolve({
+      items: [],
+      total: 0,
+      counts: { public: 0, mine: 0, created: 0, favorites: 0 },
+    })
   const emptyCategories = (): Promise<SkillLibraryCategory[]> => Promise.resolve([])
   const emptyFiles = (): Promise<SkillPackageFile[]> => Promise.resolve([])
-  const emptyPlugins = (): Promise<PluginItem[]> => Promise.resolve([])
 
   return {
     available: false,
     accountScope: 'unauthenticated',
-    listSkills: emptySkills,
+    listSkills: emptyList,
     getSkillDetail: () => Promise.resolve(null),
     installSkill: (_draft: SkillInstallDraft) => rejectUnavailable('installSkill'),
+    installSkillZip: () => rejectUnavailable('installSkillZip'),
     updateSkill: (_skillId: string, _draft: SkillEditorDraft) => rejectUnavailable('updateSkill'),
+    deleteSkill: () => rejectUnavailable('deleteSkill'),
     toggleFavorite: (_skillId: string, favorite: boolean) => Promise.resolve(favorite),
     toggleAdded: (_skillId: string, added: boolean) => Promise.resolve(added),
     setLibraryCategory: () => rejectUnavailable('setLibraryCategory'),
     listCategories: emptyCategories,
+    createCategory: () => rejectUnavailable('createCategory'),
+    deleteCategory: () => rejectUnavailable('deleteCategory'),
     readSkillFiles: emptyFiles,
     saveSkillFiles: () => rejectUnavailable('saveSkillFiles'),
-    listPlugins: emptyPlugins,
-    setPluginEnabled: (_pluginId: string, enabled: boolean) => Promise.resolve(enabled),
-    savePluginSettings: (_settings: PluginSettings) => Promise.resolve(false),
   }
 }

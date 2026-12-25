@@ -82,6 +82,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.userCategoryByID(w, r)
 	case p == "/skills/install":
 		h.userInstall(w, r)
+	case p == "/skills/install/zip":
+		h.userInstallZip(w, r)
 	case p == "/skills/resolved":
 		h.userResolved(w, r)
 	case strings.HasPrefix(p, "/skills/"):
@@ -215,6 +217,66 @@ func (h *Handler) userInstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	detail, err := h.catalog.InstallSkill(r.Context(), principal, body)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, detail)
+}
+
+func (h *Handler) userInstallZip(w http.ResponseWriter, r *http.Request) {
+	principal, ok := h.requireUser(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, "POST")
+		return
+	}
+	// Bound total multipart envelope slightly above the archive limit to leave room for form metadata.
+	r.Body = http.MaxBytesReader(w, r.Body, api.MaxUploadedZipBytes+(1<<20))
+	if err := r.ParseMultipartForm(api.MaxUploadedZipBytes + (1 << 20)); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			httpx.WriteError(w, http.StatusRequestEntityTooLarge, "skills.too_large", "zip upload exceeds maximum size")
+			return
+		}
+		httpx.WriteError(w, http.StatusBadRequest, "skills.body", "invalid multipart zip upload")
+		return
+	}
+	defer func() {
+		if r.MultipartForm != nil {
+			_ = r.MultipartForm.RemoveAll()
+		}
+	}()
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "skills.invalid", "zip file field is required")
+		return
+	}
+	defer file.Close()
+	archive, err := io.ReadAll(io.LimitReader(file, api.MaxUploadedZipBytes+1))
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "skills.body", "failed to read zip upload")
+		return
+	}
+	if int64(len(archive)) > api.MaxUploadedZipBytes {
+		httpx.WriteError(w, http.StatusRequestEntityTooLarge, "skills.too_large", "zip archive exceeds maximum size")
+		return
+	}
+	filename := ""
+	if header != nil {
+		filename = header.Filename
+	}
+	detail, err := h.catalog.InstallSkillZip(r.Context(), principal, api.InstallSkillZipInput{
+		Archive:    archive,
+		Filename:   filename,
+		Name:       strings.TrimSpace(r.FormValue("name")),
+		Summary:    strings.TrimSpace(r.FormValue("summary")),
+		Slug:       strings.TrimSpace(r.FormValue("slug")),
+		Path:       strings.TrimSpace(r.FormValue("path")),
+		CategoryID: strings.TrimSpace(r.FormValue("category_id")),
+	})
 	if err != nil {
 		writeClassified(w, err)
 		return

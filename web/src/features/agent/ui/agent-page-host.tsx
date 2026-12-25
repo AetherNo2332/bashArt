@@ -11,6 +11,7 @@ import { getAgentPanelAdapter } from '../model/run-request/registry'
 import { createAgentStore } from '../model/store'
 import type { AgentMessage, AgentPanelBindings } from '../model/types'
 import { AgentPage } from './agent-page'
+import { AgentSkillLibraryModal } from './agent-skill-library-modal'
 
 // 幂等注册内置配置与适配器，确保首帧（含 StrictMode 首发前）即可取得 platform 配置与适配器。
 registerBuiltinAgentPanelConfigs()
@@ -49,6 +50,7 @@ export function AgentPageHost(props: AgentPageHostProps) {
     if (initialReasoningLevel) created.getState().setReasoningLevel(initialReasoningLevel)
     return created
   })
+  const [skillsOpen, setSkillsOpen] = useState(false)
   const bindings = useMemo<AgentPanelBindings>(() => ({ extensions: [] }), [])
   const targetSessionId = props.sessionId?.trim() ?? ''
 
@@ -198,17 +200,26 @@ export function AgentPageHost(props: AgentPageHostProps) {
   }
 
   return (
-    <AgentPage
-      store={store}
-      conversation={conversation}
-      config={config}
-      bindings={bindings}
-      status={status}
-      skillsEnabled={true}
-      pendingStartMessage={pendingStartMessage}
-      autoFocusComposer={Boolean(props.start && targetSessionId === '')}
-      onSelectSession={handleSelectSession}
-      onNewSession={handleNewSession}
-    />
+    <>
+      <AgentPage
+        store={store}
+        conversation={conversation}
+        config={config}
+        bindings={bindings}
+        status={status}
+        skillsEnabled={true}
+        pendingStartMessage={pendingStartMessage}
+        autoFocusComposer={Boolean(props.start && targetSessionId === '')}
+        onSelectSession={handleSelectSession}
+        onNewSession={handleNewSession}
+        onOpenSkills={() => setSkillsOpen(true)}
+      />
+      <AgentSkillLibraryModal
+        open={skillsOpen}
+        onClose={() => setSkillsOpen(false)}
+        store={store}
+        onToggleSkill={conversation.toggleSkill}
+      />
+    </>
   )
 }

@@ -30,6 +30,7 @@ import type {
   CurationSnapshotDTO,
   CurationSnapshotWire,
   InstallSkillRequest,
+  InstallSkillZipRequest,
   ListAdminSkillsQuery,
   ListSkillsQuery,
   ResolvedSkillDTO,
@@ -595,6 +596,24 @@ export function createSkillsAdapter(deps: SkillsAdapterDeps): SkillsAdapter {
           '/skills/install',
           installBody(input),
           signal,
+        )
+        return detailFromWire(wire)
+      })
+    },
+
+    installSkillZip(input: InstallSkillZipRequest, signal?: AbortSignal): Promise<SkillDetailDTO> {
+      return run(async () => {
+        const form = new FormData()
+        form.append('file', input.file, input.filename ?? 'skill.zip')
+        if (input.name) form.append('name', input.name)
+        if (input.summary) form.append('summary', input.summary)
+        if (input.slug) form.append('slug', input.slug)
+        if (input.path) form.append('path', input.path)
+        if (input.categoryId) form.append('category_id', input.categoryId)
+        const wire = await requestJson<SkillDetailWire>(
+          joinUrl(baseUrl, '/skills/install/zip'),
+          { method: 'POST', credentials: 'include', body: form, signal },
+          fetchImpl,
         )
         return detailFromWire(wire)
       })

@@ -26,6 +26,7 @@ export interface AgentPageProps {
   autoFocusComposer?: boolean
   onSelectSession: (sessionId: string) => void
   onNewSession: () => void
+  onOpenSkills?: () => void
 }
 
 /**
@@ -80,6 +81,7 @@ export function AgentPage(props: AgentPageProps) {
         sidebarOpen={sidebarOpen}
         onCloseSidebar={() => setSidebarOpen(false)}
         skillsEnabled={props.skillsEnabled ?? true}
+        onOpenSkills={props.onOpenSkills}
         pendingStartMessage={props.pendingStartMessage}
         autoFocusComposer={props.autoFocusComposer}
         onSelectSession={handleSelectSession}

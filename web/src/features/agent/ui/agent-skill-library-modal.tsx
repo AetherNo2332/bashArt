@@ -12,9 +12,7 @@ import { useAgentStore, type AgentStoreApi } from '../model/store'
 import type { SkillSummary } from '../model/types'
 
 /**
- * 技能库大模态：侧栏搜索 + 三 tab / 分类，主区卡片网格 + 底部计数与加载更多。
- * 骨架 / 尺寸对齐老 `.canvas-agent-skill-library-*`：侧栏 176px，内容三列，卡片 16/9 封面。
- * 技能目录缺口 B-05；未接入时列表空、安装按钮 disabled。
+ * 技能库大模态：侧栏搜索 + 三 tab / 分类筛选，主区卡片网格 + 启用切换。
  */
 
 type SkillTab = 'all' | 'installed' | 'enabled'
@@ -29,6 +27,7 @@ export interface AgentSkillLibraryModalProps {
   open: boolean
   onClose: () => void
   store?: AgentStoreApi
+  onToggleSkill?: (id: string) => void
 }
 
 function matchesQuery(skill: SkillSummary, query: string): boolean {
@@ -41,27 +40,32 @@ export function AgentSkillLibraryModal({
   open,
   onClose,
   store = useAgentStore,
+  onToggleSkill,
 }: AgentSkillLibraryModalProps) {
   const t = useT()
   const skills = useStore(store, (state) => state.skills)
   const skillIds = useStore(store, (state) => state.skillIds)
   const [query, setQuery] = useState('')
   const [tab, setTab] = useState<SkillTab>('all')
+  const [activeCategory, setActiveCategory] = useState<string | null>(null)
 
   const categories = useMemo(() => {
     const set = new Set<string>()
-    for (const skill of skills) set.add(skill.category ?? t('agent.skills.categoryOther'))
+    for (const skill of skills) {
+      if (skill.category) set.add(skill.category)
+    }
     return [...set]
-  }, [skills, t])
+  }, [skills])
 
   const filtered = useMemo(() => {
     return skills.filter((skill) => {
       if (!matchesQuery(skill, query)) return false
-      if (tab === 'installed') return skill.source === 'installed'
-      if (tab === 'enabled') return skillIds.includes(skill.id)
+      if (tab === 'installed' && skill.source !== 'installed') return false
+      if (tab === 'enabled' && !skillIds.includes(skill.id)) return false
+      if (activeCategory !== null && skill.category !== activeCategory) return false
       return true
     })
-  }, [skills, query, tab, skillIds])
+  }, [skills, query, tab, skillIds, activeCategory])
 
   const enabledCount = skills.filter((skill) => skillIds.includes(skill.id)).length
   const pendingCount = skills.filter((skill) => !skill.locked && !skillIds.includes(skill.id)).length
@@ -93,14 +97,22 @@ export function AgentSkillLibraryModal({
               </div>
               <nav className="thin-scrollbar flex min-h-0 flex-col gap-1 overflow-y-auto p-1" aria-label={t('agent.skills.dialogAria')}>
                 {(Object.keys(TAB_LABEL_KEY) as SkillTab[]).map((item) => {
-                  const active = tab === item
-                  const count = item === 'enabled' ? enabledCount : item === 'installed' ? skills.filter((skill) => skill.source === 'installed').length : skills.length
+                  const active = tab === item && activeCategory === null
+                  const count =
+                    item === 'enabled'
+                      ? enabledCount
+                      : item === 'installed'
+                        ? skills.filter((skill) => skill.source === 'installed').length
+                        : skills.length
                   return (
                     <button
                       key={item}
                       type="button"
                       aria-pressed={active}
-                      onClick={() => setTab(item)}
+                      onClick={() => {
+                        setTab(item)
+                        setActiveCategory(null)
+                      }}
                       className={cn(
                         'flex min-h-12 flex-0 items-center gap-3 rounded-lg px-3 text-left text-ui text-muted transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
                         active ? 'text-fg font-semibold' : 'hover:bg-line-subtle',
@@ -112,12 +124,24 @@ export function AgentSkillLibraryModal({
                     </button>
                   )
                 })}
-                {categories.map((category) => (
-                  <span key={category} className="flex min-h-12 flex-0 items-center gap-3 rounded-lg px-3 text-ui text-faint">
-                    <span className="size-1 rounded-full bg-current opacity-40" />
-                    <span className="min-w-0 flex-1">{category}</span>
-                  </span>
-                ))}
+                {categories.map((category) => {
+                  const active = activeCategory === category
+                  return (
+                    <button
+                      key={category}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setActiveCategory(active ? null : category)}
+                      className={cn(
+                        'flex min-h-12 flex-0 items-center gap-3 rounded-lg px-3 text-left text-ui text-muted transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
+                        active ? 'text-fg font-semibold' : 'hover:bg-line-subtle',
+                      )}
+                    >
+                      <span className={cn('size-1 rounded-full bg-current opacity-40', active && 'opacity-100')} />
+                      <span className="min-w-0 flex-1 truncate">{category}</span>
+                    </button>
+                  )
+                })}
               </nav>
             </aside>
 
@@ -151,7 +175,7 @@ export function AgentSkillLibraryModal({
                       >
                         <div className="relative aspect-video overflow-hidden rounded-2xl bg-sunken">
                           <Blocks className="absolute left-1/2 top-1/2 size-6 -translate-x-1/2 -translate-y-1/2 text-muted" />
-                          {selected ? (
+                          {selected || locked ? (
                             <span className="absolute right-3 top-3 grid size-8 place-items-center rounded-full bg-control-selected-bg text-control-selected-fg">
                               <Check className="size-4" />
                             </span>
@@ -179,7 +203,12 @@ export function AgentSkillLibraryModal({
                           {locked ? (
                             <Tag tone="info">{t(selected ? 'agent.skills.state.enabled' : 'agent.skills.state.default')}</Tag>
                           ) : (
-                            <Button variant={selected ? 'subtle' : 'default'} size="sm" disabled>
+                            <Button
+                              variant={selected ? 'subtle' : 'default'}
+                              size="sm"
+                              disabled={!onToggleSkill}
+                              onClick={() => onToggleSkill?.(skill.id)}
+                            >
                               {selected ? t('agent.skills.state.enabled') : t('agent.skills.state.add')}
                             </Button>
                           )}
@@ -198,9 +227,7 @@ export function AgentSkillLibraryModal({
                       ? t('agent.skills.footer.installed', { n: skills.filter((skill) => skill.source === 'installed').length })
                       : t('agent.skills.footer.market', { n: filtered.length })}
                 </span>
-                <Button variant="ghost" size="sm" disabled>
-                  {t('agent.skills.allLoaded')}
-                </Button>
+                <span className="text-caption text-muted">{t('agent.skills.allLoaded')}</span>
               </footer>
             </div>
           </div>

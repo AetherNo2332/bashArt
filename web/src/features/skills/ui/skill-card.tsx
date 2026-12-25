@@ -1,5 +1,6 @@
 import { Check, FolderOpen, Heart, MoreHorizontal, Plus, Sparkles } from 'lucide-react'
 import { useT } from '@/i18n/react'
+import type { MessageKey } from '@/i18n/index'
 import { Button } from '@/shared/ui/button'
 import { Dropdown, DropdownItem, DropdownSeparator } from '@/shared/ui/dropdown'
 import { Select } from '@/shared/ui/select'
@@ -11,7 +12,13 @@ import {
   libraryCategoryIdFromSelectValue,
   libraryCategorySelectValue,
 } from '../model/library-category'
-import type { SkillItem, SkillLibraryCategory } from '../model/types'
+import type { SkillItem, SkillLibraryCategory, SkillStatus } from '../model/types'
+
+const STATUS_LABEL_KEY: Record<SkillStatus, MessageKey> = {
+  draft: 'skills.status.draft',
+  published: 'skills.status.published',
+  disabled: 'skills.status.disabled',
+}
 
 export interface SkillCardProps {
   skill: SkillItem
@@ -20,17 +27,19 @@ export interface SkillCardProps {
   onToggleAdded: (skill: SkillItem) => void
   onToggleFavorite: (skill: SkillItem) => void
   onEdit: (skill: SkillItem) => void
+  onDelete: (skill: SkillItem) => void
   onOpenWorkbench: (skill: SkillItem) => void
-  /** 当前账号的个人库分类（仅个人库范围非空）；用于给技能归属个人分类。 */
+  /** 当前账号的个人库分类；用于给技能归属个人分类。 */
   personalCategories?: readonly SkillLibraryCategory[]
   onSetLibraryCategory?: (skill: SkillItem, categoryId: string) => void
 }
 
-/** 技能卡：字形 tile + 名称 / 作者 / 分类 / 简介，底部个人分类选择、收藏与加入计数，右上加入开关与更多菜单。 */
+/** 技能卡：状态角标 / 个人分类选择 / 收藏与加入开关 / 编辑工作台删除菜单。 */
 export function SkillCard(props: SkillCardProps) {
   const t = useT()
   const { skill, available } = props
   const personalCategories = props.personalCategories ?? []
+  const canAdd = available && skill.status !== 'disabled'
 
   return (
     <article
@@ -42,7 +51,7 @@ export function SkillCard(props: SkillCardProps) {
           <Sparkles className="size-4" />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               className="min-w-0 truncate text-ui font-medium text-fg"
@@ -52,6 +61,11 @@ export function SkillCard(props: SkillCardProps) {
             </button>
             {skill.isPrivate ? <Tag tone="warning">{t('skills.card.private')}</Tag> : null}
             {skill.isOwner ? <Tag tone="info">{t('skills.card.owner')}</Tag> : null}
+            {skill.status !== 'published' ? (
+              <Tag tone={skill.status === 'disabled' ? 'danger' : 'default'}>
+                {t(STATUS_LABEL_KEY[skill.status])}
+              </Tag>
+            ) : null}
           </div>
           <p className="truncate text-caption text-muted">{t('skills.card.author', { author: skill.author })}</p>
         </div>
@@ -69,16 +83,16 @@ export function SkillCard(props: SkillCardProps) {
           {skill.isOwner ? (
             <DropdownItem onSelect={() => props.onEdit(skill)}>{t('skills.card.menu.edit')}</DropdownItem>
           ) : null}
-          {!skill.isOwner ? (
-            <DropdownItem onSelect={() => props.onToggleAdded(skill)}>
-              {skill.isAdded ? t('skills.card.menu.remove') : t('skills.card.add')}
-            </DropdownItem>
-          ) : null}
-          <DropdownSeparator />
+          <DropdownItem disabled={!canAdd} onSelect={() => props.onToggleAdded(skill)}>
+            {skill.isAdded ? t('skills.card.menu.remove') : t('skills.card.add')}
+          </DropdownItem>
           {skill.isOwner ? (
-            <DropdownItem destructive disabled={!available}>
-              {t('skills.card.menu.delete')}
-            </DropdownItem>
+            <>
+              <DropdownSeparator />
+              <DropdownItem destructive disabled={!available} onSelect={() => props.onDelete(skill)}>
+                {t('skills.card.menu.delete')}
+              </DropdownItem>
+            </>
           ) : null}
         </Dropdown>
       </div>
@@ -129,7 +143,7 @@ export function SkillCard(props: SkillCardProps) {
             variant={skill.isAdded ? 'subtle' : 'outline'}
             size="sm"
             aria-pressed={skill.isAdded}
-            disabled={!available || skill.isOwner}
+            disabled={!canAdd}
             onClick={() => props.onToggleAdded(skill)}
           >
             {skill.isAdded ? <Check className="size-3.5" /> : <Plus className="size-3.5" />}

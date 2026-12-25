@@ -1,10 +1,12 @@
 package http
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -347,5 +349,82 @@ func TestHTTP_LibraryCategoryAssignment(t *testing.T) {
 	// Only PUT is accepted on the route.
 	if rec := doReq(h, http.MethodPost, "/skills/"+skill.ID+"/library-category", "u1", "user", `{}`); rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST library-category = %d, want 405", rec.Code)
+	}
+}
+
+type stubZipExtractor struct {
+	pkg api.RemoteSkillPackage
+}
+
+func (s stubZipExtractor) ExtractZIP(_ []byte, _, _ string) (api.RemoteSkillPackage, error) {
+	return s.pkg, nil
+}
+
+func TestHTTP_InstallZipMultipart(t *testing.T) {
+	mod, err := skills.New(contracttest.Deps{
+		Store:      contracttest.NewMemoryStore(),
+		Clock:      fixedClock{now: time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)},
+		IDGen:      &seqID{},
+		Authorizer: simpleAuthz{},
+		PackageExtractor: stubZipExtractor{pkg: api.RemoteSkillPackage{
+			Name:    "Local Zip Skill",
+			Summary: "Uploaded locally",
+			Files:   []api.SkillFileInput{{Path: "SKILL.md", Content: "# Local\n"}},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := New(Deps{
+		Catalog:  mod,
+		Admin:    mod,
+		Curation: mod,
+		Defaults: mod,
+		User: func(r *http.Request) (identity.Principal, bool) {
+			uid := r.Header.Get("X-User-ID")
+			if uid == "" {
+				return identity.Principal{}, false
+			}
+			return identity.Principal{UserID: uid, Role: "user", Status: "active"}, true
+		},
+		AdminUser: func(_ *http.Request) (identity.Principal, error) {
+			return identity.Principal{}, errclass.NewError(errclass.ClassDenied, "test.denied", "forbidden")
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Unauthenticated -> 401
+	if rec := doReq(h, http.MethodPost, "/skills/install/zip", "", "", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth POST /skills/install/zip = %d, want 401", rec.Code)
+	}
+
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, err := mw.CreateFormFile("file", "local-skill.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write([]byte("PK\x03\x04dummy")); err != nil {
+		t.Fatal(err)
+	}
+	_ = mw.WriteField("category_id", "cat-9")
+	_ = mw.Close()
+
+	req := httptest.NewRequest(http.MethodPost, "/skills/install/zip", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("X-User-ID", "u1")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST /skills/install/zip = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var detail api.SkillDetail
+	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.Name != "Local Zip Skill" || detail.Status != api.StatusDraft || detail.CategoryID != "cat-9" {
+		t.Fatalf("unexpected detail: %+v", detail)
 	}
 }

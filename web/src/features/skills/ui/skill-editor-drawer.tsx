@@ -1,23 +1,23 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import { ImagePlus, Sparkles } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Select } from '@/shared/ui/select'
 import { Textarea } from '@/shared/ui/textarea'
 import type { SkillEditorSession } from '../hooks/use-skill-editor-drawer'
-import type { SkillLibraryCategory } from '../model/types'
+import type { SkillItem, SkillLibraryCategory } from '../model/types'
 
 export interface SkillEditorDrawerProps {
   editor: SkillEditorSession
   categories: SkillLibraryCategory[]
+  onOpenWorkbench?: (skill: SkillItem) => void
 }
 
-/** 技能编辑抽屉：名称 / 分类 / 简介 / 指令 / 展示媒体外壳；保存走端口占位。 */
+/** 技能编辑抽屉：仅编辑元数据（名称 / 分类 / 简介），正文引导前往工作台 IDE。 */
 export function SkillEditorDrawer(props: SkillEditorDrawerProps) {
   const t = useT()
   const { editor, categories } = props
-  const { draft, unavailable, submitting } = editor
+  const { draft, unavailable, submitting, error, skill } = editor
 
   if (!editor.open) return null
 
@@ -42,49 +42,53 @@ export function SkillEditorDrawer(props: SkillEditorDrawerProps) {
               />
             </label>
 
-            <label className="flex flex-col gap-1.5">
-              <span className="text-label text-muted">{t('skills.editor.category')}</span>
-              <Select
-                options={categoryOptions}
-                disabled={unavailable}
-                placeholder={t('skills.category.all')}
-                value={draft.categoryId ?? ''}
-                onValueChange={(value) => editor.patchDraft({ categoryId: value || null })}
-              />
-            </label>
+            {categoryOptions.length > 0 ? (
+              <label className="flex flex-col gap-1.5">
+                <span className="text-label text-muted">{t('skills.editor.category')}</span>
+                <Select
+                  options={categoryOptions}
+                  disabled={unavailable}
+                  placeholder={t('skills.category.all')}
+                  value={draft.categoryId ?? ''}
+                  onValueChange={(value) => editor.patchDraft({ categoryId: value || null })}
+                />
+              </label>
+            ) : null}
 
             <label className="flex flex-col gap-1.5">
               <span className="text-label text-muted">{t('skills.editor.summary')}</span>
               <Textarea
-                rows={3}
+                rows={4}
                 disabled={unavailable}
                 value={draft.summary}
                 onChange={(event) => editor.patchDraft({ summary: event.target.value })}
               />
             </label>
 
-            <label className="flex flex-col gap-1.5">
-              <span className="text-label text-muted">{t('skills.editor.instructions')}</span>
-              <Textarea
-                rows={8}
-                disabled={unavailable}
-                value={draft.instructions}
-                onChange={(event) => editor.patchDraft({ instructions: event.target.value })}
-              />
-            </label>
-
-            <div className="flex flex-col gap-1.5">
-              <span className="text-label text-muted">{t('skills.editor.media')}</span>
-              <div className="flex items-center gap-2 rounded-lg border border-dashed border-line-strong bg-sunken px-3 py-4">
-                <ImagePlus className="size-4 text-faint" />
-                <span className="text-caption text-muted">{t('skills.editor.mediaEmpty')}</span>
-              </div>
+            <div className="flex flex-col gap-2 rounded-lg border border-line-subtle bg-sunken p-3">
+              <p className="text-caption text-muted">{t('skills.editor.instructionsHint')}</p>
+              {skill && props.onOpenWorkbench ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    const target = skill
+                    editor.close()
+                    props.onOpenWorkbench?.(target)
+                  }}
+                >
+                  {t('skills.card.menu.workbench')}
+                </Button>
+              ) : null}
             </div>
 
-            <Button variant="subtle" size="sm" disabled={unavailable}>
-              <Sparkles className="size-3.5" />
-              {t('skills.editor.draft')}
-            </Button>
+            {error ? (
+              <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-caption text-danger">
+                {error === 'name_required'
+                  ? t('skills.install.error.nameRequired')
+                  : t('skills.editor.saveFailed')}
+              </p>
+            ) : null}
 
             {unavailable ? (
               <p className="rounded-md bg-warning-soft px-3 py-2 text-caption text-warning">

@@ -13,6 +13,7 @@ import (
 	skillsapi "bashart/backend/capability/skills/api"
 	skillsstore "bashart/backend/capability/skills/store"
 	skillssurface "bashart/backend/capability/skills/surface/http"
+	foundationaudit "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/errclass"
 	"bashart/backend/foundation/sqldb"
 )
@@ -51,13 +52,18 @@ func wireSkills(
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.skills.remote", "skills remote fetcher wiring failed", err)
 	}
+	var auditSink foundationaudit.Sink
+	if auditModule != nil {
+		auditSink = auditModule
+	}
 	module, err := skills.New(skillsapi.Deps{
-		Store:         store,
-		Clock:         skillsClock{now: now},
-		IDGen:         skillsIDGen{newID: newID},
-		Audit:         auditModule,
-		Authorizer:    auth,
-		RemoteFetcher: remoteFetcher,
+		Store:            store,
+		Clock:            skillsClock{now: now},
+		IDGen:            skillsIDGen{newID: newID},
+		Audit:            auditSink,
+		Authorizer:       auth,
+		RemoteFetcher:    remoteFetcher,
+		PackageExtractor: remoteFetcher,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.skills", "skills module wiring failed", err)

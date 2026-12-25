@@ -13,6 +13,7 @@ import type {
   CreateSkillRequest,
   CurationSnapshotDTO,
   InstallSkillRequest,
+  InstallSkillZipRequest,
   ListAdminSkillsQuery,
   ListSkillsQuery,
   ResolvedSkillsSnapshotDTO,
@@ -56,6 +57,8 @@ export interface SkillsAuthoringPort {
   deleteSkill(skillId: string, signal?: AbortSignal): Promise<void>
   /** `POST /skills/install` */
   installSkill(input: InstallSkillRequest, signal?: AbortSignal): Promise<SkillDetailDTO>
+  /** `POST /skills/install/zip` (multipart local archive upload) */
+  installSkillZip(input: InstallSkillZipRequest, signal?: AbortSignal): Promise<SkillDetailDTO>
   /** `GET /skills/{id}/files` */
   readSkillFiles(skillId: string, signal?: AbortSignal): Promise<SaveSkillFilesResultDTO>
   /** `PUT /skills/{id}/files` */

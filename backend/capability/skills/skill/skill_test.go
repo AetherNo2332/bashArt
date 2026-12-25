@@ -173,6 +173,15 @@ func (r stubRemote) FetchSkill(_ context.Context, _ api.RemoteFetchRequest) (api
 	return r.pkg, r.err
 }
 
+type stubExtractor struct {
+	pkg api.RemoteSkillPackage
+	err error
+}
+
+func (e stubExtractor) ExtractZIP(_ []byte, _, _ string) (api.RemoteSkillPackage, error) {
+	return e.pkg, e.err
+}
+
 func TestInstallMarkdownAndBlank(t *testing.T) {
 	fs := newFakeStore()
 	f, err := New(Deps{
@@ -234,6 +243,39 @@ func TestRemoteInstallRespectsFetcher(t *testing.T) {
 	}
 }
 
+func TestInstallZipRespectsExtractor(t *testing.T) {
+	user := identity.Principal{UserID: "u1", Role: "user"}
+	noExtractor, _ := New(Deps{
+		Store: newFakeStore(), Clock: fakeClock{now: time.Now()}, IDGen: &seqID{}, Authorizer: fakeAuthz{},
+	})
+	if _, err := noExtractor.InstallZip(context.Background(), user, api.InstallSkillZipInput{
+		Archive:  []byte("PK"),
+		Filename: "demo.zip",
+	}); !errors.Is(err, api.ErrUnsupported) {
+		t.Fatalf("expected ErrUnsupported, got %v", err)
+	}
+
+	withExtractor, _ := New(Deps{
+		Store: newFakeStore(), Clock: fakeClock{now: time.Now()}, IDGen: &seqID{}, Authorizer: fakeAuthz{},
+		Extractor: stubExtractor{pkg: api.RemoteSkillPackage{
+			Name:    "Uploaded ZIP Skill",
+			Summary: "From local archive",
+			Files:   []api.SkillFileInput{{Path: "SKILL.md", Content: "# Zip\n"}},
+		}},
+	})
+	got, err := withExtractor.InstallZip(context.Background(), user, api.InstallSkillZipInput{
+		Archive:    []byte("PK"),
+		Filename:   "demo.zip",
+		CategoryID: "cat-1",
+	})
+	if err != nil {
+		t.Fatalf("install zip: %v", err)
+	}
+	if got.Name != "Uploaded ZIP Skill" || got.Status != api.StatusDraft || got.Scope != api.SkillScopeUser || got.CategoryID != "cat-1" {
+		t.Fatalf("unexpected zip skill: %+v", got)
+	}
+}
+
 func TestSaveFilesRejectsTraversalAndStaleBaseVersion(t *testing.T) {
 	fs := newFakeStore()
 	f, _ := New(Deps{Store: fs, Clock: fakeClock{now: time.Now()}, IDGen: &seqID{}, Authorizer: fakeAuthz{}})
@@ -256,11 +298,12 @@ func TestSaveFilesRejectsTraversalAndStaleBaseVersion(t *testing.T) {
 	}
 }
 
-func TestResolveDeduplicatesAndSkipsDraftAndDangling(t *testing.T) {
+func TestResolveDeduplicatesAndAllowsOwnerDraftUserSkill(t *testing.T) {
 	fs := newFakeStore()
 	f, _ := New(Deps{Store: fs, Clock: fakeClock{now: time.Now()}, IDGen: &seqID{}, Authorizer: fakeAuthz{}})
 	admin := identity.Principal{UserID: "admin-1", Role: "admin"}
 	user := identity.Principal{UserID: "u1", Role: "user"}
+	other := identity.Principal{UserID: "u2", Role: "user"}
 
 	pub, err := f.Create(context.Background(), admin, api.CreateSkillInput{
 		Name: "Global Shot", Scope: api.SkillScopeMarketplace, Status: api.StatusPublished,
@@ -271,6 +314,28 @@ func TestResolveDeduplicatesAndSkipsDraftAndDangling(t *testing.T) {
 	}
 	draft, err := f.Create(context.Background(), user, api.CreateSkillInput{
 		Name: "Draft Skill", Scope: api.SkillScopeUser, Status: api.StatusDraft,
+		Files: []api.SkillFileInput{{Path: "SKILL.md", Content: "Draft instructions."}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabledUser, err := f.Create(context.Background(), user, api.CreateSkillInput{
+		Name: "Disabled Skill", Scope: api.SkillScopeUser, Status: api.StatusDisabled,
+		Files: []api.SkillFileInput{{Path: "SKILL.md", Content: "Disabled instructions."}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	marketDraft, err := f.Create(context.Background(), admin, api.CreateSkillInput{
+		Name: "Market Draft", Scope: api.SkillScopeMarketplace, Status: api.StatusDraft,
+		Files: []api.SkillFileInput{{Path: "SKILL.md", Content: "Unpublished market."}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherDraft, err := f.Create(context.Background(), other, api.CreateSkillInput{
+		Name: "Other Draft", Scope: api.SkillScopeUser, Status: api.StatusDraft,
+		Files: []api.SkillFileInput{{Path: "SKILL.md", Content: "Other user draft."}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -278,17 +343,25 @@ func TestResolveDeduplicatesAndSkipsDraftAndDangling(t *testing.T) {
 	fs.defaults = []api.AgentSkillDefault{
 		{Scope: api.DefaultScopeGlobal, SkillID: pub.ID, Enabled: true, SortOrder: 1},
 		{Scope: api.DefaultScopeDrama, SkillID: "deleted-skill", Enabled: true, SortOrder: 2},
+		{Scope: api.DefaultScopeDrama, SkillID: marketDraft.ID, Enabled: true, SortOrder: 3},
 	}
-	fs.added = []string{pub.ID, draft.ID}
+	fs.added = []string{pub.ID, draft.ID, disabledUser.ID, marketDraft.ID, otherDraft.ID}
 
 	snap, err := f.Resolve(context.Background(), user, api.DefaultScopeDrama)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if len(snap.Items) != 1 || snap.Items[0].SkillID != pub.ID || snap.Items[0].Source != api.ResolvedSourceDefault {
-		t.Fatalf("unexpected resolved snapshot: %+v", snap)
+	if len(snap.Items) != 2 {
+		t.Fatalf("expected 2 resolved items (default pub + owner draft user), got %+v", snap.Items)
 	}
-	if snap.EstimatedTokens == 0 || snap.TotalBytes != int64(len("Use close-up shots.")) {
-		t.Fatalf("unexpected byte/token estimate: %+v", snap)
+	if snap.Items[0].SkillID != pub.ID || snap.Items[0].Source != api.ResolvedSourceDefault {
+		t.Fatalf("unexpected first item: %+v", snap.Items[0])
+	}
+	if snap.Items[1].SkillID != draft.ID || snap.Items[1].Source != api.ResolvedSourceUser {
+		t.Fatalf("unexpected second item: %+v", snap.Items[1])
+	}
+	wantBytes := int64(len("Use close-up shots.") + len("Draft instructions."))
+	if snap.EstimatedTokens == 0 || snap.TotalBytes != wantBytes {
+		t.Fatalf("unexpected byte/token estimate: %+v wantBytes=%d", snap, wantBytes)
 	}
 }

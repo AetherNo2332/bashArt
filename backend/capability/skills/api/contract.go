@@ -53,10 +53,11 @@ const (
 	InstallSourceZIP      = "zip"
 )
 
-// Pagination bounds.
+// Pagination and upload bounds.
 const (
-	DefaultPageSize = 20
-	MaxPageSize     = 100
+	DefaultPageSize     = 20
+	MaxPageSize         = 100
+	MaxUploadedZipBytes = 10 << 20
 )
 
 // Resolved skill origin markers.
@@ -217,6 +218,18 @@ type InstallSkillInput struct {
 	IconResourceID string           `json:"icon_resource_id,omitempty"`
 	CategoryID     string           `json:"category_id,omitempty"`
 	Files          []SkillFileInput `json:"files,omitempty"`
+}
+
+// InstallSkillZipInput installs a skill from an uploaded local ZIP archive.
+type InstallSkillZipInput struct {
+	Archive    []byte
+	Filename   string
+	Name       string
+	Summary    string
+	Slug       string
+	Path       string
+	Tags       []string
+	CategoryID string
 }
 
 // SaveSkillFilesInput replaces a skill's package files by creating a new version
@@ -406,6 +419,7 @@ type SkillCatalog interface {
 	UpdateSkill(ctx context.Context, principal identity.Principal, id string, in UpdateSkillInput) (SkillDetail, error)
 	DeleteSkill(ctx context.Context, principal identity.Principal, id string) error
 	InstallSkill(ctx context.Context, principal identity.Principal, in InstallSkillInput) (SkillDetail, error)
+	InstallSkillZip(ctx context.Context, principal identity.Principal, in InstallSkillZipInput) (SkillDetail, error)
 	MarkFavorite(ctx context.Context, principal identity.Principal, id string, favorite bool) (UserSkillState, error)
 	MarkAdded(ctx context.Context, principal identity.Principal, id string, added bool) (UserSkillState, error)
 	AssignLibraryCategory(ctx context.Context, principal identity.Principal, id string, categoryID string) (UserSkillState, error)

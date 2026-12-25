@@ -84,6 +84,8 @@ describe('skills 页面外壳（未接入回退）', () => {
     const { createRoot } = await import('react-dom/client')
     const { MemoryRouter } = await import('react-router-dom')
     const { initI18n, changeLocale } = await import('@/i18n')
+    const { createFakeDevicePorts } = await import('@/foundation/device')
+    const { DeviceProvider } = await import('@/shared/device/device-context')
     const { TooltipProvider } = await import('@/shared/ui/tooltip')
     const { SkillIdePage } = await import('./skill-ide-page')
     const en = (await import('../messages/en-US')).default
@@ -98,9 +100,13 @@ describe('skills 页面外壳（未接入回退）', () => {
       await act(async () => {
         root.render(
           createElement(
-            TooltipProvider,
-            null,
-            createElement(MemoryRouter, null, createElement(SkillIdePage, { skillId: 'skill-demo' })),
+            DeviceProvider,
+            { ports: createFakeDevicePorts() },
+            createElement(
+              TooltipProvider,
+              null,
+              createElement(MemoryRouter, null, createElement(SkillIdePage, { skillId: 'skill-demo' })),
+            ),
           ),
         )
       })
@@ -114,35 +120,6 @@ describe('skills 页面外壳（未接入回退）', () => {
     }
   })
 
-  test('PluginsPage 渲染分类栏与空态', async () => {
-    const { act, createElement } = await import('react')
-    const { createRoot } = await import('react-dom/client')
-    const { MemoryRouter } = await import('react-router-dom')
-    const { initI18n, changeLocale } = await import('@/i18n')
-    const { TooltipProvider } = await import('@/shared/ui/tooltip')
-    const { PluginsPage } = await import('./plugins-page')
-    const en = (await import('../messages/en-US')).default
-
-    await initI18n()
-    await changeLocale('en-US')
-    const host = win.document.createElement('div')
-    win.document.body.appendChild(host)
-    const root = createRoot(host as unknown as HTMLDivElement)
-
-    try {
-      await act(async () => {
-        root.render(
-          createElement(TooltipProvider, null, createElement(MemoryRouter, null, createElement(PluginsPage))),
-        )
-      })
-      expect(host.textContent).toContain(en['skills.plugins.title'])
-    } finally {
-      await act(async () => {
-        root.unmount()
-      })
-      host.remove()
-    }
-  })
 })
 
 describe('SkillCard 个人库分类选择', () => {
@@ -167,6 +144,7 @@ describe('SkillCard 个人库分类选择', () => {
       summary: '',
       description: '',
       kind: 'user',
+      status: 'draft' as const,
       isPrivate: false,
       isAdded: false,
       isFavorite: false,
@@ -191,6 +169,7 @@ describe('SkillCard 个人库分类选择', () => {
               onToggleAdded: noop,
               onToggleFavorite: noop,
               onEdit: noop,
+              onDelete: noop,
               onOpenWorkbench: noop,
               personalCategories: [{ id: 'c1', name: 'Scripts', scope: 'personal', count: 0 }],
               onSetLibraryCategory: noop,
@@ -202,6 +181,7 @@ describe('SkillCard 个人库分类选择', () => {
               onToggleAdded: noop,
               onToggleFavorite: noop,
               onEdit: noop,
+              onDelete: noop,
               onOpenWorkbench: noop,
             }),
           ),

@@ -54,6 +54,10 @@ type remoteFetcher interface {
 	FetchSkill(ctx context.Context, req api.RemoteFetchRequest) (api.RemoteSkillPackage, error)
 }
 
+type packageExtractor interface {
+	ExtractZIP(archive []byte, filename, subdir string) (api.RemoteSkillPackage, error)
+}
+
 // Deps is the skill subpackage's complete dependency statement.
 type Deps struct {
 	Store      store
@@ -62,16 +66,18 @@ type Deps struct {
 	Audit      audit.Sink
 	Authorizer authorizer
 	Remote     remoteFetcher
+	Extractor  packageExtractor
 }
 
 // T is the skill invariant facade. All fields are immutable after New.
 type T struct {
-	store  store
-	clock  clock
-	idGen  idGen
-	audit  audit.Sink
-	authz  authorizer
-	remote remoteFetcher
+	store     store
+	clock     clock
+	idGen     idGen
+	audit     audit.Sink
+	authz     authorizer
+	remote    remoteFetcher
+	extractor packageExtractor
 }
 
 // New validates required ports and freezes them.
@@ -87,12 +93,13 @@ func New(deps Deps) (*T, error) {
 		return nil, internal.Invalid("skill: Deps.Authorizer is required")
 	}
 	return &T{
-		store:  deps.Store,
-		clock:  deps.Clock,
-		idGen:  deps.IDGen,
-		audit:  deps.Audit,
-		authz:  deps.Authorizer,
-		remote: deps.Remote,
+		store:     deps.Store,
+		clock:     deps.Clock,
+		idGen:     deps.IDGen,
+		audit:     deps.Audit,
+		authz:     deps.Authorizer,
+		remote:    deps.Remote,
+		extractor: deps.Extractor,
 	}, nil
 }
 
@@ -297,6 +304,59 @@ func (t *T) Install(ctx context.Context, principal identity.Principal, in api.In
 		return api.SkillDetail{}, err
 	}
 	return t.createWithFiles(ctx, principal, api.SkillScopeUser, api.StatusDraft, slug, validName, validSummary, normTags, in.IconResourceID, in.CategoryID, versionLabel, filesIn, "skills.install")
+}
+
+// InstallZip creates a user skill from an uploaded local ZIP archive using the
+// injected PackageExtractor.
+func (t *T) InstallZip(ctx context.Context, principal identity.Principal, in api.InstallSkillZipInput) (api.SkillDetail, error) {
+	if err := t.authorizeSelf(ctx, principal, identity.CapWrite, ""); err != nil {
+		return api.SkillDetail{}, err
+	}
+	if t.extractor == nil {
+		return api.SkillDetail{}, fmt.Errorf("%w: zip upload install requires a configured PackageExtractor", api.ErrUnsupported)
+	}
+	if len(in.Archive) == 0 {
+		return api.SkillDetail{}, internal.Invalid("zip archive is required")
+	}
+	if int64(len(in.Archive)) > api.MaxUploadedZipBytes {
+		return api.SkillDetail{}, internal.Invalid("zip archive exceeds %d bytes", api.MaxUploadedZipBytes)
+	}
+	pkg, err := t.extractor.ExtractZIP(in.Archive, strings.TrimSpace(in.Filename), strings.TrimSpace(in.Path))
+	if err != nil {
+		if errors.Is(err, api.ErrUnsupported) || errors.Is(err, api.ErrInvalidRequest) || errors.Is(err, api.ErrNotFound) {
+			return api.SkillDetail{}, err
+		}
+		return api.SkillDetail{}, fmt.Errorf("%w: zip extract failed: %v", api.ErrInvalidRequest, err)
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		name = pkg.Name
+	}
+	summary := strings.TrimSpace(in.Summary)
+	if summary == "" {
+		summary = pkg.Summary
+	}
+	slug := strings.TrimSpace(in.Slug)
+	if slug == "" {
+		slug = pkg.Slug
+	}
+	tags := in.Tags
+	if len(tags) == 0 {
+		tags = pkg.Tags
+	}
+	validName, err := internal.ValidateName(name)
+	if err != nil {
+		return api.SkillDetail{}, err
+	}
+	validSummary, err := internal.ValidateSummary(summary)
+	if err != nil {
+		return api.SkillDetail{}, err
+	}
+	normTags, err := internal.NormalizeTags(tags)
+	if err != nil {
+		return api.SkillDetail{}, err
+	}
+	return t.createWithFiles(ctx, principal, api.SkillScopeUser, api.StatusDraft, slug, validName, validSummary, normTags, "", in.CategoryID, pkg.VersionLabel, pkg.Files, "skills.install.zip")
 }
 
 // Update updates metadata for a skill owned by principal.
@@ -536,10 +596,7 @@ func (t *T) Resolve(ctx context.Context, principal identity.Principal, scope str
 		if err != nil {
 			return api.ResolvedSkillsSnapshot{}, mapStoreErr(err)
 		}
-		if !ok || summary.Status != api.StatusPublished {
-			continue
-		}
-		if cand.source == api.ResolvedSourceUser && !internal.IsVisibleToCaller(summary, principal.UserID) {
+		if !ok || !internal.IsResolvableForCaller(summary, principal.UserID, cand.source) {
 			continue
 		}
 		versionID := strings.TrimSpace(cand.versionID)

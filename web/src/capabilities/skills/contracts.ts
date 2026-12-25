@@ -483,6 +483,16 @@ export interface InstallSkillRequest {
   files?: readonly SkillFileInput[]
 }
 
+export interface InstallSkillZipRequest {
+  file: Blob
+  filename?: string
+  name?: string
+  summary?: string
+  slug?: string
+  path?: string
+  categoryId?: string
+}
+
 export interface SkillCategoryCreateRequest {
   name: string
   sortOrder?: number

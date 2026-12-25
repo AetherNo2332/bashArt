@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { filterPlugins, filterSkills, paginateSkills, sortSkills } from './filters'
-import type { PluginItem, SkillItem } from './types'
+import { filterSkills, paginateSkills, sortSkills } from './filters'
+import type { SkillItem } from './types'
 
 function skill(over: Partial<SkillItem>): SkillItem {
   return {
@@ -12,6 +12,7 @@ function skill(over: Partial<SkillItem>): SkillItem {
     summary: '',
     description: '',
     kind: 'text',
+    status: 'published',
     isPrivate: false,
     isAdded: false,
     isFavorite: false,
@@ -21,27 +22,6 @@ function skill(over: Partial<SkillItem>): SkillItem {
     createdAt: 0,
     updatedAt: 0,
     files: [],
-    ...over,
-  }
-}
-
-function plugin(over: Partial<PluginItem>): PluginItem {
-  return {
-    id: 'p',
-    name: '',
-    version: '1.0.0',
-    description: '',
-    source: 'official',
-    trusted: true,
-    status: 'enabled',
-    categories: [],
-    contributionType: '',
-    entryPosition: '',
-    capabilityTags: [],
-    publishedAt: null,
-    updatedAt: null,
-    blockedReason: null,
-    manifestFields: [],
     ...over,
   }
 }
@@ -101,19 +81,5 @@ describe('技能分页', () => {
     const page = paginateSkills(items, 99, 10)
     expect(page.page).toBe(2)
     expect(page.items).toHaveLength(2)
-  })
-})
-
-describe('插件目录过滤', () => {
-  test('按状态 / 来源 / 分类 / 关键词过滤', () => {
-    const items = [
-      plugin({ id: 'a', status: 'enabled', source: 'official', categories: ['text'], capabilityTags: ['ocr'] }),
-      plugin({ id: 'b', status: 'disabled', source: 'custom', categories: ['image'], capabilityTags: ['crop'] }),
-    ]
-    expect(filterPlugins(items, { category: null, status: 'enabled', source: 'all', keyword: '' })).toHaveLength(1)
-    expect(filterPlugins(items, { category: 'image', status: 'all', source: 'all', keyword: '' })).toHaveLength(1)
-    expect(filterPlugins(items, { category: null, status: 'all', source: 'custom', keyword: '' })).toHaveLength(1)
-    expect(filterPlugins(items, { category: null, status: 'all', source: 'all', keyword: 'ocr' })).toHaveLength(1)
-    expect(filterPlugins(items, { category: null, status: 'all', source: 'all', keyword: 'zoom' })).toHaveLength(0)
   })
 })

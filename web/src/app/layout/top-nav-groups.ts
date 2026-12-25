@@ -1,5 +1,4 @@
 import {
-  Blocks,
   Film,
   History,
   Image,
@@ -22,7 +21,7 @@ export interface TopNavItem {
 
 /**
  * 入口 → 已接路由守卫的公开特性开关。只登记已经有真实 `RequireFeature` /
- * 消费面门禁的域；`/plugins`、`/ecommerce` 等尚未落地壳域不在此制造假门控。
+ * 消费面门禁的域；`/ecommerce` 等尚未落地壳域不在此制造假门控。
  */
 export const TOP_NAV_ITEM_FEATURES: Readonly<Partial<Record<string, keyof PublicFeatures>>> = {
   '/projects': 'shortDramaEnabled',
@@ -65,7 +64,6 @@ export const TOP_NAV_GROUPS: readonly TopNavGroup[] = [
     labelKey: 'app.nav.group.resources',
     items: [
       { to: '/skills', labelKey: 'app.nav.skills', icon: Sparkles },
-      { to: '/plugins', labelKey: 'app.nav.plugins', icon: Blocks },
       { to: '/assets', labelKey: 'app.nav.assets', icon: Images },
     ],
   },

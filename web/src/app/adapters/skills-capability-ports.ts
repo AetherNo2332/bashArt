@@ -6,13 +6,14 @@ import type {
   SkillsAdapter,
   SkillSummaryDTO,
 } from '@/capabilities/skills'
-import {
-  createUnavailableSkillsPorts,
-  type SkillItem,
-  type SkillLibraryCategory,
-  type SkillPackageFile,
-  type SkillScope,
-  type SkillsPorts,
+import type {
+  SkillItem,
+  SkillLibraryCategory,
+  SkillListQuery,
+  SkillListResult,
+  SkillPackageFile,
+  SkillScope,
+  SkillsPorts,
 } from '@/features/skills'
 
 type SkillInstallDraft = Parameters<SkillsPorts['installSkill']>[0]
@@ -21,8 +22,6 @@ type SkillEditorDraft = Parameters<SkillsPorts['updateSkill']>[1]
 export interface SkillsCapabilityPortsOptions {
   /** 当前登录账号 user_id；用于派生 `isOwner` 并随账号切换重建端口。 */
   accountScope: string
-  /** 插件中心等未纳入 capability/skills 的轴诚实回退到此端口。 */
-  fallback?: SkillsPorts
 }
 
 const SCOPE_TO_QUERY: Readonly<Record<SkillScope, SkillQueryScope>> = {
@@ -155,18 +154,16 @@ function mapSkillDto(
   return {
     id: dto.id,
     name: dto.name,
-    // 后端 SkillSummaryDTO 仅含 ownerUserId，无作者昵称投影。
     author: dto.ownerUserId,
-    // 优先使用技能自身 categoryId（与 UpdateSkillRequest 对齐），缺失时回退个人 libraryCategoryId。
     category: dto.categoryId || dto.libraryCategoryId || '',
     libraryCategoryId: dto.libraryCategoryId,
     summary: dto.summary,
     description: entry ? entry.content : dto.summary,
     kind: dto.scope,
+    status: dto.status,
     isPrivate: dto.scope === 'user',
     isAdded: dto.isAdded,
     isFavorite: dto.isFavorite,
-    // 后端列表/详情不返回全局点赞数与加入数，保持诚实 0。
     likeCount: 0,
     addedCount: 0,
     isOwner: accountScope !== '' && dto.ownerUserId === accountScope,
@@ -187,36 +184,27 @@ function buildInstallRequest(draft: SkillInstallDraft): InstallSkillRequest {
   if (draft.categoryId) req.categoryId = draft.categoryId
   if (draft.mode === 'markdown') {
     req.content = draft.markdown
+    if (draft.name.trim()) req.name = draft.name.trim()
+    if (draft.summary.trim()) req.summary = draft.summary.trim()
+  } else if (draft.mode === 'blank') {
+    req.name = draft.name.trim()
+    if (draft.summary.trim()) req.summary = draft.summary.trim()
   } else if (draft.mode === 'github') {
-    req.url = draft.githubUrl
-    if (draft.githubRef) req.ref = draft.githubRef
-    if (draft.githubSubdir) req.path = draft.githubSubdir
+    req.url = draft.githubUrl.trim()
+    if (draft.githubRef.trim()) req.ref = draft.githubRef.trim()
+    if (draft.githubSubdir.trim()) req.path = draft.githubSubdir.trim()
   }
   return req
 }
 
 /**
  * skills 能力包 → skills 域端口翻译（装配层薄转发）。
- *
- * 诚实口径与已记录缺口：
- * - `available: true` 仅覆盖技能库 / IDE 读写作轴；插件中心不属于 `capability/skills`，
- *   `listPlugins` / `setPluginEnabled` / `savePluginSettings` 原样委托给 `fallback`；
- * - `saveSkillFiles` 遇 409 / `kind: 'conflict'` 返回 `{ revision: '', conflict: true }`；
- *   遇 501 / `kind: 'unsupported'` 等其它错误原样抛出，不伪造成功；
- * - `saveSkillFiles` 返回的 `revision` 携带后端 `versionId`，以匹配 IDE 后续
- *   `base_version_id` 乐观并发检查；并在 `getSkillDetail` / `readSkillFiles` 读取时缓存
- *   最新 `versionId` 供首次未传 `baseVersionId` 的保存回落；
- * - `updateSkill` 仅提交元数据（`name` / `summary` / `categoryId`）；指令正文归技能包文件，
- *   需经 IDE `saveSkillFiles` 修改；
- * - `installSkill` 不透传 `visibility` / `autoSync`（后端 `InstallSkillInput` 无对应字段）。
  */
 export function createSkillsCapabilityPorts(
   adapter: SkillsAdapter,
   options: SkillsCapabilityPortsOptions,
 ): SkillsPorts {
   const accountScope = options.accountScope
-  const fallback = options.fallback ?? createUnavailableSkillsPorts()
-  // 记录每个技能最近一次从服务端读到/写回的 versionId，供 IDE 首次空令牌保存对齐 base_version_id。
   const versionBySkill = new Map<string, string>()
 
   const rememberVersion = (skillId: string, versionId: string | undefined): void => {
@@ -228,10 +216,28 @@ export function createSkillsCapabilityPorts(
     available: true,
     accountScope,
 
-    async listSkills(scope: SkillScope, signal?: AbortSignal): Promise<SkillItem[]> {
-      const page = await adapter.listSkills({ scope: SCOPE_TO_QUERY[scope] }, signal)
+    async listSkills(query: SkillListQuery, signal?: AbortSignal): Promise<SkillListResult> {
+      const page = await adapter.listSkills(
+        {
+          scope: SCOPE_TO_QUERY[query.scope],
+          ...(query.keyword?.trim() ? { keyword: query.keyword.trim() } : {}),
+          ...(query.categoryId ? { categoryId: query.categoryId } : {}),
+          ...(query.page !== undefined ? { page: query.page } : {}),
+          ...(query.pageSize !== undefined ? { pageSize: query.pageSize } : {}),
+        },
+        signal,
+      )
       for (const item of page.items) rememberVersion(item.id, item.currentVersionId)
-      return page.items.map((item) => mapSkillDto(item, accountScope))
+      return {
+        items: page.items.map((item) => mapSkillDto(item, accountScope)),
+        total: page.total,
+        counts: {
+          public: page.counts.marketplace,
+          mine: page.counts.mine,
+          created: page.counts.created,
+          favorites: page.counts.favorites,
+        },
+      }
     },
 
     async getSkillDetail(skillId: string, signal?: AbortSignal): Promise<SkillItem | null> {
@@ -254,6 +260,26 @@ export function createSkillsCapabilityPorts(
       return { skillId: detail.id }
     },
 
+    async installSkillZip(
+      file: File,
+      zipOptions?: { categoryId?: string | null; path?: string; name?: string; summary?: string },
+      signal?: AbortSignal,
+    ): Promise<{ skillId: string } | null> {
+      const detail = await adapter.installSkillZip(
+        {
+          file,
+          filename: file.name,
+          ...(zipOptions?.categoryId ? { categoryId: zipOptions.categoryId } : {}),
+          ...(zipOptions?.path?.trim() ? { path: zipOptions.path.trim() } : {}),
+          ...(zipOptions?.name?.trim() ? { name: zipOptions.name.trim() } : {}),
+          ...(zipOptions?.summary?.trim() ? { summary: zipOptions.summary.trim() } : {}),
+        },
+        signal,
+      )
+      rememberVersion(detail.id, detail.currentVersionId)
+      return { skillId: detail.id }
+    },
+
     async updateSkill(
       skillId: string,
       draft: SkillEditorDraft,
@@ -270,6 +296,11 @@ export function createSkillsCapabilityPorts(
       )
       rememberVersion(detail.id, detail.currentVersionId)
       return true
+    },
+
+    async deleteSkill(skillId: string, signal?: AbortSignal): Promise<void> {
+      await adapter.deleteSkill(skillId, signal)
+      versionBySkill.delete(skillId)
     },
 
     async toggleFavorite(
@@ -330,9 +361,22 @@ export function createSkillsCapabilityPorts(
           id: category.id,
           name: category.name,
           scope: 'personal',
-          // 后端个人分类 DTO 不含计数列，保持诚实 0。
           count: 0,
         }))
+    },
+
+    async createCategory(name: string, signal?: AbortSignal): Promise<SkillLibraryCategory> {
+      const created = await adapter.createCategory({ name: name.trim() }, signal)
+      return {
+        id: created.id,
+        name: created.name,
+        scope: 'personal',
+        count: 0,
+      }
+    },
+
+    async deleteCategory(categoryId: string, signal?: AbortSignal): Promise<void> {
+      await adapter.deleteCategory(categoryId, signal)
     },
 
     async readSkillFiles(skillId: string, signal?: AbortSignal): Promise<SkillPackageFile[]> {
@@ -366,10 +410,5 @@ export function createSkillsCapabilityPorts(
         throw err
       }
     },
-
-    listPlugins: (signal) => fallback.listPlugins(signal),
-    setPluginEnabled: (pluginId, enabled, signal) =>
-      fallback.setPluginEnabled(pluginId, enabled, signal),
-    savePluginSettings: (settings, signal) => fallback.savePluginSettings(settings, signal),
   }
 }

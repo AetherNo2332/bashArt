@@ -47,7 +47,7 @@ describe('路由路径 → 域解析', () => {
     expect(resolveRouteFeature('/projects')).toBe('drama')
     expect(resolveRouteFeature('/projects/p1/e/e2')).toBe('drama')
     expect(resolveRouteFeature('/toolbox/video')).toBe('workbench')
-    expect(resolveRouteFeature('/plugins')).toBe('skills')
+    expect(resolveRouteFeature('/skills')).toBe('skills')
     expect(resolveRouteFeature('/skills/s1/edit')).toBe('skills')
     expect(resolveRouteFeature('/settings')).toBe('account')
     expect(resolveRouteFeature('/admin/channels')).toBe('admin')
@@ -59,6 +59,7 @@ describe('路由路径 → 域解析', () => {
   test('尾斜杠等价；未知路径返回 null（404 不预热任何域）', () => {
     expect(resolveRouteFeature('/projects/')).toBe('drama')
     expect(resolveRouteFeature('/no-such-page')).toBeNull()
+    expect(resolveRouteFeature('/plugins')).toBeNull()
     expect(resolveRouteFeature('/plugins/unknown')).toBeNull()
     expect(resolveRouteFeature('/plugins/eagle')).toBeNull()
   })

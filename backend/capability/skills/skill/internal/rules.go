@@ -524,3 +524,21 @@ func IsVisibleToCaller(skill api.SkillSummary, callerUserID string) bool {
 	return (skill.Scope == api.SkillScopeSystem || skill.Scope == api.SkillScopeMarketplace) &&
 		skill.Status == api.StatusPublished
 }
+
+// IsResolvableForCaller reports whether a skill may enter the caller's Agent
+// runtime prompt snapshot. Disabled skills never resolve. Defaults and skills
+// owned by others require StatusPublished; a caller's own user-scoped skill may
+// also resolve while in StatusDraft so personal skills work immediately without
+// marketplace publication.
+func IsResolvableForCaller(skill api.SkillSummary, callerUserID, source string) bool {
+	if skill.Status == api.StatusDisabled {
+		return false
+	}
+	if source == api.ResolvedSourceUser {
+		if skill.Scope == api.SkillScopeUser && callerUserID != "" && skill.OwnerUserID == callerUserID {
+			return skill.Status == api.StatusDraft || skill.Status == api.StatusPublished
+		}
+		return skill.Status == api.StatusPublished && IsVisibleToCaller(skill, callerUserID)
+	}
+	return skill.Status == api.StatusPublished
+}

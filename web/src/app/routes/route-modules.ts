@@ -243,7 +243,6 @@ export const SkillsPage = componentFrom<'skills', SkillsPageProps>('skills', asy
       () =>
         capabilityPorts.createSkillsCapabilityPorts(runtime.appSkillsAdapter, {
           accountScope,
-          fallback: module.createUnavailableSkillsPorts(),
         }),
       [accountScope],
     )
@@ -259,14 +258,12 @@ export const SkillIdePage = componentFrom<'skills', SkillIdePageProps>('skills',
       () =>
         capabilityPorts.createSkillsCapabilityPorts(runtime.appSkillsAdapter, {
           accountScope,
-          fallback: module.createUnavailableSkillsPorts(),
         }),
       [accountScope],
     )
     return createElement(module.SkillIdePage, { ...props, ports: props.ports ?? ports })
   }
 })
-export const PluginsPage = componentFrom('skills', (module) => module.PluginsPage)
 
 // ecommerce
 export const EcommercePage = componentFrom('ecommerce', (module) => module.EcommercePage)
@@ -513,7 +510,7 @@ const FEATURE_PAGES: Readonly<Record<FeatureKey, readonly Preloadable[]>> = {
   assets: [AssetsPage],
   tasks: [TasksPage],
   workbench: [ImageWorkbenchPage, VideoWorkbenchPage],
-  skills: [SkillsPage, SkillIdePage, PluginsPage],
+  skills: [SkillsPage, SkillIdePage],
   ecommerce: [EcommercePage],
   account: [SettingsPage],
   affiliate: [ReferralPage],

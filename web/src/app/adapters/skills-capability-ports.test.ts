@@ -6,7 +6,6 @@ import type {
   SkillsError,
   SkillSummaryDTO,
 } from '@/capabilities/skills'
-import type { PluginItem, SkillsPorts } from '@/features/skills'
 import { createSkillsCapabilityPorts } from './skills-capability-ports'
 
 function makeSummary(overrides: Partial<SkillSummaryDTO> = {}): SkillSummaryDTO {
@@ -89,6 +88,7 @@ function makeAdapter(overrides: Partial<SkillsAdapter> = {}): SkillsAdapter {
     updateSkill: unused,
     deleteSkill: unused,
     installSkill: unused,
+    installSkillZip: unused,
     readSkillFiles: unused,
     saveSkillFiles: unused,
     favoriteSkill: unused,
@@ -153,10 +153,20 @@ describe('createSkillsCapabilityPorts', () => {
     })
 
     const ports = createSkillsCapabilityPorts(adapter, { accountScope: 'user-1' })
-    const items = await ports.listSkills('public')
+    const result = await ports.listSkills({
+      scope: 'public',
+      keyword: 'draft',
+      categoryId: 'cat-1',
+      page: 2,
+      pageSize: 40,
+    })
 
-    expect(queries).toEqual([{ scope: 'marketplace' }])
-    expect(items).toEqual([
+    expect(queries).toEqual([
+      { scope: 'marketplace', keyword: 'draft', categoryId: 'cat-1', page: 2, pageSize: 40 },
+    ])
+    expect(result.total).toBe(2)
+    expect(result.counts).toEqual({ public: 1, mine: 1, created: 1, favorites: 1 })
+    expect(result.items).toEqual([
       {
         id: 's-own',
         name: 'Writer',
@@ -166,6 +176,7 @@ describe('createSkillsCapabilityPorts', () => {
         summary: 'Draft scenes',
         description: 'Draft scenes',
         kind: 'user',
+        status: 'published',
         isPrivate: true,
         isAdded: false,
         isFavorite: true,
@@ -185,6 +196,7 @@ describe('createSkillsCapabilityPorts', () => {
         summary: 'Draft scenes',
         description: 'Draft scenes',
         kind: 'marketplace',
+        status: 'published',
         isPrivate: false,
         isAdded: true,
         isFavorite: false,
@@ -197,7 +209,7 @@ describe('createSkillsCapabilityPorts', () => {
       },
     ])
 
-    await ports.listSkills('favorites')
+    await ports.listSkills({ scope: 'favorites' })
     expect(queries[1]).toEqual({ scope: 'favorites' })
   })
 
@@ -214,7 +226,7 @@ describe('createSkillsCapabilityPorts', () => {
       },
     })
     const ports = createSkillsCapabilityPorts(adapter, { accountScope: '' })
-    const [item] = await ports.listSkills('mine')
+    const { items: [item] } = await ports.listSkills({ scope: 'mine' })
     expect(item?.isOwner).toBe(false)
   })
 
@@ -249,15 +261,17 @@ describe('createSkillsCapabilityPorts', () => {
     expect(await ports.getSkillDetail('missing')).toBeNull()
   })
 
-  test('installSkill 映射 markdown 与 github 来源；501 unsupported 原样抛出不伪造成功', async () => {
+  test('installSkill 映射 markdown / blank / github 来源；installSkillZip 透传本地文件', async () => {
     const calls: unknown[] = []
+    const zipCalls: unknown[] = []
     const adapter = makeAdapter({
       async installSkill(input) {
         calls.push(input)
-        if (input.source === 'zip') {
-          throw makeSkillsError('unsupported', 501, 'skills.unsupported')
-        }
         return makeDetail({ id: `installed-${input.source}` })
+      },
+      async installSkillZip(input) {
+        zipCalls.push({ filename: input.filename, path: input.path, categoryId: input.categoryId })
+        return makeDetail({ id: 'installed-zip' })
       },
     })
     const ports = createSkillsCapabilityPorts(adapter, { accountScope: 'user-1' })
@@ -266,30 +280,55 @@ describe('createSkillsCapabilityPorts', () => {
       await ports.installSkill({
         mode: 'markdown',
         categoryId: 'cat-2',
-        visibility: 'private',
+        name: '',
+        summary: '',
         markdown: '# Demo',
+        zipFile: null,
+        zipSubdir: '',
         githubUrl: '',
         githubRef: '',
         githubSubdir: '',
-        autoSync: false,
       }),
     ).toEqual({ skillId: 'installed-markdown' })
 
     expect(
       await ports.installSkill({
+        mode: 'blank',
+        categoryId: null,
+        name: 'Starter',
+        summary: 'Short desc',
+        markdown: '',
+        zipFile: null,
+        zipSubdir: '',
+        githubUrl: '',
+        githubRef: '',
+        githubSubdir: '',
+      }),
+    ).toEqual({ skillId: 'installed-blank' })
+
+    expect(
+      await ports.installSkill({
         mode: 'github',
         categoryId: null,
-        visibility: 'public',
+        name: '',
+        summary: '',
         markdown: '',
+        zipFile: null,
+        zipSubdir: '',
         githubUrl: 'https://github.com/org/repo',
         githubRef: 'main',
         githubSubdir: 'skills/demo',
-        autoSync: true,
       }),
     ).toEqual({ skillId: 'installed-github' })
 
+    const archive = new File(['PK'], 'bundle.zip', { type: 'application/zip' })
+    expect(
+      await ports.installSkillZip(archive, { categoryId: 'cat-3', path: 'skills/sub' }),
+    ).toEqual({ skillId: 'installed-zip' })
+
     expect(calls).toEqual([
       { source: 'markdown', categoryId: 'cat-2', content: '# Demo' },
+      { source: 'blank', name: 'Starter', summary: 'Short desc' },
       {
         source: 'github',
         url: 'https://github.com/org/repo',
@@ -297,19 +336,9 @@ describe('createSkillsCapabilityPorts', () => {
         path: 'skills/demo',
       },
     ])
-
-    await expect(
-      ports.installSkill({
-        mode: 'zip',
-        categoryId: null,
-        visibility: 'private',
-        markdown: '',
-        githubUrl: '',
-        githubRef: '',
-        githubSubdir: '',
-        autoSync: false,
-      }),
-    ).rejects.toMatchObject({ kind: 'unsupported', status: 501 })
+    expect(zipCalls).toEqual([
+      { filename: 'bundle.zip', path: 'skills/sub', categoryId: 'cat-3' },
+    ])
   })
 
   test('updateSkill / toggleFavorite / toggleAdded 真实转发并返回服务端状态', async () => {
@@ -367,7 +396,6 @@ describe('createSkillsCapabilityPorts', () => {
         name: 'Renamed',
         categoryId: 'cat-9',
         summary: 'Updated',
-        instructions: '# Ignored by metadata endpoint',
       }),
     ).toBe(true)
     expect(updateCalls).toEqual([
@@ -532,60 +560,37 @@ describe('createSkillsCapabilityPorts', () => {
     })
   })
 
-  test('插件方法诚实委托给 fallback', async () => {
-    const samplePlugin: PluginItem = {
-      id: 'pl-1',
-      name: 'Demo',
-      version: '1.0.0',
-      description: 'demo',
-      source: 'official',
-      trusted: true,
-      status: 'enabled',
-      categories: ['text'],
-      contributionType: 'panel',
-      entryPosition: 'sidebar',
-      capabilityTags: [],
-      publishedAt: null,
-      updatedAt: null,
-      blockedReason: null,
-      manifestFields: [],
-    }
+  test('deleteSkill / createCategory / deleteCategory 真实转发', async () => {
     const calls: string[] = []
-    const fallback: SkillsPorts = {
-      available: false,
-      accountScope: 'fallback',
-      listSkills: async () => [],
-      getSkillDetail: async () => null,
-      installSkill: async () => null,
-      updateSkill: async () => false,
-      toggleFavorite: async (_id, fav) => fav,
-      toggleAdded: async (_id, added) => added,
-      setLibraryCategory: async (_skillId, categoryId) => ({ libraryCategoryId: categoryId }),
-      listCategories: async () => [],
-      readSkillFiles: async () => [],
-      saveSkillFiles: async () => null,
-      async listPlugins() {
-        calls.push('listPlugins')
-        return [samplePlugin]
+    const adapter = makeAdapter({
+      async deleteSkill(skillId) {
+        calls.push(`deleteSkill:${skillId}`)
       },
-      async setPluginEnabled(pluginId, enabled) {
-        calls.push(`setPluginEnabled:${pluginId}:${String(enabled)}`)
-        return !enabled
+      async createCategory(input) {
+        calls.push(`createCategory:${input.name}`)
+        return {
+          id: 'cat-new',
+          userId: 'user-1',
+          name: input.name,
+          sortOrder: 0,
+          createdAt: '2026-12-26T00:00:00Z',
+          updatedAt: '2026-12-26T00:00:00Z',
+        }
       },
-      async savePluginSettings(settings) {
-        calls.push(`savePluginSettings:${settings.pluginId}`)
-        return true
+      async deleteCategory(categoryId) {
+        calls.push(`deleteCategory:${categoryId}`)
       },
-    }
-
-    const ports = createSkillsCapabilityPorts(makeAdapter(), {
-      accountScope: 'user-1',
-      fallback,
     })
+    const ports = createSkillsCapabilityPorts(adapter, { accountScope: 'user-1' })
 
-    expect(await ports.listPlugins()).toEqual([samplePlugin])
-    expect(await ports.setPluginEnabled('pl-1', true)).toBe(false)
-    expect(await ports.savePluginSettings({ pluginId: 'pl-1', values: {} })).toBe(true)
-    expect(calls).toEqual(['listPlugins', 'setPluginEnabled:pl-1:true', 'savePluginSettings:pl-1'])
+    await ports.deleteSkill('skill-1')
+    expect(await ports.createCategory('  Scripts  ')).toEqual({
+      id: 'cat-new',
+      name: 'Scripts',
+      scope: 'personal',
+      count: 0,
+    })
+    await ports.deleteCategory('cat-new')
+    expect(calls).toEqual(['deleteSkill:skill-1', 'createCategory:Scripts', 'deleteCategory:cat-new'])
   })
 })

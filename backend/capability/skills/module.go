@@ -35,6 +35,7 @@ func New(deps api.Deps) (*Module, error) {
 		Audit:      deps.Audit,
 		Authorizer: deps.Authorizer,
 		Remote:     deps.RemoteFetcher,
+		Extractor:  deps.PackageExtractor,
 	})
 	if err != nil {
 		return nil, err
@@ -89,6 +90,11 @@ func (m *Module) DeleteSkill(ctx context.Context, principal identity.Principal, 
 // InstallSkill installs a skill from markdown, blank starter, or a wired remote fetcher.
 func (m *Module) InstallSkill(ctx context.Context, principal identity.Principal, in api.InstallSkillInput) (api.SkillDetail, error) {
 	return m.skill.Install(ctx, principal, in)
+}
+
+// InstallSkillZip installs a skill from an uploaded local ZIP archive.
+func (m *Module) InstallSkillZip(ctx context.Context, principal identity.Principal, in api.InstallSkillZipInput) (api.SkillDetail, error) {
+	return m.skill.InstallZip(ctx, principal, in)
 }
 
 // MarkFavorite toggles the caller's favorite state for a visible skill.

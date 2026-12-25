@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Upload } from 'lucide-react'
 import { useT } from '@/i18n/react'
@@ -5,8 +6,8 @@ import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Segmented } from '@/shared/ui/segmented'
 import { Select } from '@/shared/ui/select'
-import { Switch } from '@/shared/ui/switch'
 import { Textarea } from '@/shared/ui/textarea'
+import { cn } from '@/shared/ui/cn'
 import type { SkillInstallSession } from '../hooks/use-skill-install'
 import type { SkillLibraryCategory, SkillInstallMode } from '../model/types'
 
@@ -15,25 +16,29 @@ export interface SkillInstallModalProps {
   categories: SkillLibraryCategory[]
 }
 
-/** 安装技能弹窗：Markdown / ZIP / GitHub 三来源外壳；分类、可见性字段齐备，提交走端口占位。 */
+/** 安装技能弹窗：Markdown / 从空白创建 / 本地 ZIP 上传 / GitHub 四来源。 */
 export function SkillInstallModal(props: SkillInstallModalProps) {
   const t = useT()
   const { install, categories } = props
-  const { draft, unavailable, submitting } = install
+  const { draft, unavailable, submitting, error } = install
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [dragOver, setDragOver] = useState(false)
 
   if (!install.open) return null
 
   const modeOptions: { value: SkillInstallMode; label: string }[] = [
     { value: 'markdown', label: t('skills.install.mode.markdown') },
+    { value: 'blank', label: t('skills.install.mode.blank') },
     { value: 'zip', label: t('skills.install.mode.zip') },
     { value: 'github', label: t('skills.install.mode.github') },
   ]
 
   const categoryOptions = categories.map((category) => ({ value: category.id, label: category.name }))
-  const visibilityOptions = [
-    { value: 'public', label: t('skills.install.visibility.public') },
-    { value: 'private', label: t('skills.install.visibility.private') },
-  ]
+
+  const pickFile = (fileList: FileList | null) => {
+    const file = fileList?.[0] ?? null
+    if (file !== null) install.patchDraft({ zipFile: file })
+  }
 
   return (
     <Dialog.Root open={install.open} onOpenChange={(next) => (next ? undefined : install.closeModal())}>
@@ -52,25 +57,100 @@ export function SkillInstallModal(props: SkillInstallModalProps) {
             />
 
             {draft.mode === 'markdown' ? (
-              <label className="flex flex-col gap-1.5">
-                <span className="text-label text-muted">{t('skills.install.markdownLabel')}</span>
-                <Textarea
-                  rows={8}
-                  disabled={unavailable}
-                  placeholder={t('skills.install.markdownPlaceholder')}
-                  value={draft.markdown}
-                  onChange={(event) => install.patchDraft({ markdown: event.target.value })}
-                />
-              </label>
+              <div className="flex flex-col gap-2">
+                <label className="flex flex-col gap-1.5">
+                  <span className="text-label text-muted">{t('skills.install.markdownLabel')}</span>
+                  <Textarea
+                    rows={8}
+                    disabled={unavailable}
+                    placeholder={t('skills.install.markdownPlaceholder')}
+                    value={draft.markdown}
+                    onChange={(event) => install.patchDraft({ markdown: event.target.value })}
+                  />
+                </label>
+              </div>
+            ) : null}
+
+            {draft.mode === 'blank' ? (
+              <div className="flex flex-col gap-3">
+                <label className="flex flex-col gap-1.5">
+                  <span className="text-label text-muted">{t('skills.editor.name')}</span>
+                  <Input
+                    disabled={unavailable}
+                    value={draft.name}
+                    onChange={(event) => install.patchDraft({ name: event.target.value })}
+                  />
+                </label>
+                <label className="flex flex-col gap-1.5">
+                  <span className="text-label text-muted">{t('skills.editor.summary')}</span>
+                  <Textarea
+                    rows={3}
+                    disabled={unavailable}
+                    value={draft.summary}
+                    onChange={(event) => install.patchDraft({ summary: event.target.value })}
+                  />
+                </label>
+              </div>
             ) : null}
 
             {draft.mode === 'zip' ? (
-              <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-line-strong bg-sunken px-4 py-8">
-                <Upload className="size-6 text-faint" />
-                <p className="text-caption text-muted">{t('skills.install.zipHint')}</p>
-                <Button variant="outline" size="sm" disabled={unavailable}>
-                  {t('skills.install.mode.zip')}
-                </Button>
+              <div className="flex flex-col gap-3">
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onDragOver={(event) => {
+                    event.preventDefault()
+                    if (!unavailable) setDragOver(true)
+                  }}
+                  onDragLeave={() => setDragOver(false)}
+                  onDrop={(event) => {
+                    event.preventDefault()
+                    setDragOver(false)
+                    if (!unavailable) pickFile(event.dataTransfer.files)
+                  }}
+                  onClick={() => {
+                    if (!unavailable) fileInputRef.current?.click()
+                  }}
+                  onKeyDown={(event) => {
+                    if ((event.key === 'Enter' || event.key === ' ') && !unavailable) {
+                      event.preventDefault()
+                      fileInputRef.current?.click()
+                    }
+                  }}
+                  className={cn(
+                    'flex cursor-pointer flex-col items-center gap-2 rounded-lg border border-dashed border-line-strong bg-sunken px-4 py-8 transition-colors',
+                    dragOver && 'border-accent bg-accent-soft',
+                    unavailable && 'cursor-not-allowed opacity-60',
+                  )}
+                >
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".zip,application/zip"
+                    className="hidden"
+                    disabled={unavailable}
+                    onChange={(event) => {
+                      pickFile(event.target.files)
+                      event.target.value = ''
+                    }}
+                  />
+                  <Upload className="size-6 text-faint" />
+                  <p className="text-caption text-muted">
+                    {draft.zipFile ? draft.zipFile.name : t('skills.install.zipHint')}
+                  </p>
+                  <Button variant="outline" size="sm" type="button" disabled={unavailable}>
+                    {draft.zipFile ? t('skills.install.zipChange') : t('skills.install.zipPick')}
+                  </Button>
+                </div>
+                <label className="flex flex-col gap-1.5">
+                  <span className="text-label text-muted">{t('skills.install.githubSubdir')}</span>
+                  <Input
+                    disabled={unavailable}
+                    placeholder="skills/example"
+                    value={draft.zipSubdir}
+                    onChange={(event) => install.patchDraft({ zipSubdir: event.target.value })}
+                  />
+                </label>
               </div>
             ) : null}
 
@@ -103,18 +183,10 @@ export function SkillInstallModal(props: SkillInstallModalProps) {
                     />
                   </label>
                 </div>
-                <label className="flex items-center gap-2 text-ui text-fg">
-                  <Switch
-                    checked={draft.autoSync}
-                    disabled={unavailable}
-                    onCheckedChange={(checked) => install.patchDraft({ autoSync: checked })}
-                  />
-                  {t('skills.install.githubAutoSync')}
-                </label>
               </div>
             ) : null}
 
-            <div className="grid grid-cols-2 gap-3">
+            {categoryOptions.length > 0 ? (
               <label className="flex flex-col gap-1.5">
                 <span className="text-label text-muted">{t('skills.install.category')}</span>
                 <Select
@@ -125,15 +197,21 @@ export function SkillInstallModal(props: SkillInstallModalProps) {
                   onValueChange={(value) => install.patchDraft({ categoryId: value || null })}
                 />
               </label>
-              <label className="flex flex-col gap-1.5">
-                <span className="text-label text-muted">{t('skills.install.visibility')}</span>
-                <Segmented
-                  options={visibilityOptions}
-                  value={draft.visibility}
-                  onValueChange={(value) => install.patchDraft({ visibility: value as 'public' | 'private' })}
-                />
-              </label>
-            </div>
+            ) : null}
+
+            {error ? (
+              <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-caption text-danger">
+                {error === 'zip_required'
+                  ? t('skills.install.error.zipRequired')
+                  : error === 'name_required'
+                    ? t('skills.install.error.nameRequired')
+                    : error === 'markdown_required'
+                      ? t('skills.install.error.markdownRequired')
+                      : error === 'github_url_required'
+                        ? t('skills.install.error.githubUrlRequired')
+                        : t('skills.install.error.failed', { reason: error })}
+              </p>
+            ) : null}
 
             {unavailable ? (
               <p className="rounded-md bg-warning-soft px-3 py-2 text-caption text-warning">
