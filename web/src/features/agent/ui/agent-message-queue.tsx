@@ -12,7 +12,6 @@ import {
   X,
 } from 'lucide-react'
 import { useT } from '@/i18n/react'
-import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
 import { cn } from '@/shared/ui/cn'
 import { canPromoteQueueEntry, queueEntryBusy, queueShowsHeader } from '../model/queue'
@@ -30,7 +29,6 @@ export interface AgentMessageQueueProps {
   onEdit: (id: string, text: string) => void
   onPromote: (id: string) => void
   onRemove: (id: string) => void
-  onRetry: (id: string) => void
   onTogglePause: () => void
   /** 全局提交忙碌：条目操作钮禁用。 */
   busy?: boolean
@@ -171,22 +169,7 @@ export function AgentMessageQueue(props: AgentMessageQueueProps) {
                   {entry.dispatching || entry.status === 'sending' ? (
                     <span className="shrink-0 text-caption text-muted">{t('agent.queue.dispatching')}</span>
                   ) : entry.status === 'failed' ? (
-                    <div className="flex items-center gap-1">
-                      <span className="shrink-0 text-caption text-danger">{t('agent.queue.status.failed')}</span>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        className="size-7! rounded-md p-0 [&_svg]:size-3.5!"
-                        disabled={busy}
-                        onClick={() => props.onRemove(entry.id)}
-                        aria-label={t('agent.queue.remove')}
-                        title={t('agent.queue.remove')}
-                        onMouseDown={stopPointer}
-                        onPointerDown={stopPointer}
-                      >
-                        <Trash2 className="size-3.5" />
-                      </Button>
-                    </div>
+                    <span className="shrink-0 text-caption text-danger">{t('agent.queue.status.failed')}</span>
                   ) : (
                     <div className="flex items-center gap-0.5">
                       {!showsHeader ? (

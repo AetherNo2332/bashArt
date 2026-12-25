@@ -22,6 +22,11 @@ export interface SkillListResult {
   counts: Record<SkillScope, number>
 }
 
+export interface SkillFilesSnapshot {
+  files: SkillPackageFile[]
+  versionId: string
+}
+
 /**
  * skills 域端口（纯类型声明）。IO 一律经此注入，
  * 业务组件不直接访问 services / localStorage / localforage（守卫 G4）。
@@ -76,8 +81,8 @@ export interface SkillsPorts {
   /** 删除个人库分类。 */
   deleteCategory(categoryId: string, signal?: AbortSignal): Promise<void>
 
-  /** 工作台 IDE：读取技能包文件。 */
-  readSkillFiles(skillId: string, signal?: AbortSignal): Promise<SkillPackageFile[]>
+  /** 工作台 IDE：读取技能包文件及对应基线版本（原子快照）。 */
+  readSkillFiles(skillId: string, signal?: AbortSignal): Promise<SkillFilesSnapshot>
   /** 工作台 IDE：批量保存（带 baseVersionId 乐观并发）；冲突时 conflict=true。 */
   saveSkillFiles(
     skillId: string,

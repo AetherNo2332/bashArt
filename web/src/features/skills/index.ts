@@ -7,7 +7,8 @@ export { SkillsPage, SkillIdePage } from './ui'
 export type { SkillsPageProps, SkillIdePageProps } from './ui'
 export { createUnavailableSkillsPorts, UnavailableSkillsPortError } from './api'
 
-export type { SkillsPorts } from './model'
+export { EXT_TO_LANGUAGE, languageFromPath, mimeTypeFromLanguage } from './model'
+export type { SkillFilesSnapshot, SkillsPorts } from './model'
 export type {
   SkillItem,
   SkillInstallMode,

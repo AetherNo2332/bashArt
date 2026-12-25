@@ -23,9 +23,8 @@ import { SkillEditorDrawer } from './skill-editor-drawer'
 import { SkillInstallModal } from './skill-install-modal'
 
 const SORT_LABEL_KEY: Record<SkillSort, string> = {
-  mostAdded: 'skills.sort.mostAdded',
-  latest: 'skills.sort.latest',
   updated: 'skills.sort.updated',
+  latest: 'skills.sort.latest',
 }
 
 export interface SkillsPageProps {

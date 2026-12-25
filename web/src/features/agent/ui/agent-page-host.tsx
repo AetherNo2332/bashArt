@@ -207,7 +207,6 @@ export function AgentPageHost(props: AgentPageHostProps) {
         config={config}
         bindings={bindings}
         status={status}
-        skillsEnabled={true}
         pendingStartMessage={pendingStartMessage}
         autoFocusComposer={Boolean(props.start && targetSessionId === '')}
         onSelectSession={handleSelectSession}

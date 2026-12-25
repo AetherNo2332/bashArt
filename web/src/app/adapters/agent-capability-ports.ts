@@ -591,7 +591,7 @@ export function createAgentCapabilityPorts(
       const history = await management.sessionHistory(sessionId, { limit: 1 }, signal)
       const latest = history.runs[0]
       if (latest) {
-        if (Array.isArray(latest.skill_ids)) lastRunSkillIds = [...latest.skill_ids]
+        lastRunSkillIds = Array.isArray(latest.skill_ids) ? [...latest.skill_ids] : []
         run = toRunSummary(latest)
         try {
           const detail = await management.getRun(latest.id, signal)

@@ -83,7 +83,7 @@ export function SkillIdePage(props: SkillIdePageProps) {
         <Button
           variant="ghost"
           size="sm"
-          disabled={ide.readonly || ide.dirtyCount === 0}
+          disabled={ide.readonly || ide.dirtyCount === 0 || ide.conflict.status === 'submitting'}
           onClick={ide.discardAll}
         >
           {t('skills.ide.action.discardAll')}
@@ -91,7 +91,7 @@ export function SkillIdePage(props: SkillIdePageProps) {
         <Button
           variant="default"
           size="sm"
-          disabled={ide.readonly || ide.dirtyCount === 0}
+          disabled={ide.readonly || ide.dirtyCount === 0 || ide.conflict.status === 'submitting'}
           onClick={() => void ide.save()}
         >
           {t('skills.ide.action.save')}

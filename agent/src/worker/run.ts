@@ -24,13 +24,6 @@ export interface RunSessionFactoryInput {
   workRoot: string;
   /** Optional runtime-only system prompt; never part of the frozen wire snapshot. */
   systemPrompt?: string;
-  /**
-   * Optional async recovery resolver invoked only when `systemPrompt` is absent
-   * (e.g. worker restart / takeover / cache eviction). Running inside
-   * `executeClaimedRun` ensures non-retryable failures such as
-   * `skill_not_allowed` settle cleanly to terminal `failed` instead of looping.
-   */
-  resolveSystemPrompt?: (input: { snapshot: Snapshot; lease: Lease; signal?: AbortSignal }) => Promise<string | undefined>;
 }
 
 export type RunSessionFactory = (input: RunSessionFactoryInput) => RunSession;

@@ -1,4 +1,4 @@
-import { ArrowUpRight, FileText, Film, Image as ImageIcon, RefreshCw, Search, Sparkles, Star, Video } from 'lucide-react'
+import { ArrowUpRight, RefreshCw, Search, Sparkles, Star } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
@@ -10,26 +10,19 @@ import {
   type InspirationCategoryFilter,
   type InspirationItem,
 } from '../../model/inspirations'
-import type { TemplateCategory } from '../../model/types'
+import { INSPIRATION_CATEGORY_META as CATEGORY_META, INSPIRATION_CATEGORY_ORDER } from './inspiration-category-meta'
 import { InspirationDetailDialog } from './inspiration-detail-dialog'
 
 const SKELETON_ITEMS = [0, 1, 2, 3, 4, 5, 6, 7] as const
 
 const CATEGORY_OPTIONS: readonly { value: InspirationCategoryFilter; labelKey: string }[] = [
   { value: 'all', labelKey: 'creation.gallery.category.all' },
-  { value: 'video', labelKey: 'creation.gallery.category.video' },
-  { value: 'image', labelKey: 'creation.gallery.category.image' },
-  { value: 'film', labelKey: 'creation.gallery.category.film' },
-  { value: 'text', labelKey: 'creation.gallery.category.text' },
+  ...INSPIRATION_CATEGORY_ORDER.map((category) => ({
+    value: category,
+    labelKey: CATEGORY_META[category].labelKey,
+  })),
   { value: 'favorites', labelKey: 'creation.inspiration.favoritesTab' },
 ]
-
-const CATEGORY_META: Record<TemplateCategory, { labelKey: string; Icon: typeof Video; glow: string }> = {
-  video: { labelKey: 'creation.gallery.category.video', Icon: Video, glow: 'var(--node-tone-video)' },
-  image: { labelKey: 'creation.gallery.category.image', Icon: ImageIcon, glow: 'var(--node-tone-image)' },
-  film: { labelKey: 'creation.gallery.category.film', Icon: Film, glow: 'var(--node-tone-script)' },
-  text: { labelKey: 'creation.gallery.category.text', Icon: FileText, glow: 'var(--node-tone-text)' },
-}
 
 const CARD_GRID = 'grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
 

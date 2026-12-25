@@ -1370,6 +1370,35 @@ describe('createAgentCapabilityPorts', () => {
     expect(snapshot?.reasoningLevel).toBe('high')
   })
 
+  test('loadSession 在存在 run 时始终返回 skillIds（无 skill_ids 时为 []，有值时原样拷贝）', async () => {
+    const absentPorts = createAgentCapabilityPorts(
+      makeManagement({
+        getSession: async () => session({ id: 's-empty-skills' }),
+        sessionHistory: async () => ({ runs: [run({ id: 'r-empty', status: 'succeeded' })] }),
+        getRun: async (runId) => ({ run: run({ id: runId, status: 'succeeded' }), approvals: [] }),
+      }),
+      { accountScope: 'u1' },
+    )
+    const absentSnap = await absentPorts.transport.loadSession?.('s-empty-skills')
+    expect(absentSnap?.skillIds).toEqual([])
+
+    const explicitPorts = createAgentCapabilityPorts(
+      makeManagement({
+        getSession: async () => session({ id: 's-with-skills' }),
+        sessionHistory: async () => ({
+          runs: [run({ id: 'r-skills', status: 'succeeded', skill_ids: ['sk-a'] })],
+        }),
+        getRun: async (runId) => ({
+          run: run({ id: runId, status: 'succeeded', skill_ids: ['sk-a', 'sk-b'] }),
+          approvals: [],
+        }),
+      }),
+      { accountScope: 'u1' },
+    )
+    const explicitSnap = await explicitPorts.transport.loadSession?.('s-with-skills')
+    expect(explicitSnap?.skillIds).toEqual(['sk-a', 'sk-b'])
+  })
+
   test('sendMessage 仅把 skill ref 映射进 skill_ids，不混入 selections（platform scope 拒收 selections）', async () => {
     const sent: unknown[] = []
     const ports = createAgentCapabilityPorts(

@@ -190,7 +190,8 @@ export function ToastProvider({ children, defaultCloseLabel }: ToastProviderProp
     [clearTimer],
   )
 
-  const dismiss = useCallback((id: string) => remove(id, true), [remove])
+  const dismiss = useCallback((id: string) => remove(id, false), [remove])
+  const userDismiss = useCallback((id: string) => remove(id, true), [remove])
 
   const clear = useCallback(() => {
     for (const timer of timersRef.current.values()) clearTimeout(timer)
@@ -235,7 +236,7 @@ export function ToastProvider({ children, defaultCloseLabel }: ToastProviderProp
   return (
     <ToastContext.Provider value={controller}>
       {children}
-      <ToastStack items={items} defaultCloseLabel={defaultCloseLabel} onDismiss={dismiss} />
+      <ToastStack items={items} defaultCloseLabel={defaultCloseLabel} onDismiss={userDismiss} />
     </ToastContext.Provider>
   )
 }

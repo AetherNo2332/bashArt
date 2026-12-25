@@ -7,7 +7,6 @@ import {
   queueEntryBusy,
   queueShowsHeader,
   removeQueueEntry,
-  retryQueueEntry,
   setQueueEntryStatus,
   visibleQueueEntries,
 } from './queue'
@@ -40,9 +39,7 @@ describe('队列纯操作', () => {
     expect(next.map((item) => item.id)).toEqual(['c', 'a', 'b'])
   })
 
-  test('重试把失败条目回到待发送态；setStatus 写状态', () => {
-    const retried = retryQueueEntry([entry('a', 'x', 'failed')], 'a')
-    expect(retried[0]!.status).toBe('pending')
+  test('setStatus 写状态', () => {
     const marked = setQueueEntryStatus([entry('a')], 'a', 'sending')
     expect(marked[0]!.status).toBe('sending')
   })

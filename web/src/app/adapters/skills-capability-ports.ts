@@ -6,7 +6,9 @@ import type {
   SkillsAdapter,
   SkillSummaryDTO,
 } from '@/capabilities/skills'
+import { languageFromPath, mimeTypeFromLanguage } from '@/features/skills'
 import type {
+  SkillFilesSnapshot,
   SkillItem,
   SkillLibraryCategory,
   SkillListQuery,
@@ -57,75 +59,17 @@ const MIME_TO_LANGUAGE: Readonly<Record<string, string>> = {
   'text/plain': 'plaintext',
 }
 
-const EXT_TO_LANGUAGE: Readonly<Record<string, string>> = {
-  md: 'markdown',
-  markdown: 'markdown',
-  json: 'json',
-  yaml: 'yaml',
-  yml: 'yaml',
-  js: 'javascript',
-  mjs: 'javascript',
-  cjs: 'javascript',
-  jsx: 'javascript',
-  ts: 'typescript',
-  mts: 'typescript',
-  cts: 'typescript',
-  tsx: 'typescript',
-  py: 'python',
-  sh: 'shell',
-  bash: 'shell',
-  html: 'html',
-  htm: 'html',
-  css: 'css',
-  xml: 'xml',
-  csv: 'csv',
-  txt: 'plaintext',
-}
-
-const LANGUAGE_TO_MIME: Readonly<Record<string, string>> = {
-  markdown: 'text/markdown',
-  json: 'application/json',
-  yaml: 'application/yaml',
-  javascript: 'text/javascript',
-  typescript: 'text/typescript',
-  python: 'text/x-python',
-  shell: 'text/x-sh',
-  html: 'text/html',
-  css: 'text/css',
-  xml: 'application/xml',
-  csv: 'text/csv',
-  plaintext: 'text/plain',
-}
-
 function toEpochMs(raw: string | undefined): number {
   if (!raw || raw.startsWith('0001-01-01')) return 0
   const parsed = Date.parse(raw)
   return Number.isFinite(parsed) ? parsed : 0
 }
 
-function extOf(path: string): string {
-  const base = path.split('/').pop() ?? ''
-  const dot = base.lastIndexOf('.')
-  if (dot <= 0 || dot === base.length - 1) return ''
-  return base.slice(dot + 1).toLowerCase()
-}
-
 function mimeTypeToLanguage(mimeType: string, path: string): string {
   const normalized = (mimeType.split(';')[0] ?? '').trim().toLowerCase()
   const byMime = MIME_TO_LANGUAGE[normalized]
   if (byMime) return byMime
-  const byExt = EXT_TO_LANGUAGE[extOf(path)]
-  if (byExt) return byExt
-  return 'plaintext'
-}
-
-function languageToMimeType(language: string, path: string): string | undefined {
-  const normalized = language.trim().toLowerCase()
-  if (normalized.includes('/')) return normalized
-  const byLanguage = LANGUAGE_TO_MIME[normalized]
-  if (byLanguage) return byLanguage
-  const byExt = EXT_TO_LANGUAGE[extOf(path)]
-  return byExt ? LANGUAGE_TO_MIME[byExt] : undefined
+  return languageFromPath(path)
 }
 
 function mapFileDto(file: SkillPackageFileDTO): SkillPackageFile {
@@ -139,7 +83,7 @@ function mapFileDto(file: SkillPackageFileDTO): SkillPackageFile {
 }
 
 function mapFileInput(file: SkillPackageFile): SkillFileInput {
-  const mimeType = languageToMimeType(file.language, file.path)
+  const mimeType = mimeTypeFromLanguage(file.language, file.path)
   if (mimeType === undefined) return { path: file.path, content: file.content }
   return { path: file.path, content: file.content, mimeType }
 }
@@ -205,12 +149,6 @@ export function createSkillsCapabilityPorts(
   options: SkillsCapabilityPortsOptions,
 ): SkillsPorts {
   const accountScope = options.accountScope
-  const versionBySkill = new Map<string, string>()
-
-  const rememberVersion = (skillId: string, versionId: string | undefined): void => {
-    const trimmed = versionId?.trim() ?? ''
-    if (trimmed !== '') versionBySkill.set(skillId, trimmed)
-  }
 
   return {
     available: true,
@@ -227,7 +165,6 @@ export function createSkillsCapabilityPorts(
         },
         signal,
       )
-      for (const item of page.items) rememberVersion(item.id, item.currentVersionId)
       return {
         items: page.items.map((item) => mapSkillDto(item, accountScope)),
         total: page.total,
@@ -243,7 +180,6 @@ export function createSkillsCapabilityPorts(
     async getSkillDetail(skillId: string, signal?: AbortSignal): Promise<SkillItem | null> {
       try {
         const detail = await adapter.getSkill(skillId, signal)
-        rememberVersion(detail.id, detail.currentVersionId)
         return mapSkillDto(detail, accountScope, detail.files)
       } catch (err) {
         if (isErrorWith(err, 'not_found', 404)) return null
@@ -256,7 +192,6 @@ export function createSkillsCapabilityPorts(
       signal?: AbortSignal,
     ): Promise<{ skillId: string } | null> {
       const detail = await adapter.installSkill(buildInstallRequest(draft), signal)
-      rememberVersion(detail.id, detail.currentVersionId)
       return { skillId: detail.id }
     },
 
@@ -276,7 +211,6 @@ export function createSkillsCapabilityPorts(
         },
         signal,
       )
-      rememberVersion(detail.id, detail.currentVersionId)
       return { skillId: detail.id }
     },
 
@@ -285,7 +219,7 @@ export function createSkillsCapabilityPorts(
       draft: SkillEditorDraft,
       signal?: AbortSignal,
     ): Promise<boolean> {
-      const detail = await adapter.updateSkill(
+      await adapter.updateSkill(
         skillId,
         {
           name: draft.name,
@@ -294,13 +228,11 @@ export function createSkillsCapabilityPorts(
         },
         signal,
       )
-      rememberVersion(detail.id, detail.currentVersionId)
       return true
     },
 
     async deleteSkill(skillId: string, signal?: AbortSignal): Promise<void> {
       await adapter.deleteSkill(skillId, signal)
-      versionBySkill.delete(skillId)
     },
 
     async toggleFavorite(
@@ -379,10 +311,12 @@ export function createSkillsCapabilityPorts(
       await adapter.deleteCategory(categoryId, signal)
     },
 
-    async readSkillFiles(skillId: string, signal?: AbortSignal): Promise<SkillPackageFile[]> {
+    async readSkillFiles(skillId: string, signal?: AbortSignal): Promise<SkillFilesSnapshot> {
       const result = await adapter.readSkillFiles(skillId, signal)
-      rememberVersion(skillId, result.versionId)
-      return result.files.map(mapFileDto)
+      return {
+        files: result.files.map(mapFileDto),
+        versionId: result.versionId,
+      }
     },
 
     async saveSkillFiles(
@@ -391,17 +325,15 @@ export function createSkillsCapabilityPorts(
       baseVersionId: string,
       signal?: AbortSignal,
     ): Promise<{ revision: string; conflict: boolean } | null> {
-      const effectiveBaseVersionId = baseVersionId.trim() || versionBySkill.get(skillId) || ''
       try {
         const result = await adapter.saveSkillFiles(
           skillId,
           {
-            baseVersionId: effectiveBaseVersionId,
+            baseVersionId: baseVersionId.trim(),
             files: files.map(mapFileInput),
           },
           signal,
         )
-        rememberVersion(skillId, result.versionId)
         return { revision: result.versionId, conflict: false }
       } catch (err) {
         if (isErrorWith(err, 'conflict', 409)) {

@@ -43,7 +43,6 @@ export interface AgentWorkspaceProps {
   sidebarOpen?: boolean
   onCloseSidebar?: () => void
   headerSlot: ReactNode
-  skillsEnabled?: boolean
   onOpenSkills?: () => void
   onSelectSession: (sessionId: string) => void
   onNewSession: () => void
@@ -77,7 +76,6 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
   const dataLoading = useStore(store, (state) => state.dataLoading)
   const dataError = useStore(store, (state) => state.dataError)
 
-  const skillsEnabled = props.skillsEnabled ?? true
   const showPermissions = capabilities.permissionModes.length > 0
   const undeclared = props.status !== 'declared'
   const showChat = conversation.activeView === 'chat' || conversation.activeView === 'history'
@@ -200,14 +198,13 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
             permissionMode={conversation.permissionMode}
             onPermissionChange={conversation.setPermissionMode}
             skillIds={conversation.skillIds}
-            skills={skillsEnabled ? skills : []}
+            skills={skills}
             models={models}
             modelId={conversation.modelId}
             onModelChange={conversation.setModelId}
             onToggleSkill={conversation.toggleSkill}
             onBack={() => conversation.setActiveView('chat')}
             onOpenSkills={props.onOpenSkills ?? (() => undefined)}
-            showSkills={skillsEnabled}
             showPermissions={showPermissions}
           />
         ) : conversation.activeView === 'trace' ? (
@@ -260,7 +257,6 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
                     <AgentWelcome
                       descriptionKey={props.config?.welcomeKey ?? 'agent.welcome.empty'}
                       onPick={appendDraft}
-                      showFootnote={skillsEnabled}
                     />
                   </div>
                 ) : (
@@ -300,7 +296,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
               conversation={conversation}
               config={props.config}
               models={models}
-              skills={skillsEnabled ? skills : []}
+              skills={skills}
               autoFocus={props.autoFocusComposer}
               innerClassName={isPage ? 'mx-auto w-full max-w-[960px]' : undefined}
               controls={

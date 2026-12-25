@@ -1,18 +1,11 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import { ArrowUpRight, Check, Copy, ExternalLink, Film, FileText, Image as ImageIcon, Star, Video, X } from 'lucide-react'
+import { ArrowUpRight, Check, Copy, ExternalLink, Star, X } from 'lucide-react'
 import { useState } from 'react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { cn } from '@/shared/ui/cn'
 import { safeExternalUrl, type InspirationItem, type InspirationSource } from '../../model/inspirations'
-import type { TemplateCategory } from '../../model/types'
-
-const CATEGORY_META: Record<TemplateCategory, { labelKey: string; Icon: typeof Video; glow: string }> = {
-  video: { labelKey: 'creation.gallery.category.video', Icon: Video, glow: 'var(--node-tone-video)' },
-  image: { labelKey: 'creation.gallery.category.image', Icon: ImageIcon, glow: 'var(--node-tone-image)' },
-  film: { labelKey: 'creation.gallery.category.film', Icon: Film, glow: 'var(--node-tone-script)' },
-  text: { labelKey: 'creation.gallery.category.text', Icon: FileText, glow: 'var(--node-tone-text)' },
-}
+import { INSPIRATION_CATEGORY_META as CATEGORY_META } from './inspiration-category-meta'
 
 export interface InspirationDetailDialogProps {
   item: InspirationItem | null
@@ -55,7 +48,7 @@ export function InspirationDetailDialog({
   }
 
   const meta = item ? CATEGORY_META[item.category] : null
-  const Icon = meta?.Icon ?? FileText
+  const Icon = meta?.Icon ?? CATEGORY_META.text.Icon
   const externalUrl = item ? safeExternalUrl(item.sourceUrl) : null
   const showCover = Boolean(item?.coverUrl && !imgFailed)
 

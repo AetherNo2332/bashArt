@@ -21,7 +21,6 @@ export interface AgentPageProps {
   config: AgentPanelConfig | null
   bindings: AgentPanelBindings
   status: 'declared' | 'undeclared' | 'unknown'
-  skillsEnabled?: boolean
   pendingStartMessage?: AgentMessage | null
   autoFocusComposer?: boolean
   onSelectSession: (sessionId: string) => void
@@ -80,7 +79,6 @@ export function AgentPage(props: AgentPageProps) {
         sidebarMode={sidebarMode}
         sidebarOpen={sidebarOpen}
         onCloseSidebar={() => setSidebarOpen(false)}
-        skillsEnabled={props.skillsEnabled ?? true}
         onOpenSkills={props.onOpenSkills}
         pendingStartMessage={props.pendingStartMessage}
         autoFocusComposer={props.autoFocusComposer}

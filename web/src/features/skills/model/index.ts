@@ -3,7 +3,7 @@
  * 不持有 React / IO / 兄弟层依赖（守卫 G3）。
  */
 
-export type { SkillsPorts, SkillListQuery, SkillListResult } from './ports'
+export type { SkillFilesSnapshot, SkillsPorts, SkillListQuery, SkillListResult } from './ports'
 export type {
   SkillEditorDraft,
   SkillFilter,
@@ -28,13 +28,8 @@ export {
   emptySkillFilter,
 } from './types'
 
-export {
-  filterSkills,
-  matchesKeyword,
-  paginateSkills,
-  sortSkills,
-} from './filters'
-export type { SkillPage } from './filters'
+export { sortSkills } from './filters'
+export { EXT_TO_LANGUAGE, languageFromPath, mimeTypeFromLanguage } from './language'
 export { buildFileTree, defaultSelectedPath, filterFileTree } from './file-tree'
 export type { FileTreeNode } from './file-tree'
 export { formatCompactCount, normalizeCategory, uniqueCategories } from './catalog'

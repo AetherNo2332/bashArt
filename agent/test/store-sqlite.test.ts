@@ -1360,3 +1360,116 @@ test('cancelRun with an explicit guard enforces the generation check; a stale gu
     await env.close();
   }
 });
+
+test('failDispatchMessage: revision CAS, active-run guard, paused/promoted and status guards', async () => {
+  const env = await createTestEnv();
+  try {
+    const store = env.store;
+    // 1. Stale expectedQueueRevision returns false and never clobbers a concurrent edit.
+    const send = await store.sessions.sendFirst({
+      ownerUserId: 'alice',
+      idempotencyKey: 'k-fail-1',
+      fingerprint: 'fp-fail-1',
+      text: 'original',
+      scopeType: 'asset',
+      scopeId: 'asset-1',
+      definitionId: 'def-1',
+      definitionVersion: 1,
+    });
+    const edited = await store.sessions.editQueuedMessage({
+      ownerUserId: 'alice',
+      sessionId: send.sessionId,
+      messageId: send.messageId,
+      expectedRevision: send.revision,
+      text: 'updated concurrently',
+    });
+    assert.equal(
+      await store.sessions.failDispatchMessage('alice', send.sessionId, send.messageId, send.revision),
+      false,
+    );
+    const afterStale = await store.sessions.getQueue('alice', send.sessionId);
+    assert.equal(afterStale.queue.revision, edited.revision);
+    assert.equal(afterStale.messages[0]!.status, 'queued');
+    assert.equal(afterStale.messages[0]!.text, 'updated concurrently');
+
+    // 2. Paused queue rejects non-promoted failDispatchMessage; promoted passes.
+    const paused = await store.sessions.updateQueue({
+      ownerUserId: 'alice',
+      sessionId: send.sessionId,
+      expectedRevision: edited.revision,
+      paused: true,
+    });
+    assert.equal(
+      await store.sessions.failDispatchMessage('alice', send.sessionId, send.messageId, paused.revision),
+      false,
+    );
+    assert.equal((await store.sessions.getMessage('alice', send.messageId)).status, 'queued');
+
+    const promoted = await store.sessions.updateQueue({
+      ownerUserId: 'alice',
+      sessionId: send.sessionId,
+      expectedRevision: paused.revision,
+      promoteMessageId: send.messageId,
+    });
+    assert.equal(
+      await store.sessions.failDispatchMessage('alice', send.sessionId, send.messageId, promoted.revision),
+      true,
+    );
+    const failedMsg = await store.sessions.getMessage('alice', send.messageId);
+    assert.equal(failedMsg.status, 'failed');
+    assert.notEqual(failedMsg.completedAt, null);
+    assert.equal((await store.sessions.getQueue('alice', send.sessionId)).queue.revision, promoted.revision + 1);
+
+    // 3. Re-failing an already failed message returns false.
+    assert.equal(
+      await store.sessions.failDispatchMessage('alice', send.sessionId, send.messageId, promoted.revision + 1),
+      false,
+    );
+
+    // 4. Orphaned claimed message without an active run can be failed with matching revision.
+    const send2 = await store.sessions.sendFirst({
+      ownerUserId: 'alice',
+      idempotencyKey: 'k-fail-2',
+      fingerprint: 'fp-fail-2',
+      text: 'orphan claimed',
+      scopeType: 'asset',
+      scopeId: 'asset-1',
+      definitionId: 'def-1',
+      definitionVersion: 1,
+    });
+    const claimed = await store.sessions.claimQueuedMessage('alice', send2.sessionId, send2.messageId, send2.revision);
+    assert.equal(
+      await store.sessions.failDispatchMessage('alice', send2.sessionId, send2.messageId, claimed.revision),
+      true,
+    );
+    assert.equal((await store.sessions.getMessage('alice', send2.messageId)).status, 'failed');
+
+    // 5. Active run protects both the active claimed message and queued followers.
+    const active = await seedRunningRun(env);
+    const activeQueue = await store.sessions.getQueue(active.ownerUserId, active.sessionId);
+    assert.notEqual(activeQueue.queue.activeRunId, '');
+    const activeMessage = activeQueue.messages[0]!;
+    assert.equal(
+      await store.sessions.failDispatchMessage(active.ownerUserId, active.sessionId, activeMessage.id, activeQueue.queue.revision),
+      false,
+    );
+    assert.equal((await store.sessions.getMessage(active.ownerUserId, activeMessage.id)).status, 'claimed');
+
+    const queuedBehind = await store.sessions.sendFirst({
+      ownerUserId: active.ownerUserId,
+      idempotencyKey: 'k-fail-behind',
+      fingerprint: 'fp-fail-behind',
+      text: 'behind active run',
+      sessionId: active.sessionId,
+    });
+    assert.equal(
+      await store.sessions.failDispatchMessage(active.ownerUserId, active.sessionId, queuedBehind.messageId, queuedBehind.revision),
+      false,
+    );
+    const afterActiveGuard = await store.sessions.getQueue(active.ownerUserId, active.sessionId);
+    assert.equal(afterActiveGuard.queue.revision, queuedBehind.revision);
+    assert.equal((await store.sessions.getMessage(active.ownerUserId, queuedBehind.messageId)).status, 'queued');
+  } finally {
+    await env.close();
+  }
+});

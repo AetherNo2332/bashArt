@@ -1,9 +1,8 @@
-import type { SkillListResult, SkillsPorts } from '../model/ports'
+import type { SkillFilesSnapshot, SkillListResult, SkillsPorts } from '../model/ports'
 import type {
   SkillEditorDraft,
   SkillInstallDraft,
   SkillLibraryCategory,
-  SkillPackageFile,
 } from '../model/types'
 
 /** 端口未接入错误：页面据此渲染 disabled 占位与缺口文案，不造本地假成功链路。 */
@@ -30,7 +29,7 @@ export function createUnavailableSkillsPorts(): SkillsPorts {
       counts: { public: 0, mine: 0, created: 0, favorites: 0 },
     })
   const emptyCategories = (): Promise<SkillLibraryCategory[]> => Promise.resolve([])
-  const emptyFiles = (): Promise<SkillPackageFile[]> => Promise.resolve([])
+  const emptyFiles = (): Promise<SkillFilesSnapshot> => Promise.resolve({ files: [], versionId: '' })
 
   return {
     available: false,

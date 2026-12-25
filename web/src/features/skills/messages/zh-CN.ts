@@ -38,7 +38,6 @@ const messages = {
 
   'skills.toolbar.searchPlaceholder': '搜索技能名称、作者或简介',
   'skills.toolbar.sort': '排序',
-  'skills.sort.mostAdded': '最多加入',
   'skills.sort.latest': '最新创建',
   'skills.sort.updated': '最近更新',
   'skills.toolbar.pageSize': '每页',

@@ -114,44 +114,75 @@ describe('useAgentData', () => {
     }
   })
 
-  test('by-id 模式按 sessionId 调 loadSession；相同 sessionId 时跳过重拉；404/403 写明确 dataError', async () => {
+  test('applySessionSnapshot 清空陈旧 skillIds 并按已加载模型目录校验 modelId；classifyLoadSessionError 区分 404/403', async () => {
+    const { createAgentStore } = await import('../model/store')
+    const { applySessionSnapshot } = await import('../model/session-snapshot')
+    const { classifyLoadSessionError } = await import('./use-agent-data')
+
+    const store = createAgentStore()
+    store.getState().setModels([MODEL_A])
+    store.getState().setSkillIds(['stale-skill-1', 'stale-skill-2'])
+    store.getState().setModelId('text-a')
+
+    applySessionSnapshot(store, {
+      ...makeSnapshot('s-2', 'msg-s-2'),
+      modelId: 'archived-model',
+    })
+    expect(store.getState().sessionId).toBe('s-2')
+    expect(store.getState().skillIds).toEqual([])
+    expect(store.getState().modelId).toBe('text-a')
+    expect(store.getState().messages[0]?.text).toBe('msg-s-2')
+    expect(store.getState().context.measured).toBe(true)
+    expect(store.getState().traceStats.requests).toBe(1)
+
+    applySessionSnapshot(store, {
+      ...makeSnapshot('s-3', 'msg-s-3'),
+      skillIds: ['sk-next'],
+    })
+    expect(store.getState().skillIds).toEqual(['sk-next'])
+
+    expect(classifyLoadSessionError({ kind: 'not_found', status: 404 })).toBe('session-not-found')
+    expect(classifyLoadSessionError({ kind: 'forbidden', status: 403 })).toBe('session-forbidden')
+    expect(classifyLoadSessionError({ kind: 'network', status: 500 })).toBe('open-session')
+  })
+
+  test('模型目录与会话偏好竞态收敛：无论谁先返回，已归档/移除的 modelId 都回落到目录首项且清理陈旧 skillIds', async () => {
     const { act, createElement } = await import('react')
     const { createRoot } = await import('react-dom/client')
     const { createAgentStore } = await import('../model/store')
     const { useAgentData } = await import('./use-agent-data')
 
-    const loaded: string[] = []
-    let nextError: unknown = null
+    let resolveModels!: (list: ModelOption[]) => void
+    let resolveOpen!: (snap: AgentSessionSnapshot) => void
     const transport: AgentTransport = {
-      async openSession() {
-        throw new Error('openSession must not be called in by-id mode')
-      },
-      async loadSession(sessionId) {
-        loaded.push(sessionId)
-        if (nextError !== null) throw nextError
-        return makeSnapshot(sessionId, `msg-${sessionId}`)
+      openSession() {
+        return new Promise((resolve) => {
+          resolveOpen = resolve
+        })
       },
       async sendMessage() {
         throw new Error('unused')
       },
       async *subscribeEvents() {},
       async decideApproval() {},
-      async listModels() {
-        return [MODEL_A]
+      listModels() {
+        return new Promise((resolve) => {
+          resolveModels = resolve
+        })
       },
       async listSkills() {
-        throw new Error('listSkills must not be called for platform by-id')
+        return []
       },
       async listSessions() {
         return []
       },
     }
     const store = createAgentStore()
-    store.getState().setSessionId('already-live')
+    store.getState().setSkillIds(['stale-prev-skill'])
     const ports: AgentPorts = { transport, accountScope: 'u-1' }
 
-    function Harness({ sessionId }: { sessionId: string }) {
-      useAgentData({ ports, declaration: PLATFORM_DECLARATION, store, mode: 'by-id', sessionId })
+    function Harness() {
+      useAgentData({ ports, declaration: PLATFORM_DECLARATION, store, mode: 'restore-latest' })
       return null
     }
     const host = win.document.createElement('div')
@@ -159,32 +190,30 @@ describe('useAgentData', () => {
     const root = createRoot(host as unknown as HTMLDivElement)
     try {
       await act(async () => {
-        root.render(createElement(Harness, { sessionId: 'already-live' }))
+        root.render(createElement(Harness))
       })
-      await new Promise((resolve) => setTimeout(resolve, 20))
-      expect(loaded).toEqual([])
+      // 顺序一：openSession 先返回已归档 modelId，listModels 后返回。
+      await act(async () => {
+        resolveOpen({
+          ...makeSnapshot('s-race-1'),
+          modelId: 'archived-model',
+          skillIds: [],
+        })
+      })
+      await waitFor(() => store.getState().sessionId === 's-race-1')
+      expect(store.getState().skillIds).toEqual([])
+      expect(store.getState().modelId).toBe('archived-model')
 
       await act(async () => {
-        root.render(createElement(Harness, { sessionId: 's-2' }))
+        resolveModels([MODEL_A])
       })
-      await waitFor(() => store.getState().sessionId === 's-2')
-      expect(loaded).toEqual(['s-2'])
-      expect(store.getState().messages[0]?.text).toBe('msg-s-2')
-      expect(store.getState().context.measured).toBe(true)
-      expect(store.getState().traceStats.requests).toBe(1)
+      await waitFor(() => store.getState().models.length === 1 && store.getState().modelId === 'text-a')
 
-      nextError = { kind: 'not_found', status: 404, code: 'not_found', message: 'gone' }
+      // 顺序二：目录已加载后，外部（如 switchSession）写入不存在的 modelId 仍会被收敛回目录首项。
       await act(async () => {
-        root.render(createElement(Harness, { sessionId: 's-404' }))
+        store.getState().setModelId('removed-model')
       })
-      await waitFor(() => store.getState().dataError === 'session-not-found')
-      expect(store.getState().dataLoading).toBe(false)
-
-      nextError = { kind: 'forbidden', status: 403, code: 'forbidden', message: 'denied' }
-      await act(async () => {
-        root.render(createElement(Harness, { sessionId: 's-403' }))
-      })
-      await waitFor(() => store.getState().dataError === 'session-forbidden')
+      await waitFor(() => store.getState().modelId === 'text-a')
     } finally {
       await act(async () => {
         root.unmount()

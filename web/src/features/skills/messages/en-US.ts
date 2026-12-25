@@ -38,7 +38,6 @@ const messages = {
 
   'skills.toolbar.searchPlaceholder': 'Search by name, author or summary',
   'skills.toolbar.sort': 'Sort',
-  'skills.sort.mostAdded': 'Most added',
   'skills.sort.latest': 'Latest created',
   'skills.sort.updated': 'Recently updated',
   'skills.toolbar.pageSize': 'Per page',

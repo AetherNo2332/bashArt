@@ -87,6 +87,35 @@ const MAX_LIMIT = 50;
 const MAX_LOGGED_KEYS = 512;
 const MAX_RUN_SYSTEM_PROMPTS = 1024;
 
+/**
+ * Validate a message/run's frozen `skillIdsJson` against the live platform
+ * profile and build its runtime-only system prompt.
+ *
+ * Invariant: default skills are expanded and frozen into `skillIdsJson` at send
+ * time (copied verbatim to `run.skillIdsJson`). An empty list (`[]`) means NO
+ * skills — never re-expand to current defaults — so first execute and recovery
+ * share the exact same semantics.
+ */
+async function resolveFrozenSkillsSystemPrompt(input: {
+  platform: PlatformPort;
+  ownerUserId: string;
+  scope: { type: string; id: string };
+  skillIdsJson: string;
+  getDelegation: () => Promise<string>;
+  signal?: AbortSignal;
+}): Promise<string | undefined> {
+  const requestedSkills = parseSkillIdsJson(input.skillIdsJson);
+  if (requestedSkills.length === 0) return undefined;
+  const delegation = await input.getDelegation();
+  const profile = await input.platform.profile({
+    ownerUserId: input.ownerUserId,
+    scope: { type: input.scope.type, id: input.scope.id },
+    delegation,
+    ...(input.signal ? { signal: input.signal } : {}),
+  });
+  return buildSkillsSystemPrompt(profile, requestedSkills);
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -396,12 +425,7 @@ export class NodeScheduler {
         });
       } catch (error) {
         if (isAgentCoreError(error) && error.code === "skill_not_allowed") {
-          try {
-            await this.store.sessions.failDispatchMessage(item.ownerUserId, item.sessionId, item.messageId);
-          } catch (failErr) {
-            this.logLimited(`failed to terminate rejected message ${item.messageId}: ${errorLabel(failErr)}`, `fail-msg:${item.messageId}`);
-          }
-          this.logLimited(`snapshot build rejected message ${item.messageId} (skill_not_allowed): ${errorLabel(error)}`, `snapshot:${item.messageId}`);
+          await this.failRejectedDispatchMessage(item, error);
           return;
         }
         this.logLimited(`snapshot build skipped message ${item.messageId}: ${errorLabel(error)}`, `snapshot:${item.messageId}`);
@@ -439,10 +463,23 @@ export class NodeScheduler {
         isRecord(parsedJson["model"]) && typeof parsedJson["model"]["id"] === "string"
           ? (parsedJson["model"]["id"] as string)
           : "";
-      const runtimeSystemPrompt =
-        typeof built.systemPrompt === "string" && built.systemPrompt.trim() !== ""
-          ? built.systemPrompt
-          : undefined;
+      let runtimeSystemPrompt: string | undefined;
+      try {
+        runtimeSystemPrompt = await resolveFrozenSkillsSystemPrompt({
+          platform: this.platform,
+          ownerUserId: item.ownerUserId,
+          scope: { type: built.snapshot.scope.type, id: built.snapshot.scope.id },
+          skillIdsJson: message.skillIdsJson,
+          getDelegation: async () => delegation.delegation,
+        });
+      } catch (error) {
+        if (isAgentCoreError(error) && error.code === "skill_not_allowed") {
+          await this.failRejectedDispatchMessage(item, error);
+          return;
+        }
+        this.logLimited(`skill prompt resolution skipped message ${item.messageId}: ${errorLabel(error)}`, `skills:${item.messageId}`);
+        return;
+      }
 
       if (mustClaim) {
         try {
@@ -694,25 +731,22 @@ export class NodeScheduler {
         ? undefined
         : async ({ snapshot, signal }) => {
             try {
-              const requestedSkills = parseSkillIdsJson(run.skillIdsJson);
-              // Frozen contract (Option B): default skills are already expanded
-              // into `run.skillIdsJson` at send time. An empty list means this
-              // run has no skills to rebuild, so recovery neither calls /profile
-              // nor pulls in defaults added after submission.
-              if (requestedSkills.length === 0) return undefined;
-              const delegation = await this.store.delegations.getValidSessionDelegation(run.ownerUserId, run.sessionId);
-              if (!delegation || delegation.delegation === "") {
-                const error = new BridgeError("forbidden", "user delegation is missing or expired", false);
-                if (!stop.signal.aborted) stop.abort(error);
-                throw error;
-              }
-              const profile = await this.platform.profile({
+              const rebuilt = await resolveFrozenSkillsSystemPrompt({
+                platform: this.platform,
                 ownerUserId: run.ownerUserId,
                 scope: { type: snapshot.scope.type, id: snapshot.scope.id },
-                delegation: delegation.delegation,
+                skillIdsJson: run.skillIdsJson,
+                getDelegation: async () => {
+                  const delegation = await this.store.delegations.getValidSessionDelegation(run.ownerUserId, run.sessionId);
+                  if (!delegation || delegation.delegation === "") {
+                    const error = new BridgeError("forbidden", "user delegation is missing or expired", false);
+                    if (!stop.signal.aborted) stop.abort(error);
+                    throw error;
+                  }
+                  return delegation.delegation;
+                },
                 ...(signal ? { signal } : {}),
               });
-              const rebuilt = buildSkillsSystemPrompt(profile, requestedSkills);
               if (rebuilt !== undefined) {
                 this.setRunSystemPrompt(run.id, rebuilt);
               }
@@ -842,6 +876,32 @@ export class NodeScheduler {
     }
     this.log(
       `maintenance cleaned=${report.cleanedSessions} releases_converged=${report.pendingReleasesConverged} releases_failed=${report.pendingReleasesFailed} releases_abandoned=${report.pendingReleasesAbandoned} approvals_expired=${report.expiredApprovals} errors=${report.errors.length}`,
+    );
+  }
+
+  private async failRejectedDispatchMessage(item: DispatchableMessage, error: unknown): Promise<void> {
+    try {
+      const failed = await this.store.sessions.failDispatchMessage(
+        item.ownerUserId,
+        item.sessionId,
+        item.messageId,
+        item.queueRevision,
+      );
+      if (!failed) {
+        this.logLimited(
+          `skipped failing rejected message ${item.messageId}: queue state changed concurrently`,
+          `fail-msg-conflict:${item.messageId}`,
+        );
+      }
+    } catch (failErr) {
+      this.logLimited(
+        `failed to terminate rejected message ${item.messageId}: ${errorLabel(failErr)}`,
+        `fail-msg:${item.messageId}`,
+      );
+    }
+    this.logLimited(
+      `snapshot build rejected message ${item.messageId} (skill_not_allowed): ${errorLabel(error)}`,
+      `snapshot:${item.messageId}`,
     );
   }
 

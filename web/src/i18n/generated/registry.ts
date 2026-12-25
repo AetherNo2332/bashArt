@@ -3728,7 +3728,6 @@ export const MESSAGE_KEYS = [
   'skills.scope.mine',
   'skills.scope.public',
   'skills.sort.latest',
-  'skills.sort.mostAdded',
   'skills.sort.updated',
   'skills.status.disabled',
   'skills.status.draft',

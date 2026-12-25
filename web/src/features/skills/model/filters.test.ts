@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { filterSkills, paginateSkills, sortSkills } from './filters'
+import { sortSkills } from './filters'
 import type { SkillItem } from './types'
 
 function skill(over: Partial<SkillItem>): SkillItem {
@@ -26,60 +26,13 @@ function skill(over: Partial<SkillItem>): SkillItem {
   }
 }
 
-describe('技能目录过滤', () => {
-  test('关键词命中名称 / 作者 / 简介且忽略大小写', () => {
-    const items = [
-      skill({ id: 'a', name: 'Photo Studio', author: 'Ada', summary: '' }),
-      skill({ id: 'b', name: 'Writer', author: 'Bob', summary: 'daily copy' }),
-    ]
-    expect(filterSkills(items, { categoryId: null, keyword: 'photo' })).toHaveLength(1)
-    expect(filterSkills(items, { categoryId: null, keyword: 'ADA' })).toHaveLength(1)
-    expect(filterSkills(items, { categoryId: null, keyword: 'COPY' })).toHaveLength(1)
-    expect(filterSkills(items, { categoryId: null, keyword: '' })).toHaveLength(2)
-  })
-
-  test('按分类过滤', () => {
-    const items = [skill({ id: 'a', category: 'text' }), skill({ id: 'b', category: 'image' })]
-    expect(filterSkills(items, { categoryId: 'image', keyword: '' })).toHaveLength(1)
-  })
-
-  test('个人库分类归属也参与分类过滤', () => {
-    const items = [
-      skill({ id: 'a', category: 'text', libraryCategoryId: 'lib-1' }),
-      skill({ id: 'b', category: 'image', libraryCategoryId: '' }),
-    ]
-    expect(filterSkills(items, { categoryId: 'lib-1', keyword: '' }).map((item) => item.id)).toEqual(['a'])
-  })
-})
-
 describe('技能排序', () => {
-  test('mostAdded 按加入数降序', () => {
-    const items = [skill({ id: 'a', addedCount: 3 }), skill({ id: 'b', addedCount: 9 })]
-    expect(sortSkills(items, 'mostAdded').map((item) => item.id)).toEqual(['b', 'a'])
-  })
-
   test('latest 按创建时间降序，updated 按更新时间降序', () => {
-    const items = [skill({ id: 'a', createdAt: 1, updatedAt: 5 }), skill({ id: 'b', createdAt: 8, updatedAt: 2 })]
+    const items = [
+      skill({ id: 'a', createdAt: 1, updatedAt: 5 }),
+      skill({ id: 'b', createdAt: 8, updatedAt: 2 }),
+    ]
     expect(sortSkills(items, 'latest').map((item) => item.id)).toEqual(['b', 'a'])
     expect(sortSkills(items, 'updated').map((item) => item.id)).toEqual(['a', 'b'])
-  })
-})
-
-describe('技能分页', () => {
-  test('按页长切片并回算总数 / 页数', () => {
-    const items = Array.from({ length: 25 }, (_, index) => skill({ id: String(index) }))
-    const first = paginateSkills(items, 1, 10)
-    expect(first.items).toHaveLength(10)
-    expect(first.total).toBe(25)
-    expect(first.pageCount).toBe(3)
-    const last = paginateSkills(items, 3, 10)
-    expect(last.items).toHaveLength(5)
-  })
-
-  test('越界页码回落到末页', () => {
-    const items = Array.from({ length: 12 }, (_, index) => skill({ id: String(index) }))
-    const page = paginateSkills(items, 99, 10)
-    expect(page.page).toBe(2)
-    expect(page.items).toHaveLength(2)
   })
 })

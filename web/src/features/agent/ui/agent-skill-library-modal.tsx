@@ -12,7 +12,7 @@ import { useAgentStore, type AgentStoreApi } from '../model/store'
 import type { SkillSummary } from '../model/types'
 
 /**
- * 技能库大模态：侧栏搜索 + 三 tab / 分类筛选，主区卡片网格 + 启用切换。
+ * 技能库大模态：侧栏搜索 + 三 tab 筛选，主区卡片网格 + 启用切换。
  */
 
 type SkillTab = 'all' | 'installed' | 'enabled'
@@ -47,28 +47,24 @@ export function AgentSkillLibraryModal({
   const skillIds = useStore(store, (state) => state.skillIds)
   const [query, setQuery] = useState('')
   const [tab, setTab] = useState<SkillTab>('all')
-  const [activeCategory, setActiveCategory] = useState<string | null>(null)
-
-  const categories = useMemo(() => {
-    const set = new Set<string>()
-    for (const skill of skills) {
-      if (skill.category) set.add(skill.category)
-    }
-    return [...set]
-  }, [skills])
 
   const filtered = useMemo(() => {
     return skills.filter((skill) => {
       if (!matchesQuery(skill, query)) return false
       if (tab === 'installed' && skill.source !== 'installed') return false
       if (tab === 'enabled' && !skillIds.includes(skill.id)) return false
-      if (activeCategory !== null && skill.category !== activeCategory) return false
       return true
     })
-  }, [skills, query, tab, skillIds, activeCategory])
+  }, [skills, query, tab, skillIds])
 
+  const defaultCount = skills.filter((skill) => skill.source === 'default' || skill.locked).length
   const enabledCount = skills.filter((skill) => skillIds.includes(skill.id)).length
-  const pendingCount = skills.filter((skill) => !skill.locked && !skillIds.includes(skill.id)).length
+  const pendingCount = skills.filter((skill) => !skill.locked && skill.source !== 'default' && !skillIds.includes(skill.id)).length
+  const summaryParts = [
+    ...(defaultCount > 0 ? [t('agent.skills.countDefault', { n: defaultCount })] : []),
+    ...(enabledCount > 0 ? [t('agent.skills.countEnabled', { n: enabledCount })] : []),
+    ...(pendingCount > 0 ? [t('agent.skills.countPending', { n: pendingCount })] : []),
+  ]
 
   const emptyKey: MessageKey =
     tab === 'enabled' ? 'agent.skills.empty.enabled' : tab === 'installed' ? 'agent.skills.empty.installed' : 'agent.skills.empty.market'
@@ -97,7 +93,7 @@ export function AgentSkillLibraryModal({
               </div>
               <nav className="thin-scrollbar flex min-h-0 flex-col gap-1 overflow-y-auto p-1" aria-label={t('agent.skills.dialogAria')}>
                 {(Object.keys(TAB_LABEL_KEY) as SkillTab[]).map((item) => {
-                  const active = tab === item && activeCategory === null
+                  const active = tab === item
                   const count =
                     item === 'enabled'
                       ? enabledCount
@@ -109,10 +105,7 @@ export function AgentSkillLibraryModal({
                       key={item}
                       type="button"
                       aria-pressed={active}
-                      onClick={() => {
-                        setTab(item)
-                        setActiveCategory(null)
-                      }}
+                      onClick={() => setTab(item)}
                       className={cn(
                         'flex min-h-12 flex-0 items-center gap-3 rounded-lg px-3 text-left text-ui text-muted transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
                         active ? 'text-fg font-semibold' : 'hover:bg-line-subtle',
@@ -124,35 +117,17 @@ export function AgentSkillLibraryModal({
                     </button>
                   )
                 })}
-                {categories.map((category) => {
-                  const active = activeCategory === category
-                  return (
-                    <button
-                      key={category}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => setActiveCategory(active ? null : category)}
-                      className={cn(
-                        'flex min-h-12 flex-0 items-center gap-3 rounded-lg px-3 text-left text-ui text-muted transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
-                        active ? 'text-fg font-semibold' : 'hover:bg-line-subtle',
-                      )}
-                    >
-                      <span className={cn('size-1 rounded-full bg-current opacity-40', active && 'opacity-100')} />
-                      <span className="min-w-0 flex-1 truncate">{category}</span>
-                    </button>
-                  )
-                })}
               </nav>
             </aside>
 
             <div className="flex min-w-0 min-h-0 flex-col">
               <header className="flex min-w-0 flex-0 items-center justify-between gap-4 px-6 py-5">
                 <h2 className="min-w-0 flex-1 truncate text-title font-semibold text-fg">{t('agent.skills.header')}</h2>
-                <span className="flex flex-0 items-center gap-1 rounded-full bg-sunken px-3.5 py-1.5 text-caption tabular-nums text-fg">
-                  {t('agent.skills.countDefault', { n: skills.length })}
-                  {enabledCount > 0 ? ` · ${t('agent.skills.countEnabled', { n: enabledCount })}` : ''}
-                  {pendingCount > 0 ? ` · ${t('agent.skills.countPending', { n: pendingCount })}` : ''}
-                </span>
+                {summaryParts.length > 0 ? (
+                  <span className="flex flex-0 items-center gap-1 rounded-full bg-sunken px-3.5 py-1.5 text-caption tabular-nums text-fg">
+                    {summaryParts.join(' · ')}
+                  </span>
+                ) : null}
                 <Button variant="ghost" size="icon-sm" className="rounded-full" onClick={onClose} aria-label={t('agent.header.close')}>
                   <X className="size-4" />
                 </Button>
@@ -180,9 +155,11 @@ export function AgentSkillLibraryModal({
                               <Check className="size-4" />
                             </span>
                           ) : null}
-                          <span className="absolute bottom-3 left-3 max-w-[calc(100%-24px)] truncate rounded-sm bg-fg/75 px-2 py-1 text-label text-raised backdrop-blur">
-                            {skill.category ?? t('agent.skills.categoryOther')}
-                          </span>
+                          {skill.category ? (
+                            <span className="absolute bottom-3 left-3 max-w-[calc(100%-24px)] truncate rounded-sm bg-fg/75 px-2 py-1 text-label text-raised backdrop-blur">
+                              {skill.category}
+                            </span>
+                          ) : null}
                         </div>
                         <div className="flex min-w-0 flex-1 flex-col gap-2 pt-3">
                           <div className="flex min-w-0 items-center justify-between gap-3">

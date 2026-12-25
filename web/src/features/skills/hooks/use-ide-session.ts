@@ -10,12 +10,20 @@ import {
   settleSubmit,
 } from '../model/conflict'
 import type { ConflictResolution, ConflictState } from '../model/conflict'
+import { languageFromPath } from '../model/language'
 import { matchShortcut } from '../model/shortcuts'
 import type { IdeViewMode, SkillPackageFile } from '../model/types'
 
 export interface IdeTab {
   path: string
   pinned: boolean
+}
+
+export interface IdeDocState {
+  serverFiles: SkillPackageFile[]
+  draftFiles: SkillPackageFile[]
+  dirty: Record<string, string>
+  structDirty: boolean
 }
 
 export interface IdeSession {
@@ -62,6 +70,10 @@ const MAX_EXPLORER_WIDTH = 520
 
 let flightCounter = 0
 
+function emptyDocState(): IdeDocState {
+  return { serverFiles: [], draftFiles: [], dirty: {}, structDirty: false }
+}
+
 function normalizeRelPath(raw: string): string | null {
   const cleaned = raw.trim().replace(/\\/g, '/').replace(/^\/+/, '')
   if (cleaned === '' || cleaned.endsWith('/')) return null
@@ -70,33 +82,33 @@ function normalizeRelPath(raw: string): string | null {
   return segments.join('/')
 }
 
-function guessLanguage(filePath: string): string {
-  const dot = filePath.lastIndexOf('.')
-  const ext = dot >= 0 ? filePath.slice(dot + 1).toLowerCase() : ''
-  switch (ext) {
-    case 'md':
-    case 'markdown':
-      return 'markdown'
-    case 'json':
-      return 'json'
-    case 'yaml':
-    case 'yml':
-      return 'yaml'
-    case 'js':
-    case 'mjs':
-    case 'jsx':
-      return 'javascript'
-    case 'ts':
-    case 'mts':
-    case 'tsx':
-      return 'typescript'
-    case 'py':
-      return 'python'
-    case 'sh':
-    case 'bash':
-      return 'shell'
-    default:
-      return 'plaintext'
+/**
+ * 原子合并保存成功回执：只清除与提交快照完全一致的 dirty 项，
+ * 保留保存飞行期间发生的任何按键编辑、增删改名；若路径清单变化则维持 structDirty=true。
+ */
+export function applySaveSuccess(
+  current: IdeDocState,
+  submittedFiles: readonly SkillPackageFile[],
+  submittedDirty: Readonly<Record<string, string>>,
+): IdeDocState {
+  const submittedByPath = new Map(submittedFiles.map((file) => [file.path, file]))
+  const nextDraftFiles = current.draftFiles.map((file) => submittedByPath.get(file.path) ?? file)
+  const nextDirty: Record<string, string> = {}
+  for (const [path, value] of Object.entries(current.dirty)) {
+    const wasSubmitted = Object.prototype.hasOwnProperty.call(submittedDirty, path)
+    if (!wasSubmitted || submittedDirty[path] !== value) {
+      nextDirty[path] = value
+    }
+  }
+  const pathsChanged =
+    submittedFiles.length !== current.draftFiles.length ||
+    submittedFiles.some((file, index) => file.path !== current.draftFiles[index]?.path)
+
+  return {
+    serverFiles: [...submittedFiles],
+    draftFiles: nextDraftFiles,
+    dirty: nextDirty,
+    structDirty: pathsChanged,
   }
 }
 
@@ -107,12 +119,9 @@ function guessLanguage(filePath: string): string {
 export function useIdeSession(ports: SkillsPorts, skillId: string): IdeSession {
   const [skillName, setSkillName] = useState('')
   const [isOwner, setIsOwner] = useState(false)
-  const [serverFiles, setServerFiles] = useState<SkillPackageFile[]>([])
-  const [draftFiles, setDraftFiles] = useState<SkillPackageFile[]>([])
-  const [structDirty, setStructDirty] = useState(false)
+  const [doc, setDoc] = useState<IdeDocState>(emptyDocState)
   const [tabs, setTabs] = useState<IdeTab[]>([])
   const [activePath, setActivePath] = useState<string | null>(null)
-  const [dirty, setDirty] = useState<Record<string, string>>({})
   const [view, setView] = useState<IdeViewMode>('edit')
   const [explorerOpen, setExplorerOpen] = useState(true)
   const [explorerWidth, setExplorerWidthState] = useState(280)
@@ -121,35 +130,43 @@ export function useIdeSession(ports: SkillsPorts, skillId: string): IdeSession {
   const [saveError, setSaveError] = useState<string | null>(null)
   const [quickOpenSignal, setQuickOpenSignal] = useState(0)
   const baseRevision = useRef<string>('')
+  const savingRef = useRef(false)
+  const sessionGenRef = useRef(0)
 
   const readonly = !ports.available || !isOwner
 
   const reload = useCallback(() => {
+    const gen = ++sessionGenRef.current
     let alive = true
+    savingRef.current = false
     setLoading(true)
     setSaveError(null)
     Promise.all([
       ports.readSkillFiles(skillId),
       ports.getSkillDetail(skillId).catch(() => null),
     ])
-      .then(([fileList, detail]) => {
-        if (!alive) return
-        setServerFiles(fileList)
-        setDraftFiles(fileList)
-        setStructDirty(false)
+      .then(([snapshot, detail]) => {
+        if (!alive || sessionGenRef.current !== gen) return
+        // baseVersionId 仅来自 readSkillFiles 的原子快照，绝不被并发 getSkillDetail 覆盖。
+        baseRevision.current = snapshot.versionId
+        setDoc({
+          serverFiles: snapshot.files,
+          draftFiles: snapshot.files,
+          dirty: {},
+          structDirty: false,
+        })
         setSkillName(detail?.name ?? '')
         setIsOwner(detail ? detail.isOwner : false)
-        setTabs(fileList.slice(0, 1).map((file) => ({ path: file.path, pinned: false })))
-        setActivePath(fileList[0]?.path ?? null)
-        setDirty({})
+        setTabs(snapshot.files.slice(0, 1).map((file) => ({ path: file.path, pinned: false })))
+        setActivePath(snapshot.files[0]?.path ?? null)
         setConflict(initialConflictState())
       })
       .catch(() => {
-        if (!alive) return
+        if (!alive || sessionGenRef.current !== gen) return
         setSaveError('load_failed')
       })
       .finally(() => {
-        if (alive) setLoading(false)
+        if (alive && sessionGenRef.current === gen) setLoading(false)
       })
     return () => {
       alive = false
@@ -158,7 +175,10 @@ export function useIdeSession(ports: SkillsPorts, skillId: string): IdeSession {
 
   useEffect(() => {
     const dispose = reload()
-    return dispose ?? undefined
+    return () => {
+      dispose?.()
+      sessionGenRef.current += 1
+    }
   }, [reload])
 
   const openFile = useCallback((path: string) => {
@@ -191,93 +211,108 @@ export function useIdeSession(ports: SkillsPorts, skillId: string): IdeSession {
   const updateContent = useCallback((path: string, content: string) => {
     if (readonly) return
     setSaveError(null)
-    setDirty((prev) => ({ ...prev, [path]: content }))
+    setDoc((prev) => ({ ...prev, dirty: { ...prev.dirty, [path]: content } }))
   }, [readonly])
 
   const createFile = useCallback((rawPath: string): boolean => {
     if (readonly) return false
     const path = normalizeRelPath(rawPath)
     if (path === null) return false
-    if (draftFiles.some((file) => file.path.toLowerCase() === path.toLowerCase())) return false
+    if (doc.draftFiles.some((file) => file.path.toLowerCase() === path.toLowerCase())) return false
     const created: SkillPackageFile = {
       path,
       content: '',
-      language: guessLanguage(path),
+      language: languageFromPath(path),
       sizeBytes: 0,
       modifiedAt: Date.now(),
     }
-    setDraftFiles((prev) => [...prev, created])
-    setDirty((prev) => ({ ...prev, [path]: '' }))
-    setTabs((prev) => [...prev, { path, pinned: false }])
+    setDoc((prev) => {
+      if (prev.draftFiles.some((file) => file.path.toLowerCase() === path.toLowerCase())) return prev
+      return {
+        ...prev,
+        draftFiles: [...prev.draftFiles, created],
+        dirty: { ...prev.dirty, [path]: '' },
+        structDirty: true,
+      }
+    })
+    setTabs((prev) => (prev.some((tab) => tab.path === path) ? prev : [...prev, { path, pinned: false }]))
     setActivePath(path)
-    setStructDirty(true)
     setSaveError(null)
     return true
-  }, [readonly, draftFiles])
+  }, [readonly, doc.draftFiles])
 
   const renameFile = useCallback((oldPath: string, rawNewPath: string): boolean => {
     if (readonly) return false
     const nextPath = normalizeRelPath(rawNewPath)
     if (nextPath === null || nextPath === oldPath) return false
-    if (draftFiles.some((file) => file.path.toLowerCase() === nextPath.toLowerCase())) return false
-    const currentContent = dirty[oldPath] ?? draftFiles.find((f) => f.path === oldPath)?.content ?? ''
-    setDraftFiles((prev) =>
-      prev.map((file) =>
-        file.path === oldPath
-          ? { ...file, path: nextPath, language: guessLanguage(nextPath), modifiedAt: Date.now() }
-          : file,
-      ),
-    )
-    setDirty((prev) => {
-      const next = { ...prev }
-      delete next[oldPath]
-      next[nextPath] = currentContent
-      return next
+    if (doc.draftFiles.some((file) => file.path.toLowerCase() === nextPath.toLowerCase())) return false
+    setDoc((prev) => {
+      if (prev.draftFiles.some((file) => file.path.toLowerCase() === nextPath.toLowerCase())) return prev
+      const currentContent = prev.dirty[oldPath] ?? prev.draftFiles.find((f) => f.path === oldPath)?.content ?? ''
+      const nextDirty = { ...prev.dirty }
+      delete nextDirty[oldPath]
+      nextDirty[nextPath] = currentContent
+      return {
+        ...prev,
+        draftFiles: prev.draftFiles.map((file) =>
+          file.path === oldPath
+            ? { ...file, path: nextPath, language: languageFromPath(nextPath), modifiedAt: Date.now() }
+            : file,
+        ),
+        dirty: nextDirty,
+        structDirty: true,
+      }
     })
     setTabs((prev) => prev.map((tab) => (tab.path === oldPath ? { ...tab, path: nextPath } : tab)))
     if (activePath === oldPath) setActivePath(nextPath)
-    setStructDirty(true)
     setSaveError(null)
     return true
-  }, [readonly, draftFiles, dirty, activePath])
+  }, [readonly, doc.draftFiles, activePath])
 
   const deleteFile = useCallback((path: string): boolean => {
     if (readonly) return false
-    if (draftFiles.length <= 1) return false
-    const nextFiles = draftFiles.filter((file) => file.path !== path)
-    setDraftFiles(nextFiles)
-    setDirty((prev) => {
-      const next = { ...prev }
-      delete next[path]
-      return next
+    if (doc.draftFiles.length <= 1) return false
+    const nextFiles = doc.draftFiles.filter((file) => file.path !== path)
+    setDoc((prev) => {
+      if (prev.draftFiles.length <= 1) return prev
+      const nextDirty = { ...prev.dirty }
+      delete nextDirty[path]
+      return {
+        ...prev,
+        draftFiles: prev.draftFiles.filter((file) => file.path !== path),
+        dirty: nextDirty,
+        structDirty: true,
+      }
     })
     setTabs((prev) => prev.filter((tab) => tab.path !== path))
     if (activePath === path) {
       setActivePath(nextFiles[0]?.path ?? null)
     }
-    setStructDirty(true)
     setSaveError(null)
     return true
-  }, [readonly, draftFiles, activePath])
+  }, [readonly, doc.draftFiles, activePath])
 
   const discardFile = useCallback((path: string) => {
-    setDirty((prev) => {
-      const next = { ...prev }
-      delete next[path]
-      return next
+    setDoc((prev) => {
+      const nextDirty = { ...prev.dirty }
+      delete nextDirty[path]
+      return { ...prev, dirty: nextDirty }
     })
   }, [])
 
   const discardAll = useCallback(() => {
-    setDraftFiles(serverFiles)
-    setDirty({})
-    setStructDirty(false)
+    setDoc((prev) => ({
+      ...prev,
+      draftFiles: prev.serverFiles,
+      dirty: {},
+      structDirty: false,
+    }))
     setSaveError(null)
-    setTabs((prev) => prev.filter((tab) => serverFiles.some((f) => f.path === tab.path)))
-    if (activePath && !serverFiles.some((f) => f.path === activePath)) {
-      setActivePath(serverFiles[0]?.path ?? null)
+    setTabs((prev) => prev.filter((tab) => doc.serverFiles.some((f) => f.path === tab.path)))
+    if (activePath && !doc.serverFiles.some((f) => f.path === activePath)) {
+      setActivePath(doc.serverFiles[0]?.path ?? null)
     }
-  }, [serverFiles, activePath])
+  }, [doc.serverFiles, activePath])
 
   const requestResolution = useCallback((resolution: ConflictResolution) => {
     setConflict((prev) => requestConfirm(prev, resolution))
@@ -287,8 +322,8 @@ export function useIdeSession(ports: SkillsPorts, skillId: string): IdeSession {
 
   const filesForSave = useMemo(
     () =>
-      draftFiles.map((file) => {
-        const content = dirty[file.path] ?? file.content
+      doc.draftFiles.map((file) => {
+        const content = doc.dirty[file.path] ?? file.content
         return {
           ...file,
           content,
@@ -296,19 +331,26 @@ export function useIdeSession(ports: SkillsPorts, skillId: string): IdeSession {
           modifiedAt: Date.now(),
         }
       }),
-    [draftFiles, dirty],
+    [doc.draftFiles, doc.dirty],
   )
 
-  const dirtyCount = Object.keys(dirty).length + (structDirty ? 1 : 0)
+  const dirtyCount = Object.keys(doc.dirty).length + (doc.structDirty ? 1 : 0)
 
   const save = useCallback(async (): Promise<boolean> => {
-    if (readonly || conflict.status === 'submitting') return false
+    if (readonly || savingRef.current || conflict.status === 'submitting') return false
     const flightRef = `${skillId}:${Date.now()}:${flightCounter++}`
     if (isFlightActive(conflict, flightRef)) return false
+
+    const gen = sessionGenRef.current
+    const submittedFiles = filesForSave
+    const submittedDirty = { ...doc.dirty }
+    savingRef.current = true
     setConflict((prev) => beginSubmit(prev, flightRef))
     setSaveError(null)
+
     try {
-      const result = await ports.saveSkillFiles(skillId, filesForSave, baseRevision.current)
+      const result = await ports.saveSkillFiles(skillId, submittedFiles, baseRevision.current)
+      if (sessionGenRef.current !== gen) return false
       if (result === null) {
         setConflict((prev) => settleSubmit(prev, false))
         setSaveError('save_failed')
@@ -319,18 +361,18 @@ export function useIdeSession(ports: SkillsPorts, skillId: string): IdeSession {
         return false
       }
       baseRevision.current = result.revision
-      setServerFiles(filesForSave)
-      setDraftFiles(filesForSave)
-      setDirty({})
-      setStructDirty(false)
+      setDoc((prev) => applySaveSuccess(prev, submittedFiles, submittedDirty))
       setConflict((prev) => settleSubmit(prev, true))
       return true
     } catch {
+      if (sessionGenRef.current !== gen) return false
       setConflict((prev) => settleSubmit(prev, false))
       setSaveError('save_failed')
       return false
+    } finally {
+      if (sessionGenRef.current === gen) savingRef.current = false
     }
-  }, [readonly, ports, skillId, filesForSave, conflict.status])
+  }, [readonly, ports, skillId, filesForSave, doc.dirty, conflict])
 
   const adoptServer = useCallback(() => {
     reload()
@@ -352,21 +394,21 @@ export function useIdeSession(ports: SkillsPorts, skillId: string): IdeSession {
   }, [save, toggleExplorer])
 
   const activeFile = useMemo(
-    () => draftFiles.find((file) => file.path === activePath) ?? null,
-    [draftFiles, activePath],
+    () => doc.draftFiles.find((file) => file.path === activePath) ?? null,
+    [doc.draftFiles, activePath],
   )
-  const activeContent = activeFile === null ? '' : (dirty[activeFile.path] ?? activeFile.content)
+  const activeContent = activeFile === null ? '' : (doc.dirty[activeFile.path] ?? activeFile.content)
   const activeLanguage = activeFile?.language ?? 'plaintext'
 
   return {
     skillId,
     skillName,
     isOwner,
-    files: draftFiles,
+    files: doc.draftFiles,
     tabs,
     activePath,
     activeLanguage,
-    dirty,
+    dirty: doc.dirty,
     dirtyCount,
     view,
     explorerOpen,

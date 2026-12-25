@@ -698,33 +698,59 @@ export class SessionsStore {
    * Mark a queued/claimed message permanently failed when dispatch rejects it
    * with a non-retryable validation error (e.g. `skill_not_allowed`), preventing
    * head-of-line starvation of `nextDispatchableMessages`.
+   *
+   * Enforces the same queue revision CAS, active-run, paused/promoted, and
+   * status guards as `claimQueuedMessage` + dispatch scans, returning `false`
+   * on conflict or stale state instead of clobbering concurrent queue updates.
    */
   async failDispatchMessage(
     ownerUserId: string,
     sessionId: string,
     messageId: string,
+    expectedQueueRevision: number,
   ): Promise<boolean> {
     requireText(ownerUserId, 'ownerUserId');
     requireText(sessionId, 'sessionId');
     requireText(messageId, 'messageId');
+    requireNonNegativeInt(expectedQueueRevision, 'expectedQueueRevision');
     const ctx = this.ctx;
-    return ctx.db.transaction(async (tx) => {
-      const queue = await loadQueue(tx, ctx, ownerUserId, sessionId);
-      const nowStr = stamp(ctx.now());
-      const newRevision = queue.revision + 1;
-      const updated = await tx.run(
-        `UPDATE agent_messages SET status='failed', completed_at=?, updated_at=?, revision=?
-         WHERE id=? AND user_id=? AND session_id=? AND status IN ('queued','claimed')`,
-        [nowStr, nowStr, newRevision, messageId, ownerUserId, sessionId],
-      );
-      if (updated.changes !== 1) return false;
-      await tx.run(
-        `UPDATE agent_session_queues SET revision=?, updated_at=?
-         WHERE session_id=? AND user_id=?`,
-        [newRevision, nowStr, sessionId, ownerUserId],
-      );
-      return true;
-    });
+    const conflict = Symbol('fail_dispatch_conflict');
+    try {
+      return await ctx.db.transaction(async (tx) => {
+        const queue = await loadQueue(tx, ctx, ownerUserId, sessionId);
+        if (queue.revision !== expectedQueueRevision) return false;
+        if (queue.activeRunId !== '') return false;
+        const rows = await tx.query<Record<string, unknown>>(
+          `SELECT ${MESSAGE_COLUMNS} FROM agent_messages WHERE id=? AND user_id=? AND session_id=?`,
+          [messageId, ownerUserId, sessionId],
+        );
+        const row = rows[0];
+        if (!row) return false;
+        const message = mapMessage(row);
+        if (message.status !== 'queued' && message.status !== 'claimed') return false;
+        if (queue.paused && !message.promoted) return false;
+        const nowStr = stamp(ctx.now());
+        const newRevision = queue.revision + 1;
+        // Claim the queue CAS first so concurrent queue edits/claims/starts lose
+        // cleanly with zero mutation and consistent lock ordering.
+        const queueUpdated = await tx.run(
+          `UPDATE agent_session_queues SET revision=?, updated_at=?
+           WHERE session_id=? AND user_id=? AND revision=? AND COALESCE(active_run_id,'')='' AND (paused=0 OR ?=1)`,
+          [newRevision, nowStr, sessionId, ownerUserId, expectedQueueRevision, truth(message.promoted)],
+        );
+        if (queueUpdated.changes !== 1) return false;
+        const updated = await tx.run(
+          `UPDATE agent_messages SET status='failed', completed_at=?, updated_at=?, revision=?
+           WHERE id=? AND user_id=? AND session_id=? AND status=?`,
+          [nowStr, nowStr, newRevision, messageId, ownerUserId, sessionId, message.status],
+        );
+        if (updated.changes !== 1) throw conflict;
+        return true;
+      });
+    } catch (error) {
+      if (error === conflict) return false;
+      throw error;
+    }
   }
 
   /**

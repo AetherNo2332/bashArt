@@ -10,8 +10,8 @@ export type SkillScope = 'public' | 'mine' | 'created' | 'favorites'
 /** 技能生命周期状态（与后端 `capability/skills/api` 对齐）。 */
 export type SkillStatus = 'draft' | 'published' | 'disabled'
 
-/** 技能列表排序口径（mostAdded 最多加入 / latest 最新 / updated 更新）。 */
-export type SkillSort = 'mostAdded' | 'latest' | 'updated'
+/** 技能列表排序口径（updated 更新 / latest 最新）。 */
+export type SkillSort = 'updated' | 'latest'
 
 /** 安装弹窗四来源：Markdown 文本 / 从空白创建 / 本地 ZIP 包 / GitHub 仓库。 */
 export type SkillInstallMode = 'markdown' | 'blank' | 'zip' | 'github'
@@ -98,7 +98,7 @@ export interface SkillFilter {
 export const SKILL_SCOPES: readonly SkillScope[] = ['public', 'mine', 'created', 'favorites']
 
 /** 全部排序口径（顺序即下拉口径）。 */
-export const SKILL_SORTS: readonly SkillSort[] = ['mostAdded', 'latest', 'updated']
+export const SKILL_SORTS: readonly SkillSort[] = ['updated', 'latest']
 
 /** 分页候选条数（20 / 40 / 80）。 */
 export const SKILL_PAGE_SIZES: readonly number[] = [20, 40, 80]

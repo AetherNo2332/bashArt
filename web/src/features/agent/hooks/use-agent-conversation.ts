@@ -9,11 +9,11 @@ import {
   editQueueEntry,
   promoteQueueEntry,
   removeQueueEntry,
-  retryQueueEntry,
   visibleQueueEntries,
 } from '../model/queue'
 import { isActiveRunStatus, isTerminalRunStatus } from '../model/run-status'
 import { reasoningLevelsForModel } from '../model/reasoning-options'
+import { applySessionSnapshot } from '../model/session-snapshot'
 import {
   applyRunEvent,
   finalizeRunMessages,
@@ -93,7 +93,6 @@ export interface AgentConversationActions {
   queueEdit: (id: string, text: string) => void
   queuePromote: (id: string) => void
   queueRemove: (id: string) => void
-  queueRetry: (id: string) => void
   toggleQueuePaused: () => void
 
   approval: Store['approval']
@@ -132,6 +131,10 @@ function buildSkillRefs(
     out.push({ kind: 'skill', refId: id, label: byId.get(id) ?? id })
   }
   return out
+}
+
+function isSessionRunActive(state: Pick<Store, 'runId' | 'runStatus'>): boolean {
+  return state.runId !== null && isActiveRunStatus(state.runStatus)
 }
 
 function errorDetail(error: unknown): string {
@@ -225,12 +228,10 @@ export function useAgentConversation(args: {
   const setRunStatus = useStore(conversationStore, (state) => state.setRunStatus)
   const setModelId = useStore(conversationStore, (state) => state.setModelId)
   const setReasoningLevel = useStore(conversationStore, (state) => state.setReasoningLevel)
-  const setSkillIds = useStore(conversationStore, (state) => state.setSkillIds)
   const setPermissionMode = useStore(conversationStore, (state) => state.setPermissionMode)
   const toggleSkill = useStore(conversationStore, (state) => state.toggleSkill)
   const setSessions = useStore(conversationStore, (state) => state.setSessions)
   const setContext = useStore(conversationStore, (state) => state.setContext)
-  const setCapabilities = useStore(conversationStore, (state) => state.setCapabilities)
   const setTrace = useStore(conversationStore, (state) => state.setTrace)
   const setDataLoading = useStore(conversationStore, (state) => state.setDataLoading)
   const setDataError = useStore(conversationStore, (state) => state.setDataError)
@@ -507,7 +508,7 @@ export function useAgentConversation(args: {
     }
     if (state.sessionId !== '') {
       inFlightMessageIdRef.current = ''
-      void refreshQueue(state.sessionId)
+      void refreshQueue(state.sessionId, undefined, sessionGenRef.current)
     }
     if (expectMoreRunsRef.current || state.queue.length > 0) {
       expectMoreRunsRef.current = false
@@ -611,6 +612,7 @@ export function useAgentConversation(args: {
    */
   const discoverAndAttach = async (sid: string, signal?: AbortSignal): Promise<boolean> => {
     const transport = transportRef.current
+    const gen = sessionGenRef.current
     if (!sid || typeof transport.listRuns !== 'function') return false
     const own = signal === undefined ? new AbortController() : null
     const effective = signal ?? own!.signal
@@ -618,7 +620,7 @@ export function useAgentConversation(args: {
     const delays = [0, 400, 1000, 1800]
     for (const delay of delays) {
       if (delay > 0) await abortableDelay(delay, effective)
-      if (effective.aborted || !mountedRef.current) return false
+      if (effective.aborted || !mountedRef.current || gen !== sessionGenRef.current) return false
       let runs: AgentRunSummary[]
       try {
         runs = await transport.listRuns(sid, effective)
@@ -626,7 +628,7 @@ export function useAgentConversation(args: {
         if (effective.aborted || isAbortLike(error)) return false
         continue
       }
-      if (effective.aborted || !mountedRef.current) return false
+      if (effective.aborted || !mountedRef.current || gen !== sessionGenRef.current) return false
       const newest = runs[0]
       if (!newest) continue
       if (!handledRunIdsRef.current.has(newest.runId)) {
@@ -635,6 +637,10 @@ export function useAgentConversation(args: {
       }
       if (isActiveRunStatus(newest.status)) return true
       // newest 是已知终态 run：继续等待调度器创建下一条（有界）。
+    }
+    if (!effective.aborted && mountedRef.current && gen === sessionGenRef.current && inFlightMessageIdRef.current !== '') {
+      inFlightMessageIdRef.current = ''
+      void refreshQueue(sid, undefined, gen)
     }
     return false
   }
@@ -714,21 +720,12 @@ export function useAgentConversation(args: {
         if (controller.signal.aborted || !mountedRef.current || gen !== sessionGenRef.current) return
         setDataLoading(false)
         setDataError(null)
-        setSessionId(snapshot.sessionId)
-        if (snapshot.modelId) setModelId(snapshot.modelId)
-        if (snapshot.reasoningLevel) setReasoningLevel(snapshot.reasoningLevel, { explicit: true })
-        if (snapshot.skillIds) setSkillIds(snapshot.skillIds)
-        setMessages(snapshot.messages)
-        setApproval(snapshot.approval)
-        setContext(snapshot.context)
-        setCapabilities(snapshot.capabilities)
-        setTrace(snapshot.trace.stats, snapshot.trace.rows)
-        if (snapshot.run && !isTerminalRunStatus(snapshot.run.status)) {
-          attachRun(snapshot.run)
-          setRunRetryNonce((value) => value + 1)
-        } else {
-          setRun(null, null)
-        }
+        applySessionSnapshot(conversationStore, snapshot, {
+          onActiveRun: (activeRun) => {
+            attachRun(activeRun)
+            setRunRetryNonce((value) => value + 1)
+          },
+        })
       })
       .catch((error) => {
         if (
@@ -828,9 +825,10 @@ export function useAgentConversation(args: {
     request: AgentRunRequest,
     signal: AbortSignal,
     gen: number,
-    activeAtSend = false,
+    activeAtSend: boolean,
   ): Promise<void> => {
     const transport = transportRef.current
+    if (activeAtSend) expectMoreRunsRef.current = true
     const receipt = await transport.sendMessage(state.sessionId, request, signal)
     if (signal.aborted || !mountedRef.current || gen !== sessionGenRef.current) return
     if (receipt.sessionId && receipt.sessionId !== state.sessionId) {
@@ -840,9 +838,11 @@ export function useAgentConversation(args: {
       inFlightMessageIdRef.current = ''
       setSessionId(receipt.sessionId)
     }
+    const latestState = conversationStore.getState()
+    const canTrackRun = Boolean(receipt.runId) || typeof transport.listRuns === 'function'
     // Suppress the message just sent into an idle, unpaused session from
     // flashing inside the pending queue tray before the scheduler claims it.
-    if (!activeAtSend && !state.queuePaused && receipt.messageId) {
+    if (!activeAtSend && !latestState.queuePaused && receipt.messageId && canTrackRun) {
       inFlightMessageIdRef.current = receipt.messageId
     }
     for (const message of receipt.messages) {
@@ -850,7 +850,7 @@ export function useAgentConversation(args: {
       if (!current.some((item) => item.id === message.id)) addMessage(message)
     }
     const sid = receipt.sessionId || state.sessionId
-    if (sid !== '') void refreshQueue(sid)
+    if (sid !== '') void refreshQueue(sid, undefined, gen)
     refreshSessions(declarationRef.current?.scope)
     if (receipt.runId) {
       attachRun({
@@ -893,12 +893,11 @@ export function useAgentConversation(args: {
     if (withoutSendError.length !== conversationStore.getState().messages.length) setMessages(withoutSendError)
     const controller = new AbortController()
     sendAbortRef.current = controller
-    const activeAtSend = state.runId !== null && isActiveRunStatus(state.runStatus)
+    const activeAtSend = isSessionRunActive(state)
     if (!activeAtSend) {
       // 上一次运行已终态：新提交开始前清掉旧运行态，避免头部继续显示旧状态。
       setRun(null, null)
     }
-    if (activeAtSend) expectMoreRunsRef.current = true
 
     const runSend = async () => {
       const gen = sessionGenRef.current
@@ -1071,10 +1070,6 @@ export function useAgentConversation(args: {
       })
   }
 
-  const queueRetry = (id: string) => {
-    setQueue(retryQueueEntry(conversationStore.getState().queue, id))
-  }
-
   const toggleQueuePaused = () => {
     if (!connected) return
     if (localQueueFallback()) {
@@ -1157,10 +1152,11 @@ export function useAgentConversation(args: {
       return
     }
     const request: AgentRunRequest = { ...built, idempotencyKey: `agent-approval-reason:${approvalId}` }
+    const activeAtSend = isSessionRunActive(state)
     const controller = new AbortController()
     approvalAbortRef.current = controller
     const gen = sessionGenRef.current
-    void deliverRequest(state, request, controller.signal, gen).catch((error) => {
+    void deliverRequest(state, request, controller.signal, gen, activeAtSend).catch((error) => {
       if (controller.signal.aborted || isAbortLike(error) || !mountedRef.current || gen !== sessionGenRef.current) return
       const detail = errorDetail(error)
       reportApprovalReasonFailure(approvalId, reasonText, detail)
@@ -1332,7 +1328,6 @@ export function useAgentConversation(args: {
     queueEdit,
     queuePromote,
     queueRemove,
-    queueRetry,
     toggleQueuePaused,
     approval,
     approvalSubmitting,

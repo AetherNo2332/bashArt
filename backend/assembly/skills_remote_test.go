@@ -387,6 +387,35 @@ func TestSkillsRemoteZipValidationErrors(t *testing.T) {
 			t.Fatalf("unexpected pkg: %+v", pkg)
 		}
 	})
+
+	t.Run("ExtractZIP shares metadata fallback and truncation with FetchSkill", func(t *testing.T) {
+		fetcher := newSkillsRemoteFetcherWithClient(nil, "")
+		archive := buildTestZIP(t, []testZipEntry{
+			{name: "SKILL.md", body: []byte("   ")},
+		})
+		pkg, err := fetcher.ExtractZIP(archive, "", "")
+		if err != nil {
+			t.Fatalf("ExtractZIP: %v", err)
+		}
+		if pkg.Name != "imported-skill" || pkg.VersionLabel != defaultRemoteVersionLabel {
+			t.Fatalf("unexpected fallback pkg: %+v", pkg)
+		}
+
+		longName := strings.Repeat("字", maxRemoteNameRunes+10)
+		longSummary := strings.Repeat("文", maxRemoteSummaryRunes+10)
+		metaMD := fmt.Sprintf("---\nname: \"  %s  \"\nsummary: \"  %s  \"\nslug: \"  demo-slug  \"\n---\n", longName, longSummary)
+		files := []skillsapi.SkillFileInput{{Path: "SKILL.md", Content: metaMD}}
+		got := buildRemoteSkillPackage(files, metaMD, "fallback", "v2")
+		if len([]rune(got.Name)) != maxRemoteNameRunes {
+			t.Fatalf("Name runes = %d, want %d", len([]rune(got.Name)), maxRemoteNameRunes)
+		}
+		if len([]rune(got.Summary)) != maxRemoteSummaryRunes {
+			t.Fatalf("Summary runes = %d, want %d", len([]rune(got.Summary)), maxRemoteSummaryRunes)
+		}
+		if got.Slug != "demo-slug" || got.VersionLabel != "v2" {
+			t.Fatalf("unexpected built package: %+v", got)
+		}
+	})
 }
 
 type skillsTestKV struct{}

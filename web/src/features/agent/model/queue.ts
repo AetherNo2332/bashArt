@@ -37,16 +37,6 @@ export function promoteQueueEntry(
   return [target, ...entries.filter((entry) => entry.id !== id)]
 }
 
-/** 重试：失败条目回到待发送态（留在原位置）。 */
-export function retryQueueEntry(
-  entries: readonly AgentQueueEntry[],
-  id: string,
-): AgentQueueEntry[] {
-  return entries.map((entry) =>
-    entry.id === id ? { ...entry, status: 'pending' } : entry,
-  )
-}
-
 export function setQueueEntryStatus(
   entries: readonly AgentQueueEntry[],
   id: string,

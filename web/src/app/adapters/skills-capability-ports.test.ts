@@ -484,7 +484,7 @@ describe('createSkillsCapabilityPorts', () => {
     ])
   })
 
-  test('readSkillFiles 缓存 versionId 供首次 saveSkillFiles；409 映射 conflict=true；501 原样抛出', async () => {
+  test('readSkillFiles 返回原子快照（files + versionId）；saveSkillFiles 直接使用传入的 baseVersionId；409 映射 conflict=true；501 原样抛出', async () => {
     const saveCalls: unknown[] = []
     let mode: 'ok' | 'conflict' | 'unsupported' = 'ok'
     const adapter = makeAdapter({
@@ -494,8 +494,8 @@ describe('createSkillsCapabilityPorts', () => {
           versionId: 'ver-10',
           versionLabel: 'v10',
           revision: 4,
-          fileCount: 1,
-          totalBytes: 5,
+          fileCount: 2,
+          totalBytes: 15,
           files: [
             {
               id: 'f1',
@@ -505,6 +505,17 @@ describe('createSkillsCapabilityPorts', () => {
               content: 'hello',
               mimeType: 'text/markdown',
               sizeBytes: 5,
+              createdAt: '2026-12-20T00:00:00Z',
+              updatedAt: '2026-12-21T00:00:00Z',
+            },
+            {
+              id: 'f2',
+              skillId: 'skill-1',
+              versionId: 'ver-10',
+              path: 'styles/app.css',
+              content: 'body{}',
+              mimeType: '',
+              sizeBytes: 6,
               createdAt: '2026-12-20T00:00:00Z',
               updatedAt: '2026-12-21T00:00:00Z',
             },
@@ -528,33 +539,36 @@ describe('createSkillsCapabilityPorts', () => {
     })
     const ports = createSkillsCapabilityPorts(adapter, { accountScope: 'user-1' })
 
-    const files = await ports.readSkillFiles('skill-1')
-    expect(files[0]?.language).toBe('markdown')
+    const snapshot = await ports.readSkillFiles('skill-1')
+    expect(snapshot.versionId).toBe('ver-10')
+    expect(snapshot.files[0]?.language).toBe('markdown')
+    expect(snapshot.files[1]?.language).toBe('css')
 
-    const saved = await ports.saveSkillFiles('skill-1', files, '')
+    const saved = await ports.saveSkillFiles('skill-1', snapshot.files, snapshot.versionId)
     expect(saved).toEqual({ revision: 'ver-11', conflict: false })
     expect(saveCalls[0]).toEqual({
       skillId: 'skill-1',
       input: {
         baseVersionId: 'ver-10',
-        files: [{ path: 'SKILL.md', content: 'hello', mimeType: 'text/markdown' }],
+        files: [
+          { path: 'SKILL.md', content: 'hello', mimeType: 'text/markdown' },
+          { path: 'styles/app.css', content: 'body{}', mimeType: 'text/css' },
+        ],
       },
     })
 
-    // 显式 baseVersionId 优先于缓存
-    await ports.saveSkillFiles('skill-1', files, 'ver-explicit')
-    expect((saveCalls[1] as { input: { baseVersionId: string } }).input.baseVersionId).toBe(
-      'ver-explicit',
-    )
+    // 不再有可变缓存回退：空 baseVersionId 原样传空字符串
+    await ports.saveSkillFiles('skill-1', snapshot.files, '')
+    expect((saveCalls[1] as { input: { baseVersionId: string } }).input.baseVersionId).toBe('')
 
     mode = 'conflict'
-    expect(await ports.saveSkillFiles('skill-1', files, 'ver-stale')).toEqual({
+    expect(await ports.saveSkillFiles('skill-1', snapshot.files, 'ver-stale')).toEqual({
       revision: '',
       conflict: true,
     })
 
     mode = 'unsupported'
-    await expect(ports.saveSkillFiles('skill-1', files, 'ver-11')).rejects.toMatchObject({
+    await expect(ports.saveSkillFiles('skill-1', snapshot.files, 'ver-11')).rejects.toMatchObject({
       kind: 'unsupported',
       status: 501,
     })

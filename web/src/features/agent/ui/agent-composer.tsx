@@ -157,7 +157,6 @@ export function AgentComposer(props: AgentComposerProps) {
               onEdit={conversation.queueEdit}
               onPromote={conversation.queuePromote}
               onRemove={conversation.queueRemove}
-              onRetry={conversation.queueRetry}
               onTogglePause={conversation.toggleQueuePaused}
             />
           </div>

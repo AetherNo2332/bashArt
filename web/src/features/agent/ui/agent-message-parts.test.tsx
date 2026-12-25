@@ -166,6 +166,45 @@ describe('AgentPlanBar 折叠条', () => {
   })
 })
 
+describe('AgentMessageQueue 失败条目动作对齐', () => {
+  test('failed 条目不显示撤回按钮，pending 条目保留撤回按钮', async () => {
+    const { AgentMessageQueue } = await import('./agent-message-queue')
+    const failed = await mount(
+      <AgentMessageQueue
+        queue={[{ id: 'q-fail', text: 'failed item', mode: 'queue', status: 'failed' }]}
+        paused={false}
+        onEdit={() => undefined}
+        onPromote={() => undefined}
+        onRemove={() => undefined}
+        onTogglePause={() => undefined}
+      />,
+    )
+    try {
+      expect(failed.host.textContent).toContain('failed item')
+      expect(failed.host.querySelector('[aria-label="移除"]')).toBeNull()
+    } finally {
+      await failed.cleanup()
+    }
+
+    const pending = await mount(
+      <AgentMessageQueue
+        queue={[{ id: 'q-pend', text: 'pending item', mode: 'queue', status: 'pending' }]}
+        paused={false}
+        onEdit={() => undefined}
+        onPromote={() => undefined}
+        onRemove={() => undefined}
+        onTogglePause={() => undefined}
+      />,
+    )
+    try {
+      expect(pending.host.textContent).toContain('pending item')
+      expect(pending.host.querySelector('[aria-label="移除"]')).not.toBeNull()
+    } finally {
+      await pending.cleanup()
+    }
+  })
+})
+
 async function actClick(element: unknown) {
   if (!element) throw new Error('click target missing')
   const { act } = await import('react')
