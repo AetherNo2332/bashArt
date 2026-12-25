@@ -59,32 +59,40 @@ const (
 // Result is closed to ResultSuccess / ResultFailure. An outside value is not a
 // second result vocabulary: write sites align to the foundation constants.
 type Filter struct {
-	ActorUserID string
-	Action      string
-	TargetType  string
-	TargetID    string
-	Reason      string
+	ActorUserID string    `json:"actor_user_id,omitempty"`
+	Action      string    `json:"action,omitempty"`
+	TargetType  string    `json:"target_type,omitempty"`
+	TargetID    string    `json:"target_id,omitempty"`
+	Reason      string    `json:"reason,omitempty"`
 	// Result is the authentication outcome recorded in metadata (ResultSuccess /
 	// ResultFailure). Zero means any outcome.
-	Result string
+	Result string `json:"result,omitempty"`
 	// IP, UserAgent and SessionRef are request fingerprint fields carried in
 	// metadata; zero values mean any.
-	IP         string
-	UserAgent  string
-	SessionRef string
+	IP         string `json:"ip,omitempty"`
+	UserAgent  string `json:"user_agent,omitempty"`
+	SessionRef string `json:"session_ref,omitempty"`
 	// Method is the HTTP method recorded under the metadata MetadataMethod key;
 	// zero means any. It matches the stored metadata value exactly.
-	Method string
+	Method string `json:"method,omitempty"`
 	// Keyword is a substring match over the append-time snapshot columns
 	// (SnapshotUsername / SnapshotDisplayName / SnapshotAccount) and the entry
 	// Summary. Zero means no keyword filter. Wildcards in the keyword match
 	// literally; the surrounding substring match is the intended fuzzy match.
-	Keyword string
+	Keyword string `json:"keyword,omitempty"`
 	// From and To bound the created_at instant range. A zero endpoint is open.
-	From   time.Time
-	To     time.Time
-	Limit  int
-	Offset int
+	From   time.Time `json:"from,omitempty"`
+	To     time.Time `json:"to,omitempty"`
+	Limit  int       `json:"limit,omitempty"`
+	Offset int       `json:"offset,omitempty"`
+}
+
+// EntryPage is the list response envelope: one page of entries plus the total
+// number of matches. Entries is not omitempty so a page with no matches still
+// emits `"entries": null`, matching the existing wire shape.
+type EntryPage struct {
+	Entries []Entry `json:"entries"`
+	Total   int64   `json:"total"`
 }
 
 // MaxPageLimit is the hard read cap: an audit query never streams the whole table.

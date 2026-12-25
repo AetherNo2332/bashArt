@@ -114,7 +114,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"entries": entries, "total": total})
+	httpx.WriteJSON(w, http.StatusOK, api.EntryPage{Entries: entries, Total: total})
 }
 
 func (h *Handler) append(w http.ResponseWriter, r *http.Request, actor string) {

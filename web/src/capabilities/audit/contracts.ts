@@ -2,48 +2,33 @@
  * audit 能力包对外合同（与后端 `capability/audit` HTTP 面对齐）。
  *
  * 对齐口径：
- * - 后端 DTO 使用 snake_case JSON 标签（`api/contract.go`）；
+ * - wire DTO（`Entry` / `EntryPage` / `Filter`）由后端声明生成物提供，落点
+ *   `./generated/contracts.ts`（`// Code generated` 标记，真源 `audit/api` DTO 与
+ *   `foundation/audit.Entry`）；本文件只转发生成物 wire 类型，不再手写 wire 接口；
+ * - 本文件保留前端查询投影（camelCase）、能力包投影与错误分类常量；
  * - 错误体为 `{"code":"audit.xxx","message":"..."}`（`surface/http/handler.go`）；
  * - 会话由 HttpOnly session cookie 维持，前端调用必须带 `credentials: 'include'`；
- * - 本文件只放纯类型 + 错误分类常量，不含 IO / 浏览器 API。
+ * - 本文件不含 IO / 浏览器 API。
  *
  * 台账复用：identity 登录 / 登出 / 注册 / OAuth 事件与治理操作写同一张 `admin_audit_events`；
  * 登录日志视图经本包读轴按 action / result / IP / 时间区间筛选。
  */
 
 // ---------------------------------------------------------------------------
-// 响应 DTO（wire 形状，字段名与后端 JSON tag 一致）
+// 响应 DTO（wire 形状，转发自生成物；字段名与后端 JSON tag 一致）
 // ---------------------------------------------------------------------------
 
-/** 一条台账条目 wire（后端 `auditmodel.Entry`）。 */
-export interface AuditEntryWire {
-  id: string
-  actor_user_id: string
-  action: string
-  target_type: string
-  target_id: string
-  summary: string
-  reason: string
-  request_id: string
-  trace_id: string
-  snapshot_username?: string
-  snapshot_display_name?: string
-  snapshot_account?: string
-  metadata?: Record<string, string>
-  created_at: string
-}
-
-/** GET `/admin/audit` 分页响应 wire（`{entries, total}`）。 */
-export interface AuditListWire {
-  entries: AuditEntryWire[]
-  total: number
-}
+/** 一条台账条目 wire（生成物 `Entry`；后端 `auditmodel.Entry`）。 */
+export type { Entry as AuditEntryWire, EntryPage as AuditListWire } from './generated/contracts'
 
 // ---------------------------------------------------------------------------
 // 查询 DTO（前端 → query 参数）
 // ---------------------------------------------------------------------------
 
-/** 台账筛选条件；空字段不下发对应 query 参数。时间为 RFC3339 字符串。 */
+/**
+ * 台账筛选条件；空字段不下发对应 query 参数。时间为 RFC3339 字符串。
+ * wire 形状对应生成物 `Filter`（snake_case query 字段），适配器在 `adapter.ts` 拼参时映射。
+ */
 export interface AuditLogQuery {
   actorUserId?: string
   action?: string

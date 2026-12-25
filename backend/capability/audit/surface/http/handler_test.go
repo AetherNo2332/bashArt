@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -119,8 +120,44 @@ func TestServeHTTP_ListsEntries(t *testing.T) {
 	if !strings.Contains(resp.Body.String(), `"total":1`) || !strings.Contains(resp.Body.String(), `"id-1"`) {
 		t.Fatalf("body = %s", resp.Body.String())
 	}
+	// The list response is the api.EntryPage envelope: decode it as the wire
+	// shape rather than asserting on substring fragments.
+	var page struct {
+		Entries []api.Entry `json:"entries"`
+		Total   int64       `json:"total"`
+	}
+	if err := json.Unmarshal(resp.Body.Bytes(), &page); err != nil {
+		t.Fatalf("decode body: %v body=%s", err, resp.Body.String())
+	}
+	if page.Total != 1 || len(page.Entries) != 1 || page.Entries[0].ID != "id-1" {
+		t.Fatalf("page = %+v, want one entry id-1 and total 1", page)
+	}
 	if ct := resp.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
 		t.Fatalf("content-type = %q", ct)
+	}
+}
+
+func TestServeHTTP_NilEntriesEmitNull(t *testing.T) {
+	rec := &fakeRecorder{entries: nil, total: 0}
+	h := newHandler(t, rec)
+	req := httptest.NewRequest(http.MethodGet, "/admin/audit", nil)
+	resp := httptest.NewRecorder()
+	h.ServeHTTP(resp, req)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", resp.Code, resp.Body.String())
+	}
+	var page struct {
+		Entries []api.Entry `json:"entries"`
+		Total   int64       `json:"total"`
+	}
+	if err := json.Unmarshal(resp.Body.Bytes(), &page); err != nil {
+		t.Fatalf("decode body: %v body=%s", err, resp.Body.String())
+	}
+	if page.Total != 0 || page.Entries != nil {
+		t.Fatalf("page = %+v, want entries=null and total 0", page)
+	}
+	if !strings.Contains(resp.Body.String(), `"entries":null`) {
+		t.Fatalf("body = %s, want entries: null", resp.Body.String())
 	}
 }
 
