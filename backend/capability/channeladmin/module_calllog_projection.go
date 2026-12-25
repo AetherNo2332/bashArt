@@ -28,10 +28,10 @@ func displayBaseURL(raw string) string {
 
 // projectCallLogs applies the list/detail read-time projections in at most one
 // batch read per axis: channel names (local model_channels store), user display
-// names, billing order snapshots and — detail-only — task facts. It returns the
-// projected entries. A nil optional port leaves its projection fields empty; a
-// non-nil port or store error propagates to the caller instead of being
-// silently downgraded.
+// names, catalog model code/name facts, billing order snapshots and — detail-only
+// — task facts. It returns the projected entries. A nil optional port leaves its
+// projection fields empty; a non-nil port or store error propagates to the
+// caller instead of being silently downgraded.
 func (m *Module) projectCallLogs(ctx context.Context, entries []api.ApiCallLog, withTaskFacts bool) ([]api.ApiCallLog, error) {
 	if len(entries) == 0 {
 		return entries, nil
@@ -58,6 +58,28 @@ func (m *Module) projectCallLogs(ctx context.Context, entries []api.ApiCallLog, 
 		for i := range entries {
 			if name := names[entries[i].UserID]; name != "" {
 				entries[i].UserDisplayName = name
+			}
+		}
+	}
+
+	// Catalog model code/name facts (list + detail). Missing ids are omitted by
+	// the port and leave the projection fields empty; no name is fabricated.
+	if m.modelNames != nil {
+		ids := dedupNonEmpty(callLogField(entries, func(e api.ApiCallLog) string { return e.Model }))
+		if len(ids) > 0 {
+			projections, err := m.modelNames.ModelNamesByIDs(ctx, ids)
+			if err != nil {
+				return nil, err
+			}
+			byID := make(map[string]api.ModelNameProjection, len(projections))
+			for _, projection := range projections {
+				byID[projection.ID] = projection
+			}
+			for i := range entries {
+				if projection, ok := byID[entries[i].Model]; ok {
+					entries[i].ModelName = projection.Name
+					entries[i].ModelCode = projection.Code
+				}
 			}
 		}
 	}
@@ -106,15 +128,15 @@ func (m *Module) channelNamesByIDs(ctx context.Context, entries []api.ApiCallLog
 }
 
 // projectBilling applies one billing order snapshot to a call log. The order
-// hold (reserved) and the order status always project; the usage-derived
+// hold (reserved) and the order status always project; the billing-derived
+// cost projection projects independently of the usage gate; the usage-derived
 // amounts and token snapshot project only when the order reports
 // UsageAvailable=true. Unknown stays nil: nothing is fabricated as 0.
 //
-// CostMicrocredits is deliberately left nil: the billing snapshot has no cost
-// source yet (hold / settled actual / refunded only; a refund is not a cost).
-// It is filled by the assembly adapter after billing exposes a cost snapshot
-// field; neither the hold, the settled actual charge nor the refund is mapped
-// onto it here.
+// CostMicrocredits carries the billing read-time cost projection. A nil
+// projection leaves the entry CostMicrocredits nil; the hold, the settled
+// actual charge and the refund are never mapped onto it (a refund is not a
+// cost).
 func projectBilling(entry *api.ApiCallLog, order api.BillingOrderProjection) {
 	status := order.Status
 	entry.BillingStatus = &status
@@ -122,6 +144,10 @@ func projectBilling(entry *api.ApiCallLog, order api.BillingOrderProjection) {
 	entry.ReservedMicrocredits = &reserved
 	usage := order.UsageAvailable
 	entry.UsageAvailable = &usage
+	if order.CostMicrocredits != nil {
+		cost := *order.CostMicrocredits
+		entry.CostMicrocredits = &cost
+	}
 	if !order.UsageAvailable {
 		return
 	}

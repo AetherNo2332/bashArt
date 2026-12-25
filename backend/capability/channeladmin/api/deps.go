@@ -44,13 +44,17 @@ type Deps struct {
 	// may be nil: a nil port leaves UserDisplayName empty and the client falls
 	// back to user_id. A non-nil port error propagates to the caller.
 	UserNames CallLogUserNameReader
-	// MediaRecovery forwards the admin recovery write to the task-owned recovery
-	// axis. It may be nil (fail closed): a nil port returns ErrOutboundUnavailable
-	// (503) on every recovery route instead of opening a direct task/billing call.
+	// ModelNames projects the catalog model code/name onto the call-log row
+	// (P8). It may be nil: a nil port leaves ModelName/ModelCode empty and never
+	// blocks the main log read. A non-nil port that returns an error propagates
+	// that error; the read axis does not silently downgrade to an empty
+	// projection.
+	ModelNames CallLogModelNameReader
+	// MediaRecovery forwards the admin recovery/query write to the task-owned
+	// recovery axis. It may be nil (fail closed): a nil port returns
+	// ErrOutboundUnavailable (503) on every recovery/query route instead of
+	// opening a direct task/billing call.
 	MediaRecovery CallLogMediaRecoveryAdmin
-	// UpstreamTaskQuery re-checks the upstream task tied to one call log. It may
-	// be nil (fail closed); the upstream query chain is not wired this round.
-	UpstreamTaskQuery UpstreamTaskQuerier
 	// AllowInsecureBaseURL and AllowedProxyHosts are explicit construction-time
 	// policy values (default false/empty). They exist so a composition root can
 	// test or run an internal gateway without weakening the default URL policy.

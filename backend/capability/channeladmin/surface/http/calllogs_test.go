@@ -203,6 +203,53 @@ func TestCallLogListDetailStatsCSV(t *testing.T) {
 	}
 }
 
+// TestCallLogListDetailWireModelProjection pins the P8 read-time catalog
+// projection fields onto the list and detail wire shape.
+func TestCallLogListDetailWireModelProjection(t *testing.T) {
+	entry := api.ApiCallLog{
+		ID: "cl1", Model: "model-a", ModelName: "Alpha", ModelCode: "code-a",
+		Capability: "image", Operation: "create", Status: "succeeded", HTTPStatus: 200, LatencyMS: 120,
+		CreatedAt: time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC),
+	}
+	reader := &fakeCallLogReader{items: []api.ApiCallLog{entry}, byID: map[string]api.ApiCallLog{"cl1": entry}}
+	h, err := newCallLogTestHandler(reader, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api-logs", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"model_name":"Alpha"`) || !strings.Contains(rec.Body.String(), `"model_code":"code-a"`) {
+		t.Fatalf("list wire missing model projection: %s", rec.Body.String())
+	}
+	var page api.CallLogPage
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 1 || page.Items[0].ModelName != "Alpha" || page.Items[0].ModelCode != "code-a" {
+		t.Fatalf("page = %+v", page.Items)
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api-logs/cl1", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("detail status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"model_name":"Alpha"`) || !strings.Contains(rec.Body.String(), `"model_code":"code-a"`) {
+		t.Fatalf("detail wire missing model projection: %s", rec.Body.String())
+	}
+	var detail api.ApiCallLog
+	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.ModelName != "Alpha" || detail.ModelCode != "code-a" {
+		t.Fatalf("detail = %+v", detail)
+	}
+}
+
 func TestCallLogOperationFilterParsed(t *testing.T) {
 	entries := []api.ApiCallLog{
 		{ID: "c1", Operation: "create", Status: "succeeded", CreatedAt: time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)},

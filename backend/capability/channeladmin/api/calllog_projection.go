@@ -28,17 +28,19 @@ const (
 // plain int64 numbers, matching the billing admin surface wire encoding; nil
 // DTO fields in ApiCallLog mean "unknown / no projection", never a fabricated 0.
 //
-// The billing Order currently has no dedicated cost snapshot field (only the
-// hold, the settled actual charge and the refunded amount). RefundedMicrocredits
+// The billing Order exposes hold (reserved), the settled actual charge and the
+// refunded amount, plus a read-time derived cost projection. RefundedMicrocredits
 // is a refund, not a cost, and must never be mapped onto the cost column. The
-// cost projection stays nil in this batch; once billing exposes a cost snapshot
-// source the assembly adapter maps it here.
+// CostMicrocredits field below carries that billing-derived cost projection; nil
+// means unknown and is filled only by the assembly adapter from the billing
+// Order's CostMicrocredits projection.
 type BillingOrderProjection struct {
 	OrderID              string
 	Status               string
 	UsageAvailable       bool
 	ReservedMicrocredits int64
 	ActualMicrocredits   int64
+	CostMicrocredits     *int64
 	InputTokens          int64
 	OutputTokens         int64
 	CachedTokens         int64
@@ -84,4 +86,25 @@ type CallLogUserNameReader interface {
 // selects credential columns.
 type CallLogChannelNameStore interface {
 	ChannelNamesByIDs(ctx context.Context, ids []string) (map[string]string, error)
+}
+
+// ---- Model name read-time projection (P8) ----
+
+// ModelNameProjection is the narrow catalog model fact snapshot projected onto
+// one call-log row at read time. It is owned by this capability: the assembly
+// adapter maps the injected logicalmodel directory onto it, so channeladmin
+// never imports a logicalmodel implementation or table. It carries only the
+// stable catalog facts id/code/name; no price or capability fact rides along.
+type ModelNameProjection struct {
+	ID   string
+	Code string
+	Name string
+}
+
+// CallLogModelNameReader resolves catalog code/name facts by model id in one
+// batch. Unknown ids are omitted from the returned slice; a read failure
+// propagates to the caller (the read axis does not silently downgrade to an
+// empty projection).
+type CallLogModelNameReader interface {
+	ModelNamesByIDs(ctx context.Context, ids []string) ([]ModelNameProjection, error)
 }

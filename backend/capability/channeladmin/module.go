@@ -18,23 +18,23 @@ import (
 // Module is the channeladmin aggregate. All mutable facts live behind the
 // injected Store; the URL policy and pure rule objects are immutable.
 type Module struct {
-	store             api.Store
-	audit             api.Audit
-	now               func() time.Time
-	newID             func() (string, error)
-	fetch             api.UpstreamFetcher
-	probe             api.UpstreamProbe
-	media             api.CallLogMediaSource
-	billingOrders     api.BillingOrderReader
-	taskFacts         api.TaskFactsReader
-	userNames         api.CallLogUserNameReader
-	mediaRecovery     api.CallLogMediaRecoveryAdmin
-	upstreamTaskQuery api.UpstreamTaskQuerier
-	channels          *channels.T
-	pricing           *pricingtier.T
-	logs              *calllog.T
-	transfer          *transfer.T
-	protocol          *protocol.T
+	store         api.Store
+	audit         api.Audit
+	now           func() time.Time
+	newID         func() (string, error)
+	fetch         api.UpstreamFetcher
+	probe         api.UpstreamProbe
+	media         api.CallLogMediaSource
+	billingOrders api.BillingOrderReader
+	taskFacts     api.TaskFactsReader
+	userNames     api.CallLogUserNameReader
+	modelNames    api.CallLogModelNameReader
+	mediaRecovery api.CallLogMediaRecoveryAdmin
+	channels      *channels.T
+	pricing       *pricingtier.T
+	logs          *calllog.T
+	transfer      *transfer.T
+	protocol      *protocol.T
 }
 
 // New is the only constructor of capability/channeladmin.
@@ -65,8 +65,9 @@ func New(deps api.Deps) (*Module, error) {
 	return &Module{store: deps.Store, audit: deps.Audit, now: deps.Now, newID: deps.NewID,
 		fetch: deps.Fetch, probe: deps.Probe, media: deps.Media,
 		billingOrders: deps.BillingOrders, taskFacts: deps.TaskFacts, userNames: deps.UserNames,
-		mediaRecovery: deps.MediaRecovery, upstreamTaskQuery: deps.UpstreamTaskQuery,
-		channels: ch, pricing: pr, logs: cl, transfer: tr, protocol: proto}, nil
+		modelNames:    deps.ModelNames,
+		mediaRecovery: deps.MediaRecovery,
+		channels:      ch, pricing: pr, logs: cl, transfer: tr, protocol: proto}, nil
 }
 
 func (m *Module) stamp() time.Time {

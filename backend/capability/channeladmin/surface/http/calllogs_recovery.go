@@ -14,7 +14,7 @@ import (
 // result; the module layer applies the same fail-closed check on its ports.
 func (h *CallLogHandler) recoveryReady(w http.ResponseWriter) bool {
 	if h.recoveryAdmin == nil {
-		writeResult(w, api.UpstreamTaskQueryResult{}, api.ErrOutboundUnavailable)
+		writeResult(w, api.CallLogQueryUpstreamResult{}, api.ErrOutboundUnavailable)
 		return false
 	}
 	return true
@@ -34,6 +34,21 @@ func (h *CallLogHandler) recoverMedia(w http.ResponseWriter, r *http.Request, ac
 	writeResult(w, result, err)
 }
 
+// recoverMediaByURL handles POST /admin/api-logs/{id}/recover-url. The actor
+// comes from the admin gate established in ServeHTTP; the body never names an
+// actor.
+func (h *CallLogHandler) recoverMediaByURL(w http.ResponseWriter, r *http.Request, actor, logID string) {
+	if !h.recoveryReady(w) {
+		return
+	}
+	var body api.CallLogRecoverByURLRequest
+	if !decode(w, r, &body) {
+		return
+	}
+	result, err := h.recoveryAdmin.RecoverMediaByURL(r.Context(), actor, logID, body)
+	writeResult(w, result, err)
+}
+
 // recoverBatch handles POST /admin/api-logs/recover-batch. The batch answers
 // 200 with one receipt per item; per-item failures never abort the rest.
 func (h *CallLogHandler) recoverBatch(w http.ResponseWriter, r *http.Request, actor string) {
@@ -49,16 +64,32 @@ func (h *CallLogHandler) recoverBatch(w http.ResponseWriter, r *http.Request, ac
 }
 
 // queryTask handles POST /admin/api-logs/{id}/query-task. The request body is
-// optional: an empty body queries the log's stored task_id / provider_request_id.
+// optional: an empty body queries the log's stored task_id; a supplied
+// provider_request_id is audit/echo context only.
 func (h *CallLogHandler) queryTask(w http.ResponseWriter, r *http.Request, actor, logID string) {
 	if !h.recoveryReady(w) {
 		return
 	}
-	var body api.UpstreamTaskQueryRequest
+	var body api.CallLogQueryUpstreamRequest
 	if !decodeOptional(w, r, &body) {
 		return
 	}
-	result, err := h.recoveryAdmin.QueryUpstreamTask(r.Context(), actor, logID, body)
+	result, err := h.recoveryAdmin.AdminQueryUpstreamTask(r.Context(), actor, logID, body)
+	writeResult(w, result, err)
+}
+
+// queryTaskBatch handles POST /admin/api-logs/query-task-batch. The batch
+// answers 200 with one receipt per item; per-item failures never abort the
+// rest.
+func (h *CallLogHandler) queryTaskBatch(w http.ResponseWriter, r *http.Request, actor string) {
+	if !h.recoveryReady(w) {
+		return
+	}
+	var body api.CallLogQueryTaskBatchRequest
+	if !decode(w, r, &body) {
+		return
+	}
+	result, err := h.recoveryAdmin.QueryUpstreamTaskBatch(r.Context(), actor, body)
 	writeResult(w, result, err)
 }
 

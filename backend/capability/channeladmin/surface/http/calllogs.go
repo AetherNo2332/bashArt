@@ -74,11 +74,17 @@ func (h *CallLogHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveAnalytics(w, r)
 	case path == "/admin/api-logs/recover-batch" && r.Method == http.MethodPost:
 		h.recoverBatch(w, r, actor)
+	case path == "/admin/api-logs/query-task-batch" && r.Method == http.MethodPost:
+		h.queryTaskBatch(w, r, actor)
 	case strings.HasPrefix(path, "/admin/api-logs/") && r.Method == http.MethodPost:
 		remainder := strings.TrimPrefix(path, "/admin/api-logs/")
 		parts := strings.Split(remainder, "/")
 		if len(parts) == 2 && parts[0] != "" && parts[1] == "recover-media" {
 			h.recoverMedia(w, r, actor, parts[0])
+			return
+		}
+		if len(parts) == 2 && parts[0] != "" && parts[1] == "recover-url" {
+			h.recoverMediaByURL(w, r, actor, parts[0])
 			return
 		}
 		if len(parts) == 2 && parts[0] != "" && parts[1] == "query-task" {

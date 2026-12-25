@@ -48,6 +48,24 @@ func (f *fakeUserNameReader) DisplayNamesByIDs(_ context.Context, userIDs []stri
 	return f.names, nil
 }
 
+type fakeModelNameReader struct {
+	projections map[string]api.ModelNameProjection
+	calls       int
+	err         error
+}
+
+func (f *fakeModelNameReader) ModelNamesByIDs(_ context.Context, ids []string) ([]api.ModelNameProjection, error) {
+	f.calls++
+	if f.err != nil {
+		return nil, f.err
+	}
+	out := make([]api.ModelNameProjection, 0, len(f.projections))
+	for _, projection := range f.projections {
+		out = append(out, projection)
+	}
+	return out, nil
+}
+
 type countingChannelStore struct {
 	api.Store
 	names map[string]string
@@ -81,15 +99,17 @@ func (s stubChannelStore) Channel(_ context.Context, _ string) (api.Channel, err
 func TestCallLogBillingProjectionMatrix(t *testing.T) {
 	ctx := context.Background()
 	memory := contracttest.NewMemory()
+	costO1 := int64(120)
+	costO2 := int64(40)
 	billing := &fakeBillingReader{orders: map[string]api.BillingOrderProjection{
 		"o1": {
 			OrderID: "o1", Status: "charged", UsageAvailable: true,
-			ReservedMicrocredits: 100, ActualMicrocredits: 80,
+			ReservedMicrocredits: 100, ActualMicrocredits: 80, CostMicrocredits: &costO1,
 			InputTokens: 1200, OutputTokens: 300, CachedTokens: 50, CacheWriteTokens: 10,
 		},
 		"o2": {
 			OrderID: "o2", Status: "pending", UsageAvailable: false,
-			ReservedMicrocredits: 50,
+			ReservedMicrocredits: 50, CostMicrocredits: &costO2,
 		},
 	}}
 	channels := &countingChannelStore{Store: memory, names: map[string]string{"c1": "Primary"}}
@@ -148,10 +168,8 @@ func TestCallLogBillingProjectionMatrix(t *testing.T) {
 	if l1.ActualMicrocredits == nil || *l1.ActualMicrocredits != 80 {
 		t.Fatalf("l1 actual = %v", l1.ActualMicrocredits)
 	}
-	// Cost has no billing snapshot source in this batch; it must stay nil even
-	// when usage is available, and must not be mapped from hold / actual / refund.
-	if l1.CostMicrocredits != nil {
-		t.Fatalf("l1 cost = %v, want nil pending a billing cost source", l1.CostMicrocredits)
+	if l1.CostMicrocredits == nil || *l1.CostMicrocredits != 120 {
+		t.Fatalf("l1 cost = %v, want 120", l1.CostMicrocredits)
 	}
 	if l1.InputTokens == nil || *l1.InputTokens != 1200 || l1.OutputTokens == nil || l1.CachedTokens == nil || l1.CacheWriteTokens == nil {
 		t.Fatalf("l1 token snapshot = %+v", l1)
@@ -177,10 +195,14 @@ func TestCallLogBillingProjectionMatrix(t *testing.T) {
 	if l2.BillingStatus == nil || *l2.BillingStatus != "pending" {
 		t.Fatalf("l2 billingStatus = %v", l2.BillingStatus)
 	}
-	// Usage-derived amounts and tokens stay nil when usage is unavailable.
-	if l2.ActualMicrocredits != nil || l2.CostMicrocredits != nil || l2.InputTokens != nil ||
+	// Usage-derived amounts and tokens stay nil when usage is unavailable, but
+	// the billing-derived cost projection still maps before the usage gate.
+	if l2.ActualMicrocredits != nil || l2.InputTokens != nil ||
 		l2.OutputTokens != nil || l2.CachedTokens != nil || l2.CacheWriteTokens != nil {
 		t.Fatalf("l2 usage-derived fields must be nil: %+v", l2)
+	}
+	if l2.CostMicrocredits == nil || *l2.CostMicrocredits != 40 {
+		t.Fatalf("l2 cost = %v, want 40", l2.CostMicrocredits)
 	}
 
 	l3 := byID["l3"]
@@ -235,6 +257,9 @@ func TestCallLogNilPortsLeaveProjectionsEmpty(t *testing.T) {
 	if entry.ReservedMicrocredits != nil || entry.BillingStatus != nil || entry.TaskStatus != nil {
 		t.Fatalf("nil ports must leave projections empty: %+v", entry)
 	}
+	if entry.ModelName != "" || entry.ModelCode != "" {
+		t.Fatalf("nil model-name port must leave model projection empty: %+v", entry)
+	}
 	detail, err := m.CallLogByID(ctx, "n1")
 	if err != nil {
 		t.Fatal(err)
@@ -242,8 +267,104 @@ func TestCallLogNilPortsLeaveProjectionsEmpty(t *testing.T) {
 	if detail.TaskStatus != nil || detail.MediaStage != nil || detail.ProviderStatus != nil || detail.PollCount != nil {
 		t.Fatalf("nil task port must leave facts empty: %+v", detail)
 	}
+	if detail.ModelName != "" || detail.ModelCode != "" {
+		t.Fatalf("nil model-name port must leave detail model projection empty: %+v", detail)
+	}
 	if detail.UpstreamBaseURL != "" {
 		t.Fatalf("unknown channel must leave upstream URL empty: %q", detail.UpstreamBaseURL)
+	}
+}
+
+func TestCallLogModelNameProjectionBatch(t *testing.T) {
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	models := &fakeModelNameReader{projections: map[string]api.ModelNameProjection{
+		"m1": {ID: "m1", Code: "code-a", Name: "Alpha"},
+		"m2": {ID: "m2", Code: "code-b", Name: "Beta"},
+	}}
+	deps := memory.Deps()
+	deps.ModelNames = models
+	m, err := New(deps)
+	if err != nil {
+		t.Fatalf("new module: %v", err)
+	}
+
+	base := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	seed := []api.ApiCallLog{
+		{ID: "p1", Model: "m1", Status: "succeeded", CreatedAt: base},
+		{ID: "p2", Model: "m1", Status: "succeeded", CreatedAt: base.Add(time.Hour)},
+		{ID: "p3", Model: "m2", Status: "succeeded", CreatedAt: base.Add(2 * time.Hour)},
+		{ID: "p4", Model: "ghost", Status: "failed", CreatedAt: base.Add(3 * time.Hour)},
+	}
+	for _, entry := range seed {
+		if err := memory.InsertCallLog(ctx, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	page, err := m.CallLogs(ctx, api.CallLogFilter{Page: 1, PageSize: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if models.calls != 1 {
+		t.Fatalf("model-name batch calls = %d, want 1", models.calls)
+	}
+	byID := map[string]api.ApiCallLog{}
+	for _, entry := range page.Items {
+		byID[entry.ID] = entry
+	}
+
+	p1 := byID["p1"]
+	if p1.ModelName != "Alpha" || p1.ModelCode != "code-a" {
+		t.Fatalf("p1 model projection = %q %q", p1.ModelName, p1.ModelCode)
+	}
+	p2 := byID["p2"]
+	if p2.ModelName != "Alpha" || p2.ModelCode != "code-a" {
+		t.Fatalf("p2 model projection = %q %q", p2.ModelName, p2.ModelCode)
+	}
+	p3 := byID["p3"]
+	if p3.ModelName != "Beta" || p3.ModelCode != "code-b" {
+		t.Fatalf("p3 model projection = %q %q", p3.ModelName, p3.ModelCode)
+	}
+	// An unmatched id leaves both fields empty; the projection never fabricates a name.
+	p4 := byID["p4"]
+	if p4.ModelName != "" || p4.ModelCode != "" {
+		t.Fatalf("unmatched model must stay empty: %+v", p4)
+	}
+
+	// The detail axis projects the same batch read once per call.
+	detail, err := m.CallLogByID(ctx, "p3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.ModelName != "Beta" || detail.ModelCode != "code-b" {
+		t.Fatalf("detail model projection = %q %q", detail.ModelName, detail.ModelCode)
+	}
+	if models.calls != 2 {
+		t.Fatalf("model-name batch calls after detail = %d, want 2", models.calls)
+	}
+}
+
+func TestCallLogModelNamePortErrorPropagates(t *testing.T) {
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	models := &fakeModelNameReader{err: errors.New("catalog down")}
+	deps := memory.Deps()
+	deps.ModelNames = models
+	m, err := New(deps)
+	if err != nil {
+		t.Fatalf("new module: %v", err)
+	}
+	if err := memory.InsertCallLog(ctx, api.ApiCallLog{
+		ID: "x1", Model: "m1", Status: "succeeded", CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.CallLogs(ctx, api.CallLogFilter{Page: 1, PageSize: 20}); !errors.Is(err, models.err) {
+		t.Fatalf("list model-name error = %v, want propagation", err)
+	}
+	if _, err := m.CallLogByID(ctx, "x1"); !errors.Is(err, models.err) {
+		t.Fatalf("detail model-name error = %v, want propagation", err)
 	}
 }
 

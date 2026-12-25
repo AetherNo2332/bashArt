@@ -11,6 +11,7 @@ import (
 
 	"bashart/backend/capability/channeladmin/api"
 	"bashart/backend/capability/channeladmin/transfer"
+	taskapi "bashart/backend/capability/task/api"
 	"bashart/backend/foundation/httpx"
 )
 
@@ -362,6 +363,18 @@ func writeResultStatus(w http.ResponseWriter, status int, value any, err error) 
 		case errors.Is(err, api.ErrPriceTierNotFound):
 			code = http.StatusNotFound
 		case errors.Is(err, api.ErrOutboundUnavailable):
+			code = http.StatusServiceUnavailable
+		// Task-owned recovery/query classification (3B). The recovery write and
+		// upstream query seams propagate taskapi sentinels unchanged; these map
+		// here by errors.Is, never by message string.
+		case errors.Is(err, taskapi.ErrNotFound):
+			code = http.StatusNotFound
+		case errors.Is(err, taskapi.ErrRecoveryInvalidRequest), errors.Is(err, taskapi.ErrInvalid):
+			code = http.StatusBadRequest
+		case errors.Is(err, taskapi.ErrRecoveryStateConflict), errors.Is(err, taskapi.ErrRecoveryIdempotencyConflict),
+			errors.Is(err, taskapi.ErrMediaRecoveryRefunded):
+			code = http.StatusConflict
+		case errors.Is(err, taskapi.ErrRecoveryUnavailable):
 			code = http.StatusServiceUnavailable
 		}
 		writeError(w, code, "channeladmin.error", err.Error())

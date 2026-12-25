@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -86,6 +87,43 @@ func TestSanitize_RedactsNewCredentialShapesBeforeStore(t *testing.T) {
 	}
 	if !strings.Contains(log.ErrorSummary, "upstream failed:") {
 		t.Fatalf("sanitized summary lost the benign prefix: %q", log.ErrorSummary)
+	}
+}
+
+func TestSanitize_AcceptsClosedOperationVocabulary(t *testing.T) {
+	g, err := New(Deps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []string{api.OperationCreate, api.OperationPoll, api.OperationAgent, api.OperationText} {
+		log, err := g.Sanitize(api.ApiCallLog{Status: "succeeded", HTTPStatus: 200, LatencyMS: 3, Operation: op})
+		if err != nil {
+			t.Fatalf("operation %q rejected: %v", op, err)
+		}
+		if log.Operation != op {
+			t.Fatalf("operation = %q, want %q", log.Operation, op)
+		}
+	}
+	// An empty operation is not a vocabulary entry: it stays empty and passes.
+	log, err := g.Sanitize(api.ApiCallLog{Status: "succeeded", HTTPStatus: 200, LatencyMS: 3})
+	if err != nil {
+		t.Fatalf("empty operation rejected: %v", err)
+	}
+	if log.Operation != "" {
+		t.Fatalf("operation = %q, want empty", log.Operation)
+	}
+}
+
+func TestSanitize_RejectsUnknownOperation(t *testing.T) {
+	g, err := New(Deps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []string{"download", "upload", "query-task", "text_to_image", "CREATE", "agent-step"} {
+		_, err := g.Sanitize(api.ApiCallLog{Status: "failed", HTTPStatus: 500, LatencyMS: 3, Operation: op})
+		if !errors.Is(err, api.ErrInvalidCallLog) {
+			t.Fatalf("operation %q: err = %v, want ErrInvalidCallLog", op, err)
+		}
 	}
 }
 

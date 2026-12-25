@@ -25,9 +25,25 @@ func (t *T) Sanitize(log api.ApiCallLog) (api.ApiCallLog, error) {
 	if log.HTTPStatus < 0 || log.HTTPStatus > 599 || log.LatencyMS < 0 {
 		return api.ApiCallLog{}, fmt.Errorf("%w: invalid HTTP status or latency", api.ErrInvalidCallLog)
 	}
+	if op := strings.TrimSpace(log.Operation); op != "" && !isKnownOperationValue(op) {
+		return api.ApiCallLog{}, fmt.Errorf("%w: unknown operation %q", api.ErrInvalidCallLog, op)
+	}
 	log.Status = strings.TrimSpace(log.Status)
+	log.Operation = strings.TrimSpace(log.Operation)
 	log.ErrorSummary = t.Summary(log.ErrorSummary)
 	return log, nil
+}
+
+// isKnownOperationValue reports whether op is one of the persisted call-log
+// operations. The vocabulary constants in api/operations.go are the single
+// source; this switch only references those constants, it does not carry a
+// second value list.
+func isKnownOperationValue(op string) bool {
+	switch op {
+	case api.OperationCreate, api.OperationPoll, api.OperationAgent, api.OperationText:
+		return true
+	}
+	return false
 }
 
 // Summary removes secrets and URL query strings, then bounds the result.
