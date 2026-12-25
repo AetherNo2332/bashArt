@@ -286,8 +286,9 @@ type UserDirectory interface {
 
 // RemoteFetcher is the outbound media fetch port the admin salvage path uses
 // to copy an upstream object into the asset store. The injected client owns the
-// SSRF guard, scheme allowlist, body cap and redirect policy; the capability
-// only hands it the source URL and the byte ceiling.
+// deeper SSRF guard (dial-time address revalidation, private ranges), body cap
+// and redirect policy; the capability performs only the shared URL pre-check and
+// hands it the source URL and the byte ceiling.
 type RemoteFetcher interface {
 	Fetch(ctx context.Context, sourceURL string, maxBytes int64) ([]byte, error)
 }

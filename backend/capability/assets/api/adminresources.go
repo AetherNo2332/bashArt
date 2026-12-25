@@ -52,7 +52,7 @@ type AdminResources interface {
 	// AdminSalvage re-seals an upstream object into the asset store and registers
 	// it for OwnerUserID under the idempotency ReferenceKey. The actor is the
 	// live administrator resolved by the admin gate; it never comes from the
-	// request body. Validation fails closed on an insecure scheme, an oversized
+	// request body. Validation fails closed on a non-http(s) scheme, an oversized
 	// object, an unknown kind or an empty owner.
 	AdminSalvage(ctx context.Context, actor string, req SalvageRequest) (SalvageResult, error)
 }

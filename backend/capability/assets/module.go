@@ -842,7 +842,7 @@ func (m *Module) DeleteResourcesAsAdmin(ctx context.Context, resourceIDs []strin
 // AdminSalvage re-seals an upstream object into the asset store and registers it
 // for OwnerUserID under the idempotency ReferenceKey. The actor is the
 // administrator resolved by the admin gate; the request body cannot set it.
-// Validation fails closed on an insecure scheme, an oversized object, an unknown
+// Validation fails closed on a non-http(s) scheme, an oversized object, an unknown
 // kind, an empty owner or a source that supplies no bytes. The write reuses the
 // existing ingest registration path (admission, object put, row commit); no
 // second storage or quota rule is built here.
@@ -887,7 +887,7 @@ func (m *Module) AdminSalvage(ctx context.Context, actor string, req api.Salvage
 		data = req.Bytes
 	default:
 		if !validSalvageSourceURL(req.SourceURL) {
-			return api.SalvageResult{}, fmt.Errorf("%w: source_url must be an https URL with a host", api.ErrInvalidInput)
+			return api.SalvageResult{}, fmt.Errorf("%w: source_url must be an http(s) URL with a host", api.ErrInvalidInput)
 		}
 		if m.fetcher == nil {
 			return api.SalvageResult{}, fmt.Errorf("%w: outbound media fetch is not wired", api.ErrStoreUnavailable)
@@ -948,12 +948,15 @@ func salvageKindAllowed(kind string) bool {
 	return false
 }
 
-// validSalvageSourceURL fails closed on anything but an https URL with a host and
-// no embedded credentials. The scheme/host/userinfo check goes through the shared
-// foundation outbound guard; the injected fetch client owns the deeper SSRF
-// dial-time check, private ranges and redirect policy.
+// validSalvageSourceURL fails closed on anything but an http(s) URL with a host
+// and no embedded credentials; literal private/loopback/link-local IP hosts are
+// still refused (AllowPrivate stays false). The scheme/host/userinfo check goes
+// through the shared foundation outbound guard; this package only performs that
+// shared pre-check. The injected fetcher (RemoteFetcher.Fetch) owns the deeper
+// SSRF dial-time check, DNS-rebinding revalidation, private ranges and redirect
+// policy via its own outbound client.
 func validSalvageSourceURL(raw string) bool {
-	_, err := outbound.CheckURL(raw, outbound.Policy{})
+	_, err := outbound.CheckURL(raw, outbound.Policy{AllowInsecure: true})
 	return err == nil
 }
 

@@ -256,9 +256,11 @@ func (f *fakeFetcher) Fetch(_ context.Context, _ string, _ int64) ([]byte, error
 }
 
 // TestAdminSalvage: the bytes path registers a ready resource and writes one audit
-// entry; a repeat under the same reference key replays the existing row; validation
-// rejects a non-https URL, an oversized object, an unknown kind, an empty owner and
-// an empty source.
+// entry; a repeat under the same reference key replays the existing row; public
+// http and https source URLs both pass the shared pre-check; validation rejects a
+// non-http(s) scheme, a missing host, embedded credentials, a literal private or
+// loopback IP host, an oversized object, an unknown kind, an empty owner and an
+// empty source.
 func TestAdminSalvage(t *testing.T) {
 	ctx := context.Background()
 	fake, deps := contracttest.NewFake()
@@ -297,21 +299,38 @@ func TestAdminSalvage(t *testing.T) {
 		t.Fatal("replay wrote a second audit entry")
 	}
 
-	// SourceURL path: the fetcher is called and the bytes are sealed.
-	urlReq := api.SalvageRequest{OwnerUserID: "u1", Kind: "video", ReferenceKey: "salvage-2", SourceURL: "https://cdn.example.com/clip.mp4"}
-	urlResult, err := module.AdminSalvage(ctx, "admin-1", urlReq)
+	// SourceURL path: a public https and a public http URL both pass the shared
+	// pre-check; the fetcher is called and the bytes are sealed.
+	httpsReq := api.SalvageRequest{OwnerUserID: "u1", Kind: "video", ReferenceKey: "salvage-2", SourceURL: "https://cdn.example.com/clip.mp4"}
+	httpsResult, err := module.AdminSalvage(ctx, "admin-1", httpsReq)
 	if err != nil {
-		t.Fatalf("salvage url: %v", err)
+		t.Fatalf("salvage https url: %v", err)
 	}
-	if urlResult.Existing || fetcher.calls != 1 {
-		t.Fatalf("url salvage = %+v fetcher calls=%d", urlResult, fetcher.calls)
+	if httpsResult.Existing || fetcher.calls != 1 {
+		t.Fatalf("https salvage = %+v fetcher calls=%d", httpsResult, fetcher.calls)
+	}
+
+	httpReq := api.SalvageRequest{OwnerUserID: "u1", Kind: "video", ReferenceKey: "salvage-3", SourceURL: "http://cdn.example.com/clip.mp4"}
+	httpResult, err := module.AdminSalvage(ctx, "admin-1", httpReq)
+	if err != nil {
+		t.Fatalf("salvage http url: %v", err)
+	}
+	if httpResult.Existing || fetcher.calls != 2 {
+		t.Fatalf("http salvage = %+v fetcher calls=%d", httpResult, fetcher.calls)
 	}
 
 	invalid := []api.SalvageRequest{
 		{OwnerUserID: "", Kind: "image", ReferenceKey: "k", Bytes: []byte("x")},
 		{OwnerUserID: "u1", Kind: "unknown", ReferenceKey: "k", Bytes: []byte("x")},
 		{OwnerUserID: "u1", Kind: "image", ReferenceKey: "k"},
-		{OwnerUserID: "u1", Kind: "image", ReferenceKey: "k", SourceURL: "http://insecure.example.com/x.png"},
+		// Non-http(s) scheme, missing host, embedded credentials and literal
+		// private/loopback IP hosts are still refused.
+		{OwnerUserID: "u1", Kind: "image", ReferenceKey: "k", SourceURL: "ftp://cdn.example.com/x.png"},
+		{OwnerUserID: "u1", Kind: "image", ReferenceKey: "k", SourceURL: "http:///x.png"},
+		{OwnerUserID: "u1", Kind: "image", ReferenceKey: "k", SourceURL: "http://user:pass@example.com/x.png"},
+		{OwnerUserID: "u1", Kind: "image", ReferenceKey: "k", SourceURL: "http://127.0.0.1/x"},
+		{OwnerUserID: "u1", Kind: "image", ReferenceKey: "k", SourceURL: "http://10.0.0.1/x"},
+		{OwnerUserID: "u1", Kind: "image", ReferenceKey: "k", SourceURL: "http://[::1]/x"},
 	}
 	for _, bad := range invalid {
 		if _, err := module.AdminSalvage(ctx, "admin-1", bad); !errors.Is(err, api.ErrInvalidInput) {
