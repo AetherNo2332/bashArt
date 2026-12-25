@@ -251,3 +251,93 @@ func TestNew_DisabledAllowsEmptyURLWithoutEgress(t *testing.T) {
 		t.Fatalf("disabled Refresh = (%+v, %v), want source=disabled", view, err)
 	}
 }
+
+func TestInstall_RejectsDuplicateUnsupportedAndInvalidOverride(t *testing.T) {
+	ctx := context.Background()
+	good := func(models []api.InstallModel) api.InstallRequest {
+		return api.InstallRequest{
+			Name: "My Alpha", APIKey: "sk-1", MarkupPercent: 10, Models: models, Enabled: true,
+		}
+	}
+
+	// Duplicate model_key must be rejected instead of installed twice.
+	deps, _ := contracttest.NewDeps()
+	mod, err := providercatalog.New(deps)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	dup := good([]api.InstallModel{{ModelKey: "alpha/chat"}, {ModelKey: "alpha/chat"}})
+	if _, err := mod.Install(ctx, "admin-1", "alpha", dup); !errors.Is(err, api.ErrInvalidInput) {
+		t.Fatalf("duplicate model_key = %v, want ErrInvalidInput", err)
+	}
+
+	// Unsupported protocol model must be rejected before reaching the installer.
+	deps, _ = contracttest.NewDeps()
+	mod, err = providercatalog.New(deps)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	unsupported := good([]api.InstallModel{{ModelKey: "alpha/image"}})
+	if _, err := mod.Install(ctx, "admin-1", "alpha", unsupported); !errors.Is(err, api.ErrInvalidInput) {
+		t.Fatalf("unsupported model = %v, want ErrInvalidInput", err)
+	}
+
+	// Out-of-range per-model markup override must be rejected.
+	badOverride := 1001.0
+	deps, _ = contracttest.NewDeps()
+	mod, err = providercatalog.New(deps)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	invalid := good([]api.InstallModel{{ModelKey: "alpha/chat", MarkupPercent: &badOverride}})
+	if _, err := mod.Install(ctx, "admin-1", "alpha", invalid); !errors.Is(err, api.ErrInvalidInput) {
+		t.Fatalf("invalid override markup = %v, want ErrInvalidInput", err)
+	}
+}
+
+func TestInstall_CachedSaleLegAndNilProtocolPortFailClosed(t *testing.T) {
+	deps, bundle := contracttest.NewDeps()
+	mod, err := providercatalog.New(deps)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	override := 20.0
+	req := api.InstallRequest{
+		Name: "My Alpha", APIKey: "sk-1", MarkupPercent: 10,
+		Models: []api.InstallModel{{ModelKey: "alpha/chat", MarkupPercent: &override}},
+		Enabled: true,
+	}
+	out, err := mod.Install(context.Background(), "admin-1", "alpha", req)
+	if err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	if out.InstalledModelCount != 1 {
+		t.Fatalf("installed count = %d", out.InstalledModelCount)
+	}
+	// 0.5 CNY cached = 500_000 microcredits; 20% markup ceil = 600_000.
+	if got := bundle.Installer.Last.Models[0].PriceTiers[0].Sale.Cached; got != 600_000 {
+		t.Fatalf("sale cached = %d, want 600000", got)
+	}
+
+	// Missing protocol support port fails closed on Install instead of synthesizing.
+	deps.Protocols = nil
+	mod, err = providercatalog.New(deps)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if _, err := mod.Install(context.Background(), "admin-1", "alpha", req); !errors.Is(err, api.ErrUnavailable) {
+		t.Fatalf("Install with nil Protocols = %v, want ErrUnavailable", err)
+	}
+}
+
+func TestView_NilProtocolPortFailsClosed(t *testing.T) {
+	deps, _ := contracttest.NewDeps()
+	deps.Protocols = nil
+	mod, err := providercatalog.New(deps)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if _, err := mod.View(context.Background()); !errors.Is(err, api.ErrUnavailable) {
+		t.Fatalf("View with nil Protocols = %v, want ErrUnavailable", err)
+	}
+}

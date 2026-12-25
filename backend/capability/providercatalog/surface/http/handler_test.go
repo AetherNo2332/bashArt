@@ -190,6 +190,7 @@ func TestSurface_ErrorClassification(t *testing.T) {
 		code   string
 	}{
 		{api.ErrInvalidInput, http.StatusBadRequest, "providercatalog.invalid_input"},
+		{api.ErrForbidden, http.StatusForbidden, "providercatalog.forbidden"},
 		{api.ErrNotFound, http.StatusNotFound, "providercatalog.not_found"},
 		{api.ErrConflict, http.StatusConflict, "providercatalog.conflict"},
 		{api.ErrInvalidCredentials, http.StatusBadGateway, "providercatalog.invalid_credentials"},

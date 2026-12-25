@@ -125,6 +125,8 @@ func writeResult(w http.ResponseWriter, body any, err error) {
 		return
 	}
 	switch {
+	case errors.Is(err, api.ErrForbidden):
+		httpx.WriteError(w, http.StatusForbidden, "providercatalog.forbidden", err.Error())
 	case errors.Is(err, api.ErrInvalidInput):
 		httpx.WriteError(w, http.StatusBadRequest, "providercatalog.invalid_input", err.Error())
 	case errors.Is(err, api.ErrNotFound):

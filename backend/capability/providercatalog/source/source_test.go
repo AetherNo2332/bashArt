@@ -190,3 +190,34 @@ func TestActive_RespectsExactWindowBoundaries(t *testing.T) {
 		t.Fatal("at endsAt only permanent provider must be active")
 	}
 }
+
+func TestParse_VideoTokenTierBillsOutputOnly(t *testing.T) {
+	raw := `{
+		"schemaVersion": 1,
+		"tags": [],
+		"providers": [
+			{
+				"id": "vid", "name": "Vid", "startsAt": "2026-01-01T00:00:00Z", "permanent": true,
+				"connection": {"baseUrl": "https://api.vid.example.com/v1"},
+				"models": [
+					{
+						"modelKey": "vid/clip", "capability": "video", "protocol": "openai-chat",
+						"priceTiers": [{"billingMode": "token", "inputPerMillion": 2, "outputPerMillion": 6, "cachedPerMillion": 1}]
+					}
+				]
+			}
+		]
+	}`
+	p := newParser(t)
+	snapshot, _, err := p.Parse([]byte(raw))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	tier := snapshot.Providers[0].Models[0].PriceTiers[0]
+	if tier.CostOutputMicrocredits != 6_000_000 {
+		t.Fatalf("video output cost = %+v", tier)
+	}
+	if tier.CostInputMicrocredits != 0 || tier.CostCachedMicrocredits != 0 {
+		t.Fatalf("video token tier must not bill input/cached legs: %+v", tier)
+	}
+}
