@@ -13,4 +13,5 @@
 # 因此全新 checkout 的字节与生成器输出逐字节一致，陈旧检查跨平台恒绿。
 
 /web/src/features/**/generated/*.json text eol=lf
+/web/src/capabilities/**/generated/** text eol=lf
 /web/src/i18n/generated/** text eol=lf
