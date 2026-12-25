@@ -47,6 +47,7 @@ import type { StorageQuotaPorts, StorageQuotaUnavailable } from './axes/storage-
 import type { StorageQuotaPolicyPorts, StorageQuotaPolicyUnavailable } from './axes/storage-quota-policy'
 import type { TaskPolicyPorts, TaskPolicyUnavailable } from './axes/task-policy'
 import type { IdentityPolicyPorts, IdentityPolicyUnavailable } from './axes/identity-policy'
+import type { IdentityActivityPorts, IdentityActivityUnavailable } from './axes/identity-activity'
 import type { ModelDefaultsPorts, ModelDefaultsUnavailable } from './axes/model-default'
 import type { AssetsPolicyPorts, AssetsPolicyUnavailable } from './axes/assets-policy'
 import type { AnnouncementPorts } from './axes/announcement'
@@ -80,6 +81,7 @@ export type { StorageQuotaPorts, StorageQuotaUnavailable }
 export type { StorageQuotaPolicyPorts, StorageQuotaPolicyUnavailable }
 export type { TaskPolicyPorts, TaskPolicyUnavailable }
 export type { IdentityPolicyPorts, IdentityPolicyUnavailable }
+export type { IdentityActivityPorts, IdentityActivityUnavailable }
 export type { ModelDefaultsPorts, ModelDefaultsUnavailable }
 export type { AssetsPolicyPorts, AssetsPolicyUnavailable }
 export type { AnnouncementPorts }
@@ -120,6 +122,7 @@ export interface AdminPorts extends
   StorageQuotaPolicyPorts,
   TaskPolicyPorts,
   IdentityPolicyPorts,
+  IdentityActivityPorts,
   ModelDefaultsPorts,
   AssetsPolicyPorts,
   AnnouncementPorts,

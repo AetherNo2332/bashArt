@@ -21,6 +21,7 @@ import {
   type LogicalModelFormDraft,
 } from '../../model/logical-model-form'
 import { routeReasonLabelKey, splitReasonTokens } from '../../model/logical-model-labels'
+import { modelIconOptions } from '../../model/icon-registry'
 import type { AdminChannelModelRecord, LogicalModelDetailView, LogicalPriceSKUDraft } from '../../model/types'
 import { ResultFailureNotice, WorkspaceConfirm, WorkspaceDialog } from '../channels/dialog'
 import { DefaultOptionsEditor } from './default-options-editor'
@@ -156,7 +157,7 @@ export function LogicalModelEditor(props: {
       {tab === 'basic' ? <div className="grid gap-3 md:grid-cols-2">
         <Field label={t('admin.logicalModel.fields.name')}><Input value={draft.name} onChange={(e) => update({ name: e.target.value })} /></Field>
         <Field label={t('admin.logicalModel.fields.code')}><Input value={draft.code} disabled={props.id !== null} onChange={(e) => update({ code: e.target.value })} /></Field>
-        <Field label={t('admin.logicalModel.fields.icon')}><Input value={draft.icon} onChange={(e) => update({ icon: e.target.value })} placeholder={t('admin.logicalModel.iconHint')} /></Field>
+        <Field label={t('admin.logicalModel.fields.icon')}><Select value={draft.icon} options={[{ value: '', label: t('admin.logicalModel.iconDefault') }, ...modelIconOptions()]} onValueChange={(icon) => update({ icon })} /></Field>
         <Field label={t('admin.logicalModel.fields.capability')}><Select value={draft.capability} options={LOGICAL_CAPABILITIES.map((value) => ({ value, label: t(CAPABILITY_LABEL_KEYS[value]) }))} onValueChange={setCapability} /></Field>
         <Field label={t('admin.logicalModel.fields.description')} wide><Textarea value={draft.description} onChange={(e) => update({ description: e.target.value })} /></Field>
         <Field label={t('admin.logicalModel.fields.sortOrder')}><Input type="number" min={0} value={String(draft.sortOrder)} onChange={(e) => update({ sortOrder: numberValue(e.target.value) })} /></Field>

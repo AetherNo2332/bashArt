@@ -5,6 +5,10 @@ import type {
   AdminChannelModelHealthDTO,
   AdminPriceTierDTO,
   CallLogAnalytics,
+  CallLogMediaRecoveryBatchRequestDTO,
+  CallLogMediaRecoveryBatchResultDTO,
+  CallLogMediaRecoveryRequestDTO,
+  CallLogMediaRecoveryResultDTO,
   CallLogPage,
   CallLogQuery,
   CallLogRecord,
@@ -17,6 +21,12 @@ import type {
   ChannelTransferResultDTO,
   ProbeResultDTO,
   UpstreamCandidateDTO,
+  CallLogQueryUpstreamBatchRequestDTO,
+  CallLogQueryUpstreamBatchResultDTO,
+  CallLogQueryUpstreamInputDTO,
+  CallLogQueryUpstreamResultDTO,
+  CallLogUrlRecoveryRequestDTO,
+  CallLogUrlRecoveryResultDTO,
 } from './contracts'
 
 /**
@@ -111,4 +121,39 @@ export interface CallLogAdminReadPort {
   /** 运行总览分析聚合；query 复用日志筛选，缺省最近 30 天。 */
   logAnalytics(query?: CallLogQuery, signal?: AbortSignal): Promise<CallLogAnalytics>
   exportLogsCsv(query?: CallLogQuery, signal?: AbortSignal): Promise<Blob>
+}
+
+/**
+ * 调用日志媒体恢复写轴：单条 / 批量恢复与上游任务查询。
+ * 后端恢复 / 查询链路未接通时 fail-closed（503）；端口失败抛分类化 `ChannelAdminError`。
+ */
+export interface CallLogAdminRecoveryPort {
+  /** 单条媒体恢复：决策 / 金额 / 原因 / 幂等键由前端表单组装。 */
+  recoverMedia(
+    logId: string,
+    body: CallLogMediaRecoveryRequestDTO,
+    signal?: AbortSignal,
+  ): Promise<CallLogMediaRecoveryResultDTO>
+  /** 批量恢复：逐条回执；部分成功不中止其余条目。 */
+  recoverMediaBatch(
+    body: CallLogMediaRecoveryBatchRequestDTO,
+    signal?: AbortSignal,
+  ): Promise<CallLogMediaRecoveryBatchResultDTO>
+  /** URL 转存恢复：按上游 URL 重新转存媒体；决策 / 金额 / 原因 / 幂等键由前端表单组装。 */
+  recoverUrl(
+    logId: string,
+    body: CallLogUrlRecoveryRequestDTO,
+    signal?: AbortSignal,
+  ): Promise<CallLogUrlRecoveryResultDTO>
+  /** 查询上游任务快照；可选退款决策字段；链路未接通时后端 fail-closed。 */
+  queryUpstreamTask(
+    logId: string,
+    input?: CallLogQueryUpstreamInputDTO,
+    signal?: AbortSignal,
+  ): Promise<CallLogQueryUpstreamResultDTO>
+  /** 批量查询上游任务：逐条回执；部分成功不中止其余条目。 */
+  queryUpstreamTaskBatch(
+    body: CallLogQueryUpstreamBatchRequestDTO,
+    signal?: AbortSignal,
+  ): Promise<CallLogQueryUpstreamBatchResultDTO>
 }

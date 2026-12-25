@@ -23,6 +23,7 @@ import type {
   StorageQuotaPolicyPorts,
   TaskPolicyPorts,
   IdentityPolicyPorts,
+  IdentityActivityPorts,
   AssetsPolicyPorts,
   ModelDefaultsPorts,
   AnnouncementPorts,
@@ -33,6 +34,9 @@ import type {
   AdminRow,
   AdminListPage,
   AdminUserGroupDraft,
+  CallLogUpstreamTaskDraft,
+  CallLogUpstreamTaskFailureReason,
+  CallLogUrlRecoveryDraft,
   LogicalModelDraft,
   LogicalPriceSKUDraft,
   LogicalRevisionDraft,
@@ -63,6 +67,7 @@ import type {
   AdminChannelModelDTO,
   AdminChannelModelHealthDTO,
   CallLogQuery,
+  CallLogUrlRecoveryRequestDTO,
 } from '@/capabilities/channeladmin'
 import type { WorkbenchToolDTO } from '@/capabilities/workbench'
 import type { FetchLike } from '@/foundation/http'
@@ -1279,6 +1284,131 @@ describe('admin 适配器：调用日志筛选映射与导出', () => {
   })
 })
 
+describe('admin 适配器：URL 转存恢复映射', () => {
+  const BOOM = { kind: 'forbidden', status: 403, code: 'channeladmin.forbidden', message: 'denied' }
+
+  function fakeRecovery() {
+    const urlCalls: Array<{ logId: string; body: CallLogUrlRecoveryRequestDTO }> = []
+    const shouldFail = { value: false }
+    const channelAdmin = {
+      async recoverUrl(logId: string, body: CallLogUrlRecoveryRequestDTO) {
+        urlCalls.push({ logId, body })
+        if (shouldFail.value) throw BOOM
+        return {
+          log_id: 'log-1',
+          task_id: 'task-1',
+          order_id: 'order-1',
+          status: 'replayed',
+          replayed: true,
+        }
+      },
+    } as unknown as Parameters<typeof createAdminCapabilityPorts>[7]
+    return { channelAdmin, urlCalls, shouldFail }
+  }
+
+  function portsWith(fake: { channelAdmin: unknown }) {
+    return createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      fakeGroups().port,
+      {} as never,
+      {} as never,
+      {} as never,
+      fake.channelAdmin as never,
+      {} as never,
+      unusedWorkbench,
+      fakeProtocol, {} as AdminPorts,
+    )
+  }
+
+  test('recoverCallLogUrl 映射 wire 请求体与回执投影；可选字段省略不下发', async () => {
+    const fake = fakeRecovery()
+    const ports = portsWith(fake)
+    const draft: CallLogUrlRecoveryDraft = {
+      logId: 'log-1',
+      url: 'https://cdn.example.com/media/poster.png',
+      providerRequestId: 'p1',
+      decision: 'restore_charge',
+      amountMicrocredits: 120,
+      reason: '上游媒体丢失，按 URL 转存',
+      idempotencyKey: 'idem-1',
+    }
+
+    const receipt = await ports.recoverCallLogUrl(draft)
+    expect(receipt).toEqual({
+      logId: 'log-1',
+      taskId: 'task-1',
+      orderId: 'order-1',
+      status: 'replayed',
+      replayed: true,
+    })
+    expect(fake.urlCalls).toEqual([
+      {
+        logId: 'log-1',
+        body: {
+          url: 'https://cdn.example.com/media/poster.png',
+          provider_request_id: 'p1',
+          decision: 'restore_charge',
+          amount_microcredits: 120,
+          reason: '上游媒体丢失，按 URL 转存',
+          idempotency_key: 'idem-1',
+        },
+      },
+    ])
+  })
+
+  test('waive 不下发金额；空可选字段省略，回执投影缺省字段不伪造', async () => {
+    const fake = fakeRecovery()
+    const ports = portsWith(fake)
+    const draft: CallLogUrlRecoveryDraft = {
+      logId: 'log-2',
+      url: 'https://cdn.example.com/media/clip.mp4',
+      decision: 'waive',
+      amountMicrocredits: 0,
+      reason: '免款重排',
+    }
+
+    const receipt = await ports.recoverCallLogUrl(draft)
+    expect(receipt).toEqual({
+      logId: 'log-1',
+      taskId: 'task-1',
+      orderId: 'order-1',
+      status: 'replayed',
+      replayed: true,
+    })
+    expect(fake.urlCalls).toEqual([
+      {
+        logId: 'log-2',
+        body: {
+          url: 'https://cdn.example.com/media/clip.mp4',
+          decision: 'waive',
+          reason: '免款重排',
+        },
+      },
+    ])
+  })
+
+  test('分类化失败 / 链路未接通归一 null，不伪造成功回执', async () => {
+    const fake = fakeRecovery()
+    const ports = portsWith(fake)
+    const draft: CallLogUrlRecoveryDraft = {
+      logId: 'log-1',
+      url: 'https://cdn.example.com/media/poster.png',
+      decision: 'waive',
+      amountMicrocredits: 0,
+      reason: '免款重排',
+    }
+
+    fake.shouldFail.value = true
+    expect(await ports.recoverCallLogUrl(draft)).toBeNull()
+
+    // 能力包未实现该方法：探测失败同样归一 null。
+    const missing = portsWith({ channelAdmin: {} })
+    expect(await missing.recoverCallLogUrl(draft)).toBeNull()
+  })
+})
+
 describe('admin 适配器：邮件日志观测字段', () => {
   test('listEmailLogs 映射 stage / durationMs / smtpHost，并保留既有列', async () => {
     let receivedQuery: unknown
@@ -1768,6 +1898,7 @@ describe('admin 适配器：逻辑模型目录只读投影', () => {
     revision_sequence: 7,
     active_revision_id: 'rev-7',
     unit_price_microcredits: 0,
+    route_available: true,
     updated_at: '2026-12-20T10:00:00Z',
     ...overrides,
   })
@@ -1798,6 +1929,7 @@ describe('admin 适配器：逻辑模型目录只读投影', () => {
         enabled: true,
         revision_sequence: 7,
         updated_at: '2026-12-20T10:00:00Z',
+        route_available: false,
         icon: 'sparkles',
         description: '旗舰对话模型',
         sort_order: 2,
@@ -1816,8 +1948,8 @@ describe('admin 适配器：逻辑模型目录只读投影', () => {
           reason: '',
         }],
       }),
-      model({ id: 'lm-2', enabled: false, revision_sequence: 3, updated_at: '2026-12-19T09:00:00Z' }),
-      model({ id: 'lm-3', enabled: false, revision_sequence: 1, updated_at: '2026-12-18T09:00:00Z', active_revision_id: undefined, capability_spec_json: undefined }),
+      model({ id: 'lm-2', enabled: false, revision_sequence: 3, route_available: false, updated_at: '2026-12-19T09:00:00Z' }),
+      model({ id: 'lm-3', enabled: false, revision_sequence: 1, route_available: false, updated_at: '2026-12-18T09:00:00Z', active_revision_id: undefined, capability_spec_json: undefined }),
     ])
     let channelCalls = 0
     const ports = portsWithChannelStub(groups.port, { listChannelModels: async () => { channelCalls += 1; return [] } })
@@ -2258,6 +2390,7 @@ describe('admin 适配器：用户维度能力读轴投影与写轴透传', () =
       injections.billingAccounts,
       injections.taskAdmin,
       injections.billingCreditWrite,
+      undefined,
       injections.billingRead,
     )
     return { ports, fallback }
@@ -2599,7 +2732,7 @@ describe('admin 适配器：assets.policy 策略轴（资产运行策略）', ()
 
 describe('admin 适配器：model-defaults 轴（系统默认模型）', () => {
   function makeModelDefaultsPorts(
-    modelDefaults: Parameters<typeof createAdminCapabilityPorts>[18],
+    modelDefaults: Parameters<typeof createAdminCapabilityPorts>[19],
     fallback: AdminPorts,
     models: AdminModelDTO[] = [],
   ): AdminPorts {
@@ -2616,6 +2749,7 @@ describe('admin 适配器：model-defaults 轴（系统默认模型）', () => {
       unusedWorkbench,
       fakeProtocol,
       fallback,
+      undefined,
       undefined,
       undefined,
       undefined,
@@ -2644,7 +2778,7 @@ describe('admin 适配器：model-defaults 轴（系统默认模型）', () => {
           revision: expectedRevision + 1,
         }
       },
-    } as unknown as Parameters<typeof createAdminCapabilityPorts>[18]
+    } as unknown as Parameters<typeof createAdminCapabilityPorts>[19]
     const ports = makeModelDefaultsPorts(modelDefaults, createUnavailableAdminPorts(), [
       {
         id: 'lm-image',
@@ -2655,6 +2789,7 @@ describe('admin 适配器：model-defaults 轴（系统默认模型）', () => {
         sort_order: 0,
         revision_sequence: 1,
         unit_price_microcredits: 0,
+        route_available: true,
         updated_at: '2026-12-23T00:00:00Z',
       },
     ])
@@ -2684,7 +2819,7 @@ describe('admin 适配器：model-defaults 轴（系统默认模型）', () => {
       async setSystemDefault() {
         throw conflict
       },
-    } as unknown as Parameters<typeof createAdminCapabilityPorts>[18]
+    } as unknown as Parameters<typeof createAdminCapabilityPorts>[19]
     const ports = makeModelDefaultsPorts(modelDefaults, createUnavailableAdminPorts())
 
     await expect(ports.getModelDefaults()).resolves.toBeNull()
@@ -2732,6 +2867,7 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
       StorageQuotaPolicyPorts,
       TaskPolicyPorts,
       IdentityPolicyPorts,
+      IdentityActivityPorts,
       AssetsPolicyPorts,
       ModelDefaultsPorts,
       AnnouncementPorts,
@@ -2742,7 +2878,7 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     ] = [
       ports, ports, ports, ports, ports, ports, ports, ports, ports, ports, ports,
       ports, ports, ports, ports, ports, ports, ports, ports, ports, ports, ports,
-      ports, ports, ports, ports, ports, ports,
+      ports, ports, ports, ports, ports, ports, ports,
     ]
     return axes.length
   }
@@ -2765,6 +2901,7 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
   function portsWith(
     parts: {
       policy?: unknown
+      identity?: unknown
       audit?: unknown
       groups?: unknown
       assets?: unknown
@@ -2779,7 +2916,7 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
   ) {
     return createAdminCapabilityPorts(
       (parts.policy ?? {}) as never,
-      {} as never,
+      (parts.identity ?? {}) as never,
       (parts.audit ?? {}) as never,
       (parts.groups ?? {}) as never,
       (parts.assets ?? {}) as never,
@@ -2797,6 +2934,7 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
       undefined,
       undefined,
       undefined,
+      undefined,
       parts.observability as never,
       parts.feedback as never,
       parts.providerCatalog as never,
@@ -2807,8 +2945,101 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     const ports = portsWith()
     const fallback = createUnavailableAdminPorts()
     expect(Object.keys(ports).sort()).toEqual(Object.keys(fallback).sort())
-    expect(Object.keys(ports).length).toBe(155)
-    expect(assertAxisCoverage(ports)).toBe(28)
+    expect(Object.keys(ports).length).toBe(162)
+    expect(assertAxisCoverage(ports)).toBe(29)
+  })
+
+  test('活跃指标轴：wire → 域投影；失败 / 未注入归一 null，不造假零值', async () => {
+    const wire = {
+      as_of: '2026-12-25',
+      scope: 'login_active',
+      window_days: 30,
+      dau: { current: 3, previous: 2, delta: 1, rate_bps: 5000 },
+      wau: { current: 12, previous: 10, delta: 2, rate_bps: 2000 },
+      mau: { current: 30, previous: 30, delta: 0, rate_bps: null },
+      trend: [{ day: '2026-12-25', active_users: 3, logins: 5 }],
+    }
+    const ports = portsWith({ identity: { async getActivityMetrics() { return wire } } })
+    const result = await ports.getActivityMetrics()
+    expect(result).toEqual({
+      asOf: '2026-12-25',
+      scope: 'login_active',
+      windowDays: 30,
+      dau: { current: 3, previous: 2, delta: 1, rateBps: 5000 },
+      wau: { current: 12, previous: 10, delta: 2, rateBps: 2000 },
+      mau: { current: 30, previous: 30, delta: 0, rateBps: null },
+      trend: [{ day: '2026-12-25', activeUsers: 3, logins: 5 }],
+    })
+
+    const failing = portsWith({ identity: { async getActivityMetrics() { throw BOOM } } })
+    await expect(failing.getActivityMetrics()).resolves.toBe(null)
+
+    const none = portsWith()
+    await expect(none.getActivityMetrics()).resolves.toBe(null)
+  })
+
+  describe('单条上游任务查询：判别联合与状态分类', () => {
+    const draft: CallLogUpstreamTaskDraft = { logId: 'log-1' }
+    const statusCases: Array<[number, CallLogUpstreamTaskFailureReason]> = [
+      [400, 'invalid'],
+      [403, 'forbidden'],
+      [404, 'not_found'],
+      [409, 'conflict'],
+      [503, 'unavailable'],
+    ]
+
+    test.each(statusCases)('HTTP %d → reason %s', async (status, reason) => {
+      const ports = portsWith({
+        channel: {
+          async queryUpstreamTask() {
+            throw { kind: 'x', status, code: 'channeladmin.error', message: 'boom' }
+          },
+        },
+      })
+      const outcome = await ports.queryCallLogUpstreamTask(draft)
+      expect(outcome.ok).toBe(false)
+      if (!outcome.ok) expect(outcome.reason).toBe(reason)
+    })
+
+    test('未注入方法 → unavailable；未知状态 / 网络 → unknown', async () => {
+      const missing = portsWith({ channel: {} })
+      await expect(missing.queryCallLogUpstreamTask(draft)).resolves.toEqual({
+        ok: false,
+        reason: 'unavailable',
+      })
+
+      const unknown = portsWith({
+        channel: {
+          async queryUpstreamTask() {
+            throw { kind: 'network', status: 0, code: '', message: 'net' }
+          },
+        },
+      })
+      await expect(unknown.queryCallLogUpstreamTask(draft)).resolves.toEqual({
+        ok: false,
+        reason: 'unknown',
+      })
+    })
+
+    test('成功返回 { ok: true, task } 域投影', async () => {
+      const ports = portsWith({
+        channel: {
+          async queryUpstreamTask() {
+            return {
+              task_id: 't1',
+              order_id: 'o1',
+              provider_request_id: 'p1',
+              status: 'succeeded',
+              provider_status: 'succeeded',
+              recovered: true,
+            }
+          },
+        },
+      })
+      const outcome = await ports.queryCallLogUpstreamTask(draft)
+      expect(outcome.ok).toBe(true)
+      if (outcome.ok) expect(outcome.task.taskId).toBe('t1')
+    })
   })
 
   test('列表读轴失败直接抛错，不返回 null：邮件 / 公告 / 分组 / 登录日志 / 分析日志 / 渠道 / 资源目录', async () => {

@@ -19,8 +19,6 @@ import { BannerDialog } from './dialogs/banner-dialog'
 import { GroupDialog } from './dialogs/group-dialog'
 import { AnnouncementDialog } from './dialogs/announcement-dialog'
 import { ChannelDialog } from './dialogs/channel-dialog'
-import { ChannelModelDialog } from './dialogs/channel-model-dialog'
-import { LogicalModelDialog } from './dialogs/logical-model-dialog'
 import { RedeemBatchDialog } from './dialogs/redeem-batch-dialog'
 import { ResolveDialog } from './dialogs/resolve-dialog'
 import { BulkResolveDialog } from './dialogs/bulk-resolve-dialog'
@@ -349,24 +347,6 @@ export function ConfigList(props: {
         submitting={actionApi.channelDialog?.submitting ?? false}
         onSubmit={actionApi.submitChannel}
         onCancel={actionApi.cancelDialog}
-      />
-
-      <ChannelModelDialog
-        open={actionApi.channelModelDialog !== null}
-        initial={actionApi.channelModelDialog?.row ?? null}
-        submitting={actionApi.channelModelDialog?.submitting ?? false}
-        ports={props.ports}
-        protocols={actionApi.protocols}
-        onSubmit={actionApi.submitChannelModel}
-        onCancel={actionApi.cancelDialog}
-      />
-
-      <LogicalModelDialog
-        open={actionApi.logicalModelDialog !== null}
-        initial={actionApi.logicalModelDialog?.row ?? null}
-        submitting={actionApi.logicalModelDialog?.submitting ?? false}
-        onSubmit={actionApi.submitLogicalModel}
-        onCancel={actionApi.cancelLogicDialog}
       />
 
       {actionApi.createBatchDialog ? (

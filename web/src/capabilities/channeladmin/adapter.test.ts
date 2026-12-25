@@ -5,6 +5,7 @@ import type {
   AdminChannelDTO,
   AdminChannelModelDTO,
   AdminChannelModelHealthDTO,
+  CallLogQueryUpstreamBatchResultDTO,
 } from './contracts'
 
 interface Call {
@@ -537,6 +538,93 @@ describe('capabilities/channeladmin adapter', () => {
     })
   })
 
+  test('recoverUrl 投递 URL 转存请求体并回传回执 DTO', async () => {
+    const receipt = {
+      log_id: 'log-1',
+      task_id: 'task-1',
+      order_id: 'order-1',
+      status: 'replayed',
+      replayed: true,
+    }
+    const { fetchImpl, calls } = fakeFetch((input) => {
+      if (input.endsWith('/recover-url')) return jsonResponse(200, receipt)
+      return jsonResponse(200, { status: 'ok' })
+    })
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const got = await adapter.recoverUrl('log-1', {
+      url: 'https://cdn.example.com/media/poster.png',
+      provider_request_id: 'p1',
+      decision: 'restore_charge',
+      amount_microcredits: 120,
+      reason: '上游媒体丢失，按 URL 转存',
+      idempotency_key: 'idem-1',
+    })
+
+    expect(got).toEqual(receipt)
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.input).toBe('/admin/api-logs/log-1/recover-url')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      url: 'https://cdn.example.com/media/poster.png',
+      provider_request_id: 'p1',
+      decision: 'restore_charge',
+      amount_microcredits: 120,
+      reason: '上游媒体丢失，按 URL 转存',
+      idempotency_key: 'idem-1',
+    })
+  })
+
+  test('recoverUrl waive 省略金额；503 归 unavailable', async () => {
+    let requestIndex = 0
+    const { fetchImpl, calls } = fakeFetch((input) => {
+      requestIndex += 1
+      if (input.endsWith('/recover-url') && requestIndex === 1) {
+        return jsonResponse(200, {
+          log_id: 'log-1',
+          status: 'replayed',
+          replayed: false,
+        })
+      }
+      return jsonResponse(503, { code: 'channeladmin.unavailable', message: 'upstream down' })
+    })
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const waive = await adapter.recoverUrl('log-1', {
+      url: 'https://cdn.example.com/media/poster.png',
+      decision: 'waive',
+      reason: '免款重排',
+    })
+    expect(waive).toEqual({ log_id: 'log-1', status: 'replayed', replayed: false })
+    expect(calls[0]?.input).toBe('/admin/api-logs/log-1/recover-url')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      url: 'https://cdn.example.com/media/poster.png',
+      decision: 'waive',
+      reason: '免款重排',
+    })
+
+    const unavailable = await adapter.recoverUrl('log-1', {
+      url: 'https://cdn.example.com/media/poster.png',
+      decision: 'waive',
+      reason: '免款重排',
+    }).catch((err) => err)
+    expect(unavailable.kind).toBe('unavailable')
+    expect(unavailable.status).toBe(503)
+  })
+
+  test('recoverUrl 400 错误分类为 invalid', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(400, { code: 'channeladmin.invalid_request', message: 'bad url' }),
+    )
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const err = await adapter
+      .recoverUrl('log-1', { url: 'ftp://x', decision: 'waive', reason: 'r' })
+      .catch((e) => e)
+    expect(err.kind).toBe('invalid')
+    expect(err.status).toBe(400)
+  })
+
   test('新增写端点失败时保留分类化错误，不返回假成功', async () => {
     const { fetchImpl } = fakeFetch(() =>
       jsonResponse(400, { code: 'channeladmin.error', message: 'invalid ids' }),
@@ -548,5 +636,123 @@ describe('capabilities/channeladmin adapter', () => {
     expect(err.status).toBe(400)
     expect(err.code).toBe('channeladmin.error')
     expect(err.message).toBe('invalid ids')
+  })
+
+  test('queryUpstreamTask 携带可选决策 / 金额 / 原因 / 幂等键并回传结果 DTO', async () => {
+    const result = {
+      task_id: 'task-1',
+      order_id: 'order-1',
+      provider_request_id: 'p1',
+      status: 'succeeded',
+      provider_status: 'succeeded',
+      recovered: true,
+      replayed: false,
+      resource: { id: 'asset-1', kind: 'image', role: 'poster', name: 'poster.png' },
+    }
+    const { fetchImpl, calls } = fakeFetch((input) => {
+      if (input.endsWith('/query-task')) return jsonResponse(200, result)
+      return jsonResponse(200, { status: 'ok' })
+    })
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const got = await adapter.queryUpstreamTask('log-1', {
+      provider_request_id: 'p1',
+      decision: 'restore_charge',
+      amount_microcredits: 120,
+      reason: '退款订单按决策恢复',
+      idempotency_key: 'idem-1',
+    })
+
+    expect(got).toEqual(result)
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.input).toBe('/admin/api-logs/log-1/query-task')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      provider_request_id: 'p1',
+      decision: 'restore_charge',
+      amount_microcredits: 120,
+      reason: '退款订单按决策恢复',
+      idempotency_key: 'idem-1',
+    })
+  })
+
+  test('queryUpstreamTask 空输入下发空 body；上游 processing 结果原样回传', async () => {
+    const processing = {
+      task_id: 'task-1',
+      status: 'failed',
+      provider_status: 'processing',
+      recovered: false,
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, processing))
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const got = await adapter.queryUpstreamTask('log-1', undefined)
+
+    expect(got).toEqual(processing)
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({})
+  })
+
+  test('queryUpstreamTaskBatch 投递 items 并回传逐条回执（部分成功）', async () => {
+    const batch: CallLogQueryUpstreamBatchResultDTO = {
+      items: [
+        {
+          log_id: 'log-1',
+          task_id: 'task-1',
+          result: {
+            status: 'succeeded',
+            provider_status: 'succeeded',
+            recovered: true,
+          },
+        },
+        { log_id: 'log-2', error: 'call_log_no_task' },
+      ],
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, batch))
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const got = await adapter.queryUpstreamTaskBatch({
+      items: [
+        { log_id: 'log-1', decision: 'waive', reason: '免款重排' },
+        { log_id: 'log-2' },
+      ],
+    })
+
+    expect(got).toEqual(batch)
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.input).toBe('/admin/api-logs/query-task-batch')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      items: [
+        { log_id: 'log-1', decision: 'waive', reason: '免款重排' },
+        { log_id: 'log-2' },
+      ],
+    })
+  })
+
+  test('queryUpstreamTask 失败按状态分类：400 invalid / 404 not_found / 409 conflict / 503 unavailable', async () => {
+    let requestIndex = 0
+    const { fetchImpl } = fakeFetch(() => {
+      requestIndex += 1
+      if (requestIndex === 1) return jsonResponse(400, { code: 'channeladmin.invalid_request', message: 'decision required' })
+      if (requestIndex === 2) return jsonResponse(404, { code: 'channeladmin.not_found', message: 'no log' })
+      if (requestIndex === 3) return jsonResponse(409, { code: 'channeladmin.conflict', message: 'state conflict' })
+      return jsonResponse(503, { code: 'channeladmin.unavailable', message: 'upstream down' })
+    })
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const invalid = await adapter.queryUpstreamTask('log-1', {}).catch((e) => e)
+    expect(invalid.kind).toBe('invalid')
+    expect(invalid.status).toBe(400)
+
+    const missing = await adapter.queryUpstreamTask('log-1', {}).catch((e) => e)
+    expect(missing.kind).toBe('not_found')
+    expect(missing.status).toBe(404)
+
+    const conflict = await adapter.queryUpstreamTask('log-1', {}).catch((e) => e)
+    expect(conflict.kind).toBe('conflict')
+    expect(conflict.status).toBe(409)
+
+    const unavailable = await adapter.queryUpstreamTask('log-1', {}).catch((e) => e)
+    expect(unavailable.kind).toBe('unavailable')
+    expect(unavailable.status).toBe(503)
   })
 })

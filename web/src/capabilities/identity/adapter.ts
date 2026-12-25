@@ -23,6 +23,7 @@ import type {
   BulkDisableResultWire,
   ChangeEmailRequest,
   ChangePasswordRequest,
+  IdentityActivityMetricsWire,
   IdentityAuthURL,
   IdentityChallenge,
   IdentityError,
@@ -54,6 +55,7 @@ import type {
   AccountSessionPort,
   AdminDirectoryPort,
   CredentialPort,
+  IdentityActivityAdminPort,
   IdentityPolicyAdminPort,
   OAuthPort,
   ProfilePort,
@@ -66,7 +68,7 @@ export interface IdentityAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合七条轴端口；app 可按需取其中任一轴注入。 */
+/** 适配器聚合各轴端口；app 可按需取其中任一轴注入。 */
 export interface IdentityAdapter
   extends AccountSessionPort,
     CredentialPort,
@@ -74,7 +76,8 @@ export interface IdentityAdapter
     OAuthPort,
     PublicSettingsPort,
     AdminDirectoryPort,
-    IdentityPolicyAdminPort {}
+    IdentityPolicyAdminPort,
+    IdentityActivityAdminPort {}
 
 /** 登录方式白名单：后端下发非法值一律过滤，空集兜底 password。 */
 const LOGIN_METHOD_WHITELIST: readonly string[] = ['password', 'sms', 'email', 'dual']
@@ -327,6 +330,12 @@ export function createIdentityAdapter(deps: IdentityAdapterDeps): IdentityAdapte
     return raw === '' ? '' : `?${raw}`
   }
 
+  /** 活跃指标窗口天数 → query 字符串；省略 / 0 走后端默认，不下发参数。 */
+  function activityQuery(days?: number): string {
+    if (typeof days !== 'number' || !Number.isFinite(days) || days <= 0) return ''
+    return `?days=${Math.trunc(days)}`
+  }
+
   const adapter: IdentityAdapter = {
     register: (req, signal) => postJson<IdentitySession>('/identity/register', req, signal),
     login: (req, signal) => postJson<IdentitySession>('/identity/login', req, signal),
@@ -414,6 +423,9 @@ export function createIdentityAdapter(deps: IdentityAdapterDeps): IdentityAdapte
       )
       return policySnapshotFromWire(wire)
     },
+
+    getActivityMetrics: (days, signal) =>
+      getJson<IdentityActivityMetricsWire>(`/identity/admin/activity${activityQuery(days)}`, signal),
   }
 
   async function readBinary(path: string, signal?: AbortSignal): Promise<ArrayBuffer> {
@@ -466,5 +478,7 @@ function wrap(adapter: IdentityAdapter): IdentityAdapter {
       run(() => adapter.savePolicy(draft, expectedRevision, signal)),
     resetPolicy: (expectedRevision, signal) =>
       run(() => adapter.resetPolicy(expectedRevision, signal)),
+    getActivityMetrics: (days, signal) =>
+      run(() => adapter.getActivityMetrics(days, signal)),
   }
 }

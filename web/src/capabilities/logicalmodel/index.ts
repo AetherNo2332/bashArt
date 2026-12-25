@@ -22,6 +22,7 @@ export type {
   LogicalModelError,
   LogicalModelErrorCode,
   LogicalModelDTO,
+  FrontendModelSummaryDTO,
   LogicalModelDetailDTO,
   LogicalModelPriceSKUDTO,
   LogicalModelRevisionDTO,

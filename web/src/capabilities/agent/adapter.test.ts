@@ -189,7 +189,7 @@ describe('capabilities/agent adapter', () => {
       if (url === '/api/models' && calls.length === 1) {
         return new Response(
           JSON.stringify([
-            { id: 'm1', code: 'text-a', name: 'Text A', capability: 'text', enabled: true, sort_order: 1 },
+            { id: 'm1', code: 'text-a', name: 'Text A', capability: 'text', sort_order: 1 },
           ]),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         )

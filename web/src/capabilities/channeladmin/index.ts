@@ -3,7 +3,12 @@ export {
   type ChannelAdminAdapter,
   type ChannelAdminAdapterDeps,
 } from './adapter'
-export type { ChannelAdminPort, ChannelAdminWorkspacePort, CallLogAdminReadPort } from './ports'
+export type {
+  ChannelAdminPort,
+  ChannelAdminWorkspacePort,
+  CallLogAdminReadPort,
+  CallLogAdminRecoveryPort,
+} from './ports'
 export type {
   AdminChannelDTO,
   AdminChannelHealthDTO,
@@ -23,6 +28,21 @@ export type {
   CallLogQuery,
   CallLogRecord,
   CallLogStats,
+  CallLogMediaRecoveryBatchItemDTO,
+  CallLogMediaRecoveryBatchRequestDTO,
+  CallLogMediaRecoveryBatchResultDTO,
+  CallLogMediaRecoveryReceiptDTO,
+  CallLogMediaRecoveryRequestDTO,
+  CallLogMediaRecoveryResultDTO,
+  CallLogUrlRecoveryRequestDTO,
+  CallLogUrlRecoveryResultDTO,
+  CallLogQueryUpstreamBatchItemDTO,
+  CallLogQueryUpstreamBatchRequestDTO,
+  CallLogQueryUpstreamBatchResultDTO,
+  CallLogQueryUpstreamInputDTO,
+  CallLogQueryUpstreamReceiptDTO,
+  CallLogQueryUpstreamResultDTO,
+  CallLogRecoveryDecision,
   ChannelAdminError,
   ChannelAdminErrorCode,
   ChannelModelWriteDTO,

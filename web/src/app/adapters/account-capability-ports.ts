@@ -36,7 +36,6 @@ import {
   type AccountWriteResult,
   type FeedbackItem,
   type ModelDefaultOption,
-  type ModelUnit,
   type WalletBalance,
   type WalletLedgerEntry,
 } from '@/features/account'
@@ -88,14 +87,6 @@ export type AccountFeedbackCapability = Partial<
 
 /** 后端 wire scope 值（对齐 api.ScopeSystem / api.ScopeUser），不是前端字段清单。 */
 const DEFAULT_SCOPE = { system: 'system', user: 'user' } as const
-/** 后端 billing_mode wire 值；未知或缺失按次计价展示。 */
-const BILLING_MODE = { perToken: 'per_token', perSecond: 'per_second' } as const
-
-function unitOf(billingMode: string | undefined): ModelUnit {
-  if (billingMode === BILLING_MODE.perToken) return 'token'
-  if (billingMode === BILLING_MODE.perSecond) return 'second'
-  return 'request'
-}
 
 function failure(err: unknown): { ok: false; kind: string; message: string } {
   const classified = err as Partial<IdentityError>
@@ -283,7 +274,7 @@ export function createAccountCapabilityPorts(
 
     async getModelDefaults(): Promise<ModelDefaultOption[]> {
       try {
-        const catalog = (await logicalModel.listCatalog()).filter((model) => model.enabled)
+        const catalog = await logicalModel.listCatalog()
         const capabilities = [...new Set(catalog.map((model) => model.capability))]
         const resolved = await Promise.all(
           capabilities.map((capability) => logicalModel.getDefault(capability).catch(() => null)),
@@ -301,7 +292,8 @@ export function createAccountCapabilityPorts(
             label: model.name,
             capability: model.capability,
             scope: isSystem && current.modelId === model.id ? 'system' : 'custom',
-            unit: unitOf(model.billing_mode),
+            // 公共目录摘要不下发计价方式；单位回退按次计价，不编造 token / second。
+            unit: 'request',
             selected: found && current.modelId === model.id,
             // 系统默认没有 user 行，写回期望版本必须是 0；user 行带出 CAS 水位。
             revision: isUser ? current.revision : 0,

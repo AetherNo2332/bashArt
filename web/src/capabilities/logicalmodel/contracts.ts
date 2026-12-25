@@ -35,6 +35,19 @@ export interface LogicalModelDTO {
   updated_at: string
 }
 
+/**
+ * 公共模型目录摘要行（`GET /api/models`）。
+ * 仅承载目录候选所需字段：不下发价格、revision 指针、图标 / 描述与启停态；
+ * 合格集隐含启用，消费方不再按 `enabled` 过滤。
+ */
+export interface FrontendModelSummaryDTO {
+  id: string
+  code: string
+  name: string
+  capability: string
+  sort_order: number
+}
+
 /** 公共模型详情内嵌的 revision（`GET /api/models/{code}` → `revision`）。 */
 export interface LogicalModelRevisionDTO {
   id: string
@@ -72,7 +85,7 @@ export interface AdminLogicalModelRouteDTO {
   weight: number
   channel_enabled: boolean
   channel_model_enabled: boolean
-  capability_conflict?: boolean
+  capability_conflict: boolean
   reason?: string
 }
 
@@ -85,7 +98,7 @@ export interface AdminLogicalModelDetailDTO {
   model: LogicalModelDTO
   revision?: LogicalModelRevisionDTO
   price_skus: LogicalModelPriceSKUDTO[]
-  route_available?: boolean
+  route_available: boolean
   route_error?: string
   capability_source_error?: string
   routes: AdminLogicalModelRouteDTO[]
@@ -148,7 +161,7 @@ export interface AdminModelDTO {
   billing_mode?: string
   unit_price_microcredits: number
   capability_spec_json?: string
-  route_available?: boolean
+  route_available: boolean
   route_error?: string
   capability_source_error?: string
   routes?: AdminLogicalModelRouteDTO[]

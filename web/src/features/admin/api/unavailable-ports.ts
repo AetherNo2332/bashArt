@@ -5,9 +5,11 @@ import type {
   AdminWriteResult,
 } from '../model/ports'
 import type {
+  AdminActivityMetrics,
   AdminFailure,
   AdminFeedbackHandleResult,
   AdminListPage,
+  AdminOrderMetrics,
   AdminPaymentOrderResult,
   AdminPaymentReconcileResult,
   AdminPerformanceSnapshotResult,
@@ -21,6 +23,7 @@ import type {
   AdminBatchResult,
   AnalyticsLogStats,
   BillingBulkResolveResult,
+  CallLogUpstreamTaskOutcome,
   ChannelConfigImportResult,
   RedeemBatchCreateResult,
 } from '../model/types'
@@ -254,6 +257,9 @@ listAffiliateCommissions: emptyPage,
     resolveBillingOrder: async () => UNAVAILABLE_WRITE,
     resolveBillingOrdersBatch: async () => EMPTY_BULK_RESOLVE,
     grantCredits: async () => UNAVAILABLE_WRITE,
+    // 成本/利润概览未接通回退：读轴返回 null，不当作空指标冒充事实。
+    getOrderMetrics: async (): Promise<AdminOrderMetrics | null> => null,
+    getActivityMetrics: async (): Promise<AdminActivityMetrics | null> => null,
     // 用户详情分域读轴未接通回退：空账户集合 / null 分页，不造假积分、任务或审计数据。
     getUserCreditAccounts: async () => [],
     getUserLedger: async () => null,
@@ -318,6 +324,15 @@ listAffiliateCommissions: emptyPage,
     getCallLogStats: async (): Promise<AnalyticsLogStats | null> => null,
     readCallLogMedia: nullBlob,
     exportCallLogsCsv: nullBlob,
+    // 媒体恢复 / URL 转存 / 上游任务查询链路未接通回退：归一为 null，不伪造成功回执或任务快照。
+    recoverCallLogMedia: async () => null,
+    recoverCallLogUrl: async () => null,
+    recoverCallLogMediaBatch: async () => null,
+    queryCallLogUpstreamTask: async (): Promise<CallLogUpstreamTaskOutcome> => ({
+      ok: false,
+      reason: 'unavailable',
+    }),
+    queryCallLogUpstreamTaskBatch: async () => null,
     // 服务商目录向导未接通回退：读 / 校验 / 安装均返回分类化 unavailable。
     getProviderCatalog: async () => ({ ok: false, ...UNAVAILABLE_PROVIDER_CATALOG }),
     refreshProviderCatalog: async () => ({ ok: false, ...UNAVAILABLE_PROVIDER_CATALOG }),

@@ -16,6 +16,8 @@ import type {
   AdminBillingOrderQuery,
   AdminLedgerQuery,
   AdminListPage,
+  AdminOrderMetrics,
+  AdminOrderMetricsQuery,
   AdminRedeemBatchQuery,
   AdminRedeemCodeQuery,
   AdminRow,
@@ -40,4 +42,6 @@ export interface BillingPorts {
   resolveBillingOrder(draft: BillingResolveDraft): Promise<AdminWriteResult>
   resolveBillingOrdersBatch(items: BillingResolveDraft[]): Promise<BillingBulkResolveResult>
   grantCredits(userId: string, amountMicrocredits: number, memo?: string): Promise<AdminWriteResult>
+  /** 成本/利润概览只读聚合；未接通 / 失败归一为 null，不造假指标。 */
+  getOrderMetrics(query?: AdminOrderMetricsQuery): Promise<AdminOrderMetrics | null>
 }

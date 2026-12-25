@@ -1,6 +1,7 @@
 import { useT } from '@/i18n/react'
 import { cn } from '@/shared/ui/cn'
 import { Tag, type TagTone } from '@/shared/ui/tag'
+import { modelIconComponent } from '../../model/icon-registry'
 import {
   formatMicrocredits,
   formatRate,
@@ -21,14 +22,16 @@ export function CapabilityTag(props: { capability: string }) {
   return <Tag tone="default">{key ? t(key) : props.capability || t('admin.channelWorkspace.unconfigured')}</Tag>
 }
 
-/** 模型图标占位：只用 lucide 图标/首字母，不引入第三方品牌图标库。 */
-export function ModelIconBox(props: { label: string }) {
+/** 模型图标占位：只解析受限注册表内的 lucide 图标；白名单外回退首字母，不引入第三方品牌图标库。 */
+export function ModelIconBox(props: { token: string; label: string }) {
+  const Icon = modelIconComponent(props.token)
+  const initial = props.label.slice(0, 1).toUpperCase() || '?'
   return (
     <span
       aria-hidden="true"
       className="flex size-8 shrink-0 items-center justify-center rounded-md border border-line bg-raised text-caption font-semibold text-fg"
     >
-      {props.label.slice(0, 1).toUpperCase() || '?'}
+      {Icon ? <Icon className="size-4" /> : initial}
     </span>
   )
 }

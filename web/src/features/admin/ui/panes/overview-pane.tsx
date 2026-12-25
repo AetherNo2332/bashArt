@@ -1,15 +1,21 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { MessageKey } from '@/i18n'
-import { useT } from '@/i18n/react'
+import { useLocale, useT } from '@/i18n/react'
 import { useDevice } from '@/shared/device/device-context'
 import { Button } from '@/shared/ui/button'
 import { EmptyState } from '@/shared/ui/empty-state'
 import { Notice } from '@/shared/ui/notice'
 import type { AdminConfigData } from '../../hooks/use-admin-data'
 import { emptyLogQuery } from '../../model/log-query'
+import { formatCreditAmount } from '../../model/channel-pricing'
 import type { AdminPorts } from '../../model/ports'
 import type {
+  AdminActivityMetrics,
+  AdminActivityPeriod,
+  AdminActivityTrendDay,
   AdminConfig,
+  AdminOrderMetrics,
+  AdminOrderMetricsGroup,
   AnalyticsFailureStat,
   AnalyticsModelStat,
   AnalyticsTrendPoint,
@@ -21,6 +27,12 @@ import { StatCard } from '../controls/stat-card'
 function formatPercent(rate: number | null): string {
   if (rate === null) return '—'
   return `${(rate * 100).toFixed(1)}%`
+}
+
+/** BPS 万分比 → 百分比（bps / 100 = %）；空值 / 非法值渲染短横。 */
+function formatBpsPercent(bps: number | null | undefined): string {
+  if (bps === null || bps === undefined || !Number.isFinite(bps)) return '—'
+  return `${(bps / 100).toFixed(1)}%`
 }
 
 interface OverviewNotice {
@@ -41,8 +53,53 @@ export function OverviewPane(props: {
   const device = useDevice()
   const { data, ports } = props
   const overview = data.overview
+  const { locale } = useLocale()
   const [notice, setNotice] = useState<OverviewNotice | null>(null)
   const [exporting, setExporting] = useState(false)
+  const [metrics, setMetrics] = useState<AdminOrderMetrics | null>(null)
+  const [metricsLoading, setMetricsLoading] = useState(true)
+  const [activity, setActivity] = useState<AdminActivityMetrics | null>(null)
+  const [activityLoading, setActivityLoading] = useState(true)
+
+  // 成本/利润概览只读聚合：随看板挂载并行拉取一次；未接通 / 失败归一 null，不造假零值，不轮询。
+  useEffect(() => {
+    let alive = true
+    setMetricsLoading(true)
+    ports
+      .getOrderMetrics()
+      .then((result) => {
+        if (alive) setMetrics(result)
+      })
+      .catch(() => {
+        if (alive) setMetrics(null)
+      })
+      .finally(() => {
+        if (alive) setMetricsLoading(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [ports])
+
+  // 身份登录活跃指标只读聚合：随看板挂载并行拉取一次；未接线 / 失败归一 null，不造假零值与趋势，不轮询。
+  useEffect(() => {
+    let alive = true
+    setActivityLoading(true)
+    ports
+      .getActivityMetrics()
+      .then((result) => {
+        if (alive) setActivity(result)
+      })
+      .catch(() => {
+        if (alive) setActivity(null)
+      })
+      .finally(() => {
+        if (alive) setActivityLoading(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [ports])
 
   const onExport = useCallback(async () => {
     setExporting(true)
@@ -184,6 +241,133 @@ export function OverviewPane(props: {
           </table>
         )}
       </section>
+
+      <section className="rounded-md border border-line bg-surface p-4">
+        <h2 className="mb-3 text-heading font-semibold text-fg">{t('admin.overview.metrics.title')}</h2>
+        <p className="mb-3 text-caption text-muted">{t('admin.overview.metrics.scopeHint')}</p>
+        {metricsLoading ? (
+          <p className="text-caption text-muted">{t('admin.overview.metrics.loading')}</p>
+        ) : metrics === null ? (
+          <Notice tone="warning">{t('admin.overview.metrics.unavailable')}</Notice>
+        ) : (
+          <>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-6">
+              <StatCard
+                label={t('admin.overview.metrics.revenue')}
+                value={formatCreditAmount(metrics.total.revenueMicrocredits, locale)}
+              />
+              <StatCard
+                label={t('admin.overview.metrics.cost')}
+                value={formatCreditAmount(metrics.total.costMicrocredits, locale)}
+              />
+              <StatCard
+                label={t('admin.overview.metrics.profit')}
+                value={formatCreditAmount(metrics.total.profitMicrocredits, locale)}
+              />
+              <StatCard
+                label={t('admin.overview.metrics.profitMargin')}
+                value={formatBpsPercent(metrics.total.profitMarginBps)}
+              />
+              <StatCard
+                label={t('admin.overview.metrics.coverage')}
+                value={formatBpsPercent(metrics.total.costCoverageBps)}
+              />
+              <StatCard label={t('admin.overview.metrics.orders')} value={String(metrics.total.orders)} />
+            </div>
+            <p className="mt-3 text-caption text-muted">
+              {t('admin.overview.metrics.orderCounts', {
+                settled: metrics.total.settledOrders,
+                known: metrics.total.knownCostOrders,
+                unknown: metrics.total.unknownCostOrders,
+              })}
+            </p>
+            {metrics.total.unknownCostOrders > 0 ? (
+              <Notice tone="warning" className="mt-3">
+                {t('admin.overview.metrics.unknownCost', { count: metrics.total.unknownCostOrders })}
+              </Notice>
+            ) : null}
+            {metrics.groups.length > 0 ? (
+              <table className="mt-3 w-full border-collapse text-ui">
+                <thead>
+                  <tr className="border-b border-line bg-raised">
+                    <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
+                      {t('admin.column.capability')}
+                    </th>
+                    <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
+                      {t('admin.overview.metrics.group.orders')}
+                    </th>
+                    <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
+                      {t('admin.overview.metrics.revenue')}
+                    </th>
+                    <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
+                      {t('admin.overview.metrics.cost')}
+                    </th>
+                    <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
+                      {t('admin.overview.metrics.profit')}
+                    </th>
+                    <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
+                      {t('admin.overview.metrics.coverage')}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {metrics.groups.map((group) => (
+                    <MetricsGroupRow key={group.capability} group={group} locale={locale} />
+                  ))}
+                </tbody>
+              </table>
+            ) : null}
+          </>
+        )}
+      </section>
+
+      <section className="rounded-md border border-line bg-surface p-4">
+        <h2 className="mb-3 text-heading font-semibold text-fg">{t('admin.overview.activity.title')}</h2>
+        <p className="mb-3 text-caption text-muted">{t('admin.overview.activity.scopeHint')}</p>
+        {activityLoading ? (
+          <p className="text-caption text-muted">{t('admin.overview.activity.loading')}</p>
+        ) : activity === null ? (
+          <Notice tone="warning">{t('admin.overview.activity.unavailable')}</Notice>
+        ) : (
+          <>
+            <p className="mb-3 text-caption text-muted">
+              {t('admin.overview.activity.asOf', { value: activity.asOf })}
+              {' · '}
+              {t('admin.overview.activity.window', { value: activity.windowDays })}
+            </p>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <ActivityPeriodCard label={t('admin.overview.activity.dau')} period={activity.dau} />
+              <ActivityPeriodCard label={t('admin.overview.activity.wau')} period={activity.wau} />
+              <ActivityPeriodCard label={t('admin.overview.activity.mau')} period={activity.mau} />
+            </div>
+            <h3 className="mb-3 mt-4 text-heading font-semibold text-fg">
+              {t('admin.overview.activity.trendTitle')}
+            </h3>
+            {activity.trend.length === 0 ? (
+              <p className="text-caption text-muted">{t('admin.overview.activity.trendEmpty')}</p>
+            ) : (
+              <>
+                <div className="mb-2 flex items-center gap-3">
+                  <span className="w-24 shrink-0 text-caption font-semibold text-muted">
+                    {t('admin.overview.activity.day')}
+                  </span>
+                  <span className="w-20 shrink-0 text-caption font-semibold text-muted">
+                    {t('admin.overview.activity.activeUsers')}
+                  </span>
+                  <span className="w-20 shrink-0 text-caption font-semibold text-muted">
+                    {t('admin.overview.activity.logins')}
+                  </span>
+                </div>
+                <ul className="flex flex-col gap-2">
+                  {activity.trend.map((day) => (
+                    <ActivityTrendRow key={day.day} day={day} />
+                  ))}
+                </ul>
+              </>
+            )}
+          </>
+        )}
+      </section>
     </div>
   )
 }
@@ -244,5 +428,50 @@ function FailureRow(props: { row: AnalyticsFailureStat }) {
       <td className="px-3 py-2 text-fg">{row.count}</td>
       <td className="px-3 py-2 text-fg">{row.lastSeenAt}</td>
     </tr>
+  )
+}
+
+function MetricsGroupRow(props: { group: AdminOrderMetricsGroup; locale: string }) {
+  const { group, locale } = props
+  const { bucket } = group
+  return (
+    <tr className="border-b border-line last:border-b-0">
+      <td className="max-w-56 truncate px-3 py-2 text-fg">{group.capability}</td>
+      <td className="px-3 py-2 text-fg">{bucket.orders}</td>
+      <td className="px-3 py-2 text-fg">{formatCreditAmount(bucket.revenueMicrocredits, locale)}</td>
+      <td className="px-3 py-2 text-fg">{formatCreditAmount(bucket.costMicrocredits, locale)}</td>
+      <td className="px-3 py-2 text-fg">{formatCreditAmount(bucket.profitMicrocredits, locale)}</td>
+      <td className="px-3 py-2 text-fg">{formatBpsPercent(bucket.costCoverageBps)}</td>
+    </tr>
+  )
+}
+
+function ActivityPeriodCard(props: { label: string; period: AdminActivityPeriod }) {
+  const t = useT()
+  const { label, period } = props
+  const delta = `${period.delta >= 0 ? '+' : ''}${period.delta}`
+  return (
+    <div className="rounded-md border border-line bg-raised p-4">
+      <p className="text-label font-semibold uppercase tracking-[var(--ls-caps)] text-muted">{label}</p>
+      <p className="mt-2 text-title font-semibold text-fg">{period.current}</p>
+      <p className="mt-2 text-caption text-muted">
+        {t('admin.overview.activity.previous', { value: period.previous })}
+        {' · '}
+        {t('admin.overview.activity.delta', { value: delta })}
+        {' · '}
+        {t('admin.overview.activity.rate', { value: formatBpsPercent(period.rateBps) })}
+      </p>
+    </div>
+  )
+}
+
+function ActivityTrendRow(props: { day: AdminActivityTrendDay }) {
+  const { day } = props
+  return (
+    <li className="flex items-center gap-3">
+      <span className="w-24 shrink-0 text-caption text-muted">{day.day}</span>
+      <span className="w-20 shrink-0 text-caption text-fg">{day.activeUsers}</span>
+      <span className="w-20 shrink-0 text-caption text-muted">{day.logins}</span>
+    </li>
   )
 }

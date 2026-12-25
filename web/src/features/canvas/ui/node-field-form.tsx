@@ -268,7 +268,7 @@ function ModelCatalogField(props: FieldProps) {
   const [error, setError] = useState<string | undefined>(undefined)
   const axis = descriptorFor(nodeType)?.modelCapability
   const choices = modelChoices.filter(
-    (choice) => choice.enabled && (axis === undefined || choice.capability === axis),
+    (choice) => axis === undefined || choice.capability === axis,
   )
   if (choices.length === 0) return <TextField {...props} />
   const selected = typeof value === 'string' && value.length > 0 ? value : undefined

@@ -16,6 +16,8 @@ import type {
   LedgerPage,
   LedgerQuery,
   Order,
+  OrderMetrics,
+  OrderMetricsQuery,
   OrderPage,
   OrderQuery,
   RedeemBatch,
@@ -55,6 +57,14 @@ export interface BillingAdminAccountsPort {
 export interface BillingAdminOrderReadPort {
   listOrders(query?: OrderQuery, signal?: AbortSignal): Promise<OrderPage>
   getRedeemCode(codeId: string, signal?: AbortSignal): Promise<RedeemCode>
+}
+
+/**
+ * 管理员成本/利润概览读轴：`GET /billing/admin/orders/metrics` 只读聚合。
+ * 一条能力轴一个接口；未接线 / 失败由调用方按其不可用语义归一，本端口不造零值。
+ */
+export interface BillingAdminMetricsPort {
+  getOrderMetrics(query?: OrderMetricsQuery, signal?: AbortSignal): Promise<OrderMetrics>
 }
 
 /**

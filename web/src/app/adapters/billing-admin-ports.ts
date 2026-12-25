@@ -1,8 +1,11 @@
 import type {
+  BillingAdminMetricsPort,
   BillingAdminOrderReadPort,
   BillingAdminReadPort,
   BillingAdminWritePort,
   LedgerQuery,
+  OrderMetricsBucket,
+  OrderMetricsQuery,
   OrderQuery,
   RedeemBatchQuery,
   RedeemCodeQuery,
@@ -12,6 +15,9 @@ import type {
   AdminBillingOrderQuery,
   AdminLedgerQuery,
   AdminListPage,
+  AdminOrderMetrics,
+  AdminOrderMetricsBucket,
+  AdminOrderMetricsQuery,
   AdminPorts,
   AdminRedeemBatchQuery,
   AdminRedeemCodeQuery,
@@ -43,6 +49,7 @@ export type BillingAdminCapability = Pick<
   'adminLedger' | 'redeemBatches' | 'redeemCodes'
 > &
   Pick<BillingAdminOrderReadPort, 'listOrders'> &
+  BillingAdminMetricsPort &
   BillingAdminWritePort
 
 /** 分类化错误归一为机器可读 kind + 后端 message；未识别归 unknown。 */
@@ -83,6 +90,30 @@ function toCodeQuery(query: AdminRedeemCodeQuery = {}): RedeemCodeQuery {
   if (query.keyword !== undefined) mapped.keyword = query.keyword
   if (query.page !== undefined) mapped.page = query.page
   if (query.pageSize !== undefined) mapped.page_size = query.pageSize
+  return mapped
+}
+
+/** 成本/利润聚合桶 wire → 域视图；金额单位微积分，BPS 原样透传，不换算。 */
+function metricsBucketFromWire(bucket: OrderMetricsBucket): AdminOrderMetricsBucket {
+  return {
+    orders: bucket.orders,
+    settledOrders: bucket.settled_orders,
+    revenueMicrocredits: bucket.revenue_microcredits,
+    knownCostOrders: bucket.known_cost_orders,
+    unknownCostOrders: bucket.unknown_cost_orders,
+    costMicrocredits: bucket.cost_microcredits,
+    profitMicrocredits: bucket.profit_microcredits,
+    profitMarginBps: bucket.profit_margin_bps,
+    costCoverageBps: bucket.cost_coverage_bps,
+  }
+}
+
+/** 域成本/利润筛选 → 能力包 OrderMetricsQuery；空值不下发。 */
+function toMetricsQuery(query?: AdminOrderMetricsQuery): OrderMetricsQuery {
+  const mapped: OrderMetricsQuery = {}
+  if (query?.capability !== undefined) mapped.capability = query.capability
+  if (query?.from !== undefined) mapped.from = query.from
+  if (query?.to !== undefined) mapped.to = query.to
   return mapped
 }
 
@@ -205,8 +236,29 @@ export function createBillingAdminPorts(
         status: order.Status,
         time: order.CreatedAt,
         reference: order.IdempotencyKey,
+        modelKey: order.model_key ?? '',
+        modelCode: order.model_code ?? '',
+        modelName: order.model_name ?? '',
+        // 模型列回退：展示名 → 编码 → 标识键；三者皆缺显式短横，不隐藏列、不造值。
+        model: order.model_name || order.model_code || order.model_key || '—',
       }))
       return { rows, total: page.Total, page: page.Page }
+    },
+
+    async getOrderMetrics(query?: AdminOrderMetricsQuery): Promise<AdminOrderMetrics | null> {
+      try {
+        const wire = await billing.getOrderMetrics(toMetricsQuery(query))
+        return {
+          total: metricsBucketFromWire(wire.total),
+          groups: (wire.groups ?? []).map((group) => ({
+            capability: group.capability,
+            bucket: metricsBucketFromWire(group),
+          })),
+        }
+      } catch {
+        // 概览聚合未接通 / 失败：归一为 null，不造假零值指标。
+        return null
+      }
     },
 
     async disableRedemptionBatch(id: string, note?: string): Promise<AdminWriteResult> {

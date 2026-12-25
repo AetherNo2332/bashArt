@@ -2,7 +2,13 @@ import { beforeAll, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
 import type { ReactElement } from 'react'
 import type { AdminPorts } from '../../model/ports'
-import type { AdminRow, AnalyticsLogQuery } from '../../model/types'
+import type {
+  AdminRow,
+  AnalyticsLogQuery,
+  CallLogUpstreamTaskDraft,
+  CallLogUpstreamTaskOutcome,
+  CallLogUrlRecoveryDraft,
+} from '../../model/types'
 
 /**
  * 调用日志页挂载回归（经 AdminPage → AdminShell → useAdminConfigData → LogsPane）：
@@ -87,16 +93,27 @@ const ROWS: AdminRow[] = Array.from({ length: 20 }, (_, index) => ({
   channel: 'ch-1',
   kind: 'generate',
   status: 'succeeded',
+  taskId: 'task-1',
+  taskStatus: 'succeeded',
   mediaResourceId: 'media-1',
   mediaKind: index === 0 ? 'image' : '',
   mediaName: index === 0 ? 'poster.png' : '',
 }))
 
-async function mount(options: { mediaBlob?: Blob | null } = {}) {
+async function mount(
+  options: {
+    mediaBlob?: Blob | null
+    queryOutcome?: CallLogUpstreamTaskOutcome
+    detail?: Partial<AdminRow>
+  } = {},
+) {
   const listQueries: AnalyticsLogQuery[] = []
   const statsQueries: AnalyticsLogQuery[] = []
   const exportQueries: AnalyticsLogQuery[] = []
   const mediaCalls: string[] = []
+  const urlCalls: CallLogUrlRecoveryDraft[] = []
+  const queryCalls: CallLogUpstreamTaskDraft[] = []
+  const queryBatchCalls: CallLogUpstreamTaskDraft[][] = []
   const mediaBlob =
     options.mediaBlob === undefined
       ? new Blob(['media'], { type: 'image/png' })
@@ -113,7 +130,7 @@ async function mount(options: { mediaBlob?: Blob | null } = {}) {
       statsQueries.push(query)
       return { total: 45, succeeded: 40, failed: 5, avgLatencyMs: 123 }
     },
-    getCallLogDetail: async (id) => ({ ...ROWS[0], id }),
+    getCallLogDetail: async (id) => ({ ...ROWS[0], id, ...(options.detail ?? {}) }),
     listChannels: async () => ({ rows: [{ id: 'ch-1', name: 'Channel 1' }], total: 1, page: 1 }),
     exportCallLogsCsv: async (query) => {
       exportQueries.push(query)
@@ -122,6 +139,50 @@ async function mount(options: { mediaBlob?: Blob | null } = {}) {
     readCallLogMedia: async (id) => {
       mediaCalls.push(id)
       return mediaBlob
+    },
+    recoverCallLogUrl: async (draft) => {
+      urlCalls.push(draft)
+      return { logId: draft.logId, taskId: 'task-1', orderId: undefined, status: 'replayed', replayed: true }
+    },
+    queryCallLogUpstreamTask: async (draft) => {
+      queryCalls.push(draft)
+      return (
+        options.queryOutcome ?? {
+          ok: true,
+          task: {
+            taskId: 'task-1',
+            orderId: 'order-1',
+            providerRequestId: 'p1',
+            status: 'succeeded',
+            providerStatus: 'succeeded',
+            recovered: true,
+            replayed: false,
+            resource: { id: 'asset-1', kind: 'image', role: 'poster', name: 'poster.png' },
+          },
+        }
+      )
+    },
+    queryCallLogUpstreamTaskBatch: async (drafts) => {
+      queryBatchCalls.push(drafts)
+      return {
+        items: [
+          {
+            logId: 'log-1',
+            taskId: 'task-1',
+            task: {
+              status: 'succeeded',
+              providerStatus: 'succeeded',
+              recovered: true,
+              resource: { id: 'asset-1', kind: 'image', role: 'poster', name: 'poster.png' },
+            },
+          },
+          { logId: 'log-2', error: 'call_log_no_task' },
+          { logId: 'log-3', error: 'recovery_conflict' },
+          { logId: 'log-4', error: 'invalid_request' },
+          { logId: 'log-5', error: 'task_recovery_failed' },
+          { logId: 'log-6', error: 'some_unknown_code' },
+        ],
+      }
     },
   }
   const device = createFakeDevicePorts()
@@ -143,8 +204,12 @@ async function mount(options: { mediaBlob?: Blob | null } = {}) {
       ;(target as HTMLElement).dispatchEvent(new win.MouseEvent('click', { bubbles: true }) as unknown as Event)
     })
   }
-  const setInputValue = async (input: HTMLInputElement, value: string) => {
-    const setter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value')!.set!
+  const setInputValue = async (input: HTMLElement, value: string) => {
+    const proto =
+      input instanceof win.HTMLTextAreaElement
+        ? win.HTMLTextAreaElement.prototype
+        : win.HTMLInputElement.prototype
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value')!.set!
     await _act(async () => {
       setter.call(input, value)
       input.dispatchEvent(new win.Event('input', { bubbles: true }) as unknown as Event)
@@ -156,6 +221,8 @@ async function mount(options: { mediaBlob?: Blob | null } = {}) {
     ) as HTMLButtonElement | undefined
   const inputByLabel = (label: string) =>
     win.document.querySelector(`input[aria-label="${label}"]`) as HTMLInputElement | null
+  const textareaByLabel = (label: string) =>
+    win.document.querySelector(`textarea[aria-label="${label}"]`) as HTMLTextAreaElement | null
 
   const optionByText = (label: string, optionText: string) =>
     Array.from(win.document.querySelectorAll('[role="option"]')).find(
@@ -178,11 +245,15 @@ async function mount(options: { mediaBlob?: Blob | null } = {}) {
     statsQueries,
     exportQueries,
     mediaCalls,
+    urlCalls,
+    queryCalls,
+    queryBatchCalls,
     device,
     click,
     setInputValue,
     buttonByText,
     inputByLabel,
+    textareaByLabel,
     selectOption,
     cleanup: async () => {
       await _act(async () => {
@@ -336,6 +407,202 @@ describe('LogsPane：筛选、分页与导出透传', () => {
       expect(view.mediaCalls).toEqual(['log-1'])
       expect(win.document.querySelector('img')).toBeNull()
       expect(win.document.body.textContent).toContain('媒体暂不可用，请核对后端接入状态。')
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('URL 转存：非法 URL 拦截并提示；合法提交透传草稿与回执', async () => {
+    const view = await mount()
+    try {
+      const firstRow = win.document.querySelector('tbody tr') as unknown as HTMLElement
+      await view.click(firstRow)
+      await _act(async () => undefined)
+
+      await view.click(view.buttonByText('URL 转存')!)
+      await _act(async () => undefined)
+
+      // 先选免款决策（waive 金额恒 0），隔离 URL 校验分支。
+      await view.selectOption('决策', '免款重排')
+      await view.setInputValue(view.inputByLabel('媒体 URL')!, 'ftp://cdn.example.com/x')
+      await view.setInputValue(view.textareaByLabel('原因')!, '免款重排')
+
+      // 非法 URL：提交被拦截，不产生恢复请求。
+      await view.click(view.buttonByText('恢复')!)
+      await _act(async () => undefined)
+      expect(view.urlCalls).toHaveLength(0)
+      expect(win.document.body.textContent).toContain('URL 必须为 http/https 且域名非空。')
+
+      // 合法 URL：提交后透传草稿，可选字段缺省省略。
+      await view.setInputValue(view.inputByLabel('媒体 URL')!, 'https://cdn.example.com/media/poster.png')
+      await view.click(view.buttonByText('恢复')!)
+      await _act(async () => undefined)
+
+      expect(view.urlCalls).toEqual([
+        {
+          logId: 'log-1',
+          url: 'https://cdn.example.com/media/poster.png',
+          providerRequestId: undefined,
+          decision: 'waive',
+          amountMicrocredits: 0,
+          reason: '免款重排',
+          idempotencyKey: undefined,
+        },
+      ])
+      expect(win.document.body.textContent).toContain('恢复请求已提交。')
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('URL 转存门禁：缺 task_id 或状态非 failed/succeeded 禁用并提示；failed 且有 task_id 可用', async () => {
+    const missingTask = await mount({ detail: { taskId: '', taskStatus: 'succeeded' } })
+    try {
+      const row = win.document.querySelector('tbody tr') as unknown as HTMLElement
+      await missingTask.click(row)
+      await _act(async () => undefined)
+      const button = missingTask.buttonByText('URL 转存')!
+      expect(button.disabled).toBe(true)
+      expect(win.document.body.textContent).toContain(
+        '仅当日志带 task_id 且任务状态为 failed 或 succeeded 时才可转存 URL',
+      )
+      await missingTask.click(button)
+      await _act(async () => undefined)
+      expect(missingTask.urlCalls).toHaveLength(0)
+    } finally {
+      await missingTask.cleanup()
+    }
+
+    const running = await mount({ detail: { taskId: 'task-2', taskStatus: 'running' } })
+    try {
+      const row = win.document.querySelector('tbody tr') as unknown as HTMLElement
+      await running.click(row)
+      await _act(async () => undefined)
+      expect(running.buttonByText('URL 转存')!.disabled).toBe(true)
+      expect(win.document.body.textContent).toContain(
+        '仅当日志带 task_id 且任务状态为 failed 或 succeeded 时才可转存 URL',
+      )
+    } finally {
+      await running.cleanup()
+    }
+
+    const emptyStatus = await mount({ detail: { taskId: 'task-3', taskStatus: '' } })
+    try {
+      const row = win.document.querySelector('tbody tr') as unknown as HTMLElement
+      await emptyStatus.click(row)
+      await _act(async () => undefined)
+      expect(emptyStatus.buttonByText('URL 转存')!.disabled).toBe(true)
+    } finally {
+      await emptyStatus.cleanup()
+    }
+
+    const failed = await mount({ detail: { taskId: 'task-4', taskStatus: 'failed' } })
+    try {
+      const row = win.document.querySelector('tbody tr') as unknown as HTMLElement
+      await failed.click(row)
+      await _act(async () => undefined)
+      expect(failed.buttonByText('URL 转存')!.disabled).toBe(false)
+    } finally {
+      await failed.cleanup()
+    }
+  })
+
+  test('查询上游任务：详情抽屉打开弹窗并透传草稿，恢复结果如实展示', async () => {
+    const view = await mount()
+    try {
+      const firstRow = win.document.querySelector('tbody tr') as unknown as HTMLElement
+      await view.click(firstRow)
+      await _act(async () => undefined)
+
+      await view.click(view.buttonByText('查询上游任务')!)
+      await _act(async () => undefined)
+      await view.click(view.buttonByText('查询')!)
+      await _act(async () => undefined)
+
+      expect(view.queryCalls).toEqual([
+        {
+          logId: 'log-1',
+          providerRequestId: undefined,
+          decision: undefined,
+          amountMicrocredits: undefined,
+          reason: undefined,
+          idempotencyKey: undefined,
+        },
+      ])
+      const body = win.document.body.textContent
+      expect(body).toContain('已恢复')
+      expect(body).toContain('task-1')
+      expect(body).toContain('order-1')
+      expect(body).toContain('poster.png')
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('查询上游任务：409 冲突与 503 暂不可用展示不同分类文案', async () => {
+    const conflict = await mount({ queryOutcome: { ok: false, reason: 'conflict' } })
+    try {
+      const firstRow = win.document.querySelector('tbody tr') as unknown as HTMLElement
+      await conflict.click(firstRow)
+      await _act(async () => undefined)
+      await conflict.click(conflict.buttonByText('查询上游任务')!)
+      await _act(async () => undefined)
+      await conflict.click(conflict.buttonByText('查询')!)
+      await _act(async () => undefined)
+
+      const body = win.document.body.textContent ?? ''
+      expect(body).toContain('任务状态或幂等冲突；退款订单需选择退款决策，非退款订单不应携带决策')
+      expect(body).not.toContain('查询链路未接通或服务暂不可用')
+    } finally {
+      await conflict.cleanup()
+    }
+
+    const unavailable = await mount({ queryOutcome: { ok: false, reason: 'unavailable' } })
+    try {
+      const firstRow = win.document.querySelector('tbody tr') as unknown as HTMLElement
+      await unavailable.click(firstRow)
+      await _act(async () => undefined)
+      await unavailable.click(unavailable.buttonByText('查询上游任务')!)
+      await _act(async () => undefined)
+      await unavailable.click(unavailable.buttonByText('查询')!)
+      await _act(async () => undefined)
+
+      const body = win.document.body.textContent ?? ''
+      expect(body).toContain('查询链路未接通或服务暂不可用，请稍后重试')
+      expect(body).not.toContain('任务状态或幂等冲突')
+    } finally {
+      await unavailable.cleanup()
+    }
+  })
+
+  test('批量查询任务：勾选多条后逐条回执，成功 / 失败如实展示', async () => {
+    const view = await mount()
+    try {
+      await view.click(view.buttonByText('批量查询任务')!)
+      await _act(async () => undefined)
+
+      const boxes = Array.from(
+        win.document.querySelectorAll('input[type="checkbox"]'),
+      ) as unknown as HTMLInputElement[]
+      await view.click(boxes[0]!)
+      await _act(async () => undefined)
+      await view.click(boxes[1]!)
+      await _act(async () => undefined)
+
+      await view.click(view.buttonByText('查询')!)
+      await _act(async () => undefined)
+
+      expect(view.queryBatchCalls).toHaveLength(1)
+      expect(view.queryBatchCalls[0]?.map((draft) => draft.logId)).toEqual(['log-1', 'log-2'])
+      const body = win.document.body.textContent
+      expect(body).toContain('poster.png')
+      expect(body).toContain('日志未关联任务')
+      expect(body).toContain('任务状态或幂等冲突，或退款订单决策冲突')
+      expect(body).toContain('请求非法：参数无效，或退款订单缺少 / 不应携带退款决策')
+      expect(body).toContain('任务恢复失败')
+      expect(body).toContain('未知错误，请稍后重试或核对后端接入状态')
+      // 未知码回退通用失败文案，原始码不外露、不吞成成功。
+      expect(body).not.toContain('some_unknown_code')
     } finally {
       await view.cleanup()
     }

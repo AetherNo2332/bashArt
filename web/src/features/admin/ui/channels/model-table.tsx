@@ -117,7 +117,7 @@ export function ModelTable(props: {
                   </td>
                   <td className="min-w-56 px-3 py-2 align-top">
                     <div className="flex items-start gap-2">
-                      <ModelIconBox label={item.displayName || item.modelKey} />
+                      <ModelIconBox token={item.icon} label={item.displayName || item.modelKey} />
                       <div className="min-w-0">
                         <div className="truncate font-medium" title={item.displayName || item.modelKey}>
                           {item.displayName || item.modelKey}

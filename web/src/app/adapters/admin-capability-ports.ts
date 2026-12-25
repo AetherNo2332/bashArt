@@ -30,7 +30,7 @@ import {
   type BillingAdminReadPort,
 } from '@/capabilities/billing'
 import type { TaskAdminReadPort, TaskPolicyAdminPort } from '@/capabilities/task/ports'
-import type { IdentityPolicyAdminPort } from '@/capabilities/identity/ports'
+import type { IdentityActivityAdminPort, IdentityPolicyAdminPort } from '@/capabilities/identity/ports'
 import type {
   AnnouncementDTO,
   AnnouncementsAdminPort,
@@ -49,19 +49,36 @@ import type {
   LogicalModelSimulationPort,
   UserGroup,
 } from '@/capabilities/logicalmodel'
-import type { AdminDirectoryPort, AdminUserDetailWire } from '@/capabilities/identity'
+import type {
+  AdminDirectoryPort,
+  AdminUserDetailWire,
+  IdentityActivityMetricsWire,
+  IdentityActivityPeriodWire,
+  IdentityActivityTrendDayWire,
+} from '@/capabilities/identity'
 import type {
   ChannelAdminPort,
   ChannelAdminWorkspacePort,
   ChannelAdminError,
   CallLogAdminReadPort,
+  CallLogAdminRecoveryPort,
   CallLogAnalytics,
   CallLogAnalyticsFailureStat,
   CallLogAnalyticsKpi,
   CallLogAnalyticsModelStat,
   CallLogAnalyticsTrendPoint,
   CallLogAnalyticsUserStat,
+  CallLogMediaRecoveryBatchRequestDTO,
+  CallLogMediaRecoveryBatchResultDTO,
+  CallLogMediaRecoveryReceiptDTO,
+  CallLogMediaRecoveryRequestDTO,
+  CallLogMediaRecoveryResultDTO,
+  CallLogUrlRecoveryRequestDTO,
   CallLogQuery,
+  CallLogQueryUpstreamBatchRequestDTO,
+  CallLogQueryUpstreamInputDTO,
+  CallLogQueryUpstreamReceiptDTO,
+  CallLogQueryUpstreamResultDTO,
   CallLogRecord,
   AdminChannelDTO,
   AdminChannelHealthDTO,
@@ -164,6 +181,8 @@ import type {
   TaskPolicyUnavailable,
   IdentityPolicyPorts,
   IdentityPolicyUnavailable,
+  IdentityActivityPorts,
+  IdentityActivityUnavailable,
   ModelDefaultsPorts,
   ModelDefaultsUnavailable,
   ModelBatchPorts,
@@ -189,6 +208,8 @@ import type {
   AdminTaskPolicySnapshot,
   AdminIdentityPolicy,
   AdminIdentityPolicySnapshot,
+  AdminActivityMetrics,
+  AdminActivityPeriod,
   AdminModelDefaultsView,
   AdminAssetsPolicy,
   AdminAssetsPolicySnapshot,
@@ -208,6 +229,16 @@ import type {
   AnalyticsKpi,
   AnalyticsLogQuery,
   AnalyticsLogStats,
+  CallLogRecoveryBatchResult,
+  CallLogRecoveryDraft,
+  CallLogRecoveryReceipt,
+  CallLogUpstreamTask,
+  CallLogUpstreamTaskBatchResult,
+  CallLogUpstreamTaskDraft,
+  CallLogUpstreamTaskFailureReason,
+  CallLogUpstreamTaskOutcome,
+  CallLogUpstreamTaskReceipt,
+  CallLogUrlRecoveryDraft,
   AnalyticsModelStat,
   AnalyticsOverview,
   AnalyticsTrendPoint,
@@ -1292,7 +1323,7 @@ function logicalDetailFromDto(dto: AdminLogicalModelDetailDTO): LogicalModelDeta
             capabilitySpecJson: dto.revision.capability_spec_json,
             defaultOptionsJson: dto.revision.default_options_json,
           },
-    routeAvailable: dto.route_available ?? false,
+    routeAvailable: dto.route_available,
     routeError: dto.route_error ?? '',
     capabilitySourceError: dto.capability_source_error ?? '',
     routes: (dto.routes ?? []).map((route) => ({
@@ -1305,7 +1336,7 @@ function logicalDetailFromDto(dto: AdminLogicalModelDetailDTO): LogicalModelDeta
       weight: route.weight,
       channelEnabled: route.channel_enabled,
       channelModelEnabled: route.channel_model_enabled,
-      capabilityConflict: route.capability_conflict ?? false,
+      capabilityConflict: route.capability_conflict,
       reason: route.reason ?? '',
     })),
     priceSkus: (dto.price_skus ?? []).map((sku) => ({
@@ -1442,6 +1473,124 @@ function toCallLogQuery(query: AnalyticsLogQuery): CallLogQuery {
   }
 }
 
+/** 域恢复草稿 → 能力包 wire 请求；`waive` 不下发金额，幂等键缺省省略。 */
+function recoveryRequestFromDraft(draft: CallLogRecoveryDraft): CallLogMediaRecoveryRequestDTO {
+  const body: CallLogMediaRecoveryRequestDTO = {
+    decision: draft.decision,
+    reason: draft.reason,
+  }
+  if (draft.decision === 'restore_charge') body.amount_microcredits = draft.amountMicrocredits
+  if (draft.idempotencyKey !== undefined && draft.idempotencyKey !== '') {
+    body.idempotency_key = draft.idempotencyKey
+  }
+  return body
+}
+
+/** URL 转存草稿 → 能力包 wire 请求；`waive` 不下发金额，可选字段缺省省略。 */
+function urlRecoveryRequestFromDraft(draft: CallLogUrlRecoveryDraft): CallLogUrlRecoveryRequestDTO {
+  const body: CallLogUrlRecoveryRequestDTO = {
+    url: draft.url,
+    decision: draft.decision,
+    reason: draft.reason,
+  }
+  if (draft.providerRequestId !== undefined && draft.providerRequestId !== '') {
+    body.provider_request_id = draft.providerRequestId
+  }
+  if (draft.decision === 'restore_charge') body.amount_microcredits = draft.amountMicrocredits
+  if (draft.idempotencyKey !== undefined && draft.idempotencyKey !== '') {
+    body.idempotency_key = draft.idempotencyKey
+  }
+  return body
+}
+
+/** 能力包回执 wire → 域投影；错误码原样保留，成功时缺省。 */
+function receiptFromWire(item: CallLogMediaRecoveryReceiptDTO): CallLogRecoveryReceipt {
+  const result = item.result
+  const receipt: CallLogRecoveryReceipt = {
+    logId: item.log_id,
+    taskId: item.task_id ?? result?.task_id,
+    orderId: result?.order_id,
+    status: result?.status ?? '',
+    replayed: result?.replayed ?? false,
+  }
+  if (item.error !== undefined) receipt.error = item.error
+  return receipt
+}
+
+/** query-task 草稿 → 能力包 wire 输入；可选字段缺省省略，决策字段仅退款订单携带。 */
+function queryUpstreamInputFromDraft(draft: CallLogUpstreamTaskDraft): CallLogQueryUpstreamInputDTO {
+  const body: CallLogQueryUpstreamInputDTO = {}
+  if (draft.providerRequestId !== undefined && draft.providerRequestId !== '') {
+    body.provider_request_id = draft.providerRequestId
+  }
+  if (draft.decision !== undefined) {
+    body.decision = draft.decision
+    if (draft.decision === 'restore_charge') {
+      body.amount_microcredits = draft.amountMicrocredits
+    }
+  }
+  if (draft.reason !== undefined && draft.reason !== '') body.reason = draft.reason
+  if (draft.idempotencyKey !== undefined && draft.idempotencyKey !== '') {
+    body.idempotency_key = draft.idempotencyKey
+  }
+  return body
+}
+
+/** query-task 结果 wire → 域投影；缺失字段保留缺省，不伪造状态。 */
+function upstreamTaskFromWire(wire: CallLogQueryUpstreamResultDTO): CallLogUpstreamTask {
+  const task: CallLogUpstreamTask = {
+    taskId: wire.task_id,
+    orderId: wire.order_id,
+    providerRequestId: wire.provider_request_id,
+    status: wire.status,
+    providerStatus: wire.provider_status,
+    recovered: wire.recovered,
+    replayed: wire.replayed,
+  }
+  if (wire.resource !== undefined) {
+    task.resource = {
+      id: wire.resource.id,
+      kind: wire.resource.kind,
+      role: wire.resource.role,
+      name: wire.resource.name,
+    }
+  }
+  return task
+}
+
+/**
+ * 查询失败错误 → 分类原因。优先按 HTTP `status` 判别（404 时 kind 可能落 'route'，不可信）；
+ * 未携带状态 / 未知状态归 unknown，不解析 message 做分支。
+ */
+function queryTaskReasonFromError(err: unknown): CallLogUpstreamTaskFailureReason {
+  const status = (err as { status?: number } | null)?.status
+  switch (status) {
+    case 400:
+      return 'invalid'
+    case 403:
+      return 'forbidden'
+    case 404:
+      return 'not_found'
+    case 409:
+      return 'conflict'
+    case 503:
+      return 'unavailable'
+    default:
+      return 'unknown'
+  }
+}
+
+/** query-task 批量回执 wire → 域投影；`result` 与 `error` 恰有其一。 */
+function upstreamReceiptFromWire(item: CallLogQueryUpstreamReceiptDTO): CallLogUpstreamTaskReceipt {
+  const receipt: CallLogUpstreamTaskReceipt = {
+    logId: item.log_id,
+    taskId: item.task_id ?? item.result?.task_id,
+  }
+  if (item.result !== undefined) receipt.task = upstreamTaskFromWire(item.result)
+  if (item.error !== undefined) receipt.error = item.error
+  return receipt
+}
+
 /** 导出单次最多读取的行数（对齐后端 `callLogMaxPageSize`；筛选透传、不受当前页码限制）。 */
 const CALL_LOG_EXPORT_LIMIT = 200
 
@@ -1520,8 +1669,12 @@ function callLogToRow(record: CallLogRecord): AdminRow {
     id: record.id,
     time: record.created_at,
     model: record.model,
+    modelCode: record.model_code ?? '',
+    modelName: record.model_name ?? '',
     user: record.user_id,
+    userDisplayName: record.user_display_name ?? '',
     channel: record.channel_id,
+    channelName: record.channel_name ?? '',
     protocol: record.protocol,
     status: record.status,
     kind: record.operation,
@@ -1535,6 +1688,21 @@ function callLogToRow(record: CallLogRecord): AdminRow {
     mediaResourceId: record.media_resource_id ?? '',
     mediaKind: record.media_kind ?? '',
     mediaName: record.media_name ?? '',
+    billingOrderId: record.billing_order_id ?? '',
+    reservedMicrocredits: record.reserved_microcredits ?? null,
+    actualMicrocredits: record.actual_microcredits ?? null,
+    costMicrocredits: record.cost_microcredits ?? null,
+    billingStatus: record.billing_status ?? null,
+    usageAvailable: record.usage_available ?? null,
+    inputTokens: record.input_tokens ?? null,
+    outputTokens: record.output_tokens ?? null,
+    cachedTokens: record.cached_tokens ?? null,
+    cacheWriteTokens: record.cache_write_tokens ?? null,
+    taskStatus: record.task_status ?? null,
+    mediaStage: record.media_stage ?? null,
+    providerStatus: record.provider_status ?? null,
+    pollCount: record.poll_count ?? null,
+    upstreamBaseUrl: record.upstream_base_url ?? '',
   }
 }
 
@@ -1705,6 +1873,33 @@ function providerCatalogFailureFromError(err: unknown): ProviderCatalogFailure {
   }
 }
 
+/** 活跃指标单周期 wire → 域视图；rateBps 原样透传 null，不换算、不造 0%。 */
+function activityPeriodFromWire(wire: IdentityActivityPeriodWire): AdminActivityPeriod {
+  return {
+    current: wire.current,
+    previous: wire.previous,
+    delta: wire.delta,
+    rateBps: wire.rate_bps,
+  }
+}
+
+/** 概览活跃指标 wire → 域视图（snake_case → camelCase；字段名以后端 wire 为准）。 */
+function activityMetricsFromWire(wire: IdentityActivityMetricsWire): AdminActivityMetrics {
+  return {
+    asOf: wire.as_of,
+    scope: wire.scope,
+    windowDays: wire.window_days,
+    dau: activityPeriodFromWire(wire.dau),
+    wau: activityPeriodFromWire(wire.wau),
+    mau: activityPeriodFromWire(wire.mau),
+    trend: (wire.trend ?? []).map((day: IdentityActivityTrendDayWire) => ({
+      day: day.day,
+      activeUsers: day.active_users,
+      logins: day.logins,
+    })),
+  }
+}
+
 export function createAdminCapabilityPorts(
   policySettings: PolicySettingsAdminPort & Partial<PlatformStorageAdminPort>,
   /**
@@ -1720,7 +1915,8 @@ export function createAdminCapabilityPorts(
     | 'disableUser'
     | 'bulkDisableUsers'
   > &
-    Partial<IdentityPolicyAdminPort>,
+    Partial<IdentityPolicyAdminPort> &
+    Partial<IdentityActivityAdminPort>,
   audit: Pick<AuditLogPort, 'list'>,
   groups: GroupDirectoryAdminPort &
     Pick<LogicalModelAdminPort, 'listModels'> &
@@ -1739,7 +1935,8 @@ export function createAdminCapabilityPorts(
     Pick<
       CallLogAdminReadPort,
       'listLogs' | 'logDetail' | 'logStats' | 'logMedia' | 'logAnalytics' | 'exportLogsCsv'
-    >,
+    > &
+    Partial<CallLogAdminRecoveryPort>,
   announcements: AnnouncementsAdminPort,
   workbench: Pick<WorkbenchAdapter, 'listAdminTools'>,
   protocol: ProtocolCatalogPort,
@@ -1772,6 +1969,11 @@ export function createAdminCapabilityPorts(
    * `billingPorts`（已含真实 `grantCredits`）；未注入时保留 fallback 的诚实不可用实现。
    */
   billingCreditWrite?: Pick<AdminPorts, 'grantCredits'>,
+  /**
+   * 成本/利润概览读轴透传：由主 agent 注入 `createBillingAdminPorts(...)` 返回的
+   * `billingPorts`（已含域侧 wire→域投影）；未注入时保留 fallback 的诚实不可用实现。
+   */
+  billingMetrics?: Pick<AdminPorts, 'getOrderMetrics'>,
   /**
    * 管理端账本读轴（billing capability）。由主 agent 在 `route-modules.ts`
    * 注入 `billingRuntime.appBillingAdapter`；未注入 / 失败 / 403 时
@@ -2706,7 +2908,7 @@ export function createAdminCapabilityPorts(
           unitPriceMicrocredits: m.unit_price_microcredits,
           activeRevisionId: m.active_revision_id ?? '',
           capabilitySpecJson: m.capability_spec_json ?? '',
-          routeAvailable: m.route_available ?? false,
+          routeAvailable: m.route_available,
           routeError: m.route_error ?? '',
           capabilitySourceError: m.capability_source_error ?? '',
           routeViews: (m.routes ?? []).map((route) => ({
@@ -2718,7 +2920,7 @@ export function createAdminCapabilityPorts(
             weight: route.weight,
             channelEnabled: route.channel_enabled,
             channelModelEnabled: route.channel_model_enabled,
-            capabilityConflict: route.capability_conflict ?? false,
+            capabilityConflict: route.capability_conflict,
             reason: route.reason ?? '',
           })),
           revision: m.revision_sequence,
@@ -2890,6 +3092,10 @@ export function createAdminCapabilityPorts(
       ? (userId: string, amountMicrocredits: number, memo?: string) =>
           billingCreditWrite.grantCredits(userId, amountMicrocredits, memo)
       : fallback.grantCredits,
+    // 成本/利润概览读轴透传：未注入沿用 fallback 的 null 回退，不造假零值。
+    getOrderMetrics: billingMetrics
+      ? (query) => billingMetrics.getOrderMetrics(query)
+      : fallback.getOrderMetrics,
   }
 
   // ── SkillToolPorts 轴实现 ───────────────────────────────────────────
@@ -3252,6 +3458,23 @@ export function createAdminCapabilityPorts(
   }
 
   // ── ModelDefaultsPorts 轴实现 ─────────────────────────────────────────
+  const axisIdentityActivity: IdentityActivityPorts = {
+    async getActivityMetrics(
+      days?: number,
+    ): Promise<AdminActivityMetrics | IdentityActivityUnavailable> {
+      if (typeof identityAdmin.getActivityMetrics !== 'function') {
+        return fallback.getActivityMetrics()
+      }
+      try {
+        const wire = await identityAdmin.getActivityMetrics(days)
+        return activityMetricsFromWire(wire)
+      } catch {
+        // 未接通 / 读库失败 / 503：归一 null，面板展示不可用，不造假零值或假趋势。
+        return null
+      }
+    },
+  }
+
   const axisModelDefaults: ModelDefaultsPorts = {
     async getModelDefaults(): Promise<AdminModelDefaultsView | ModelDefaultsUnavailable> {
       if (modelDefaults === undefined || typeof modelDefaults.listSystemDefaults !== 'function') {
@@ -3483,6 +3706,80 @@ export function createAdminCapabilityPorts(
       }
     },
 
+    async recoverCallLogMedia(draft: CallLogRecoveryDraft): Promise<CallLogRecoveryReceipt | AnalyticsUnavailable> {
+      if (typeof channelAdmin.recoverMedia !== 'function') return null
+      try {
+        const result = await channelAdmin.recoverMedia(draft.logId, recoveryRequestFromDraft(draft))
+        return receiptFromWire({ log_id: result.log_id, task_id: result.task_id, result })
+      } catch {
+        // 分类化失败 / 链路未接通归一为 null，不伪造成功回执。
+        return null
+      }
+    },
+
+    async recoverCallLogUrl(
+      draft: CallLogUrlRecoveryDraft,
+    ): Promise<CallLogRecoveryReceipt | AnalyticsUnavailable> {
+      if (typeof channelAdmin.recoverUrl !== 'function') return null
+      try {
+        const result = await channelAdmin.recoverUrl(draft.logId, urlRecoveryRequestFromDraft(draft))
+        return receiptFromWire({ log_id: result.log_id, task_id: result.task_id, result })
+      } catch {
+        // 分类化失败 / 链路未接通归一为 null，不伪造成功回执。
+        return null
+      }
+    },
+
+    async recoverCallLogMediaBatch(
+      drafts: CallLogRecoveryDraft[],
+    ): Promise<CallLogRecoveryBatchResult | AnalyticsUnavailable> {
+      if (typeof channelAdmin.recoverMediaBatch !== 'function') return null
+      try {
+        const body: CallLogMediaRecoveryBatchRequestDTO = {
+          items: drafts.map((draft) => ({
+            log_id: draft.logId,
+            ...recoveryRequestFromDraft(draft),
+          })),
+        }
+        const result = await channelAdmin.recoverMediaBatch(body)
+        return { items: result.items.map(receiptFromWire) }
+      } catch {
+        return null
+      }
+    },
+
+    async queryCallLogUpstreamTask(draft: CallLogUpstreamTaskDraft): Promise<CallLogUpstreamTaskOutcome> {
+      if (typeof channelAdmin.queryUpstreamTask !== 'function') {
+        return { ok: false, reason: 'unavailable' }
+      }
+      try {
+        const wire = await channelAdmin.queryUpstreamTask(draft.logId, queryUpstreamInputFromDraft(draft))
+        return { ok: true, task: upstreamTaskFromWire(wire) }
+      } catch (err) {
+        // 失败按 HTTP status 分类为原因，UI 据此展示分类文案，不吞成通用不可用。
+        return { ok: false, reason: queryTaskReasonFromError(err) }
+      }
+    },
+
+    async queryCallLogUpstreamTaskBatch(
+      drafts: CallLogUpstreamTaskDraft[],
+    ): Promise<CallLogUpstreamTaskBatchResult | AnalyticsUnavailable> {
+      if (typeof channelAdmin.queryUpstreamTaskBatch !== 'function') return null
+      try {
+        const body: CallLogQueryUpstreamBatchRequestDTO = {
+          items: drafts.map((draft) => ({
+            log_id: draft.logId,
+            ...queryUpstreamInputFromDraft(draft),
+          })),
+        }
+        const result = await channelAdmin.queryUpstreamTaskBatch(body)
+        return { items: result.items.map(upstreamReceiptFromWire) }
+      } catch {
+        // 批量查询链路未接通 / 失败归一为 null，UI 保持禁用 / 空态。
+        return null
+      }
+    },
+
   }
 
   // ── ProviderCatalogPorts 轴实现 ────────────────────────────────────────
@@ -3562,6 +3859,7 @@ export function createAdminCapabilityPorts(
     ...axisStorageQuotaPolicy,
     ...axisTaskPolicy,
     ...axisIdentityPolicy,
+    ...axisIdentityActivity,
     ...axisModelDefaults,
     ...axisAssetsPolicy,
     ...axisAnnouncement,

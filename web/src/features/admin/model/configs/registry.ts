@@ -656,7 +656,7 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     kind: 'list',
     // 订单读轴：行内结算 / 退款作用于账单订单；跨用户流水读轴 listCreditOperations 仍保留。
     port: 'listBillingOrders',
-    columns: [COL_ORDER, COL_USER, COL_KIND, COL_AMOUNT, COL_STATUS, COL_TIME],
+    columns: [COL_ORDER, COL_USER, COL_KIND, COL_MODEL, COL_AMOUNT, COL_STATUS, COL_TIME],
     rowActions: [
       { key: 'settle', labelKey: 'admin.action.settle', variant: 'outline', intent: 'resolveBillingOrder' },
       { key: 'refund', labelKey: 'admin.action.refund', variant: 'danger', intent: 'resolveBillingOrder' },

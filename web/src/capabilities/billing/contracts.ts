@@ -214,6 +214,12 @@ export interface Order {
   UncertainReason: string
   CreatedAt: string
   UpdatedAt: string
+  /** 模型标识键（只读投影；缺失缺省，未命中不造值）。 */
+  model_key?: string
+  /** 模型编码（只读投影；缺失缺省，未命中不造值）。 */
+  model_code?: string
+  /** 模型展示名（只读投影；缺失缺省，未命中不造值）。 */
+  model_name?: string
 }
 
 /** 一页账单订单（后端 `api.OrderPage`）。 */
@@ -222,6 +228,40 @@ export interface OrderPage {
   Total: number
   Page: number
   PageSize: number
+}
+
+/** 成本/利润概览查询参数（wire query key 为 snake_case；空值由适配器省略）。 */
+export interface OrderMetricsQuery {
+  capability?: string
+  from?: string
+  to?: string
+}
+
+/**
+ * 一个成本/利润聚合桶（total 或某 capability 分组）。金额单位微积分；
+ * BPS 为万分比（bps / 10000 = 占比）。未知成本订单不计入成本 / 利润合计。
+ */
+export interface OrderMetricsBucket {
+  orders: number
+  settled_orders: number
+  revenue_microcredits: number
+  known_cost_orders: number
+  unknown_cost_orders: number
+  cost_microcredits: number
+  profit_microcredits: number
+  profit_margin_bps: number
+  cost_coverage_bps: number
+}
+
+/** 按 capability 分组的聚合桶；capability 名与桶字段平铺在同一 wire 对象。 */
+export interface OrderMetricsGroup extends OrderMetricsBucket {
+  capability: string
+}
+
+/** 成本/利润概览：total 桶 + 按 capability 分组明细（后端 `api.OrderMetricsResult`）。 */
+export interface OrderMetrics {
+  total: OrderMetricsBucket
+  groups: OrderMetricsGroup[]
 }
 
 /** 批量核对中的一条订单（后端 `api.ResolveItem`；金额单位微积分）。 */

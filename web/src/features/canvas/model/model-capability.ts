@@ -30,7 +30,6 @@ export interface CanvasModelChoice {
   code: string
   name: string
   capability: string
-  enabled: boolean
 }
 
 /** 字段当前可用的候选取值：静态 values 或当前模型能力按字段 key 取。 */

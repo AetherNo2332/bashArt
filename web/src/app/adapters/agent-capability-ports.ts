@@ -394,7 +394,8 @@ function toQueueView(dto: AgentQueueDTO): AgentQueueView {
 
 /**
  * 公共模型目录 → 域 ModelOption。
- * - 只取 enabled 且 capability=text 的逻辑模型；模型 id 用 `code`（Node profile 按 code 选模型）；
+ * - 只取 capability=text 的逻辑模型；模型 id 用 `code`（Node profile 按 code 选模型）；
+ *   合格集隐含启用，不读启停态；
  * - 公共列表不含 revision 能力规格；不在这里推导工具 / 视觉能力，仅保留文本对话基线；
  * - 同一 code 多行去重（与后端 profile 的 allowed 列表一致）。
  */
@@ -402,7 +403,7 @@ function toModelOptions(dtos: readonly AgentPublicModelDTO[]): ModelOption[] {
   const seen = new Set<string>()
   const options: ModelOption[] = []
   for (const dto of dtos) {
-    if (!dto || dto.enabled !== true) continue
+    if (!dto) continue
     if (typeof dto.capability !== 'string' || dto.capability.trim().toLowerCase() !== 'text') continue
     const code = typeof dto.code === 'string' ? dto.code.trim() : ''
     if (code === '' || seen.has(code)) continue

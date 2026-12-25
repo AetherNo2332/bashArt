@@ -18,6 +18,8 @@ import type {
   LedgerPage,
   LedgerQuery,
   Order,
+  OrderMetrics,
+  OrderMetricsQuery,
   OrderPage,
   OrderQuery,
   RedeemBatch,
@@ -35,6 +37,7 @@ import type {
 } from './contracts'
 import type {
   BillingAdminAccountsPort,
+  BillingAdminMetricsPort,
   BillingAdminOrderReadPort,
   BillingAdminReadPort,
   BillingAdminWritePort,
@@ -47,11 +50,12 @@ export interface BillingAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合管理员读轴、账户余额读轴、订单读轴、写轴与本人读轴；app 可按需取任一轴注入。 */
+/** 适配器聚合管理员读轴、账户余额读轴、订单读轴、成本/利润概览读轴、写轴与本人读轴；app 可按需取任一轴注入。 */
 export interface BillingAdapter
   extends BillingAdminReadPort,
     BillingAdminAccountsPort,
     BillingAdminOrderReadPort,
+    BillingAdminMetricsPort,
     BillingAdminWritePort,
     BillingSelfReadPort {}
 
@@ -231,6 +235,17 @@ export function createBillingAdapter(deps: BillingAdapterDeps): BillingAdapter {
     )
   }
 
+  async function getOrderMetrics(
+    query: OrderMetricsQuery = {},
+    signal?: AbortSignal,
+  ): Promise<OrderMetrics> {
+    return requestJson<OrderMetrics>(
+      joinUrl(baseUrl, `/billing/admin/orders/metrics${suffix(query)}`),
+      { method: 'GET', credentials: 'include', signal },
+      fetchImpl,
+    )
+  }
+
   async function getRedeemCode(codeId: string, signal?: AbortSignal): Promise<RedeemCode> {
     const envelope = await requestJson<{ code?: RedeemCode }>(
       joinUrl(baseUrl, `/billing/admin/redeem-codes/${encodeURIComponent(codeId)}`),
@@ -394,6 +409,7 @@ export function createBillingAdapter(deps: BillingAdapterDeps): BillingAdapter {
     redeemBatches: (query, signal) => run(() => redeemBatches(query, signal)),
     redeemCodes: (batchId, query, signal) => run(() => redeemCodes(batchId, query, signal)),
     listOrders: (query, signal) => run(() => listOrders(query, signal)),
+    getOrderMetrics: (query, signal) => run(() => getOrderMetrics(query, signal)),
     getRedeemCode: (codeId, signal) => run(() => getRedeemCode(codeId, signal)),
     createRedeemBatch: (input, signal) => run(() => createRedeemBatch(input, signal)),
     resolveOrder: (input, signal) => run(() => resolveOrder(input, signal)),

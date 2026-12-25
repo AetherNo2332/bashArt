@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { MessageKey } from '@/i18n'
-import type { ProtocolMetadataDTO } from '@/capabilities/protocol'
 import { useDevice } from '@/shared/device/device-context'
 import {
   exportReconciliationFilename,
@@ -27,7 +26,6 @@ import type {
   AdminUserGroupDraft,
   AnnouncementWriteInput,
   BannerWriteInput,
-ChannelModelWriteInput,
   ChannelWriteInput,
   BillingBulkResolveResult,
   BillingResolveDraft,
@@ -35,7 +33,6 @@ ChannelModelWriteInput,
   ConfigRowAction,
   AdminPaymentOrderResult,
   AdminPaymentReconcileResult,
-  LogicalModelDraft,
   RedeemBatchCreateResult,
   RedeemBatchDraft,
 } from '../model/types'
@@ -121,20 +118,6 @@ export interface ChannelDialogState {
   submitting: boolean
 }
 
-/** 渠道模型编辑器弹窗态（创建 / 编辑共用；row 为编辑时的预填行）。 */
-export interface ChannelModelDialogState {
-  intent: 'createChannelModel' | 'editChannelModel'
-  row: AdminRow | null
-  submitting: boolean
-}
-
-/** 逻辑模型编辑器弹窗态（创建 / 编辑共用；row 为编辑时的预填行）。 */
-export interface LogicalModelDialogState {
-  intent: 'createLogicalModel' | 'editLogicalModel'
-  row: AdminRow | null
-  submitting: boolean
-}
-
 /** 直接行内确认态（关闭公告 / 删除横幅 / 删除用户分组 / 删除渠道或模型 / 归档逻辑模型）。 */
 export interface ConfirmState {
   intent:
@@ -203,10 +186,6 @@ export interface AdminActionController {
   bannerDialog: BannerDialogState | null
 groupDialog: GroupDialogState | null
   channelDialog: ChannelDialogState | null
-  channelModelDialog: ChannelModelDialogState | null
-  logicalModelDialog: LogicalModelDialogState | null
-  /** 按需加载并缓存的协议目录；未加载 / 读取失败为空数组。 */
-  protocols: readonly ProtocolMetadataDTO[]
   confirmState: ConfirmState | null
   createBatchDialog: CreateBatchDialogState | null
   reconcileDialog: ReconcileDialogState | null
@@ -232,11 +211,6 @@ groupDialog: GroupDialogState | null
   submitBanner: (input: BannerWriteInput) => Promise<void>
 submitGroup: (input: AdminUserGroupDraft) => Promise<void>
   submitChannel: (input: ChannelWriteInput) => Promise<void>
-  submitChannelModel: (input: ChannelModelWriteInput) => Promise<void>
-  /** 新建 / 编辑逻辑模型：按 dialog.intent 调 create / update，成功关弹窗并刷新列表。 */
-  submitLogicalModel: (input: LogicalModelDraft) => Promise<void>
-  /** 清空逻辑模型编辑器弹窗。 */
-  cancelLogicDialog: () => void
   confirmRowAction: () => Promise<void>
   dismissNotice: () => void
   /** 导出指定批次的对账明细 CSV（抽屉上下文携带 runId）。 */
@@ -337,8 +311,6 @@ export function useAdminAction(
   const [bannerDialog, setBannerDialog] = useState<BannerDialogState | null>(null)
 const [groupDialog, setGroupDialog] = useState<GroupDialogState | null>(null)
   const [channelDialog, setChannelDialog] = useState<ChannelDialogState | null>(null)
-  const [channelModelDialog, setChannelModelDialog] = useState<ChannelModelDialogState | null>(null)
-  const [logicalModelDialog, setLogicalModelDialog] = useState<LogicalModelDialogState | null>(null)
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null)
   const [createBatchDialog, setCreateBatchDialog] = useState<CreateBatchDialogState | null>(null)
   const [reconcileDialog, setReconcileDialog] = useState<ReconcileDialogState | null>(null)
@@ -348,34 +320,6 @@ const [groupDialog, setGroupDialog] = useState<GroupDialogState | null>(null)
   const [grantDialog, setGrantDialog] = useState<GrantDialogState | null>(null)
   const [notice, setNotice] = useState<AdminActionNotice | null>(null)
   const abortRef = useRef<AbortController | null>(null)
-
-  // 协议目录：首次打开渠道模型弹窗时读一次并缓存；不轮询，失败静默降级为空目录。
-  const [protocols, setProtocols] = useState<readonly ProtocolMetadataDTO[]>([])
-  const protocolsLoadRef = useRef<Promise<readonly ProtocolMetadataDTO[]> | null>(null)
-  const protocolsAliveRef = useRef(true)
-
-  useEffect(
-    () => () => {
-      protocolsAliveRef.current = false
-    },
-    [],
-  )
-
-  const loadProtocols = useCallback(() => {
-    if (protocolsLoadRef.current !== null) return protocolsLoadRef.current
-    const pending = ports
-      .listProtocols()
-      .then((rows) => {
-        if (protocolsAliveRef.current) setProtocols(rows)
-        return rows
-      })
-      .catch(() => {
-        if (protocolsAliveRef.current) setProtocols([])
-        return [] as readonly ProtocolMetadataDTO[]
-      })
-    protocolsLoadRef.current = pending
-    return pending
-  }, [ports])
 
   // 卸载时中止在途导出；结果回调据 signal.aborted 直接退出，不再写状态。
   useEffect(
@@ -395,8 +339,6 @@ const [groupDialog, setGroupDialog] = useState<GroupDialogState | null>(null)
     setBannerDialog(null)
 setGroupDialog(null)
     setChannelDialog(null)
-    setChannelModelDialog(null)
-    setLogicalModelDialog(null)
     setConfirmState(null)
     setCreateBatchDialog(null)
     setReconcileDialog(null)
@@ -582,17 +524,6 @@ case 'createUserGroup':
           clearTransient()
           setChannelDialog({ intent, row, submitting: false })
           return
-        case 'createChannelModel':
-        case 'editChannelModel':
-          clearTransient()
-          void loadProtocols()
-          setChannelModelDialog({ intent, row, submitting: false })
-          return
-        case 'createLogicalModel':
-        case 'editLogicalModel':
-          clearTransient()
-          setLogicalModelDialog({ intent, row, submitting: false })
-          return
         case 'closeAnnouncement':
         case 'deleteBanner':
         case 'deleteUserGroup':
@@ -630,7 +561,7 @@ case 'createUserGroup':
           return
       }
     },
-    [clearTransient, device, loadProtocols, now, ports, runConfigExport, runDirectExport],
+    [clearTransient, device, now, ports, runConfigExport, runDirectExport],
   )
 
   const triggerAction = useCallback(
@@ -672,8 +603,6 @@ case 'createUserGroup':
     setBannerDialog(null)
 setGroupDialog(null)
     setChannelDialog(null)
-    setChannelModelDialog(null)
-    setLogicalModelDialog(null)
     setConfirmState(null)
     setCreateBatchDialog(null)
     setReconcileDialog(null)
@@ -910,38 +839,6 @@ case 'editChannel':
     [onReload],
   )
 
-  // ── 逻辑模型目录：新建 / 编辑 / 发布修订 ────────────────────────────────────
-
-  const submitLogicalModel = useCallback(
-    async (input: LogicalModelDraft) => {
-      if (logicalModelDialog === null) return
-      const { intent, row } = logicalModelDialog
-      setLogicalModelDialog({ ...logicalModelDialog, submitting: true })
-      let result: AdminWriteResult
-      try {
-        result =
-          row === null
-            ? await ports.createLogicalModel(input)
-            : await ports.updateLogicalModel(String(row.id), input)
-      } catch (err) {
-        setLogicalModelDialog({ ...logicalModelDialog, submitting: false })
-        setNotice({
-          tone: 'danger',
-          messageKey: 'admin.action.notice.failed',
-          detail: formatFailure(failureOf(err)),
-        })
-        return
-      }
-      if (!result.ok) setLogicalModelDialog({ ...logicalModelDialog, submitting: false })
-      resolveWriteResult(intent, result, () => setLogicalModelDialog(null))
-    },
-    [logicalModelDialog, ports, resolveWriteResult],
-  )
-
-  const cancelLogicDialog = useCallback(() => {
-    setLogicalModelDialog(null)
-  }, [])
-
   const submitAnnouncement = useCallback(
     async (input: AnnouncementWriteInput) => {
       if (announcementDialog === null) return
@@ -1050,27 +947,6 @@ const submitGroup = useCallback(
       resolveWriteResult(intent, result, () => setChannelDialog(null))
     },
     [channelDialog, ports, resolveWriteResult],
-  )
-
-  const submitChannelModel = useCallback(
-    async (input: ChannelModelWriteInput) => {
-      if (channelModelDialog === null) return
-      const { intent, row } = channelModelDialog
-      setChannelModelDialog({ ...channelModelDialog, submitting: true })
-      let result: AdminWriteResult
-      try {
-        result =
-          row === null
-            ? await ports.createChannelModel(input)
-            : await ports.updateChannelModel(String(row.id), input)
-      } catch {
-        setChannelModelDialog({ ...channelModelDialog, submitting: false })
-        setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed' })
-        return
-      }
-      resolveWriteResult(intent, result, () => setChannelModelDialog(null))
-    },
-    [channelModelDialog, ports, resolveWriteResult],
   )
 
   const confirmRowAction = useCallback(async () => {
@@ -1575,9 +1451,6 @@ const submitGroup = useCallback(
     bannerDialog,
 groupDialog,
     channelDialog,
-    channelModelDialog,
-    logicalModelDialog,
-    protocols,
     confirmState,
     createBatchDialog,
     reconcileDialog,
@@ -1603,9 +1476,6 @@ groupDialog,
     submitBanner,
 submitGroup,
     submitChannel,
-    submitChannelModel,
-    submitLogicalModel,
-    cancelLogicDialog,
     confirmRowAction,
     dismissNotice,
     exportItems,

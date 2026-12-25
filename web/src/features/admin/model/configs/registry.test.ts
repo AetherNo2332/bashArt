@@ -361,6 +361,21 @@ describe('admin 配置对象注册表', () => {
     expect(config?.columns?.map((column) => column.labelKey)).toContain('admin.column.smtpHost')
   })
 
+  test('credit-operations 订单表声明模型列（复用 admin.column.model 标题）', () => {
+    const config = configById('credit-operations')
+    expect(config?.port).toBe('listBillingOrders')
+    expect(config?.columns?.map((column) => column.key)).toEqual([
+      'order',
+      'user',
+      'kind',
+      'model',
+      'amount',
+      'status',
+      'time',
+    ])
+    expect(config?.columns?.find((column) => column.key === 'model')?.labelKey).toBe('admin.column.model')
+  })
+
   test('C 组新增三个支付管理面配置对象：唯一路由 / 前缀 / 端口 / 动作', () => {
     const expected = [
       {

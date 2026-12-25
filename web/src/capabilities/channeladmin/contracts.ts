@@ -221,11 +221,16 @@ export interface CallLogRecord {
   trace_id: string
   request_id: string
   channel_id: string
+  channel_name?: string
   task_id: string
   provider_request_id: string
   capability: string
   protocol: string
   model: string
+  /** 模型展示名（只读投影；缺失为空串，未命中不造值）。 */
+  model_name?: string
+  /** 模型编码（只读投影；缺失为空串，未命中不造值）。 */
+  model_code?: string
   operation: string
   method: string
   endpoint_path: string
@@ -240,6 +245,31 @@ export interface CallLogRecord {
   media_kind?: string
   /** 媒体原始文件名。 */
   media_name?: string
+  /** 账单订单标识；无投影时缺省。 */
+  billing_order_id?: string
+  /** 预授权额度（微积分）；无投影时为 null / 缺省，不伪造 0。 */
+  reserved_microcredits?: number | null
+  /** 实际扣减额度（微积分）；无投影时为 null / 缺省。 */
+  actual_microcredits?: number | null
+  /** 成本额度（微积分）；无投影时为 null / 缺省。 */
+  cost_microcredits?: number | null
+  /** 账单状态；无投影时为 null / 缺省。 */
+  billing_status?: string | null
+  /** 用量是否可用；无投影时为 null / 缺省。 */
+  usage_available?: boolean | null
+  input_tokens?: number | null
+  output_tokens?: number | null
+  cached_tokens?: number | null
+  cache_write_tokens?: number | null
+  /** 任务状态；无任务事实投影时为 null / 缺省。 */
+  task_status?: string | null
+  media_stage?: string | null
+  provider_status?: string | null
+  poll_count?: number | null
+  /** 用户展示名；未知用户缺省。 */
+  user_display_name?: string
+  /** 上游基础地址；缺省。 */
+  upstream_base_url?: string
 }
 
 /** 分页回执（后端 `CallLogPage`）。 */
@@ -338,6 +368,147 @@ export interface CallLogQuery {
   from?: string
   /** 结束时间（含），RFC3339 / RFC3339Nano。 */
   to?: string
+}
+
+// ---------------------------------------------------------------------------
+// 调用日志媒体恢复写轴 DTO（`POST /admin/api-logs/{id}/recover-media` 等）
+// ---------------------------------------------------------------------------
+
+/** 恢复决策词表：`restore_charge` 重充后重排（金额必须为正）；`waive` 免款重排（金额必须为 0）。 */
+export type CallLogRecoveryDecision = 'restore_charge' | 'waive'
+
+/** 单条媒体恢复请求；actor 由后端管理门禁解析，不进入请求体。 */
+export interface CallLogMediaRecoveryRequestDTO {
+  decision: CallLogRecoveryDecision
+  /** 重充额度（微积分）；`waive` 时省略。 */
+  amount_microcredits?: number
+  /** 恢复原因（必填）。 */
+  reason: string
+  idempotency_key?: string
+}
+
+/** 单条恢复结果投影。 */
+export interface CallLogMediaRecoveryResultDTO {
+  log_id: string
+  task_id?: string
+  order_id?: string
+  status: string
+  replayed: boolean
+}
+
+/** 批量恢复条目（按日志 id 寻址；task_id 由后端从日志解析）。 */
+export interface CallLogMediaRecoveryBatchItemDTO {
+  log_id: string
+  decision: CallLogRecoveryDecision
+  amount_microcredits?: number
+  reason: string
+  idempotency_key?: string
+}
+
+/** 批量恢复请求；单次上限对齐后端 `MaxMediaRecoveryBatchSize`（50）。 */
+export interface CallLogMediaRecoveryBatchRequestDTO {
+  items: CallLogMediaRecoveryBatchItemDTO[]
+}
+
+/** 批量回执稳定错误码（与后端 `api.ReceiptError*` 常量词汇一致；未知码由展示层回退通用失败文案）。 */
+export type CallLogReceiptErrorCode =
+  | 'invalid_request'
+  | 'call_log_not_found'
+  | 'call_log_no_task'
+  | 'task_recovery_failed'
+  | 'recovery_conflict'
+
+/** 批量回执：`result` 与 `error` 恰有其一；`error` 为稳定错误码。 */
+export interface CallLogMediaRecoveryReceiptDTO {
+  log_id: string
+  task_id?: string
+  result?: CallLogMediaRecoveryResultDTO
+  error?: CallLogReceiptErrorCode
+}
+
+/** 批量恢复部分成功回执；`items` 永不为空。 */
+export interface CallLogMediaRecoveryBatchResultDTO {
+  items: CallLogMediaRecoveryReceiptDTO[]
+}
+
+/** URL 转存恢复请求；actor 由后端管理门禁解析，不进入请求体。 */
+export interface CallLogUrlRecoveryRequestDTO {
+  /** 待转存的上游媒体 URL（仅 http/https，host 非空）。 */
+  url: string
+  /** 上游请求 ID（可选；后端可从日志解析时省略）。 */
+  provider_request_id?: string
+  decision: CallLogRecoveryDecision
+  /** 重充额度（微积分）；`waive` 时省略。 */
+  amount_microcredits?: number
+  /** 恢复原因（必填）。 */
+  reason: string
+  idempotency_key?: string
+}
+
+/** URL 转存恢复结果投影（与媒体恢复回执同形）。 */
+export interface CallLogUrlRecoveryResultDTO {
+  log_id: string
+  task_id?: string
+  order_id?: string
+  status: string
+  replayed: boolean
+}
+
+/** query-task 命中的关联媒体资源标识（只读投影）。 */
+export interface CallLogQueryUpstreamResourceDTO {
+  id: string
+  kind: string
+  role: string
+  name: string
+}
+
+/** query-task 单条结果投影（旧字段 stage / poll_count / summary 已无事实源，不再下发）。 */
+export interface CallLogQueryUpstreamResultDTO {
+  task_id?: string
+  order_id?: string
+  provider_request_id?: string
+  status?: string
+  provider_status?: string
+  recovered: boolean
+  replayed?: boolean
+  resource?: CallLogQueryUpstreamResourceDTO
+}
+
+/** query-task 单条输入；actor 由后端管理门禁解析，不进入请求体。 */
+export interface CallLogQueryUpstreamInputDTO {
+  provider_request_id?: string
+  decision?: CallLogRecoveryDecision
+  amount_microcredits?: number
+  reason?: string
+  idempotency_key?: string
+}
+
+/** 批量查询条目（按日志 id 寻址）。 */
+export interface CallLogQueryUpstreamBatchItemDTO {
+  log_id: string
+  provider_request_id?: string
+  decision?: CallLogRecoveryDecision
+  amount_microcredits?: number
+  reason?: string
+  idempotency_key?: string
+}
+
+/** 批量查询请求；单次上限对齐后端批量规模（50）。 */
+export interface CallLogQueryUpstreamBatchRequestDTO {
+  items: CallLogQueryUpstreamBatchItemDTO[]
+}
+
+/** 批量查询回执：`result` 与 `error` 恰有其一；`error` 为稳定错误码。 */
+export interface CallLogQueryUpstreamReceiptDTO {
+  log_id: string
+  task_id?: string
+  result?: CallLogQueryUpstreamResultDTO
+  error?: CallLogReceiptErrorCode
+}
+
+/** 批量查询部分成功回执；`items` 永不为空。 */
+export interface CallLogQueryUpstreamBatchResultDTO {
+  items: CallLogQueryUpstreamReceiptDTO[]
 }
 
 // ---------------------------------------------------------------------------

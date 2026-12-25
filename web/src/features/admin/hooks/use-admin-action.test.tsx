@@ -1,13 +1,11 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
 import type { FakeDevicePorts } from '@/foundation/device'
-import type { ProtocolMetadataDTO } from '@/capabilities/protocol'
 import type { AdminPorts } from '../model/ports'
 import type {
   AdminPaymentOrderView,
   AdminRow,
   ConfigAction,
-  LogicalModelDraft,
 } from '../model/types'
 import type { useAdminAction } from './use-admin-action'
 
@@ -103,13 +101,6 @@ const IMPORT_CHANNELS_CONFIG_ACTION: ConfigAction = {
   intent: 'importChannelsConfig',
 }
 
-const CREATE_LOGICAL_MODEL_ACTION: ConfigAction = {
-  key: 'new',
-  labelKey: 'admin.common.new',
-  variant: 'default',
-  intent: 'createLogicalModel',
-}
-
 const ARCHIVE_LOGICAL_MODEL_ACTION: ConfigAction = {
   key: 'archive',
   labelKey: 'admin.common.delete',
@@ -124,18 +115,6 @@ const MODEL_ROW: AdminRow = {
   capability: 'chat',
   status: 'active',
   time: '2026-12-21T00:00:00Z',
-}
-
-const MODEL_DRAFT: LogicalModelDraft = {
-  code: 'gpt-x',
-  name: 'GPT X',
-  icon: '',
-  description: '',
-  capability: 'chat',
-  enabled: true,
-  sortOrder: 0,
-  pricePolicy: 'per_token',
-  billingMode: 'usage',
 }
 
 const ORDER_ROW: AdminRow = {
@@ -1091,38 +1070,6 @@ describe('useAdminAction', () => {
     }
   })
 
-  test('逻辑模型新建：intent 打开编辑器，提交走 create 端口并在成功后关闭刷新', async () => {
-    const calls: LogicalModelDraft[] = []
-    let reloads = 0
-    const h = mount(
-      {
-        createLogicalModel: async (input) => {
-          calls.push(input)
-          return { ok: true, key: 'lm-1', revision: null }
-        },
-      },
-      { onReload: () => (reloads += 1) },
-    )
-    try {
-      act(() => h.api.triggerAction(CREATE_LOGICAL_MODEL_ACTION))
-      expect(h.api.logicalModelDialog).toEqual({
-        intent: 'createLogicalModel',
-        row: null,
-        submitting: false,
-      })
-      await runAction(() => h.api.submitLogicalModel(MODEL_DRAFT))
-      expect(calls).toEqual([MODEL_DRAFT])
-      expect(h.api.logicalModelDialog).toBeNull()
-      expect(h.api.notice).toEqual({
-        tone: 'info',
-        messageKey: 'admin.logicalModel.notice.created',
-      })
-      expect(reloads).toBe(1)
-    } finally {
-      h.dispose()
-    }
-  })
-
   test('归档逻辑模型：确认后调 archive 端口，成功落 archived 提示并刷新', async () => {
     const calls: string[] = []
     let reloads = 0
@@ -1146,44 +1093,6 @@ describe('useAdminAction', () => {
         messageKey: 'admin.logicalModel.notice.archived',
       })
       expect(reloads).toBe(1)
-    } finally {
-      h.dispose()
-    }
-  })
-})
-
-describe('use-admin-action：协议目录按需加载与缓存', () => {
-  const CREATE_CHANNEL_MODEL: ConfigAction = {
-    key: 'createChannelModel',
-    labelKey: 'admin.action.createChannelModel',
-    intent: 'createChannelModel',
-  }
-  const PROTOCOL_ROW: ProtocolMetadataDTO = {
-    id: 'acme.video.v1',
-    version: '1',
-    name: 'Acme Video',
-    vendor: 'acme',
-    categories: ['video'],
-    scopes: ['admin.system-channel'],
-    enabled: true,
-    capabilities: { quality: { control: 'select', kind: 'quality', values: ['high'] } },
-  }
-
-  test('打开渠道模型弹窗读一次目录并缓存，重复打开不重读', async () => {
-    let calls = 0
-    const h = mount({
-      listProtocols: async () => {
-        calls += 1
-        return [PROTOCOL_ROW]
-      },
-    })
-    try {
-      await runAction(() => h.api.triggerAction(CREATE_CHANNEL_MODEL))
-      expect(calls).toBe(1)
-      expect(h.api.protocols).toEqual([PROTOCOL_ROW])
-
-      await runAction(() => h.api.triggerAction(CREATE_CHANNEL_MODEL))
-      expect(calls).toBe(1)
     } finally {
       h.dispose()
     }

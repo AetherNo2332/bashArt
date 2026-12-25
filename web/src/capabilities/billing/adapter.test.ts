@@ -166,13 +166,14 @@ describe('capabilities/billing adapter', () => {
     expect(calls[0]?.input).toBe('/billing/admin/redeem-batches/b1/codes?status=unredeemed&page=1&page_size=5')
   })
 
-  test('listOrders 编码订单筛选并解码订单页', async () => {
+  test('listOrders 编码订单筛选并解码订单页（模型标识字段原样透传）', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {
         Orders: [
           { ID: 'o1', UserID: 'u1', Capability: 'text', Status: 'settled', BillingMode: 'token',
             ReservedMicrocredits: 1000, ActualMicrocredits: 800, RefundedMicrocredits: 0,
             ProviderReqID: '', IdempotencyKey: 'idem-1', UncertainReason: '',
+            model_key: 'gpt-image-1', model_code: 'gpt-image', model_name: 'GPT Image',
             CreatedAt: '2026-12-18T00:00:00Z', UpdatedAt: '2026-12-18T00:01:00Z' },
         ],
         Total: 1, Page: 1, PageSize: 10,
@@ -182,7 +183,68 @@ describe('capabilities/billing adapter', () => {
 
     const page = await adapter.listOrders({ status: 'settled', keyword: 'o1' })
     expect(page.Orders?.[0]?.ID).toBe('o1')
+    expect(page.Orders?.[0]?.model_key).toBe('gpt-image-1')
+    expect(page.Orders?.[0]?.model_code).toBe('gpt-image')
+    expect(page.Orders?.[0]?.model_name).toBe('GPT Image')
     expect(calls[0]?.input).toBe('/billing/admin/orders?status=settled&keyword=o1')
+  })
+
+  test('getOrderMetrics 编码 capability/from/to 并解码 total 与分组桶', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        total: {
+          orders: 10,
+          settled_orders: 8,
+          revenue_microcredits: 6_000_000,
+          known_cost_orders: 7,
+          unknown_cost_orders: 3,
+          cost_microcredits: 2_000_000,
+          profit_microcredits: 4_000_000,
+          profit_margin_bps: 6_667,
+          cost_coverage_bps: 8_750,
+        },
+        groups: [
+          {
+            capability: 'image',
+            orders: 6,
+            settled_orders: 5,
+            revenue_microcredits: 4_000_000,
+            known_cost_orders: 4,
+            unknown_cost_orders: 2,
+            cost_microcredits: 1_500_000,
+            profit_microcredits: 2_500_000,
+            profit_margin_bps: 6_250,
+            cost_coverage_bps: 8_000,
+          },
+        ],
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const metrics = await adapter.getOrderMetrics({ capability: 'image', from: '2026-12-01', to: '2026-12-18' })
+
+    expect(metrics.total.orders).toBe(10)
+    expect(metrics.total.unknown_cost_orders).toBe(3)
+    expect(metrics.groups[0]?.capability).toBe('image')
+    expect(calls[0]?.input).toBe(
+      '/billing/admin/orders/metrics?capability=image&from=2026-12-01&to=2026-12-18',
+    )
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+  })
+
+  test('getOrderMetrics 非法日期 400 / 未接通 503 归一为分类错误', async () => {
+    const { fetchImpl: f400 } = fakeFetch(() =>
+      jsonResponse(400, { code: 'billing.invalid_request', message: 'bad date' }),
+    )
+    const adapter400 = makeAdapter(f400)
+    await expect(adapter400.getOrderMetrics()).rejects.toMatchObject({ kind: 'invalid', status: 400 })
+
+    const { fetchImpl: f503 } = fakeFetch(() =>
+      jsonResponse(503, { code: 'billing.unavailable', message: 'down' }),
+    )
+    const adapter503 = makeAdapter(f503)
+    await expect(adapter503.getOrderMetrics()).rejects.toMatchObject({ kind: 'unavailable', status: 503 })
   })
 
   test('getRedeemCode 解包 {code} 信封', async () => {

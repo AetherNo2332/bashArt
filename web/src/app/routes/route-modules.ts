@@ -298,6 +298,7 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     billingRuntime.appBillingAdapter,
     taskAdapter,
     billingPorts,
+    billingPorts,
     billingRuntime.appBillingAdapter,
     logicalModelRuntime.appLogicalModelAdapter,
     observabilityRuntime.appObservabilityAdapter,

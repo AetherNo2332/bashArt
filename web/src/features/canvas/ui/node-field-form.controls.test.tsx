@@ -288,8 +288,8 @@ describe('字段控件按 control 分派到 shared/ui 通用件', () => {
       node,
       {
         choices: [
-          { ref: 'canvas-image', id: 'lm-image', code: 'canvas-image', name: '画布图像', capability: 'image', enabled: true },
-          { ref: 'canvas-video', id: 'lm-video', code: 'canvas-video', name: '画布视频', capability: 'video', enabled: true },
+          { ref: 'canvas-image', id: 'lm-image', code: 'canvas-image', name: '画布图像', capability: 'image' },
+          { ref: 'canvas-video', id: 'lm-video', code: 'canvas-video', name: '画布视频', capability: 'video' },
         ],
         capabilities: [capability],
       },
@@ -325,9 +325,9 @@ describe('字段控件按 control 分派到 shared/ui 通用件', () => {
       settings: { model: 'model-a', ratio: '16:9' },
     }
     const choices: CanvasModelChoice[] = [
-      { ref: 'model-a', id: 'lm-a', code: 'model-a', name: '模型A', capability: 'image', enabled: true },
-      { ref: 'model-b', id: 'lm-b', code: 'model-b', name: '模型B', capability: 'image', enabled: true },
-      { ref: 'model-c', id: 'lm-c', code: 'model-c', name: '模型C', capability: 'image', enabled: true },
+      { ref: 'model-a', id: 'lm-a', code: 'model-a', name: '模型A', capability: 'image' },
+      { ref: 'model-b', id: 'lm-b', code: 'model-b', name: '模型B', capability: 'image' },
+      { ref: 'model-c', id: 'lm-c', code: 'model-c', name: '模型C', capability: 'image' },
     ]
     const capabilities: CanvasModelCapability[] = [
       { modelRef: 'model-a', capability: 'image', options: { ratio: { values: ['1:1', '16:9'] } } },
@@ -371,8 +371,8 @@ describe('字段控件按 control 分派到 shared/ui 通用件', () => {
       settings: { model: 'model-a' },
     }
     const choices: CanvasModelChoice[] = [
-      { ref: 'model-a', id: 'lm-a', code: 'model-a', name: '模型A', capability: 'image', enabled: true },
-      { ref: 'model-d', id: 'lm-d', code: 'model-d', name: '模型D', capability: 'image', enabled: true },
+      { ref: 'model-a', id: 'lm-a', code: 'model-a', name: '模型A', capability: 'image' },
+      { ref: 'model-d', id: 'lm-d', code: 'model-d', name: '模型D', capability: 'image' },
     ]
     const { host, click, cleanup } = await mount(
       [decl('model', 'select', undefined, 'modelCatalog')],

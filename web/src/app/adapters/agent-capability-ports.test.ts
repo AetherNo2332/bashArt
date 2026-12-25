@@ -766,13 +766,12 @@ describe('createAgentCapabilityPorts', () => {
     })
   })
 
-  test('listModels 经公共目录映射文本候选：仅 enabled/text、按 code 去重；失败/空诚实处理', async () => {
+  test('listModels 经公共目录映射文本候选：仅 text、按 code 去重；失败/空诚实处理', async () => {
     const publicModels: AgentPublicModelDTO[] = [
-      { id: 'lm1', code: 'text-a', name: 'Text A', capability: 'text', enabled: true, sort_order: 1 },
-      { id: 'lm2', code: 'text-off', name: 'Off', capability: 'text', enabled: false, sort_order: 2 },
-      { id: 'lm3', code: 'image-a', name: 'Image', capability: 'image', enabled: true, sort_order: 3 },
-      { id: 'lm4', code: 'text-a', name: 'Text A duplicate', capability: 'text', enabled: true, sort_order: 4 },
-      { id: 'lm5', code: 'text-b', name: '', capability: 'TEXT', enabled: true, sort_order: 5 },
+      { id: 'lm1', code: 'text-a', name: 'Text A', capability: 'text', sort_order: 1 },
+      { id: 'lm3', code: 'image-a', name: 'Image', capability: 'image', sort_order: 3 },
+      { id: 'lm4', code: 'text-a', name: 'Text A duplicate', capability: 'text', sort_order: 4 },
+      { id: 'lm5', code: 'text-b', name: '', capability: 'TEXT', sort_order: 5 },
     ]
     const ports = createAgentCapabilityPorts(
       makeManagement({

@@ -1,6 +1,6 @@
 import type {
+  FrontendModelSummaryDTO,
   LogicalModelCatalogPort,
-  LogicalModelDTO,
   LogicalModelRevisionDTO,
 } from '@/capabilities/logicalmodel'
 import type {
@@ -126,33 +126,32 @@ export function parseCanvasModelCapability(
   return { modelRef, capability, options }
 }
 
-function toChoice(model: LogicalModelDTO): CanvasModelChoice {
+function toChoice(model: FrontendModelSummaryDTO): CanvasModelChoice {
   return {
     ref: model.code,
     id: model.id,
     code: model.code,
     name: model.name || model.code,
     capability: model.capability,
-    enabled: model.enabled,
   }
 }
 
 export function createCanvasModelCatalogAdapter(
   catalog: Pick<LogicalModelCatalogPort, 'listCatalog' | 'getCatalogModel'>,
 ): CanvasModelCatalogPort {
-  const byRef = new Map<string, LogicalModelDTO>()
+  const byRef = new Map<string, FrontendModelSummaryDTO>()
   // 前端一次拉取，切换模型不再重复请求：目录列表与每个模型的能力各自缓存一个 in-flight promise。
-  let catalogPromise: Promise<readonly LogicalModelDTO[]> | null = null
+  let catalogPromise: Promise<readonly FrontendModelSummaryDTO[]> | null = null
   const capabilityPromises = new Map<string, Promise<CanvasModelCapability>>()
 
-  const remember = (models: readonly LogicalModelDTO[]) => {
+  const remember = (models: readonly FrontendModelSummaryDTO[]) => {
     for (const model of models) {
       byRef.set(model.id, model)
       byRef.set(model.code, model)
     }
   }
 
-  const loadCatalog = async (signal?: AbortSignal): Promise<readonly LogicalModelDTO[]> => {
+  const loadCatalog = async (signal?: AbortSignal): Promise<readonly FrontendModelSummaryDTO[]> => {
     if (!catalogPromise) {
       catalogPromise = catalog
         .listCatalog(signal)
@@ -170,7 +169,7 @@ export function createCanvasModelCatalogAdapter(
 
   const loadCapability = (
     ref: string,
-    model: LogicalModelDTO,
+    model: FrontendModelSummaryDTO,
     signal?: AbortSignal,
   ): Promise<CanvasModelCapability> => {
     const cacheKey = model.id || model.code
@@ -205,7 +204,6 @@ export function createCanvasModelCatalogAdapter(
         model = byRef.get(ref)
       }
       if (!model) throw new Error(`canvas model catalog: model ${ref} not found`)
-      if (!model.enabled) throw new Error(`canvas model catalog: model ${ref} is disabled`)
       return loadCapability(ref, model, signal)
     },
   }

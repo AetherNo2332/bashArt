@@ -2,7 +2,12 @@ import { beforeAll, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
 import type { ReactElement } from 'react'
 import type { AdminPorts } from '../../model/ports'
-import type { AnalyticsLogQuery, AnalyticsOverview } from '../../model/types'
+import type {
+  AnalyticsLogQuery,
+  AnalyticsOverview,
+  AdminActivityMetrics,
+  AdminOrderMetrics,
+} from '../../model/types'
 
 /**
  * 运行总览挂载回归（经 AdminPage → AdminShell → useAdminConfigData → OverviewPane）：
@@ -114,12 +119,64 @@ const EMPTY_QUERY: AnalyticsLogQuery = {
   to: null,
 }
 
-async function mount(options: { overview?: AnalyticsOverview | null; exportBlob?: Blob | null } = {}) {
+const METRICS: AdminOrderMetrics = {
+  total: {
+    orders: 10,
+    settledOrders: 8,
+    revenueMicrocredits: 6_000_000,
+    knownCostOrders: 7,
+    unknownCostOrders: 3,
+    costMicrocredits: 2_000_000,
+    profitMicrocredits: 4_000_000,
+    profitMarginBps: 6_667,
+    costCoverageBps: 8_750,
+  },
+  groups: [
+    {
+      capability: 'image',
+      bucket: {
+        orders: 6,
+        settledOrders: 5,
+        revenueMicrocredits: 4_000_000,
+        knownCostOrders: 4,
+        unknownCostOrders: 2,
+        costMicrocredits: 1_500_000,
+        profitMicrocredits: 2_500_000,
+        profitMarginBps: 6_250,
+        costCoverageBps: 8_000,
+      },
+    },
+  ],
+}
+
+const ACTIVITY: AdminActivityMetrics = {
+  asOf: '2026-12-25',
+  scope: 'login_active',
+  windowDays: 30,
+  dau: { current: 3, previous: 2, delta: 1, rateBps: 5000 },
+  wau: { current: 12, previous: 10, delta: 2, rateBps: 2000 },
+  mau: { current: 30, previous: 30, delta: 0, rateBps: null },
+  trend: [
+    { day: '2026-12-24', activeUsers: 2, logins: 4 },
+    { day: '2026-12-25', activeUsers: 3, logins: 5 },
+  ],
+}
+
+async function mount(
+  options: {
+    overview?: AnalyticsOverview | null
+    exportBlob?: Blob | null
+    metrics?: AdminOrderMetrics | null
+    activity?: AdminActivityMetrics | null
+  } = {},
+) {
   const exportQueries: AnalyticsLogQuery[] = []
   const ports: AdminPorts = {
     ...createUnavailableAdminPorts(),
     getAnalyticsOverview: async () =>
       options.overview === undefined ? OVERVIEW : options.overview,
+    getOrderMetrics: async () => (options.metrics === undefined ? null : options.metrics),
+    getActivityMetrics: async () => (options.activity === undefined ? null : options.activity),
     exportCallLogsCsv: async (query) => {
       exportQueries.push(query)
       return options.exportBlob === undefined
@@ -226,6 +283,93 @@ describe('OverviewPane：真实分析看板', () => {
 
       expect(view.device.downloads).toEqual([])
       expect(win.document.body.textContent).toContain('明细导出暂不可用，请核对后端接入状态。')
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('成本/利润概览渲染收入/成本/利润、利润率与覆盖率，提示未知成本订单', async () => {
+    const view = await mount({ metrics: METRICS })
+    try {
+      await _act(async () => undefined)
+      const body = win.document.body.textContent ?? ''
+      expect(body).toContain('成本与利润')
+      // BPS → 百分比：6667 bps = 66.7%，8750 bps = 87.5%。
+      expect(body).toContain('66.7%')
+      expect(body).toContain('87.5%')
+      expect(body).toContain('3 单成本未知，未计入成本与利润合计')
+      // 分组明细：image 能力桶覆盖率 80.0%。
+      expect(body).toContain('image')
+      expect(body).toContain('80.0%')
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('成本/利润概览未接通走 warning 提示，不渲染假指标', async () => {
+    const view = await mount({ metrics: null })
+    try {
+      await _act(async () => undefined)
+      const body = win.document.body.textContent ?? ''
+      expect(body).toContain('成本/利润概览暂不可用，请核对后端接入状态。')
+      expect(body).not.toContain('66.7%')
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('活跃用户区块渲染 DAU/WAU/MAU、环比与逐日趋势，rateBps=null 显示短横不造 0%', async () => {
+    const view = await mount({ activity: ACTIVITY })
+    try {
+      await _act(async () => undefined)
+      const body = win.document.body.textContent ?? ''
+      // 口径说明：登录活跃，非业务真实使用活跃。
+      expect(body).toContain('登录活跃')
+      // 当前值。
+      expect(body).toContain('3')
+      expect(body).toContain('12')
+      expect(body).toContain('30')
+      // 增减：+1 / +2 / 0。
+      expect(body).toContain('+1')
+      expect(body).toContain('+2')
+      // BPS → 百分比：5000 bps = 50.0%，2000 bps = 20.0%。
+      expect(body).toContain('50.0%')
+      expect(body).toContain('20.0%')
+      // 上期为 0：rate_bps=null 显示短横，不渲染 0%。
+      expect(body).toContain('环比 —')
+      // 趋势行：日期 + 活跃用户 + 登录次数。
+      expect(body).toContain('2026-12-24')
+      expect(body).toContain('2026-12-25')
+      expect(body).toContain('4')
+      expect(body).toContain('5')
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('活跃指标未接通走 warning 提示，不渲染假指标', async () => {
+    const view = await mount({ activity: null })
+    try {
+      await _act(async () => undefined)
+      const body = win.document.body.textContent ?? ''
+      expect(body).toContain('活跃指标未接线或暂不可用，请核对后端接入状态。')
+      expect(body).not.toContain('50.0%')
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('趋势全 0 时正常渲染 0，不提示空态也不造数据', async () => {
+    const zeroActivity: AdminActivityMetrics = {
+      ...ACTIVITY,
+      trend: [{ day: '2026-12-25', activeUsers: 0, logins: 0 }],
+    }
+    const view = await mount({ activity: zeroActivity })
+    try {
+      await _act(async () => undefined)
+      const body = win.document.body.textContent ?? ''
+      expect(body).toContain('2026-12-25')
+      expect(body).not.toContain('窗口内暂无登录活跃。')
     } finally {
       await view.cleanup()
     }

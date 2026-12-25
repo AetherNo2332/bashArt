@@ -329,3 +329,36 @@ export interface IdentityError {
   code: string
   message: string
 }
+
+/**
+ * `GET /identity/admin/activity` 单周期 wire（DAU / WAU / MAU 同形）。
+ * `rate_bps` 为相对上期变化万分比（bps / 100 = %）；上期为 0 时后端下发 null，
+ * 不造 0%。字段名与后端 `api.ActivityMetricPeriod` JSON 标签一致。
+ */
+export interface IdentityActivityPeriodWire {
+  current: number
+  previous: number
+  delta: number
+  rate_bps: number | null
+}
+
+/** 单日趋势桶 wire：当日去重登录活跃用户数 + 登录次数；无数据日后端显式补 0。 */
+export interface IdentityActivityTrendDayWire {
+  day: string
+  active_users: number
+  logins: number
+}
+
+/**
+ * 概览活跃指标 wire（后端 `api.UserActivityMetricsResult`）。
+ * `scope` 固定 `login_active`：登录成功 / 创建会话的独立用户，不含任务 / 画布 / Agent 业务活跃。
+ */
+export interface IdentityActivityMetricsWire {
+  as_of: string
+  scope: string
+  window_days: number
+  dau: IdentityActivityPeriodWire
+  wau: IdentityActivityPeriodWire
+  mau: IdentityActivityPeriodWire
+  trend: IdentityActivityTrendDayWire[]
+}

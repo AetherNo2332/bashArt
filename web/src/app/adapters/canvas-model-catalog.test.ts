@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-import type { LogicalModelCatalogPort, LogicalModelDTO, LogicalModelDetailDTO } from '@/capabilities/logicalmodel'
+import type {
+  FrontendModelSummaryDTO,
+  LogicalModelCatalogPort,
+  LogicalModelDTO,
+  LogicalModelDetailDTO,
+} from '@/capabilities/logicalmodel'
 import { createCanvasModelCatalogAdapter, parseCanvasModelCapability } from './canvas-model-catalog'
 
 const IMAGE_MODEL: LogicalModelDTO = {
@@ -18,6 +23,15 @@ const IMAGE_MODEL: LogicalModelDTO = {
   cache_write_price_microcredits: 0,
   created_at: '2026-12-01T00:00:00Z',
   updated_at: '2026-12-01T00:00:00Z',
+}
+
+/** 公共目录摘要行（`GET /api/models`）；目录候选只携带 summary 字段。 */
+const IMAGE_SUMMARY: FrontendModelSummaryDTO = {
+  id: 'lm-image',
+  code: 'canvas-image',
+  name: 'Canvas Image',
+  capability: 'image',
+  sort_order: 1,
 }
 
 const DETAIL: LogicalModelDetailDTO = {
@@ -49,7 +63,7 @@ describe('canvas model catalog adapter', () => {
   test('listModels 投影公共目录行（候选值 = code）', async () => {
     const port: Pick<LogicalModelCatalogPort, 'listCatalog' | 'getCatalogModel'> = {
       async listCatalog() {
-        return [IMAGE_MODEL]
+        return [IMAGE_SUMMARY]
       },
       async getCatalogModel() {
         return DETAIL
@@ -63,7 +77,6 @@ describe('canvas model catalog adapter', () => {
         code: 'canvas-image',
         name: 'Canvas Image',
         capability: 'image',
-        enabled: true,
       },
     ])
   })
@@ -72,7 +85,7 @@ describe('canvas model catalog adapter', () => {
     const requested: string[] = []
     const port: Pick<LogicalModelCatalogPort, 'listCatalog' | 'getCatalogModel'> = {
       async listCatalog() {
-        return [IMAGE_MODEL]
+        return [IMAGE_SUMMARY]
       },
       async getCatalogModel(code) {
         requested.push(code)
@@ -104,7 +117,7 @@ describe('canvas model catalog adapter', () => {
     const port: Pick<LogicalModelCatalogPort, 'listCatalog' | 'getCatalogModel'> = {
       async listCatalog() {
         listCalls += 1
-        return [IMAGE_MODEL]
+        return [IMAGE_SUMMARY]
       },
       async getCatalogModel() {
         detailCalls += 1
@@ -128,7 +141,7 @@ describe('canvas model catalog adapter', () => {
     let detailCalls = 0
     const port: Pick<LogicalModelCatalogPort, 'listCatalog' | 'getCatalogModel'> = {
       async listCatalog() {
-        return [IMAGE_MODEL]
+        return [IMAGE_SUMMARY]
       },
       async getCatalogModel() {
         detailCalls += 1
@@ -168,11 +181,12 @@ describe('canvas model catalog adapter', () => {
     ).toThrow()
   })
 
-  test('模型未启用 / 无修订 / 未找到时抛错（不伪造候选）', async () => {
+  test('无修订 / 目录未找到模型时抛错（不伪造候选）', async () => {
     const detailWithoutRevision: LogicalModelDetailDTO = { ...DETAIL, revision: undefined }
+    const noRevSummary: FrontendModelSummaryDTO = { ...IMAGE_SUMMARY, id: 'lm-2', code: 'no-rev' }
     const port: Pick<LogicalModelCatalogPort, 'listCatalog' | 'getCatalogModel'> = {
       async listCatalog() {
-        return [{ ...IMAGE_MODEL, enabled: false }, { ...IMAGE_MODEL, id: 'lm-2', code: 'no-rev' }]
+        return [noRevSummary]
       },
       async getCatalogModel(code) {
         if (code === 'no-rev') return detailWithoutRevision
@@ -180,7 +194,6 @@ describe('canvas model catalog adapter', () => {
       },
     }
     const adapter = createCanvasModelCatalogAdapter(port)
-    await expect(adapter.capability('canvas-image')).rejects.toThrow()
     await expect(adapter.capability('no-rev')).rejects.toThrow()
     await expect(adapter.capability('missing')).rejects.toThrow()
   })

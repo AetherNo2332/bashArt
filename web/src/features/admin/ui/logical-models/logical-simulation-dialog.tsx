@@ -33,6 +33,7 @@ export function LogicalSimulationDialog(props: {
   const [running, setRunning] = useState(false)
   const validation = spec ? validateSimulationIntent(spec, intent) : 'spec'
   const describeValidation = (code: string): string => {
+    if (code === 'spec') return t('admin.logicalModel.validation.specUnavailable')
     if (code === 'operation') {
       const opKey = labelKeyForOperation(intent.operation)
       return opKey ? `${t('admin.logicalModel.validation.invalidOperation')}: ${t(opKey)}` : t('admin.logicalModel.validation.invalidOperation')

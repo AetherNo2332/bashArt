@@ -57,9 +57,9 @@ export function useCanvasModelCatalog(ports: CanvasSessionPorts): void {
       .then((choices) => {
         if (controller.signal.aborted) return
         useCanvasStore.getState().setModelCatalogChoices(choices)
-        // 前端一次预取全部已启用模型能力，模型切换不触发新请求。
+        // 前端一次预取全部目录候选能力，模型切换不触发新请求。
         for (const choice of choices) {
-          if (choice.enabled) requestCapability(modelCatalog, choice.ref)
+          requestCapability(modelCatalog, choice.ref)
         }
       })
       .catch((cause: unknown) => {

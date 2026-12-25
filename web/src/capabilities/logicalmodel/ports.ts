@@ -7,6 +7,7 @@ import type {
   LogicalModelRevisionDTO,
   LogicalModelRouteDTO,
   LogicalModelWriteInput,
+  FrontendModelSummaryDTO,
   LogicalModelSimulationIntentDTO,
   LogicalModelSimulationResultDTO,
   ModelDefaultSettingView,
@@ -77,8 +78,8 @@ export interface LogicalModelAdminDetailPort {
  * 供 workbench / creation 等消费方读取真实模型候选；不承载后台写路径。
  */
 export interface LogicalModelCatalogPort {
-  /** 列出公共模型目录；后端仅排除归档行，`enabled` / `capability` 由消费方按需过滤。 */
-  listCatalog(signal?: AbortSignal): Promise<LogicalModelDTO[]>
+  /** 列出公共模型目录摘要；合格集隐含启用，消费方按 `capability` 过滤，不再读启停态。 */
+  listCatalog(signal?: AbortSignal): Promise<FrontendModelSummaryDTO[]>
   /**
    * 按 code 读取公共模型详情（含 active revision 与 routes，若可读）。
    * 失败抛分类化 `LogicalModelError`，不返回 null / 假详情。

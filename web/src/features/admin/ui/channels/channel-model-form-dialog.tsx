@@ -53,6 +53,7 @@ import {
   type ModelTagDraft,
   type ModelTagErrorReason,
 } from '../../model/channel-model-form'
+import { modelIconOptions } from '../../model/icon-registry'
 import {
   newPriceTierDraft,
   priceTierDraftFromRecord,
@@ -382,16 +383,11 @@ export function ChannelModelFormDialog(props: {
                 </label>
                 <label className="flex flex-col gap-1">
                   <span className="text-caption text-muted">{t('admin.channelWorkspace.modelForm.icon')}</span>
-                  <Input
-                    list="admin-channel-model-icon-presets"
+                  <Select
                     value={draft.icon}
-                    onChange={(event) => patch('icon', event.target.value)}
+                    options={[{ value: '', label: t('admin.logicalModel.iconDefault') }, ...modelIconOptions()]}
+                    onValueChange={(next) => patch('icon', next)}
                   />
-                  <datalist id="admin-channel-model-icon-presets">
-                    {['sparkles', 'image', 'video', 'audio-lines', 'message-square', 'bot'].map((icon) => (
-                      <option key={icon} value={icon} />
-                    ))}
-                  </datalist>
                 </label>
                 <label className="flex flex-col gap-1">
                   <span className="text-caption text-muted">{t('admin.channelWorkspace.modelForm.sortOrder')}</span>

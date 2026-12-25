@@ -576,6 +576,102 @@ export interface AnalyticsLogStats {
   avgLatencyMs: number
 }
 
+/** 媒体恢复决策词表（对齐后端 task 归属的闭集）。 */
+export type CallLogRecoveryDecision = 'restore_charge' | 'waive'
+
+/** 单条 / 批量媒体恢复草稿；幂等键可省略。 */
+export interface CallLogRecoveryDraft {
+  logId: string
+  decision: CallLogRecoveryDecision
+  amountMicrocredits: number
+  reason: string
+  idempotencyKey?: string
+}
+
+/** URL 转存恢复草稿；上游请求 ID / 幂等键可省略。 */
+export interface CallLogUrlRecoveryDraft {
+  logId: string
+  /** 待转存的上游媒体 URL（仅 http/https，host 非空）。 */
+  url: string
+  providerRequestId?: string
+  decision: CallLogRecoveryDecision
+  amountMicrocredits: number
+  reason: string
+  idempotencyKey?: string
+}
+
+/** 逐条恢复回执；`error` 为后端稳定错误码，成功时缺省。 */
+export interface CallLogRecoveryReceipt {
+  logId: string
+  taskId?: string
+  orderId?: string
+  status: string
+  replayed: boolean
+  error?: string
+}
+
+/** 批量恢复部分成功回执；逐条成败如实展示。 */
+export interface CallLogRecoveryBatchResult {
+  items: CallLogRecoveryReceipt[]
+}
+
+/** query-task 命中的关联媒体资源标识（域投影；只读）。 */
+export interface CallLogUpstreamTaskResource {
+  id: string
+  kind: string
+  role: string
+  name: string
+}
+
+/** 上游任务查询结果快照（query-task 链路未接通时不伪造状态）。 */
+export interface CallLogUpstreamTask {
+  taskId?: string
+  orderId?: string
+  providerRequestId?: string
+  status?: string
+  providerStatus?: string
+  recovered: boolean
+  replayed?: boolean
+  resource?: CallLogUpstreamTaskResource
+}
+
+/** 单条上游任务查询失败原因（按后端 HTTP status 映射，不信 kind）。 */
+export type CallLogUpstreamTaskFailureReason =
+  | 'invalid'
+  | 'forbidden'
+  | 'not_found'
+  | 'conflict'
+  | 'unavailable'
+  | 'unknown'
+
+/** 单条上游任务查询判别联合：成功带任务快照；失败带分类原因，不吞成通用不可用。 */
+export type CallLogUpstreamTaskOutcome =
+  | { ok: true; task: CallLogUpstreamTask }
+  | { ok: false; reason: CallLogUpstreamTaskFailureReason }
+
+/** query-task 草稿；退款决策字段仅退款订单需要，其余留空。 */
+export interface CallLogUpstreamTaskDraft {
+  logId: string
+  providerRequestId?: string
+  decision?: CallLogRecoveryDecision
+  amountMicrocredits?: number
+  reason?: string
+  idempotencyKey?: string
+}
+
+/** 批量查询逐条回执；成功时 `task` 有值，`error` 为后端稳定错误码。 */
+export interface CallLogUpstreamTaskReceipt {
+  logId: string
+  taskId?: string
+  task?: CallLogUpstreamTask
+  error?: string
+}
+
+/** 批量查询部分成功回执；逐条成败如实展示。 */
+export interface CallLogUpstreamTaskBatchResult {
+  items: CallLogUpstreamTaskReceipt[]
+}
+
 /** 用户目录筛选（search 模糊匹配用户名 / 邮箱 / 显示名；空字段不下发）。 */
 export interface AdminUserQuery {
   search?: string
@@ -1468,6 +1564,67 @@ export interface AdminBillingOrderQuery {
   to?: string
   page?: number
   pageSize?: number
+}
+
+/** 成本/利润概览筛选（映射为 billing 能力包 OrderMetricsQuery；空值不下发）。 */
+export interface AdminOrderMetricsQuery {
+  capability?: string
+  from?: string
+  to?: string
+}
+
+/** 成本/利润聚合桶（total 或某 capability 分组）；金额单位微积分，BPS 为万分比。 */
+export interface AdminOrderMetricsBucket {
+  orders: number
+  settledOrders: number
+  revenueMicrocredits: number
+  knownCostOrders: number
+  unknownCostOrders: number
+  costMicrocredits: number
+  profitMicrocredits: number
+  profitMarginBps: number
+  costCoverageBps: number
+}
+
+/** 按 capability 分组的聚合桶。 */
+export interface AdminOrderMetricsGroup {
+  capability: string
+  bucket: AdminOrderMetricsBucket
+}
+
+/** 成本/利润概览：total 桶 + 按 capability 分组明细；未知成本订单不计入成本/利润合计。 */
+export interface AdminOrderMetrics {
+  total: AdminOrderMetricsBucket
+  groups: AdminOrderMetricsGroup[]
+}
+
+/** 活跃指标单周期（DAU / WAU / MAU 同形）；rateBps 为 null 表示上期为 0，不造 0%。 */
+export interface AdminActivityPeriod {
+  current: number
+  previous: number
+  delta: number
+  rateBps: number | null
+}
+
+/** 单日趋势：当日去重登录活跃用户数 + 登录次数；无数据日显式为 0。 */
+export interface AdminActivityTrendDay {
+  day: string
+  activeUsers: number
+  logins: number
+}
+
+/**
+ * 概览活跃指标：口径为登录活跃（登录成功 / 创建会话的独立用户，UTC 自然日），
+ * 不含任务 / 画布 / Agent 业务活跃；scope 为后端口径标识（固定 login_active）。
+ */
+export interface AdminActivityMetrics {
+  asOf: string
+  scope: string
+  windowDays: number
+  dau: AdminActivityPeriod
+  wau: AdminActivityPeriod
+  mau: AdminActivityPeriod
+  trend: AdminActivityTrendDay[]
 }
 
 /**

@@ -25,14 +25,29 @@ import type {
   ChannelTransferFileDTO,
   ChannelTransferResultDTO,
   CallLogAnalytics,
+  CallLogMediaRecoveryBatchRequestDTO,
+  CallLogMediaRecoveryBatchResultDTO,
+  CallLogMediaRecoveryRequestDTO,
+  CallLogMediaRecoveryResultDTO,
   CallLogPage,
   CallLogQuery,
   CallLogRecord,
   CallLogStats,
   ProbeResultDTO,
   UpstreamCandidateDTO,
+  CallLogQueryUpstreamBatchRequestDTO,
+  CallLogQueryUpstreamBatchResultDTO,
+  CallLogQueryUpstreamInputDTO,
+  CallLogQueryUpstreamResultDTO,
+  CallLogUrlRecoveryRequestDTO,
+  CallLogUrlRecoveryResultDTO,
 } from './contracts'
-import type { CallLogAdminReadPort, ChannelAdminPort, ChannelAdminWorkspacePort } from './ports'
+import type {
+  CallLogAdminReadPort,
+  CallLogAdminRecoveryPort,
+  ChannelAdminPort,
+  ChannelAdminWorkspacePort,
+} from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入，fetch 实现可伪造。 */
 export interface ChannelAdminAdapterDeps {
@@ -44,7 +59,8 @@ export interface ChannelAdminAdapterDeps {
 export interface ChannelAdminAdapter
   extends ChannelAdminPort,
     Partial<ChannelAdminWorkspacePort>,
-    CallLogAdminReadPort {}
+    CallLogAdminReadPort,
+    Partial<CallLogAdminRecoveryPort> {}
 
 function classify(code: string, status: number, message: string): ChannelAdminError {
   let kind: ChannelAdminErrorCode
@@ -144,7 +160,7 @@ function suffix(query: CallLogQuery): string {
 
 export function createChannelAdminAdapter(
   deps: ChannelAdminAdapterDeps,
-): ChannelAdminPort & ChannelAdminWorkspacePort & CallLogAdminReadPort {
+): ChannelAdminPort & ChannelAdminWorkspacePort & CallLogAdminReadPort & CallLogAdminRecoveryPort {
   const fetchImpl = deps.fetchImpl
   const baseUrl = deps.baseUrl ?? ''
 
@@ -152,7 +168,7 @@ export function createChannelAdminAdapter(
     return requestJson<T>(`${baseUrl}${path}`, { method: 'GET', credentials: 'include' }, fetchImpl)
   }
 
-  async function postJson<T>(path: string, body: unknown): Promise<T> {
+  async function postJson<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
     return requestJson<T>(
       `${baseUrl}${path}`,
       {
@@ -160,6 +176,7 @@ export function createChannelAdminAdapter(
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify(body),
+        signal,
       },
       fetchImpl,
     )
@@ -411,6 +428,48 @@ export function createChannelAdminAdapter(
         const bytes = await response.arrayBuffer()
         return new Blob([bytes], { type: 'text/csv; charset=utf-8' })
       })
+    },
+
+    async recoverMedia(logId, body, signal) {
+      return run(() =>
+        postJson<CallLogMediaRecoveryResultDTO>(
+          `/admin/api-logs/${encodeURIComponent(logId)}/recover-media`,
+          body,
+          signal,
+        ),
+      )
+    },
+    async recoverMediaBatch(body) {
+      return run(() =>
+        postJson<CallLogMediaRecoveryBatchResultDTO>('/admin/api-logs/recover-batch', body),
+      )
+    },
+    async recoverUrl(logId, body, signal) {
+      return run(() =>
+        postJson<CallLogUrlRecoveryResultDTO>(
+          `/admin/api-logs/${encodeURIComponent(logId)}/recover-url`,
+          body,
+          signal,
+        ),
+      )
+    },
+    async queryUpstreamTask(logId, input, signal) {
+      return run(() =>
+        postJson<CallLogQueryUpstreamResultDTO>(
+          `/admin/api-logs/${encodeURIComponent(logId)}/query-task`,
+          input ?? {},
+          signal,
+        ),
+      )
+    },
+    async queryUpstreamTaskBatch(body, signal) {
+      return run(() =>
+        postJson<CallLogQueryUpstreamBatchResultDTO>(
+          '/admin/api-logs/query-task-batch',
+          body,
+          signal,
+        ),
+      )
     },
   }
 }

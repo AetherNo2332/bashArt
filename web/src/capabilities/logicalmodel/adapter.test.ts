@@ -6,6 +6,7 @@ import type {
   AdminLogicalModelDetailDTO,
   LogicalModelError,
   LogicalModelDTO,
+  FrontendModelSummaryDTO,
   LogicalModelDetailDTO,
   LogicalModelPriceSKUDTO,
   LogicalModelRevisionDTO,
@@ -84,6 +85,15 @@ const PUBLIC_MODEL: LogicalModelDTO = {
   updated_at: '2026-12-14T12:30:00Z',
 }
 
+/** 公共目录摘要行（`GET /api/models`）：只携带 summary 字段。 */
+const PUBLIC_SUMMARY: FrontendModelSummaryDTO = {
+  id: 'lm1',
+  code: 'hero-video',
+  name: 'Hero Video',
+  capability: 'video',
+  sort_order: 2,
+}
+
 const PUBLIC_REVISION: LogicalModelRevisionDTO = {
   id: 'rev-1',
   logical_model_id: 'lm1',
@@ -150,14 +160,14 @@ const MODEL_INPUT: LogicalModelWriteInput = {
 }
 
 describe('capabilities/logicalmodel adapter', () => {
-  test('listCatalog 读取公共 /api/models，不经过管理员端点并保留公共 DTO 字段', async () => {
-    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, [PUBLIC_MODEL]))
+  test('listCatalog 读取公共 /api/models，不经过管理员端点并只返回摘要字段', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, [PUBLIC_SUMMARY]))
     const adapter = makeAdapter(fetchImpl)
     const controller = new AbortController()
 
     const got = await adapter.listCatalog(controller.signal)
 
-    expect(got).toEqual([PUBLIC_MODEL])
+    expect(got).toEqual([PUBLIC_SUMMARY])
     expect(calls).toHaveLength(1)
     expect(calls[0]?.input).toBe('/api/models')
     expect(calls[0]?.init.method).toBe('GET')
@@ -176,13 +186,13 @@ describe('capabilities/logicalmodel adapter', () => {
 
   test('baseUrl=/api（能力包默认运行时）时公共目录不重复 /api 前缀，后台轴仍保留 /api/admin', async () => {
     const { fetchImpl, calls } = fakeFetch((input) => {
-      if (input === '/api/models') return jsonResponse(200, [PUBLIC_MODEL])
+      if (input === '/api/models') return jsonResponse(200, [PUBLIC_SUMMARY])
       if (input === '/api/admin/logical-models') return jsonResponse(200, [])
       throw new Error(`unexpected request: ${input}`)
     })
     const adapter = makeAdapter(fetchImpl, '/api')
 
-    await expect(adapter.listCatalog()).resolves.toEqual([PUBLIC_MODEL])
+    await expect(adapter.listCatalog()).resolves.toEqual([PUBLIC_SUMMARY])
     await adapter.listModels()
 
     expect(calls.map((call) => call.input)).toEqual(['/api/models', '/api/admin/logical-models'])
@@ -258,6 +268,7 @@ describe('capabilities/logicalmodel adapter', () => {
       revision_sequence: 3,
       unit_price_microcredits: 120000,
       capability_spec_json: '{"capability":"video","operations":["text_to_video"]}',
+      route_available: true,
       updated_at: '2026-12-14T12:00:00Z',
     }
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, [model]))
@@ -284,6 +295,7 @@ describe('capabilities/logicalmodel adapter', () => {
       revision_sequence: 3,
       unit_price_microcredits: 120000,
       capability_spec_json: specJson,
+      route_available: true,
       updated_at: '2026-12-14T12:00:00Z',
     }
     // 无 active revision：wire 省略 capability_spec_json 键；适配器不得注入空 spec 或兜底摘要。
@@ -296,6 +308,7 @@ describe('capabilities/logicalmodel adapter', () => {
       sort_order: 5,
       revision_sequence: 0,
       unit_price_microcredits: 0,
+      route_available: false,
       updated_at: '2026-12-14T12:30:00Z',
     }
     // 空串 spec 形态：原样透传空串，不解析、不替换。

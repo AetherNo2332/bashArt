@@ -4,7 +4,7 @@ import { createUnavailableAccountPorts } from '@/features/account'
 import { createUnavailableAdminPorts } from '@/features/admin'
 import type { AdminDirectoryPort, AdminUserDetailWire, IdentityAdapter, IdentityError, IdentityProfile, PublicAuthSettings } from '@/capabilities/identity'
 import type { AdminResource, AssetsAdapter } from '@/capabilities/assets'
-import type { LogicalModelDTO } from '@/capabilities/logicalmodel'
+import type { FrontendModelSummaryDTO } from '@/capabilities/logicalmodel'
 import type { StorageQuotaGrant } from '@/capabilities/storage-quota'
 import type { PaymentAdminCapability } from './payment-admin-ports'
 import type { BillingAdminCapability } from './billing-admin-ports'
@@ -2117,6 +2117,9 @@ describe('billing → admin 端口翻译', () => {
       async listOrders() {
         return { Orders: [], Total: 0, Page: 1, PageSize: 20 }
       },
+      async getOrderMetrics() {
+        throw new Error('unused')
+      },
       async redeemCodes() {
         return {
           Codes: [
@@ -2617,30 +2620,13 @@ describe('logicalmodel → account 模型默认设定端口翻译', () => {
   const unusedBilling = {} as Parameters<typeof createAccountCapabilityPorts>[1]
   const unusedPolicy = {} as Parameters<typeof createAccountCapabilityPorts>[2]
 
-  function catalogRow(id: string, capability: string, billingMode: string, enabled = true): LogicalModelDTO {
-    return {
-      id,
-      code: id,
-      name: id,
-      capability,
-      enabled,
-      sort_order: 0,
-      revision_sequence: 1,
-      active_revision_id: '',
-      billing_mode: billingMode,
-      unit_price_microcredits: 0,
-      input_price_microcredits: 0,
-      output_price_microcredits: 0,
-      cached_price_microcredits: 0,
-      cache_write_price_microcredits: 0,
-      created_at: '',
-      updated_at: '',
-    }
+  function catalogRow(id: string, capability: string): FrontendModelSummaryDTO {
+    return { id, code: id, name: id, capability, sort_order: 0 }
   }
 
   const noDefault = { modelId: '', scope: '', found: false, revision: 0 }
 
-  test('候选从公共目录派生并过滤未启用行，选中态 / scope / revision 来自 getDefault', async () => {
+  test('候选从公共目录摘要派生，选中态 / scope / revision 来自 getDefault', async () => {
     const defaults: Record<string, typeof noDefault> = {
       image: { modelId: 'lm1', scope: 'user', found: true, revision: 3 },
       video: { modelId: 'lm3', scope: 'system', found: true, revision: 0 },
@@ -2651,10 +2637,9 @@ describe('logicalmodel → account 模型默认设定端口翻译', () => {
       unusedPolicy,
       {
         listCatalog: async () => [
-          catalogRow('lm1', 'image', 'per_token'),
-          catalogRow('lm2', 'image', 'per_call'),
-          catalogRow('lm3', 'video', 'per_call'),
-          catalogRow('lm4', 'image', 'per_call', false),
+          catalogRow('lm1', 'image'),
+          catalogRow('lm2', 'image'),
+          catalogRow('lm3', 'video'),
         ],
         getDefault: async (capability: string) => defaults[capability] ?? noDefault,
         setDefault: async () => ({ modelId: '', scope: 'user', found: true, revision: 0 }),
@@ -2665,7 +2650,7 @@ describe('logicalmodel → account 模型默认设定端口翻译', () => {
     )
 
     expect(await ports.getModelDefaults()).toEqual([
-      { id: 'lm1', label: 'lm1', capability: 'image', scope: 'custom', unit: 'token', selected: true, revision: 3 },
+      { id: 'lm1', label: 'lm1', capability: 'image', scope: 'custom', unit: 'request', selected: true, revision: 3 },
       { id: 'lm2', label: 'lm2', capability: 'image', scope: 'custom', unit: 'request', selected: false, revision: 3 },
       { id: 'lm3', label: 'lm3', capability: 'video', scope: 'system', unit: 'request', selected: true, revision: 0 },
     ])
@@ -2948,6 +2933,7 @@ describe('providercatalog → admin 端口翻译', () => {
       unusedWorkbench,
       fakeProtocol,
       createUnavailableAdminPorts(),
+      undefined,
       undefined,
       undefined,
       undefined,

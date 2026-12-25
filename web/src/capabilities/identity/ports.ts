@@ -19,6 +19,7 @@ import type {
   AdminUserQuery,
   AdminUserUpdateRequest,
   BulkDisableResultWire,
+  IdentityActivityMetricsWire,
   ChangeEmailRequest,
   ChangePasswordRequest,
   IdentityAuthURL,
@@ -117,4 +118,16 @@ export interface IdentityPolicyAdminPort {
   ): Promise<IdentityPolicySnapshot>
   /** `POST /identity/admin/policy/reset`：按 expected_revision 恢复内置默认策略，返回新快照。 */
   resetPolicy(expectedRevision: number, signal?: AbortSignal): Promise<IdentityPolicySnapshot>
+}
+
+/**
+ * 管理面活跃指标只读轴：概览登录活跃聚合（DAU / WAU / MAU + 逐日趋势）。
+ * 口径为登录活跃（登录成功 / 创建会话），不是业务真实使用活跃。
+ */
+export interface IdentityActivityAdminPort {
+  /**
+   * `GET /identity/admin/activity`。`days` 省略 / 0 走后端默认窗口（30 天）；
+   * 仅合法 1..90 下发，非法由后端 400，未接线 / 读库失败由后端 503。
+   */
+  getActivityMetrics(days?: number, signal?: AbortSignal): Promise<IdentityActivityMetricsWire>
 }

@@ -22,6 +22,7 @@ import type {
   LogicalModelRevisionDTO,
   LogicalModelRouteDTO,
   LogicalModelWriteInput,
+  FrontendModelSummaryDTO,
   LogicalModelSimulationIntentDTO,
   LogicalModelSimulationResultDTO,
   LogicalPriceSKUWriteInput,
@@ -388,15 +389,7 @@ export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): Logica
     },
     async getAdminModelDetail(id, signal) {
       try {
-        const wire = await requestJson<{
-          model: LogicalModelDTO
-          revision?: LogicalModelRevisionDTO
-          routes?: AdminLogicalModelDetailDTO['routes'] | null
-          price_skus?: LogicalModelPriceSKUDTO[] | null
-          route_available?: boolean
-          route_error?: string
-          capability_source_error?: string
-        }>(
+        const wire = await requestJson<AdminLogicalModelDetailDTO>(
           joinUrl(baseUrl, `/admin/logical-models/${encodeURIComponent(id)}/detail`),
           { method: 'GET', credentials: 'include', signal },
           fetchImpl,
@@ -433,7 +426,7 @@ export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): Logica
     },
     async listCatalog(signal) {
       try {
-        const models = await requestJson<LogicalModelDTO[] | null>(
+        const models = await requestJson<FrontendModelSummaryDTO[] | null>(
           catalogUrl(baseUrl, '/api/models'),
           { method: 'GET', credentials: 'include', signal },
           fetchImpl,

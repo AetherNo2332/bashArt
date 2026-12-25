@@ -130,7 +130,7 @@ export function LogicalModelsPane(props: { ports: AdminPorts }) {
           const spec = activeRevisionId ? capabilitySpecFromJson(String(row.capabilitySpecJson ?? '')) : null
           const specInvalid = activeRevisionId !== '' && spec === null
           return <tr key={String(row.id)} className="border-b border-line last:border-0 hover:bg-raised">
-            <td className="px-3 py-2"><div className="flex items-center gap-2"><ModelIconBox label={String(row.name ?? '')} /><div><div className="font-medium">{String(row.name)}</div><div className="font-mono text-caption text-muted">{String(row.code)}</div></div></div></td>
+            <td className="px-3 py-2"><div className="flex items-center gap-2"><ModelIconBox token={String(row.icon ?? '')} label={String(row.name ?? '')} /><div><div className="font-medium">{String(row.name)}</div><div className="font-mono text-caption text-muted">{String(row.code)}</div></div></div></td>
             <td className="px-3 py-2"><CapabilityTag capability={String(row.capability)} /></td>
             <td className="max-w-64 px-3 py-2">
               <CapabilitySummary spec={spec} invalid={specInvalid} />

@@ -434,3 +434,58 @@ describe('identity.policy 管理员策略轴', () => {
     }
   })
 })
+
+describe('identity.admin 活跃指标只读轴', () => {
+  const ACTIVITY_WIRE = {
+    as_of: '2026-12-25',
+    scope: 'login_active',
+    window_days: 30,
+    dau: { current: 3, previous: 2, delta: 1, rate_bps: 5000 },
+    wau: { current: 12, previous: 10, delta: 2, rate_bps: 2000 },
+    mau: { current: 30, previous: 30, delta: 0, rate_bps: null },
+    trend: [
+      { day: '2026-12-24', active_users: 2, logins: 4 },
+      { day: '2026-12-25', active_users: 3, logins: 5 },
+    ],
+  }
+
+  test('getActivityMetrics 解码 wire 全字段，GET /identity/admin/activity，无 days 不下发 query', async () => {
+    const signal = new AbortController().signal
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, ACTIVITY_WIRE))
+    const adapter = makeAdapter(fetchImpl, '/api')
+
+    const result = await adapter.getActivityMetrics(undefined, signal)
+    expect(result).toEqual(ACTIVITY_WIRE)
+    expect(calls[0]?.input).toBe('/api/identity/admin/activity')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.signal).toBe(signal)
+  })
+
+  test('days 编码：省略 / 0 不下发参数；传天数下发 ?days=N', async () => {
+    const omitted = fakeFetch(() => jsonResponse(200, ACTIVITY_WIRE))
+    await makeAdapter(omitted.fetchImpl).getActivityMetrics()
+    expect(omitted.calls[0]?.input).toBe('/identity/admin/activity')
+
+    const zero = fakeFetch(() => jsonResponse(200, ACTIVITY_WIRE))
+    await makeAdapter(zero.fetchImpl).getActivityMetrics(0)
+    expect(zero.calls[0]?.input).toBe('/identity/admin/activity')
+
+    const bounded = fakeFetch(() => jsonResponse(200, ACTIVITY_WIRE))
+    await makeAdapter(bounded.fetchImpl).getActivityMetrics(14)
+    expect(bounded.calls[0]?.input).toBe('/identity/admin/activity?days=14')
+  })
+
+  test('活跃指标错误分类：400 invalid、403 denied、503 unavailable', async () => {
+    const cases: Array<[string, number, string]> = [
+      ['identity.invalid', 400, 'invalid'],
+      ['identity.denied', 403, 'denied'],
+      ['identity.unavailable', 503, 'unavailable'],
+    ]
+    for (const [code, status, kind] of cases) {
+      const { fetchImpl } = fakeFetch(() => jsonResponse(status, { code, message: code }))
+      const adapter = makeAdapter(fetchImpl)
+      await expect(adapter.getActivityMetrics()).rejects.toMatchObject({ kind, status, code })
+    }
+  })
+})
