@@ -9,6 +9,10 @@ var (
 	ErrResponseTooLarge = errors.New("provider: upstream response exceeds 64 MiB")
 	ErrUpstreamStatus   = errors.New("provider: upstream returned an error status")
 
+	// ErrTaskNotFound maps an upstream 404 on a task query: the recorded
+	// provider request id no longer exists on the upstream side.
+	ErrTaskNotFound = errors.New("provider: upstream task not found")
+
 	// ErrInvalidPolicy rejects a provider outbound policy document that fails
 	// range validation before it is persisted.
 	ErrInvalidPolicy = errors.New("provider: invalid policy")

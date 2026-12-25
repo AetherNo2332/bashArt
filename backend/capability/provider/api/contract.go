@@ -228,3 +228,44 @@ type ExecuteResult struct {
 type Executor interface {
 	Execute(ctx context.Context, request ExecuteRequest) (ExecuteResult, error)
 }
+
+// QueryTaskRequest is the read-only upstream task query. The caller records the
+// upstream protocol id and request identity from the durable task snapshot;
+// the provider capability never invents or re-derives them. Headers are extra
+// outbound headers injected by the trusted host, never by an adapter.
+type QueryTaskRequest struct {
+	// Protocol is the adapter metadata ID (legacy aliases are accepted as a
+	// fallback). It selects the adapter that owns the poll translation.
+	Protocol string
+	// BaseURL is the configured upstream root for the selected adapter.
+	BaseURL string
+	// Model is the model recorded on the submitted task.
+	Model string
+	// Capability is the generation axis (text/image/video/audio) of the task.
+	Capability string
+	// Operation is the recorded provider operation, when the adapter needs it.
+	Operation string
+	// ProviderTaskID is the upstream request id recorded at acceptance.
+	ProviderTaskID string
+	// Headers are extra outbound headers injected by the trusted host.
+	Headers map[string]string
+	// Metadata is the opaque adapter metadata recorded at submission.
+	Metadata map[string]any
+}
+
+// QueryTaskResult is the bounded, redacted projection of one upstream poll.
+// Media carries URL references only; large base64 data URLs, weights and free
+// metadata are not copied out of the adapter result.
+type QueryTaskResult struct {
+	TaskID  string
+	Status  Status
+	Stage   string
+	Message string
+	Media   []MediaReference
+}
+
+// TaskQuerier is the narrow read-only upstream task query surface. It performs
+// exactly one request: no polling loop, no persistence, no call log.
+type TaskQuerier interface {
+	QueryTask(ctx context.Context, request QueryTaskRequest) (QueryTaskResult, error)
+}

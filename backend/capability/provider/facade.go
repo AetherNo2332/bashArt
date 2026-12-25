@@ -10,6 +10,8 @@ import (
 type (
 	ExecuteRequest      = providerapi.ExecuteRequest
 	ExecuteResult       = providerapi.ExecuteResult
+	QueryTaskRequest    = providerapi.QueryTaskRequest
+	QueryTaskResult     = providerapi.QueryTaskResult
 	FetchRequest        = providerapi.FetchRequest
 	FetchResponse       = providerapi.FetchResponse
 	Adapter             = protocolapi.Adapter
