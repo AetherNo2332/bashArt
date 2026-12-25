@@ -58,3 +58,167 @@
 ## 6. 契约缺口回报
 
 施工中发现字段 / 命名 / 类型 / 表结构不对齐：① 不在消费端私自补字段、搬运或兼容；② 汇报写明缺口、owner、影响面、建议裁决并登记台账；③ 由总控 / 账本 owner 裁决后再改；④ 裁决结果进入 DTO / 迁移同批更新，并补守卫或窄测试。
+
+## 7. 裁决草案（待用户确认）
+
+> **性质**：Stage 0 产出，只写文档、未改任何代码；6 项各给「选项 / 建议 / 影响面 / 证据」。证据取样于 2026-12-25 当前工作区（只读 grep / 定点读，未全仓扫描），行号以工作区为准，数量均为正则取样信号而非守卫口径。确认后由账本 owner 回填 §1–§6，并把结论写进 §4 Stage 1 的派工约束。
+
+### 7.1 wire 命名统一 snake_case
+
+- **现状**：后端对外 HTTP DTO 两套命名并存——`assets` 的 `api.Resource` 全字段无 `json` tag（`encoding/json` 按 Go 字段名输出 PascalCase，前端 contracts 注释已明写这一点）；`billing` / `storagequota` / `task` / `policysettings` / `logicalmodel` 多数带 snake_case tag 但仍有缺口；`channeladmin` 同一文件内既有 snake_case 又有 camelCase tag。前端 21 个 `capabilities/*/contracts.ts` 共 4725 行、0 个 `Code generated` 标记，是手写镜像；`admin-capability-ports.ts` 里另有一段段 snake↔camel 的逐字段搬运。
+- **选项**：
+  - **A（推荐）全量 snake_case**：对外 HTTP DTO 的每个导出字段必须带显式 snake_case `json` tag（`api/` 契约类型）；wire 只 emit snake_case；前端 `contracts.ts` 由后端声明生成（带 `Code generated` 标记），手写镜像删除；camelCase 只存在于前端域内投影。greenfield 未上线，直改不留双读/兼容。
+  - **B 维持双轨**：后端各能力自己定名，前端逐能力手写适配（即现状，继续把对齐成本压在前端）。
+  - **C 全量 camelCase**：与 Go 默认序列化一致但违背 §3.4「显式 snake_case json tag」判据，且需对 `billing` / `task` / `logicalmodel` 等已上线面全部改名，不取。
+- **建议**：**A**。与 7.2 / 7.3 同批（同一轮 DTO 真源改动里把命名、金额类型、JSON 边界一次改完），由 Stage 1「后端两片 → 生成前端 contracts → 删手写 wire」同批收口；Stage 2 把 `contract_shape_advisory` 升硬判（缺 tag 即红）。
+- **影响面**：
+  - 后端：`assets`（`resource.go` 34 个导出字段 0 tag；`adminresources.go` 采样 57 字段 0 tag）、`billing`（采样 317 导出字段 / 18 tag）、`storagequota`（73 / 12）、`policysettings`（107 / 84）、`logicalmodel`（204 / 190）、`task`（382 / 322）、`channeladmin`（同文件两套 tag）。
+  - 前端：21 个 `capabilities/*/contracts.ts`（4725 行）全部重生成；`admin-capability-ports.ts` 删逐字段搬运。
+  - 守卫：`backend/scripts/arch/contract_shape_advisory.go` 观测面现成，清完存量后升硬判 + 夹具。
+- **证据**：
+  - `backend/capability/assets/api/resource.go:21-75`（无任何 `json` tag）
+  - `backend/capability/assets/api/adminresources.go:141-195`（`AdminResourceItem` / `AdminStorageStats` 无 tag）
+  - `backend/capability/billing/api/contract.go:458,469`（`AmountMicrocredits big.Int` 无 tag；同文件 375-379 有 tag）
+  - `backend/capability/affiliate/api/commission.go:34,43,49`（`BaseMicrocredits big.Int` 无 tag）
+  - `backend/capability/channeladmin/api/contract.go:28-29,55-57,83,99`（snake_case）对 `:436,453,460,471`（`tags` / `capabilityConfig` / `selector` / `tokenPriceRules` camelCase）
+  - `web/src/capabilities/assets/contracts.ts:1-6`（注释原文：后端 api DTO 当前无 json tag，按 PascalCase 序列化）
+  - `web/src/app/adapters/admin-capability-ports.ts:1291,1309,1350`（snake_case→camelCase 搬运）
+  - `web/src/capabilities/*/contracts.ts`：21 个文件 / 4725 行 / 0 个 `Code generated` 标记（2026-12-25 计数）
+
+### 7.2 金额口径：`big.Int` vs `int64`
+
+- **现状**：DB 全部 `BIGINT`；`billing` / `affiliate` / `payment` / `task` 的 `api/` 用 `math/big.Int` 承载 microcredits；`channeladmin` / `logicalmodel` / `affiliate/bonus` 用 `int64`；`billing/store` 频繁 `big.Int`↔`int64` 互转；`assembly` 里两个重复 helper（`bigFromInt64` 8 处调用、`bigOfInt64` 4 处调用）；前端金额字段本来就是 `number`。
+- **选项**：
+  - **A（推荐）全仓统一 `int64` microcredits**：`api/` 金额字段与入参一律 `int64`；金额语义（非负 + 上限）由 billing 能力包在 `api/` 收口为校验（Stage 1 定上限常量）；DB 维持 `BIGINT` 不动；删 `big.Int` 字段与全部转换 helper。
+  - **B 全仓统一 `big.Int`**：保留大数语义，但 DB `BIGINT` 装不下超出 `int64` 的值，要么改 DB 类型（超出本任务面）要么接受写入截断；且零值/比较/可作 map key 都不如 `int64`，不取。
+  - **C 分层（api `int64`、能力内部 `big.Int` 计价）**：等于承认两套口径并存，转换点仍在，不解决根因。
+- **建议**：**A**。理由：① DB 唯一持久化口径已是 `BIGINT`；② 前端金额是 JS `number`（安全整数 ±2^53），microcredits 实用量级远低于此；③ 转换点已很密（见影响面），每多一处都是一次口径漂移风险；④ `int64` 零值即 0、可比较、可排序，天然贴合「金额就是整数 microcredits」。
+- **影响面**：
+  - 后端：`billing/api/contract.go`（73 处 `big.Int` 引用；`contracttest.go` 63 处 `.Int64()`）、`billing/pricing/internal/logic.go`（22）、`billing/records/internal/metrics.go`（16）、`billing/wallet/internal/logic.go`（7）、`billing/store/store.go:174-175,189-190`、`billing/order/internal/logic.go`；`affiliate/api/*` 5 文件（`bonus.go:34-35,73-74`、`commission.go:34,43,49` 等）；`payment/api/contract.go`（6）；`task/api/contract.go` + `deps.go`（各 2）；`assembly/workbench_adapters.go:195,209-224` 与 `task_agent_preparer.go:217-220,284`（helper 收编后删）。
+  - 前端：`web/src/app/adapters/admin-capability-ports.ts:278,294-303` 已是 `number`（若 `big.Int` 曾以大数字符串出 wire，改 `int64` 后为 JSON number，与 7.1 同批改）。
+  - 迁移：**无**（DB 已是 `BIGINT`，`00006 / 00015 / 00016 / 00089` 不改）。
+  - 新增：billing `api/` 补「金额上限」校验与常量（Stage 1 由 billing owner 给值），替代原先 `big.Int` 的隐含无界语义。
+- **证据**：
+  - `backend/migrations/00006_billing.sql:24-28`、`00015_channeladmin.sql:44-48,76-84`、`00016_logicalmodel.sql:19-23,74-77`、`00089_billing.sql:11-15`（全 `BIGINT`）
+  - `backend/capability/billing/api/contract.go:8,375-379,458,469`（`big.Int` 口径声明与字段）
+  - `backend/capability/affiliate/api/bonus.go:34-35`（`int64`）与 `commission.go:34,43,49`（`big.Int`）同包并存
+  - `backend/capability/channeladmin/api/contract.go:90-94`（`int64` 价格列已成主流）
+  - `backend/capability/billing/store/store.go:174-175,189-190`（`.Int64()` 转换）
+  - `backend/assembly/workbench_adapters.go:195,209-224`；`backend/assembly/task_agent_preparer.go:217-220,284`（两个重复 helper 定义与调用）
+  - `web/src/app/adapters/admin-capability-ports.ts:294-303`（前端 `number`）
+
+### 7.3 JSON 字符串列边界
+
+- **现状**：后端 `api/` 多个字段是 `*JSON string`（DB JSON 列的字符串原样透传到 DTO）：`channeladmin`（`models_json` / `retired_models_json` / `headers_json` / `tags_json` / `capability_config_json` / `selector_json` / `token_price_rules_json` 等）、`logicalmodel`（`legacy_model_ids_json` / `capability_spec_json` / `default_options_json` / `selector_json` / `model_overrides_json` 等）、`task`（`input_json` / `plan_json` / `capabilities_json` / `result_json`）、`generation`（`spec_json`）、`assets`（`location.go` 的 `ValueJSON`）。`policysettings` 已用 `json.RawMessage`（是对象不是字符串），是现成范式。前端 admin 表单按文本框暴露 `_json` 字符串（约 13 处）。
+- **选项**：
+  - **A（推荐）对外 HTTP DTO 不出 `*JSON string`**，分两类边界：
+    1. **本域解释的 JSON**（`capability_spec` / `default_options` / `selector` / `model_overrides` / `input` / `plan` / `result` / `tags` 等）：在 `api/` 边界解析成强类型 DTO（或至少 `json.RawMessage`，wire 是 JSON 对象/数组）；DB 列名 `*_json` 保留（store 内部命名，不进 DTO 字段名）。
+    2. **上游原样快照**（例如 `logicalmodel` 从 channel 原样复制的 `capability_config`，以及含加密凭证的 `assets` location `value_json`）：允许 `json.RawMessage` 透传，仍不得进公开读模型为字符串；凭证类字段不进任何公开 DTO。
+  - **B 维持 `*_json` 字符串透传**：前端继续 `JSON.parse` / 文本框（即现状，admin 表单仍要在前端维护第二份形状）。
+  - **C 只对新 DTO 禁、存量不动**：会变成两套规则，违背零 baseline，不取。
+- **建议**：**A**。本域解释的优先强类型，纯快照用 `json.RawMessage`；与 7.1 / 7.2 同批（DTO 真源一次改完）。前端 `admin-capability-ports.ts` 的 `*_json` 文本框改为结构化表单或只读 JSON 视图，属 Stage 3 前端减薄。
+- **影响面**：
+  - 后端（`JSON string` 采样约 43 处）：`channeladmin/api/contract.go` 17 处（含 `:28-29,55-57,83,99,118,126,137,303,315,436,453,460,471`）、`logicalmodel/api/contract.go` 13 处（`:97,133-134,158,203-204,227,237,309,380,426-427,494`）、`task/api/contract.go` 8 处（`:255-256,454-455,466,508,807`）+ `task/api/deps.go:160`、`task/api/logs.go`、`generation/api/contract.go:122`、`assets/api/location.go:55`。
+  - 参照范式：`policysettings/api/contract.go:36,50,77,80`（`json.RawMessage`）。
+  - 前端：`web/src/app/adapters/admin-capability-ports.ts:813,836,846,946-947,961,974,1033,1044,1059,1070,1323`（`_json` / `*Json` 文本框搬运）。
+  - 纯前端（不改 wire）：`web/src/capabilities/*/contracts.ts` 随生成物更新。
+- **证据**：
+  - 上述行号；另 `logicalmodel/api/contract.go:245-250`（`UserGroup.ModelOverridesJSON` 注释已把「只有 snake_case keys」写成契约，说明这是序列化后协议而非不透明字符串）
+  - `web/src/app/adapters/admin-capability-ports.ts:946-947,974`（`models_json: input.modelsJson.trim()`，把结构化配置当文本框字符串提交）
+
+### 7.4 assets `resources` 保留列集合
+
+- **现状**：`resources` 现有 30 列（`00004` 11 列 + `00010` 11 列 + `00044` 1 列 + `00075` 6 列 + `00076` 1 列）；`api.Resource` 原样暴露全部列；管理统计在 store SQL 用 `CASE WHEN` 现推（`size_bytes > 0 ? size_bytes : stored_bytes`、`provider` 空按 `storage_location` 退化为 local/remote）；`api.Resource` 注释说 `provider/bucket/public_url` 由 placement 路径写入、绑定「B7b 批次」接入。
+
+| 列组 | 列 | 来源 | 建议 |
+| --- | --- | --- | --- |
+| 对象本体 | `id, user_id, kind, object_key, ingest_mode, created_at, updated_at` | 00004:5-18 | 保留 |
+| 计费大小 | `stored_bytes` | 00004:10 | 保留（配额 / offload / 回收站口径） |
+| 播放/会话 | `playback_status, playback_object_key, thumbnail_status, upload_key` | 00004:12-15 | 保留 |
+| 探测事实 | `container, video_codec, audio_codec, width, height, duration_ms, fast_start, needs_transcode, probed_at, probe_error` | 00010:11-20 | 保留（一组 probe 事实） |
+| offload 状态 | `storage_location`（`local` ↔ `object_storage`） | 00010:21 | 保留为 offload 状态列（`store/sql.go:188-190` 以它做切换条件），不再当「位置事实」读 |
+| 回收站 | `delete_sealed_at` | 00044:24 | 保留 |
+| 媒体类型 | `mime_type` | 00075:36 | 保留 |
+| 可见大小 | `size_bytes` | 00075:37 | 保留（`AdminStorageStats.LogicalBytes` 的 Q7 口径靠它，见 `adminresources.go:155-160`）；但写点唯一化 |
+| 放置事实 | `provider, bucket` | 00075:38-39 | **建议删**：由 `storage_location_id` → `storage_locations` 解析（注意 `bucket` 在 `storage_locations.value_json` 内，删列需先在 `storage_locations` 落可读列，见影响面） |
+| 公共链接 | `public_url` | 00075:40 | **建议删**：写入来自 `placement.PublicBaseURL`（`ingest/ingest.go:493`），是 location 的派生，不是资源自有事实 |
+| 生命周期 | `status`（`ready \| uploading \| blocked`，带 CHECK） | 00075:41-42 | 保留（唯一权威写列；统计不再 `CASE WHEN` 现推） |
+| placement 绑定 | `storage_location_id` | 00076:65 | 保留（唯一位置绑定） |
+
+- **选项**：
+  - **A（推荐）收掉 3 个派生列、留 27 列**：删 `public_url`、`provider`、`bucket`（外加把 `storage_locations` 补一个可读 `bucket` 列，否则读路径要解密 `value_json`）；`size_bytes` 与 `stored_bytes` 并存但写明「各自唯一写点」（计费 vs 可见）；`storage_location` 定为 offload 状态；`CASE WHEN` 派生收口到 store 读模型单点（或 `store/internal/query`）；`api.Resource` 拆「用户视图 / 管理视图」，不再原样暴露 30 列。
+  - **B（最小风险）30 列全保留**：只做「写点收口 + `api` 读投影拆分 + `CASE WHEN` 收口」，不动表结构（与 `DEBT-SCHEMA-ASSETS-01` 退出条件「迁移收敛」冲突，需接受）；
+  - **C（激进最小集）只留 `storage_location_id` + `stored_bytes`**：`provider` / `bucket` / `public_url` / `size_bytes` / `storage_location` 全删；改动最大（管理统计、offload 状态机、前端 `StorageLocation` 展示都要改）。
+- **建议**：**A**。理由：greenfield 未上线无存量（§1.2）——`00075` / `00076` 注释里为「迁移前旧行」写的 `unbound legacy` 兜底读路径没有真实对象，不需要为它保留列；`public_url` 写点本身是 location 的派生；`provider/bucket` 删列后读路径只认 `storage_location_id` 绑定，与 `00076:33-39`「不得伪造 location」的语义一致。
+- **影响面**：
+  - 迁移：`00016` 之后新增一份 assets 迁移（删 3 列 + `storage_locations` 补 `bucket` 列/回填）；SQLite 与 PG 双实测（`BASHART_TEST_PG_DSN`）。
+  - 后端：`assets/store/sql.go:6-20`（列清单）、`:44-47,61-64`（`CASE WHEN` 现推）、`:52,188-190`（按 `storage_location` 分组 / offload 切换）、`assets/store/store.go:120-121,617,717-718`（读写列）、`assets/api/resource.go:63-74`（`Provider/Bucket/PublicURL` 字段）、`assets/api/adminresources.go:155-172`（`ByProvider` / `LogicalBytes` 口径）、`assets/ingest/ingest.go:490,493`（写点）、`assets/location/location.go:106-110`（绑定解析）。
+  - 前端：`web/src/app/adapters/admin-capability-ports.ts:715,719,722,724`（`storageLocation` / `sizeBytes` / `publicUrl` / `storageLocId`）；`web/src/capabilities/assets/contracts.ts:34,56,59,62`。
+  - 风险提示：`bucket` 删列的前提是先给 `storage_locations` 可读的 bucket 列；否则读路径要解密 `value_json`（`00076:45-57` 只把 `provider` 放成列，`bucket` 在 `value_json` 里）。
+- **证据**：
+  - `backend/migrations/00004_assets.sql:5-18`、`00010_assets.sql:11-21`、`00044_assets.sql:24`、`00075_assets.sql:36-42,27-31`（「默认值即事实未知，不得伪造」）、`00076_assets.sql:33-39,45-57,65`
+  - `backend/capability/assets/store/sql.go:6-20,44-47,52,61-64,188-190`
+  - `backend/capability/assets/api/resource.go:63-74`；`backend/capability/assets/api/adminresources.go:154-172`
+  - `backend/capability/assets/ingest/ingest.go:490,493`（`PublicURL = placement.PublicBaseURL`）
+
+### 7.5 logicalmodel 价格列命名
+
+- **现状**：同一概念四套命名：`logical_models`（`00016:19-23`）用 `unit_price_microcredits` / `input_price_microcredits` / `output_price_microcredits` / `cached_price_microcredits` / `cache_write_price_microcredits`；`logical_model_price_skus`（`00016:74-77`）用 `unit_price_microcredits` / `input_token_price_microcredits` / `output_token_price_microcredits` / `cached_token_price_microcredits`；`channel_models`（`00015:44-48`）与 `billing_orders`（`00006:24-28`）用 `*_token_price_microcredits` 五件套；`logicalmodel/api/contract.go` 两套 DTO 并存（`:93-96` 短名 vs `:160-163` `*TokenPriceMicrocredits`）；前端同一份 admin adapter 里「输入价」两处两个名字（`:1309` `input_price_microcredits` vs `:1350` `input_token_price_microcredits`）。
+- **选项**：
+  - **A（推荐）统一 `*_token_price_microcredits`**：`logical_models` 四列改名为 `input_token_price_microcredits` / `output_token_price_microcredits` / `cached_token_price_microcredits` / `cache_write_token_price_microcredits`（`unit_price_microcredits` 不变）；`api` DTO 对应改 `InputTokenPriceMicrocredits` 等；前端同步。
+  - **B 统一短名 `*_price_microcredits`**：把 skus / channel_models / billing_orders 全部去 `_token_`。改动面更大，且 `unit_price` 与 token 价靠 `token` 词区分，失去语义。
+  - **C 只改 DTO / 前端、DB 列名不动**：DB 与 wire 两份命名永久并存，违背声明单一真源，不取。
+- **建议**：**A**。`unit_price_microcredits`（按次/按单位）与 `*_token_price_microcredits`（按 token 模式）的差异是真实语义，`token` 后缀应当保留；`reference_video_*`（`00015:83-84`）同理已是显式长名，保持不动。
+- **影响面**：
+  - 迁移：新增一份 `logicalmodel` 迁移 `ALTER TABLE logical_models RENAME COLUMN`（SQLite 3.25+ / PG 均支持；属 `logicalmodel` 写域，按 §10「表 + 全部消费方」一个纵向 owner）。
+  - 后端：`logicalmodel/store/store.go:86-87,226-227,243-244`；`logicalmodel/api/contract.go:92-96`（模型 DTO）与 `:160-163`（SKU DTO 已是 `*Token*`，无需改）；`channeladmin` 若读 logicalmodel DTO 按 `api` 同步。
+  - 前端：`web/src/capabilities/logicalmodel/contracts.ts`；`web/src/app/adapters/admin-capability-ports.ts:1309`（改为 `input_token_price_microcredits`）。
+  - 注：`logicalmodel` 整块前端按用户 2026-12-24 裁定归 channel 专项（`docs/build/2026-12-24-admin-remaining-todo.md:97`），改名落地时点与该专项对齐。
+- **证据**：
+  - `backend/migrations/00016_logicalmodel.sql:19-23,74-77`；`00015_channeladmin.sql:44-48,76-84`；`00006_billing.sql:24-28`
+  - `backend/capability/logicalmodel/api/contract.go:92-96,160-163`
+  - `backend/capability/logicalmodel/store/store.go:86-87,226-227,243-244`
+  - `web/src/app/adapters/admin-capability-ports.ts:1309,1350`
+
+### 7.6 老站对齐未消费字段清单（字段 → owner → 落地里程碑 → 是否进 DTO）
+
+- **现状表**（2026-12-25 实读；「裁定」列只引用已有裁定原文，不新造裁定）：
+
+| # | 字段 / 能力 | 现状证据 | 裁定状态（已有） | owner | 落地里程碑 | 是否进 DTO |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | `allow_user_s3`（policysettings 键） | 已接线：`assembly/slice1.go:837-838` → `assets/api/deps.go:403-407` → `assets/oss/oss.go:260-261`；前端形状 `web/src/capabilities/policysettings/policy.ts:63-67` | 已裁定做，**已落地消费** | assets + policysettings | —（已完） | 是（保留） |
+| 2 | assets 调优三键 `transfer_timeout_seconds` / `error_body_kb` / `non_seekable_buffer_mb` | 已投影：`assembly/slice1.go:879-897` → `cmd/server/infra/config.go:84-93` → `infra/storage.go:59-79`、`cmd/server/main.go:376-379` | 已裁定做，**已落地消费** | assets + infra | —（已完） | 是（保留） |
+| 3 | `PublicAppearance`（`site_appearance` 公共读投影） | 消费中：`policysettings/surface/http/public.go:65`、`scripts/arch/route-auth-public.txt:29`；仍列 `policysettings-consumer-legacy.txt:22`（`review: B3`） | 已在用；legacy 台账行待清 | policysettings / 集成 | Stage 1 清账 | 是（已在） |
+| 4 | feedback 附件门禁 `AttachmentLookup.ByIDs` | 缝未挂 Deps：`feedback/api/deps.go:44-46`；上传链在后端已有，前端入口未接（`2026-12-24-admin-remaining-todo.md:94`） | 设计推迟项，**未裁定** | feedback（后端）+ feedback 前端 | 待用户裁定后 | 否（fail-closed，不进） |
+| 5 | `providercatalog` 目录向导（目录浏览 / 刷新 / Key 校验 / 一键安装） | 已裁定迁（B）：`2026-12-24-admin-remaining-todo.md:50-56,93`；新建 `capability/providercatalog` | 已裁定做 | channel 专项 | channel 专项会话 | 是（新合同按 §3.4 出生，不预建） |
+| 6 | task 恢复写面（D-1：退款重跑 + 管理员手动恢复三端点 / 批量 / 媒体恢复） | 用户裁决：`2026-12-24-admin-remaining-todo.md:97` | 已裁定做 | task（channeladmin 侧归 channel 专项） | 随 D-1 施工批 | 是 |
+| 7 | logicalmodel 分组管理前端 U9–U12 | 移交用户与分组面：`2026-12-24-admin-remaining-todo.md:93`（H-CHANNEL-12~14） | 已裁定做（纯前端） | 用户与分组面 | 该面批次 | 否（后端合同已在，无新字段） |
+| 8 | `logoFrameEnabled`（R2） | 裁定 B 不迁：`2026-12-24-admin-remaining-todo.md:91`；前端零渲染点 | 已裁定不迁 | — | — | 否 |
+| 9 | 运行时缓存清理写面（R1） | 裁定 A 不迁：`2026-12-24-admin-remaining-todo.md:90`；本仓无缓存层 | 已裁定不迁 | — | — | 否（无字段） |
+| 10 | 六不迁项 `libtv` / `plugins` / `pose-library` / `prompt-templates` / `system-update` / `inspirations` | 已清理勿复活：`2026-12-24-admin-remaining-todo.md:80` | 已裁定不迁 | — | — | 否（fail-closed） |
+| 11 | `qiniuDefaultPresignTTL` 死常量 | 无引用：`2026-12-23-admin-settings-handoff.md:127` | 清理项，非字段 | infra | 随 infra 清理 | 否 |
+
+- **口径订正（需用户确认）**：
+  1. §3「未消费」口径举的三个例子有两个已不成立：`allow_user_s3` 已接线消费（#1），`libtv` 已裁定不迁并清理（#10）；只剩「task 恢复写面」属实（#6）。建议把 §3 例子改为 `providercatalog` 向导 / task 恢复写面 / feedback 附件门禁。
+  2. `docs/build/2026-12-23-admin-settings-handoff.md:127` 的「assets 三键未消费 + `qiniuDefaultPresignTTL` 死常量」前四项已接线（#2），仅死常量仍开。
+  3. `docs/build/2026-12-23-admin-settings-handoff.md:258` 的「feedback 前端尚未消费 `reply` / `q` / `DELETE`」已被能力层消费（`web/src/capabilities/feedback/contracts.ts:25,27,58,79`、`adapter.ts:114,150,160`），仅剩 UI 面板与附件入口接线。
+- **选项**：
+  - **A（推荐）按上表落「裁定即字段」**：#1 / #2 / #3 保留既有 DTO；#5 / #6 按 §3.4「字段集合裁决 → 单一真源 DTO」随各自里程碑出生；#4 在门禁裁定前不进 DTO、不挂 Deps；#7–#11 不进。同步订正上面三处过时口径（账本 owner 改 §3 例子 + 两处 build 文档对应行）。
+  - **B 只登记不订正**：保留 §3 与旧台账原文，把过时项留给后续施工 agent 自己发现（会产生重复裁决）。
+  - **C 老站有就先进 DTO 再找消费方**：违反 §1.4 fail-closed 与 §3.4 字段集合裁决顺序，不取。
+- **建议**：**A**，并给每条「已裁定做」项加退出条件：落地时须有消费点窄测试钉住（如 #1 的 `oss.go` 路径已有测试 `assets/oss/oss_test.go:129`），防止再出现「登记了没消费」的悬空字段。
+- **影响面**：仅文档与台账订正（`adapter-contract-alignment` §3 例子、`2026-12-23-admin-settings-handoff.md:127,258`、`policysettings-consumer-legacy.txt:22`）；`providercatalog` / task D-1 的 DTO 出生随各自写域，不在本批。零代码。
+- **证据**：表中各 `file:line`。
+
+### 7.7 待用户拍板（6 项请逐项选 A / B / C）
+
+| 项 | 决策要点 | 建议 |
+| --- | --- | --- |
+| 7.1 | wire 命名是否全量 snake_case（含生成前端 contracts） | **A** 全量 snake_case |
+| 7.2 | 金额口径是否全仓统一 `int64` microcredits | **A** `int64` |
+| 7.3 | 对外 DTO 是否禁止 `*JSON string`（强类型 / `json.RawMessage`） | **A** 禁止 |
+| 7.4 | assets `resources` 保留列集合（删哪几列） | **A** 删 `public_url` / `provider` / `bucket`，留 27 列 |
+| 7.5 | logicalmodel 价格列统一为 `*_token_price_microcredits` | **A** 带 `token` 后缀 |
+| 7.6 | 未消费字段清单 + 三处过时口径订正 | **A** 按表落 + 订正 |
+
+拍板后：账本 owner 回填 §1–§6 与相关台账，按 §4 Stage 1 拆「后端两片 DTO 真源 + 前端 contracts 生成」同批派工（7.1 / 7.2 / 7.3 不得跨批），Stage 2 守卫升硬判，Stage 3 按写域并行实现重构（7.4 / 7.5 走「表 + 全部消费方」纵向 owner）。
