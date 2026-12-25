@@ -268,7 +268,7 @@ describe('capabilities/channeladmin adapter', () => {
       concurrency_limit: 4,
       enabled: true,
       proxy_url: '',
-      models_json: '',
+      models: [],
       api_key: 'sk',
       secret_key: '',
     })
@@ -282,7 +282,8 @@ describe('capabilities/channeladmin adapter', () => {
       concurrency_limit: 4,
       enabled: true,
       proxy_url: '',
-      models_json: '',
+      models: [],
+      headers: { Authorization: 'Bearer x' },
       api_key: '',
       secret_key: '',
     })
@@ -300,7 +301,7 @@ describe('capabilities/channeladmin adapter', () => {
       provider_model_key: '',
       display_name: 'Model 1',
       channel_label: '',
-      tags_json: '',
+      tags: [{ text: 'hot', color: 'red' }],
       description: '',
       sort_order: 0,
       icon: '',
@@ -313,7 +314,7 @@ describe('capabilities/channeladmin adapter', () => {
       cached_token_price_microcredits: 0,
       cache_write_token_price_microcredits: 0,
       price_configured: false,
-      capability_config_json: '',
+      capability_config: { version: 1 },
       enabled: true,
     })
     expect(createdModel.revision).toBe(7)
@@ -325,7 +326,7 @@ describe('capabilities/channeladmin adapter', () => {
       provider_model_key: '',
       display_name: 'Model 1',
       channel_label: '',
-      tags_json: '',
+      tags: [{ text: 'hot', color: 'red' }],
       description: '',
       sort_order: 0,
       icon: '',
@@ -338,7 +339,7 @@ describe('capabilities/channeladmin adapter', () => {
       cached_token_price_microcredits: 0,
       cache_write_token_price_microcredits: 0,
       price_configured: false,
-      capability_config_json: '',
+      capability_config: { version: 1 },
       enabled: true,
     })
     expect(updatedModel.revision).toBe(7)
@@ -351,7 +352,7 @@ describe('capabilities/channeladmin adapter', () => {
 
   test('exportChannels 走 GET /admin/channels/export，ids 以逗号拼接', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
-      jsonResponse(200, { format: 'bashart.system-channels', version: 1, exportedAt: '2026-12-21T00:00:00Z', channels: [] }),
+      jsonResponse(200, { format: 'bashart.system-channels', version: 1, exported_at: '2026-12-21T00:00:00Z', channels: [] }),
     )
     const adapter = createChannelAdminAdapter({ fetchImpl })
     const file = await adapter.exportChannels(['c1', 'c2'])
@@ -363,7 +364,7 @@ describe('capabilities/channeladmin adapter', () => {
 
   test('exportChannels 无 ids 时不带查询串', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
-      jsonResponse(200, { format: 'bashart.system-channels', version: 1, exportedAt: '2026-12-21T00:00:00Z', channels: [] }),
+      jsonResponse(200, { format: 'bashart.system-channels', version: 1, exported_at: '2026-12-21T00:00:00Z', channels: [] }),
     )
     const adapter = createChannelAdminAdapter({ fetchImpl })
     await adapter.exportChannels()
@@ -371,11 +372,11 @@ describe('capabilities/channeladmin adapter', () => {
   })
 
   test('importChannels 走 POST /admin/channels/import 回传信封', async () => {
-    const result = { createdChannels: ['legacy'], updatedChannels: [], savedModels: 2, savedTiers: 1, errors: [] }
+    const result = { created_channels: ['legacy'], updated_channels: [], saved_models: 2, saved_tiers: 1, errors: [] }
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, result))
     const adapter = createChannelAdminAdapter({ fetchImpl })
     const file = {
-      format: 'yingce.system-channels', version: 1, exportedAt: '2026-12-21T00:00:00Z',
+      format: 'yingce.system-channels', version: 1, exported_at: '2026-12-21T00:00:00Z',
       channels: [],
     }
     const got = await adapter.importChannels(file)
@@ -391,7 +392,7 @@ describe('capabilities/channeladmin adapter', () => {
     )
     const adapter = createChannelAdminAdapter({ fetchImpl })
     try {
-      await adapter.importChannels({ format: 'evil', version: 1, exportedAt: '', channels: [] })
+      await adapter.importChannels({ format: 'evil', version: 1, exported_at: '', channels: [] })
       throw new Error('should have thrown')
     } catch (err) {
       expect((err as { kind: string }).kind).toBe('invalid')
@@ -487,13 +488,14 @@ describe('capabilities/channeladmin adapter', () => {
       id: 't1',
       channel_model_id: 'm1',
       selector_key: 'default',
-      selector_json: '{}',
+      selector: { resolution: '720p' },
       unit_price_microcredits: 100,
       input_token_price_microcredits: 0,
       output_token_price_microcredits: 0,
       cached_token_price_microcredits: 0,
       cache_write_token_price_microcredits: 0,
       token_price_rules_enabled: false,
+      token_price_rules: {},
       price_configured: true,
       enabled: true,
       price_version: 1,

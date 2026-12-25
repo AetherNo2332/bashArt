@@ -7,6 +7,26 @@
  * 安全口径：日志只持久化元数据与脱敏后的错误摘要，前端不接收、不展示请求 / 响应报文。
  */
 
+/** 模型展示标签：自由文本加可选颜色键（与后端 `ModelTag` 同形）。 */
+export interface ChannelModelTagDTO {
+  text: string
+  color: string
+}
+
+/** 价格档选择器（与后端 `PriceTierSelector` 同形）；空字段省略不下发。 */
+export interface PriceTierSelectorDTO {
+  resolution?: string
+  video_seconds?: number
+  provider_model_key?: string
+  billing_mode?: string
+  reference_video?: boolean
+  reference_seconds?: number
+  attributes?: Record<string, unknown>
+}
+
+/** 上游能力配置快照：后端以 `json.RawMessage` 透传，前端不解释结构。 */
+export type CapabilityConfigDTO = Record<string, unknown>
+
 // ---------------------------------------------------------------------------
 // 渠道 / 模型 / 健康 / 上游候选
 // ---------------------------------------------------------------------------
@@ -23,8 +43,8 @@ export interface AdminChannelDTO {
   api_format: string
   concurrency_limit: number
   proxy_url?: string
-  models_json?: string
-  retired_models_json?: string
+  models?: string[]
+  retired_models?: string[]
   catalog_provider_id?: string
   revision: number
   created_at: string
@@ -41,7 +61,7 @@ export interface AdminChannelModelDTO {
   provider_model_key?: string
   display_name: string
   channel_label?: string
-  tags_json?: string
+  tags?: ChannelModelTagDTO[]
   description?: string
   icon?: string
   capability: string
@@ -53,7 +73,7 @@ export interface AdminChannelModelDTO {
   cached_token_price_microcredits: number
   cache_write_token_price_microcredits: number
   price_configured: boolean
-  capability_config_json?: string
+  capability_config?: CapabilityConfigDTO
   price_version?: number
   price_currency?: string
   catalog_model_key?: string
@@ -70,7 +90,7 @@ export interface AdminPriceTierDTO {
   id: string
   channel_model_id: string
   selector_key: string
-  selector_json: string
+  selector: PriceTierSelectorDTO
   resolution?: string
   video_seconds?: number
   provider_model_key?: string
@@ -81,7 +101,7 @@ export interface AdminPriceTierDTO {
   cached_token_price_microcredits: number
   cache_write_token_price_microcredits: number
   token_price_rules_enabled: boolean
-  token_price_rules_json?: string
+  token_price_rules?: Record<string, unknown>
   reference_video_unit_price_microcredits?: number
   reference_video_output_token_price_microcredits?: number
   price_configured: boolean
@@ -115,8 +135,8 @@ export interface ChannelWriteDTO {
   concurrency_limit: number
   enabled: boolean
   proxy_url?: string
-  models_json?: string
-  headers_json?: string
+  models?: string[]
+  headers?: Record<string, string>
   api_key?: string
   secret_key?: string
 }
@@ -128,7 +148,7 @@ export interface ChannelModelWriteDTO {
   provider_model_key?: string
   display_name: string
   channel_label?: string
-  tags_json?: string
+  tags?: ChannelModelTagDTO[]
   description?: string
   sort_order: number
   icon?: string
@@ -141,7 +161,7 @@ export interface ChannelModelWriteDTO {
   cached_token_price_microcredits: number
   cache_write_token_price_microcredits: number
   price_configured: boolean
-  capability_config_json?: string
+  capability_config?: CapabilityConfigDTO
   price_currency?: string
   capability_version?: number
   catalog_model_key?: string
@@ -512,85 +532,85 @@ export interface CallLogQueryUpstreamBatchResultDTO {
 }
 
 // ---------------------------------------------------------------------------
-// 配置导入导出（凭证无关的可移植信封，camelCase 对齐后端 wire）
+// 配置导入导出（凭证无关的可移植信封，单套 snake_case wire）
 // ---------------------------------------------------------------------------
 
 /** 后台渠道配置导出信封顶层。 */
 export interface ChannelTransferFileDTO {
   format: string
   version: number
-  exportedAt: string
+  exported_at: string
   channels: ChannelTransferChannelDTO[]
 }
 
 /** 导出信封中的单个渠道（不含任何凭证）。 */
 export interface ChannelTransferChannelDTO {
   name: string
-  baseUrl: string
-  apiFormat?: string
-  sortOrder: number
+  base_url: string
+  api_format?: string
+  sort_order: number
   enabled: boolean
-  concurrencyLimit: number
-  proxyUrl?: string
-  catalogProviderId?: string
+  concurrency_limit: number
+  proxy_url?: string
+  catalog_provider_id?: string
   models: ChannelTransferModelDTO[]
 }
 
 /** 导出信封中的单个渠道模型。 */
 export interface ChannelTransferModelDTO {
-  modelKey: string
-  providerModelKey?: string
-  displayName: string
-  channelLabel?: string
-  tags?: string
+  model_key: string
+  provider_model_key?: string
+  display_name: string
+  channel_label?: string
+  tags?: ChannelModelTagDTO[]
   description?: string
   icon?: string
-  sortOrder: number
+  sort_order: number
   capability: string
   protocol: string
-  billingMode?: string
-  unitPriceMicrocredits: number
-  inputTokenPriceMicrocredits: number
-  outputTokenPriceMicrocredits: number
-  cachedTokenPriceMicrocredits: number
-  cacheWriteTokenPriceMicrocredits: number
-  referenceVideoUnitPriceMicrocredits?: number
-  referenceVideoOutputTokenPriceMicrocredits?: number
-  priceConfigured: boolean
+  billing_mode?: string
+  unit_price_microcredits: number
+  input_token_price_microcredits: number
+  output_token_price_microcredits: number
+  cached_token_price_microcredits: number
+  cache_write_token_price_microcredits: number
+  reference_video_unit_price_microcredits?: number
+  reference_video_output_token_price_microcredits?: number
+  price_configured: boolean
   enabled: boolean
-  priceCurrency?: string
-  capabilityConfig?: string
-  referenceVideoBilling?: string
-  priceTiers?: ChannelTransferTierDTO[]
+  price_currency?: string
+  capability_config?: CapabilityConfigDTO
+  reference_video_billing?: string
+  price_tiers?: ChannelTransferTierDTO[]
 }
 
 /** 导出信封中的单个定价档。 */
 export interface ChannelTransferTierDTO {
-  selector?: string
+  selector: PriceTierSelectorDTO
   resolution?: string
-  videoSeconds?: number
-  providerModelKey?: string
-  billingMode?: string
-  unitPriceMicrocredits: number
-  inputTokenPriceMicrocredits: number
-  outputTokenPriceMicrocredits: number
-  cachedTokenPriceMicrocredits: number
-  cacheWriteTokenPriceMicrocredits: number
-  tokenPriceRulesEnabled: boolean
-  tokenPriceRules?: string
-  referenceVideoUnitPriceMicrocredits?: number
-  referenceVideoOutputTokenPriceMicrocredits?: number
-  priceConfigured: boolean
+  video_seconds?: number
+  provider_model_key?: string
+  billing_mode?: string
+  unit_price_microcredits: number
+  input_token_price_microcredits: number
+  output_token_price_microcredits: number
+  cached_token_price_microcredits: number
+  cache_write_token_price_microcredits: number
+  token_price_rules_enabled: boolean
+  token_price_rules?: Record<string, unknown>
+  reference_video_unit_price_microcredits?: number
+  reference_video_output_token_price_microcredits?: number
+  price_configured: boolean
   enabled: boolean
-  priceVersion?: number
+  price_version?: number
 }
 
 /** 导入回执：逐渠道成败与计数，不以 boolean 含糊表达。 */
 export interface ChannelTransferResultDTO {
-  createdChannels: string[]
-  updatedChannels: string[]
-  savedModels: number
-  savedTiers: number
+  created_channels: string[]
+  updated_channels: string[]
+  saved_models: number
+  saved_tiers: number
   errors: string[]
 }
 

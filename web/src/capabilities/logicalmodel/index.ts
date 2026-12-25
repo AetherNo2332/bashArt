@@ -38,6 +38,7 @@ export type {
   LogicalPriceSKUWriteInput,
   LogicalRevisionPublishInput,
   LogicalRouteWriteInput,
+  GroupOverrideWire,
   UserGroup,
   UserGroupWire,
   UserGroupWriteInput,

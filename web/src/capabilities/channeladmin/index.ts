@@ -16,6 +16,8 @@ export type {
   AdminChannelModelHealthDTO,
   AdminPriceTierDTO,
   AdminRecentFailureDTO,
+  CapabilityConfigDTO,
+  ChannelModelTagDTO,
   ChannelModelBatchResultDTO,
   ChannelModelPricePatchDTO,
   CallLogAnalytics,
@@ -52,6 +54,7 @@ export type {
   ChannelTransferModelDTO,
   ChannelTransferTierDTO,
   ChannelTransferResultDTO,
+  PriceTierSelectorDTO,
   ProbeResultDTO,
   UpstreamCandidateDTO,
 } from './contracts'

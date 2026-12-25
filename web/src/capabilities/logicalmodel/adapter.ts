@@ -154,7 +154,7 @@ function toWire(input: UserGroupWriteInput): UserGroupWire {
     points_per_usd: input.pointsPerUsd,
     points_per_cny: input.pointsPerCny,
     all_channels: input.allChannels,
-    model_overrides_json: input.modelOverridesJson.trim() || '[]',
+    model_overrides: input.modelOverrides ?? [],
     created_at: '',
     updated_at: '',
   }
@@ -173,7 +173,7 @@ function fromWire(wire: UserGroupWire): UserGroup {
     pointsPerUsd: wire.points_per_usd ?? 0,
     pointsPerCny: wire.points_per_cny ?? 0,
     allChannels: wire.all_channels,
-    modelOverridesJson: wire.model_overrides_json ?? '',
+    modelOverrides: wire.model_overrides ?? [],
     createdAt: wire.created_at,
     updatedAt: wire.updated_at,
   }
@@ -196,10 +196,10 @@ function toModelWire(input: LogicalModelWriteInput) {
     price_policy: input.pricePolicy.trim(),
     billing_mode: input.billingMode.trim(),
     unit_price_microcredits: input.unitPriceMicrocredits ?? 0,
-    input_price_microcredits: input.inputPriceMicrocredits ?? 0,
-    output_price_microcredits: input.outputPriceMicrocredits ?? 0,
-    cached_price_microcredits: input.cachedPriceMicrocredits ?? 0,
-    cache_write_price_microcredits: input.cacheWritePriceMicrocredits ?? 0,
+    input_token_price_microcredits: input.inputTokenPriceMicrocredits ?? 0,
+    output_token_price_microcredits: input.outputTokenPriceMicrocredits ?? 0,
+    cached_token_price_microcredits: input.cachedTokenPriceMicrocredits ?? 0,
+    cache_write_token_price_microcredits: input.cacheWriteTokenPriceMicrocredits ?? 0,
   }
 }
 
@@ -223,7 +223,7 @@ function toPriceSKUWire(input: LogicalPriceSKUWriteInput): Record<string, unknow
     code: input.code.trim(),
     name: input.name.trim(),
     selector_key: input.selectorKey.trim(),
-    selector_json: input.selectorJson.trim(),
+    selector: input.selector ?? {},
     billing_mode: input.billingMode.trim(),
     unit_price_microcredits: input.unitPriceMicrocredits,
     input_token_price_microcredits: input.inputTokenPriceMicrocredits,
@@ -319,10 +319,11 @@ export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): Logica
             credentials: 'include',
             signal,
             headers: { 'Content-Type': 'application/json' },
-            // 空串原样下发，后端补 `{}`；这里不做trim/默认值替换。
+            // capability_spec / default_options 为 JSON 对象，直接随请求体提交；
+            // 空对象归一由后端发布路径处理。
             body: JSON.stringify({
-              capability_spec_json: input.capabilitySpecJson,
-              default_options_json: input.defaultOptionsJson,
+              capability_spec: input.capabilitySpec,
+              default_options: input.defaultOptions,
             }),
           },
           fetchImpl,

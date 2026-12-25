@@ -25,11 +25,11 @@ export interface LogicalModelDTO {
   price_policy?: string
   billing_mode?: string
   unit_price_microcredits: number
-  input_price_microcredits: number
-  output_price_microcredits: number
-  cached_price_microcredits: number
-  cache_write_price_microcredits: number
-  legacy_model_ids_json?: string
+  input_token_price_microcredits: number
+  output_token_price_microcredits: number
+  cached_token_price_microcredits: number
+  cache_write_token_price_microcredits: number
+  legacy_model_ids?: string[]
   archived_at?: string
   created_at: string
   updated_at: string
@@ -53,8 +53,8 @@ export interface LogicalModelRevisionDTO {
   id: string
   logical_model_id: string
   version: number
-  capability_spec_json: string
-  default_options_json: string
+  capability_spec: unknown
+  default_options: unknown
   created_by: string
   created_at: string
 }
@@ -111,7 +111,7 @@ export interface LogicalModelPriceSKUDTO {
   code: string
   name: string
   selector_key: string
-  selector_json: string
+  selector: unknown
   billing_mode: string
   unit_price_microcredits: number
   input_token_price_microcredits: number
@@ -141,7 +141,7 @@ export interface LogicalModelDetailDTO {
 
 /**
  * 后台模型投影行（`GET /admin/logical-models`），不含归档行。
- * active revision 的原始 capability spec 随本行透传（`capability_spec_json`）；
+ * active revision 的原始 capability spec 随本行透传（`capability_spec`）；
  * 无 active revision 时后端省略该键。适配器只做原样透传，不解析 spec、
  * 不逐行二次读详情、不做会话内 spec 缓存或降级。
  */
@@ -160,7 +160,7 @@ export interface AdminModelDTO {
   price_policy?: string
   billing_mode?: string
   unit_price_microcredits: number
-  capability_spec_json?: string
+  capability_spec?: unknown
   route_available: boolean
   route_error?: string
   capability_source_error?: string
@@ -180,10 +180,10 @@ export interface LogicalModelWriteInput {
   pricePolicy: string
   billingMode: string
   unitPriceMicrocredits?: number
-  inputPriceMicrocredits?: number
-  outputPriceMicrocredits?: number
-  cachedPriceMicrocredits?: number
-  cacheWritePriceMicrocredits?: number
+  inputTokenPriceMicrocredits?: number
+  outputTokenPriceMicrocredits?: number
+  cachedTokenPriceMicrocredits?: number
+  cacheWriteTokenPriceMicrocredits?: number
 }
 
 /** 线路模拟意图：后端只接受 capability / operation / input，不接受 options。 */
@@ -202,8 +202,8 @@ export interface LogicalModelSimulationCandidateDTO {
   weight: number
   channel_enabled: boolean
   channel_model_enabled: boolean
-  capability_config_json?: string
-  capability_spec_json?: string
+  capability_config?: unknown
+  capability_spec?: unknown
   in_pool: boolean
   matched: boolean
   selected: boolean
@@ -222,10 +222,10 @@ export interface LogicalModelSimulationResultDTO {
   error_category?: string
 }
 
-/** 发布修订写输入（空串原样下发，后端补 `{}`）。 */
+/** 发布修订写输入（capability_spec / default_options 为 JSON 对象；缺省由后端归一 `{}`）。 */
 export interface LogicalRevisionPublishInput {
-  capabilitySpecJson: string
-  defaultOptionsJson: string
+  capabilitySpec: unknown
+  defaultOptions: unknown
 }
 
 /** 路由写输入（admin camelCase；`id` 有值才下发，新建时后端忽略）。 */
@@ -245,7 +245,7 @@ export interface LogicalPriceSKUWriteInput {
   code: string
   name: string
   selectorKey: string
-  selectorJson: string
+  selector: unknown
   billingMode: string
   unitPriceMicrocredits: number
   inputTokenPriceMicrocredits: number
@@ -253,6 +253,14 @@ export interface LogicalPriceSKUWriteInput {
   cachedTokenPriceMicrocredits: number
   priority: number
   enabled: boolean
+}
+
+/** 单模型倍率覆盖 wire（后端 `api.GroupOverride`，snake_case 键）。 */
+export interface GroupOverrideWire {
+  model_key: string
+  ratio_basis_points?: number
+  points_per_usd_microcredits?: number
+  points_per_cny_microcredits?: number
 }
 
 /** 一个用户分组 wire（后端 `UserGroup`）。 */
@@ -268,7 +276,7 @@ export interface UserGroupWire {
   points_per_usd: number
   points_per_cny: number
   all_channels: boolean
-  model_overrides_json?: string
+  model_overrides: GroupOverrideWire[]
   created_at: string
   updated_at: string
 }
@@ -285,8 +293,8 @@ export interface UserGroupWriteInput {
   pointsPerUsd: number
   pointsPerCny: number
   allChannels: boolean
-  /** 单模型倍率覆盖 JSON；后端按原样持久化，空串等价 `[]`。 */
-  modelOverridesJson: string
+  /** 单模型倍率覆盖；空数组等价 `[]`，后端不写 null。 */
+  modelOverrides: GroupOverrideWire[]
 }
 
 /** 一个用户分组在前端的投影。 */
@@ -302,7 +310,7 @@ export interface UserGroup {
   pointsPerUsd: number
   pointsPerCny: number
   allChannels: boolean
-  modelOverridesJson: string
+  modelOverrides: GroupOverrideWire[]
   createdAt: string
   updatedAt: string
 }

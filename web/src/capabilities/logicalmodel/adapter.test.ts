@@ -56,7 +56,7 @@ const GROUP_WIRE: UserGroupWire = {
   points_per_usd: 1,
   points_per_cny: 100,
   all_channels: true,
-  model_overrides_json: '',
+  model_overrides: [],
   created_at: '2026-12-19T00:00:00Z',
   updated_at: '2026-12-19T00:00:00Z',
 }
@@ -76,11 +76,11 @@ const PUBLIC_MODEL: LogicalModelDTO = {
   price_policy: 'channel',
   billing_mode: 'per_call',
   unit_price_microcredits: 120000,
-  input_price_microcredits: 0,
-  output_price_microcredits: 0,
-  cached_price_microcredits: 0,
-  cache_write_price_microcredits: 0,
-  legacy_model_ids_json: '["legacy-hero"]',
+  input_token_price_microcredits: 0,
+  output_token_price_microcredits: 0,
+  cached_token_price_microcredits: 0,
+  cache_write_token_price_microcredits: 0,
+  legacy_model_ids: ['legacy-hero'],
   created_at: '2026-12-14T12:00:00Z',
   updated_at: '2026-12-14T12:30:00Z',
 }
@@ -98,8 +98,8 @@ const PUBLIC_REVISION: LogicalModelRevisionDTO = {
   id: 'rev-1',
   logical_model_id: 'lm1',
   version: 3,
-  capability_spec_json: '{"capability":"video","operations":["text_to_video"]}',
-  default_options_json: '{"duration":5}',
+  capability_spec: { capability: 'video', operations: ['text_to_video'] },
+  default_options: { duration: 5 },
   created_by: 'admin-1',
   created_at: '2026-12-14T12:30:00Z',
 }
@@ -121,7 +121,7 @@ const PRICE_SKU: LogicalModelPriceSKUDTO = {
   code: 'standard',
   name: '标准',
   selector_key: 'duration',
-  selector_json: '{"lte":5}',
+  selector: { lte: 5 },
   billing_mode: 'per_call',
   unit_price_microcredits: 120000,
   input_token_price_microcredits: 1,
@@ -267,7 +267,7 @@ describe('capabilities/logicalmodel adapter', () => {
       sort_order: 2,
       revision_sequence: 3,
       unit_price_microcredits: 120000,
-      capability_spec_json: '{"capability":"video","operations":["text_to_video"]}',
+      capability_spec: { capability: 'video', operations: ['text_to_video'] },
       route_available: true,
       updated_at: '2026-12-14T12:00:00Z',
     }
@@ -281,8 +281,8 @@ describe('capabilities/logicalmodel adapter', () => {
     expect(calls[0]?.input).toBe('/admin/logical-models')
   })
 
-  test('listModels 原样透传 icon/description/sort_order/unit_price_microcredits/capability_spec_json，不解析 spec、不补降级值', async () => {
-    const specJson = '{"capability":"video","operations":["text_to_video"]}'
+  test('listModels 原样透传 icon/description/sort_order/unit_price_microcredits/capability_spec，不解析 spec、不补降级值', async () => {
+    const spec = { capability: 'video', operations: ['text_to_video'] }
     const withSpec: AdminModelDTO = {
       id: 'lm1',
       code: 'hero-video',
@@ -294,11 +294,11 @@ describe('capabilities/logicalmodel adapter', () => {
       sort_order: 2,
       revision_sequence: 3,
       unit_price_microcredits: 120000,
-      capability_spec_json: specJson,
+      capability_spec: spec,
       route_available: true,
       updated_at: '2026-12-14T12:00:00Z',
     }
-    // 无 active revision：wire 省略 capability_spec_json 键；适配器不得注入空 spec 或兜底摘要。
+    // 无 active revision：wire 省略 capability_spec 键；适配器不得注入空 spec 或兜底摘要。
     const noSpecKey: AdminModelDTO = {
       id: 'lm2',
       code: 'img-model',
@@ -311,14 +311,14 @@ describe('capabilities/logicalmodel adapter', () => {
       route_available: false,
       updated_at: '2026-12-14T12:30:00Z',
     }
-    // 空串 spec 形态：原样透传空串，不解析、不替换。
+    // 空对象 spec 形态：原样透传空对象，不解析、不替换。
     const emptySpec: AdminModelDTO = {
       ...noSpecKey,
       id: 'lm3',
       code: 'audio-model',
       capability: 'audio',
       sort_order: 9,
-      capability_spec_json: '',
+      capability_spec: {},
     }
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, [withSpec, noSpecKey, emptySpec]))
     const adapter = makeAdapter(fetchImpl)
@@ -331,16 +331,16 @@ describe('capabilities/logicalmodel adapter', () => {
       description: 'cinematic video model',
       sort_order: 2,
       unit_price_microcredits: 120000,
-      capability_spec_json: specJson,
+      capability_spec: spec,
     })
     expect(got[1]?.icon).toBeUndefined()
     expect(got[1]?.description).toBeUndefined()
     expect(got[1]?.sort_order).toBe(5)
     expect(got[1]?.unit_price_microcredits).toBe(0)
-    expect(got[1]?.capability_spec_json).toBeUndefined()
+    expect(got[1]?.capability_spec).toBeUndefined()
     expect(got[2]?.sort_order).toBe(9)
     expect(got[2]?.unit_price_microcredits).toBe(0)
-    expect(got[2]?.capability_spec_json).toBe('')
+    expect(got[2]?.capability_spec).toEqual({})
     expect(calls[0]?.input).toBe('/admin/logical-models')
     expect(calls[0]?.init.method).toBe('GET')
   })
@@ -406,7 +406,7 @@ describe('capabilities/logicalmodel adapter', () => {
     pointsPerUsd: 2,
     pointsPerCny: 200,
     allChannels: false,
-    modelOverridesJson: '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
+    modelOverrides: [{ model_key: 'video-x', ratio_basis_points: 20000 }],
   }
 
   test('createGroup POST /admin/user-groups 并把 wire 投影回 camelCase', async () => {
@@ -422,7 +422,7 @@ describe('capabilities/logicalmodel adapter', () => {
       points_per_usd: 2,
       points_per_cny: 200,
       all_channels: false,
-      model_overrides_json: '',
+      model_overrides: [],
       created_at: '',
       updated_at: '',
     }
@@ -444,7 +444,7 @@ describe('capabilities/logicalmodel adapter', () => {
       points_per_usd: 2,
       points_per_cny: 200,
       all_channels: false,
-      model_overrides_json: '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
+      model_overrides: [{ model_key: 'video-x', ratio_basis_points: 20000 }],
     })
   })
 
@@ -531,10 +531,10 @@ describe('capabilities/logicalmodel adapter', () => {
       price_policy: 'channel',
       billing_mode: 'per_call',
       unit_price_microcredits: 0,
-      input_price_microcredits: 0,
-      output_price_microcredits: 0,
-      cached_price_microcredits: 0,
-      cache_write_price_microcredits: 0,
+      input_token_price_microcredits: 0,
+      output_token_price_microcredits: 0,
+      cached_token_price_microcredits: 0,
+      cache_write_token_price_microcredits: 0,
     })
     expect(body).not.toHaveProperty('sortOrder')
     expect(body).not.toHaveProperty('id')
@@ -561,12 +561,12 @@ describe('capabilities/logicalmodel adapter', () => {
     expect(body).not.toHaveProperty('sortOrder')
   })
 
-  test('publishRevision POST .../revisions，body 用 capability_spec_json/default_options_json 且空串原样下发', async () => {
+  test('publishRevision POST .../revisions，body 用 capability_spec/default_options 对象提交', async () => {
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(201, PUBLIC_REVISION))
     const adapter = makeAdapter(fetchImpl)
     const input: LogicalRevisionPublishInput = {
-      capabilitySpecJson: '{"capability":"video"}',
-      defaultOptionsJson: '',
+      capabilitySpec: { capability: 'video' },
+      defaultOptions: {},
     }
 
     const got = await adapter.publishRevision('lm1', input)
@@ -575,8 +575,8 @@ describe('capabilities/logicalmodel adapter', () => {
     expect(calls[0]?.input).toBe('/admin/logical-models/lm1/revisions')
     expect(calls[0]?.init.method).toBe('POST')
     expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
-      capability_spec_json: '{"capability":"video"}',
-      default_options_json: '',
+      capability_spec: { capability: 'video' },
+      default_options: {},
     })
   })
 
@@ -620,7 +620,7 @@ describe('capabilities/logicalmodel adapter', () => {
       code: 'standard',
       name: '标准',
       selectorKey: 'duration',
-      selectorJson: '{"lte":5}',
+      selector: { lte: 5 },
       billingMode: 'per_call',
       unitPriceMicrocredits: 120000,
       inputTokenPriceMicrocredits: 1,
@@ -641,7 +641,7 @@ describe('capabilities/logicalmodel adapter', () => {
       code: 'standard',
       name: '标准',
       selector_key: 'duration',
-      selector_json: '{"lte":5}',
+      selector: { lte: 5 },
       billing_mode: 'per_call',
       unit_price_microcredits: 120000,
       input_token_price_microcredits: 1,
