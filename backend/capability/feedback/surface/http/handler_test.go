@@ -127,7 +127,7 @@ func TestSubmitFeedback_ForwardsTheResolvedCallerAndReturns201(t *testing.T) {
 	}}
 	handler := newTestHandler(t, fake)
 
-	recorder := serveFeedbackRequest(handler, http.MethodPost, "/api/feedback",
+	recorder := serveFeedbackRequest(handler, http.MethodPost, "/feedback",
 		`{"title":"导出失败","content":"点了没反应","kind":"bug","contact":"telegram: alice","attachment_resource_ids":["res-1"]}`)
 	if recorder.Code != http.StatusCreated {
 		t.Fatalf("status = %d, want 201 (body %s)", recorder.Code, recorder.Body.String())
@@ -168,7 +168,7 @@ func TestSubmitFeedback_RejectsForgedSnapshotFields(t *testing.T) {
 	fake := &fakeFeedback{}
 	handler := newTestHandler(t, fake)
 
-	recorder := serveFeedbackRequest(handler, http.MethodPost, "/api/feedback",
+	recorder := serveFeedbackRequest(handler, http.MethodPost, "/feedback",
 		`{"title":"导出失败","user_name":"attacker","user_email":"attacker@example.com"}`)
 	if recorder.Code != http.StatusBadRequest {
 		t.Fatalf("forged snapshot status = %d, want 400 (body %s)", recorder.Code, recorder.Body.String())
@@ -185,7 +185,7 @@ func TestSubmitFeedback_RejectsMalformedOrInvalidPayload(t *testing.T) {
 	fake := &fakeFeedback{}
 	handler := newTestHandler(t, fake)
 
-	recorder := serveFeedbackRequest(handler, http.MethodPost, "/api/feedback", `{"title":`)
+	recorder := serveFeedbackRequest(handler, http.MethodPost, "/feedback", `{"title":`)
 	if recorder.Code != http.StatusBadRequest {
 		t.Fatalf("malformed body status = %d, want 400", recorder.Code)
 	}
@@ -194,7 +194,7 @@ func TestSubmitFeedback_RejectsMalformedOrInvalidPayload(t *testing.T) {
 	}
 
 	fake.submitErr = api.ErrInvalidRequest
-	recorder = serveFeedbackRequest(handler, http.MethodPost, "/api/feedback", `{"title":""}`)
+	recorder = serveFeedbackRequest(handler, http.MethodPost, "/feedback", `{"title":""}`)
 	if recorder.Code != http.StatusBadRequest {
 		t.Fatalf("invalid payload status = %d, want 400", recorder.Code)
 	}
@@ -209,7 +209,7 @@ func TestMyFeedbacks_ReturnsTheOwnPage(t *testing.T) {
 	}}
 	handler := newTestHandler(t, fake)
 
-	recorder := serveFeedbackRequest(handler, http.MethodGet, "/api/feedback?page=2&page_size=5", "")
+	recorder := serveFeedbackRequest(handler, http.MethodGet, "/feedback?page=2&page_size=5", "")
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", recorder.Code, recorder.Body.String())
 	}
@@ -228,7 +228,7 @@ func TestUserFeedback_FailsClosedWithoutASession(t *testing.T) {
 		func(*http.Request) (string, error) { return "admin-1", nil },
 		fake)
 
-	recorder := serveFeedbackRequest(handler, http.MethodGet, "/api/feedback", "")
+	recorder := serveFeedbackRequest(handler, http.MethodGet, "/feedback", "")
 	if recorder.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", recorder.Code)
 	}
@@ -415,7 +415,7 @@ func TestMyFeedbacks_NeverLeaksTheAdminNote(t *testing.T) {
 	}}
 	handler := newTestHandler(t, fake)
 
-	recorder := serveFeedbackRequest(handler, http.MethodGet, "/api/feedback", "")
+	recorder := serveFeedbackRequest(handler, http.MethodGet, "/feedback", "")
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", recorder.Code, recorder.Body.String())
 	}
@@ -438,7 +438,7 @@ func TestMyFeedbacks_NeverLeaksTheAdminNote(t *testing.T) {
 
 func TestFeedbackRoute_UnknownPathIs404(t *testing.T) {
 	handler := newTestHandler(t, &fakeFeedback{})
-	recorder := serveFeedbackRequest(handler, http.MethodGet, "/feedback", "")
+	recorder := serveFeedbackRequest(handler, http.MethodGet, "/feedback/unknown", "")
 	if recorder.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", recorder.Code)
 	}

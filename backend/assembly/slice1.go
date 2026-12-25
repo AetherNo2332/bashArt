@@ -392,7 +392,7 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	if err != nil {
 		return nil, err
 	}
-	out.Routes.Handle("/api/feedback", feedbackHandler)
+	out.Routes.Handle("/feedback", feedbackHandler)
 	out.Routes.Handle("/admin/feedback", feedbackHandler)
 	out.Routes.Handle("/admin/feedback/", feedbackHandler)
 

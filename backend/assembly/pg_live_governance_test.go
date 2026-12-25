@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	policysettingsapi "bashart/backend/capability/policysettings/api"
+	"bashart/backend/foundation/requestmeta"
 )
 
 const pgAuditFailFunction = `CREATE OR REPLACE FUNCTION bashart_audit_fail() RETURNS trigger AS $$
@@ -69,7 +70,11 @@ func dropPGAuditFailure(t *testing.T, db *sql.DB) {
 // graph writes exactly one audit row with the operator, target, reason and
 // correlation ids, and the balance moves in the same transaction.
 func TestPG_Live_AdminGrantAuditSameTx(t *testing.T) {
-	ctx := context.Background()
+	// Bind a fixed pair of request/trace ids on the harness context. The audit
+	// write side fills RequestID/TraceID from this ctx (requestmeta single source);
+	// the retired journal fallback no longer mints or copies an entry id, so an
+	// unbound ctx would record empty correlation instead of a non-empty pair.
+	ctx := requestmeta.Bind(context.Background(), "pg-live-req", "pg-live-trace")
 	g := newPGGraph(t)
 
 	account, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(1000), "pg live grant")
@@ -94,8 +99,8 @@ func TestPG_Live_AdminGrantAuditSameTx(t *testing.T) {
 	if summary != fmt.Sprintf("admin grant 1000 microcredits to %s", g.user.UserID) || reason != "pg live grant" {
 		t.Fatalf("audit text = %q / %q", summary, reason)
 	}
-	if requestID == "" || requestID != traceID {
-		t.Fatalf("correlation ids = %q / %q, want a non-empty equal pair", requestID, traceID)
+	if requestID != "pg-live-req" || traceID != "pg-live-trace" {
+		t.Fatalf("correlation ids = %q / %q, want pg-live-req / pg-live-trace bound on the ctx", requestID, traceID)
 	}
 	var meta map[string]string
 	if err := json.Unmarshal([]byte(metadata), &meta); err != nil {

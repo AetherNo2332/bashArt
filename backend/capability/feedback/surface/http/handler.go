@@ -16,8 +16,10 @@ import (
 
 const (
 	// userRoute is the caller's own submission endpoint: POST submits, GET pages
-	// the caller's own items.
-	userRoute = "/api/feedback"
+	// the caller's own items. The mount follows the identity/assets root family:
+	// the frontend runtime sends /api/feedback and the dev proxy strips /api, so
+	// the backend serves the bare root path.
+	userRoute = "/feedback"
 	// adminRoute is the administrator listing.
 	adminRoute = "/admin/feedback"
 	// adminRoutePrefix addresses one feedback row for triage.
