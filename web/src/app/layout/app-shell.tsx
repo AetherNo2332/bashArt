@@ -50,6 +50,18 @@ export function AppShell() {
     )
   }
 
+  // /agent/* 为独立整页 Agent 工作区：保留公共顶栏、固定视口高度，不挂载第二个 platform/self 浮窗。
+  if (pathname === '/agent' || pathname.startsWith('/agent/')) {
+    return (
+      <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-app text-fg">
+        <AppTopNav scrolled={false} />
+        <main className="min-h-0 flex-1 overflow-hidden">
+          <Outlet />
+        </main>
+      </div>
+    )
+  }
+
   // 后台自带半透明顶栏外壳（品牌 / 当前区域 / 搜索 / 返回工作台）；不再叠加公共工作区顶栏。
   if (pathname === '/admin' || pathname.startsWith('/admin/')) {
     return (

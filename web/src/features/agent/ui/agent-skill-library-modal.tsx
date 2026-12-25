@@ -1,13 +1,14 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { useMemo, useState } from 'react'
 import { Blocks, Check, Search, X } from 'lucide-react'
+import { useStore } from 'zustand'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Tag } from '@/shared/ui/tag'
 import { cn } from '@/shared/ui/cn'
-import { useAgentStore } from '../model/store'
+import { useAgentStore, type AgentStoreApi } from '../model/store'
 import type { SkillSummary } from '../model/types'
 
 /**
@@ -27,6 +28,7 @@ const TAB_LABEL_KEY: Record<SkillTab, MessageKey> = {
 export interface AgentSkillLibraryModalProps {
   open: boolean
   onClose: () => void
+  store?: AgentStoreApi
 }
 
 function matchesQuery(skill: SkillSummary, query: string): boolean {
@@ -35,10 +37,14 @@ function matchesQuery(skill: SkillSummary, query: string): boolean {
   return [skill.label, skill.description, skill.author ?? ''].some((field) => field.toLowerCase().includes(needle))
 }
 
-export function AgentSkillLibraryModal({ open, onClose }: AgentSkillLibraryModalProps) {
+export function AgentSkillLibraryModal({
+  open,
+  onClose,
+  store = useAgentStore,
+}: AgentSkillLibraryModalProps) {
   const t = useT()
-  const skills = useAgentStore((state) => state.skills)
-  const skillIds = useAgentStore((state) => state.skillIds)
+  const skills = useStore(store, (state) => state.skills)
+  const skillIds = useStore(store, (state) => state.skillIds)
   const [query, setQuery] = useState('')
   const [tab, setTab] = useState<SkillTab>('all')
 

@@ -13,11 +13,20 @@ Object.assign(scope, {
   HTMLInputElement: win.HTMLInputElement,
   HTMLTextAreaElement: win.HTMLTextAreaElement,
   HTMLButtonElement: win.HTMLButtonElement,
+  HTMLFormElement: win.HTMLFormElement,
+  DocumentFragment: win.DocumentFragment,
   Element: win.Element,
   Node: win.Node,
   Event: win.Event,
+  CustomEvent: win.CustomEvent,
+  EventTarget: win.EventTarget,
+  FocusEvent: win.FocusEvent,
+  PointerEvent: win.PointerEvent ?? win.MouseEvent,
   MouseEvent: win.MouseEvent,
   KeyboardEvent: win.KeyboardEvent,
+  SVGElement: win.SVGElement,
+  NodeFilter: win.NodeFilter,
+  MutationObserver: win.MutationObserver,
   getComputedStyle: win.getComputedStyle.bind(win),
   requestAnimationFrame: (callback: (time: number) => void) =>
     setTimeout(() => callback(Date.now()), 0),
@@ -34,19 +43,37 @@ scope.ResizeObserver = StubResizeObserver
 
 const originalFetch = globalThis.fetch
 let fetchCalls: string[] = []
-const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-  fetchCalls.push(`${init?.method ?? 'GET'} ${String(input)}`)
-  return await new Promise<Response>((_resolve, reject) => {
-    const signal = init?.signal
-    const abort = () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
-    if (signal?.aborted) {
-      abort()
-      return
-    }
-    signal?.addEventListener('abort', abort, { once: true })
-  })
+globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const url = String(input)
+  const method = init?.method ?? 'GET'
+  fetchCalls.push(`${method} ${url}`)
+  if (method === 'GET' && url === '/api/models') {
+    return new Response(
+      JSON.stringify([
+        {
+          id: 'm-1',
+          code: 'text-a',
+          name: 'Text A',
+          capability: 'text',
+          enabled: true,
+          sort_order: 1,
+          reasoning: { supported: true, levels: ['low', 'high'], default: 'low' },
+        },
+        {
+          id: 'm-2',
+          code: 'text-b',
+          name: 'Text B',
+          capability: 'text',
+          enabled: true,
+          sort_order: 2,
+          reasoning: { supported: false, levels: [] },
+        },
+      ]),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    )
+  }
+  throw new Error(`unexpected fetch in CreationHomeRoute test: ${method} ${url}`)
 }) as unknown as typeof fetch
-globalThis.fetch = fakeFetch
 
 afterAll(() => {
   globalThis.fetch = originalFetch
@@ -84,11 +111,11 @@ async function waitFor(check: () => boolean, timeoutMs = 8000): Promise<void> {
   }
 }
 
-async function mountRoute() {
+async function mountRoute(initialProfile: IdentityProfile | null = profile('u-1')) {
   const { act, createElement } = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query')
-  const { MemoryRouter, useLocation } = await import('react-router-dom')
+  const { MemoryRouter, Route, Routes, useLocation } = await import('react-router-dom')
   const { DeviceProvider } = await import('@/shared/device/device-context')
   const { createFakeDevicePorts } = await import('@/foundation/device')
   const { CanvasPortsProvider } = await import('@/features/canvas')
@@ -98,14 +125,17 @@ async function mountRoute() {
   await initI18n()
   await changeLocale('zh-CN')
 
-  let currentProfile = profile('u-1')
+  let currentProfile = initialProfile
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(IDENTITY_PROFILE_QUERY_KEY, currentProfile)
   const canvasPorts = { library: undefined } as unknown as CanvasSessionPorts
 
   let currentPath = ''
+  let currentState: unknown = null
   function LocationProbe() {
-    currentPath = useLocation().pathname
+    const loc = useLocation()
+    currentPath = loc.pathname
+    currentState = loc.state
     return null
   }
 
@@ -132,7 +162,15 @@ async function mountRoute() {
                   MemoryRouter,
                   { initialEntries: ['/'] },
                   createElement(LocationProbe),
-                  createElement(CreationHomeRoute),
+                  createElement(
+                    Routes,
+                    null,
+                    createElement(Route, { path: '/', element: createElement(CreationHomeRoute) }),
+                    createElement(Route, {
+                      path: '/agent/new',
+                      element: createElement('div', { 'data-agent-new-sentinel': '' }),
+                    }),
+                  ),
                 ),
               ),
             ),
@@ -172,7 +210,6 @@ async function mountRoute() {
   return {
     host,
     client,
-    currentProfile: () => currentProfile,
     setProfile: async (userId: string) => {
       currentProfile = profile(userId)
       await act(async () => {
@@ -183,6 +220,7 @@ async function mountRoute() {
     typePrompt,
     clickSend,
     path: () => currentPath,
+    state: () => currentState,
     cleanup: async () => {
       await act(async () => {
         root.unmount()
@@ -193,59 +231,51 @@ async function mountRoute() {
   }
 }
 
-describe('CreationHomeRoute 首页 Agent 两态', () => {
-  test('landing 发送 → 原地渲染 AgentHomeConversation，URL 保持 /；exit 回 landing', async () => {
-    const page = await mountRoute()
+describe('CreationHomeRoute 首页入口跳 /agent/new', () => {
+  test('已登录发送 → 只请求公开 GET /api/models，并携带 { prompt, idempotencyKey, accountScope, modelId, reasoningLevel }', async () => {
+    const page = await mountRoute(profile('u-1'))
     try {
-      await waitFor(() => page.host.querySelector('textarea') !== null)
-      expect(page.host.querySelector('[data-agent-home-conversation]')).toBeNull()
-      expect(page.path()).toBe('/')
-
-      await page.typePrompt('  hello  ')
-      await page.clickSend()
-      await waitFor(() => page.host.querySelector('[data-agent-home-conversation]') !== null)
-      expect(page.host.querySelector('[data-agent-home-conversation]')).not.toBeNull()
-      expect(page.path()).toBe('/')
-      await waitFor(() =>
-        fetchCalls.some((call) => call.includes('/agent/conversations/messages')),
-      )
-
-      const newButton = page.host.querySelector(
-        'button[aria-label="新建对话"]',
-      ) as HTMLButtonElement | null
-      expect(newButton).not.toBeNull()
-      const { act } = await import('react')
-      await act(async () => {
-        newButton?.click()
+      await waitFor(() => {
+        const trigger = page.host.querySelector('[aria-label="对话模型"]') as HTMLButtonElement | null
+        return trigger !== null && trigger.disabled === false
       })
-      await waitFor(() => page.host.querySelector('[data-agent-home-conversation]') === null)
-      await waitFor(() => page.host.querySelector('textarea') !== null)
-      expect(page.host.querySelector('[data-agent-home-conversation]')).toBeNull()
-      expect(page.path()).toBe('/')
+      await page.typePrompt('  hello agent  ')
+      await page.clickSend()
+      await waitFor(() => page.path() === '/agent/new')
+      expect(page.host.querySelector('[data-agent-new-sentinel]')).not.toBeNull()
+      expect(page.state()).toMatchObject({
+        prompt: 'hello agent',
+        accountScope: 'u-1',
+        modelId: 'text-a',
+        reasoningLevel: 'off',
+      })
+      const start = page.state() as { idempotencyKey?: string }
+      expect(typeof start.idempotencyKey).toBe('string')
+      expect((start.idempotencyKey ?? '').length).toBeGreaterThan(0)
+      expect(fetchCalls).toEqual(['GET /api/models'])
     } finally {
       await page.cleanup()
     }
   })
 
-  test('账号 scope 变化清空 pending 回 landing', async () => {
-    const page = await mountRoute()
+  test('未登录发送 → 停留 / 并保留草稿，仅允许公开 GET /api/models（不发起会话请求）', async () => {
+    const page = await mountRoute(null)
     try {
       await waitFor(() => page.host.querySelector('textarea') !== null)
-      await page.typePrompt('hello')
+      await page.typePrompt('游客草稿')
       await page.clickSend()
-      await waitFor(() => page.host.querySelector('[data-agent-home-conversation]') !== null)
-
-      await page.setProfile('u-2')
-      await waitFor(() => page.host.querySelector('[data-agent-home-conversation]') === null)
-      await waitFor(() => page.host.querySelector('textarea') !== null)
-      expect(page.host.querySelector('[data-agent-home-conversation]')).toBeNull()
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      expect(page.path()).toBe('/')
+      const textarea = page.host.querySelector('textarea') as HTMLTextAreaElement | null
+      expect(textarea?.value).toBe('游客草稿')
+      expect(fetchCalls).toEqual(['GET /api/models'])
     } finally {
       await page.cleanup()
     }
   })
 
   test('landing 草稿在账号 profile 刷新时保持', async () => {
-    const page = await mountRoute()
+    const page = await mountRoute(profile('u-1'))
     try {
       await waitFor(() => page.host.querySelector('textarea') !== null)
       await page.typePrompt('保留草稿')

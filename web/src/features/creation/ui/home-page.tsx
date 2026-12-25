@@ -1,6 +1,10 @@
 import type { PublicAppearance } from '@/capabilities/policysettings'
 import type { CanvasLibraryPorts } from '@/features/canvas'
 import { useHomeAgentEntry } from '../hooks/use-home-agent-entry'
+import type {
+  HomeAgentModelOption,
+  HomeAgentStartOptions,
+} from '../model/home-agent-model'
 import { HomeFooter } from './landing/home-footer'
 import { LandingHero } from './landing/hero-composer'
 import { RecentCanvases } from './landing/recent-canvases'
@@ -13,6 +17,7 @@ import { RecentCanvases } from './landing/recent-canvases'
 export function HomePage({
   onRequireAuth,
   onStartAgentConversation,
+  modelOptions,
   appearance,
   canvasLibrary,
   onOpenCanvas,
@@ -20,7 +25,8 @@ export function HomePage({
   greetingName,
 }: {
   onRequireAuth?: () => boolean | Promise<boolean>
-  onStartAgentConversation?: (prompt: string) => void
+  onStartAgentConversation?: (prompt: string, options?: HomeAgentStartOptions) => void
+  modelOptions?: readonly HomeAgentModelOption[]
   appearance?: PublicAppearance
   canvasLibrary?: CanvasLibraryPorts
   onOpenCanvas?: (canvasId: string) => void
@@ -28,6 +34,7 @@ export function HomePage({
   greetingName?: string
 }) {
   const entry = useHomeAgentEntry({
+    models: modelOptions,
     onRequireAuth,
     onStart: onStartAgentConversation ?? (() => undefined),
   })

@@ -115,6 +115,13 @@ describe('createAgentCapabilityPorts', () => {
               created_at: '2026-12-20T00:00:00Z',
               updated_at: '2026-12-20T00:01:00Z',
             }),
+            session({
+              id: 's-archived',
+              title: 'Archived',
+              status: 'archived',
+              created_at: '2026-12-20T00:00:00Z',
+              updated_at: '2026-12-20T00:02:00Z',
+            }),
           ],
           next_cursor: 'ignored-by-ui',
         }
@@ -1161,5 +1168,168 @@ describe('createAgentCapabilityPorts', () => {
     expect(removed?.revision).toBe(7)
     expect(removed?.items.map((item) => item.id)).toEqual(['m3'])
     expect(queueCalls[3]).toBe('delete:s1:m1:6')
+  })
+
+  test('loadSession 校验主读轴并共享快照装载：非终态 run 保留、终态省略、404/403 直接抛错', async () => {
+    const requestedIds: string[] = []
+    const activePorts = createAgentCapabilityPorts(
+      makeManagement({
+        async getSession(sessionId) {
+          requestedIds.push(sessionId)
+          return session({ id: sessionId })
+        },
+        async sessionHistory() {
+          return { runs: [run({ id: 'r-live', status: 'running', latest_seq: 4 })] }
+        },
+        async getRun(runId) {
+          return { run: run({ id: runId, status: 'running', latest_seq: 4 }), approvals: [] }
+        },
+        async sessionMessages() {
+          return {
+            messages: [
+              {
+                id: 'm1',
+                session_id: 's-live',
+                kind: 'user',
+                author: 'user',
+                text: 'hello',
+                created_at: '2026-12-20T00:00:00Z',
+              },
+              {
+                id: 'run:r-live',
+                session_id: 's-live',
+                kind: 'assistant',
+                author: 'agent',
+                text: 'partial',
+                created_at: '2026-12-20T00:00:01Z',
+                run_id: 'r-live',
+                run_status: 'running',
+              },
+            ],
+          }
+        },
+        async getSessionContext(sessionId) {
+          return {
+            session_id: sessionId,
+            measured: true,
+            used: 120,
+            budget: 1000,
+            remaining: 880,
+            cache_hit_ratio: 0.5,
+            source: 'provider',
+          }
+        },
+      }),
+      { accountScope: 'u1' },
+    )
+    const liveSnap = await activePorts.transport.loadSession?.('s-live')
+    expect(requestedIds).toEqual(['s-live'])
+    expect(liveSnap?.sessionId).toBe('s-live')
+    expect(liveSnap?.run).toMatchObject({ runId: 'r-live', status: 'running' })
+    expect(liveSnap?.messages.map((m) => m.id)).toEqual(['m1'])
+    expect(liveSnap?.context).toMatchObject({ measured: true, used: 120, budget: 1000, remaining: 880 })
+
+    const donePorts = createAgentCapabilityPorts(
+      makeManagement({
+        async getSession(sessionId) {
+          return session({ id: sessionId })
+        },
+        async sessionHistory() {
+          return { runs: [run({ id: 'r-done', status: 'succeeded' })] }
+        },
+        async getRun(runId) {
+          return { run: run({ id: runId, status: 'succeeded' }), approvals: [] }
+        },
+      }),
+      { accountScope: 'u1' },
+    )
+    const doneSnap = await donePorts.transport.loadSession?.('s-done')
+    expect(doneSnap?.sessionId).toBe('s-done')
+    expect(doneSnap?.run).toBeUndefined()
+
+    const notFoundPorts = createAgentCapabilityPorts(
+      makeManagement({
+        async getSession() {
+          throw { kind: 'not_found', status: 404, code: 'not_found', message: 'missing session' }
+        },
+      }),
+      { accountScope: 'u1' },
+    )
+    await expect(notFoundPorts.transport.loadSession?.('s-missing')).rejects.toMatchObject({
+      kind: 'not_found',
+      status: 404,
+    })
+
+    const forbiddenPorts = createAgentCapabilityPorts(
+      makeManagement({
+        async getSession() {
+          throw { kind: 'forbidden', status: 403, code: 'forbidden', message: 'no access' }
+        },
+      }),
+      { accountScope: 'u1' },
+    )
+    await expect(forbiddenPorts.transport.loadSession?.('s-denied')).rejects.toMatchObject({
+      kind: 'forbidden',
+      status: 403,
+    })
+  })
+
+  test('getTrace 映射统计与轨迹行', async () => {
+    const ports = createAgentCapabilityPorts(
+      makeManagement({
+        async getSessionTrace(sessionId) {
+          expect(sessionId).toBe('s-trace')
+          return {
+            session_id: sessionId,
+            scope: 'run_total',
+            rows: [
+              {
+                id: 'trace-1',
+                run_id: 'r1',
+                model_id: 'text-a',
+                used: 300,
+                input_tokens: 280,
+                output_tokens: 20,
+                cached_tokens: 70,
+                cache_hit_ratio: 0.25,
+                at: '2026-12-20T00:02:00Z',
+                phase: 'after',
+              },
+            ],
+            stats: {
+              requests: 1,
+              total_used: 300,
+              cache_hit_ratio: 0.25,
+              recent_input_tokens: 280,
+              recent_cache_hit_ratio: 0.25,
+            },
+          }
+        },
+      }),
+      { accountScope: 'u1' },
+    )
+    const trace = await ports.transport.getTrace?.('s-trace')
+    expect(trace).toEqual({
+      stats: {
+        requests: 1,
+        totalUsed: 300,
+        cacheHitRatio: 0.25,
+        recentInputTokens: 280,
+        recentCacheHitRatio: 0.25,
+      },
+      rows: [
+        {
+          id: 'trace-1',
+          modelId: 'text-a',
+          used: 300,
+          cached: 70,
+          at: Date.parse('2026-12-20T00:02:00Z'),
+          phase: 'after',
+          cacheHitRatio: 0.25,
+          inputTokens: 280,
+          runId: 'r1',
+        },
+      ],
+    })
   })
 })

@@ -4,6 +4,7 @@ import { NotFound, RouteError } from './pages/errors'
 import { ReferralRoute } from './routes/affiliate-route'
 import { SettingsRoute } from './routes/account-route'
 import { AdminRoute } from './routes/admin-route'
+import { AgentRoute } from './routes/agent-route'
 import { AssetsRoute } from './routes/assets-route'
 import {
   ForgotPasswordRoute,
@@ -50,6 +51,9 @@ export const router = createBrowserRouter([
     children: [
       { index: true, element: <CreationHomeRoute />, handle: { feature: 'creation' } },
       { path: 'create', element: <CreationSessionRoute />, handle: { feature: 'creation' } },
+      { path: 'agent', element: <AgentRoute />, handle: { feature: 'agent' } },
+      { path: 'agent/new', element: <AgentRoute />, handle: { feature: 'agent' } },
+      { path: 'agent/:sessionId', element: <AgentRoute />, handle: { feature: 'agent' } },
       { path: 'canvas', element: <CanvasLibraryRoute />, handle: { feature: 'canvas' } },
       { path: 'canvas/:canvasId', element: <CanvasRoute />, handle: { feature: 'canvas' } },
       { path: 'assets', element: <AssetsRoute />, handle: { feature: 'assets' } },

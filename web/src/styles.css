@@ -5,8 +5,8 @@
 @import "@fontsource-variable/noto-sans-sc";
 @import "@fontsource-variable/noto-serif-sc";
 @import "@fontsource-variable/jetbrains-mono";
-@import "./styles/legacy-visual.css";
 @import "tailwindcss" source("../src");
+@import "./styles/legacy-visual.css";
 
 /* 深色主题由 `html.dark` 决定（唯一开关），不跟随系统 `prefers-color-scheme`：
    `system` 档在 theme-provider 里被解析成具体档位后落到同一个 class 上。 */

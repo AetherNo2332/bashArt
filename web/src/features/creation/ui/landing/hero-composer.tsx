@@ -1,8 +1,9 @@
-import { ArrowUp } from 'lucide-react'
+import { ArrowUp, FolderOpen, ImagePlus, Plus } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
-import { cn } from '@/shared/ui/cn'
+import { Dropdown, DropdownItem } from '@/shared/ui/dropdown'
 import { InputBezel, PromptInput, PromptInputActions, PromptInputTextarea } from '@/shared/ui/prompt-input'
+import { Select } from '@/shared/ui/select'
 import { SpotlightSurface } from '@/shared/ui/spotlight-surface'
 import type { HomeAgentEntry } from '../../hooks/use-home-agent-entry'
 
@@ -90,7 +91,7 @@ export function LandingHero({
             onSubmit={() => {
               if (entry.canSend) void entry.submit()
             }}
-            className="w-full p-4"
+            className="w-full p-4 pb-3"
           >
             <PromptInputTextarea
               placeholder={t('creation.home.inputPlaceholder')}
@@ -99,23 +100,80 @@ export function LandingHero({
               className="min-h-16 px-1.5 py-1 text-heading leading-relaxed text-fg placeholder:text-faint"
             />
 
-            <PromptInputActions className="mt-2 flex flex-wrap items-center justify-end gap-2 pt-1">
-              <Button
-                variant={entry.canSend ? 'default' : 'outline'}
-                size="icon-sm"
-                disabled={!entry.canSend}
-                aria-label={t('creation.home.send')}
-                title={t('creation.home.send')}
-                className={cn(
-                  'size-8 rounded-lg transition-colors',
-                  entry.canSend ? 'bg-accent text-accent-fg' : 'border-line bg-sunken text-muted',
-                )}
-                onClick={() => {
-                  void entry.submit()
-                }}
-              >
-                <ArrowUp className="size-3.5" />
-              </Button>
+            <PromptInputActions
+              className="mt-2 flex min-w-0 items-center gap-2 pt-1"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5">
+                <Dropdown
+                  side="top"
+                  trigger={
+                    <button
+                      type="button"
+                      aria-label={t('creation.home.add')}
+                      title={t('creation.home.add')}
+                      className="grid size-7 shrink-0 place-items-center rounded-full border-0 bg-control-surface p-0 text-muted transition-colors duration-[var(--motion-dur-fast)] ease-out hover:bg-control-surface-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bc-focus)]"
+                    >
+                      <Plus className="size-4" aria-hidden="true" />
+                    </button>
+                  }
+                >
+                  <DropdownItem disabled>
+                    <span className="inline-flex items-center gap-2">
+                      <ImagePlus className="size-3.5" aria-hidden="true" />
+                      {t('creation.home.menu.upload')}
+                    </span>
+                  </DropdownItem>
+                  <DropdownItem disabled>
+                    <span className="inline-flex items-center gap-2">
+                      <FolderOpen className="size-3.5" aria-hidden="true" />
+                      {t('creation.home.menu.assets')}
+                    </span>
+                  </DropdownItem>
+                </Dropdown>
+
+                <Select
+                  value={entry.modelId}
+                  options={entry.models.map((model) => ({ value: model.id, label: model.label }))}
+                  disabled={entry.models.length === 0}
+                  placeholder={
+                    entry.models.length === 0
+                      ? t('creation.home.modelUnavailable')
+                      : t('creation.home.modelPlaceholder')
+                  }
+                  onValueChange={entry.setModelId}
+                  aria-label={t('creation.home.model')}
+                  className="h-7! w-auto! min-w-0! max-w-56! border-0! bg-transparent! px-2! text-caption! font-medium!"
+                />
+
+                <Select
+                  value={entry.reasoningLevel}
+                  options={entry.reasoningOptions.map((option) => ({
+                    value: option.value,
+                    label: t(option.labelKey),
+                  }))}
+                  disabled={entry.models.length === 0}
+                  onValueChange={entry.setReasoningLevel}
+                  aria-label={t('creation.home.reasoning')}
+                  className="h-7! w-auto! min-w-0! shrink-0! gap-1! whitespace-nowrap rounded-full! border-0! bg-control-surface! px-2.5! text-label! text-muted! hover:bg-control-surface-hover! hover:text-fg! [&>svg]:size-3!"
+                />
+              </div>
+
+              <div className="flex shrink-0 items-center justify-end gap-2">
+                <Button
+                  variant="default"
+                  size="icon-sm"
+                  disabled={!entry.canSend}
+                  aria-label={t('creation.home.send')}
+                  title={t('creation.home.send')}
+                  className="size-8 shrink-0 rounded-full"
+                  onClick={() => {
+                    void entry.submit()
+                  }}
+                >
+                  <ArrowUp className="size-4" aria-hidden="true" />
+                </Button>
+              </div>
             </PromptInputActions>
           </PromptInput>
         </InputBezel>

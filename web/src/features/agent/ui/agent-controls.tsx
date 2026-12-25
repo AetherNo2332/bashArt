@@ -106,7 +106,7 @@ export function AgentControls(props: AgentControlsProps) {
         />
       ) : null}
 
-      {enabled('permissions') ? (
+      {enabled('permissions') && availablePermissions.length > 0 ? (
         <Dropdown
           align="end"
           trigger={

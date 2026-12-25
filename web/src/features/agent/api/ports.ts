@@ -79,6 +79,10 @@ export interface AgentEventSubscriptionOptions {
 export interface AgentTransport {
   /** 打开 / 恢复会话；能力探测随会话快照一并返回。 */
   openSession(declaration: AgentPanelDeclaration, signal?: AbortSignal): Promise<AgentSessionSnapshot>
+  /** 按指定 sessionId 加载会话快照；404/403 须直接抛错，不伪造空会话。 */
+  loadSession?(sessionId: string, signal?: AbortSignal): Promise<AgentSessionSnapshot>
+  /** 一次性读取会话轨迹统计与行（用于切到轨迹视图或 run 终态后按需刷新）。 */
+  getTrace?(sessionId: string, signal?: AbortSignal): Promise<{ stats: AgentTraceStats; rows: AgentTraceRow[] }>
   /** 提交一条运行请求。 */
   sendMessage(sessionId: string, request: AgentRunRequest, signal?: AbortSignal): Promise<AgentReceipt>
   /**

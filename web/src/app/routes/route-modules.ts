@@ -1,4 +1,4 @@
-import { createElement, useMemo, type ComponentType, type ReactNode } from 'react'
+import { createElement, useEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react'
 import { createAccountCapabilityPorts } from '../adapters/account-capability-ports'
 import { createAdminCapabilityPorts } from '../adapters/admin-capability-ports'
 import { createAssetsCapabilityPorts } from '../adapters/assets-capability-ports'
@@ -10,13 +10,17 @@ import { createPaymentAdminPorts } from '../adapters/payment-admin-ports'
 import { createWorkbenchCapabilityPorts } from '../adapters/workbench-capability-ports'
 import { useIdentitySession } from '../providers/identity-session'
 import type {
-  AgentHomeConversationProps,
+  AgentPageHostProps,
   AgentPanelBindings,
   AgentPanelDeclaration,
   AgentPorts,
 } from '@/features/agent'
 import type { CanvasLibraryPorts } from '@/features/canvas'
-import type { CreationPorts } from '@/features/creation'
+import type {
+  CreationPorts,
+  HomeAgentModelOption,
+  HomeAgentStartOptions,
+} from '@/features/creation'
 import type { SkillIdePageProps, SkillsPageProps } from '@/features/skills'
 import type { TasksPageProps } from '@/features/tasks'
 import type { PublicAppearance } from '@/capabilities/policysettings'
@@ -42,12 +46,22 @@ function componentFrom<K extends FeatureKey, P extends object>(
 type CreationPageProps = {
   ports?: CreationPorts
   onRequireAuth?: () => boolean | Promise<boolean>
-  onStartAgentConversation?: (prompt: string) => void
+  onStartAgentConversation?: (prompt: string, options?: HomeAgentStartOptions) => void
+  modelOptions?: readonly HomeAgentModelOption[]
   appearance?: PublicAppearance
   canvasLibrary?: CanvasLibraryPorts
   onOpenCanvas?: (canvasId: string) => void
   onBrowseCanvases?: () => void
   greetingName?: string
+}
+
+async function loadPublicTextModels(signal: AbortSignal): Promise<HomeAgentModelOption[]> {
+  const [{ appAgentAdapter }, { toAgentPublicModelOptions }] = await Promise.all([
+    import('../adapters/agent-runtime'),
+    import('../adapters/agent-capability-ports'),
+  ])
+  const models = await appAgentAdapter.listModels(signal)
+  return toAgentPublicModelOptions(models)
 }
 
 async function loadDramaPorts() {
@@ -60,11 +74,25 @@ async function loadDramaPorts() {
 export const CreationHomePage = componentFrom<'creation', CreationPageProps>('creation', async (module) => {
   return function CreationHomePageWithSession(props) {
     const { profile } = useIdentitySession()
+    const [loadedModels, setLoadedModels] = useState<readonly HomeAgentModelOption[]>([])
+    useEffect(() => {
+      if (props.modelOptions !== undefined) return
+      const controller = new AbortController()
+      void loadPublicTextModels(controller.signal)
+        .then((models) => {
+          if (!controller.signal.aborted) setLoadedModels(models)
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setLoadedModels([])
+        })
+      return () => controller.abort()
+    }, [props.modelOptions])
     const displayName =
       (typeof profile?.display_name === 'string' ? profile.display_name.trim() : '') ||
       (typeof profile?.username === 'string' ? profile.username.trim() : '')
     return createElement(module.HomePage, {
       ...props,
+      modelOptions: props.modelOptions ?? loadedModels,
       greetingName: props.greetingName ?? (displayName || undefined),
     })
   }
@@ -368,7 +396,7 @@ type AgentPanelHostProps = {
   bindings?: AgentPanelBindings
 }
 
-type AgentHomeConversationRouteProps = Omit<AgentHomeConversationProps, 'ports'> & {
+type AgentPageHostRouteProps = Omit<AgentPageHostProps, 'ports'> & {
   ports?: AgentPorts
 }
 
@@ -411,18 +439,18 @@ export const AgentPanelHost = componentFrom<'agent', AgentPanelHostProps>('agent
 })
 
 /**
- * 首页整页对话：与 AgentPanelHost 共用同一生产端口装配；
+ * 整页 Agent 工作区：与 AgentPanelHost 共用同一生产端口装配；
  * 页面本身使用局部 store，与悬浮面板全局单例隔离。
  */
-export const AgentHomeConversation = componentFrom<'agent', AgentHomeConversationRouteProps>(
+export const AgentPageHost = componentFrom<'agent', AgentPageHostRouteProps>(
   'agent',
   async (module) => {
     const deps = await loadAgentProductionDeps()
-    return function AgentHomeConversationWithPorts(props) {
+    return function AgentPageHostWithPorts(props) {
       const { profile } = useIdentitySession()
       const accountScope = profile?.user_id ?? ''
       const productionPorts = useAgentProductionPorts(deps, accountScope)
-      return createElement(module.AgentHomeConversation, {
+      return createElement(module.AgentPageHost, {
         ...props,
         ports: props.ports ?? productionPorts,
       })
@@ -483,7 +511,7 @@ const FEATURE_PAGES: Readonly<Record<FeatureKey, readonly Preloadable[]>> = {
   account: [SettingsPage],
   affiliate: [ReferralPage],
   admin: [AdminPage],
-  agent: [AgentPanelHost, AgentHomeConversation],
+  agent: [AgentPanelHost, AgentPageHost],
   auth: [LoginPage, RegisterPage, ForgotPasswordPage, OAuthCallbackPage, ShareCanvasScene, AuthDialogHost],
 }
 

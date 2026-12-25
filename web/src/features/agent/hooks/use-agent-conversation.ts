@@ -20,6 +20,8 @@ import {
 } from '../model/run-stream'
 import { canSubmitText } from '../model/send-mode'
 import { useAgentStore, type AgentStoreApi } from '../model/store'
+import { emptyContextUsage } from '../model/context-usage'
+import { classifyLoadSessionError } from './use-agent-data'
 import type {
   AgentEvent,
   AgentMessage,
@@ -105,6 +107,11 @@ export interface AgentConversationActions {
   toggleSkill: (id: string) => void
 
   deleteSession: (sessionId: string) => void
+  switchSession: (sessionId: string) => void
+  renameSession: (sessionId: string, title: string) => void
+  archiveSession: (sessionId: string) => void
+  refreshTrace: () => void
+  traceLoading: boolean
 }
 
 function errorDetail(error: unknown): string {
@@ -157,8 +164,10 @@ export function useAgentConversation(args: {
   declaration: AgentPanelDeclaration | null
   /** 业务域目标对象 id；缺省时回落到声明的 scope.id（例如画布路由的 canvasId）。 */
   scopeId?: string
-  /** 注入独立 store（首页页面面）；缺省沿用全局单例（悬浮面板）。 */
+  /** 注入独立 store（整页工作区）；缺省沿用全局单例（悬浮面板）。 */
   store?: AgentStoreApi
+  /** 删除或归档当前激活会话成功后的可选回调（整页壳用于回跳 /agent/new）。 */
+  onActiveSessionRemoved?: () => void
 }): AgentConversationActions {
   const t = useT()
   const conversationStore = args.store ?? useAgentStore
@@ -199,6 +208,11 @@ export function useAgentConversation(args: {
   const setPermissionMode = useStore(conversationStore, (state) => state.setPermissionMode)
   const toggleSkill = useStore(conversationStore, (state) => state.toggleSkill)
   const setSessions = useStore(conversationStore, (state) => state.setSessions)
+  const setContext = useStore(conversationStore, (state) => state.setContext)
+  const setCapabilities = useStore(conversationStore, (state) => state.setCapabilities)
+  const setTrace = useStore(conversationStore, (state) => state.setTrace)
+  const setDataLoading = useStore(conversationStore, (state) => state.setDataLoading)
+  const setDataError = useStore(conversationStore, (state) => state.setDataError)
 
   const connected = !isUnavailableTransport(args.ports.transport)
 
@@ -210,16 +224,20 @@ export function useAgentConversation(args: {
   adapterRef.current = args.adapter
   const declarationRef = useRef(args.declaration)
   declarationRef.current = args.declaration
+  const onActiveSessionRemovedRef = useRef(args.onActiveSessionRemoved)
+  onActiveSessionRemovedRef.current = args.onActiveSessionRemoved
 
   const mountedRef = useRef(true)
   const sendingRef = useRef(false)
   const stoppingRef = useRef(false)
+  const sessionGenRef = useRef(0)
 
   const [sending, setSending] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [queueBusy, setQueueBusy] = useState(false)
   const [queueError, setQueueError] = useState<string | null>(null)
   const [approvalSubmitting, setApprovalSubmitting] = useState(false)
+  const [traceLoading, setTraceLoading] = useState(false)
   const [runRetryNonce, setRunRetryNonce] = useState(0)
 
   const streamRef = useRef<{ runId: string; controller: AbortController } | null>(null)
@@ -241,17 +259,49 @@ export function useAgentConversation(args: {
   const queueAbortRef = useRef<AbortController | null>(null)
   const cancelAbortRef = useRef<AbortController | null>(null)
   const approvalAbortRef = useRef<AbortController | null>(null)
+  const switchAbortRef = useRef<AbortController | null>(null)
+  const traceAbortRef = useRef<AbortController | null>(null)
+  const sessionActionAbortRef = useRef<AbortController | null>(null)
 
-  // 账号范围切换：清掉旧账号的 run / 队列跟踪缓存（会话态由 surface 重置）。
+  const abortSessionRequests = () => {
+    sessionGenRef.current += 1
+    streamRef.current?.controller.abort()
+    streamRef.current = null
+    sendAbortRef.current?.abort()
+    discoveryAbortRef.current?.abort()
+    queueAbortRef.current?.abort()
+    cancelAbortRef.current?.abort()
+    approvalAbortRef.current?.abort()
+    switchAbortRef.current?.abort()
+    traceAbortRef.current?.abort()
+    handledRunIdsRef.current.clear()
+    streamCursorRef.current = { runId: null, seq: 0, afterTool: false }
+    retryRequestedRef.current = null
+    attachRunRef.current = null
+    expectMoreRunsRef.current = false
+    queueRevisionRef.current = null
+    queueLoadedForRef.current = ''
+    sendingRef.current = false
+    stoppingRef.current = false
+    if (mountedRef.current) {
+      setSending(false)
+      setStopping(false)
+      setQueueBusy(false)
+      setApprovalSubmitting(false)
+      setTraceLoading(false)
+      setQueueError(null)
+    }
+    setQueuePaused(false)
+  }
+
+  // 账号范围切换：清掉旧账号的 run / 队列 / 在途请求跟踪缓存（会话态由宿主重置）。
   const scopeRef = useRef(args.ports.accountScope)
   useEffect(() => {
     if (scopeRef.current === args.ports.accountScope) return
     scopeRef.current = args.ports.accountScope
-    handledRunIdsRef.current = new Set()
-    expectMoreRunsRef.current = false
-    queueRevisionRef.current = null
-    queueLoadedForRef.current = ''
-    setQueuePaused(false)
+    sessionActionAbortRef.current?.abort()
+    abortSessionRequests()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [args.ports.accountScope])
 
   useEffect(() => {
@@ -264,6 +314,9 @@ export function useAgentConversation(args: {
       queueAbortRef.current?.abort()
       cancelAbortRef.current?.abort()
       approvalAbortRef.current?.abort()
+      switchAbortRef.current?.abort()
+      traceAbortRef.current?.abort()
+      sessionActionAbortRef.current?.abort()
     }
   }, [])
 
@@ -333,15 +386,15 @@ export function useAgentConversation(args: {
     setMessages(next)
   }
 
-  const refreshQueue = async (sid: string, signal?: AbortSignal): Promise<void> => {
+  const refreshQueue = async (sid: string, signal?: AbortSignal, gen = sessionGenRef.current): Promise<void> => {
     const transport = transportRef.current
     if (!sid || typeof transport.getQueue !== 'function') return
     try {
       const view = await transport.getQueue(sid, signal)
-      if (signal?.aborted || !mountedRef.current) return
+      if (signal?.aborted || !mountedRef.current || gen !== sessionGenRef.current) return
       applyQueueView(view)
     } catch (error) {
-      if (signal?.aborted || isAbortLike(error) || !mountedRef.current) return
+      if (signal?.aborted || isAbortLike(error) || !mountedRef.current || gen !== sessionGenRef.current) return
       setQueueError(tRef.current('agent.error.queueSyncFailed'))
     }
   }
@@ -359,12 +412,12 @@ export function useAgentConversation(args: {
       })
   }
 
-  const refreshRunDetail = async (targetRunId: string): Promise<AgentRunDetail | null> => {
+  const refreshRunDetail = async (targetRunId: string, gen = sessionGenRef.current): Promise<AgentRunDetail | null> => {
     const transport = transportRef.current
     if (typeof transport.getRun !== 'function') return null
     try {
       const detail = await transport.getRun(targetRunId)
-      if (!mountedRef.current) return detail
+      if (!mountedRef.current || gen !== sessionGenRef.current) return detail
       if (detail.approval) setApproval(detail.approval)
       setRunStatus(detail.run.status)
       return detail
@@ -421,10 +474,11 @@ export function useAgentConversation(args: {
     targetRunId: string,
     signal: AbortSignal,
     error: unknown,
+    gen = sessionGenRef.current,
   ): Promise<void> => {
-    if (signal.aborted || !mountedRef.current) return
-    const detail = await refreshRunDetail(targetRunId)
-    if (!mountedRef.current) return
+    if (signal.aborted || !mountedRef.current || gen !== sessionGenRef.current) return
+    const detail = await refreshRunDetail(targetRunId, gen)
+    if (signal.aborted || !mountedRef.current || gen !== sessionGenRef.current) return
     if (detail && isTerminalRunStatus(detail.run.status)) {
       // getRun 返回真实终态：按权威 run 状态收尾，不猜文本 / 不伪造 SSE 帧。
       applyTerminalFromDetail(detail)
@@ -448,6 +502,7 @@ export function useAgentConversation(args: {
     afterSeq: number | null,
   ): Promise<void> => {
     const transport = transportRef.current
+    const gen = sessionGenRef.current
     const sid = conversationStore.getState().sessionId
     const cursor = streamCursorRef.current
     let afterTool = cursor.runId === targetRunId && afterSeq !== null ? cursor.afterTool : false
@@ -458,7 +513,7 @@ export function useAgentConversation(args: {
         runId: targetRunId,
         afterSeq,
       })) {
-        if (signal.aborted) return
+        if (signal.aborted || gen !== sessionGenRef.current) return
         const state = conversationStore.getState()
         const result = applyRunEvent(state.messages, event, {
           afterTool,
@@ -479,23 +534,23 @@ export function useAgentConversation(args: {
         }
         if (result.messages !== state.messages) setMessages(result.messages)
         if (result.approval !== undefined) setApproval(result.approval)
-        if (result.needsApprovalRefresh) void refreshRunDetail(targetRunId)
+        if (result.needsApprovalRefresh) void refreshRunDetail(targetRunId, gen)
         if (result.terminal) {
           sawTerminal = true
           break
         }
       }
     } catch (error) {
-      if (signal.aborted || isAbortLike(error)) return
-      await handleStreamInterrupted(targetRunId, signal, error)
+      if (signal.aborted || isAbortLike(error) || gen !== sessionGenRef.current) return
+      await handleStreamInterrupted(targetRunId, signal, error, gen)
       return
     }
-    if (signal.aborted) return
+    if (signal.aborted || gen !== sessionGenRef.current) return
     if (sawTerminal) {
       handleRunFinished(targetRunId)
       return
     }
-    await handleStreamInterrupted(targetRunId, signal, undefined)
+    await handleStreamInterrupted(targetRunId, signal, undefined, gen)
   }
 
   const attachRun = (run: AgentRunSummary): void => {
@@ -578,29 +633,98 @@ export function useAgentConversation(args: {
   }, [connected, runId, runRetryNonce])
 
   const resetConversation = () => {
-    streamRef.current?.controller.abort()
-    sendAbortRef.current?.abort()
-    discoveryAbortRef.current?.abort()
-    queueAbortRef.current?.abort()
-    cancelAbortRef.current?.abort()
-    approvalAbortRef.current?.abort()
-    handledRunIdsRef.current.clear()
-    streamCursorRef.current = { runId: null, seq: 0, afterTool: false }
-    retryRequestedRef.current = null
-    expectMoreRunsRef.current = false
-    queueRevisionRef.current = null
-    queueLoadedForRef.current = ''
-    sendingRef.current = false
-    stoppingRef.current = false
-    if (mountedRef.current) {
-      setSending(false)
-      setStopping(false)
-      setQueueBusy(false)
-      setApprovalSubmitting(false)
-      setQueueError(null)
-    }
-    setQueuePaused(false)
+    abortSessionRequests()
+    setDataLoading(false)
+    setDataError(null)
     resetConversationStore()
+  }
+
+  const switchSession = (targetSessionId: string) => {
+    const trimmed = targetSessionId.trim()
+    if (!connected || trimmed === '') return
+    abortSessionRequests()
+    const gen = sessionGenRef.current
+    setSessionId('')
+    setRun(null, null)
+    setDraft('')
+    setMessages([])
+    setQueue([])
+    setApproval(null)
+    setContext(emptyContextUsage())
+    setTrace({ requests: 0, totalUsed: 0, cacheHitRatio: null }, [])
+    setDataError(null)
+
+    const transport = transportRef.current
+    if (typeof transport.loadSession !== 'function') {
+      setDataError('open-session')
+      setDataLoading(false)
+      return
+    }
+    setDataLoading(true)
+    const controller = new AbortController()
+    switchAbortRef.current = controller
+    void transport
+      .loadSession(trimmed, controller.signal)
+      .then((snapshot) => {
+        if (controller.signal.aborted || !mountedRef.current || gen !== sessionGenRef.current) return
+        setDataLoading(false)
+        setDataError(null)
+        setSessionId(snapshot.sessionId)
+        setMessages(snapshot.messages)
+        setApproval(snapshot.approval)
+        setContext(snapshot.context)
+        setCapabilities(snapshot.capabilities)
+        setTrace(snapshot.trace.stats, snapshot.trace.rows)
+        if (snapshot.run && !isTerminalRunStatus(snapshot.run.status)) {
+          attachRun(snapshot.run)
+          setRunRetryNonce((value) => value + 1)
+        } else {
+          setRun(null, null)
+        }
+      })
+      .catch((error) => {
+        if (
+          controller.signal.aborted ||
+          isAbortLike(error) ||
+          !mountedRef.current ||
+          gen !== sessionGenRef.current
+        ) {
+          return
+        }
+        setDataError(classifyLoadSessionError(error))
+        setDataLoading(false)
+      })
+  }
+
+  const refreshTrace = () => {
+    if (!connected) return
+    const transport = transportRef.current
+    const sid = conversationStore.getState().sessionId
+    if (!sid || typeof transport.getTrace !== 'function') return
+    traceAbortRef.current?.abort()
+    const controller = new AbortController()
+    traceAbortRef.current = controller
+    const gen = sessionGenRef.current
+    setTraceLoading(true)
+    void transport
+      .getTrace(sid, controller.signal)
+      .then((trace) => {
+        if (
+          controller.signal.aborted ||
+          !mountedRef.current ||
+          gen !== sessionGenRef.current ||
+          conversationStore.getState().sessionId !== sid
+        ) {
+          return
+        }
+        setTrace(trace.stats, trace.rows)
+      })
+      .catch(() => {
+        // 轨迹按需刷新失败时保留现有读数，不伪造空值覆盖。
+      })
+      .finally(() => {
+        if (!controller.signal.aborted && mountedRef.current) setTraceLoading(false)
+      })
   }
 
   const stopRun = () => {
@@ -655,10 +779,11 @@ export function useAgentConversation(args: {
     state: ReturnType<typeof useAgentStore.getState>,
     request: AgentRunRequest,
     signal: AbortSignal,
+    gen: number,
   ): Promise<void> => {
     const transport = transportRef.current
     const receipt = await transport.sendMessage(state.sessionId, request, signal)
-    if (signal.aborted || !mountedRef.current) return
+    if (signal.aborted || !mountedRef.current || gen !== sessionGenRef.current) return
     if (receipt.sessionId && receipt.sessionId !== state.sessionId) {
       handledRunIdsRef.current.clear()
       queueRevisionRef.current = null
@@ -721,10 +846,11 @@ export function useAgentConversation(args: {
     if (activeAtSend) expectMoreRunsRef.current = true
 
     const runSend = async () => {
+      const gen = sessionGenRef.current
       try {
-        await deliverRequest(state, request, controller.signal)
+        await deliverRequest(state, request, controller.signal, gen)
       } catch (error) {
-        if (controller.signal.aborted || isAbortLike(error) || !mountedRef.current) return
+        if (controller.signal.aborted || isAbortLike(error) || !mountedRef.current || gen !== sessionGenRef.current) return
         const detail = errorDetail(error)
         showError('send:error', tRef.current('agent.error.sendFailed'), {
           severity: 'error',
@@ -978,8 +1104,9 @@ export function useAgentConversation(args: {
     const request: AgentRunRequest = { ...built, idempotencyKey: `agent-approval-reason:${approvalId}` }
     const controller = new AbortController()
     approvalAbortRef.current = controller
-    void deliverRequest(state, request, controller.signal).catch((error) => {
-      if (controller.signal.aborted || isAbortLike(error) || !mountedRef.current) return
+    const gen = sessionGenRef.current
+    void deliverRequest(state, request, controller.signal, gen).catch((error) => {
+      if (controller.signal.aborted || isAbortLike(error) || !mountedRef.current || gen !== sessionGenRef.current) return
       const detail = errorDetail(error)
       reportApprovalReasonFailure(approvalId, reasonText, detail)
     })
@@ -1027,7 +1154,7 @@ export function useAgentConversation(args: {
     const transport = transportRef.current
     if (typeof transport.deleteSession !== 'function') return
     const controller = new AbortController()
-    queueAbortRef.current = controller
+    sessionActionAbortRef.current = controller
     void transport
       .deleteSession(targetSessionId, controller.signal)
       .then((result) => {
@@ -1035,7 +1162,10 @@ export function useAgentConversation(args: {
         if (result.deleted) {
           const state = conversationStore.getState()
           setSessions(state.sessions.filter((session) => session.sessionId !== targetSessionId))
-          if (state.sessionId === targetSessionId) resetConversation()
+          if (state.sessionId === targetSessionId) {
+            resetConversation()
+            onActiveSessionRemovedRef.current?.()
+          }
           refreshSessions(declarationRef.current?.scope)
         }
       })
@@ -1043,6 +1173,64 @@ export function useAgentConversation(args: {
         if (controller.signal.aborted || isAbortLike(error) || !mountedRef.current) return
         const detail = errorDetail(error)
         showError(`session:${targetSessionId}:delete-error`, tRef.current('agent.error.sessionDeleteFailed'), {
+          severity: 'error',
+          ...(detail !== '' ? { diagnostic: detail } : {}),
+        })
+      })
+  }
+
+  const renameSession = (targetSessionId: string, title: string) => {
+    const trimmed = title.trim()
+    if (!connected || targetSessionId === '' || trimmed === '') return
+    const transport = transportRef.current
+    if (typeof transport.renameSession !== 'function') return
+    const controller = new AbortController()
+    sessionActionAbortRef.current = controller
+    void transport
+      .renameSession(targetSessionId, trimmed, controller.signal)
+      .then((updated) => {
+        if (controller.signal.aborted || !mountedRef.current) return
+        const state = conversationStore.getState()
+        const exists = state.sessions.some((session) => session.sessionId === targetSessionId)
+        setSessions(
+          exists
+            ? state.sessions.map((session) => (session.sessionId === targetSessionId ? updated : session))
+            : [updated, ...state.sessions],
+        )
+        refreshSessions(declarationRef.current?.scope)
+      })
+      .catch((error) => {
+        if (controller.signal.aborted || isAbortLike(error) || !mountedRef.current) return
+        const detail = errorDetail(error)
+        showError(`session:${targetSessionId}:rename-error`, tRef.current('agent.error.sessionRenameFailed'), {
+          severity: 'error',
+          ...(detail !== '' ? { diagnostic: detail } : {}),
+        })
+      })
+  }
+
+  const archiveSession = (targetSessionId: string) => {
+    if (!connected || targetSessionId === '') return
+    const transport = transportRef.current
+    if (typeof transport.archiveSession !== 'function') return
+    const controller = new AbortController()
+    sessionActionAbortRef.current = controller
+    void transport
+      .archiveSession(targetSessionId, controller.signal)
+      .then(() => {
+        if (controller.signal.aborted || !mountedRef.current) return
+        const state = conversationStore.getState()
+        setSessions(state.sessions.filter((session) => session.sessionId !== targetSessionId))
+        if (state.sessionId === targetSessionId) {
+          resetConversation()
+          onActiveSessionRemovedRef.current?.()
+        }
+        refreshSessions(declarationRef.current?.scope)
+      })
+      .catch((error) => {
+        if (controller.signal.aborted || isAbortLike(error) || !mountedRef.current) return
+        const detail = errorDetail(error)
+        showError(`session:${targetSessionId}:archive-error`, tRef.current('agent.error.sessionArchiveFailed'), {
           severity: 'error',
           ...(detail !== '' ? { diagnostic: detail } : {}),
         })
@@ -1103,5 +1291,10 @@ export function useAgentConversation(args: {
     skillIds,
     toggleSkill,
     deleteSession,
+    switchSession,
+    renameSession,
+    archiveSession,
+    refreshTrace,
+    traceLoading,
   }
 }

@@ -66,18 +66,24 @@ export interface AgentPanelSettingsProps {
   onToggleSkill: (id: string) => void
   onBack: () => void
   onOpenSkills: () => void
+  showSkills?: boolean
+  showPermissions?: boolean
 }
 
 export function AgentPanelSettings(props: AgentPanelSettingsProps) {
   const t = useT()
+  const showSkills = props.showSkills ?? true
+  const showPermissions = props.showPermissions ?? props.capabilities.permissionModes.length > 0
   const selectedModel = props.models.find((model) => model.id === props.modelId)
   const reasoningOptions = reasoningOptionsForModel(selectedModel?.reasoning).map((option) => ({
     value: option.value,
     label: t(option.labelKey),
   }))
-  const enabledControls = (Object.keys(CONTROL_LABEL_KEY) as (keyof PanelControls)[]).filter((key) =>
-    props.config ? controlEnabled(props.config, key) : false,
-  )
+  const enabledControls = (Object.keys(CONTROL_LABEL_KEY) as (keyof PanelControls)[]).filter((key) => {
+    if (!showSkills && key === 'skills') return false
+    if (!showPermissions && key === 'permissions') return false
+    return props.config ? controlEnabled(props.config, key) : false
+  })
 
   const extensionSlots = [
     ...(props.config?.extensions ?? []),
@@ -93,7 +99,7 @@ export function AgentPanelSettings(props: AgentPanelSettingsProps) {
         titleKey="agent.settings.title"
         subtitleKey="agent.settings.subtitle"
         onBack={props.onBack}
-        trailing={<Tag tone="default">{t('agent.settings.enabledCount', { n: props.skillIds.length })}</Tag>}
+        trailing={showSkills ? <Tag tone="default">{t('agent.settings.enabledCount', { n: props.skillIds.length })}</Tag> : undefined}
       />
 
       <div className="thin-scrollbar flex min-h-0 flex-1 space-y-6 overflow-y-auto p-4">
@@ -156,69 +162,73 @@ export function AgentPanelSettings(props: AgentPanelSettingsProps) {
           </div>
         </section>
 
-        <section>
-          <SectionLabel label={t('agent.control.permission')} hint={t('agent.settings.permissionHint')} />
-          <div className="flex items-center gap-3 rounded-xl bg-sunken p-3">
-            <ShieldCheck className="size-4 shrink-0 text-muted" />
-            <div className="min-w-0 flex-1">
-              <div className="text-caption font-medium text-fg">
-                {props.permissionMode === 'auto' ? t('agent.control.permission.auto') : t('agent.control.permission.requestApproval')}
-              </div>
-              <div className="mt-0.5 text-label text-muted">
-                {props.capabilities.permissionModes.map((mode) => (mode === 'auto' ? t('agent.control.permission.auto') : t('agent.control.permission.requestApproval'))).join(' / ')}
-              </div>
-            </div>
-            <div className="flex shrink-0 gap-1">
-              {props.capabilities.permissionModes.map((mode) =>
-                mode === props.permissionMode ? null : (
-                  <Button key={mode} size="sm" variant="outline" onClick={() => props.onPermissionChange(mode)}>
-                    {mode === 'auto' ? t('agent.control.permission.auto') : t('agent.control.permission.requestApproval')}
-                  </Button>
-                ),
-              )}
-            </div>
-          </div>
-        </section>
-
-        <section>
-          <SectionLabel label={t('agent.control.skills')} hint={t('agent.settings.skillsHint.selectable')} />
-          <div className="space-y-1.5">
-            {defaultSkills.map((skill) => (
-              <div key={skill.id} className="flex items-start gap-3 rounded-xl bg-sunken p-3">
-                <Check className="mt-0.5 size-4 shrink-0 text-muted" />
-                <div className="min-w-0 flex-1">
-                  <div className="text-ui font-medium text-fg">{skill.label}</div>
-                  <div className="mt-1 text-caption text-muted">{t('agent.settings.defaultSkillNote')}</div>
+        {showPermissions ? (
+          <section>
+            <SectionLabel label={t('agent.control.permission')} hint={t('agent.settings.permissionHint')} />
+            <div className="flex items-center gap-3 rounded-xl bg-sunken p-3">
+              <ShieldCheck className="size-4 shrink-0 text-muted" />
+              <div className="min-w-0 flex-1">
+                <div className="text-caption font-medium text-fg">
+                  {props.permissionMode === 'auto' ? t('agent.control.permission.auto') : t('agent.control.permission.requestApproval')}
+                </div>
+                <div className="mt-0.5 text-label text-muted">
+                  {props.capabilities.permissionModes.map((mode) => (mode === 'auto' ? t('agent.control.permission.auto') : t('agent.control.permission.requestApproval'))).join(' / ')}
                 </div>
               </div>
-            ))}
-            {selectableSkills.map((skill) => {
-              const checked = props.skillIds.includes(skill.id)
-              return (
-                <button
-                  key={skill.id}
-                  type="button"
-                  role="checkbox"
-                  aria-checked={checked}
-                  onClick={() => props.onToggleSkill(skill.id)}
-                  className="flex w-full items-start gap-3 rounded-xl bg-sunken p-3 text-left transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:bg-line-subtle"
-                >
-                  <span className={cn('mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border', checked ? 'border-accent bg-accent text-accent-fg' : 'border-line-strong')}>
-                    {checked ? <Check className="size-3" /> : null}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-ui font-medium text-fg">{skill.label}</span>
-                    <span className="mt-1 line-clamp-2 block text-caption text-muted">{skill.description || t('agent.settings.skillEmptyDesc')}</span>
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-          <Button variant="outline" size="sm" className="mt-1.5 w-full" onClick={props.onOpenSkills} disabled={props.skills.length === 0}>
-            <Sparkles className="size-3.5" />
-            {t('agent.settings.openLibrary')}
-          </Button>
-        </section>
+              <div className="flex shrink-0 gap-1">
+                {props.capabilities.permissionModes.map((mode) =>
+                  mode === props.permissionMode ? null : (
+                    <Button key={mode} size="sm" variant="outline" onClick={() => props.onPermissionChange(mode)}>
+                      {mode === 'auto' ? t('agent.control.permission.auto') : t('agent.control.permission.requestApproval')}
+                    </Button>
+                  ),
+                )}
+              </div>
+            </div>
+          </section>
+        ) : null}
+
+        {showSkills ? (
+          <section>
+            <SectionLabel label={t('agent.control.skills')} hint={t('agent.settings.skillsHint.selectable')} />
+            <div className="space-y-1.5">
+              {defaultSkills.map((skill) => (
+                <div key={skill.id} className="flex items-start gap-3 rounded-xl bg-sunken p-3">
+                  <Check className="mt-0.5 size-4 shrink-0 text-muted" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-ui font-medium text-fg">{skill.label}</div>
+                    <div className="mt-1 text-caption text-muted">{t('agent.settings.defaultSkillNote')}</div>
+                  </div>
+                </div>
+              ))}
+              {selectableSkills.map((skill) => {
+                const checked = props.skillIds.includes(skill.id)
+                return (
+                  <button
+                    key={skill.id}
+                    type="button"
+                    role="checkbox"
+                    aria-checked={checked}
+                    onClick={() => props.onToggleSkill(skill.id)}
+                    className="flex w-full items-start gap-3 rounded-xl bg-sunken p-3 text-left transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:bg-line-subtle"
+                  >
+                    <span className={cn('mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border', checked ? 'border-accent bg-accent text-accent-fg' : 'border-line-strong')}>
+                      {checked ? <Check className="size-3" /> : null}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-ui font-medium text-fg">{skill.label}</span>
+                      <span className="mt-1 line-clamp-2 block text-caption text-muted">{skill.description || t('agent.settings.skillEmptyDesc')}</span>
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+            <Button variant="outline" size="sm" className="mt-1.5 w-full" onClick={props.onOpenSkills} disabled={props.skills.length === 0}>
+              <Sparkles className="size-3.5" />
+              {t('agent.settings.openLibrary')}
+            </Button>
+          </section>
+        ) : null}
 
         <section>
           <SectionLabel label={t('agent.settings.capabilitiesTitle')} />

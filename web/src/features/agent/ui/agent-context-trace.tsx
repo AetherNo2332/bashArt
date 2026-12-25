@@ -6,8 +6,7 @@ import { Segmented } from '@/shared/ui/segmented'
 import { Tag } from '@/shared/ui/tag'
 import { cn } from '@/shared/ui/cn'
 import { formatTokenCount } from '../model/context-usage'
-import { useAgentStore } from '../model/store'
-import type { AgentTraceRow } from '../model/types'
+import type { AgentTraceRow, AgentTraceStats } from '../model/types'
 import { AgentViewHeader } from './agent-view-header'
 
 /**
@@ -65,18 +64,28 @@ function TraceRowDetail({ row }: { row: AgentTraceRow }) {
   )
 }
 
-export function AgentContextTrace({ onBack }: { onBack: () => void }) {
+export interface AgentContextTraceProps {
+  stats: AgentTraceStats
+  rows: AgentTraceRow[]
+  onBack: () => void
+  loading?: boolean
+}
+
+export function AgentContextTrace({ stats, rows, onBack, loading = false }: AgentContextTraceProps) {
   const t = useT()
-  const stats = useAgentStore((state) => state.traceStats)
-  const rows = useAgentStore((state) => state.traceRows)
   const [chartMode, setChartMode] = useState('all')
   const [expandedId, setExpandedId] = useState<string | null>(null)
 
   if (stats.requests === 0 && rows.length === 0) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-6 py-8 text-center">
-        <Activity className="size-5 opacity-50" />
-        <span className="text-body text-muted">{t('agent.trace.empty')}</span>
+      <div className="flex min-h-0 flex-1 flex-col">
+        <AgentViewHeader titleKey="agent.trace.title" subtitleKey="agent.trace.subtitle" onBack={onBack} />
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-6 py-8 text-center">
+          <Activity className={loading ? 'size-5 animate-pulse opacity-60' : 'size-5 opacity-50'} />
+          <span className="text-body text-muted">
+            {loading ? t('agent.trace.loading') : t('agent.trace.empty')}
+          </span>
+        </div>
       </div>
     )
   }
