@@ -182,7 +182,7 @@ export function AgentSkillLibraryModal({
                       onClick={() => setTab(item)}
                       data-skill-tab={item}
                       className={cn(
-                        'flex min-h-12 flex-0 items-center gap-3 rounded-lg px-3 text-left text-ui text-muted transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
+                        'flex min-h-12 shrink-0 items-center gap-3 rounded-lg px-3 text-left text-ui text-muted transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
                         active ? 'text-fg font-semibold' : 'hover:bg-line-subtle',
                       )}
                     >
@@ -196,21 +196,21 @@ export function AgentSkillLibraryModal({
             </aside>
 
             <div className="flex min-w-0 min-h-0 flex-col">
-              <header className="flex min-w-0 flex-0 items-center justify-between gap-4 px-6 py-5">
+              <header className="flex min-w-0 shrink-0 items-center justify-between gap-4 px-6 py-5">
                 <h2 className="min-w-0 flex-1 truncate text-title font-semibold text-fg">{t('agent.skills.header')}</h2>
                 {summaryParts.length > 0 ? (
-                  <span className="flex flex-0 items-center gap-1 rounded-full bg-sunken px-3.5 py-1.5 text-caption tabular-nums text-fg">
+                  <span className="flex shrink-0 whitespace-nowrap items-center gap-1 rounded-full bg-sunken px-3.5 py-1.5 text-caption tabular-nums text-fg">
                     {summaryParts.join(' · ')}
                   </span>
                 ) : null}
-                <Button variant="ghost" size="icon-sm" className="rounded-full" onClick={onClose} aria-label={t('agent.header.close')}>
+                <Button variant="ghost" size="icon-sm" className="shrink-0 rounded-full" onClick={onClose} aria-label={t('agent.header.close')}>
                   <X className="size-4" />
                 </Button>
               </header>
 
               <div
                 data-agent-skill-budget
-                className="mx-6 mb-4 flex flex-col gap-2 rounded-xl border border-line-subtle bg-sunken px-4 py-3"
+                className="mx-6 mb-4 flex shrink-0 flex-col gap-2 rounded-xl border border-line-subtle bg-sunken px-4 py-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span data-agent-skill-budget-total className="text-caption font-medium tabular-nums text-fg">
@@ -267,7 +267,7 @@ export function AgentSkillLibraryModal({
                         data-skill-id={skill.id}
                         className="flex min-w-0 flex-col rounded-2xl transition-transform duration-[var(--motion-dur-base)] ease-out-soft hover:-translate-y-0.5 hover:bg-line-subtle"
                       >
-                        <div className="relative aspect-video overflow-hidden rounded-2xl bg-sunken">
+                        <div className="relative aspect-video shrink-0 overflow-hidden rounded-2xl bg-sunken">
                           <Blocks className="absolute left-1/2 top-1/2 size-6 -translate-x-1/2 -translate-y-1/2 text-muted" />
                           {selected || locked ? (
                             <span className="absolute right-3 top-3 grid size-8 place-items-center rounded-full bg-control-selected-bg text-control-selected-fg">
@@ -282,9 +282,9 @@ export function AgentSkillLibraryModal({
                         </div>
                         <div className="flex min-w-0 flex-1 flex-col gap-2 pt-3">
                           <div className="flex min-w-0 items-center justify-between gap-3">
-                            <h3 className="min-w-0 truncate text-heading font-semibold leading-1.5 text-fg">{skill.label}</h3>
+                            <h3 className="min-w-0 truncate text-heading font-semibold leading-snug text-fg">{skill.label}</h3>
                           </div>
-                          <p className="line-clamp-2 min-w-0 text-body leading-1.65 text-muted">
+                          <p className="line-clamp-2 min-w-0 text-body leading-relaxed text-muted">
                             {skill.description || t('agent.settings.skillEmptyDesc')}
                           </p>
                           <div className="flex min-w-0 items-center gap-2 text-caption text-faint">
@@ -299,7 +299,7 @@ export function AgentSkillLibraryModal({
                           </p>
                           {locked ? <p className="text-caption text-faint">{t('agent.skills.defaultNote')}</p> : null}
                         </div>
-                        <div className="flex flex-0 justify-end pt-2">
+                        <div className="flex shrink-0 justify-end pt-2">
                           {locked ? (
                             <Tag tone="info">{t('agent.skills.state.enabled')}</Tag>
                           ) : (

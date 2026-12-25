@@ -124,7 +124,7 @@ function LogicalRevisionDialogBody(props: {
       onConfirm={handleConfirm}
       onCancel={props.onCancel}
     >
-      <div className="flex flex-col gap-3 px-4 pb-2">
+      <div className="flex max-h-[min(65dvh,560px)] flex-col gap-3 overflow-y-auto px-4 pb-2">
         <FieldRow label={t('admin.logicalModel.field.spec')} htmlFor="logical-revision-spec">
           {props.capabilitySpec ? (
             <CapabilityEditor
