@@ -246,11 +246,11 @@ func TestStoreError_IsClassified(t *testing.T) {
 	}
 }
 
-// TestPrepare_FallsBackRequestTraceIDToEntryID pins the journal fallback
-// (ruling X4/DEBT-ADMIN-REQID-01): with no upstream request/trace id, the
-// freshly minted entry id fills RequestID and TraceID, so every row stays
-// traceable without a second id generator.
-func TestPrepare_FallsBackRequestTraceIDToEntryID(t *testing.T) {
+// TestPrepare_KeepsEmptyRequestTraceIDWhenUnset pins the retired journal
+// fallback (ruling X4/DEBT-ADMIN-REQID-01): the journal no longer copies the
+// freshly minted entry id into RequestID/TraceID. An unset correlation id
+// stays empty; only a caller-supplied value is kept.
+func TestPrepare_KeepsEmptyRequestTraceIDWhenUnset(t *testing.T) {
 	now := time.Date(2026, 12, 14, 8, 0, 0, 0, time.UTC)
 	got, err := Prepare(api.Entry{
 		ActorUserID: "admin-1", Action: "x", TargetType: "user",
@@ -258,22 +258,22 @@ func TestPrepare_FallsBackRequestTraceIDToEntryID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
-	if got.RequestID != "entry-id-9" {
-		t.Fatalf("RequestID = %q, want the entry id", got.RequestID)
+	if got.RequestID != "" {
+		t.Fatalf("RequestID = %q, want empty (entry id must not leak in)", got.RequestID)
 	}
-	if got.TraceID != "entry-id-9" {
-		t.Fatalf("TraceID = %q, want the RequestID (entry id)", got.TraceID)
+	if got.TraceID != "" {
+		t.Fatalf("TraceID = %q, want empty", got.TraceID)
 	}
 
-	// A caller-supplied trace id is kept; only the empty request id falls back.
+	// A caller-supplied trace id is kept; the empty request id still stays empty.
 	got, err = Prepare(api.Entry{
 		ActorUserID: "admin-1", Action: "x", TargetType: "user", TraceID: "trace-keep",
 	}, now, "entry-id-10", nil)
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
-	if got.RequestID != "entry-id-10" || got.TraceID != "trace-keep" {
-		t.Fatalf("RequestID=%q TraceID=%q, want entry-id-10 / trace-keep", got.RequestID, got.TraceID)
+	if got.RequestID != "" || got.TraceID != "trace-keep" {
+		t.Fatalf("RequestID=%q TraceID=%q, want empty / trace-keep", got.RequestID, got.TraceID)
 	}
 }
 

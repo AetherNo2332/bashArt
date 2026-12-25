@@ -53,16 +53,10 @@ func Prepare(entry api.Entry, now time.Time, id string, scrub func(map[string]st
 	entry.Summary = truncateRunes(redact.Text(entry.Summary), maxTextRunes)
 	entry.Reason = truncateRunes(redact.Text(entry.Reason), maxTextRunes)
 	entry.ID = id
-	// A governance action with no upstream correlation still has one stable
-	// identity: its own freshly minted entry id. RequestID defaults to that id
-	// and TraceID to the RequestID, so every row can be traced without a second
-	// id generator in the caller.
-	if entry.RequestID == "" {
-		entry.RequestID = id
-	}
-	if entry.TraceID == "" {
-		entry.TraceID = entry.RequestID
-	}
+	// The correlation ids are supplied by the write side from requestmeta: an
+	// empty RequestID/TraceID stays empty here. The journal does not mint a
+	// second id and does not copy the entry id into the correlation columns; a
+	// row with no inbound request context simply records an empty correlation.
 	if entry.CreatedAt.IsZero() {
 		entry.CreatedAt = now.UTC()
 	} else {
