@@ -558,12 +558,15 @@ test("provider-independent host contract: checkpoint accept, reject and stale ma
     };
     const provider = providerWith(async (_input, host) => {
       await host.compact?.({
-        reason: "budget",
-        summary: "sum",
-        replaces_through_index: 1,
-        tokens_before: 100,
-        tokens_after: 30,
-      }, { compaction_id: "cmp_conformance", continuity_ref: "e2" });
+        candidate: {
+          reason: "budget",
+          summary: "sum",
+          replaces_through_index: 1,
+          tokens_before: 100,
+          tokens_after: 30,
+        },
+        ref: { compaction_id: "cmp_conformance", continuity_ref: "e2" },
+      });
       return { status: "succeeded", final_text: "done" };
     });
     const { outcome } = await withSession(snapshotOf(), bridge as never, provider);

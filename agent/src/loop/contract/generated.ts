@@ -79,6 +79,25 @@ export const LOOP_SCHEMA = {
       ],
       "type": "object"
     },
+    "CompactionIdentityRef": {
+      "additionalProperties": false,
+      "description": "Opaque provider-supplied compaction identity values; the host records them without parsing or interpreting provider-private continuity data.",
+      "properties": {
+        "compaction_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "continuity_ref": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "compaction_id",
+        "continuity_ref"
+      ],
+      "type": "object"
+    },
     "CompactionReason": {
       "enum": [
         "budget",
@@ -86,6 +105,22 @@ export const LOOP_SCHEMA = {
         "manual"
       ],
       "type": "string"
+    },
+    "CompactionRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate": {
+          "$ref": "#/$defs/CompactionCandidate"
+        },
+        "ref": {
+          "$ref": "#/$defs/CompactionIdentityRef"
+        }
+      },
+      "required": [
+        "candidate",
+        "ref"
+      ],
+      "type": "object"
     },
     "ContentPart": {
       "oneOf": [
@@ -468,6 +503,26 @@ export const LOOP_SCHEMA = {
       ],
       "type": "string"
     },
+    "RpcError": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "message": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
     "StopReason": {
       "enum": [
         "stop",
@@ -741,7 +796,7 @@ export const LOOP_SCHEMA = {
   "type": "object"
 } as const;
 
-export const LOOP_TYPES = ["AssetKind","AssetPart","CompactionCandidate","CompactionReason","ContentPart","ErrorCode","ExecuteToolInput","LoopCapabilities","LoopOutcome","LoopRunInput","ModelRef","ModelTurnInput","ModelTurnResult","ReasoningLevel","StopReason","TextPart","ToolCall","ToolCallPart","ToolDeclaration","ToolResult","TranscriptMessage","TranscriptPart","Usage"] as const;
+export const LOOP_TYPES = ["AssetKind","AssetPart","CompactionCandidate","CompactionIdentityRef","CompactionReason","CompactionRequest","ContentPart","ErrorCode","ExecuteToolInput","LoopCapabilities","LoopOutcome","LoopRunInput","ModelRef","ModelTurnInput","ModelTurnResult","ReasoningLevel","RpcError","StopReason","TextPart","ToolCall","ToolCallPart","ToolDeclaration","ToolResult","TranscriptMessage","TranscriptPart","Usage"] as const;
 export type LoopTypeName = (typeof LOOP_TYPES)[number];
 
 export const ASSET_KINDS = ["image","video","audio","file"] as const;
@@ -782,6 +837,16 @@ export interface CompactionCandidate {
   "summary": string;
   "tokens_after": number;
   "tokens_before": number;
+}
+
+export interface CompactionIdentityRef {
+  "compaction_id": string;
+  "continuity_ref": string;
+}
+
+export interface CompactionRequest {
+  "candidate": CompactionCandidate;
+  "ref": CompactionIdentityRef;
 }
 
 export type ContentPart = TextPart | AssetPart;
@@ -858,6 +923,12 @@ export interface ModelTurnResult {
   "text": string;
   "tool_calls": ToolCall[];
   "usage": Usage;
+}
+
+export interface RpcError {
+  "code": ErrorCode;
+  "message": string;
+  "retryable"?: boolean;
 }
 
 export interface TextPart {
