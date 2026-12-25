@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import type { FetchLike } from '@/foundation/http'
 import { createAssetsAdapter, type AssetsAdapter } from './adapter'
 import type { AssetsError, AssetsErrorCode } from './contracts'
+import { ASSETS_POLICY_FIELDS } from './policy'
 
 interface Call {
   input: string
@@ -850,5 +851,45 @@ describe('assets.policy 管理员策略轴', () => {
       const adapter = makeAdapter(fetchImpl)
       await expect(adapter.getPolicy()).rejects.toMatchObject({ kind, status, code })
     }
+  })
+
+  test('getPolicy 忽略未知 wire 键；缺失标量叶子与旧字面量行为一致（投影键齐全、缺省叶子为 undefined）', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(200, {
+        policy: {
+          transfer_timeout_seconds: 120,
+          access_url_ttl_seconds: 14_400,
+          provider_access_url_ttl_seconds: 14_400,
+          error_body_kb: 1,
+          unknown_future_field: 999,
+        },
+        revision: 0,
+      }),
+    )
+    const snapshot = await makeAdapter(fetchImpl).getPolicy()
+
+    expect(Object.keys(snapshot.policy).sort()).toEqual(
+      ASSETS_POLICY_FIELDS.map((field) => field.key).sort(),
+    )
+    expect((snapshot.policy as unknown as Record<string, unknown>).unknownFutureField).toBeUndefined()
+    // 未下发的非空标量叶子：旧手写字面量投影为 undefined，派生映射保持等价。
+    expect(snapshot.policy.nonSeekableBufferMb).toBeUndefined()
+    // 可空叶子缺省仍归一为 null。
+    expect(snapshot.policy.recycleBinRetentionDays).toBeNull()
+  })
+
+  test('savePolicy 下发的 wire 键集合与声明 `ASSETS_POLICY_FIELDS` 一致，不另写字段清单', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, { policy: POLICY_WIRE, revision: 7 }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    await adapter.savePolicy(POLICY, 6)
+
+    const body = JSON.parse(String(calls[0]?.init.body))
+    expect(Object.keys(body.policy).sort()).toEqual(
+      ASSETS_POLICY_FIELDS.map((field) => field.wireKey).sort(),
+    )
+    expect(body.policy).toEqual(POLICY_WIRE)
   })
 })

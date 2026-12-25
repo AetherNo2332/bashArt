@@ -21,17 +21,20 @@ import type {
   StorageQuotaGrantWire,
   StorageQuotaOverview,
   StorageQuotaOverviewWire,
-  StorageQuotaPolicy,
-  StorageQuotaPolicyEnvelopeWire,
-  StorageQuotaPolicyOverride,
-  StorageQuotaPolicyOverrideWire,
-  StorageQuotaPolicyPlan,
-  StorageQuotaPolicyPlanWire,
-  StorageQuotaPolicySnapshot,
-  StorageQuotaPolicyWire,
   StorageQuotaStatus,
   StorageQuotaStatusWire,
 } from './contracts'
+import {
+  STORAGE_QUOTA_POLICY_FIELDS,
+  type StorageQuotaPolicy,
+  type StorageQuotaPolicyEnvelopeWire,
+  type StorageQuotaPolicyOverride,
+  type StorageQuotaPolicyOverrideWire,
+  type StorageQuotaPolicyPlan,
+  type StorageQuotaPolicyPlanWire,
+  type StorageQuotaPolicySnapshot,
+  type StorageQuotaPolicyWire,
+} from './policy'
 import type {
   StorageQuotaAdminReadPort,
   StorageQuotaAdminWritePort,
@@ -217,17 +220,13 @@ function policyOverrideFromWire(wire: StorageQuotaPolicyOverrideWire): StorageQu
   }
 }
 
-/** 策略文档 wire → 前端投影；空集合保持空数组。 */
+/** 策略文档 wire → 前端投影；标量叶子清单来自 `STORAGE_QUOTA_POLICY_FIELDS`（不另写一份映射）。 */
 function policyFromWire(wire: StorageQuotaPolicyWire): StorageQuotaPolicy {
-  return {
-    defaultBaseBytes: wire.default_base_bytes,
-    gracePeriodDays: wire.grace_period_days,
-    dailyUploadBytes: wire.daily_upload_bytes,
-    maxUploadBytes: wire.max_upload_bytes,
-    maxUserBytes: wire.max_user_bytes,
-    plans: (wire.plans ?? []).map(policyPlanFromWire),
-    overrides: (wire.overrides ?? []).map(policyOverrideFromWire),
-  }
+  const policy = {} as StorageQuotaPolicy
+  for (const field of STORAGE_QUOTA_POLICY_FIELDS) policy[field.key] = wire[field.wireKey]
+  policy.plans = (wire.plans ?? []).map(policyPlanFromWire)
+  policy.overrides = (wire.overrides ?? []).map(policyOverrideFromWire)
+  return policy
 }
 
 /** 策略信封 wire（`{ policy, revision }`）→ 快照投影。 */
@@ -235,22 +234,19 @@ function policySnapshotFromWire(wire: StorageQuotaPolicyEnvelopeWire): StorageQu
   return { policy: policyFromWire(wire.policy), revision: wire.revision }
 }
 
-/** 策略文档投影 → wire snake_case 体；null 覆盖字段不下发（对应后端 omitempty）。 */
+/** 策略文档投影 → wire snake_case 体；标量叶子清单来自 `STORAGE_QUOTA_POLICY_FIELDS`。
+ * 覆盖集合元素的缺省容量字段不下发（对应后端 omitempty）。 */
 function policyToWire(policy: StorageQuotaPolicy): StorageQuotaPolicyWire {
-  return {
-    default_base_bytes: policy.defaultBaseBytes,
-    grace_period_days: policy.gracePeriodDays,
-    daily_upload_bytes: policy.dailyUploadBytes,
-    max_upload_bytes: policy.maxUploadBytes,
-    max_user_bytes: policy.maxUserBytes,
-    plans: policy.plans.map((plan) => ({ plan_code: plan.planCode, base_bytes: plan.baseBytes })),
-    overrides: policy.overrides.map((override) => {
-      const entry: StorageQuotaPolicyOverrideWire = { user_id: override.userId }
-      if (override.baseBytes !== null) entry.base_bytes = override.baseBytes
-      if (override.maxBytes !== null) entry.max_bytes = override.maxBytes
-      return entry
-    }),
-  }
+  const wire = {} as StorageQuotaPolicyWire
+  for (const field of STORAGE_QUOTA_POLICY_FIELDS) wire[field.wireKey] = policy[field.key]
+  wire.plans = policy.plans.map((plan) => ({ plan_code: plan.planCode, base_bytes: plan.baseBytes }))
+  wire.overrides = policy.overrides.map((override) => {
+    const entry: StorageQuotaPolicyOverrideWire = { user_id: override.userId }
+    if (override.baseBytes !== null) entry.base_bytes = override.baseBytes
+    if (override.maxBytes !== null) entry.max_bytes = override.maxBytes
+    return entry
+  })
+  return wire
 }
 
 /** 发放请求 → wire snake_case 体；空可选字段不下发，备注按.trim 归一。 */

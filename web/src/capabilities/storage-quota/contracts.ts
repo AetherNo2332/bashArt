@@ -66,35 +66,7 @@ export interface StorageQuotaOverviewWire {
   grants: StorageQuotaGrantWire[]
 }
 
-/** 计划档位容量 wire（后端 `PlanCapacity`，经 `plansWire` 投影）。 */
-export interface StorageQuotaPolicyPlanWire {
-  plan_code: string
-  base_bytes: number
-}
-
-/** 单用户容量覆盖 wire（后端 `UserCapacityOverride`；未设置的可选容量字段不下发）。 */
-export interface StorageQuotaPolicyOverrideWire {
-  user_id: string
-  base_bytes?: number
-  max_bytes?: number
-}
-
-/** 存储配额策略文档 wire（后端 `StorageQuotaPolicy`，经 `policyWire` 投影）。 */
-export interface StorageQuotaPolicyWire {
-  default_base_bytes: number
-  grace_period_days: number
-  daily_upload_bytes: number
-  max_upload_bytes: number
-  max_user_bytes: number
-  plans: StorageQuotaPolicyPlanWire[]
-  overrides: StorageQuotaPolicyOverrideWire[]
-}
-
-/** 策略读 / 写 / 重置响应 wire：`{ policy, revision }`（revision 为乐观并发版本）。 */
-export interface StorageQuotaPolicyEnvelopeWire {
-  policy: StorageQuotaPolicyWire
-  revision: number
-}
+/** 策略文档 / 计划档位 / 用户覆盖的 wire 与投影形状、策略快照合同见 `./policy`。 */
 
 // ---------------------------------------------------------------------------
 // 能力包投影 DTO（camelCase，供端口消费方使用）
@@ -150,36 +122,6 @@ export interface StorageQuotaOverview {
   purchasedBytes: number
   nextExpiresAt: string | null
   grants: StorageQuotaGrant[]
-}
-
-/** 计划档位容量投影：计划代码 → 基础容量（字节）。 */
-export interface StorageQuotaPolicyPlan {
-  planCode: string
-  baseBytes: number
-}
-
-/** 单用户容量覆盖投影：可选容量字段为 null 表示不覆盖。 */
-export interface StorageQuotaPolicyOverride {
-  userId: string
-  baseBytes: number | null
-  maxBytes: number | null
-}
-
-/** 存储配额策略文档投影（字段与后端 `StorageQuotaPolicy` 对齐，字节口径原样保留）。 */
-export interface StorageQuotaPolicy {
-  defaultBaseBytes: number
-  gracePeriodDays: number
-  dailyUploadBytes: number
-  maxUploadBytes: number
-  maxUserBytes: number
-  plans: StorageQuotaPolicyPlan[]
-  overrides: StorageQuotaPolicyOverride[]
-}
-
-/** 策略快照：文档 + 乐观并发版本 revision（保存 / 重置按 expected_revision 做 CAS）。 */
-export interface StorageQuotaPolicySnapshot {
-  policy: StorageQuotaPolicy
-  revision: number
 }
 
 // ---------------------------------------------------------------------------

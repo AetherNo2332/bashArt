@@ -69,11 +69,13 @@ import type {
   AssetsPolicyAdminPort,
   UserOSSSettingsPort,
 } from './ports'
-import type {
-  AssetsPolicy,
-  AssetsPolicyEnvelopeWire,
-  AssetsPolicySnapshot,
-  AssetsPolicyWire,
+import {
+  ASSETS_POLICY_FIELDS,
+  type AssetsPolicy,
+  type AssetsPolicyEnvelopeWire,
+  type AssetsPolicyFieldKey,
+  type AssetsPolicySnapshot,
+  type AssetsPolicyWire,
 } from './policy'
 
 /** 适配器装配依赖：baseUrl 由 app 注入（如 `VITE_API_BASE ?? '/api'`），fetch 实现可伪造。 */
@@ -228,35 +230,28 @@ function invalidFilter(message: string): AssetsError {
 }
 
 /**
- * 策略文档 wire → 能力包投影。
+ * 策略文档 wire → 能力包投影；字段清单来自 `ASSETS_POLICY_FIELDS`（不另写一份映射）。
  * 可空叶子 `recycle_bin_retention_days` 缺失（后端 `omitempty`）/ `null` 都归一为 `null`，
  * 表示「不下发该叶子，由后端按内置默认值填充」；显式 `0` 原样保留。
  */
 function policyFromWire(wire: AssetsPolicyWire): AssetsPolicy {
-  return {
-    transferTimeoutSeconds: wire.transfer_timeout_seconds,
-    accessUrlTtlSeconds: wire.access_url_ttl_seconds,
-    providerAccessUrlTtlSeconds: wire.provider_access_url_ttl_seconds,
-    nonSeekableBufferMb: wire.non_seekable_buffer_mb,
-    errorBodyKb: wire.error_body_kb,
-    recycleBinRetentionDays: wire.recycle_bin_retention_days ?? null,
+  const policy = {} as Record<AssetsPolicyFieldKey, number | null>
+  for (const field of ASSETS_POLICY_FIELDS) {
+    const value = field.nullable ? wire[field.wireKey] ?? null : wire[field.wireKey]
+    policy[field.key] = value as number | null
   }
+  return policy as AssetsPolicy
 }
 
 /**
- * 策略投影 → wire snake_case 体。
+ * 策略投影 → wire snake_case 体；字段清单来自 `ASSETS_POLICY_FIELDS`（不另写一份映射）。
  * 可空叶子以 `null` 显式下发：后端 `*int` 把它解码为 nil，与省略该键同义（用内置默认），
  * 显式 `0` 原样保留（后端语义「永不清理」）；五个数值叶子不做前端归一。
  */
 function policyToWire(policy: AssetsPolicy): AssetsPolicyWire {
-  return {
-    transfer_timeout_seconds: policy.transferTimeoutSeconds,
-    access_url_ttl_seconds: policy.accessUrlTtlSeconds,
-    provider_access_url_ttl_seconds: policy.providerAccessUrlTtlSeconds,
-    non_seekable_buffer_mb: policy.nonSeekableBufferMb,
-    error_body_kb: policy.errorBodyKb,
-    recycle_bin_retention_days: policy.recycleBinRetentionDays,
-  }
+  const wire = {} as Record<string, number | null>
+  for (const field of ASSETS_POLICY_FIELDS) wire[field.wireKey] = policy[field.key]
+  return wire as unknown as AssetsPolicyWire
 }
 
 /** 策略信封 wire（`{ policy, revision }`）→ 快照投影。 */
