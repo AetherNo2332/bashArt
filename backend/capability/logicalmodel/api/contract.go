@@ -90,6 +90,15 @@ type ReasoningCapability struct {
 	Default   string   `json:"default,omitempty"`
 }
 
+// ModelWindow is the protocol-neutral context/output token window declared by
+// one logical-model revision (capability_spec_json root keys context_window
+// and max_output_tokens). Zero values mean the field is not declared; the
+// revision parser accepts only positive integers for declared fields.
+type ModelWindow struct {
+	ContextWindow   int `json:"context_window,omitempty"`
+	MaxOutputTokens int `json:"max_output_tokens,omitempty"`
+}
+
 // ModelDefault is one system/user default pointer to a logical model. It holds
 // only the stable logical model ID; no display string, channel key or snapshot.
 type ModelDefault struct {

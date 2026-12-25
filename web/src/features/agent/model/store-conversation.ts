@@ -51,6 +51,8 @@ export interface ConversationSlice {
   setReasoningLevel(level: string, options?: { explicit?: boolean }): void
   setPermissionMode(mode: AgentPermissionMode): void
   toggleSkill(id: string): void
+  /** 幂等选中（已存在则保持原状），与 `toggleSkill` 的切换语义区分。 */
+  selectSkill(id: string): void
   setSkillIds(ids: string[]): void
   resetConversation(options?: { clearPreferences?: boolean }): void
 }
@@ -146,6 +148,16 @@ export const createConversationSlice: StateCreator<
         ? state.skillIds.filter((entry) => entry !== id)
         : [...state.skillIds, id],
     }))
+  },
+
+  selectSkill(id) {
+    const normalized = id.trim()
+    if (normalized === '') return
+    set((state) =>
+      state.skillIds.includes(normalized)
+        ? state
+        : { skillIds: [...state.skillIds, normalized] },
+    )
   },
 
   setSkillIds(ids) {

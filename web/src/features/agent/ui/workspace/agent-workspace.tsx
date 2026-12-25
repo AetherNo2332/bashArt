@@ -44,6 +44,8 @@ export interface AgentWorkspaceProps {
   onCloseSidebar?: () => void
   headerSlot: ReactNode
   onOpenSkills?: () => void
+  /** app 注入的导航回调（技能库“去 /skills 管理”等）；feature 不直连 router。 */
+  onNavigate?: (to: string) => void
   onSelectSession: (sessionId: string) => void
   onNewSession: () => void
   onRenameSession?: (sessionId: string, title: string) => void
@@ -79,6 +81,12 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
   const showPermissions = capabilities.permissionModes.length > 0
   const undeclared = props.status !== 'declared'
   const showChat = conversation.activeView === 'chat' || conversation.activeView === 'history'
+
+  // 默认 / 锁定技能始终自动生效：设置页只对可自选技能外抛 toggle。
+  const handleToggleSkill = (id: string) => {
+    if (skills.some((skill) => skill.id === id && (skill.locked || skill.source === 'default'))) return
+    conversation.toggleSkill(id)
+  }
 
   const inlineOpen = props.sidebarOpen !== false
   const renderPageInlineSidebar = props.layout === 'page' && props.sidebarMode === 'inline'
@@ -202,9 +210,10 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
             models={models}
             modelId={conversation.modelId}
             onModelChange={conversation.setModelId}
-            onToggleSkill={conversation.toggleSkill}
+            onToggleSkill={handleToggleSkill}
             onBack={() => conversation.setActiveView('chat')}
             onOpenSkills={props.onOpenSkills ?? (() => undefined)}
+            onNavigate={props.onNavigate}
             showPermissions={showPermissions}
           />
         ) : conversation.activeView === 'trace' ? (

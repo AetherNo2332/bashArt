@@ -178,21 +178,25 @@ type Metadata = struct {
 
 // CapabilitySpec is one protocol-level capability specification carried by the
 // catalog. It is the runtime wire projection of a manifest declaration: the
-// JSON files remain the single source of truth.
+// JSON files remain the single source of truth. ContextWindow and
+// MaxOutputTokens are root-level numeric declarations for text protocols; they
+// carry no default so an omitted value falls back to the platform default.
 type CapabilitySpec = struct {
-	Ratios      *FieldSpec            `json:"ratios,omitempty"`
-	Resolutions *FieldSpec            `json:"resolutions,omitempty"`
-	Durations   *FieldSpec            `json:"durations,omitempty"`
-	Voices      *FieldSpec            `json:"voices,omitempty"`
-	Quality     *FieldSpec            `json:"quality,omitempty"`
-	MaxOutputs  *FieldSpec            `json:"maxOutputs,omitempty"`
-	References  map[string]*FieldSpec `json:"references,omitempty"`
-	Parameters  map[string]*FieldSpec `json:"parameters,omitempty"`
+	Ratios          *FieldSpec            `json:"ratios,omitempty"`
+	Resolutions     *FieldSpec            `json:"resolutions,omitempty"`
+	Durations       *FieldSpec            `json:"durations,omitempty"`
+	Voices          *FieldSpec            `json:"voices,omitempty"`
+	Quality         *FieldSpec            `json:"quality,omitempty"`
+	MaxOutputs      *FieldSpec            `json:"maxOutputs,omitempty"`
+	ContextWindow   *FieldSpec            `json:"context_window,omitempty"`
+	MaxOutputTokens *FieldSpec            `json:"max_output_tokens,omitempty"`
+	References      map[string]*FieldSpec `json:"references,omitempty"`
+	Parameters      map[string]*FieldSpec `json:"parameters,omitempty"`
 }
 
 // FieldSpec declares one selector: its control, semantic kind, value domain,
-// numeric bounds, default and required flag. Control and Kind are closed sets
-// validated when the declaration is parsed.
+// numeric bounds, default, required flag and integer-only numeric constraint.
+// Control and Kind are closed sets validated when the declaration is parsed.
 type FieldSpec = struct {
 	Control  string   `json:"control"`
 	Kind     string   `json:"kind"`
@@ -201,6 +205,7 @@ type FieldSpec = struct {
 	Min      *float64 `json:"min,omitempty"`
 	Max      *float64 `json:"max,omitempty"`
 	Step     *float64 `json:"step,omitempty"`
+	Integer  bool     `json:"integer,omitempty"`
 	Required bool     `json:"required,omitempty"`
 }
 

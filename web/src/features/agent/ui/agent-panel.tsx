@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 import { useT } from '@/i18n/react'
+import { effectiveSkillIds } from '@/lib/skill-prompt-budget'
 import { cn } from '@/shared/ui/cn'
 import type { AgentPorts } from '../api/ports'
 import { useAgentConversation } from '../hooks/use-agent-conversation'
@@ -27,6 +28,8 @@ export interface AgentPanelProps {
   bindings: AgentPanelBindings
   status: 'declared' | 'undeclared' | 'unknown'
   onClose: () => void
+  /** app 注入的导航回调（技能库“去 /skills 管理”等）；feature 不直连 router。 */
+  onNavigate?: (to: string) => void
   store?: AgentStoreApi
 }
 
@@ -52,6 +55,20 @@ export function AgentPanel(props: AgentPanelProps) {
   const [skillsOpen, setSkillsOpen] = useState(false)
 
   const historyAsDrawer = conversation.activeView === 'history' && !layout.sidebarInline
+  const defaultSkills = useMemo(
+    () => skills.filter((skill) => skill.locked || skill.source === 'default'),
+    [skills],
+  )
+  const effectiveSkillCount = useMemo(
+    () => effectiveSkillIds(defaultSkills, conversation.skillIds).length,
+    [defaultSkills, conversation.skillIds],
+  )
+
+  // 默认 / 锁定技能始终自动生效：即使历史快照把它带回 skillIds，也不允许经 toggle 移除。
+  const handleToggleSkill = (id: string) => {
+    if (defaultSkills.some((skill) => skill.id === id)) return
+    conversation.toggleSkill(id)
+  }
 
   const rootStyle =
     layout.kind === 'floating'
@@ -127,6 +144,7 @@ export function AgentPanel(props: AgentPanelProps) {
         layout="panel"
         sidebarMode={layout.sidebarInline ? 'inline' : 'drawer'}
         onOpenSkills={() => setSkillsOpen(true)}
+        onNavigate={props.onNavigate}
         onSelectSession={handleSelectSession}
         onNewSession={handleNewSession}
         onRenameSession={conversation.renameSession}
@@ -141,7 +159,7 @@ export function AgentPanel(props: AgentPanelProps) {
             docking={props.config?.docking ?? 'floating'}
             skillsDisabled={skills.length === 0}
             skillsOpen={skillsOpen}
-            selectedSkillCount={conversation.skillIds.length}
+            selectedSkillCount={effectiveSkillCount}
             traceDisabled={!context.measured}
             statusLabelKey={status.labelKey}
             statusTone={status.tone}
@@ -161,7 +179,8 @@ export function AgentPanel(props: AgentPanelProps) {
         open={skillsOpen}
         onClose={() => setSkillsOpen(false)}
         store={panelStore}
-        onToggleSkill={conversation.toggleSkill}
+        onToggleSkill={handleToggleSkill}
+        onNavigate={props.onNavigate}
       />
     </aside>
   )

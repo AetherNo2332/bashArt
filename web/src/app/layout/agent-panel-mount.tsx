@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useCallback, useEffect, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import type { AgentPanelBindings, AgentPanelDeclaration, AgentPorts } from '@/features/agent'
 import { AfterFirstScreen } from '../after-first-screen'
 import { AgentPanelHost } from '../routes/route-modules'
@@ -18,8 +18,15 @@ export function AgentPanelMount({
   bindings?: AgentPanelBindings
 }) {
   const [params] = useSearchParams()
+  const navigate = useNavigate()
   const demoRequested = import.meta.env.DEV && params.get('agentDemo') === '1'
   const [ports, setPorts] = useState<AgentPorts | undefined>(undefined)
+  const handleNavigate = useCallback(
+    (to: string) => {
+      navigate(to)
+    },
+    [navigate],
+  )
 
   useEffect(() => {
     if (!demoRequested) {
@@ -39,7 +46,7 @@ export function AgentPanelMount({
 
   return (
     <AfterFirstScreen>
-      <AgentPanelHost declaration={declaration} bindings={bindings} ports={ports} />
+      <AgentPanelHost declaration={declaration} bindings={bindings} ports={ports} onNavigate={handleNavigate} />
     </AfterFirstScreen>
   )
 }

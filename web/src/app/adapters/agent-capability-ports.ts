@@ -60,9 +60,11 @@ import {
  * - 真实取消 `POST /agent/runs/{rid}/cancel`、runs 列表与 run 详情；
  * - 待发队列：读取 / CAS 暂停恢复插队 / 编辑 / 撤回（Node `/agent/sessions/{sid}/queue` 合同）；
  * - 模型目录：公共 `GET /api/models`（经能力包 `AgentPublicModelsPort`），按文本能力筛选。
+ * - 技能目录 `listSkills`：经 `SkillsCatalogPort.resolveSkills`（`GET /api/skills/resolved?scope=…`）
+ *   投影为域 SkillSummary，并透传正文 `instructions` 与 `bytes` / `estimatedTokens` 预算数据；
+ *   未注入技能端口时沿用 fallback 的空实现。
  *
  * 诚实保留缺口（不伪造数据）：
- * - 技能目录 `listSkills`：后端无对应端点，沿用 fallback 的空实现；
  * - 服务端能力声明（capabilities）：浏览器当前没有 profile/capabilities 读端点；
  * - 进行中 run 的部分助手正文不进入初始快照：面板挂载后会从 seq 0 重放该 run 的
  *   SSE 事件按原实时路径重建，避免同一段文字被追加两次。
@@ -72,7 +74,7 @@ export interface AgentCapabilityPortsOptions {
   /** 当前登录账号 scope；变化时 Host 会关闭面板并清会话态。 */
   accountScope: string
   fallback?: AgentPorts
-  /** 可选技能目录端口（`GET /skills/resolved`）；未注入时沿用 fallback 空实现。 */
+  /** 可选技能目录端口（`GET /api/skills/resolved?scope=…`）；未注入时沿用 fallback 空实现。 */
   skills?: Pick<SkillsCatalogPort, 'resolveSkills'>
   /** 提交幂等键生成器；测试可注入稳定实现。 */
   newId?: () => string
@@ -896,6 +898,9 @@ export function createAgentCapabilityPorts(
           locked: item.source === 'default',
           version: item.versionLabel,
           source: item.source === 'default' ? 'default' : 'installed',
+          ...(typeof item.instructions === 'string' ? { instructions: item.instructions } : {}),
+          ...(typeof item.bytes === 'number' ? { bytes: item.bytes } : {}),
+          ...(typeof item.estimatedTokens === 'number' ? { estimatedTokens: item.estimatedTokens } : {}),
         }),
       )
     },

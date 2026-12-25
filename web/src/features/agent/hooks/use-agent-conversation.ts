@@ -107,6 +107,7 @@ export interface AgentConversationActions {
   setPermissionMode: (mode: Store['permissionMode']) => void
   skillIds: Store['skillIds']
   toggleSkill: (id: string) => void
+  selectSkill: (id: string) => void
 
   deleteSession: (sessionId: string) => void
   switchSession: (sessionId: string) => void
@@ -230,6 +231,7 @@ export function useAgentConversation(args: {
   const setReasoningLevel = useStore(conversationStore, (state) => state.setReasoningLevel)
   const setPermissionMode = useStore(conversationStore, (state) => state.setPermissionMode)
   const toggleSkill = useStore(conversationStore, (state) => state.toggleSkill)
+  const selectSkill = useStore(conversationStore, (state) => state.selectSkill)
   const setSessions = useStore(conversationStore, (state) => state.setSessions)
   const setContext = useStore(conversationStore, (state) => state.setContext)
   const setTrace = useStore(conversationStore, (state) => state.setTrace)
@@ -1340,6 +1342,7 @@ export function useAgentConversation(args: {
     setPermissionMode,
     skillIds,
     toggleSkill,
+    selectSkill,
     deleteSession,
     switchSession,
     renameSession,

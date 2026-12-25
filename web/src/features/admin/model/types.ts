@@ -58,12 +58,27 @@ export interface FieldOption {
   labelKey: string
 }
 
+/** 声明式提示链接：随字段说明渲染的站内跳转，不按字段名在 UI 里分派。 */
+export interface ConfigHintLink {
+  /** 站内路由路径（如 `/admin/skill-curation`）。 */
+  to: string
+  /** 链接文案 key（渲染期 t()）。 */
+  labelKey: string
+}
+
 export interface ConfigField {
   key: string
   labelKey: string
   kind: FieldKind
   required?: boolean
   hintKey?: string
+  /** 可选提示链接；由 ConfigForm 通用渲染，点击经注入的 onNavigate 跳转。 */
+  hintLink?: ConfigHintLink
+  /**
+   * 数字字段允许留空：空值不报 invalid，保存时不下发该键，由后端在缺失 / 0 时
+   * 回落内置默认。仅对后端文档可缺省的字段开启（如 `agent.policy` 的预算字段）。
+   */
+  allowEmpty?: boolean
   placeholderKey?: string
   min?: number
   max?: number

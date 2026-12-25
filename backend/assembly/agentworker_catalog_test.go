@@ -54,10 +54,11 @@ type agentWorkerProfileWire struct {
 	OwnerActive  bool `json:"owner_active"`
 	ScopeEnabled bool `json:"scope_enabled"`
 	Models       []struct {
-		ID            string `json:"id"`
-		Capability    string `json:"capability"`
-		ContextWindow int    `json:"context_window"`
-		Reasoning     *struct {
+		ID              string `json:"id"`
+		Capability      string `json:"capability"`
+		ContextWindow   int    `json:"context_window"`
+		MaxOutputTokens int    `json:"max_output_tokens"`
+		Reasoning       *struct {
 			Supported bool     `json:"supported"`
 			Levels    []string `json:"levels"`
 			Default   string   `json:"default"`
@@ -272,7 +273,7 @@ func TestAgentWorkerProfile_ModelsLimitsAndOwnerState(t *testing.T) {
 			t.Fatalf("models = %+v, want sorted enabled text codes model-a, model-b", wire.Models)
 		}
 		for _, model := range wire.Models {
-			if model.Capability != "text" || model.ContextWindow != 131072 {
+			if model.Capability != "text" || model.ContextWindow != 0 || model.MaxOutputTokens != 0 {
 				t.Fatalf("model view = %+v", model)
 			}
 		}
@@ -285,8 +286,9 @@ func TestAgentWorkerProfile_ModelsLimitsAndOwnerState(t *testing.T) {
 		if want := (AgentWorkerLimits{MaxSteps: 5, MaxTokensPerStep: 512, MaxCostMicrocredits: 999, ContextWindow: 8192, MaxToolCallsPerStep: 8, MaxQueuePerSession: 10, MaxQueuePerUser: 20}); wire.Limits != want {
 			t.Fatalf("configured limits = %+v, want %+v", wire.Limits, want)
 		}
-		if wire.Models[0].ContextWindow != 8192 {
-			t.Fatalf("model context_window = %d, want 8192", wire.Models[0].ContextWindow)
+		if wire.Models[0].ContextWindow != 0 || wire.Models[0].MaxOutputTokens != 0 {
+			t.Fatalf("undeclared model window = %d/%d, want omitted (not derived from platform limit 8192)",
+				wire.Models[0].ContextWindow, wire.Models[0].MaxOutputTokens)
 		}
 	})
 	t.Run("agent_policy_overrides_effective_limits", func(t *testing.T) {
@@ -297,15 +299,61 @@ func TestAgentWorkerProfile_ModelsLimitsAndOwnerState(t *testing.T) {
 				MaxToolCallsPerStep: 4,
 				MaxQueuePerSession:  3,
 				MaxQueuePerUser:     7,
+				MaxTokensPerStep:    2048,
+				MaxCostMicrocredits: 123456,
+				ContextWindow:       262144,
 			}
 		}
 		wire := env.profile(agentWorkerTestOwner, "asset", "asset-1")
 		want := AgentWorkerLimits{
-			MaxSteps: 20, MaxTokensPerStep: 4096, MaxCostMicrocredits: 50000, ContextWindow: 131072,
+			MaxSteps: 20, MaxTokensPerStep: 2048, MaxCostMicrocredits: 123456, ContextWindow: 262144,
 			MaxToolCallsPerStep: 4, MaxQueuePerSession: 3, MaxQueuePerUser: 7,
 		}
 		if wire.Limits != want {
 			t.Fatalf("policy-overridden limits = %+v, want %+v", wire.Limits, want)
+		}
+		for _, model := range wire.Models {
+			if model.ContextWindow != 0 || model.MaxOutputTokens != 0 {
+				t.Fatalf("policy context_window leaked into undeclared model view: %+v", model)
+			}
+		}
+	})
+	t.Run("agent_policy_zero_and_out_of_range_fields_are_ignored", func(t *testing.T) {
+		env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{})
+		baseWant := AgentWorkerLimits{
+			MaxSteps: 12, MaxTokensPerStep: 4096, MaxCostMicrocredits: 50000, ContextWindow: 131072,
+			MaxToolCallsPerStep: 8, MaxQueuePerSession: 10, MaxQueuePerUser: 20,
+		}
+		cases := []struct {
+			name   string
+			policy agentgatewayapi.AgentPolicy
+			want   AgentWorkerLimits
+		}{
+			{"zero_absent", agentgatewayapi.AgentPolicy{}, baseWant},
+			{"above_ceiling", agentgatewayapi.AgentPolicy{
+				MaxStepsPerTurn: 101, MaxToolCallsPerStep: 65, MaxQueuePerSession: 101, MaxQueuePerUser: 201,
+				MaxTokensPerStep: 131073, MaxCostMicrocredits: 1_000_000_001, ContextWindow: 4_194_305,
+			}, baseWant},
+			{"below_floor", agentgatewayapi.AgentPolicy{
+				MaxStepsPerTurn: -1, MaxToolCallsPerStep: -1, MaxQueuePerSession: -1, MaxQueuePerUser: -1,
+				MaxTokensPerStep: -1, MaxCostMicrocredits: -1, ContextWindow: -1,
+			}, baseWant},
+			{"valid_mixed_with_ignored", agentgatewayapi.AgentPolicy{
+				MaxStepsPerTurn: 15, MaxToolCallsPerStep: 65, MaxTokensPerStep: 1000,
+				MaxCostMicrocredits: -1, ContextWindow: 32768,
+			}, AgentWorkerLimits{
+				MaxSteps: 15, MaxTokensPerStep: 1000, MaxCostMicrocredits: 50000, ContextWindow: 32768,
+				MaxToolCallsPerStep: 8, MaxQueuePerSession: 10, MaxQueuePerUser: 20,
+			}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				env.handler.policy = func(context.Context) agentgatewayapi.AgentPolicy { return tc.policy }
+				wire := env.profile(agentWorkerTestOwner, "asset", "asset-1")
+				if wire.Limits != tc.want {
+					t.Fatalf("limits = %+v, want %+v", wire.Limits, tc.want)
+				}
+			})
 		}
 	})
 	t.Run("unknown_scope_type_returns_scope_disabled_and_no_tools", func(t *testing.T) {
@@ -461,5 +509,188 @@ func TestAgentWorkerProfile_PlatformSelfHasNoBusinessTools(t *testing.T) {
 	wrong := env.profile(agentWorkerTestOwner, "platform", "other")
 	if !wrong.OwnerActive || wrong.ScopeEnabled || len(wrong.Tools) != 0 {
 		t.Fatalf("platform/other owner_active=%v scope_enabled=%v tools=%d, want true/false/0", wrong.OwnerActive, wrong.ScopeEnabled, len(wrong.Tools))
+	}
+}
+
+func TestAgentWorkerProfile_ProjectsDeclaredTokenWindows(t *testing.T) {
+	env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{
+		models: []logicalmodelapi.LogicalModel{
+			{ID: "lm-context", Code: "model-context", Capability: "text", Enabled: true, ActiveRevisionID: "rev-context"},
+			{ID: "lm-full", Code: "model-full", Capability: "text", Enabled: true, ActiveRevisionID: "rev-full"},
+			{ID: "lm-none", Code: "model-none", Capability: "text", Enabled: true, ActiveRevisionID: "rev-none"},
+			{ID: "lm-null", Code: "model-null", Capability: "text", Enabled: true, ActiveRevisionID: "rev-null"},
+			{ID: "lm-output", Code: "model-output", Capability: "text", Enabled: true, ActiveRevisionID: "rev-output"},
+			{ID: "lm-plain", Code: "model-plain", Capability: "text", Enabled: true},
+		},
+		limits: AgentWorkerLimits{MaxSteps: 12, MaxTokensPerStep: 4096, MaxCostMicrocredits: 50000, ContextWindow: 8192},
+	})
+	env.models.revisions = map[string]logicalmodelapi.Revision{
+		"rev-full":    {ID: "rev-full", CapabilitySpecJSON: `{"version":1,"capability":"text","context_window":200000,"max_output_tokens":16384,"reasoning":{"supported":true,"levels":["low","high"],"default":"low"},"custom_block":{"ignored":true}}`},
+		"rev-context": {ID: "rev-context", CapabilitySpecJSON: `{"capability":"text","context_window":65536}`},
+		"rev-output":  {ID: "rev-output", CapabilitySpecJSON: `{"capability":"text","max_output_tokens":2048}`},
+		"rev-none":    {ID: "rev-none", CapabilitySpecJSON: `{}`},
+		"rev-null":    {ID: "rev-null", CapabilitySpecJSON: `{"context_window":null,"max_output_tokens":null}`},
+	}
+
+	rec := env.do(agentgateway.PlatformBasePath+"/profile", env.headers(agentWorkerTestOwner),
+		map[string]any{"owner_user_id": agentWorkerTestOwner, "scope": map[string]any{"type": "asset", "id": "asset-1"}})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("profile status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	assertNoAgentWorkerSecrets(t, rec.Body.String())
+	var wire struct {
+		Models []struct {
+			ID              string `json:"id"`
+			ContextWindow   *int   `json:"context_window"`
+			MaxOutputTokens *int   `json:"max_output_tokens"`
+			Reasoning       *struct {
+				Supported bool     `json:"supported"`
+				Levels    []string `json:"levels"`
+				Default   string   `json:"default"`
+			} `json:"reasoning"`
+		} `json:"models"`
+		Limits AgentWorkerLimits `json:"limits"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &wire); err != nil {
+		t.Fatalf("decode profile: %v", err)
+	}
+	if wire.Limits.ContextWindow != 8192 {
+		t.Fatalf("platform limits context_window = %d, want configured 8192", wire.Limits.ContextWindow)
+	}
+	if len(wire.Models) != 6 {
+		t.Fatalf("models = %+v, want 6 declared text models", wire.Models)
+	}
+	byID := map[string]int{}
+	for i, model := range wire.Models {
+		byID[model.ID] = i
+	}
+
+	full := wire.Models[byID["model-full"]]
+	if full.ContextWindow == nil || *full.ContextWindow != 200000 {
+		t.Fatalf("model-full context_window = %v, want declared 200000 (not capped to platform 8192)", full.ContextWindow)
+	}
+	if full.MaxOutputTokens == nil || *full.MaxOutputTokens != 16384 {
+		t.Fatalf("model-full max_output_tokens = %v, want declared 16384", full.MaxOutputTokens)
+	}
+	if full.Reasoning == nil || !full.Reasoning.Supported || full.Reasoning.Default != "low" ||
+		!reflect.DeepEqual(full.Reasoning.Levels, []string{"low", "high"}) {
+		t.Fatalf("model-full reasoning = %+v", full.Reasoning)
+	}
+
+	contextOnly := wire.Models[byID["model-context"]]
+	if contextOnly.ContextWindow == nil || *contextOnly.ContextWindow != 65536 {
+		t.Fatalf("model-context context_window = %v, want declared 65536", contextOnly.ContextWindow)
+	}
+	if contextOnly.MaxOutputTokens != nil || contextOnly.Reasoning != nil {
+		t.Fatalf("model-context unexpectedly carries max_output_tokens/reasoning: %+v", contextOnly)
+	}
+
+	outputOnly := wire.Models[byID["model-output"]]
+	if outputOnly.ContextWindow != nil || outputOnly.Reasoning != nil {
+		t.Fatalf("model-output unexpectedly carries context_window/reasoning: %+v", outputOnly)
+	}
+	if outputOnly.MaxOutputTokens == nil || *outputOnly.MaxOutputTokens != 2048 {
+		t.Fatalf("model-output max_output_tokens = %v, want declared 2048", outputOnly.MaxOutputTokens)
+	}
+
+	for _, id := range []string{"model-none", "model-null", "model-plain"} {
+		model := wire.Models[byID[id]]
+		if model.ContextWindow != nil || model.MaxOutputTokens != nil {
+			t.Fatalf("%s window = %v/%v, want both omitted when undeclared", id, model.ContextWindow, model.MaxOutputTokens)
+		}
+	}
+}
+
+func TestAgentPolicySettingSpec_DefaultAndRangeValidation(t *testing.T) {
+	found := false
+	for _, spec := range capabilityPolicySettingSpecs() {
+		if spec.Key != agentgatewayapi.KeyAgentPolicy {
+			continue
+		}
+		found = true
+		if spec.Kind != "json" || spec.Owner != "agentgateway" {
+			t.Fatalf("agent policy key spec = kind %q owner %q, want json/agentgateway", spec.Kind, spec.Owner)
+		}
+		if len(spec.Default) == 0 || spec.Validate == nil {
+			t.Fatal("agent policy key spec must declare a default JSON document and validator")
+		}
+		wantDefault := agentgatewayapi.AgentPolicy{
+			MaxStepsPerTurn:     agentgatewayapi.DefaultMaxStepsPerTurn,
+			MaxToolCallsPerStep: agentgatewayapi.DefaultMaxToolCallsPerStep,
+			MaxQueuePerSession:  agentgatewayapi.DefaultMaxQueuePerSession,
+			MaxQueuePerUser:     agentgatewayapi.DefaultMaxQueuePerUser,
+			MaxTokensPerStep:    agentgatewayapi.DefaultMaxTokensPerStep,
+			MaxCostMicrocredits: agentgatewayapi.DefaultMaxCostMicrocredits,
+			ContextWindow:       agentgatewayapi.DefaultContextWindow,
+		}
+		var decoded agentgatewayapi.AgentPolicy
+		if err := json.Unmarshal(spec.Default, &decoded); err != nil {
+			t.Fatalf("decode agent policy default: %v", err)
+		}
+		if decoded != wantDefault {
+			t.Fatalf("agent policy default = %+v, want %+v", decoded, wantDefault)
+		}
+		if err := spec.Validate(spec.Default); err != nil {
+			t.Fatalf("agent policy default fails its own validator: %v", err)
+		}
+
+		fields := []struct {
+			name     string
+			min, max int64
+		}{
+			{"max_steps_per_turn", agentgatewayapi.MinMaxStepsPerTurn, agentgatewayapi.MaxMaxStepsPerTurn},
+			{"max_tool_calls_per_step", agentgatewayapi.MinMaxToolCallsPerStep, agentgatewayapi.MaxMaxToolCallsPerStep},
+			{"max_queue_per_session", agentgatewayapi.MinMaxQueuePerSession, agentgatewayapi.MaxMaxQueuePerSession},
+			{"max_queue_per_user", agentgatewayapi.MinMaxQueuePerUser, agentgatewayapi.MaxMaxQueuePerUser},
+			{"max_tokens_per_step", agentgatewayapi.MinMaxTokensPerStep, agentgatewayapi.MaxMaxTokensPerStep},
+			{"max_cost_microcredits", agentgatewayapi.MinMaxCostMicrocredits, agentgatewayapi.MaxMaxCostMicrocredits},
+			{"context_window", agentgatewayapi.MinContextWindow, agentgatewayapi.MaxContextWindow},
+		}
+		for _, field := range fields {
+			for _, valid := range []int64{field.min, field.max} {
+				raw, err := json.Marshal(map[string]int64{field.name: valid})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := spec.Validate(raw); err != nil {
+					t.Errorf("%s=%d rejected: %v", field.name, valid, err)
+				}
+			}
+			zero, err := json.Marshal(map[string]int64{field.name: 0})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := spec.Validate(zero); err != nil {
+				t.Errorf("%s=0 (absent) rejected: %v", field.name, err)
+			}
+			for _, invalid := range []int64{-1, field.max + 1} {
+				raw, err := json.Marshal(map[string]int64{field.name: invalid})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := spec.Validate(raw); err == nil {
+					t.Errorf("%s=%d accepted, want out-of-range rejection", field.name, invalid)
+				}
+			}
+		}
+		for _, raw := range []string{
+			``,
+			`null`,
+			`[]`,
+			`"text"`,
+			`{"context_window":"131072"}`,
+			`{"context_window":1.5}`,
+			`{"max_tokens_per_step":4096.5}`,
+			`{"max_cost_microcredits":50000.5}`,
+			`{"max_cost_microcredits":"50000"}`,
+			`{"max_steps_per_turn":12`,
+		} {
+			if err := spec.Validate(json.RawMessage(raw)); err == nil {
+				t.Errorf("malformed agent policy %q accepted", raw)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("capabilityPolicySettingSpecs is missing agent.policy")
 	}
 }

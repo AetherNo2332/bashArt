@@ -16,6 +16,7 @@ import (
 	"bashart/backend/capability/logicalmodel/group"
 	"bashart/backend/capability/logicalmodel/reasoning"
 	"bashart/backend/capability/logicalmodel/routing"
+	"bashart/backend/capability/logicalmodel/window"
 	"bashart/backend/foundation/tx"
 )
 
@@ -266,6 +267,12 @@ func (m *Module) PublishRevision(ctx context.Context, actor, modelID, capability
 	// The reasoning declaration is part of the revision's capability promise;
 	// validate its shape before the immutable row is written.
 	if err := reasoning.Validate(capabilitySpecJSON); err != nil {
+		return api.Revision{}, err
+	}
+	// The optional token-window declaration is part of the revision's
+	// capability promise too; malformed/zero/negative/fractional values fail
+	// closed before the immutable row is written.
+	if err := window.Validate(capabilitySpecJSON); err != nil {
 		return api.Revision{}, err
 	}
 	revision, err := m.catalog.Publish(ctx, modelID, capabilitySpecJSON, defaultOptionsJSON, actor)

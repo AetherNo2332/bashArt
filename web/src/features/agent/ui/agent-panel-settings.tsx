@@ -1,6 +1,13 @@
-import { Check, ListOrdered, MessageSquare, ShieldCheck, Sparkles } from 'lucide-react'
+import { Check, ExternalLink, ListOrdered, MessageSquare, ShieldCheck, Sparkles } from 'lucide-react'
+import { formatNumber } from '@/i18n'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
+import {
+  buildSkillPromptBudget,
+  effectiveSkillIds,
+  type SkillPromptBudgetEntry,
+  type SkillPromptBudgetInput,
+} from '@/lib/skill-prompt-budget'
 import { Select } from '@/shared/ui/select'
 import { Tag } from '@/shared/ui/tag'
 import { Button } from '@/shared/ui/button'
@@ -66,8 +73,26 @@ export interface AgentPanelSettingsProps {
   onToggleSkill: (id: string) => void
   onBack: () => void
   onOpenSkills: () => void
+  /** app 注入的 `/skills` 管理动作；与 onNavigate 二选一。 */
+  onManageSkills?: () => void
+  /** app 注入的导航回调；未提供 onManageSkills 时以 `/skills` 调用。 */
+  onNavigate?: (to: string) => void
   showSkills?: boolean
   showPermissions?: boolean
+}
+
+function isLockedSkill(skill: SkillSummary): boolean {
+  return skill.locked || skill.source === 'default'
+}
+
+function toBudgetInput(skill: SkillSummary): SkillPromptBudgetInput {
+  return {
+    id: skill.id,
+    name: skill.label,
+    ...(skill.version ? { version: skill.version } : {}),
+    ...(typeof skill.instructions === 'string' ? { instructions: skill.instructions } : {}),
+    ...(typeof skill.estimatedTokens === 'number' ? { estimatedTokens: skill.estimatedTokens } : {}),
+  }
 }
 
 export function AgentPanelSettings(props: AgentPanelSettingsProps) {
@@ -90,8 +115,42 @@ export function AgentPanelSettings(props: AgentPanelSettingsProps) {
     ...props.bindings.extensions.map((slot) => slot.id),
   ]
 
-  const defaultSkills = props.skills.filter((skill) => skill.source === 'default' || skill.locked)
-  const selectableSkills = props.skills.filter((skill) => skill.source !== 'default' && !skill.locked)
+  const defaultSkills = props.skills.filter(isLockedSkill)
+  const selectableSkills = props.skills.filter((skill) => !isLockedSkill(skill))
+  const effectiveIds = effectiveSkillIds(defaultSkills, props.skillIds)
+  const effectiveIdSet = new Set(effectiveIds)
+  const budgetInputs: SkillPromptBudgetInput[] = effectiveIds.map((id) => {
+    const skill = props.skills.find((item) => item.id === id)
+    return skill ? toBudgetInput(skill) : { id }
+  })
+  const budget = buildSkillPromptBudget(budgetInputs)
+  const catalogEntries = new Map<string, SkillPromptBudgetEntry>(
+    buildSkillPromptBudget(props.skills.map(toBudgetInput)).entries.map((entry) => [entry.id, entry]),
+  )
+  const limitLabel = formatNumber(budget.limitChars)
+
+  const budgetTextFor = (entry: SkillPromptBudgetEntry | undefined): string => {
+    if (!entry || entry.missingInstructions) return t('agent.skills.budget.itemMissing')
+    return t('agent.skills.budget.item', {
+      chars: formatNumber(entry.chars),
+      tokens: formatNumber(entry.tokens),
+    })
+  }
+
+  const canManageSkills = props.onManageSkills !== undefined || props.onNavigate !== undefined
+  const handleManageSkills = () => {
+    if (props.onManageSkills) {
+      props.onManageSkills()
+      return
+    }
+    props.onNavigate?.('/skills')
+  }
+
+  // 默认 / 锁定技能始终自动生效：行内无开关入口，命中默认 id 也不外抛 toggle。
+  const handleToggleSkill = (skill: SkillSummary) => {
+    if (isLockedSkill(skill)) return
+    props.onToggleSkill(skill.id)
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-transparent">
@@ -99,7 +158,7 @@ export function AgentPanelSettings(props: AgentPanelSettingsProps) {
         titleKey="agent.settings.title"
         subtitleKey="agent.settings.subtitle"
         onBack={props.onBack}
-        trailing={showSkills ? <Tag tone="default">{t('agent.settings.enabledCount', { n: props.skillIds.length })}</Tag> : undefined}
+        trailing={showSkills ? <Tag tone="default">{t('agent.settings.enabledCount', { n: effectiveIds.length })}</Tag> : undefined}
       />
 
       <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-6 py-6 lg:px-10">
@@ -194,23 +253,32 @@ export function AgentPanelSettings(props: AgentPanelSettingsProps) {
               <SectionLabel label={t('agent.control.skills')} hint={t('agent.settings.skillsHint.selectable')} />
               <div className="space-y-1.5">
                 {defaultSkills.map((skill) => (
-                  <div key={skill.id} className="flex items-start gap-3 rounded-xl border border-line-subtle bg-sunken p-3">
+                  <div
+                    key={skill.id}
+                    data-skill-id={skill.id}
+                    data-skill-locked={skill.id}
+                    className="flex items-start gap-3 rounded-xl border border-line-subtle bg-sunken p-3"
+                  >
                     <Check className="mt-0.5 size-4 shrink-0 text-muted" />
                     <div className="min-w-0 flex-1">
                       <div className="text-ui font-medium text-fg">{skill.label}</div>
                       <div className="mt-1 text-caption text-muted">{t('agent.settings.defaultSkillNote')}</div>
+                      <div className="mt-1 text-caption tabular-nums text-muted" data-skill-budget={skill.id}>
+                        {budgetTextFor(catalogEntries.get(skill.id))}
+                      </div>
                     </div>
                   </div>
                 ))}
                 {selectableSkills.map((skill) => {
-                  const checked = props.skillIds.includes(skill.id)
+                  const checked = effectiveIdSet.has(skill.id)
                   return (
                     <button
                       key={skill.id}
                       type="button"
                       role="checkbox"
                       aria-checked={checked}
-                      onClick={() => props.onToggleSkill(skill.id)}
+                      data-skill-id={skill.id}
+                      onClick={() => handleToggleSkill(skill)}
                       className="flex w-full items-start gap-3 rounded-xl border border-line-subtle bg-sunken p-3 text-left transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:bg-line-subtle"
                     >
                       <span className={cn('mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border', checked ? 'border-accent bg-accent text-accent-fg' : 'border-line-strong')}>
@@ -219,15 +287,85 @@ export function AgentPanelSettings(props: AgentPanelSettingsProps) {
                       <span className="min-w-0 flex-1">
                         <span className="block text-ui font-medium text-fg">{skill.label}</span>
                         <span className="mt-1 line-clamp-2 block text-caption text-muted">{skill.description || t('agent.settings.skillEmptyDesc')}</span>
+                        <span className="mt-1 block text-caption tabular-nums text-muted" data-skill-budget={skill.id}>
+                          {budgetTextFor(catalogEntries.get(skill.id))}
+                        </span>
                       </span>
                     </button>
                   )
                 })}
               </div>
-              <Button variant="outline" size="sm" className="mt-2 w-full" onClick={props.onOpenSkills} disabled={props.skills.length === 0}>
-                <Sparkles className="size-3.5" />
-                {t('agent.settings.openLibrary')}
-              </Button>
+              <div
+                data-agent-skill-budget
+                className="mt-2 rounded-xl border border-line-subtle bg-sunken p-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-caption font-semibold text-fg">{t('agent.settings.budgetTitle')}</span>
+                  <span className="text-caption tabular-nums text-muted" data-agent-skill-budget-total>
+                    {t('agent.skills.budget.total', {
+                      chars: formatNumber(budget.totalChars),
+                      limit: limitLabel,
+                      tokens: formatNumber(budget.totalTokens),
+                    })}
+                  </span>
+                </div>
+                {budget.exceeded ? (
+                  <p role="alert" className="mt-1.5 text-caption text-warning" data-agent-skill-budget-over>
+                    {t('agent.skills.budget.over', { limit: limitLabel, over: formatNumber(budget.overBy) })}
+                  </p>
+                ) : (
+                  <p className="mt-1.5 text-caption text-muted" data-agent-skill-budget-note>
+                    {t('agent.skills.budget.note', { limit: limitLabel })}
+                  </p>
+                )}
+                {budget.missingInstructions > 0 ? (
+                  <p className="mt-1 text-caption text-muted" data-agent-skill-budget-missing>
+                    {t('agent.skills.budget.missing', { n: budget.missingInstructions })}
+                  </p>
+                ) : null}
+                <details className="mt-2 text-caption text-muted">
+                  <summary className="cursor-pointer select-none text-label font-medium text-fg" data-agent-skill-budget-preview-toggle>
+                    {t('agent.skills.budget.previewToggle')}
+                  </summary>
+                  <p className="mt-1.5 leading-5">{t('agent.skills.budget.previewHint', { limit: limitLabel })}</p>
+                  {budget.previewTruncated ? (
+                    <p className="mt-1 text-warning" data-agent-skill-budget-preview-truncated>
+                      {t('agent.skills.budget.previewTruncated', { limit: limitLabel })}
+                    </p>
+                  ) : null}
+                  {budget.preview !== '' ? (
+                    <pre
+                      aria-label={t('agent.skills.budget.previewLabel')}
+                      data-agent-skill-budget-preview
+                      className="thin-scrollbar mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-app/60 p-2 font-mono text-label leading-5 text-fg"
+                    >
+                      {budget.preview}
+                    </pre>
+                  ) : (
+                    <p className="mt-2 text-caption text-muted" data-agent-skill-budget-preview-empty>
+                      {t('agent.skills.budget.previewEmpty')}
+                    </p>
+                  )}
+                </details>
+              </div>
+              <div className="mt-2 flex flex-col gap-2">
+                <Button variant="outline" size="sm" className="w-full" onClick={props.onOpenSkills} disabled={props.skills.length === 0}>
+                  <Sparkles className="size-3.5" />
+                  {t('agent.settings.openLibrary')}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="w-full"
+                  onClick={handleManageSkills}
+                  disabled={!canManageSkills}
+                  aria-label={t('agent.skills.manage')}
+                  data-agent-skills-manage
+                >
+                  <ExternalLink className="size-3.5" />
+                  {t('agent.skills.manage')}
+                </Button>
+              </div>
             </section>
           ) : null}
 

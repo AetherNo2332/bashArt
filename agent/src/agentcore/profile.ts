@@ -50,9 +50,11 @@ export interface StaticAgentProfile {
   systemPrompt: string;
   /**
    * Skill ids the static definition admits. A requested skill list must be a
-   * subset; an empty request means the full declared set. Default: none.
-   * When `resolvedSkills` is supplied and `skills` is omitted, admitted ids are
-   * derived from `resolvedSkills`.
+   * subset. Send-time selection expands `default`-sourced skills (or the full
+   * admitted set for static-only profiles without `source` metadata); frozen
+   * execution treats the list as exact. Default: none. When `resolvedSkills`
+   * is supplied and `skills` is omitted, admitted ids are derived from
+   * `resolvedSkills`.
    */
   skills: readonly string[];
   /**
@@ -187,7 +189,14 @@ export interface NormalizedProfileReasoning {
 export interface NormalizedProfileModel {
   id: string;
   capability: "text";
-  contextWindow: number;
+  /**
+   * Optional per-model context ceiling from the platform profile. Missing
+   * values fall back to `limits.context_window`; `selectProfileModel` applies
+   * the final cap against the platform policy.
+   */
+  contextWindow?: number;
+  /** Optional per-model output ceiling; missing falls back to policy. */
+  maxOutputTokens?: number;
   reasoning?: NormalizedProfileReasoning;
 }
 
@@ -356,13 +365,20 @@ export function normalizeProfile(profile: PlatformProfileResponse): NormalizedPr
     const id = trimmed(raw.id);
     if (id === "") throw invalidProfile(`models[${index}].id is required`);
     if (raw.capability !== "text") throw invalidProfile(`models[${index}].capability must be text`);
-    const contextWindow = requireInt(raw.context_window, `models[${index}].context_window`, 1);
+    const contextWindow = optionalPositiveInt(raw.context_window, `models[${index}].context_window`);
+    const maxOutputTokens = optionalPositiveInt(raw.max_output_tokens, `models[${index}].max_output_tokens`);
     if (seenModels.has(id)) throw invalidProfile(`duplicate allowed model ${JSON.stringify(id)}`);
     seenModels.add(id);
     const reasoning = raw.reasoning !== undefined && raw.reasoning !== null
       ? normalizeReasoning(raw.reasoning, index)
       : undefined;
-    models.push({ id, capability: "text", contextWindow, ...(reasoning !== undefined ? { reasoning } : {}) });
+    models.push({
+      id,
+      capability: "text",
+      ...(contextWindow !== undefined ? { contextWindow } : {}),
+      ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+      ...(reasoning !== undefined ? { reasoning } : {}),
+    });
   }
 
   if (!Array.isArray(profile.tools)) throw invalidProfile("tools must be an array");
@@ -387,9 +403,13 @@ export interface SelectedModel {
 
 /**
  * Pick the requested model when it is allowed, else the first allowed model in
- * profile order. The snapshot context window is capped by the platform limit;
- * max output tokens is capped by both the platform per-step token limit and the
- * chosen model window.
+ * profile order. Effective ceilings are always narrowed by the platform
+ * policy and can never raise it:
+ *   effectiveContextWindow = min(model.contextWindow ?? policy.contextWindow,
+ *                                policy.contextWindow)
+ *   effectiveMaxOutputTokens = min(model.maxOutputTokens ?? policy.maxTokensPerStep,
+ *                                  policy.maxTokensPerStep,
+ *                                  effectiveContextWindow)
  */
 export function selectProfileModel(normalized: NormalizedProfile, requestedModelId?: string): SelectedModel {
   const requested = trimmed(requestedModelId);
@@ -403,15 +423,27 @@ export function selectProfileModel(normalized: NormalizedProfile, requestedModel
     chosen = normalized.models[0];
     if (!chosen) throw invalidProfile("profile declares no allowed text model");
   }
-  const contextWindow = Math.min(chosen.contextWindow, normalized.limits.contextWindow);
-  if (!Number.isSafeInteger(contextWindow) || contextWindow < 1) {
+  const effectiveContextWindow = Math.min(
+    chosen.contextWindow ?? normalized.limits.contextWindow,
+    normalized.limits.contextWindow,
+  );
+  if (!Number.isSafeInteger(effectiveContextWindow) || effectiveContextWindow < 1) {
     throw invalidProfile("model context window is invalid");
   }
-  const maxOutputTokens = Math.min(normalized.limits.maxTokensPerStep, contextWindow);
-  if (!Number.isSafeInteger(maxOutputTokens) || maxOutputTokens < 1) {
+  const effectiveMaxOutputTokens = Math.min(
+    chosen.maxOutputTokens ?? normalized.limits.maxTokensPerStep,
+    normalized.limits.maxTokensPerStep,
+    effectiveContextWindow,
+  );
+  if (!Number.isSafeInteger(effectiveMaxOutputTokens) || effectiveMaxOutputTokens < 1) {
     throw invalidProfile("model max output tokens is invalid");
   }
-  return { id: chosen.id, contextWindow, maxOutputTokens, ...(chosen.reasoning !== undefined ? { reasoning: chosen.reasoning } : {}) };
+  return {
+    id: chosen.id,
+    contextWindow: effectiveContextWindow,
+    maxOutputTokens: effectiveMaxOutputTokens,
+    ...(chosen.reasoning !== undefined ? { reasoning: chosen.reasoning } : {}),
+  };
 }
 
 /**
@@ -495,78 +527,122 @@ export function mergeProfileSkills(
   };
 }
 
+function compareLex(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 /**
- * Validate requested skills against the static profile's admitted set.
- * When `requested` is empty:
- *  - if `resolvedSkills` carry `source` metadata (`default` / `user`), return
- *    only the admitted `default` skills (Option B: user skills require explicit
- *    selection and are frozen into `run.skill_ids_json` on send);
- *  - otherwise return the full admitted set (static-only definitions without
- *    source metadata).
- * Requested non-empty skill lists must be a subset of the admitted set.
+ * Send-time skill selection (the only place current defaults are expanded).
+ *
+ * When the admitted skills carry `source` metadata, the selected set is
+ * `defaults ∪ requested`: explicitly choosing a user skill never drops the
+ * defaults. The merged set is deduplicated and sorted lexicographically for a
+ * canonical order. An empty request therefore selects only the defaults; with
+ * no configured defaults it stays `[]`.
+ *
+ * Static-only definitions without any `source` metadata keep their legacy
+ * meaning: an empty request means the full admitted set and an explicit request
+ * is exactly those ids (deduplicated).
+ *
+ * Requested non-empty skill lists must be a subset of the admitted set
+ * (fail-closed `skill_not_allowed`).
  */
 export function resolveSkills(staticProfile: StaticAgentProfile, requested: readonly string[]): string[] {
   const allowed = staticProfile.skills;
   const allowedSet = new Set(allowed);
-  if (requested.length === 0) {
-    const resolved = staticProfile.resolvedSkills;
-    if (resolved !== undefined && resolved.some((skill) => skill.source !== undefined)) {
-      const defaults: string[] = [];
-      const seen = new Set<string>();
-      for (const skill of resolved) {
-        const id = trimmed(skill.id);
-        if (id === "" || skill.source !== "default" || !allowedSet.has(id) || seen.has(id)) continue;
-        seen.add(id);
-        defaults.push(id);
-      }
-      defaults.sort(compareLex);
-      return defaults;
-    }
-    return [...allowed];
-  }
-  const out: string[] = [];
+  const requestedIds: string[] = [];
+  const requestedSeen = new Set<string>();
   for (const skill of requested) {
     const id = trimmed(skill);
     if (id === "" || !allowedSet.has(id)) {
       throw new AgentCoreError("skill_not_allowed", `skill ${JSON.stringify(skill)} is not admitted by the static profile`);
     }
-    out.push(id);
+    if (!requestedSeen.has(id)) {
+      requestedSeen.add(id);
+      requestedIds.push(id);
+    }
+  }
+  const resolved = staticProfile.resolvedSkills;
+  const hasSourceMetadata = resolved !== undefined && resolved.some((skill) => skill.source !== undefined);
+  if (!hasSourceMetadata) {
+    return requestedIds.length === 0 ? [...allowed] : requestedIds;
+  }
+  const defaults: string[] = [];
+  const defaultSeen = new Set<string>();
+  for (const skill of resolved) {
+    const id = trimmed(skill.id);
+    if (id === "" || skill.source !== "default" || !allowedSet.has(id) || defaultSeen.has(id)) continue;
+    defaultSeen.add(id);
+    defaults.push(id);
+  }
+  defaults.sort(compareLex);
+  const merged = [...defaults];
+  const mergedSeen = new Set(defaults);
+  for (const id of requestedIds) {
+    if (mergedSeen.has(id)) continue;
+    mergedSeen.add(id);
+    merged.push(id);
+  }
+  merged.sort(compareLex);
+  return merged;
+}
+
+/**
+ * Frozen-run skill ids: validate the exact list against the admitted set
+ * (fail-closed `skill_not_allowed`), dedupe and preserve its order. Never
+ * expands current defaults: `[]` stays `[]`.
+ */
+export function resolveFrozenSkillIds(
+  staticProfile: StaticAgentProfile,
+  frozenSkillIds: readonly string[],
+): string[] {
+  const allowedSet = new Set(staticProfile.skills);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const skill of frozenSkillIds) {
+    const id = trimmed(skill);
+    if (id === "" || !allowedSet.has(id)) {
+      throw new AgentCoreError("skill_not_allowed", `skill ${JSON.stringify(skill)} is not admitted by the static profile`);
+    }
+    if (!seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
   }
   return out;
 }
 
 /**
  * Rebuild the runtime-only system prompt for a run from the live platform
- * profile and the run's frozen `requestedSkillIds`. Returns `undefined` when
- * no resolved skills produce a prompt section.
+ * profile and the run's frozen `frozenSkillIds`. This is execute/recovery
+ * semantics: only the frozen ids are selected and an empty list never expands
+ * current defaults. Returns `undefined` when no resolved skills produce a
+ * prompt section.
  */
 export function buildSkillsSystemPrompt(
   profile: PlatformProfileResponse,
-  requestedSkillIds: readonly string[],
+  frozenSkillIds: readonly string[],
   staticProfileInput?: StaticAgentProfileInput,
 ): string | undefined {
   const effectiveStatic = mergeProfileSkills(profile, staticProfileInput);
-  const selectedSkills = resolveSelectedSkills(effectiveStatic, requestedSkillIds);
+  const selectedSkills = resolveSelectedSkills(effectiveStatic, frozenSkillIds);
   const skillsSection = formatSkillsPromptSection(selectedSkills);
   if (skillsSection === "") return undefined;
   const basePrompt = effectiveStatic.systemPrompt;
   return basePrompt.trim() !== "" ? `${basePrompt}\n\n${skillsSection}` : skillsSection;
 }
 
-function compareLex(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
 /**
- * Resolve requested skill ids against `staticProfile` (fail-closed with
+ * Resolve the frozen skill ids against `staticProfile` (fail-closed with
  * `skill_not_allowed`) and return the selected `ResolvedSkill` entries in
- * deterministic id order. Deduplicates repeated ids.
+ * deterministic id order. Deduplicates repeated ids. Empty frozen lists return
+ * no entries and never re-expand the profile's current defaults.
  */
 export function resolveSelectedSkills(
   staticProfile: StaticAgentProfile,
-  requested: readonly string[],
+  frozenSkillIds: readonly string[],
 ): ResolvedSkill[] {
-  const selectedIds = resolveSkills(staticProfile, requested);
+  const selectedIds = resolveFrozenSkillIds(staticProfile, frozenSkillIds);
   const resolved = staticProfile.resolvedSkills;
   if (!resolved || resolved.length === 0 || selectedIds.length === 0) return [];
   const byId = new Map<string, ResolvedSkill>();
@@ -741,7 +817,9 @@ function checkSkillInput(skillIds: unknown): string[] {
  * a ceiling:
  *  - model: requested allowed id, else the first allowed profile model;
  *  - budget: 0/omitted -> profile max, a positive value must be <= profile max;
- *  - skills: requested subset of the static profile skills, [] -> full set.
+ *  - skills: send-time `defaults ∪ requested` when the profile carries skill
+ *    `source` metadata (so explicit user skills keep the defaults); static-only
+ *    profiles without source metadata keep the legacy empty -> full-set rule.
  */
 export function resolveSendDefaults(
   profile: PlatformProfileResponse,

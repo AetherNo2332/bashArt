@@ -32,6 +32,8 @@ export interface AgentPageHostProps {
   onSelectSession?: (sessionId: string) => void
   onNewSession?: () => void
   onExitHome?: () => void
+  /** app 注入的导航回调（技能库“去 /skills 管理”等）；feature 不直连 router。 */
+  onNavigate?: (to: string) => void
 }
 
 /**
@@ -199,6 +201,12 @@ export function AgentPageHost(props: AgentPageHostProps) {
     props.onNewSession?.()
   }
 
+  // 默认 / 锁定技能始终自动生效：即使历史快照把它带回 skillIds，也不允许经 toggle 移除。
+  const handleToggleSkill = (id: string) => {
+    if (store.getState().skills.some((skill) => skill.id === id && (skill.locked || skill.source === 'default'))) return
+    conversation.toggleSkill(id)
+  }
+
   return (
     <>
       <AgentPage
@@ -212,12 +220,14 @@ export function AgentPageHost(props: AgentPageHostProps) {
         onSelectSession={handleSelectSession}
         onNewSession={handleNewSession}
         onOpenSkills={() => setSkillsOpen(true)}
+        onNavigate={props.onNavigate}
       />
       <AgentSkillLibraryModal
         open={skillsOpen}
         onClose={() => setSkillsOpen(false)}
         store={store}
-        onToggleSkill={conversation.toggleSkill}
+        onToggleSkill={handleToggleSkill}
+        onNavigate={props.onNavigate}
       />
     </>
   )

@@ -13,6 +13,8 @@ import {
   contextErrorToBridge,
   createSnapshotBuilder,
   formatSkillsPromptSection,
+  resolveSelectedSkills,
+  resolveSendDefaults,
   resolveSendWireDefaults,
   resolveStaticProfile,
   type AgentCoreErrorCode,
@@ -178,15 +180,26 @@ test("skills: formatSkillsPromptSection orders deterministically by id and dedup
   assert.ok(first.includes("## Gamma Color (v2) [gamma]"));
 });
 
-test("skills: empty request injects full admitted resolved set in deterministic order", async () => {
+test("skills: source-less static profile keeps send-time full-set semantics, while a frozen empty list never expands", async () => {
+  // Send-time only: a static profile without source metadata keeps its legacy
+  // meaning (empty request = full admitted set).
+  const send = resolveSendDefaults(
+    makeProfile(),
+    { skillIds: [] },
+    { staticProfile: { resolvedSkills: [SKILL_GAMMA, SKILL_ALPHA] } },
+  );
+  assert.deepEqual(send.skillIds, ["gamma", "alpha"]);
+
+  // Execute/recovery: [] is the frozen truth and never re-expands admitted skills.
   const fake = makePlatform();
   const built = await buildInitialSnapshot(buildInput(fake.platform), {
     staticProfile: { resolvedSkills: [SKILL_GAMMA, SKILL_ALPHA] },
   });
-  assert.equal(typeof built.systemPrompt, "string");
-  const alphaIdx = built.systemPrompt!.indexOf("[alpha]");
-  const gammaIdx = built.systemPrompt!.indexOf("[gamma]");
-  assert.ok(alphaIdx > 0 && alphaIdx < gammaIdx);
+  assert.equal("systemPrompt" in built, false);
+  assert.equal(
+    buildSkillsSystemPrompt(makeProfile(), [], { resolvedSkills: [SKILL_GAMMA, SKILL_ALPHA] }),
+    undefined,
+  );
 });
 
 test("skills: formatSkillsPromptSection enforces maxChars truncation cap", () => {
@@ -309,9 +322,9 @@ test("skills (Option B): empty request freezes only default-source skills from p
   const defaultsOnly = resolveSendWireDefaults(profile, { skill_ids: [] });
   assert.deepEqual(defaultsOnly.skill_ids, ["def-a", "def-b"]);
 
-  // Explicit user skill selection is accepted.
-  const explicit = resolveSendWireDefaults(profile, { skill_ids: ["user-x"] });
-  assert.deepEqual(explicit.skill_ids, ["user-x"]);
+  // Explicit user skill selection keeps the defaults and dedupes deterministically.
+  const explicit = resolveSendWireDefaults(profile, { skill_ids: ["user-x", "user-x", "def-b"] });
+  assert.deepEqual(explicit.skill_ids, ["def-a", "def-b", "user-x"]);
 
   // Unknown skill fails closed and maps to non-retryable invalid_value (not internal).
   let caught: unknown;
@@ -335,6 +348,86 @@ test("skills (Option B): empty request freezes only default-source skills from p
   const userOnlyProfile = { ...profile, skills: [profileSkills[1]!] };
   assert.equal(buildSkillsSystemPrompt(userOnlyProfile, []), undefined);
   assert.deepEqual(resolveSendWireDefaults(userOnlyProfile, { skill_ids: [] }).skill_ids, []);
+});
+
+test("skills (Option B): explicit user selection unions defaults ∪ requested; empty selection only expands defaults", () => {
+  const withDefaults = makeProfile({
+    skills: [
+      { id: "def-z", name: "Default Z", source: "default", instructions: "Z." },
+      { id: "user-x", name: "User X", source: "user", instructions: "X." },
+      { id: "def-a", name: "Default A", source: "default", instructions: "A." },
+      { id: "user-a", name: "User A", source: "user", instructions: "UA." },
+    ],
+  });
+  assert.deepEqual(
+    resolveSendWireDefaults(withDefaults, { skill_ids: ["user-x"] }).skill_ids,
+    ["def-a", "def-z", "user-x"],
+  );
+  assert.deepEqual(
+    resolveSendWireDefaults(withDefaults, { skill_ids: ["user-x", "user-a", "def-a", "user-x"] }).skill_ids,
+    ["def-a", "def-z", "user-a", "user-x"],
+  );
+  assert.deepEqual(resolveSendWireDefaults(withDefaults, { skill_ids: [] }).skill_ids, ["def-a", "def-z"]);
+  assert.deepEqual(resolveSendWireDefaults(withDefaults, {}).skill_ids, ["def-a", "def-z"]);
+
+  // With no configured default, an empty send selection stays [].
+  const userOnly = makeProfile({
+    skills: [{ id: "user-x", name: "User X", source: "user", instructions: "X." }],
+  });
+  assert.deepEqual(resolveSendWireDefaults(userOnly, { skill_ids: [] }).skill_ids, []);
+  assert.deepEqual(resolveSendWireDefaults(userOnly, {}).skill_ids, []);
+  assert.deepEqual(resolveSendWireDefaults(userOnly, { skill_ids: ["user-x"] }).skill_ids, ["user-x"]);
+
+  const noSkills = makeProfile({ skills: [] });
+  assert.deepEqual(resolveSendWireDefaults(noSkills, { skill_ids: [] }).skill_ids, []);
+});
+
+test("skills (Option B): frozen user-only list loads only its ids during execution and recovery, never old or new defaults", async () => {
+  const profileSkills: ResolvedSkill[] = [
+    { id: "old-default", name: "Old Default", source: "default", instructions: "OLD_DEFAULT_RULE" },
+    { id: "new-default", name: "New Default", source: "default", instructions: "NEW_DEFAULT_RULE" },
+    { id: "user-only", name: "User Only", source: "user", instructions: "USER_ONLY_RULE" },
+  ];
+  const fake = makePlatform(makeProfile({ skills: profileSkills }));
+  const built = await buildInitialSnapshot(
+    buildInput(fake.platform, { message: { skillIdsJson: '["user-only"]' } }),
+  );
+  assert.equal(built.systemPrompt?.includes("USER_ONLY_RULE"), true);
+  assert.equal(built.systemPrompt?.includes("OLD_DEFAULT_RULE"), false);
+  assert.equal(built.systemPrompt?.includes("NEW_DEFAULT_RULE"), false);
+
+  // Recovery rebuilds from the same frozen list against the live profile.
+  const profile = await fake.platform.profile({
+    ownerUserId: OWNER,
+    scope: { type: "asset", id: "asset_abc" },
+    delegation: "delegation.token",
+  });
+  const rebuilt = buildSkillsSystemPrompt(profile, ["user-only"]);
+  assert.equal(rebuilt?.includes("USER_ONLY_RULE"), true);
+  assert.equal(rebuilt?.includes("OLD_DEFAULT_RULE"), false);
+  assert.equal(rebuilt?.includes("NEW_DEFAULT_RULE"), false);
+
+  // Exact validation loads only the frozen entries; [] stays [].
+  const effective = resolveStaticProfile({ resolvedSkills: profileSkills });
+  assert.deepEqual(resolveSelectedSkills(effective, ["user-only"]).map((skill) => skill.id), ["user-only"]);
+  assert.deepEqual(resolveSelectedSkills(effective, []), []);
+  assert.throws(
+    () => resolveSelectedSkills(effective, ["new-default", "unknown"]),
+    (error: unknown) => error instanceof AgentCoreError && error.code === "skill_not_allowed",
+  );
+});
+
+test("skills (Option B): frozen empty list never re-expands defaults in snapshot build or recovery prompt", async () => {
+  const profileSkills: ResolvedSkill[] = [
+    { id: "def-a", name: "Default A", source: "default", instructions: "DEFAULT_ONLY_RULE" },
+    { id: "user-x", name: "User X", source: "user", instructions: "USER_RULE" },
+  ];
+  const profile = makeProfile({ skills: profileSkills });
+  const fake = makePlatform(profile);
+  const built = await buildInitialSnapshot(buildInput(fake.platform));
+  assert.equal("systemPrompt" in built, false);
+  assert.equal(buildSkillsSystemPrompt(profile, []), undefined);
+  assert.deepEqual(resolveSelectedSkills(resolveStaticProfile({ resolvedSkills: profileSkills }), []), []);
 });
 
 test("skills (regression): createSnapshotBuilder({ platform }) without staticProfile inherits live profile skills", async () => {
@@ -417,7 +510,7 @@ test("skills (recovery): revoked skill fails closed cleanly inside executeClaime
         };
       },
     },
-    resolveSystemPrompt: async () => {
+    resolveRuntimePolicy: async () => {
       throw new BridgeError("invalid_value", 'skill "revoked" is not admitted', false);
     },
   });

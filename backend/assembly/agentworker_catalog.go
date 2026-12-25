@@ -18,6 +18,7 @@ import (
 	identityapi "bashart/backend/capability/identity/api"
 	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
 	"bashart/backend/capability/logicalmodel/reasoning"
+	"bashart/backend/capability/logicalmodel/window"
 	skillsapi "bashart/backend/capability/skills/api"
 	"bashart/backend/foundation/toolapi"
 	route "bashart/backend/foundation/toolcatalog"
@@ -29,12 +30,8 @@ import (
 // old Go path froze into every run; Node may only shrink the returned set and
 // can never raise a platform ceiling through the request.
 const (
-	agentWorkerDefaultMaxSteps            = 12
-	agentWorkerDefaultMaxTokensPerStep    = 4096
-	agentWorkerDefaultMaxCostMicrocredits = int64(50_000)
-	agentWorkerDefaultContextWindow       = 131_072
-	agentWorkerDefaultDefinitionID        = "platform.agent"
-	agentWorkerDefaultDefinitionVersion   = 1
+	agentWorkerDefaultDefinitionID      = "platform.agent"
+	agentWorkerDefaultDefinitionVersion = 1
 
 	agentWorkerMaxProfileBodyBytes    = 64 << 10
 	agentWorkerMaxInvokeBodyBytes     = 2 << 20
@@ -107,7 +104,7 @@ type AgentWorkerPlatformDeps struct {
 	Journal          *operations.T
 	VerifyControl    AgentWorkerVerifyControl
 
-	Limits            AgentWorkerLimits
+	Limits AgentWorkerLimits
 	// Policy optionally supplies live agent.policy overrides per /profile call.
 	// Zero fields fall back to Limits / built-in defaults.
 	Policy            func(context.Context) agentgatewayapi.AgentPolicy
@@ -175,16 +172,16 @@ func NewAgentWorkerPlatform(deps AgentWorkerPlatformDeps) (*AgentWorkerPlatform,
 	}
 	limits := deps.Limits
 	if limits.MaxSteps <= 0 {
-		limits.MaxSteps = agentWorkerDefaultMaxSteps
+		limits.MaxSteps = agentgatewayapi.DefaultMaxStepsPerTurn
 	}
 	if limits.MaxTokensPerStep <= 0 {
-		limits.MaxTokensPerStep = agentWorkerDefaultMaxTokensPerStep
+		limits.MaxTokensPerStep = agentgatewayapi.DefaultMaxTokensPerStep
 	}
 	if limits.MaxCostMicrocredits <= 0 {
-		limits.MaxCostMicrocredits = agentWorkerDefaultMaxCostMicrocredits
+		limits.MaxCostMicrocredits = agentgatewayapi.DefaultMaxCostMicrocredits
 	}
 	if limits.ContextWindow <= 0 {
-		limits.ContextWindow = agentWorkerDefaultContextWindow
+		limits.ContextWindow = agentgatewayapi.DefaultContextWindow
 	}
 	if limits.MaxToolCallsPerStep <= 0 {
 		limits.MaxToolCallsPerStep = agentgatewayapi.DefaultMaxToolCallsPerStep
@@ -284,9 +281,13 @@ type agentWorkerScopeRef struct {
 
 // agentWorkerModelView is one allowed text model in the profile response.
 type agentWorkerModelView struct {
-	ID            string `json:"id"`
-	Capability    string `json:"capability"`
-	ContextWindow int    `json:"context_window"`
+	ID         string `json:"id"`
+	Capability string `json:"capability"`
+	// ContextWindow and MaxOutputTokens are the active revision's declared
+	// token window. Undeclared fields are omitted; the platform limits never
+	// synthesize a model window.
+	ContextWindow   int `json:"context_window,omitempty"`
+	MaxOutputTokens int `json:"max_output_tokens,omitempty"`
 	// Reasoning is the active revision's protocol-neutral reasoning
 	// declaration; absent when the revision does not declare one.
 	Reasoning *logicalmodelapi.ReasoningCapability `json:"reasoning,omitempty"`
@@ -512,10 +513,7 @@ func (h *AgentWorkerPlatform) serveAgentWorkerProfile(w http.ResponseWriter, r *
 			continue
 		}
 		seenCodes[model.Code] = true
-		models = append(models, agentWorkerModelView{
-			ID: model.Code, Capability: "text", ContextWindow: h.limits.ContextWindow,
-			Reasoning: h.agentWorkerModelReasoning(r.Context(), model),
-		})
+		models = append(models, h.agentWorkerModelProjection(r.Context(), model))
 	}
 
 	scopeEnabled := false
@@ -594,25 +592,40 @@ func (h *AgentWorkerPlatform) effectiveLimits(ctx context.Context) AgentWorkerLi
 	if pol.MaxQueuePerUser >= agentgatewayapi.MinMaxQueuePerUser && pol.MaxQueuePerUser <= agentgatewayapi.MaxMaxQueuePerUser {
 		limits.MaxQueuePerUser = pol.MaxQueuePerUser
 	}
+	if pol.MaxTokensPerStep >= agentgatewayapi.MinMaxTokensPerStep && pol.MaxTokensPerStep <= agentgatewayapi.MaxMaxTokensPerStep {
+		limits.MaxTokensPerStep = pol.MaxTokensPerStep
+	}
+	if pol.MaxCostMicrocredits >= agentgatewayapi.MinMaxCostMicrocredits && pol.MaxCostMicrocredits <= agentgatewayapi.MaxMaxCostMicrocredits {
+		limits.MaxCostMicrocredits = pol.MaxCostMicrocredits
+	}
+	if pol.ContextWindow >= agentgatewayapi.MinContextWindow && pol.ContextWindow <= agentgatewayapi.MaxContextWindow {
+		limits.ContextWindow = pol.ContextWindow
+	}
 	return limits
 }
 
-// agentWorkerModelReasoning reads the active revision's reasoning declaration
-// for a model view. A missing declaration is simply absent; the block shape is
-// already validated when the immutable revision is published.
-func (h *AgentWorkerPlatform) agentWorkerModelReasoning(ctx context.Context, model logicalmodelapi.LogicalModel) *logicalmodelapi.ReasoningCapability {
+// agentWorkerModelProjection builds one model view from the active revision's
+// declared reasoning and token-window blocks. Undeclared or unreadable
+// declarations stay absent; the blocks are already validated when the
+// immutable revision is published, and no value is derived from the platform
+// limits.
+func (h *AgentWorkerPlatform) agentWorkerModelProjection(ctx context.Context, model logicalmodelapi.LogicalModel) agentWorkerModelView {
+	view := agentWorkerModelView{ID: model.Code, Capability: "text"}
 	if h.models == nil || model.ActiveRevisionID == "" {
-		return nil
+		return view
 	}
 	revision, err := h.models.Revision(ctx, model.ActiveRevisionID)
 	if err != nil {
-		return nil
+		return view
 	}
-	capability, present, err := reasoning.Parse(revision.CapabilitySpecJSON)
-	if err != nil || !present {
-		return nil
+	if capability, present, err := reasoning.Parse(revision.CapabilitySpecJSON); err == nil && present {
+		view.Reasoning = &capability
 	}
-	return &capability
+	if declared, present, err := window.Parse(revision.CapabilitySpecJSON); err == nil && present {
+		view.ContextWindow = declared.ContextWindow
+		view.MaxOutputTokens = declared.MaxOutputTokens
+	}
+	return view
 }
 
 func (h *AgentWorkerPlatform) agentWorkerInactiveProfile() agentWorkerProfileResponse {

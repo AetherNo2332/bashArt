@@ -83,7 +83,10 @@ export interface PlatformProfileReasoning {
 export interface PlatformProfileModel {
   id: string;
   capability: string;
-  context_window: number;
+  /** Optional per-model context ceiling; missing falls back to limits.context_window. */
+  context_window?: number;
+  /** Optional per-model output ceiling; missing falls back to limits.max_tokens_per_step. */
+  max_output_tokens?: number;
   reasoning?: PlatformProfileReasoning;
 }
 
@@ -565,10 +568,18 @@ export class PlatformClient implements PlatformPort {
           ...(levelDefault !== undefined ? { default: levelDefault } : {}),
         };
       }
+      const optionalModelPositiveInt = (field: string): number | undefined => {
+        const value = m[field];
+        if (value === undefined || value === null) return undefined;
+        return requireInt(m, field, 1);
+      };
+      const contextWindow = optionalModelPositiveInt("context_window");
+      const maxOutputTokens = optionalModelPositiveInt("max_output_tokens");
       return {
         id: requireTrimmed(m, "id"),
         capability: requireTrimmed(m, "capability"),
-        context_window: requireInt(m, "context_window", 1),
+        ...(contextWindow !== undefined ? { context_window: contextWindow } : {}),
+        ...(maxOutputTokens !== undefined ? { max_output_tokens: maxOutputTokens } : {}),
         ...(reasoning !== undefined ? { reasoning } : {}),
       };
     });

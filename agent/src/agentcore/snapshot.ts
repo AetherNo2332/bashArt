@@ -196,9 +196,12 @@ export async function buildInitialSnapshot(
   const budget = resolveBudgetMicrocredits(normalized, input.message.budgetMicrocredits);
   const selections = parseSelectionsJson(input.message.selectionsJson);
   const requestedSkills = parseSkillIdsJson(input.message.skillIdsJson);
-  // Fail-closed validation against the live effective profile. The frozen wire
-  // Snapshot schema has no skills/prompt field, so formatted instructions for
-  // selected resolved skills are attached only to the runtime-only `systemPrompt`.
+  // `message.skillIdsJson` is already the send-time frozen selection (defaults
+  // ∪ explicitly requested skills). Snapshot build / execution / recovery
+  // validate it as an exact list: an empty list stays empty and never
+  // re-expands the profile's current defaults. The frozen wire Snapshot schema
+  // has no skills/prompt field, so formatted instructions for the selected
+  // resolved skills are attached only to the runtime-only `systemPrompt`.
   const selectedSkills = resolveSelectedSkills(effectiveStatic, requestedSkills);
   const skillsSection = formatSkillsPromptSection(selectedSkills);
   const tools: ToolSpec[] = selectProfileTools(normalized, { scopeType, staticProfile: effectiveStatic });

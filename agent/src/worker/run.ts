@@ -17,13 +17,23 @@ export interface RunBridge extends RunnerBridge {
   cancel(lease: Lease, reason: string, signal?: AbortSignal): Promise<import("../frames.js").CancelResult>;
 }
 
-export interface RunSessionFactoryInput {
+/**
+ * Runtime-only policy for one run. Neither field is part of the frozen wire
+ * Snapshot schema or `snapshotJson`; both are resolved from the live platform
+ * profile for this execution and passed down to the session/model turn.
+ */
+export interface RunRuntimePolicy {
+  /** Optional runtime-only system prompt; never part of the frozen wire snapshot. */
+  systemPrompt?: string;
+  /** Current policy per-step tool-call ceiling; never part of the frozen snapshot. */
+  maxToolCallsPerStep?: number;
+}
+
+export interface RunSessionFactoryInput extends RunRuntimePolicy {
   bridge: RunBridge;
   lease: Lease;
   snapshot: Snapshot;
   workRoot: string;
-  /** Optional runtime-only system prompt; never part of the frozen wire snapshot. */
-  systemPrompt?: string;
 }
 
 export type RunSessionFactory = (input: RunSessionFactoryInput) => RunSession;
@@ -34,15 +44,23 @@ export interface ExecuteClaimedRunOptions {
   bridge: RunBridge;
   claim: Claim;
   workRoot: string;
-  /** Optional runtime-only system prompt; never part of the frozen wire snapshot. */
+  /** Optional pre-resolved runtime-only system prompt; never part of the frozen wire snapshot. */
   systemPrompt?: string;
+  /** Optional pre-resolved current-policy tool-call ceiling; never part of the frozen snapshot. */
+  maxToolCallsPerStep?: number;
   /**
-   * Optional async recovery resolver invoked only when `systemPrompt` is absent
-   * (e.g. worker restart / takeover / cache eviction). Running inside
+   * Async runtime-policy resolver, used when no pre-resolved policy was passed
+   * (e.g. worker restart / takeover / cache eviction). It reads the current
+   * platform policy and validates the run's frozen skill ids. Any fields it
+   * returns take precedence over pre-resolved values. Running inside
    * `executeClaimedRun` ensures non-retryable failures such as
    * `skill_not_allowed` settle cleanly to terminal `failed` instead of looping.
    */
-  resolveSystemPrompt?: (input: { snapshot: Snapshot; lease: Lease; signal?: AbortSignal }) => Promise<string | undefined>;
+  resolveRuntimePolicy?: (input: {
+    snapshot: Snapshot;
+    lease: Lease;
+    signal?: AbortSignal;
+  }) => Promise<RunRuntimePolicy | undefined>;
   /**
    * Hard-stop signal fired once the drain grace has elapsed. It only aborts
    * local work: the run stays recoverable (no terminal/cancel write).
@@ -79,6 +97,7 @@ function defaultSessionFactory(
     provider,
     ...(approvalPollMs !== undefined ? { approvalPollMs } : {}),
     ...(input.systemPrompt !== undefined ? { systemPrompt: input.systemPrompt } : {}),
+    ...(input.maxToolCallsPerStep !== undefined ? { maxToolCallsPerStep: input.maxToolCallsPerStep } : {}),
   });
 }
 
@@ -136,10 +155,14 @@ export async function executeClaimedRun(options: ExecuteClaimedRunOptions): Prom
     if (stopKind() !== undefined) return;
     if (snapshot.cancel_requested) return;
 
-    let effectiveSystemPrompt = options.systemPrompt;
-    if (effectiveSystemPrompt === undefined && options.resolveSystemPrompt) {
-      effectiveSystemPrompt = await options.resolveSystemPrompt({ snapshot, lease, signal: requestSignal });
+    let runtimePolicy: RunRuntimePolicy = {
+      ...(options.systemPrompt !== undefined ? { systemPrompt: options.systemPrompt } : {}),
+      ...(options.maxToolCallsPerStep !== undefined ? { maxToolCallsPerStep: options.maxToolCallsPerStep } : {}),
+    };
+    if (options.resolveRuntimePolicy) {
+      const resolved = await options.resolveRuntimePolicy({ snapshot, lease, signal: requestSignal });
       if (stopKind() !== undefined) return;
+      if (resolved !== undefined) runtimePolicy = { ...runtimePolicy, ...resolved };
     }
 
     const factory =
@@ -150,7 +173,10 @@ export async function executeClaimedRun(options: ExecuteClaimedRunOptions): Prom
       lease,
       snapshot,
       workRoot,
-      ...(effectiveSystemPrompt !== undefined ? { systemPrompt: effectiveSystemPrompt } : {}),
+      ...(runtimePolicy.systemPrompt !== undefined ? { systemPrompt: runtimePolicy.systemPrompt } : {}),
+      ...(runtimePolicy.maxToolCallsPerStep !== undefined
+        ? { maxToolCallsPerStep: runtimePolicy.maxToolCallsPerStep }
+        : {}),
     });
     outcome = await session.execute(requestSignal);
   } catch (error) {

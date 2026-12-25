@@ -1,7 +1,13 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { MessageKey } from '@/i18n'
 import { failureOf, formatFailure } from '../model/action'
 import type { AdminPorts } from '../model/ports'
+import {
+  buildDefaultsBudget,
+  type DefaultsBudgetView,
+  type SkillDetailMap,
+  type SkillDetailSnapshot,
+} from '../model/skill-curation-budget'
 import type {
   AdminAgentSkillDefaultItem,
   AdminAgentSkillDefaultsSnapshot,
@@ -9,13 +15,14 @@ import type {
   AdminSkillCurationCategory,
   AdminSkillCurationRoot,
   AdminSkillDefaultScope,
+  AdminSkillDetail,
 } from '../model/types'
 
 /**
  * 后台「技能分类与默认配置」双页签 hook：
  * - Tab 1（curation）：编辑广场策划树 roots / categories / assignments，CAS 保存；
- * - Tab 2（defaults）：按 scope（global / canvas / drama）编辑 AgentSkillDefaults，CAS 保存，
- *   保留后端返回的 dangling 告警与 token 估算。
+ * - Tab 2（defaults）：按 scope（global / platform / canvas / drama）编辑 AgentSkillDefaults，CAS 保存，
+ *   按当前草稿启用项投影指令预算，并按 skillId 读取当前版本详情用于入口正文与字符合计。
  */
 
 export interface CurationNotice {
@@ -46,8 +53,60 @@ export function useSkillCuration(ports: AdminPorts) {
   const [defaultsLoading, setDefaultsLoading] = useState(false)
   const [defaultsFailed, setDefaultsFailed] = useState(false)
   const [savingDefaults, setSavingDefaults] = useState(false)
-  const [newSkillId, setNewSkillId] = useState('')
-  const [newVersionId, setNewVersionId] = useState('')
+
+  // ── Default-skill detail snapshots (current-version body, versions) ──────
+  const [skillDetails, setSkillDetails] = useState<SkillDetailMap>({})
+  const skillDetailsRef = useRef<SkillDetailMap>({})
+  const detailInflightRef = useRef(new Map<string, Promise<AdminSkillDetail | null>>())
+
+  const rememberSkillDetail = useCallback((id: string, snapshot: SkillDetailSnapshot) => {
+    const next = { ...skillDetailsRef.current, [id]: snapshot }
+    skillDetailsRef.current = next
+    setSkillDetails(next)
+  }, [])
+
+  /**
+   * Load `getAdminSkill(id)` at most once per skill unless forced. Failures
+   * (throw or null) become `missing` so the UI can mark the body incomplete
+   * without inventing char counts or preview text.
+   */
+  const loadSkillDetail = useCallback(
+    (skillId: string, options?: { force?: boolean }): Promise<AdminSkillDetail | null> => {
+      const id = skillId.trim()
+      if (!id) return Promise.resolve(null)
+      const known = skillDetailsRef.current[id]
+      if (!options?.force) {
+        if (known?.status === 'ready') return Promise.resolve(known.detail)
+        if (known?.status === 'missing') return Promise.resolve(null)
+      }
+      const inflight = detailInflightRef.current.get(id)
+      if (inflight) return inflight
+      rememberSkillDetail(id, {
+        status: 'loading',
+        detail: known?.status === 'ready' ? known.detail : null,
+      })
+      const request = Promise.resolve()
+        .then(() => ports.getAdminSkill(id))
+        .then((detail) => {
+          if (detail) {
+            rememberSkillDetail(id, { status: 'ready', detail })
+            return detail
+          }
+          rememberSkillDetail(id, { status: 'missing', detail: null })
+          return null
+        })
+        .catch(() => {
+          rememberSkillDetail(id, { status: 'missing', detail: null })
+          return null
+        })
+        .finally(() => {
+          detailInflightRef.current.delete(id)
+        })
+      detailInflightRef.current.set(id, request)
+      return request
+    },
+    [ports, rememberSkillDetail],
+  )
 
   const loadCuration = useCallback(async () => {
     setCurationLoading(true)
@@ -87,6 +146,12 @@ export function useSkillCuration(ports: AdminPorts) {
               .sort((a, b) => a.sortOrder - b.sortOrder)
               .map((item) => ({ ...item })),
           )
+          // A reload/scope switch refreshes current-version details so the
+          // budget never relies on a stale body after the catalog changed.
+          for (const item of snap.items) {
+            if (item.dangling || !item.skillId.trim()) continue
+            void loadSkillDetail(item.skillId, { force: true })
+          }
         }
       } catch {
         setDefaultsSnapshot(null)
@@ -96,7 +161,7 @@ export function useSkillCuration(ports: AdminPorts) {
         setDefaultsLoading(false)
       }
     },
-    [ports],
+    [ports, loadSkillDetail],
   )
 
   useEffect(() => {
@@ -108,6 +173,30 @@ export function useSkillCuration(ports: AdminPorts) {
       void loadDefaults(scope)
     }
   }, [tab, scope, loadDefaults])
+
+  // Fetch detail snapshots for loaded/existing draft items (current-version
+  // body for budget; already-cached selections are not requested again).
+  useEffect(() => {
+    if (tab !== 'defaults') return
+    for (const item of defaultsItems) {
+      if (item.dangling || !item.skillId.trim()) continue
+      void loadSkillDetail(item.skillId)
+    }
+  }, [tab, defaultsItems, loadSkillDetail])
+
+  const retrySkillDetails = useCallback(() => {
+    for (const item of defaultsItems) {
+      if (item.dangling || !item.skillId.trim()) continue
+      // Explicit retry re-reads every non-dangling draft item so incomplete
+      // bodies (missing, no entry file, no version info) can recover.
+      void loadSkillDetail(item.skillId, { force: true })
+    }
+  }, [defaultsItems, loadSkillDetail])
+
+  const defaultsBudget = useMemo<DefaultsBudgetView>(
+    () => buildDefaultsBudget(defaultsItems, skillDetails),
+    [defaultsItems, skillDetails],
+  )
 
   const saveCuration = useCallback(async () => {
     if (savingCuration) return
@@ -168,34 +257,67 @@ export function useSkillCuration(ports: AdminPorts) {
     }
   }, [savingCuration, ports, curationRevision, roots, categories, assignments])
 
-  const addDefaultItem = useCallback(() => {
-    const trimmedSkillId = newSkillId.trim()
-    if (!trimmedSkillId) return
-    setDefaultsItems((prev) => {
-      if (prev.some((item) => item.skillId === trimmedSkillId)) return prev
-      return [
-        ...prev,
-        {
-          scope,
-          skillId: trimmedSkillId,
-          versionId: newVersionId.trim(),
-          sortOrder: prev.length,
-          enabled: true,
-          revision: defaultsRevision,
-          updatedBy: '',
-          updatedAt: '',
-          skillName: '',
-          skillStatus: '',
+  const addDefaultItem = useCallback(
+    (skillId: string, versionId: string) => {
+      const trimmedSkillId = skillId.trim()
+      if (!trimmedSkillId) return
+      const snapshot = skillDetailsRef.current[trimmedSkillId]
+      const detail = snapshot?.status === 'ready' ? snapshot.detail : null
+      const currentId = detail ? detail.currentVersionId.trim() : ''
+      const pinned = versionId.trim()
+      const matchesCurrent = detail !== null && currentId !== '' && (pinned === '' || pinned === currentId)
+      setDefaultsItems((prev) => {
+        if (prev.some((item) => item.skillId === trimmedSkillId)) return prev
+        return [
+          ...prev,
+          {
+            scope,
+            skillId: trimmedSkillId,
+            versionId: pinned,
+            sortOrder: prev.length,
+            enabled: true,
+            revision: defaultsRevision,
+            updatedBy: '',
+            updatedAt: '',
+            skillName: detail ? detail.name : '',
+            skillStatus: detail ? detail.status : '',
+            fileCount: detail && matchesCurrent ? detail.fileCount : 0,
+            totalBytes: detail && matchesCurrent ? detail.totalBytes : 0,
+            estimatedTokens: 0,
+            dangling: false,
+          },
+        ]
+      })
+    },
+    [scope, defaultsRevision],
+  )
+
+  /** Re-pin a draft row's version (e.g. switch a historical pin to current). */
+  const setDefaultItemVersion = useCallback((skillId: string, versionId: string) => {
+    setDefaultsItems((prev) =>
+      prev.map((item) => {
+        if (item.skillId !== skillId || item.versionId === versionId) return item
+        const snapshot = skillDetailsRef.current[skillId]
+        const detail = snapshot?.status === 'ready' ? snapshot.detail : null
+        const currentId = detail ? detail.currentVersionId.trim() : ''
+        const wasCurrent =
+          item.versionId === '' || (currentId !== '' && item.versionId === currentId)
+        const isCurrent = versionId === '' || (currentId !== '' && versionId === currentId)
+        if (wasCurrent && isCurrent && currentId !== '') {
+          // Both pins resolve to the same current version; keep server estimates.
+          return { ...item, versionId }
+        }
+        return {
+          ...item,
+          versionId,
+          // Server token/byte estimates belonged to the previous pin.
+          estimatedTokens: 0,
           fileCount: 0,
           totalBytes: 0,
-          estimatedTokens: 0,
-          dangling: false,
-        },
-      ]
-    })
-    setNewSkillId('')
-    setNewVersionId('')
-  }, [newSkillId, newVersionId, scope, defaultsRevision])
+        }
+      }),
+    )
+  }, [])
 
   const toggleDefaultItem = useCallback((skillId: string, enabled: boolean) => {
     setDefaultsItems((prev) =>
@@ -297,15 +419,17 @@ export function useSkillCuration(ports: AdminPorts) {
     defaultsLoading,
     defaultsFailed,
     savingDefaults,
-    newSkillId,
-    setNewSkillId,
-    newVersionId,
-    setNewVersionId,
     loadDefaults,
     addDefaultItem,
+    setDefaultItemVersion,
     toggleDefaultItem,
     moveDefaultItem,
     removeDefaultItem,
     saveDefaults,
+    // default-skill details + prompt budget
+    skillDetails,
+    loadSkillDetail,
+    retrySkillDetails,
+    defaultsBudget,
   }
 }

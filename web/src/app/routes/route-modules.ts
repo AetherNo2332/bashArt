@@ -398,6 +398,7 @@ type AgentPanelHostProps = {
   declaration?: AgentPanelDeclaration | null
   ports?: AgentPorts
   bindings?: AgentPanelBindings
+  onNavigate?: (to: string) => void
 }
 
 type AgentPageHostRouteProps = Omit<AgentPageHostProps, 'ports'> & {

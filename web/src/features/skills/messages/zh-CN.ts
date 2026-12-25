@@ -90,6 +90,7 @@ const messages = {
   'skills.install.zipHint': '拖入或点击选择本地 ZIP 包（需含 SKILL.md，最大 10MB）',
   'skills.install.zipPick': '选择 ZIP 文件',
   'skills.install.zipChange': '重新选择',
+  'skills.install.zipSubdirHint': '请使用正斜杠 / 填写子目录；用 Windows 反斜杠 \\ 分隔路径的 ZIP 包会被后端拒绝，请重新以 / 打包或填写。',
   'skills.install.error.zipRequired': '请先选择 ZIP 文件',
   'skills.install.error.nameRequired': '请输入技能名称',
   'skills.install.error.markdownRequired': '请粘贴技能 Markdown 内容',

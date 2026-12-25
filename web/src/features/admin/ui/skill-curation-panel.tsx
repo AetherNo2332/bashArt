@@ -8,7 +8,10 @@ import { Segmented } from '@/shared/ui/segmented'
 import { Switch } from '@/shared/ui/switch'
 import { useSkillCuration } from '../hooks/use-skill-curation'
 import { StatCard } from './controls/stat-card'
-import { StatusBadge } from './controls/status-badge'
+import { SkillDefaultsBudget } from './skill-defaults-budget'
+import { SkillDefaultsComposer } from './skill-defaults-composer'
+import { SkillDefaultsTable } from './skill-defaults-table'
+import { SkillSearchPicker } from './skill-search-picker'
 import type { AdminPorts } from '../model/ports'
 import type { AdminSkillDefaultScope } from '../model/types'
 
@@ -292,13 +295,17 @@ export function SkillCurationPanel(props: { ports: AdminPorts }) {
               ) : (
                 state.assignments.map((assignment, idx) => (
                   <div key={idx} className="grid gap-2 sm:grid-cols-[1fr_1fr_1fr_auto] items-center">
-                    <Input
+                    <SkillSearchPicker
+                      ports={props.ports}
+                      name={`assignment-${idx}`}
+                      className="relative min-w-56"
                       value={assignment.skillId}
-                      placeholder={t('admin.skillCuration.field.skillId')}
-                      onChange={(event) =>
+                      placeholder={t('admin.skillCuration.picker.choose')}
+                      ariaLabel={t('admin.skillCuration.assignments.skillLabel')}
+                      onChange={(option) =>
                         state.setAssignments((prev) =>
                           prev.map((item, i) =>
-                            i === idx ? { ...item, skillId: event.target.value } : item,
+                            i === idx ? { ...item, skillId: option.id } : item,
                           ),
                         )
                       }
@@ -403,25 +410,17 @@ export function SkillCurationPanel(props: { ports: AdminPorts }) {
                 </Notice>
               ) : null}
 
-              <div className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-surface p-3">
-                <Input
-                  value={state.newSkillId}
-                  placeholder={t('admin.skillCuration.field.skillId')}
-                  aria-label={t('admin.skillCuration.field.skillId')}
-                  className="max-w-56"
-                  onChange={(event) => state.setNewSkillId(event.target.value)}
-                />
-                <Input
-                  value={state.newVersionId}
-                  placeholder={t('admin.skillCuration.defaults.field.versionId')}
-                  aria-label={t('admin.skillCuration.defaults.field.versionId')}
-                  className="max-w-56"
-                  onChange={(event) => state.setNewVersionId(event.target.value)}
-                />
-                <Button variant="outline" size="sm" onClick={state.addDefaultItem}>
-                  {t('admin.skillCuration.defaults.action.add')}
-                </Button>
-              </div>
+              <SkillDefaultsComposer
+                ports={props.ports}
+                existingSkillIds={state.defaultsItems.map((item) => item.skillId)}
+                loadSkillDetail={state.loadSkillDetail}
+                onAdd={state.addDefaultItem}
+              />
+
+              <SkillDefaultsBudget
+                budget={state.defaultsBudget}
+                onRetryMissing={state.retrySkillDetails}
+              />
 
               {state.defaultsItems.length === 0 ? (
                 <EmptyState
@@ -429,91 +428,15 @@ export function SkillCurationPanel(props: { ports: AdminPorts }) {
                   description={t('admin.skillCuration.defaults.emptyHint')}
                 />
               ) : (
-                <div className="overflow-x-auto rounded-md border border-line bg-surface">
-                  <table className="w-full border-collapse text-ui">
-                    <thead>
-                      <tr className="border-b border-line bg-raised">
-                        <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
-                          {t('admin.skillCuration.field.skillId')}
-                        </th>
-                        <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
-                          {t('admin.column.status')}
-                        </th>
-                        <th className="px-3 py-2 text-right text-caption font-semibold text-muted">
-                          {t('admin.skillCuration.defaults.stats.tokens')}
-                        </th>
-                        <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
-                          {t('admin.field.enabled')}
-                        </th>
-                        <th className="px-3 py-2 text-right text-caption font-semibold text-muted">
-                          {t('admin.common.actions')}
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {state.defaultsItems.map((item, idx) => (
-                        <tr
-                          key={item.skillId}
-                          className="h-11 border-b border-line last:border-b-0 hover:bg-raised"
-                        >
-                          <td className="px-3 py-2">
-                            <div className="flex flex-col">
-                              <span className="font-mono text-caption text-fg">{item.skillId}</span>
-                              {item.skillName ? (
-                                <span className="text-caption text-muted">{item.skillName}</span>
-                              ) : null}
-                            </div>
-                          </td>
-                          <td className="px-3 py-2">
-                            {item.dangling ? (
-                              <StatusBadge status="dangling" />
-                            ) : (
-                              <StatusBadge status={item.skillStatus || 'ok'} />
-                            )}
-                          </td>
-                          <td className="px-3 py-2 text-right text-caption text-fg">
-                            {item.estimatedTokens}
-                          </td>
-                          <td className="px-3 py-2">
-                            <Switch
-                              checked={item.enabled}
-                              onCheckedChange={(checked) =>
-                                state.toggleDefaultItem(item.skillId, checked)
-                              }
-                            />
-                          </td>
-                          <td className="px-3 py-2">
-                            <div className="flex justify-end gap-1">
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                disabled={idx === 0}
-                                onClick={() => state.moveDefaultItem(idx, -1)}
-                              >
-                                {t('admin.action.moveUp')}
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                disabled={idx === state.defaultsItems.length - 1}
-                                onClick={() => state.moveDefaultItem(idx, 1)}
-                              >
-                                {t('admin.action.moveDown')}
-                              </Button>
-                              <Button
-                                variant="danger"
-                                size="sm"
-                                onClick={() => state.removeDefaultItem(item.skillId)}
-                              >
-                                {t('admin.common.delete')}
-                              </Button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <SkillDefaultsTable
+                  items={state.defaultsItems}
+                  skillDetails={state.skillDetails}
+                  budget={state.defaultsBudget}
+                  onToggle={state.toggleDefaultItem}
+                  onMove={state.moveDefaultItem}
+                  onRemove={state.removeDefaultItem}
+                  onVersionChange={state.setDefaultItemVersion}
+                />
               )}
             </>
           )}

@@ -30,6 +30,19 @@ describe('admin 表单校验', () => {
     expect(validateFieldValue(NUMBER_FIELD, 5)).toBeNull()
   })
 
+  test('allowEmpty 数字留空通过；非空仍按 min/max 校验', () => {
+    const optionalNumber: ConfigField = { ...NUMBER_FIELD, allowEmpty: true }
+    expect(validateFieldValue(optionalNumber, null)).toBeNull()
+    expect(validateFieldValue(optionalNumber, '')).toBeNull()
+    expect(validateFieldValue(optionalNumber, '  ')).toBeNull()
+    expect(validateFieldValue(optionalNumber, 0)).toBe('range')
+    expect(validateFieldValue(optionalNumber, 11)).toBe('range')
+    expect(validateFieldValue(optionalNumber, 5)).toBeNull()
+    // 未声明 allowEmpty 的数字字段保持严格：空值仍是 invalid。
+    expect(validateFieldValue(NUMBER_FIELD, null)).toBe('invalid')
+    expect(validateFieldValue(NUMBER_FIELD, '')).toBe('invalid')
+  })
+
   test('JSON 非法返回 json，合法通过', () => {
     expect(validateFieldValue(JSON_FIELD, '{bad')).toBe('json')
     expect(validateFieldValue(JSON_FIELD, '{"a": 1}')).toBeNull()

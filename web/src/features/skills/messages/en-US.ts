@@ -90,6 +90,7 @@ const messages = {
   'skills.install.zipHint': 'Drop or choose a local ZIP archive (must include SKILL.md, max 10MB)',
   'skills.install.zipPick': 'Choose ZIP file',
   'skills.install.zipChange': 'Change file',
+  'skills.install.zipSubdirHint': 'Use forward slashes (/) in the subdirectory. ZIP archives with Windows backslash (\\) paths are rejected by the backend; repackage or enter the path with /.',
   'skills.install.error.zipRequired': 'Please choose a ZIP file first.',
   'skills.install.error.nameRequired': 'Please enter a skill name.',
   'skills.install.error.markdownRequired': 'Please paste the skill Markdown content.',

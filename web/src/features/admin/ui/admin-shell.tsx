@@ -129,7 +129,16 @@ function ConfigBody(props: {
       <ResponseInterceptionPane config={props.config} data={props.data} ports={props.ports} />
     )
   }
-  if (props.config.kind === 'form') return <ConfigForm config={props.config} data={props.data} ports={props.ports} />
+  if (props.config.kind === 'form') {
+    return (
+      <ConfigForm
+        config={props.config}
+        data={props.data}
+        ports={props.ports}
+        onNavigate={props.onNavigate}
+      />
+    )
+  }
   if (props.config.id === 'users') return <UsersPane config={props.config} data={props.data} ports={props.ports} />
   return <ConfigList config={props.config} data={props.data} ports={props.ports} onReload={props.onReload} />
 }

@@ -49,6 +49,41 @@ func TestCapabilitiesAcceptsEmptySection(t *testing.T) {
 	}
 }
 
+func TestCapabilitiesParseTokenLimitDeclarations(t *testing.T) {
+	doc := docWithCapabilities(`{
+		"text": {
+			"context_window": {"control":"number","kind":"context_window","min":1,"step":1,"integer":true},
+			"max_output_tokens": {"control":"number","kind":"max_output_tokens","min":1,"step":1,"integer":true},
+			"parameters": {"frameBudget":{"control":"number","kind":"parameter","integer":true}}
+		}
+	}`)
+	parsed, err := New(Deps{Data: []byte(doc)})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	spec := parsed.adapter.doc.Capabilities.Text
+	if spec.ContextWindow == nil || spec.MaxOutputTokens == nil {
+		t.Fatalf("token limit fields = %+v / %+v", spec.ContextWindow, spec.MaxOutputTokens)
+	}
+	for name, field := range map[string]*fieldSpec{
+		"context_window":    spec.ContextWindow,
+		"max_output_tokens": spec.MaxOutputTokens,
+	} {
+		if field.Control != controlNumber || field.Kind != name || !field.Integer {
+			t.Fatalf("%s = %+v", name, field)
+		}
+		if field.Min == nil || *field.Min != 1 || field.Step == nil || *field.Step != 1 {
+			t.Fatalf("%s bounds = min %v step %v", name, field.Min, field.Step)
+		}
+		if field.Default != nil || field.Max != nil {
+			t.Fatalf("%s must leave max/default unset, got max=%v default=%v", name, field.Max, field.Default)
+		}
+	}
+	if param := spec.Parameters["frameBudget"]; param == nil || !param.Integer {
+		t.Fatalf("nested integer passthrough = %+v", param)
+	}
+}
+
 func TestCapabilitiesRejectsInvalidDeclarations(t *testing.T) {
 	cases := []struct {
 		name         string
@@ -68,6 +103,8 @@ func TestCapabilitiesRejectsInvalidDeclarations(t *testing.T) {
 		{"default not boolean", `{"image":{"parameters":{"bg":{"control":"switch","kind":"parameter","default":"yes"}}}}`},
 		{"default not text", `{"image":{"parameters":{"note":{"control":"text","kind":"parameter","default":7}}}}`},
 		{"null map entry", `{"image":{"parameters":{"bg":null}}}`},
+		{"integer on non-number control", `{"text":{"context_window":{"control":"text","kind":"context_window","integer":true}}}`},
+		{"integer default is fractional", `{"text":{"context_window":{"control":"number","kind":"context_window","integer":true,"default":1.5}}}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -93,7 +130,7 @@ func loadDeclaration(t *testing.T, name string) *document {
 }
 
 func TestTextDeclarationFiles(t *testing.T) {
-	for _, name := range []string{"deepseek-chat.json", "chat-completion.json"} {
+	for _, name := range []string{"deepseek-chat.json", "chat-completion.json", "newapi-chat.json"} {
 		t.Run(name, func(t *testing.T) {
 			doc := loadDeclaration(t, name)
 			if len(doc.Categories) != 1 || doc.Categories[0] != api.CapabilityText {
@@ -106,8 +143,8 @@ func TestTextDeclarationFiles(t *testing.T) {
 			if got := spec.Parameters["maxOutputTokens"].Default; got != float64(16384) {
 				t.Fatalf("maxOutputTokens default = %v", got)
 			}
-			if got := spec.Parameters["stream"].Default; got != true {
-				t.Fatalf("stream default = %v", got)
+			if got, want := spec.Parameters["stream"].Default, name != "newapi-chat.json"; got != want {
+				t.Fatalf("stream default = %v, want %v", got, want)
 			}
 			if got := spec.References["promptMaxChars"].Default; got != float64(32000) {
 				t.Fatalf("promptMaxChars default = %v", got)
@@ -116,6 +153,26 @@ func TestTextDeclarationFiles(t *testing.T) {
 				param := spec.Parameters[field]
 				if param == nil || param.Control != controlNumber || param.Kind != kindParameter {
 					t.Fatalf("%s = %+v", field, param)
+				}
+			}
+			for _, want := range []struct {
+				name  string
+				field *fieldSpec
+			}{
+				{"context_window", spec.ContextWindow},
+				{"max_output_tokens", spec.MaxOutputTokens},
+			} {
+				if want.field == nil {
+					t.Fatalf("%s declaration is missing", want.name)
+				}
+				if want.field.Control != controlNumber || want.field.Kind != want.name || !want.field.Integer {
+					t.Fatalf("%s = %+v", want.name, want.field)
+				}
+				if want.field.Default != nil {
+					t.Fatalf("%s default = %v, want unset (platform fallback)", want.name, want.field.Default)
+				}
+				if want.field.Min == nil || *want.field.Min != 1 || want.field.Step == nil || *want.field.Step != 1 {
+					t.Fatalf("%s bounds = min %v step %v", want.name, want.field.Min, want.field.Step)
 				}
 			}
 		})

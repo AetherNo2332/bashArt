@@ -19,6 +19,13 @@ export function validateFieldValue(
   if (field.required && text.length === 0) return 'empty'
 
   if (field.kind === 'number') {
+    // allowEmpty 的字段把空值视为“未声明”，由后端缺失 / 0 回落默认；非空仍按 min/max 校验。
+    if (
+      field.allowEmpty === true &&
+      (value === null || value === '' || (typeof value === 'string' && value.trim() === ''))
+    ) {
+      return null
+    }
     if (value === null || value === '' || Number.isNaN(Number(value))) return 'invalid'
     const numeric = Number(value)
     if (field.min !== undefined && numeric < field.min) return 'range'

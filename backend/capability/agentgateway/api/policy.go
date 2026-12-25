@@ -24,14 +24,29 @@ const (
 	DefaultMaxQueuePerUser = 20
 	MinMaxQueuePerUser     = 1
 	MaxMaxQueuePerUser     = 200
+
+	DefaultMaxTokensPerStep = 4096
+	MinMaxTokensPerStep     = 1
+	MaxMaxTokensPerStep     = 131_072
+
+	DefaultMaxCostMicrocredits int64 = 50_000
+	MinMaxCostMicrocredits     int64 = 1
+	MaxMaxCostMicrocredits     int64 = 1_000_000_000
+
+	DefaultContextWindow = 131_072
+	MinContextWindow     = 1
+	MaxContextWindow     = 4_194_304
 )
 
 // AgentPolicy is the agent runtime budget document stored under KeyAgentPolicy.
 // Zero means "absent" and is filled from the built-in default on read/save;
 // negative, below-floor or over-ceiling values are rejected on save.
 type AgentPolicy struct {
-	MaxStepsPerTurn     int `json:"max_steps_per_turn"`
-	MaxToolCallsPerStep int `json:"max_tool_calls_per_step"`
-	MaxQueuePerSession  int `json:"max_queue_per_session"`
-	MaxQueuePerUser     int `json:"max_queue_per_user"`
+	MaxStepsPerTurn     int   `json:"max_steps_per_turn"`
+	MaxToolCallsPerStep int   `json:"max_tool_calls_per_step"`
+	MaxQueuePerSession  int   `json:"max_queue_per_session"`
+	MaxQueuePerUser     int   `json:"max_queue_per_user"`
+	MaxTokensPerStep    int   `json:"max_tokens_per_step"`
+	MaxCostMicrocredits int64 `json:"max_cost_microcredits"`
+	ContextWindow       int   `json:"context_window"`
 }

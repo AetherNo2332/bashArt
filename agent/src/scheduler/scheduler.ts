@@ -32,9 +32,15 @@ import type { Claim } from "../frames.js";
 import {
   buildSkillsSystemPrompt,
   isAgentCoreError,
+  normalizeProfile,
   parseSkillIdsJson,
 } from "../agentcore/index.js";
-import { executeClaimedRun, type ExecuteClaimedRunOptions, type RunSessionFactory } from "../worker/run.js";
+import {
+  executeClaimedRun,
+  type ExecuteClaimedRunOptions,
+  type RunRuntimePolicy,
+  type RunSessionFactory,
+} from "../worker/run.js";
 import type { LoopProvider } from "../loop/contract/ports.js";
 import { bridgeErrorFromPlatform, createControlReleasePort, createRuntimeBridge } from "./runtime-bridge.js";
 import type { ToolRuntimeFactory } from "./tool-runtime.js";
@@ -85,27 +91,30 @@ interface ActiveRun {
 
 const MAX_LIMIT = 50;
 const MAX_LOGGED_KEYS = 512;
-const MAX_RUN_SYSTEM_PROMPTS = 1024;
+const MAX_RUN_RUNTIME_POLICIES = 1024;
 
 /**
- * Validate a message/run's frozen `skillIdsJson` against the live platform
- * profile and build its runtime-only system prompt.
+ * Resolve the runtime-only policy for a run from the live platform profile and
+ * the run's frozen `skillIdsJson`:
+ *  - `systemPrompt`: frozen skill ids only, validated fail-closed; an empty
+ *    list means NO skills and never re-expands the current defaults;
+ *  - `maxToolCallsPerStep`: current policy ceiling, read even when the frozen
+ *    skill list is empty so a recovered run never loses the limit.
  *
  * Invariant: default skills are expanded and frozen into `skillIdsJson` at send
- * time (copied verbatim to `run.skillIdsJson`). An empty list (`[]`) means NO
- * skills — never re-expand to current defaults — so first execute and recovery
- * share the exact same semantics.
+ * time (copied verbatim to `run.skillIdsJson`) by the send-time resolver. First
+ * execute and recovery share this exact-list resolver; neither field is ever
+ * written into the frozen snapshot.
  */
-async function resolveFrozenSkillsSystemPrompt(input: {
+async function resolveFrozenRuntimePolicy(input: {
   platform: PlatformPort;
   ownerUserId: string;
   scope: { type: string; id: string };
   skillIdsJson: string;
   getDelegation: () => Promise<string>;
   signal?: AbortSignal;
-}): Promise<string | undefined> {
-  const requestedSkills = parseSkillIdsJson(input.skillIdsJson);
-  if (requestedSkills.length === 0) return undefined;
+}): Promise<RunRuntimePolicy> {
+  const frozenSkillIds = parseSkillIdsJson(input.skillIdsJson);
   const delegation = await input.getDelegation();
   const profile = await input.platform.profile({
     ownerUserId: input.ownerUserId,
@@ -113,7 +122,14 @@ async function resolveFrozenSkillsSystemPrompt(input: {
     delegation,
     ...(input.signal ? { signal: input.signal } : {}),
   });
-  return buildSkillsSystemPrompt(profile, requestedSkills);
+  const normalized = normalizeProfile(profile);
+  const systemPrompt = buildSkillsSystemPrompt(profile, frozenSkillIds);
+  return {
+    ...(systemPrompt !== undefined ? { systemPrompt } : {}),
+    ...(normalized.limits.maxToolCallsPerStep !== undefined
+      ? { maxToolCallsPerStep: normalized.limits.maxToolCallsPerStep }
+      : {}),
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -158,7 +174,7 @@ export class NodeScheduler {
   private readonly log: (line: string) => void;
   private readonly active = new Map<string, ActiveRun>();
   private readonly submitted = new Map<string, string>();
-  private readonly runSystemPrompts = new Map<string, string>();
+  private readonly runRuntimePolicies = new Map<string, RunRuntimePolicy>();
   private readonly lastLogAt = new Map<string, number>();
   private readonly hardStop = new AbortController();
   private started = false;
@@ -463,9 +479,9 @@ export class NodeScheduler {
         isRecord(parsedJson["model"]) && typeof parsedJson["model"]["id"] === "string"
           ? (parsedJson["model"]["id"] as string)
           : "";
-      let runtimeSystemPrompt: string | undefined;
+      let runtimePolicy: RunRuntimePolicy;
       try {
-        runtimeSystemPrompt = await resolveFrozenSkillsSystemPrompt({
+        runtimePolicy = await resolveFrozenRuntimePolicy({
           platform: this.platform,
           ownerUserId: item.ownerUserId,
           scope: { type: built.snapshot.scope.type, id: built.snapshot.scope.id },
@@ -477,7 +493,7 @@ export class NodeScheduler {
           await this.failRejectedDispatchMessage(item, error);
           return;
         }
-        this.logLimited(`skill prompt resolution skipped message ${item.messageId}: ${errorLabel(error)}`, `skills:${item.messageId}`);
+        this.logLimited(`runtime policy resolution skipped message ${item.messageId}: ${errorLabel(error)}`, `policy:${item.messageId}`);
         return;
       }
 
@@ -512,9 +528,7 @@ export class NodeScheduler {
         this.logLimited(`run start skipped: ${errorLabel(error)}`, `start-run:${item.messageId}`);
         return;
       }
-      if (runtimeSystemPrompt !== undefined) {
-        this.setRunSystemPrompt(runId, runtimeSystemPrompt);
-      }
+      this.setRunRuntimePolicy(runId, runtimePolicy);
       this.wake(0);
     } catch (error) {
       this.logLimited(`dispatch failed: ${errorLabel(error)}`, `dispatch:${item.messageId}`);
@@ -725,13 +739,13 @@ export class NodeScheduler {
       fence: claim.fence,
       lease_expires_at: writeExpiresAt,
     };
-    const systemPrompt = this.runSystemPrompts.get(run.id);
-    const resolveSystemPrompt: ExecuteClaimedRunOptions["resolveSystemPrompt"] =
-      systemPrompt !== undefined
+    const cachedPolicy = this.runRuntimePolicies.get(run.id);
+    const resolveRuntimePolicy: ExecuteClaimedRunOptions["resolveRuntimePolicy"] =
+      cachedPolicy !== undefined
         ? undefined
         : async ({ snapshot, signal }) => {
             try {
-              const rebuilt = await resolveFrozenSkillsSystemPrompt({
+              const resolved = await resolveFrozenRuntimePolicy({
                 platform: this.platform,
                 ownerUserId: run.ownerUserId,
                 scope: { type: snapshot.scope.type, id: snapshot.scope.id },
@@ -747,10 +761,8 @@ export class NodeScheduler {
                 },
                 ...(signal ? { signal } : {}),
               });
-              if (rebuilt !== undefined) {
-                this.setRunSystemPrompt(run.id, rebuilt);
-              }
-              return rebuilt;
+              this.setRunRuntimePolicy(run.id, resolved);
+              return resolved;
             } catch (error) {
               if (error instanceof BridgeError) throw error;
               if (isAgentCoreError(error)) {
@@ -770,8 +782,11 @@ export class NodeScheduler {
       workRoot: this.workRoot,
       stopSignal,
       now: this.now,
-      ...(systemPrompt !== undefined ? { systemPrompt } : {}),
-      ...(resolveSystemPrompt !== undefined ? { resolveSystemPrompt } : {}),
+      ...(cachedPolicy?.systemPrompt !== undefined ? { systemPrompt: cachedPolicy.systemPrompt } : {}),
+      ...(cachedPolicy?.maxToolCallsPerStep !== undefined
+        ? { maxToolCallsPerStep: cachedPolicy.maxToolCallsPerStep }
+        : {}),
+      ...(resolveRuntimePolicy !== undefined ? { resolveRuntimePolicy } : {}),
       ...(this.leaseRenewMs !== undefined ? { renewEveryMs: this.leaseRenewMs } : {}),
       ...(this.createSession ? { createSession: this.createSession } : {}),
       ...(this.loopProvider ? { loopProvider: this.loopProvider } : {}),
@@ -795,7 +810,9 @@ export class NodeScheduler {
       })
       .finally(() => {
         this.active.delete(run.id);
-        if (!stopSignal.aborted) this.runSystemPrompts.delete(run.id);
+        // Always re-resolve policy on a later claim/takeover: the ceiling must
+        // reflect the current platform policy, not the value cached at launch.
+        this.runRuntimePolicies.delete(run.id);
         if (!this.stopping) this.wake(0);
       });
     this.active.set(run.id, { runId: run.id, claim, guard, stop, promise });
@@ -823,7 +840,7 @@ export class NodeScheduler {
    * release trace so maintenance keeps retrying). Never executes.
    */
   private async releaseTerminalClaim(claim: PlatformClaim, run: Run): Promise<void> {
-    this.runSystemPrompts.delete(claim.run_id);
+    this.runRuntimePolicies.delete(claim.run_id);
     const status: TerminalRunStatus = isTerminalRunStatus(run.status) ? run.status : "failed";
     const reason = run.control.releaseReason.trim() !== "" ? run.control.releaseReason : run.errorMessage.trim() !== "" ? run.errorMessage : status;
     let converged = false;
@@ -905,14 +922,14 @@ export class NodeScheduler {
     );
   }
 
-  private setRunSystemPrompt(runId: string, systemPrompt: string): void {
-    this.runSystemPrompts.delete(runId);
-    while (this.runSystemPrompts.size >= MAX_RUN_SYSTEM_PROMPTS) {
-      const oldest = this.runSystemPrompts.keys().next().value;
+  private setRunRuntimePolicy(runId: string, policy: RunRuntimePolicy): void {
+    this.runRuntimePolicies.delete(runId);
+    while (this.runRuntimePolicies.size >= MAX_RUN_RUNTIME_POLICIES) {
+      const oldest = this.runRuntimePolicies.keys().next().value;
       if (oldest === undefined) break;
-      this.runSystemPrompts.delete(oldest);
+      this.runRuntimePolicies.delete(oldest);
     }
-    this.runSystemPrompts.set(runId, systemPrompt);
+    this.runRuntimePolicies.set(runId, policy);
   }
 
   private logLimited(line: string, key: string, intervalMs = 30_000): void {

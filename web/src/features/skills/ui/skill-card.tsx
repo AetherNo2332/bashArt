@@ -40,6 +40,8 @@ export function SkillCard(props: SkillCardProps) {
   const { skill, available } = props
   const personalCategories = props.personalCategories ?? []
   const canAdd = available && skill.status !== 'disabled'
+  const showLikeCount = skill.likeCount > 0
+  const showAddedCount = skill.addedCount > 0
 
   return (
     <article
@@ -124,6 +126,7 @@ export function SkillCard(props: SkillCardProps) {
         <button
           type="button"
           aria-pressed={skill.isFavorite}
+          aria-label={t('skills.card.favorite')}
           className={cn(
             'inline-flex items-center gap-1 text-caption text-muted',
             !available && 'cursor-not-allowed bg-control-surface-disabled text-muted disabled:hover:bg-control-surface-disabled disabled:hover:text-muted',
@@ -132,12 +135,14 @@ export function SkillCard(props: SkillCardProps) {
           onClick={() => props.onToggleFavorite(skill)}
         >
           <Heart className={cn('size-3.5', skill.isFavorite && 'fill-danger text-danger')} />
-          {formatCompactCount(skill.likeCount)}
+          {showLikeCount ? formatCompactCount(skill.likeCount) : null}
         </button>
-        <span className="inline-flex items-center gap-1 text-caption text-muted">
-          <Plus className="size-3.5" />
-          {formatCompactCount(skill.addedCount)}
-        </span>
+        {showAddedCount ? (
+          <span className="inline-flex items-center gap-1 text-caption text-muted">
+            <Plus className="size-3.5" />
+            {formatCompactCount(skill.addedCount)}
+          </span>
+        ) : null}
         <div className="ml-auto">
           <Button
             variant={skill.isAdded ? 'subtle' : 'outline'}

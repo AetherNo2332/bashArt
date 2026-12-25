@@ -216,6 +216,51 @@ test("profile, contextFetch and ownerCheck map wire shapes and scope", async () 
   }
 });
 
+test("profile accepts optional per-model ceilings and fails closed on non-positive values", async () => {
+  const validModels = [
+    { id: "m-both", capability: "text", context_window: 32000, max_output_tokens: 512 },
+    { id: "m-context", capability: "text", context_window: 65536 },
+    { id: "m-policy", capability: "text" },
+  ];
+  const invalidModels = [
+    { id: "m", capability: "text", context_window: 0 },
+    { id: "m", capability: "text", context_window: 1.5 },
+    { id: "m", capability: "text", context_window: "32000" },
+    { id: "m", capability: "text", max_output_tokens: 0 },
+    { id: "m", capability: "text", max_output_tokens: -1 },
+    { id: "m", capability: "text", max_output_tokens: 2.5 },
+  ];
+  const replies: unknown[] = [validModels, ...invalidModels.map((model) => [model])];
+  const server = await startFakeServer((_req, index) => ({
+    body: {
+      owner_active: true,
+      scope_enabled: true,
+      models: replies[index] ?? [],
+      limits: { max_steps: 12, max_tokens_per_step: 4096, max_cost_microcredits: 50000, context_window: 131072 },
+      tools: [],
+    },
+  }));
+  try {
+    const client = clientFor(server);
+    const profile = await client.profile({ ownerUserId: "alice", scope: SCOPE, delegation: DELEGATION });
+    assert.deepEqual(profile.models, validModels);
+    for (const invalid of invalidModels) {
+      await assert.rejects(
+        client.profile({ ownerUserId: "alice", scope: SCOPE, delegation: DELEGATION }),
+        (error: unknown) =>
+          error instanceof PlatformError &&
+          error.code === "internal" &&
+          error.retryable === false &&
+          /(context_window|max_output_tokens)/.test(error.message),
+        JSON.stringify(invalid),
+      );
+    }
+    assert.equal(server.requests.length, replies.length);
+  } finally {
+    await server.close();
+  }
+});
+
 test("controlClaim parses null and claim results; controlRenew returns the direct claim object", async () => {
   const expires = "2026-12-17T12:02:00.000000000Z";
   const claim = {

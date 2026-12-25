@@ -482,6 +482,12 @@ export interface SkillSummary {
   source?: 'market' | 'installed' | 'default'
   selected?: boolean
   coverUrl?: string
+  /** 解析后的技能正文；未取得时为 undefined，不伪造 0 字符。 */
+  instructions?: string
+  /** skills 能力包给出的 UTF-8 字节数。 */
+  bytes?: number
+  /** 服务端给出的 token 估算；缺省时由共享预算 helper 按字节口径估算。 */
+  estimatedTokens?: number
 }
 
 /** 域扩展槽：只传 data/声明，业务域不往统一 UI 塞 JSX。 */

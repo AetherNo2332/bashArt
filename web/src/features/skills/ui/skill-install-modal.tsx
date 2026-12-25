@@ -142,15 +142,24 @@ export function SkillInstallModal(props: SkillInstallModalProps) {
                     {draft.zipFile ? t('skills.install.zipChange') : t('skills.install.zipPick')}
                   </Button>
                 </div>
-                <label className="flex flex-col gap-1.5">
-                  <span className="text-label text-muted">{t('skills.install.githubSubdir')}</span>
-                  <Input
-                    disabled={unavailable}
-                    placeholder="skills/example"
-                    value={draft.zipSubdir}
-                    onChange={(event) => install.patchDraft({ zipSubdir: event.target.value })}
-                  />
-                </label>
+                <div className="flex flex-col gap-1.5">
+                  <label className="flex flex-col gap-1.5">
+                    <span className="text-label text-muted">{t('skills.install.githubSubdir')}</span>
+                    <Input
+                      disabled={unavailable}
+                      placeholder="skills/example"
+                      aria-describedby="skill-install-zip-subdir-hint"
+                      value={draft.zipSubdir}
+                      onChange={(event) => install.patchDraft({ zipSubdir: event.target.value })}
+                    />
+                  </label>
+                  <p
+                    id="skill-install-zip-subdir-hint"
+                    className="text-caption leading-[var(--lh-body)] text-muted"
+                  >
+                    {t('skills.install.zipSubdirHint')}
+                  </p>
+                </div>
               </div>
             ) : null}
 
