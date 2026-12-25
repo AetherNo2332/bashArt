@@ -251,7 +251,7 @@ const ADVISORY_RULES = new Map([
   ['G46', '管理员配置表单：clean 时保存禁用、凭证字段不计 dirty、dirty 离开拦截（行为态；gated 宽松观测，单测覆盖）'],
   ['G48', '生产文件超 800 行观测：web/src 手写生产文件 + 仓库脚本（生成物 / 测试 / spec 文件除外），只报告不判红'],
   ['G49', 'AGENTS.md 体积 / 历史标记观测：超 20KB 字节、40 位提交哈希、「旧·病灶」残留只报告不判红'],
-  ['G50', '契约形状观测：能力包 adapter 本地重复错误分类（classify/readErrorBody）、contracts.ts 缺生成标记（手写 wire 镜像），只报告不判红'],
+  ['G50', '契约形状观测：adapter 本地重复错误分类（classify/readErrorBody）；wire 契约须来自生成物 generated/contracts.ts（生成物缺 Code generated 标记、手写 contracts.ts 同名重复类型 / 未转发生成物），只观测不判红'],
 ])
 
 if (process.argv.includes('--list-rules')) {
@@ -1532,6 +1532,30 @@ function literalNumberValue(text) {
   return match ? Number.parseInt(match[0], 10) : null
 }
 
+/** G50：抽生成物顶层导出的 `interface` / `type` 名（`export type { A as B }` 转发不算声明）。 */
+function exportedDeclaredTypeNames(source) {
+  const names = new Set()
+  const reInterface = /\bexport\s+interface\s+([A-Za-z_$][A-Za-z0-9_$]*)\b/g
+  const reType = /\bexport\s+type\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=/g
+  for (const re of [reInterface, reType]) {
+    let m
+    while ((m = re.exec(source))) names.add(m[1])
+  }
+  return names
+}
+
+/** G50：抽手写 contracts.ts 本地声明的 `interface` / `type` 名（兼容 `type X = ...`，排除 `import type` / 转发别名）。 */
+function localDeclaredTypeNames(source) {
+  const names = new Set()
+  const reInterface = /\b(?:export\s+)?interface\s+([A-Za-z_$][A-Za-z0-9_$]*)\b/g
+  const reType = /\b(?:export\s+)?type\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=/g
+  for (const re of [reInterface, reType]) {
+    let m
+    while ((m = re.exec(source))) names.add(m[1])
+  }
+  return names
+}
+
 for (const file of files) {
   const rel = relative(scanRoot, file).split(sep).join('/')
   const source = readFileSync(file, 'utf8')
@@ -1656,7 +1680,8 @@ for (const file of files) {
   }
 
   // G50 契约形状观测（advisory，不判红）：能力包 adapter 不得各自重复错误分类实现；
-  // 跨端 contracts.ts 必须是生成物（手写镜像即第二份清单，见 AGENTS §2.1 / §3.4）。
+  // 跨端 wire 契约必须来自生成物 `generated/contracts.ts`，手写 contracts.ts 只转发生成物
+  // 并保留前端投影 / 错误分类（手写镜像即第二份清单，见 AGENTS §2.1 / §3.4）。
   const capAdapterMatch = /^capabilities\/([^/]+)\/adapter\.ts$/.exec(rel)
   if (capAdapterMatch) {
     const localErrorHelper = /\bfunction\s+(?:classify|readErrorBody)\b|\bconst\s+(?:classify|readErrorBody)\s*=/.test(code)
@@ -1669,16 +1694,57 @@ for (const file of files) {
       )
     }
   }
-  const capContractsMatch = /^capabilities\/([^/]+)\/contracts\.ts$/.exec(rel)
-  if (capContractsMatch) {
-    const generatedMark = /Code generated|@generated/.test(source.slice(0, 400))
-    if (!generatedMark) {
+
+  // G50a：生成物 `capabilities/<pkg>/generated/contracts.ts` 必须带 Code generated / @generated 标记。
+  const capGeneratedMatch = /^capabilities\/([^/]+)\/generated\/contracts\.ts$/.exec(rel)
+  if (capGeneratedMatch) {
+    if (!/Code generated|@generated/.test(source.slice(0, 400))) {
       observe(
         file,
         0,
         'G50',
-        `能力包 ${capContractsMatch[1]} 的 contracts.ts 不是生成物（缺 Code generated 标记）：跨端 wire 契约须由后端声明生成，禁手写镜像`,
+        `能力包 ${capGeneratedMatch[1]} 的 generated/contracts.ts 缺 Code generated 标记：生成物须由后端声明生成，不得手改`,
       )
+    }
+  }
+
+  const capContractsMatch = /^capabilities\/([^/]+)\/contracts\.ts$/.exec(rel)
+  if (capContractsMatch) {
+    const pkg = capContractsMatch[1]
+    const generatedPath = join(dirname(file), 'generated', 'contracts.ts')
+    const hasGeneratedMark = /Code generated|@generated/.test(source.slice(0, 400))
+    const reexportsGenerated = /from\s+['"]\.\/generated\/contracts['"]/.test(code)
+    if (!hasGeneratedMark && !reexportsGenerated) {
+      if (!existsSync(generatedPath)) {
+        // 既有口径：同级无生成物目录，手写 contracts.ts 缺 Code generated 标记 → 观测。
+        observe(
+          file,
+          0,
+          'G50',
+          `能力包 ${pkg} 的 contracts.ts 不是生成物（缺 Code generated 标记）：跨端 wire 契约须由后端声明生成，禁手写镜像`,
+        )
+      } else {
+        // 同级存在生成物：wire 类型须转发 ./generated/contracts；重名声明 = 手写镜像。
+        const generatedSource = readFileSync(generatedPath, 'utf8')
+        const generatedNames = exportedDeclaredTypeNames(stripComments(generatedSource))
+        const localNames = localDeclaredTypeNames(code)
+        const duplicates = [...localNames].filter((name) => generatedNames.has(name))
+        if (duplicates.length > 0) {
+          observe(
+            file,
+            0,
+            'G50',
+            `能力包 ${pkg} 的 contracts.ts 手写了与生成物同名的类型：${duplicates.join(', ')}（wire 类型须转发 ./generated/contracts，不得手写镜像）`,
+          )
+        } else {
+          observe(
+            file,
+            0,
+            'G50',
+            `能力包 ${pkg} 的 contracts.ts 未从生成物 ./generated/contracts 转发 wire 类型：跨端契约须由后端声明生成（Code generated 标记），禁手写镜像`,
+          )
+        }
+      }
     }
   }
 

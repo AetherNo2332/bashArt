@@ -463,6 +463,25 @@ func TestG2_APICannotImportAssembly(t *testing.T) {
 	wantFinding(t, got, "api/ contract package")
 }
 
+func TestG2_APITestMayImportScriptsTooling(t *testing.T) {
+	// A _test.go file in api/ may import build-time codegen tooling under
+	// scripts/; that edge is test-only, not a production dependency.
+	clean := runRule(t, "G2", map[string]string{
+		"capability/audit/api/contract.go":      "package api\n\ntype Recorder interface{ Append() error }\n",
+		"capability/audit/api/declgen_test.go":  "package api\n\nimport \"example.test/backend/scripts/tsdeclgen\"\n\nvar _ = tsdeclgen.Generate\n",
+		"scripts/tsdeclgen/tsdeclgen.go":        "package tsdeclgen\n\nfunc Generate() {}\n",
+	})
+	wantClean(t, clean)
+
+	// Production api/ code importing the same scripts tooling stays red.
+	got := runRule(t, "G2", map[string]string{
+		"capability/audit/api/contract.go": "package api\n\ntype Recorder interface{ Append() error }\n",
+		"capability/audit/api/leak.go":     "package api\n\nimport \"example.test/backend/scripts/tsdeclgen\"\n\nvar _ = tsdeclgen.Generate\n",
+		"scripts/tsdeclgen/tsdeclgen.go":   "package tsdeclgen\n\nfunc Generate() {}\n",
+	})
+	wantFinding(t, got, "api/ contract package")
+}
+
 func TestG2_DomainRootCannotReachStore(t *testing.T) {
 	got := runRule(t, "G2", map[string]string{
 		"capability/audit/api/contract.go": "package api\n\ntype Recorder interface{ Append() error }\n",

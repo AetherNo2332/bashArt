@@ -39,7 +39,7 @@ func g2ImportGraph(p *Project) []Finding {
 						Detail: fmtStr(detailDotImport, imp.Path)})
 					continue
 				}
-				detail := edgeViolation(p, pkg.Rel, imp.Path)
+				detail := edgeViolation(p, pkg.Rel, imp.Path, sf.IsTest)
 				if detail == "" {
 					continue
 				}
@@ -51,7 +51,10 @@ func g2ImportGraph(p *Project) []Finding {
 }
 
 // edgeViolation returns a human-readable violation for one import edge, or "".
-func edgeViolation(p *Project, importerRel, importPath string) string {
+// isTest marks the importing file as a _test.go file: test-only tooling and
+// fakes are not production dependency edges, so the production whitelist below
+// does not police them.
+func edgeViolation(p *Project, importerRel, importPath string, isTest bool) string {
 	importerClass := ClassOf(importerRel)
 
 	importedRel, inModule := p.RelOfImport(importPath)
@@ -111,6 +114,12 @@ func edgeViolation(p *Project, importerRel, importPath string) string {
 			ownAPI := importerDomain + "/api"
 			if importedRel == ownAPI || strings.HasPrefix(importedRel, ownAPI+"/") {
 				return internalLeak(importerRel, importedRel)
+			}
+			// Test-only codegen tooling under scripts/ is a build-time helper,
+			// not a production dependency edge: api/ _test.go files may import
+			// it. Production api/ code still may not.
+			if isTest && importedClass == ClassScripts {
+				return ""
 			}
 			return fmtStr(detailAPIEdge, importerRel, importPath)
 		}
