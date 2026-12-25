@@ -1,6 +1,7 @@
 package http
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -100,7 +101,7 @@ func (f *fakeDirectory) AdminModels(context.Context) ([]api.AdminModelView, erro
 			UnitPriceMicrocredits: m.UnitPriceMicrocredits, ActiveRevisionID: m.ActiveRevisionID,
 		}
 		if rev, ok := f.revisions[m.ActiveRevisionID]; ok {
-			view.CapabilitySpecJSON = rev.CapabilitySpecJSON
+			view.CapabilitySpec = rev.CapabilitySpec
 		}
 		out = append(out, view)
 	}
@@ -113,7 +114,7 @@ func (f *fakeDirectory) Revision(_ context.Context, id string) (api.Revision, er
 	if revision, ok := f.revisions[id]; ok {
 		return revision, nil
 	}
-	return api.Revision{ID: "r1", CapabilitySpecJSON: "{}"}, nil
+	return api.Revision{ID: "r1", CapabilitySpec: json.RawMessage("{}")}, nil
 }
 func (f *fakeDirectory) Routes(context.Context, string) ([]api.Route, error) {
 	if f.routesErr != nil {
@@ -129,8 +130,8 @@ type fakeAdmin struct {
 	calls             int
 	publishCalls      int
 	publishedID       string
-	publishedSpec     string
-	publishedDefaults string
+	publishedSpec     json.RawMessage
+	publishedDefaults json.RawMessage
 	saveRouteErr      error
 }
 
@@ -142,10 +143,10 @@ func (f *fakeAdmin) UpdateModel(context.Context, string, api.LogicalModel) (api.
 	return api.LogicalModel{}, nil
 }
 func (f *fakeAdmin) ArchiveModel(context.Context, string, string) error { return nil }
-func (f *fakeAdmin) PublishRevision(_ context.Context, _ string, modelID, spec, defaults string) (api.Revision, error) {
+func (f *fakeAdmin) PublishRevision(_ context.Context, _ string, modelID string, spec, defaults json.RawMessage) (api.Revision, error) {
 	f.publishCalls++
 	f.publishedID, f.publishedSpec, f.publishedDefaults = modelID, spec, defaults
-	return api.Revision{ID: "r2", LogicalModelID: modelID, Version: 2, CapabilitySpecJSON: spec, DefaultOptionsJSON: defaults}, nil
+	return api.Revision{ID: "r2", LogicalModelID: modelID, Version: 2, CapabilitySpec: spec, DefaultOptions: defaults}, nil
 }
 func (f *fakeAdmin) SaveRoute(context.Context, string, api.Route) (api.Route, error) {
 	return api.Route{}, f.saveRouteErr
@@ -205,7 +206,7 @@ func (f fakeFrontendGate) FrontendModelsEnabled(context.Context) (bool, error) {
 
 func TestPublicModelsReadNeedsNoAdmin(t *testing.T) {
 	dir := &fakeDirectory{models: []api.LogicalModel{{ID: "m1", Code: "video-x", Name: "Video X", Enabled: true, ActiveRevisionID: "r1"}},
-		revisions: map[string]api.Revision{"r1": {ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpecJSON: `{"capability":"video"}`}}}
+		revisions: map[string]api.Revision{"r1": {ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpec: json.RawMessage(`{"capability":"video"}`)}}}
 	h, err := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{}, FrontendGate: fakeFrontendGate{enabled: true},
 		Authorize: func(context.Context, *http.Request) (string, error) {
 			return "", http.ErrNoCookie
@@ -302,7 +303,7 @@ func TestPublicModelsGateOpenReturnsQualifiedSetOnly(t *testing.T) {
 	dir := &fakeDirectory{
 		models: []api.LogicalModel{qualified, excluded},
 		revisions: map[string]api.Revision{
-			"r1": {ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpecJSON: `{"capability":"video"}`},
+			"r1": {ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpec: json.RawMessage(`{"capability":"video"}`)},
 		},
 	}
 	h, err := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{}, FrontendGate: fakeFrontendGate{enabled: true},
@@ -327,7 +328,7 @@ func TestPublicModelDetailOpenRequiresQualifiedCode(t *testing.T) {
 	dir := &fakeDirectory{
 		models: []api.LogicalModel{{ID: "m1", Code: "video-x", Name: "Video X", Enabled: true, ActiveRevisionID: "r1"}},
 		revisions: map[string]api.Revision{
-			"r1": {ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpecJSON: `{"capability":"video"}`},
+			"r1": {ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpec: json.RawMessage(`{"capability":"video"}`)},
 		},
 	}
 	h, err := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{}, FrontendGate: fakeFrontendGate{enabled: true},
@@ -366,7 +367,7 @@ func TestAdminWriteRequiresAuthorizationBeforeMutation(t *testing.T) {
 func TestPublicModelDetailReadsActiveRevision(t *testing.T) {
 	model := api.LogicalModel{ID: "m1", Code: "video-x", Name: "Video X", Enabled: true, ActiveRevisionID: "r1"}
 	dir := &fakeDirectory{models: []api.LogicalModel{model}, revisions: map[string]api.Revision{
-		"r1": {ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpecJSON: `{"capability":"video"}`},
+		"r1": {ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpec: json.RawMessage(`{"capability":"video"}`)},
 	}}
 	h, err := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{}, FrontendGate: fakeFrontendGate{enabled: true},
 		Authorize: func(context.Context, *http.Request) (string, error) {
@@ -378,7 +379,7 @@ func TestPublicModelDetailReadsActiveRevision(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/models/video-x", nil))
 	body := rec.Body.String()
-	if rec.Code != http.StatusOK || !strings.Contains(body, `"code":"video-x"`) || !strings.Contains(body, `"capability_spec_json":"{\"capability\":\"video\"}"`) {
+	if rec.Code != http.StatusOK || !strings.Contains(body, `"code":"video-x"`) || !strings.Contains(body, `"capability_spec":{"capability":"video"}`) {
 		t.Fatalf("status=%d body=%s", rec.Code, body)
 	}
 }
@@ -405,7 +406,7 @@ func TestPublicModelDetailRoutesReadFailurePropagated(t *testing.T) {
 	dir := &fakeDirectory{
 		models: []api.LogicalModel{{ID: "m1", Code: "video-x", Name: "Video X", ActiveRevisionID: "r1"}},
 		revisions: map[string]api.Revision{
-			"r1": {ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpecJSON: `{"capability":"video"}`},
+			"r1": {ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpec: json.RawMessage(`{"capability":"video"}`)},
 		},
 		routesErr:        api.ErrNotFound,
 		frontendOverride: []api.FrontendModelSummary{{ID: "m1", Code: "video-x", Name: "Video X", Capability: "video"}},
@@ -426,13 +427,13 @@ func TestAdminPublishRevisionDoesNotRescueEmptyFields(t *testing.T) {
 	h, _ := New(Deps{Directory: &fakeDirectory{}, Admin: admin, Groups: &fakeGroups{},
 		Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil }})
 	rec := httptest.NewRecorder()
-	// Neither capability_spec_json nor default_options_json is sent: the surface
-	// passes the raw empty strings through instead of rescuing them to "{}".
+	// Neither capability_spec nor default_options is sent: the surface passes the
+	// raw empty values through instead of rescuing them to "{}".
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/logical-models/m1/revisions", strings.NewReader(`{}`)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if admin.publishedSpec != "" || admin.publishedDefaults != "" {
+	if len(admin.publishedSpec) != 0 || len(admin.publishedDefaults) != 0 {
 		t.Fatalf("surface rescued empty fields: spec=%q defaults=%q", admin.publishedSpec, admin.publishedDefaults)
 	}
 }
@@ -441,7 +442,7 @@ func TestAdminListProjectsSpecAndModelFields(t *testing.T) {
 	model := api.LogicalModel{ID: "m1", Code: "video-x", Name: "Video X", Icon: "🎬", Description: "Short drama clip",
 		Capability: "video", Enabled: true, SortOrder: 3, UnitPriceMicrocredits: 42_000, ActiveRevisionID: "r1"}
 	dir := &fakeDirectory{models: []api.LogicalModel{model}, revisions: map[string]api.Revision{
-		"r1": {ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpecJSON: `{"capability":"video"}`},
+		"r1": {ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpec: json.RawMessage(`{"capability":"video"}`)},
 	}}
 	h, err := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{}, Authorize: func(context.Context, *http.Request) (string, error) {
 		return "admin-1", nil
@@ -457,7 +458,7 @@ func TestAdminListProjectsSpecAndModelFields(t *testing.T) {
 	}
 	for _, want := range []string{
 		`"icon":"🎬"`, `"description":"Short drama clip"`, `"sort_order":3`,
-		`"unit_price_microcredits":42000`, `"capability_spec_json":"{\"capability\":\"video\"}"`,
+		`"unit_price_microcredits":42000`, `"capability_spec":{"capability":"video"}`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %s in %s", want, body)
@@ -471,11 +472,11 @@ func TestAdminPublishRevisionAcceptsJSONBody(t *testing.T) {
 		Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil }})
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/admin/logical-models/m1/revisions",
-		strings.NewReader(`{"capability_spec_json":{"capability":"video","operations":["text_to_video"]},"default_options_json":{"videoSeconds":5}}`))
+		strings.NewReader(`{"capability_spec":{"capability":"video","operations":["text_to_video"]},"default_options":{"videoSeconds":5}}`))
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || admin.publishCalls != 1 || admin.publishedID != "m1" ||
-		!strings.Contains(admin.publishedSpec, `"operations":["text_to_video"]`) ||
-		!strings.Contains(admin.publishedDefaults, `"videoSeconds":5`) {
+		!strings.Contains(string(admin.publishedSpec), `"operations":["text_to_video"]`) ||
+		!strings.Contains(string(admin.publishedDefaults), `"videoSeconds":5`) {
 		t.Fatalf("status=%d admin=%+v body=%s", rec.Code, admin, rec.Body.String())
 	}
 	if !strings.Contains(rec.Body.String(), `"id":"r2"`) || !strings.Contains(rec.Body.String(), `"version":2`) {
@@ -493,6 +494,23 @@ func TestAdminSaveRouteCapabilityMismatchReturnsBadRequest(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status=%d body=%s, want 400 for ErrCapabilityMismatch", rec.Code, rec.Body.String())
+	}
+}
+
+// TestAdminCreateGroupRejectsCamelCaseOverrideKeys pins U11 fail-closed: a
+// model_overrides entry carrying the legacy camelCase keys must be rejected at
+// the strict decoder (400) instead of being silently dropped onto a zero
+// default override.
+func TestAdminCreateGroupRejectsCamelCaseOverrideKeys(t *testing.T) {
+	groups := &fakeGroups{}
+	h, _ := New(Deps{Directory: &fakeDirectory{}, Admin: &fakeAdmin{}, Groups: groups,
+		Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil }})
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/admin/user-groups",
+		strings.NewReader(`{"code":"vip","name":"VIP","ratio_basis_points":10000,"points_per_usd":1,"points_per_cny":1,"model_overrides":[{"modelKey":"video-x","ratioBasisPoints":20000}]}`))
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("camelCase override keys status=%d body=%s, want 400", rec.Code, rec.Body.String())
 	}
 }
 
@@ -553,7 +571,7 @@ func TestAdminListGroupChannelsEmptyIsAnArrayAndMissingGroupIsNotFound(t *testin
 
 func TestAdminModelDetail(t *testing.T) {
 	model := api.LogicalModel{ID: "m1", Code: "video-x", Name: "Video X", Enabled: true, ActiveRevisionID: "r1"}
-	revision := api.Revision{ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpecJSON: `{"capability":"video"}`}
+	revision := api.Revision{ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpec: json.RawMessage(`{"capability":"video"}`)}
 	detail := api.AdminModelDetail{
 		Model:          model,
 		Revision:       &revision,
@@ -588,7 +606,7 @@ func TestAdminModelDetail(t *testing.T) {
 		t.Fatalf("decode body: %v (%s)", err, rec.Body.String())
 	}
 	if got.Model.ID != "m1" || got.Model.Code != "video-x" || got.Revision == nil ||
-		got.Revision.ID != "r1" || got.Revision.CapabilitySpecJSON != revision.CapabilitySpecJSON {
+		got.Revision.ID != "r1" || !bytes.Equal(got.Revision.CapabilitySpec, revision.CapabilitySpec) {
 		t.Fatalf("model/revision = %+v / %+v", got.Model, got.Revision)
 	}
 	if len(got.PriceSKUs) != 1 || got.PriceSKUs[0].Code != "basic" {
@@ -682,7 +700,7 @@ func TestAdminSimulateResponseShapeAndValidation(t *testing.T) {
 		Candidates: []api.SimulationCandidate{{
 			RouteID: "r1", ChannelModelID: "cm1", ChannelID: "ch1", Enabled: true,
 			Priority: 10, Weight: 100, ChannelEnabled: true, ChannelModelEnabled: true,
-			CapabilityConfigJSON: `{"capability":"video"}`, InPool: true, Matched: true, Selected: true,
+			CapabilityConfig: json.RawMessage(`{"capability":"video"}`), InPool: true, Matched: true, Selected: true,
 		}},
 	}}
 	h := simulateHandler(sim, func(context.Context, *http.Request) (string, error) { return "admin-1", nil })
@@ -694,7 +712,7 @@ func TestAdminSimulateResponseShapeAndValidation(t *testing.T) {
 		t.Fatalf("status=%d sim=%+v body=%s", rec.Code, sim, rec.Body.String())
 	}
 	body := rec.Body.String()
-	for _, want := range []string{`"selected_route_id":"r1"`, `"capability_config_json"`, `"priority":10`, `"weight":100`, `"in_pool":true`} {
+	for _, want := range []string{`"selected_route_id":"r1"`, `"capability_config"`, `"priority":10`, `"weight":100`, `"in_pool":true`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %s in %s", want, body)
 		}

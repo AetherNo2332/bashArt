@@ -1,7 +1,9 @@
 package logicalmodel
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
@@ -54,7 +56,7 @@ func TestLogicalModelWriteActorIsCheckedBeforeStore(t *testing.T) {
 	if err := module.ArchiveModel(ctx, "", "m1"); !errors.Is(err, api.ErrInvalid) {
 		t.Fatalf("archive empty actor = %v", err)
 	}
-	if _, err := module.PublishRevision(ctx, "", "m1", "{}", "{}"); !errors.Is(err, api.ErrInvalid) {
+	if _, err := module.PublishRevision(ctx, "", "m1", json.RawMessage(`{}`), json.RawMessage(`{}`)); !errors.Is(err, api.ErrInvalid) {
 		t.Fatalf("publish empty actor = %v", err)
 	}
 	if _, err := module.SaveRoute(ctx, "", api.Route{LogicalModelRevisionID: "r1", ChannelModelID: "cm1", Weight: 1}); !errors.Is(err, api.ErrInvalid) {
@@ -69,10 +71,10 @@ func TestLogicalModelWriteActorIsCheckedBeforeStore(t *testing.T) {
 	if err := module.DeletePriceSKU(ctx, "", "s1"); !errors.Is(err, api.ErrInvalid) {
 		t.Fatalf("delete sku empty actor = %v", err)
 	}
-	if _, err := module.Create(ctx, "", api.UserGroup{Code: "x", Name: "X", RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1, ModelOverridesJSON: "[]"}); !errors.Is(err, api.ErrInvalid) {
+	if _, err := module.Create(ctx, "", api.UserGroup{Code: "x", Name: "X", RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1, ModelOverrides: []api.GroupOverride{}}); !errors.Is(err, api.ErrInvalid) {
 		t.Fatalf("create group empty actor = %v", err)
 	}
-	if _, err := module.Update(ctx, "", api.UserGroup{ID: "g1", Code: "x", Name: "X", RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1, ModelOverridesJSON: "[]"}); !errors.Is(err, api.ErrInvalid) {
+	if _, err := module.Update(ctx, "", api.UserGroup{ID: "g1", Code: "x", Name: "X", RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1, ModelOverrides: []api.GroupOverride{}}); !errors.Is(err, api.ErrInvalid) {
 		t.Fatalf("update group empty actor = %v", err)
 	}
 	if err := module.Delete(ctx, "", "g1"); !errors.Is(err, api.ErrInvalid) {
@@ -112,7 +114,7 @@ func TestLogicalModelSentinelChecksUseErrorsIs(t *testing.T) {
 	// Wrapped ErrGroupNotFound from Group lookup means the code is free.
 	if _, err := module.Create(ctx, "admin", api.UserGroup{
 		Code: "vip", Name: "VIP", RatioBasisPoints: 15000, PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000,
-		AllChannels: true, ModelOverridesJSON: "[]",
+		AllChannels: true, ModelOverrides: []api.GroupOverride{},
 	}); err != nil {
 		t.Fatalf("create group with wrapped ErrGroupNotFound lookup: %v", err)
 	}
@@ -150,7 +152,7 @@ func (c failingChannels) ChannelAccess(context.Context, string) (api.ChannelAcce
 	return api.ChannelAccess{}, c.err
 }
 
-func newSaveRouteFixture(t *testing.T, specJSON, actualJSON string) (*contracttest.Memory, *Module, api.Revision) {
+func newSaveRouteFixture(t *testing.T, spec, actual json.RawMessage) (*contracttest.Memory, *Module, api.Revision) {
 	t.Helper()
 	ctx := context.Background()
 	memory := contracttest.NewMemory()
@@ -162,14 +164,14 @@ func newSaveRouteFixture(t *testing.T, specJSON, actualJSON string) (*contractte
 	if err != nil {
 		t.Fatal(err)
 	}
-	rev, err := module.PublishRevision(ctx, "admin", model.ID, specJSON, "{}")
+	rev, err := module.PublishRevision(ctx, "admin", model.ID, spec, json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if actualJSON == "" {
+	if len(actual) == 0 {
 		memory.BindChannelModel("cm-1", "ch-1", true, true)
 	} else {
-		memory.BindChannelModel("cm-1", "ch-1", true, true, actualJSON)
+		memory.BindChannelModel("cm-1", "ch-1", true, true, actual)
 	}
 	return memory, module, rev
 }
@@ -182,7 +184,7 @@ func TestSaveRoute_CapabilityMismatchRejected(t *testing.T) {
 	ctx := context.Background()
 	const spec = `{"version":1,"capability":"video","resolutions":[{"name":"1080p","width":1920,"height":1080}]}`
 	const actual = `{"version":1,"capability":"video","resolutions":[{"name":"720p","width":1280,"height":720}]}`
-	memory, module, rev := newSaveRouteFixture(t, spec, actual)
+	memory, module, rev := newSaveRouteFixture(t, json.RawMessage(spec), json.RawMessage(actual))
 	auditsBefore := memory.Audits()
 
 	_, err := module.SaveRoute(ctx, "admin", saveTestRoute(rev.ID))
@@ -203,7 +205,7 @@ func TestSaveRoute_CapabilityCoveredAllowed(t *testing.T) {
 	ctx := context.Background()
 	const spec = `{"version":1,"capability":"video","resolutions":[{"name":"1080p","width":1920,"height":1080}]}`
 	const actual = `{"version":1,"capability":"video","resolutions":[{"name":"720p","width":1280,"height":720},{"name":"1080p","width":1920,"height":1080}]}`
-	memory, module, rev := newSaveRouteFixture(t, spec, actual)
+	memory, module, rev := newSaveRouteFixture(t, json.RawMessage(spec), json.RawMessage(actual))
 
 	saved, err := module.SaveRoute(ctx, "admin", saveTestRoute(rev.ID))
 	if err != nil {
@@ -219,7 +221,7 @@ func TestSaveRoute_EmptySpecAllowed(t *testing.T) {
 	ctx := context.Background()
 	// INV-6: empty promise is unconstrained and must not be blocked by an
 	// empty actual capability fact.
-	memory, module, rev := newSaveRouteFixture(t, `{"version":1,"capability":"video"}`, "")
+	memory, module, rev := newSaveRouteFixture(t, json.RawMessage(`{"version":1,"capability":"video"}`), nil)
 
 	if _, err := module.SaveRoute(ctx, "admin", saveTestRoute(rev.ID)); err != nil {
 		t.Fatalf("save route with empty spec: %v", err)
@@ -231,7 +233,7 @@ func TestSaveRoute_EmptySpecAllowed(t *testing.T) {
 }
 
 func TestSaveRoute_ChannelReadFailurePropagated(t *testing.T) {
-	_, module, rev := newSaveRouteFixture(t, `{"version":1,"capability":"video","resolutions":[{"name":"1080p","width":1920,"height":1080}]}`, "")
+	_, module, rev := newSaveRouteFixture(t, json.RawMessage(`{"version":1,"capability":"video","resolutions":[{"name":"1080p","width":1920,"height":1080}]}`), nil)
 	readErr := errors.New("channel read failed")
 	module.channels = failingChannels{err: readErr}
 
@@ -250,7 +252,7 @@ func TestGroupCodeIsImmutableAfterCreate(t *testing.T) {
 	group, err := module.Create(ctx, "admin", api.UserGroup{
 		Code: "vip", Name: "VIP", RatioBasisPoints: 15000, PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000,
 		AllChannels: true, BadgeLabel: "VIP", BadgeStyle: api.BadgeStyleVIP, SortOrder: 3,
-		ModelOverridesJSON: `[{"model_key":"video-x","ratio_basis_points":20000}]`,
+		ModelOverrides: []api.GroupOverride{{ModelKey: "video-x", RatioBasisPoints: 20000}},
 	})
 	if err != nil {
 		t.Fatalf("create group: %v", err)
@@ -277,7 +279,7 @@ func TestGroupCodeIsImmutableAfterCreate(t *testing.T) {
 		t.Fatalf("same-code update: %v", err)
 	}
 	if saved.Code != "vip" || saved.BadgeLabel != "VIP" || saved.BadgeStyle != api.BadgeStyleVIP ||
-		saved.SortOrder != 3 || saved.ModelOverridesJSON != group.ModelOverridesJSON {
+		saved.SortOrder != 3 || !reflect.DeepEqual(saved.ModelOverrides, group.ModelOverrides) {
 		t.Fatalf("saved group lost fields: %+v", saved)
 	}
 
@@ -304,7 +306,7 @@ func TestGroupBadgeStyleVocabulary(t *testing.T) {
 	// An unknown badge style is rejected and never persisted.
 	_, err = module.Create(ctx, "admin", api.UserGroup{
 		Code: "solid", Name: "Solid", RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1,
-		AllChannels: true, BadgeStyle: "solid", ModelOverridesJSON: "[]",
+		AllChannels: true, BadgeStyle: "solid", ModelOverrides: []api.GroupOverride{},
 	})
 	if !errors.Is(err, api.ErrInvalid) {
 		t.Fatalf("create with unknown badge_style = %v, want ErrInvalid", err)
@@ -316,7 +318,7 @@ func TestGroupBadgeStyleVocabulary(t *testing.T) {
 	// An empty badge style normalizes to none on create.
 	empty, err := module.Create(ctx, "admin", api.UserGroup{
 		Code: "plain", Name: "Plain", RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1,
-		AllChannels: true, ModelOverridesJSON: "[]",
+		AllChannels: true, ModelOverrides: []api.GroupOverride{},
 	})
 	if err != nil {
 		t.Fatalf("create with empty badge_style: %v", err)
@@ -360,15 +362,15 @@ func TestModuleSimulateAndAdminModelsShareRoutingFacts(t *testing.T) {
 	ctx := context.Background()
 	memory := contracttest.NewMemory()
 	channelSpec := `{"version":1,"capability":"video","operations":["text_to_video"]}`
-	memory.BindChannelModel("cm-ok", "ch-1", true, true, channelSpec)
-	memory.BindChannelModel("cm-conflict", "ch-2", true, true, `{"version":1,"capability":"video","operations":["reference_to_video"]}`)
+	memory.BindChannelModel("cm-ok", "ch-1", true, true, json.RawMessage(channelSpec))
+	memory.BindChannelModel("cm-conflict", "ch-2", true, true, json.RawMessage(`{"version":1,"capability":"video","operations":["reference_to_video"]}`))
 	module, err := New(memory.Deps())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := module.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default",
 		RatioBasisPoints: 10000, PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000,
-		AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+		AllChannels: true, ModelOverrides: []api.GroupOverride{}}); err != nil {
 		t.Fatal(err)
 	}
 	model, err := module.CreateModel(ctx, "admin", api.LogicalModel{
@@ -377,7 +379,7 @@ func TestModuleSimulateAndAdminModelsShareRoutingFacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	revision, err := module.PublishRevision(ctx, "admin", model.ID, channelSpec, `{}`)
+	revision, err := module.PublishRevision(ctx, "admin", model.ID, json.RawMessage(channelSpec), json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,15 +463,15 @@ func TestAdminModelDetailReusesSharedProjection(t *testing.T) {
 	ctx := context.Background()
 	memory := contracttest.NewMemory()
 	channelSpec := `{"version":1,"capability":"video","operations":["text_to_video"]}`
-	memory.BindChannelModel("cm-ok", "ch-1", true, true, channelSpec)
-	memory.BindChannelModel("cm-conflict", "ch-2", true, true, `{"version":1,"capability":"video","operations":["reference_to_video"]}`)
+	memory.BindChannelModel("cm-ok", "ch-1", true, true, json.RawMessage(channelSpec))
+	memory.BindChannelModel("cm-conflict", "ch-2", true, true, json.RawMessage(`{"version":1,"capability":"video","operations":["reference_to_video"]}`))
 	module, err := New(memory.Deps())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := module.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default",
 		RatioBasisPoints: 10000, PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000,
-		AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+		AllChannels: true, ModelOverrides: []api.GroupOverride{}}); err != nil {
 		t.Fatal(err)
 	}
 	model, err := module.CreateModel(ctx, "admin", api.LogicalModel{
@@ -478,7 +480,7 @@ func TestAdminModelDetailReusesSharedProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	revision, err := module.PublishRevision(ctx, "admin", model.ID, channelSpec, `{}`)
+	revision, err := module.PublishRevision(ctx, "admin", model.ID, json.RawMessage(channelSpec), json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -579,7 +581,7 @@ func TestAdminModelsProjectsSpecAndModelFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	const spec = `{"capability":"video","operations":["text_to_video"]}`
-	rev, err := module.PublishRevision(ctx, "admin", model.ID, spec, `{}`)
+	rev, err := module.PublishRevision(ctx, "admin", model.ID, json.RawMessage(spec), json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -596,8 +598,8 @@ func TestAdminModelsProjectsSpecAndModelFields(t *testing.T) {
 		view.SortOrder != model.SortOrder || view.UnitPriceMicrocredits != model.UnitPriceMicrocredits {
 		t.Fatalf("list projection lost model fields: %+v", view)
 	}
-	if view.CapabilitySpecJSON != spec {
-		t.Fatalf("list spec = %q, want %q", view.CapabilitySpecJSON, spec)
+	if !bytes.Equal(view.CapabilitySpec, json.RawMessage(spec)) {
+		t.Fatalf("list spec = %q, want %q", view.CapabilitySpec, spec)
 	}
 	if rev.ID != view.ActiveRevisionID {
 		t.Fatalf("active revision id = %q, want %q", view.ActiveRevisionID, rev.ID)
@@ -617,7 +619,7 @@ func TestAdminModelsProjectsSpecAndModelFields(t *testing.T) {
 			bareView = candidate
 		}
 	}
-	if bareView.ID == "" || bareView.CapabilitySpecJSON != "" {
+	if bareView.ID == "" || len(bareView.CapabilitySpec) != 0 {
 		t.Fatalf("bare list view = %+v, want empty spec", bareView)
 	}
 }
@@ -767,7 +769,7 @@ func TestAdminModelDetailPropagatesRevisionAndSKUFailures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := module.PublishRevision(ctx, "admin", model.ID, `{"capability":"video"}`, `{}`); err != nil {
+	if _, err := module.PublishRevision(ctx, "admin", model.ID, json.RawMessage(`{"capability":"video"}`), json.RawMessage(`{}`)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -810,7 +812,7 @@ func newGroupDeleteFixture(t *testing.T) (*contracttest.Memory, *Module, api.Use
 	}
 	group, err := module.Create(ctx, "admin", api.UserGroup{
 		Code: "vip", Name: "VIP", RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1,
-		AllChannels: true, ModelOverridesJSON: "[]",
+		AllChannels: true, ModelOverrides: []api.GroupOverride{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -888,12 +890,12 @@ func TestGroupProjectionComputesReadFacts(t *testing.T) {
 	}
 	if _, err := module.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default",
 		RatioBasisPoints: 10000, PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000,
-		AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+		AllChannels: true, ModelOverrides: []api.GroupOverride{}}); err != nil {
 		t.Fatal(err)
 	}
 	vip, err := module.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP",
 		RatioBasisPoints: 15000, PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000,
-		AllChannels: false, ModelOverridesJSON: `[{"model_key":"video-x","ratio_basis_points":20000}]`})
+		AllChannels: false, ModelOverrides: []api.GroupOverride{{ModelKey: "video-x", RatioBasisPoints: 20000}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -965,7 +967,7 @@ func TestCreateAndUpdateReturnProjectedGroupPinsWriteReadShape(t *testing.T) {
 		Code: "vip", Name: "VIP",
 		RatioBasisPoints: 15000, PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000,
 		AllChannels:        false,
-		ModelOverridesJSON: `[{"model_key":"video-x","ratio_basis_points":20000}]`,
+		ModelOverrides: []api.GroupOverride{{ModelKey: "video-x", RatioBasisPoints: 20000}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -990,7 +992,7 @@ func TestCreateAndUpdateReturnProjectedGroupPinsWriteReadShape(t *testing.T) {
 		ID: created.ID, Code: "vip", Name: "VIP Plus",
 		RatioBasisPoints: 16000, PointsPerUSD: 8_000_000, PointsPerCNY: 2_000_000,
 		AllChannels:        false,
-		ModelOverridesJSON: `[{"model_key":"video-x","ratio_basis_points":20000},{"model_key":"image-y","ratio_basis_points":18000}]`,
+		ModelOverrides: []api.GroupOverride{{ModelKey: "video-x", RatioBasisPoints: 20000}, {ModelKey: "image-y", RatioBasisPoints: 18000}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1012,7 +1014,7 @@ func TestCreateAndUpdateReturnProjectedGroupPinsWriteReadShape(t *testing.T) {
 	// The protected default group projects IsDefault=true with zero facts.
 	def, err := module.Create(ctx, "admin", api.UserGroup{
 		Code: "default", Name: "Default", RatioBasisPoints: 10000,
-		PointsPerUSD: 1, PointsPerCNY: 1, AllChannels: true, ModelOverridesJSON: "[]",
+		PointsPerUSD: 1, PointsPerCNY: 1, AllChannels: true, ModelOverrides: []api.GroupOverride{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1042,7 +1044,7 @@ func TestCreateAndUpdateFailClosedWhenCountPortMissingOrFailing(t *testing.T) {
 	}
 	if _, err := module.Create(ctx, "admin", api.UserGroup{
 		Code: "vip", Name: "VIP", RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1,
-		AllChannels: true, ModelOverridesJSON: "[]",
+		AllChannels: true, ModelOverrides: []api.GroupOverride{},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1057,7 +1059,7 @@ func TestCreateAndUpdateFailClosedWhenCountPortMissingOrFailing(t *testing.T) {
 	}
 	if _, err := module.Create(ctx, "admin", api.UserGroup{
 		Code: "ghost", Name: "Ghost", RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1,
-		AllChannels: true, ModelOverridesJSON: "[]",
+		AllChannels: true, ModelOverrides: []api.GroupOverride{},
 	}); !errors.Is(err, api.ErrGroupUserCounterUnavailable) {
 		t.Fatalf("create with nil count port = %v, want ErrGroupUserCounterUnavailable", err)
 	}
@@ -1069,7 +1071,7 @@ func TestCreateAndUpdateFailClosedWhenCountPortMissingOrFailing(t *testing.T) {
 	}
 	if _, err := module.Create(ctx, "admin", api.UserGroup{
 		Code: "ghost2", Name: "Ghost", RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1,
-		AllChannels: true, ModelOverridesJSON: "[]",
+		AllChannels: true, ModelOverrides: []api.GroupOverride{},
 	}); !errors.Is(err, readErr) {
 		t.Fatalf("create count read failure = %v, want propagated error", err)
 	}
@@ -1084,7 +1086,7 @@ func TestGroupProjectionCountFailurePropagated(t *testing.T) {
 	}
 	if _, err := module.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP",
 		RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1,
-		AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+		AllChannels: true, ModelOverrides: []api.GroupOverride{}}); err != nil {
 		t.Fatal(err)
 	}
 	readErr := errors.New("identity count read failed")
@@ -1107,7 +1109,7 @@ func TestUpdateChannelsReturnsProjectedGroupAndFailsClosed(t *testing.T) {
 	}
 	vip, err := module.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP",
 		RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1,
-		AllChannels: false, ModelOverridesJSON: "[]"})
+		AllChannels: false, ModelOverrides: []api.GroupOverride{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1142,7 +1144,7 @@ func TestGroupProjectionNilCountPortFailsClosed(t *testing.T) {
 	}
 	if _, err := module.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP",
 		RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1,
-		AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+		AllChannels: true, ModelOverrides: []api.GroupOverride{}}); err != nil {
 		t.Fatal(err)
 	}
 	module.groupUsers = nil

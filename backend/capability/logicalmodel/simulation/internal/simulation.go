@@ -96,7 +96,7 @@ func (t *T) Simulate(ctx context.Context, model api.LogicalModel, revision api.R
 	productMatchReasons := []string{}
 	if revision.ID == "" {
 		productMatchReasons = append(productMatchReasons, api.AvailabilityNoRevision)
-	} else if !t.covers(revision.CapabilitySpecJSON, intentJSON) {
+	} else if !t.covers(string(revision.CapabilitySpec), intentJSON) {
 		productMatchReasons = append(productMatchReasons, api.RouteReasonIntentNotCovered)
 	} else {
 		productMatch = true
@@ -122,8 +122,8 @@ func (t *T) Simulate(ctx context.Context, model api.LogicalModel, revision api.R
 			Weight:               ev.Candidate.Route.Weight,
 			ChannelEnabled:       ev.Candidate.ChannelEnabled,
 			ChannelModelEnabled:  ev.Candidate.ChannelModelEnabled,
-			CapabilityConfigJSON: ev.Candidate.CapabilityConfigJSON,
-			CapabilitySpecJSON:   ev.Candidate.CapabilitySpecJSON,
+			CapabilityConfig:     ev.Candidate.CapabilityConfig,
+			CapabilitySpec:       ev.Candidate.CapabilitySpec,
 			InPool:               ev.InPool,
 			Reasons:              append([]string(nil), ev.Reasons...),
 		}
@@ -131,7 +131,7 @@ func (t *T) Simulate(ctx context.Context, model api.LogicalModel, revision api.R
 			hasConflict = true
 		}
 		if ev.InPool {
-			channelMatch := t.covers(ev.Candidate.CapabilityConfigJSON, intentJSON)
+			channelMatch := t.covers(string(ev.Candidate.CapabilityConfig), intentJSON)
 			candidate.Matched = productMatch && channelMatch
 			if !candidate.Matched {
 				candidate.Reasons = append(candidate.Reasons, api.RouteReasonIntentNotCovered)

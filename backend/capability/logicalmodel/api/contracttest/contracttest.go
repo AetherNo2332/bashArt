@@ -4,7 +4,9 @@
 package contracttest
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -31,7 +33,7 @@ type channelModel struct {
 	channelID, id        string
 	modelEnabled         bool
 	channelEnabled       bool
-	capabilityConfigJSON string
+	capabilityConfig     json.RawMessage
 }
 
 // Memory is an in-memory Store + Audit double.
@@ -69,15 +71,15 @@ func defaultKey(scope, scopeID, capability string) string {
 }
 
 // BindChannelModel registers channel-side facts used by the candidate join.
-// capabilityConfigJSON is optional; when supplied it is projected verbatim
+// capabilityConfig is optional; when supplied it is projected verbatim
 // into ChannelAccess as the read-only capability fact snapshot. Existing
 // callers that omit it keep the zero value.
-func (m *Memory) BindChannelModel(channelModelID, channelID string, modelEnabled, channelEnabled bool, capabilityConfigJSON ...string) {
+func (m *Memory) BindChannelModel(channelModelID, channelID string, modelEnabled, channelEnabled bool, capabilityConfig ...json.RawMessage) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cm := channelModel{channelID: channelID, id: channelModelID, modelEnabled: modelEnabled, channelEnabled: channelEnabled}
-	if len(capabilityConfigJSON) > 0 {
-		cm.capabilityConfigJSON = capabilityConfigJSON[0]
+	if len(capabilityConfig) > 0 {
+		cm.capabilityConfig = capabilityConfig[0]
 	}
 	m.channelModels[channelModelID] = cm
 }
@@ -106,7 +108,7 @@ func (m *Memory) ChannelAccess(_ context.Context, channelModelID string) (api.Ch
 	}
 	return api.ChannelAccess{
 		ChannelID: cm.channelID, ChannelEnabled: cm.channelEnabled, ChannelModelEnabled: cm.modelEnabled,
-		CapabilityConfigJSON: cm.capabilityConfigJSON,
+		CapabilityConfig: cm.capabilityConfig,
 	}, nil
 }
 
@@ -228,8 +230,12 @@ func (m *Memory) ModelByLegacyID(_ context.Context, legacyID string) (api.Logica
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, model := range m.models {
-		if model.ArchivedAt.IsZero() && strings.Contains(model.LegacyModelIDsJSON, `"`+legacyID+`"`) {
-			return model, nil
+		if model.ArchivedAt.IsZero() {
+			for _, id := range model.LegacyModelIDs {
+				if id == legacyID {
+					return model, nil
+				}
+			}
 		}
 	}
 	return api.LogicalModel{}, api.ErrNotFound
@@ -341,7 +347,7 @@ func (m *Memory) PriceSKUs(_ context.Context, revisionID string) ([]api.PriceSKU
 }
 
 // PublishRevision implements api.Store.
-func (m *Memory) PublishRevision(_ context.Context, modelID, specJSON, defaultsJSON, actor string, now time.Time) (api.Revision, error) {
+func (m *Memory) PublishRevision(_ context.Context, modelID string, spec, defaults json.RawMessage, actor string, now time.Time) (api.Revision, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	model, ok := m.models[modelID]
@@ -350,7 +356,7 @@ func (m *Memory) PublishRevision(_ context.Context, modelID, specJSON, defaultsJ
 	}
 	version := model.RevisionSequence + 1
 	revision := api.Revision{ID: fmt.Sprintf("%s-r%d", modelID, version), LogicalModelID: modelID, Version: version,
-		CapabilitySpecJSON: specJSON, DefaultOptionsJSON: defaultsJSON, CreatedBy: actor, CreatedAt: now}
+		CapabilitySpec: spec, DefaultOptions: defaults, CreatedBy: actor, CreatedAt: now}
 	m.revisions[revision.ID] = revision
 	model.RevisionSequence, model.ActiveRevisionID, model.UpdatedAt = version, revision.ID, now
 	m.models[modelID] = model
@@ -569,7 +575,7 @@ func (m *Memory) Candidates(_ context.Context, modelID string) ([]api.RouteCandi
 			continue
 		}
 		out = append(out, api.RouteCandidate{Route: route, LogicalModel: model, Revision: revision,
-			ChannelModelID: route.ChannelModelID, CapabilitySpecJSON: revision.CapabilitySpecJSON})
+			ChannelModelID: route.ChannelModelID, CapabilitySpec: revision.CapabilitySpec})
 	}
 	return out, nil
 }
@@ -591,14 +597,14 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 	t.Run("revision_is_immutable_and_old_route_snapshot_survives_republish", func(t *testing.T) {
 		b, _ := build()
 		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
-			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []api.GroupOverride{}}); err != nil {
 			t.Fatal(err)
 		}
 		model, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "video-x", Name: "Video X", Capability: "video", Enabled: true})
 		if err != nil {
 			t.Fatalf("create: %v", err)
 		}
-		r1, err := b.Admin.PublishRevision(ctx, "admin", model.ID, `{"capability":"video","operations":["text_to_video"]}`, `{}`)
+		r1, err := b.Admin.PublishRevision(ctx, "admin", model.ID, json.RawMessage(`{"capability":"video","operations":["text_to_video"]}`), json.RawMessage(`{}`))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -610,12 +616,12 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		if err != nil || old.Revision.ID != r1.ID || old.Route.ID != route.ID || old.ChannelID != "ch-1" {
 			t.Fatalf("first resolve = %+v err=%v", old, err)
 		}
-		r2, err := b.Admin.PublishRevision(ctx, "admin", model.ID, `{"capability":"video","operations":["reference_to_video"]}`, `{}`)
+		r2, err := b.Admin.PublishRevision(ctx, "admin", model.ID, json.RawMessage(`{"capability":"video","operations":["reference_to_video"]}`), json.RawMessage(`{}`))
 		if err != nil || r2.Version != 2 || r2.ID == r1.ID {
 			t.Fatalf("second publish = %+v err=%v", r2, err)
 		}
 		pinned, err := b.Directory.Revision(ctx, r1.ID)
-		if err != nil || pinned.CapabilitySpecJSON != r1.CapabilitySpecJSON {
+		if err != nil || !bytes.Equal(pinned.CapabilitySpec, r1.CapabilitySpec) {
 			t.Fatalf("old revision changed after republish: %+v err=%v", pinned, err)
 		}
 		if _, err := b.Router.Resolve(ctx, model.ID, "default", 7); !errors.Is(err, api.ErrNoRoute) {
@@ -623,7 +629,7 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		}
 		// Legacy model ids resolve after the public code.
 		updated, _ := b.Directory.Model(ctx, model.ID)
-		updated.LegacyModelIDsJSON = `["legacy-video"]`
+		updated.LegacyModelIDs = []string{"legacy-video"}
 		if _, err := b.Admin.UpdateModel(ctx, "admin", updated); err != nil {
 			t.Fatal(err)
 		}
@@ -636,13 +642,13 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 	t.Run("group_multiplier_currency_and_default_delete_protection", func(t *testing.T) {
 		b, _ := build()
 		def, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
-			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"})
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []api.GroupOverride{}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
 			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true,
-			ModelOverridesJSON: `[{"model_key":"video-x","ratio_basis_points":20000}]`}); err != nil {
+			ModelOverrides: []api.GroupOverride{{ModelKey: "video-x", RatioBasisPoints: 20000}}}); err != nil {
 			t.Fatal(err)
 		}
 		got, err := b.Groups.EffectiveMultiplier(ctx, "vip", "video-x")
@@ -664,11 +670,11 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 	t.Run("group_delete_refused_when_holding_accounts", func(t *testing.T) {
 		b, memory := build()
 		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
-			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []api.GroupOverride{}}); err != nil {
 			t.Fatal(err)
 		}
 		vip, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
-			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"})
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []api.GroupOverride{}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -689,11 +695,11 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 	t.Run("group_delete_succeeds_when_no_accounts", func(t *testing.T) {
 		b, memory := build()
 		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
-			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []api.GroupOverride{}}); err != nil {
 			t.Fatal(err)
 		}
 		vip, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
-			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"})
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []api.GroupOverride{}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -709,11 +715,11 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 	t.Run("group_delete_propagates_count_read_failure", func(t *testing.T) {
 		b, memory := build()
 		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
-			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []api.GroupOverride{}}); err != nil {
 			t.Fatal(err)
 		}
 		vip, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
-			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"})
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []api.GroupOverride{}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -733,12 +739,12 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 	t.Run("group_projection_exposes_channel_default_override_and_user_facts", func(t *testing.T) {
 		b, memory := build()
 		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
-			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []api.GroupOverride{}}); err != nil {
 			t.Fatal(err)
 		}
 		vip, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
 			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: false,
-			ModelOverridesJSON: `[{"model_key":"video-x","ratio_basis_points":20000}]`})
+			ModelOverrides: []api.GroupOverride{{ModelKey: "video-x", RatioBasisPoints: 20000}}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -808,13 +814,13 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 	t.Run("group_badge_style_vocabulary_rejects_unknown_and_normalizes_empty", func(t *testing.T) {
 		b, memory := build()
 		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
-			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []api.GroupOverride{}}); err != nil {
 			t.Fatal(err)
 		}
 		// An unknown badge style fails closed and is not persisted.
 		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
 			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, BadgeStyle: "solid",
-			ModelOverridesJSON: "[]"}); !errors.Is(err, api.ErrInvalid) {
+			ModelOverrides: []api.GroupOverride{}}); !errors.Is(err, api.ErrInvalid) {
 			t.Fatalf("create with unknown badge_style = %v, want ErrInvalid", err)
 		}
 		if _, err := memory.Group(ctx, "vip"); !errors.Is(err, api.ErrGroupNotFound) {
@@ -822,7 +828,7 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		}
 		// Empty badge style normalizes to none on create and reads back unchanged.
 		created, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "plain", Name: "Plain", RatioBasisPoints: 10000,
-			PointsPerUSD: 1, PointsPerCNY: 1, AllChannels: true, ModelOverridesJSON: "[]"})
+			PointsPerUSD: 1, PointsPerCNY: 1, AllChannels: true, ModelOverrides: []api.GroupOverride{}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -857,7 +863,7 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 	t.Run("group_projection_propagates_count_read_failure", func(t *testing.T) {
 		b, memory := build()
 		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
-			PointsPerUSD: 1, PointsPerCNY: 1, AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+			PointsPerUSD: 1, PointsPerCNY: 1, AllChannels: true, ModelOverrides: []api.GroupOverride{}}); err != nil {
 			t.Fatal(err)
 		}
 		readErr := errors.New("identity count read failed")
@@ -874,11 +880,11 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		b, memory := build()
 		memory.BindChannelModel("cm-2", "ch-2", true, true)
 		model, _ := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "vis", Name: "Vis", Capability: "image", Enabled: true})
-		rev, _ := b.Admin.PublishRevision(ctx, "admin", model.ID, `{"capability":"image"}`, `{}`)
+		rev, _ := b.Admin.PublishRevision(ctx, "admin", model.ID, json.RawMessage(`{"capability":"image"}`), json.RawMessage(`{}`))
 		_, _ = b.Admin.SaveRoute(ctx, "admin", api.Route{LogicalModelRevisionID: rev.ID, ChannelModelID: "cm-1", Enabled: true, Priority: 10, Weight: 1})
 		_, _ = b.Admin.SaveRoute(ctx, "admin", api.Route{LogicalModelRevisionID: rev.ID, ChannelModelID: "cm-2", Enabled: true, Priority: 20, Weight: 1})
 		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "restricted", Name: "Restricted", RatioBasisPoints: 10000,
-			PointsPerUSD: 1, PointsPerCNY: 1, AllChannels: false, ModelOverridesJSON: "[]"}); err != nil {
+			PointsPerUSD: 1, PointsPerCNY: 1, AllChannels: false, ModelOverrides: []api.GroupOverride{}}); err != nil {
 			t.Fatal(err)
 		}
 		group, _ := b.Groups.Group(ctx, "restricted")
@@ -900,14 +906,14 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		memory.BindChannelModel("cm-model-off", "ch-model-off", false, true)
 		memory.BindChannelModel("cm-channel-off", "ch-channel-off", true, false)
 		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
-			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []api.GroupOverride{}}); err != nil {
 			t.Fatal(err)
 		}
 		model, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "access", Name: "Access", Capability: "video", Enabled: true})
 		if err != nil {
 			t.Fatal(err)
 		}
-		rev, err := b.Admin.PublishRevision(ctx, "admin", model.ID, `{"capability":"video"}`, `{}`)
+		rev, err := b.Admin.PublishRevision(ctx, "admin", model.ID, json.RawMessage(`{"capability":"video"}`), json.RawMessage(`{}`))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -958,7 +964,7 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 	t.Run("admin_detail_projection_shares_list_facts", func(t *testing.T) {
 		b, _ := build()
 		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
-			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []api.GroupOverride{}}); err != nil {
 			t.Fatal(err)
 		}
 		model, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{
@@ -968,7 +974,7 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		rev, err := b.Admin.PublishRevision(ctx, "admin", model.ID, `{"capability":"video"}`, `{}`)
+		rev, err := b.Admin.PublishRevision(ctx, "admin", model.ID, json.RawMessage(`{"capability":"video"}`), json.RawMessage(`{}`))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1004,8 +1010,8 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 			view.SortOrder != model.SortOrder || view.UnitPriceMicrocredits != model.UnitPriceMicrocredits {
 			t.Fatalf("list projection lost model fields: %+v", view)
 		}
-		if view.CapabilitySpecJSON != rev.CapabilitySpecJSON {
-			t.Fatalf("list spec = %q, want %q", view.CapabilitySpecJSON, rev.CapabilitySpecJSON)
+		if !bytes.Equal(view.CapabilitySpec, rev.CapabilitySpec) {
+			t.Fatalf("list spec = %q, want %q", view.CapabilitySpec, rev.CapabilitySpec)
 		}
 		if detail.RouteAvailable != view.RouteAvailable || detail.RouteError != view.RouteError ||
 			detail.CapabilitySourceError != view.CapabilitySourceError || len(detail.Routes) != len(view.Routes) {
@@ -1045,7 +1051,7 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 				bareView = candidate
 			}
 		}
-		if bareView.ID == "" || bareView.CapabilitySpecJSON != "" {
+		if bareView.ID == "" || len(bareView.CapabilitySpec) != 0 {
 			t.Fatalf("bare list view = %+v, want empty spec", bareView)
 		}
 	})
@@ -1104,14 +1110,14 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := b.Admin.PublishRevision(ctx, "admin", live.ID, `{"capability":"video"}`, `{}`); err != nil {
+		if _, err := b.Admin.PublishRevision(ctx, "admin", live.ID, json.RawMessage(`{"capability":"video"}`), json.RawMessage(`{}`)); err != nil {
 			t.Fatal(err)
 		}
 		disabled, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "disabled", Name: "Disabled", Capability: "video", Enabled: false})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := b.Admin.PublishRevision(ctx, "admin", disabled.ID, `{"capability":"video"}`, `{}`); err != nil {
+		if _, err := b.Admin.PublishRevision(ctx, "admin", disabled.ID, json.RawMessage(`{"capability":"video"}`), json.RawMessage(`{}`)); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "bare", Name: "Bare", Capability: "image", Enabled: true}); err != nil {
@@ -1121,7 +1127,7 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := b.Admin.PublishRevision(ctx, "admin", archived.ID, `{"capability":"image"}`, `{}`); err != nil {
+		if _, err := b.Admin.PublishRevision(ctx, "admin", archived.ID, json.RawMessage(`{"capability":"image"}`), json.RawMessage(`{}`)); err != nil {
 			t.Fatal(err)
 		}
 		if err := b.Admin.ArchiveModel(ctx, "admin", archived.ID); err != nil {

@@ -2,6 +2,7 @@ package routing
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -35,7 +36,7 @@ func candidate(routeID, channelID string, priority, weight int) api.RouteCandida
 	return api.RouteCandidate{
 		Route:          api.Route{ID: routeID, Enabled: true, Priority: priority, Weight: weight},
 		ChannelModelID: "cm-" + routeID, ChannelID: channelID, ChannelModelEnabled: true, ChannelEnabled: true,
-		CapabilitySpecJSON: `{"capability":"video"}`,
+		CapabilitySpec:  json.RawMessage(`{"capability":"video"}`),
 		LogicalModel:       api.LogicalModel{ID: "lm", ActiveRevisionID: "r1"},
 		Revision:           api.Revision{ID: "r1"},
 	}
@@ -109,7 +110,7 @@ func TestResolve_ReturnsPublishedRevisionSnapshot(t *testing.T) {
 		return api.GroupPolicy{AllChannels: true}, nil
 	}, Covers: capabilityguard.Covers})
 	got, err := g.Resolve(context.Background(), "lm", "default", 1)
-	if err != nil || got.LogicalModel.ID != "lm" || got.Revision.ID != "r1" || got.ChannelID != "c" || got.CapabilitySpecJSON == "" {
+	if err != nil || got.LogicalModel.ID != "lm" || got.Revision.ID != "r1" || got.ChannelID != "c" || len(got.CapabilitySpec) == 0 {
 		t.Fatalf("resolved = %+v err=%v", got, err)
 	}
 }
@@ -153,13 +154,13 @@ func TestCandidates_UsesChannelAccessAndPropagatesReadFailures(t *testing.T) {
 func TestCandidates_FiltersInsufficientCapability(t *testing.T) {
 	items := []api.RouteCandidate{candidate("ok", "ch-ok", 10, 100), candidate("weak", "ch-weak", 20, 100)}
 	for i := range items {
-		items[i].CapabilitySpecJSON = `{"version":1,"capability":"video","resolutions":[{"name":"1080p","width":1920,"height":1080}]}`
+		items[i].CapabilitySpec = json.RawMessage(`{"version":1,"capability":"video","resolutions":[{"name":"1080p","width":1920,"height":1080}]}`)
 	}
 	channels := channelsFor(items...)
 	channels["cm-ok"] = api.ChannelAccess{ChannelID: "ch-ok", ChannelEnabled: true, ChannelModelEnabled: true,
-		CapabilityConfigJSON: `{"version":1,"capability":"video","resolutions":[{"name":"720p","width":1280,"height":720},{"name":"1080p","width":1920,"height":1080}]}`}
+		CapabilityConfig: json.RawMessage(`{"version":1,"capability":"video","resolutions":[{"name":"720p","width":1280,"height":720},{"name":"1080p","width":1920,"height":1080}]}`)}
 	channels["cm-weak"] = api.ChannelAccess{ChannelID: "ch-weak", ChannelEnabled: true, ChannelModelEnabled: true,
-		CapabilityConfigJSON: `{"version":1,"capability":"video","resolutions":[{"name":"720p","width":1280,"height":720}]}`}
+		CapabilityConfig: json.RawMessage(`{"version":1,"capability":"video","resolutions":[{"name":"720p","width":1280,"height":720}]}`)}
 	g, err := New(Deps{Source: fixedSource{candidates: items}, Channels: channels,
 		Policy: func(context.Context, string) (api.GroupPolicy, error) { return api.GroupPolicy{AllChannels: true}, nil },
 		Covers: capabilityguard.Covers})

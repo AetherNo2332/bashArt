@@ -16,7 +16,7 @@ type Store interface {
 	Model(ctx context.Context, id string) (api.LogicalModel, error)
 	ModelByCode(ctx context.Context, code string) (api.LogicalModel, error)
 	ModelByLegacyID(ctx context.Context, legacyID string) (api.LogicalModel, error)
-	PublishRevision(ctx context.Context, modelID, specJSON, defaultsJSON, actor string, now time.Time) (api.Revision, error)
+	PublishRevision(ctx context.Context, modelID string, spec, defaults json.RawMessage, actor string, now time.Time) (api.Revision, error)
 }
 
 // Deps is the internal constructor input.
@@ -43,40 +43,39 @@ func New(deps Deps) (*T, error) {
 	return &T{store: deps.Store, now: now}, nil
 }
 
-func validateObject(name, raw string) error {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
+func validateObject(name string, raw json.RawMessage) error {
+	if len(strings.TrimSpace(string(raw))) == 0 {
 		return fmt.Errorf("%w: %s is required", api.ErrInvalid, name)
 	}
 	var value map[string]any
-	if err := json.Unmarshal([]byte(raw), &value); err != nil {
+	if err := json.Unmarshal(raw, &value); err != nil {
 		return fmt.Errorf("%w: %s: %v", api.ErrInvalid, name, err)
 	}
 	return nil
 }
 
 // ValidateRevision checks both JSON columns are JSON objects.
-func (t *T) ValidateRevision(specJSON, defaultsJSON string) error {
-	if err := validateObject("capabilitySpecJSON", specJSON); err != nil {
+func (t *T) ValidateRevision(spec, defaults json.RawMessage) error {
+	if err := validateObject("capabilitySpec", spec); err != nil {
 		return err
 	}
-	if strings.TrimSpace(defaultsJSON) == "" {
+	if len(strings.TrimSpace(string(defaults))) == 0 {
 		return nil
 	}
-	return validateObject("defaultOptionsJSON", defaultsJSON)
+	return validateObject("defaultOptions", defaults)
 }
 
 // Publish validates and appends one immutable revision.
-func (t *T) Publish(ctx context.Context, modelID, specJSON, defaultsJSON, actor string) (api.Revision, error) {
+func (t *T) Publish(ctx context.Context, modelID string, spec, defaults json.RawMessage, actor string) (api.Revision, error) {
 	modelID = strings.TrimSpace(modelID)
 	actor = strings.TrimSpace(actor)
 	if modelID == "" || actor == "" {
 		return api.Revision{}, fmt.Errorf("%w: model id and actor are required", api.ErrInvalid)
 	}
-	if strings.TrimSpace(defaultsJSON) == "" {
-		defaultsJSON = "{}"
+	if len(defaults) == 0 {
+		defaults = json.RawMessage("{}")
 	}
-	if err := t.ValidateRevision(specJSON, defaultsJSON); err != nil {
+	if err := t.ValidateRevision(spec, defaults); err != nil {
 		return api.Revision{}, err
 	}
 	model, err := t.store.Model(ctx, modelID)
@@ -86,7 +85,7 @@ func (t *T) Publish(ctx context.Context, modelID, specJSON, defaultsJSON, actor 
 	if !model.ArchivedAt.IsZero() {
 		return api.Revision{}, fmt.Errorf("%w: archived model cannot publish", api.ErrConflict)
 	}
-	return t.store.PublishRevision(ctx, modelID, specJSON, defaultsJSON, actor, t.now().UTC())
+	return t.store.PublishRevision(ctx, modelID, spec, defaults, actor, t.now().UTC())
 }
 
 // Resolve maps a public code or legacy id to one logical model.

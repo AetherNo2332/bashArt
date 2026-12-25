@@ -2,6 +2,7 @@ package contracttest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -33,7 +34,7 @@ func (s *RecordingStore) ArchiveModel(ctx context.Context, id string, now time.T
 	s.calls++
 	return s.Store.ArchiveModel(ctx, id, now)
 }
-func (s *RecordingStore) PublishRevision(ctx context.Context, modelID, spec, defaults, actor string, now time.Time) (api.Revision, error) {
+func (s *RecordingStore) PublishRevision(ctx context.Context, modelID string, spec, defaults json.RawMessage, actor string, now time.Time) (api.Revision, error) {
 	s.calls++
 	return s.Store.PublishRevision(ctx, modelID, spec, defaults, actor, now)
 }

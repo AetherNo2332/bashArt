@@ -147,17 +147,6 @@ func validCapability(raw string) bool {
 	}
 }
 
-func validateLegacyJSON(raw string) error {
-	if strings.TrimSpace(raw) == "" {
-		return nil
-	}
-	var ids []string
-	if err := json.Unmarshal([]byte(raw), &ids); err != nil {
-		return fmt.Errorf("%w: legacy_model_ids_json: %v", api.ErrInvalid, err)
-	}
-	return nil
-}
-
 func (m *Module) validateModelFields(model api.LogicalModel) error {
 	model.Code = strings.TrimSpace(model.Code)
 	if model.Code == "" || strings.TrimSpace(model.Name) == "" {
@@ -166,13 +155,13 @@ func (m *Module) validateModelFields(model api.LogicalModel) error {
 	if !validCapability(model.Capability) {
 		return fmt.Errorf("%w: capability must be text, image, video or audio", api.ErrInvalid)
 	}
-	for _, price := range []int64{model.UnitPriceMicrocredits, model.InputPriceMicrocredits, model.OutputPriceMicrocredits,
-		model.CachedPriceMicrocredits, model.CacheWritePriceMicrocredits} {
+	for _, price := range []int64{model.UnitPriceMicrocredits, model.InputTokenPriceMicrocredits, model.OutputTokenPriceMicrocredits,
+		model.CachedTokenPriceMicrocredits, model.CacheWriteTokenPriceMicrocredits} {
 		if price < 0 {
 			return fmt.Errorf("%w: prices must be non-negative", api.ErrInvalid)
 		}
 	}
-	return validateLegacyJSON(model.LegacyModelIDsJSON)
+	return nil
 }
 
 // CreateModel inserts the public catalog row.
@@ -200,8 +189,8 @@ func (m *Module) CreateModel(ctx context.Context, actor string, model api.Logica
 	now := m.stamp()
 	model.CreatedAt, model.UpdatedAt = now, now
 	model.RevisionSequence, model.ActiveRevisionID = 0, ""
-	if model.LegacyModelIDsJSON == "" {
-		model.LegacyModelIDsJSON = "[]"
+	if model.LegacyModelIDs == nil {
+		model.LegacyModelIDs = []string{}
 	}
 	if model.PricePolicy == "" {
 		model.PricePolicy = "channel"
@@ -244,8 +233,8 @@ func (m *Module) UpdateModel(ctx context.Context, actor string, model api.Logica
 	model.CreatedAt = existing.CreatedAt
 	model.UpdatedAt = m.stamp()
 	model.RevisionSequence, model.ActiveRevisionID = existing.RevisionSequence, existing.ActiveRevisionID
-	if model.LegacyModelIDsJSON == "" {
-		model.LegacyModelIDsJSON = "[]"
+	if model.LegacyModelIDs == nil {
+		model.LegacyModelIDs = []string{}
 	}
 	saved, err := m.store.SaveModel(ctx, model)
 	if err != nil {
@@ -272,11 +261,11 @@ func (m *Module) ArchiveModel(ctx context.Context, actor, id string) error {
 }
 
 // PublishRevision atomically creates the next immutable revision.
-func (m *Module) PublishRevision(ctx context.Context, actor, modelID, capabilitySpecJSON, defaultOptionsJSON string) (api.Revision, error) {
+func (m *Module) PublishRevision(ctx context.Context, actor, modelID string, capabilitySpec, defaultOptions json.RawMessage) (api.Revision, error) {
 	if err := requireActor(actor); err != nil {
 		return api.Revision{}, err
 	}
-	revision, err := m.catalog.Publish(ctx, modelID, capabilitySpecJSON, defaultOptionsJSON, actor)
+	revision, err := m.catalog.Publish(ctx, modelID, capabilitySpec, defaultOptions, actor)
 	if err != nil {
 		return api.Revision{}, err
 	}
@@ -311,7 +300,7 @@ func (m *Module) SaveRoute(ctx context.Context, actor string, route api.Route) (
 	} else if err != nil {
 		// 非 ErrNotFound 的读失败照原样传播。
 		return api.Route{}, err
-	} else if !capabilityguard.Covers(access.CapabilityConfigJSON, rev.CapabilitySpecJSON) {
+	} else if !capabilityguard.Covers(string(access.CapabilityConfig), string(rev.CapabilitySpec)) {
 		return api.Route{}, fmt.Errorf("%w: revision %s not covered by channel model %s",
 			api.ErrCapabilityMismatch, route.LogicalModelRevisionID, route.ChannelModelID)
 	}
@@ -374,8 +363,8 @@ func (m *Module) SavePriceSKU(ctx context.Context, actor string, sku api.PriceSK
 		}
 		sku.ID = id
 	}
-	if sku.SelectorJSON == "" {
-		sku.SelectorJSON = "{}"
+	if sku.Selector == nil {
+		sku.Selector = json.RawMessage("{}")
 	}
 	now := m.stamp()
 	sku.CreatedAt, sku.UpdatedAt = now, now
@@ -519,7 +508,7 @@ func (m *Module) AdminModels(ctx context.Context) ([]api.AdminModelView, error) 
 			if !ok {
 				return nil, fmt.Errorf("%w: active revision %s of model %s", api.ErrNotFound, model.ActiveRevisionID, model.ID)
 			}
-			view.CapabilitySpecJSON = revision.CapabilitySpecJSON
+			view.CapabilitySpec = revision.CapabilitySpec
 		}
 		out = append(out, m.simulation.Project(ctx, model, view))
 	}
@@ -698,8 +687,8 @@ func (m *Module) validateGroup(g *api.UserGroup) error {
 	if strings.TrimSpace(g.Name) == "" {
 		return fmt.Errorf("%w: group name is required", api.ErrInvalid)
 	}
-	if strings.TrimSpace(g.ModelOverridesJSON) == "" {
-		g.ModelOverridesJSON = "[]"
+	if g.ModelOverrides == nil {
+		g.ModelOverrides = []api.GroupOverride{}
 	}
 	// BadgeStyle vocabulary: empty normalizes to BadgeStyleNone (migration
 	// 00016 column DEFAULT 'none'); any value outside the three-word list
@@ -743,8 +732,8 @@ func (m *Module) Update(ctx context.Context, actor string, g api.UserGroup) (api
 	g.Code = existing.Code
 	g.CreatedAt = existing.CreatedAt
 	g.UpdatedAt = m.stamp()
-	if strings.TrimSpace(g.ModelOverridesJSON) == "" {
-		g.ModelOverridesJSON = "[]"
+	if g.ModelOverrides == nil {
+		g.ModelOverrides = []api.GroupOverride{}
 	}
 	saved, err := m.store.SaveGroup(ctx, g)
 	if err != nil {

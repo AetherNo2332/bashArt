@@ -1,10 +1,7 @@
 package internal
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"io"
 	"math/big"
 	"strings"
 
@@ -26,9 +23,9 @@ type T struct{}
 // New builds the calculator.
 func New(deps Deps) (*T, error) { return &T{}, nil }
 
-// Validate parses overrides and checks the full numeric contract. The decoder
-// refuses unknown fields: a stale camelCase key fails closed as ErrInvalid
-// instead of being silently dropped onto a zero/default override.
+// Validate checks the full numeric contract over the typed override list. The
+// HTTP decode layer rejects unknown/camelCase keys fail-closed; this invariant
+// keeps the range, duplicate and key-length checks on the decoded values.
 func (t *T) Validate(group api.UserGroup) ([]api.GroupOverride, error) {
 	if group.RatioBasisPoints <= 0 || group.RatioBasisPoints > api.MaxUserGroupRatioBPS {
 		return nil, fmt.Errorf("%w: ratioBasisPoints=%d", api.ErrGroupRatioOutOfRange, group.RatioBasisPoints)
@@ -36,19 +33,9 @@ func (t *T) Validate(group api.UserGroup) ([]api.GroupOverride, error) {
 	if group.PointsPerUSD < 0 || group.PointsPerUSD > maxPointsPerCurrency || group.PointsPerCNY < 0 || group.PointsPerCNY > maxPointsPerCurrency {
 		return nil, fmt.Errorf("%w: currency points out of range", api.ErrInvalid)
 	}
-	raw := strings.TrimSpace(group.ModelOverridesJSON)
-	if raw == "" {
-		raw = "[]"
-	}
-	var overrides []api.GroupOverride
-	dec := json.NewDecoder(bytes.NewReader([]byte(raw)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&overrides); err != nil {
-		return nil, fmt.Errorf("%w: model overrides: %v", api.ErrInvalid, err)
-	}
-	var trailing any
-	if err := dec.Decode(&trailing); err != io.EOF {
-		return nil, fmt.Errorf("%w: model overrides: trailing data after override list", api.ErrInvalid)
+	overrides := group.ModelOverrides
+	if overrides == nil {
+		overrides = []api.GroupOverride{}
 	}
 	seen := map[string]bool{}
 	for i := range overrides {

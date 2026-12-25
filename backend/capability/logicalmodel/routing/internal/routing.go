@@ -85,7 +85,7 @@ func (t *T) Evaluate(ctx context.Context, modelID, groupCode string) ([]api.Rout
 				ev.Candidate.ChannelID = access.ChannelID
 				ev.Candidate.ChannelEnabled = access.ChannelEnabled
 				ev.Candidate.ChannelModelEnabled = access.ChannelModelEnabled
-				ev.Candidate.CapabilityConfigJSON = access.CapabilityConfigJSON
+				ev.Candidate.CapabilityConfig = access.CapabilityConfig
 				switch {
 				case !access.ChannelEnabled:
 					ev.Reasons = append(ev.Reasons, api.RouteReasonChannelDisabled)
@@ -94,7 +94,7 @@ func (t *T) Evaluate(ctx context.Context, modelID, groupCode string) ([]api.Rout
 				case !policy.AllChannels && !allowed[access.ChannelID]:
 					ev.Reasons = append(ev.Reasons, api.RouteReasonGroupChannelDenied)
 					// 路由期纵深防御：发布后渠道能力被改小时，承诺不再被覆盖的候选直接淘汰。
-				case !t.covers(access.CapabilityConfigJSON, item.CapabilitySpecJSON):
+				case !t.covers(string(access.CapabilityConfig), string(item.CapabilitySpec)):
 					ev.Reasons = append(ev.Reasons, api.RouteReasonCapabilityConflict)
 				}
 			}

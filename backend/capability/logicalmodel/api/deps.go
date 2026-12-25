@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"bashart/backend/foundation/tx"
@@ -29,7 +30,7 @@ type Store interface {
 	RevisionsByIDs(ctx context.Context, ids []string) (map[string]Revision, error)
 	Routes(ctx context.Context, revisionID string) ([]Route, error)
 	PriceSKUs(ctx context.Context, revisionID string) ([]PriceSKU, error)
-	PublishRevision(ctx context.Context, modelID, specJSON, defaultsJSON, actor string, now time.Time) (Revision, error)
+	PublishRevision(ctx context.Context, modelID string, spec, defaults json.RawMessage, actor string, now time.Time) (Revision, error)
 	SaveRoute(ctx context.Context, route Route) (Route, error)
 	DeleteRoute(ctx context.Context, id string) error
 	SavePriceSKU(ctx context.Context, sku PriceSKU) (PriceSKU, error)

@@ -6,6 +6,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
@@ -90,11 +91,11 @@ type LogicalModel struct {
 	PricePolicy                 string    `json:"price_policy,omitempty"`
 	BillingMode                 string    `json:"billing_mode,omitempty"`
 	UnitPriceMicrocredits       int64     `json:"unit_price_microcredits"`
-	InputPriceMicrocredits      int64     `json:"input_price_microcredits"`
-	OutputPriceMicrocredits     int64     `json:"output_price_microcredits"`
-	CachedPriceMicrocredits     int64     `json:"cached_price_microcredits"`
-	CacheWritePriceMicrocredits int64     `json:"cache_write_price_microcredits"`
-	LegacyModelIDsJSON          string    `json:"legacy_model_ids_json,omitempty"`
+	InputTokenPriceMicrocredits  int64     `json:"input_token_price_microcredits"`
+	OutputTokenPriceMicrocredits int64     `json:"output_token_price_microcredits"`
+	CachedTokenPriceMicrocredits int64     `json:"cached_token_price_microcredits"`
+	CacheWriteTokenPriceMicrocredits int64  `json:"cache_write_token_price_microcredits"`
+	LegacyModelIDs              []string  `json:"legacy_model_ids,omitempty"`
 	ArchivedAt                  time.Time `json:"archived_at,omitempty"`
 	CreatedAt                   time.Time `json:"created_at"`
 	UpdatedAt                   time.Time `json:"updated_at"`
@@ -127,13 +128,13 @@ type ModelDefault struct {
 
 // Revision is an immutable published model version.
 type Revision struct {
-	ID                 string    `json:"id"`
-	LogicalModelID     string    `json:"logical_model_id"`
-	Version            int64     `json:"version"`
-	CapabilitySpecJSON string    `json:"capability_spec_json"`
-	DefaultOptionsJSON string    `json:"default_options_json"`
-	CreatedBy          string    `json:"created_by"`
-	CreatedAt          time.Time `json:"created_at"`
+	ID           string          `json:"id"`
+	LogicalModelID string        `json:"logical_model_id"`
+	Version      int64           `json:"version"`
+	CapabilitySpec json.RawMessage `json:"capability_spec"`
+	DefaultOptions json.RawMessage `json:"default_options"`
+	CreatedBy    string          `json:"created_by"`
+	CreatedAt    time.Time       `json:"created_at"`
 }
 
 // Route binds one revision to one channel model.
@@ -154,8 +155,8 @@ type PriceSKU struct {
 	LogicalModelRevisionID       string    `json:"logical_model_revision_id"`
 	Code                         string    `json:"code"`
 	Name                         string    `json:"name"`
-	SelectorKey                  string    `json:"selector_key"`
-	SelectorJSON                 string    `json:"selector_json"`
+	SelectorKey                  string          `json:"selector_key"`
+	Selector                     json.RawMessage `json:"selector"`
 	BillingMode                  string    `json:"billing_mode"`
 	UnitPriceMicrocredits        int64     `json:"unit_price_microcredits"`
 	InputTokenPriceMicrocredits  int64     `json:"input_token_price_microcredits"`
@@ -190,18 +191,18 @@ type RouteAttempt struct {
 }
 
 // RouteCandidate is an enabled route with its channel access facts.
-// CapabilityConfigJSON is the read-only channel capability fact snapshot; it
+// CapabilityConfig is the read-only channel capability fact snapshot; it
 // carries no channel configuration or credentials.
 type RouteCandidate struct {
-	Route                Route        `json:"route"`
-	LogicalModel         LogicalModel `json:"logical_model"`
-	Revision             Revision     `json:"revision"`
-	ChannelModelID       string       `json:"channel_model_id"`
-	ChannelID            string       `json:"channel_id"`
-	ChannelEnabled       bool         `json:"channel_enabled"`
-	ChannelModelEnabled  bool         `json:"channel_model_enabled"`
-	CapabilitySpecJSON   string       `json:"capability_spec_json"`
-	CapabilityConfigJSON string       `json:"capability_config_json,omitempty"`
+	Route                Route          `json:"route"`
+	LogicalModel         LogicalModel   `json:"logical_model"`
+	Revision             Revision       `json:"revision"`
+	ChannelModelID       string         `json:"channel_model_id"`
+	ChannelID            string         `json:"channel_id"`
+	ChannelEnabled       bool           `json:"channel_enabled"`
+	ChannelModelEnabled  bool           `json:"channel_model_enabled"`
+	CapabilitySpec       json.RawMessage `json:"capability_spec"`
+	CapabilityConfig     json.RawMessage `json:"capability_config,omitempty"`
 }
 
 // RouteEvaluation is one configured route's routing facts together with the
@@ -215,30 +216,30 @@ type RouteEvaluation struct {
 
 // ChannelAccess is the channel-side access fact of one channel model used by
 // route resolution. It is a read-only snapshot owned by the logicalmodel
-// contract. CapabilityConfigJSON is a capability fact snapshot copied verbatim
+// contract. CapabilityConfig is a capability fact snapshot copied verbatim
 // from the channel model (the sole source of capability facts); it lets release
 // and routing time checks compare the revision's promised capability spec
 // against what the channel can actually do. ChannelAccess still carries no
 // channel configuration, credentials, or scope rules, and is never writable.
 type ChannelAccess struct {
-	ChannelID            string `json:"channel_id"`
-	ChannelEnabled       bool   `json:"channel_enabled"`
-	ChannelModelEnabled  bool   `json:"channel_model_enabled"`
-	CapabilityConfigJSON string `json:"capability_config_json,omitempty"`
+	ChannelID           string          `json:"channel_id"`
+	ChannelEnabled      bool            `json:"channel_enabled"`
+	ChannelModelEnabled bool            `json:"channel_model_enabled"`
+	CapabilityConfig    json.RawMessage `json:"capability_config,omitempty"`
 }
 
 // ResolvedRoute is the complete route snapshot a task locks.
 type ResolvedRoute struct {
-	LogicalModel       LogicalModel `json:"logical_model"`
-	Revision           Revision     `json:"revision"`
-	Route              Route        `json:"route"`
-	ChannelModelID     string       `json:"channel_model_id"`
-	ChannelID          string       `json:"channel_id"`
-	CapabilitySpecJSON string       `json:"capability_spec_json"`
+	LogicalModel       LogicalModel   `json:"logical_model"`
+	Revision           Revision       `json:"revision"`
+	Route              Route          `json:"route"`
+	ChannelModelID     string         `json:"channel_model_id"`
+	ChannelID          string         `json:"channel_id"`
+	CapabilitySpec     json.RawMessage `json:"capability_spec"`
 }
 
 // GroupOverride is one model-specific ratio/currency override. It rides inside
-// UserGroup.ModelOverridesJSON as one entry of a serialized GroupOverride[].
+// UserGroup.ModelOverrides as one entry of a GroupOverride[].
 //
 // Wire contract (U11 / H-CHANNEL-13) — single source of truth:
 //
@@ -247,10 +248,10 @@ type ResolvedRoute struct {
 //     pointsPerUsdMicrocredits, pointsPerCnyMicrocredits) are not accepted:
 //     a camelCase key fails closed as an invalid input instead of being
 //     silently dropped onto a zero/default override.
-//   - An empty override set serializes as "[]". The ModelOverridesJSON column
-//     holds a serialized GroupOverride[]; an empty or whitespace-only input
-//     normalizes to "[]" through the existing group write-path normalization —
-//     never to "null", "{}" or an omitted array.
+//   - An empty override set serializes as "[]". The model_overrides column
+//     holds a GroupOverride[]; an empty or whitespace-only input normalizes to
+//     [] through the existing group write-path normalization — never to null,
+//     "{}" or an omitted array.
 type GroupOverride struct {
 	ModelKey         string `json:"model_key"`
 	RatioBasisPoints int64  `json:"ratio_basis_points,omitempty"`
@@ -305,8 +306,8 @@ type UserGroup struct {
 	RatioBasisPoints   int64     `json:"ratio_basis_points"`
 	PointsPerUSD       int64     `json:"points_per_usd"`
 	PointsPerCNY       int64     `json:"points_per_cny"`
-	AllChannels        bool      `json:"all_channels"` // false: only explicitly granted channels are visible
-	ModelOverridesJSON string    `json:"model_overrides_json,omitempty"`
+	AllChannels        bool            `json:"all_channels"` // false: only explicitly granted channels are visible
+	ModelOverrides    []GroupOverride `json:"model_overrides,omitempty"`
 	ChannelIDs         []string  `json:"channel_ids,omitempty"`
 	IsDefault          bool      `json:"is_default"`
 	OverrideCount      int       `json:"override_count"`
@@ -377,7 +378,7 @@ type AdminModelView struct {
 	PricePolicy           string           `json:"price_policy,omitempty"`
 	BillingMode           string           `json:"billing_mode,omitempty"`
 	UnitPriceMicrocredits int64            `json:"unit_price_microcredits"`
-	CapabilitySpecJSON    string           `json:"capability_spec_json,omitempty"`
+	CapabilitySpec        json.RawMessage `json:"capability_spec,omitempty"`
 	UpdatedAt             time.Time        `json:"updated_at"`
 	RouteAvailable        bool             `json:"route_available"`
 	RouteError            string           `json:"route_error,omitempty"`
@@ -415,20 +416,20 @@ type SimulationIntent struct {
 // carries channel model capability facts and priority/weight only; channel
 // keys, credentials and configuration are never part of this DTO.
 type SimulationCandidate struct {
-	RouteID              string   `json:"route_id"`
-	ChannelModelID       string   `json:"channel_model_id"`
-	ChannelID            string   `json:"channel_id"`
-	Enabled              bool     `json:"enabled"`
-	Priority             int      `json:"priority"`
-	Weight               int      `json:"weight"`
-	ChannelEnabled       bool     `json:"channel_enabled"`
-	ChannelModelEnabled  bool     `json:"channel_model_enabled"`
-	CapabilityConfigJSON string   `json:"capability_config_json,omitempty"`
-	CapabilitySpecJSON   string   `json:"capability_spec_json,omitempty"`
-	InPool               bool     `json:"in_pool"`
-	Matched              bool     `json:"matched"`
-	Selected             bool     `json:"selected"`
-	Reasons              []string `json:"reasons,omitempty"`
+	RouteID              string          `json:"route_id"`
+	ChannelModelID       string          `json:"channel_model_id"`
+	ChannelID            string          `json:"channel_id"`
+	Enabled              bool            `json:"enabled"`
+	Priority             int             `json:"priority"`
+	Weight               int             `json:"weight"`
+	ChannelEnabled       bool            `json:"channel_enabled"`
+	ChannelModelEnabled  bool            `json:"channel_model_enabled"`
+	CapabilityConfig     json.RawMessage `json:"capability_config,omitempty"`
+	CapabilitySpec       json.RawMessage `json:"capability_spec,omitempty"`
+	InPool               bool            `json:"in_pool"`
+	Matched              bool            `json:"matched"`
+	Selected             bool            `json:"selected"`
+	Reasons              []string        `json:"reasons,omitempty"`
 }
 
 // SimulationResult is the read-only diagnostic outcome of one simulated
@@ -491,7 +492,7 @@ type Admin interface {
 	CreateModel(ctx context.Context, actor string, model LogicalModel) (LogicalModel, error)
 	UpdateModel(ctx context.Context, actor string, model LogicalModel) (LogicalModel, error)
 	ArchiveModel(ctx context.Context, actor, id string) error
-	PublishRevision(ctx context.Context, actor, modelID, capabilitySpecJSON, defaultOptionsJSON string) (Revision, error)
+	PublishRevision(ctx context.Context, actor, modelID string, capabilitySpec, defaultOptions json.RawMessage) (Revision, error)
 	SaveRoute(ctx context.Context, actor string, route Route) (Route, error)
 	DeleteRoute(ctx context.Context, actor, id string) error
 	SavePriceSKU(ctx context.Context, actor string, sku PriceSKU) (PriceSKU, error)

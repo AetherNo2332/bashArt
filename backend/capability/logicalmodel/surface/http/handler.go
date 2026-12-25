@@ -270,8 +270,8 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 	case strings.HasPrefix(path, "/admin/logical-models/") && strings.HasSuffix(path, "/revisions") && r.Method == http.MethodPost:
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/admin/logical-models/"), "/revisions")
 		var body struct {
-			Spec     json.RawMessage `json:"capability_spec_json"`
-			Defaults json.RawMessage `json:"default_options_json"`
+			Spec     json.RawMessage `json:"capability_spec"`
+			Defaults json.RawMessage `json:"default_options"`
 		}
 		if !decode(w, r, &body) {
 			return
@@ -280,8 +280,7 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 		// rejected by catalog validation (ErrInvalid family); an empty options
 		// object is normalized to "{}" on the single catalog publish path, so
 		// the surface keeps no second copy of that normalization.
-		item, err := h.admin.PublishRevision(r.Context(), actor, id,
-			string(body.Spec), string(body.Defaults))
+		item, err := h.admin.PublishRevision(r.Context(), actor, id, body.Spec, body.Defaults)
 		writeResult(w, item, err)
 	case strings.HasPrefix(path, "/admin/logical-models/") && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
 		id := strings.TrimPrefix(path, "/admin/logical-models/")

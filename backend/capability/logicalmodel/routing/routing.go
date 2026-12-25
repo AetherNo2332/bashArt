@@ -74,6 +74,6 @@ func (t *T) Resolve(ctx context.Context, modelID, groupCode string, seed int64) 
 	return api.ResolvedRoute{
 		LogicalModel: chosen.LogicalModel, Revision: chosen.Revision, Route: chosen.Route,
 		ChannelModelID: chosen.ChannelModelID, ChannelID: chosen.ChannelID,
-		CapabilitySpecJSON: chosen.CapabilitySpecJSON,
+		CapabilitySpec: chosen.CapabilitySpec,
 	}, nil
 }

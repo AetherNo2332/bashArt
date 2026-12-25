@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,10 +14,10 @@ import (
 func TestChannelAccessJSONCarriesCapabilityFactSnapshot(t *testing.T) {
 	capability := `{"aspect_ratio":{"values":["16:9"]}}`
 	in := ChannelAccess{
-		ChannelID:            "ch-1",
-		ChannelEnabled:       true,
-		ChannelModelEnabled:  true,
-		CapabilityConfigJSON: capability,
+		ChannelID:           "ch-1",
+		ChannelEnabled:      true,
+		ChannelModelEnabled: true,
+		CapabilityConfig:    json.RawMessage(capability),
 	}
 	raw, err := json.Marshal(in)
 	if err != nil {
@@ -26,7 +27,7 @@ func TestChannelAccessJSONCarriesCapabilityFactSnapshot(t *testing.T) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"channel_id", "channel_enabled", "channel_model_enabled", "capability_config_json"}
+	want := []string{"channel_id", "channel_enabled", "channel_model_enabled", "capability_config"}
 	if len(decoded) != len(want) {
 		t.Fatalf("ChannelAccess JSON keys = %s, want exactly %v", raw, want)
 	}
@@ -35,12 +36,8 @@ func TestChannelAccessJSONCarriesCapabilityFactSnapshot(t *testing.T) {
 			t.Fatalf("ChannelAccess JSON missing %q: %s", key, raw)
 		}
 	}
-	var got string
-	if err := json.Unmarshal(decoded["capability_config_json"], &got); err != nil {
-		t.Fatal(err)
-	}
-	if got != capability {
-		t.Fatalf("capability_config_json = %q, want %q", got, capability)
+	if !bytes.Equal(decoded["capability_config"], in.CapabilityConfig) {
+		t.Fatalf("capability_config = %q, want %q", decoded["capability_config"], in.CapabilityConfig)
 	}
 	for _, forbidden := range []string{"api_key", "secret_key", "credentials", "headers", "token", "apiKey", "secretKey"} {
 		if _, ok := decoded[forbidden]; ok {
@@ -60,7 +57,7 @@ func TestChannelAccessJSONOmitsEmptyCapabilityFact(t *testing.T) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := decoded["capability_config_json"]; ok {
+	if _, ok := decoded["capability_config"]; ok {
 		t.Fatalf("empty capability fact should be omitted: %s", raw)
 	}
 }

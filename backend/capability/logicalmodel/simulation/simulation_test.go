@@ -18,9 +18,9 @@ func eval(routeID, channelModelID string, priority, weight int, inPool bool, rea
 			ChannelID:            "ch-1",
 			ChannelEnabled:       true,
 			ChannelModelEnabled:  true,
-			Revision:             api.Revision{ID: "r1", CapabilitySpecJSON: `{"version":1,"capability":"video","operations":["text_to_video"],"inputs":{"image":{"min":0,"max":3}}}`},
-			CapabilitySpecJSON:   `{"version":1,"capability":"video","operations":["text_to_video"],"inputs":{"image":{"min":0,"max":3}}}`,
-			CapabilityConfigJSON: `{"version":1,"capability":"video","operations":["text_to_video","image_to_video"],"inputs":{"image":{"min":0,"max":3}}}`,
+			Revision:             api.Revision{ID: "r1", CapabilitySpec: json.RawMessage(`{"version":1,"capability":"video","operations":["text_to_video"],"inputs":{"image":{"min":0,"max":3}}}`)},
+			CapabilitySpec:       json.RawMessage(`{"version":1,"capability":"video","operations":["text_to_video"],"inputs":{"image":{"min":0,"max":3}}}`),
+			CapabilityConfig:     json.RawMessage(`{"version":1,"capability":"video","operations":["text_to_video","image_to_video"],"inputs":{"image":{"min":0,"max":3}}}`),
 		},
 		InPool:  inPool,
 		Reasons: reasons,
@@ -73,7 +73,7 @@ func TestSimulateHitMissReasonsAndSelection(t *testing.T) {
 		eval("r-miss", "cm-miss", 5, 50, false, api.RouteReasonCapabilityConflict),
 	}, nil)
 	model := api.LogicalModel{ID: "m1", Capability: "video", ActiveRevisionID: "r1"}
-	revision := api.Revision{ID: "r1", CapabilitySpecJSON: `{"version":1,"capability":"video","operations":["text_to_video"],"inputs":{"image":{"min":0,"max":3}}}`}
+	revision := api.Revision{ID: "r1", CapabilitySpec: json.RawMessage(`{"version":1,"capability":"video","operations":["text_to_video"],"inputs":{"image":{"min":0,"max":3}}}`)}
 	intent, err := svc.Validate(api.SimulationIntent{Capability: "video", Operation: "text_to_video", Input: map[string]any{"image": float64(1)}})
 	if err != nil {
 		t.Fatal(err)
@@ -90,7 +90,7 @@ func TestSimulateHitMissReasonsAndSelection(t *testing.T) {
 		result.Candidates[1].Reasons[0] != api.RouteReasonCapabilityConflict {
 		t.Fatalf("candidates = %+v", result.Candidates)
 	}
-	if result.Candidates[0].CapabilityConfigJSON == "" || result.Candidates[0].Priority != 10 || result.Candidates[0].Weight != 100 {
+	if len(result.Candidates[0].CapabilityConfig) == 0 || result.Candidates[0].Priority != 10 || result.Candidates[0].Weight != 100 {
 		t.Fatalf("candidate facts missing: %+v", result.Candidates[0])
 	}
 	// No channel key or credential fields may leak into the response body.
@@ -107,7 +107,7 @@ func TestSimulateHitMissReasonsAndSelection(t *testing.T) {
 
 func TestSimulateIntentNotCoveredAndNoRouteClassification(t *testing.T) {
 	model := api.LogicalModel{ID: "m1", Capability: "video", ActiveRevisionID: "r1"}
-	revision := api.Revision{ID: "r1", CapabilitySpecJSON: `{"version":1,"capability":"video","operations":["text_to_video"],"inputs":{"image":{"min":0,"max":3}}}`}
+	revision := api.Revision{ID: "r1", CapabilitySpec: json.RawMessage(`{"version":1,"capability":"video","operations":["text_to_video"],"inputs":{"image":{"min":0,"max":3}}}`)}
 	intent, _ := newFixture(nil, nil).Validate(api.SimulationIntent{Capability: "video", Operation: "image_to_video"})
 	svc := newFixture([]api.RouteEvaluation{eval("r1", "cm1", 10, 100, true)}, nil)
 	result, err := svc.Simulate(context.Background(), model, revision, intent)
