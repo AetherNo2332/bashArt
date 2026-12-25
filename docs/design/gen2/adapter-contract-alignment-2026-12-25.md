@@ -312,3 +312,198 @@
 - **已清理项（非预留）**：`qiniuDefaultPresignTTL` 死常量（§7.6 #11）本仓已无引用，随 infra 批次清理，不属字段预留。
 - **未在本节重复裁定的项**：§7.6 #3 `PublicAppearance`、#6 task 恢复写面（D-1）、#7 logicalmodel 分组前端 U9–U12 等已在 §7.6 表登记 owner / 里程碑，本节不重复；其 DTO 随各自里程碑按 §3.4 出生。
 - **取样限制**：本节为定点 grep / 定点读，未全仓扫描；行号以 2026-12-25 工作区为准；老项目全程只读，未修改、未复制目录、未迁代码。
+
+## 9. 跨端 DTO 声明三件套落地方案（2026-12-25）
+
+> **性质**：本节是 DEBT-DECL-HTTP-01 的可施工设计（只写方案，不写代码、不改守卫、不改 §1–§8）。判据沿用 AGENTS.md §2.1 / §3.4 与本文件 §3；规则 id 只就地引用现状，不另抄第二份清单（入口 `go run ./scripts/arch --list-rules`、`web/scripts/guard.mjs --list-rules`）。取样为 2026-12-25 工作区定点读，行号以工作区为准。
+
+### 9.1 现状与缺口（DEBT-DECL-HTTP-01）
+
+**现状事实（已取证）**：
+
+- 台账登记：跨端 HTTP DTO 契约的真源是后端 `api` struct，生成物未生成、陈旧检查未建、禁手写守卫未建，现状为前端手写镜像（`docs/design/gen2/declaration-ledger.md:51`）。
+- 前端 21 个 `web/src/capabilities/*/contracts.ts`，实测 0 个 `Code generated` / `@generated` 标记（§7.1:69 记 4725 行）；`capabilities/` 下尚无 `generated/` 目录——既有生成物落点仅 `web/src/features/canvas/model/generated/`、`web/src/features/drama/model/generated/`、`web/src/i18n/generated/`（实测目录枚举）。
+- 后端形状观测：`backend/scripts/arch/contract_shape_advisory.go:46`（`contractShapeNotes`）扫描 api 导出字段缺显式 json tag（判据 :97）、`*JSON string`（:111）、`big.Int`（:116）、跨包同形副本（:124），只 observe 不判红。
+- 前端观测：`web/scripts/guard.mjs:1672-1683`（G50）对缺生成标记的 `contracts.ts` 发 advisory；注册于 `guard.mjs:254`。
+- 既有三件套范式两条可复用：
+  - canvas 字段声明：真源 `modules/canvas/node`，生成物 `node-declarations.json`，陈旧守卫 `backend/modules/canvas/node/declgen_test.go:137`（`TestDeclarationArtifactCurrent` 逐字节比对），禁手写守卫 `guard.mjs:2250-2271`（`declaration-mirror`）。
+  - drama 限额：真源 `modules/drama/api/contract.go` 标记 const 块，生成物 `drama-limits.json`，陈旧守卫 `backend/modules/drama/api/declgen_test.go`（`TestDramaLimitsArtifactCurrent`），禁手写守卫 `guard.mjs:2315-2330`（`handwritten-limit-mirror`，键名运行时从生成物派生）。
+- 陈旧检查执行面：注册表 `backend/scripts/arch/declaration_stale.go:61-70`（`declarationStaleChecks`）；`--decl` 开关 `main.go:25`、执行 `main.go:105-112`；包 / 测试消失即红 `declaration_stale.go:100-121`。
+
+**缺口对照三件套（ledger §1:16-18）**：
+
+1. **唯一真源**：api struct 事实存在，但无纳入口径与标注规则，seam / 内部形状与 wire 形状混在同一 `api/`。
+2. **字节稳定生成**：无生成器、无生成物路径、无序列化风格约定。
+3. **陈旧检查 + 禁手写**：无；G50 仅 advisory 观测「缺标记」，不拦重复类型 / 手写字段清单。
+
+**与已裁定项的关系**：§7.1 A（全量 snake_case + 生成前端 contracts + 删手写 wire）、§7.2 A（金额 int64）、§7.3 A（对外 DTO 禁 `*JSON string`）是本链的前置字段集合裁决；本节不重复裁决，只给生成链落地路径。7.2–7.6 被 §8 判「延后」的项随各自里程碑出生，不预建进生成链。
+
+### 9.2 真源范围与标注规则
+
+**纳入集合**：`backend/capability/*/api` 与 `backend/modules/*/api` 中，被 `surface/http` handler 序列化进响应体、请求体或 query 形状的导出 struct。
+
+**排除集合**：
+
+- 接口类型（如 `audit/api/contract.go:15-23` `Recorder`）；
+- seam / 内部形状：assembly 回调、store 模型、不进 HTTP 的投影（如 `feedback/api/contract.go:142-146` `SubjectSnapshot`、`:151-156` `AttachmentMeta` 是否 wire 暴露，逐包对照 handler 核对）；
+- 错误 sentinel / 错误分类常量、`deps.go`、`contracttest/`、foundation 中非 wire 形状。
+
+**标注与纳入口径**：
+
+- **推荐**：生成器从 `surface/http` 调用点反向派生纳入集合（传给写响应 / 解请求体 / 组装 query 的类型），api 侧不再写第二份类型白名单（§2.1 声明单一真源）。
+  - 备选 A：api struct 文档注释加 `// wire: http` 标记，按标记圈定（drama 限额标记范式，`backend/modules/drama/api/declgen_test.go` 的 `limitsBlockMarker`，不按类型名硬选）。
+  - 备选 B：api 包内 `wire.go` 显式白名单。
+  - 取舍：A/B 都是第二份清单，仅当反向派生不可行时启用；标记 / 白名单本身是真源，守卫不得另写等价名单。
+- **别名跟随**：`Entry = auditmodel.Entry`（`audit/api/contract.go:28`）跟随别名到 `backend/foundation/audit/audit.go:43-61` 取字段；别名链解析为生成物内同一接口，不复制字段。
+- **字段纳入口径**：
+  - 必须带显式 snake_case `json` tag（§7.1 A；tag 判定 `contract_shape_advisory.go:97`）。生成器遇无 tag 的导出字段即报错，不静默按 Go 标识符名输出；无 tag 字段随 Stage 1 补 tag 后再纳入。
+  - `json:"-"` 字段不进生成物。
+  - 带 `omitempty` 的字段记录为可选（映射见 9.3）。
+  - 嵌入字段（无 `Names`）按现状 advisory 口径跳过（`contract_shape_advisory.go:93-95`），生成物不展开嵌入，wire 行为以现状为准。
+  - 枚举闭集、泛型、`json.RawMessage` 处置见 9.3；未识别类型 fail-closed。
+
+**可验收判据**：试点包纳入 / 排除清单由生成器打印（类型名 + `file:line`），与 handler 调用点人工核对一致；排除项在台账登记理由。
+
+### 9.3 Go→TS 类型映射规则
+
+| Go 形状 | TS wire 类型 | 备注 / 判据 |
+| --- | --- | --- |
+| `string` | `string` | — |
+| `int` / `int32` / `int64` | `number` | 金额按 §7.2 A 统一 int64；JS number 安全整数 ±2^53，microcredits 量级内（§7.2:96） |
+| `float32` / `float64` | `number` | — |
+| `bool` | `boolean` | — |
+| `time.Time` | `string` | RFC3339Nano / UTC；解析先例 `audit/surface/http/handler.go:81,89`；生成物不生成 `Date` / 时间戳 |
+| `[]T` | `T[]` | — |
+| `map[string]T` | `Record<string, T>` | `map[string]string` → `Record<string, string>`（`foundation/audit/audit.go:59` `Metadata`） |
+| `*T`（指针） | 口径待 9.10 #4 | 现状先例 feedback `replied_at?: string \| null`（`feedback/contracts.ts:27,30`）；试点 audit 无指针，规则在 feedback 批固化 |
+| 嵌套 struct（同包 / foundation 命名类型） | 生成物内命名单独接口 | 被引用方先输出（拓扑序）；先例 `FeedbackPage.Items []Feedback`（`feedback/api/contract.go:76`） |
+| `json.RawMessage` | `unknown` | `map[string]json.RawMessage` → `Record<string, unknown>`（`policysettings/api/contract.go:36,50`）；禁止生成 `any` |
+| 别名 struct | 跟随别名同名接口 | 见 9.2 别名跟随 |
+| 常量枚举闭集 | 试点先 `string` | audit `ResultSuccess/ResultFailure`（`foundation/audit/audit.go:29-30`）；feedback Kind/Status（`feedback/api/contract.go:17-32`）；TS 字面量联合是否生成列 9.10 #3 |
+
+- **fail-closed**：未识别类型、泛型、接口字段 → 生成器报错，禁止降级 `any` / `unknown` 兜底。
+- **可验收判据**：试点包每个 wire 字段在生成物有对应 TS 字段；窄测钉住每种已落地形状（`string` / `int64` / `time.Time` / `slice` / `map` / `omitempty`；指针 / 嵌套 / `RawMessage` 随对应包补测）。
+
+### 9.4 生成物路径与命名
+
+- **推荐落点**：`web/src/capabilities/<pkg>/generated/contracts.ts`。`generated/` 子目录对齐既有 `features/canvas/model/generated/`、`features/drama/model/generated/`、`i18n/generated` 惯例；守卫按 `generated/` 路径排除已有先例（`guard.mjs:287,1648,2317`）。
+- **生成物内容**：仅 wire DTO（接口 / 类型 / 必要别名）；不含前端投影类型、错误分类、端口、IO。
+- **手写 `contracts.ts`**：从生成物 re-export wire 类型（`export * from './generated/contracts'` 或具名转发），再声明前端投影（camelCase，如 `audit/contracts.ts:72-99` `AuditEntry`）与错误分类（`:122-140` `AuditErrorCode` / `AuditError`）。
+- **取舍**：
+  - 备选 A：全量生成并覆盖现状 `contracts.ts`。**否决**：投影 / 错误类型是前端域内策略，不属后端真源（§7.1:71：camelCase 只存在于前端投影）；全量生成会把前端策略拖进生成物。
+  - 备选 B：集中 `web/src/capabilities/generated/` 跨包目录。**否决**：破坏按能力包切域，adapter 跨包深引用。
+  - 备选 C：包根平铺 `contracts.generated.ts`。可用，但与既有 `generated/` 目录惯例不一致；目录形态列 9.10 #2。
+- **标记**：首行 `// Code generated by <工具名>; DO NOT EDIT.`（口径对齐 `guard.mjs:1674` 与后端生成标记守卫 `g5_subpackage_props.go:218`）。
+- **命名**：TS 接口名 = Go struct 名。现状命名漂移在迁移同批对齐：feedback Go `AdminFeedbackQuery`（`contract.go:93`）↔ 前端 `AdminFeedbackPageQuery`（`contracts.ts:61`）；Go `HandleFeedbackInput`（`:118`）↔ 前端 `FeedbackHandleInput`（`:75`）。greenfield 未上线，不留兼容层 / 过渡开关（§1.2）；旧名不另写兼容别名。
+- **可验收判据**：生成物目录下无手写类型；手写 `contracts.ts` 的 wire 类型全部来自生成物；包门面出口不变（`audit/index.ts:9`）。
+
+### 9.5 字节稳定排序与生成命令
+
+- **确定性规则**：
+  - struct 输出序：包内按文件名字典序 + Go 声明序；字段按 struct 声明序（wire 顺序是契约一部分，不按字段名排序；canvas 范式 `declgen_test.go:21-22`）。
+  - 嵌套拓扑序：被引用 struct 先于引用方；同层字典序兜底。
+  - 序列化：两空格缩进、单引号、无分号（对齐现状 `contracts.ts` 实测风格；`feedback/contracts.ts` 0 分号）、末尾保留一个换行；不写时间戳、环境信息、生成机路径；版本元信息如需只进固定头注，不进类型体。
+  - 不依赖 Go map 遍历序：encoding/json 会给 map 键排序，会丢掉声明序（drama 范式自定义 `MarshalJSON` 保声明序，`backend/modules/drama/api/declgen_test.go`）。
+- **生成命令（形态待 9.10 #6 固化，先给两案）**：
+  - 案 1（共享工具）：后端模块内 `go run ./scripts/gen-contracts`，扫描纳入口径写盘到 web；陈旧检查为共享测试按包参数化。
+  - 案 2（每包 declgen 测试，canvas / drama 范式）：每 api 包 `declgen_test.go`，`UPDATE_<PKG>_CONTRACTS=1 go test ./<pkg>/api -run TestContractsArtifactCurrent` 写盘；陈旧测试逐字节比对。
+  - 试点 audit 先按案 2 落地（复用既有链的夹具 / 陈旧注册表形态），是否抽共享脚本在全量推广时裁决。
+- **幂等判据**：同真源连跑两次 `git diff` 为空；UPDATE 写盘后再跑陈旧测试无差异；生成物不含任何随环境变化的值。
+- **可验收判据**：陈旧测试内置字节比对（仿 `declgen_test.go:137-163`）；两次生成 `bytes.Equal` 通过。
+
+### 9.6 陈旧检查接入（`--decl` / G5-DECL-STALE）
+
+- **挂靠位置**：`declarationStaleChecks` 注册表（`declaration_stale.go:61-70`）每包一条：`Name`（包名）+ `Pkg`（api 包目录）+ `Test`（陈旧测试函数名）；执行入口 `go run ./scripts/arch --decl`（开关 `main.go:25`，执行 `main.go:105-112`）。
+- **判据**：测试内从真源重建生成物字节 == 磁盘字节；不一致即红，差异定位到首个不同行（仿 `declgen_test.go:159-162` `diffSummary`）。
+- **注册表自洽**：包目录 / 测试函数消失即红（`declaration_stale.go:100-121`，`declaration_stale_test.go`）；新增 DTO 链只在该注册表登记，不另建执行面。
+- **后端形状观测**：`contract_shape_advisory.go` 继续观测缺 tag / `*JSON string` / big.Int / 同形副本；Stage 2 随存量清完升硬判（§5:48），本链不重复实现该扫描。
+- **前端不另跑生成**：生成物由后端测试 / 工具写盘；前端守卫只做禁手写（9.7）。
+- **可验收判据**：`--decl` 输出包含试点包陈旧检查且退出 0；删改生成物不重生成即红。
+- 注：规则 id 不在本节罗列；新增 / 升级规则在 `guard.mjs` 与 `rule.go` 注册表登记（AGENTS §6）。
+
+### 9.7 禁手写守卫方案
+
+- **现状**：G50 advisory 只观测缺标记（`guard.mjs:1672-1683`）；硬判范式 `declaration-mirror`（`guard.mjs:2250-2271`：必须 import 生成物 + 禁 `path: '<字面量>'`）、`handwritten-limit-mirror`（`:2315-2330`：键名运行时从生成物派生，守卫不写死键名 / 数值）。
+- **建议扩 `web/scripts/guard.mjs`**（写域归专项集成 agent，本节不改守卫）：
+  1. **生成物标记**：`capabilities/<pkg>/generated/contracts.ts` 缺 `Code generated` / `@generated` 标记即红（现 G50 标记检测 `:1674` 扩到生成物路径）。
+  2. **禁手写重复类型**：手写 `contracts.ts` 出现与生成物同名的 `interface` / `type` 声明即红；wire 类型必须从生成物 import 后转发（仿 `declaration-mirror` import 判据 `:2254`）。
+  3. **禁手写 wire 字段清单**：手写层把生成物派生的 snake_case 字段名再声明成对象字面量 / 类型第二份即红；键名运行时从生成物解析，守卫不内置字段名清单（仿 `handwritten-limit-mirror` `:2318-2329`）。
+- **夹具**：`web/scripts/fixtures/violations/src/capabilities/<pkg>/contracts.ts` 手写镜像 → 红；改 import 生成物转发 → 绿；元测试仿 `guard.test.ts:1848-1871`（G50 用例：写错即红、合规即绿；advisory 阶段断言 observe，升硬判后断言 report）。
+- **分阶段**：试点期随 G50 保持 advisory（只观测）；全量清完随 9.9 Step 4 升硬判。
+- **可验收判据**：夹具红 / 绿双向用例进 `guard.test.ts`；前端守卫自测 `bun test scripts/guard.test.ts` 绿（已在陈旧注册表 `declaration_stale.go:69`）。
+
+### 9.8 试点选择：audit（推荐）
+
+取样 2026-12-25 对照：
+
+| 维度 | audit | feedback |
+| --- | --- | --- |
+| 后端 api | `contract.go` 95 行；`Filter` 查询形状 + `Entry` foundation 别名（`contract.go:28`；`audit.go:43-61`） | `contract.go` 188 行；响应 `Feedback` / `FeedbackPage` + 4 个请求 / 内部形状（`:54-156`） |
+| 前端 contracts | 141 行：wire 3 接口 + 投影 2 + 错误 1（`contracts.ts:19-140`） | 102 行：wire 4 + 错误 1（`:9-101`） |
+| 类型覆盖 | `string`、`time.Time`、`map[string]string`、`omitempty`（`audit.go:56-60`） | `string`、`int64`、`int`、`*time.Time`、`*string`、`[]string`、嵌套、`omitempty`（`:55-71,120-121,133-136`） |
+| `*JSON string` / big.Int | 无 | 无 |
+| 请求 DTO tag | `Filter` 无 tag（query 手工组装 `handler.go:67-111`） | 请求 4 形状无 tag（`:84-122,129-137`）；命名已漂移 |
+| 消费方 | `adapter.ts:12-20` + `index.ts:9`；`adapter.test.ts` / `handler_test.go` | `adapter.ts` + `index.ts`；`adapter.test.ts` / `handler_test.go` |
+
+**推荐 audit 首个试点**：
+
+1. 体量最小，生成器骨架 / 陈旧注册表 / 守卫夹具一次跑通全链；
+2. 类型面覆盖主干（`string` / `time.Time` / `map` / `omitempty`），足以验证 9.3 主干映射；
+3. 无指针可空、嵌套、`RawMessage`、`*JSON string`、big.Int 这些需先做字段集合裁决的边界（§3.4 顺序）；
+4. 投影 / 错误分类手写薄层已存在，生成物只接 wire 段，切分点清晰；
+5. 窄测试基础现成（`adapter.test.ts`、`handler_test.go`），可绑契约不变量。
+
+**feedback 列第二批**：它压指针 / 可空 / 嵌套 / int64 映射，但请求 DTO 无 tag + 命名漂移需先裁决（9.10 #1 / #3），不宜首包。
+
+**audit 试点必须先定的两个口径**：① `Entry` 别名真源在 `foundation/audit`（9.2 别名跟随）；② 响应包装 `{entries, total}`（前端 `AuditListWire` `contracts.ts:37-40`；后端 `([]Entry, int64)` 经 handler 组装）不在后端 struct，处置见 9.10 #5。
+
+### 9.9 存量迁移与升硬判步骤
+
+**前置**：试点包字段集合裁决完成（§3.4：字段集合 → 真源 DTO → 守卫固化 → 实现重构）；7.1 / 7.2 / 7.3 方向已裁定（§7.7）。
+
+| 步骤 | 内容 | 验收命令 | 退出条件 |
+| --- | --- | --- | --- |
+| Step 1 audit 试点 | 生成器骨架（案 2 每包 declgen 测试）+ audit 生成物；陈旧检查登记 `declaration_stale.go:61`；前端 `contracts.ts` 切 re-export 生成物，投影 / 错误类型保留手写 | `go test ./capability/audit/api/...`（窄测）；`bun test src/capabilities/audit`；`go run ./scripts/arch --decl`；`bun run guard` | 试点包 wire 类型全部来自生成物；G50 该包标记观测消失；`--decl` 绿；生成物 + 手写层同批入库 |
+| Step 2 逐包推广 | 按写域逐包纳入：类型面简单包 → 指针 / 嵌套包 → `RawMessage` / 快照包；每包同批：补 snake_case tag（§7.1）→ 生成 → 删手写 wire → 陈旧检查登记 | 每包同 Step 1 命令；`go run ./scripts/arch --decl` 全绿 | 每包 wire 类型全部来自生成物；手写 wire 字段清单清零 |
+| Step 3 全量清完 | 21 个 `contracts.ts` 全部转为生成物；`admin-capability-ports.ts` 逐字段搬运删除（§7.1:77 影响面）；跨能力同形 DTO 按 §8.6 收敛后直引 foundation / 拥有方 api DTO | `bun run guard`；`bun run typecheck`；全量窄测 | 手写 wire 镜像清零；无第二份同形字段清单 |
+| Step 4 升硬判 | G50 contracts 段（缺标记 / 手写重复类型 / 手写字段清单）advisory → 硬判，夹具红 / 绿双向；`contract_shape_advisory` 缺 tag 段随 Stage 2 升硬判（§5:48） | `bun test scripts/guard.test.ts`；`go run ./scripts/arch --decl` | 新硬判自带夹具（写错即红、删掉即绿）；零 baseline 无存量豁免 |
+
+**与 §4 Stage 关系**：Step 1–3 属 Stage 1（DTO 真源 + 生成前端 contracts + 删手写 wire，同批不跨批，§4:38）；Step 4 属 Stage 2（守卫固化，§4:39）；Stage 3 实现重构不阻塞生成链落地。
+
+**DEBT-DECL-HTTP-01 退出条件**（`declaration-ledger.md:51`）：三件套齐备（真源 api struct → 字节稳定生成 → 陈旧检查 + 禁手写守卫）+ 手写镜像清零。每包纳入时在台账登记生成物路径 / 陈旧测试 / 守卫挂靠点。
+
+### 9.10 未决问题（需用户拍板）
+
+1. **请求 DTO 是否进真源**：query + body 形状（audit `Filter`、feedback 4 个请求形状）均无 tag。建议纳入并随 Stage 1 补 tag；若不纳入，生成物只覆盖响应。
+2. **生成物目录形态**：`generated/contracts.ts`（推荐，对齐既有惯例）vs 包根 `contracts.generated.ts`。
+3. **枚举闭集是否生成 TS 字面量联合**：audit Result、feedback Kind/Status；还是先 `string` 透出、联合留增强。
+4. **指针可选口径**：`T?` vs `T | null`（feedback 先例 `replied_at?: string | null`，`contracts.ts:27,30`）；nil 省略与 wire null 的边界。
+5. **handler 组装的响应包装**（`{entries, total}` 类）：后端补响应 struct 进真源，还是前端手写薄层；薄层是否受禁手写守卫豁免。
+6. **生成器形态**：共享 `scripts/gen-contracts` 工具 vs 每包 declgen 测试（试点案 2，推广时裁决）。
+7. **与 7.1 全量 snake_case 是否同批**：§7.1:74 建议同批；本链落地批次与 tag 补齐批次对齐需确认。
+
+> **取样限制**：本节为定点 grep / 定点读，未全仓扫描；行号以 2026-12-25 工作区为准；老项目全程只读，未修改、未复制目录、未迁代码。
+
+## 10. 施工面待办移交（2026-12-25）
+
+> **口径**：§8 判「保留」中承接面不是对齐批次自身的、以及判「延后」的项，不在本对齐批次的 Stage 1 / Stage 3 里做；全部转成对应施工面的待办，**唯一跟踪载体是 `docs/design/gen2/admin-handoff-2026-12-24.md` 的移交台账**（状态只在 handoff 更新，本表是映射索引、不记状态）。对齐批次的 Stage 1 / Stage 3 **只做已判「可施工」项**（下表「承接施工面 = 对齐批次」的行，handoff 条目为「—」）。
+> 老项目 `open-ai-canvas-pr3` 只读；本表未写新裁定，只搬运 §8 的判别与 §7.6 / handoff 已有裁定。
+
+| 项（§8 行） | §8 判别 | 承接施工面 / 会话 | 待办 | 前置条件 | 退出条件 | handoff 条目 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `resources.provider` / `resources.bucket` / `resources.public_url`（§8.2 L246-248；§8.8 已拍板延后冻结） | 延后 | channel 专项（消费方切换）+ assets owner + 集成面 | 三列不删；三项前置：① 消费方切到 location 派生（legacy 反查 `assets/location/location.go:118-127`、ByProvider `assets/api/adminresources.go:161-172` / `assets/store/sql.go:60-65`、前端 `panel.tsx:530,624,669`、`contracts.ts:294`）；② `storage_locations` 补可读 `bucket` 列（`00076_assets.sql:45-57`）；③ 确认 access 层签发 URL 覆盖老站直链兜底（老项目 `file-storage.ts:97`、`image-storage.ts:54,76`） | 本批已冻结；前置任务逐项在 handoff 验收 | 三项前置全绿 + 用户二次确认删列（迁移 + SQLite / PG 双测） | `H-CHANNEL-23` |
+| `logical_models` 四价格列改名 `*_token_price_microcredits`（§8.3 L256） | 保留（改名待落地） | channel 专项（logicalmodel 写域） | `ALTER TABLE logical_models RENAME COLUMN` 4 列 + `logicalmodel/store/store.go` + `logicalmodel/api/contract.go:92-96` + 前端 contracts / adapter（`admin-capability-ports.ts:1309`）同批 | channel 专项会话启动；列名口径按 §7.5 A | 列 / DTO / 前端全为 `*_token_price_microcredits`，双 SQL 测试绿 | `H-CHANNEL-20` |
+| logicalmodel `*JSON string` 13 处（§8.4 L263） | 延后 | channel 专项（logicalmodel 写域） | 按 §7.3 A 改强类型 / `json.RawMessage`；`model_overrides_json` 已有 snake_case 键契约（`logicalmodel/api/contract.go:245-250`） | 与 H-CHANNEL-20 同批；合同先定 | DTO 无 `*JSON string`；前端不再文本框 `JSON.parse` | `H-CHANNEL-20` |
+| channeladmin `*JSON string` 17 处（§8.4 L262） | 延后 | channel 专项（channeladmin 写域） | 按 §7.3 A 改强类型 / `json.RawMessage`；同批收口同文件 snake_case / camelCase 两套 tag（`channeladmin/api/contract.go:28-29,55-57` 对 `:436,453,460,471`） | channel 专项会话 | DTO 无 `*JSON string`、单套 snake_case tag；`arch --quiet` 0 findings | `H-CHANNEL-21` |
+| R4 `providercatalog` 目录向导（§8.7 L300） | 延后 | channel 专项（providercatalog） | 四端点（目录浏览 / 刷新 / Key 校验 / 一键安装）+ 前端三步向导；骨架已在 `providercatalog/api/contract.go`、`assembly/providercatalog_adapters.go`、`features/admin/ui/provider-catalog-wizard.tsx`（`channels-workspace.tsx:37,524`）；新 DTO 按 §3.4 随专项出生 | 已裁定迁 B（`docs/build/2026-12-24-admin-remaining-todo.md:50-56,93`） | 四端点 + 三步向导落地，窄测试 + `arch --quiet` 0 findings | `H-CHANNEL-22` |
+| `Principal` workbench 副本（§8.6 L282） | 延后 | workbench 重设计会话 | 重设计时收敛到 `foundation/identity/identity.go:36` 单源，删 `modules/workbench/api/contract.go:29` 副本 | workbench 重设计启动（H-EXCL-03） | 直接引用 `foundation/identity.Principal`，无同形副本 | `H-EXCL-09` |
+| feedback `AttachmentLookup.ByIDs`（§8.7 L297） | 延后 | feedback 后续批次（后端）+ account 前端接线（H-ACCOUNT-01） | 读投影端口挂 Deps + 存在性 / 归属 / 类型门禁 + 前端附件入口接线 | 设计裁决（rulings F5 / W1-feedback） | 门禁生效；用户侧附件上传入口可用 | `H-ACCOUNT-04` |
+| `runtime_policy` 遗留聚合键（§8.7 L298） | 删除 | 集成面（清理） | 清掉注释残留（如 `task/policy/internal/logic.go:17` 及 assembly 侧注释）；`G5-PS-RUNTIME-FREEZE` 维持 | —（生产零引用；已退场 `7ce653664`） | 仓内零引用（注释亦清），守卫保持绿 | `H-INTEG-07` |
+| R2 `appearance.logoFrameEnabled`（§8.7 L299） | 删除（不迁，无动作） | — | 无字段、不新建；裁定已落（`todo:91`） | — | — | —（无需跟踪） |
+| `allow_user_s3` / assets 调优三键（§8.7 L295-296） | 保留（已消费） | —（对齐批次不派） | 无待办；接线证据见 §7.6 #1 / #2 | — | — | —（已完） |
+| `size_bytes` 与 `stored_bytes` 并存 / `storage_location` 定 offload（§8.2 L249-250） | 保留 | 对齐批次 Stage 3（assets 写域） | `size_bytes` 与 `stored_bytes` 写点唯一化；`storage_location` 定 offload 状态、不再当位置事实读 | §8.2 已判保留 | assets 窄测试 + 读模型口径注 | —（本批 Stage 3） |
+| `big.Int` 金额字段（billing / affiliate / payment / task，§8.5 L272-275） | 保留（改 `int64`） | 对齐批次 Stage 1 / 3（各能力包纵向 owner） | 按 §7.2 A 统一 `int64` microcredits + billing `api/` 上限校验；assembly 两个 helper 收编（已完成） | §7.2 已裁定 | `api/` 无 `big.Int`；`arch --quiet` 0 findings | —（本批 Stage 1 / 3） |
+| task / generation / assets-location `*JSON string`（§8.4 L264-266） | 保留（改强类型 / `RawMessage`） | 对齐批次 Stage 1 / 3 | 按 §7.3 A：task `input/plan/capabilities/result` 等 8 处 + `deps.go:160`、generation `SpecJSON`、assets location `ValueJSON`（凭证快照 → `RawMessage`） | §7.3 已裁定 | 对外 DTO 无 `*JSON string` | —（本批 Stage 1 / 3） |
+| 跨能力同形 DTO：`Principal`（task / project）、`QuotaStatus`、assets↔storagequota `ReserveRequest`/`Reservation`、billing/task `ReserveRequest`、`SettleRequest`/`Order`、`StorageGrantRequest`、`CommissionRequest`、`PlatformStorage`（§8.6 L281,283-289） | 保留（收敛） | 对齐批次 Stage 1 / 3（能力包 DTO 留 `api/`，消费端口直引提供方 `api`；`Principal` 单源 `foundation/identity`） | 按 §3.3 消费端口直引提供方 `api` DTO；seam 形状（计费 `ReserveRequest`、`PlatformStorage` 接线侧投影）保留语义映射不并表 | §7.1 / §7.3 同批；生成链（§9）落 audit 试点后推广 | 非 seam 同形副本清零；`arch --quiet` 0 findings | —（本批 Stage 1 / 3） |
+
+**与 §4 / §9 的关系**：本表不改变 §4 的施工顺序（Stage 0 → Stage 1 后端两片 + 前端生成 → Stage 2 守卫 → Stage 3 实现重构）；§9 跨端 DTO 声明三件套（audit 试点）不被本表延后项阻塞。被 §8 判「延后 / 保留待承接」的行（`H-CHANNEL-20`~`23`、`H-EXCL-09`、`H-ACCOUNT-04`、`H-INTEG-07`）在本对齐批次内不排期、不占 Stage 1 / 3 的写域，待对应承接会话按 handoff 条目验收销项。
