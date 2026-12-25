@@ -445,6 +445,7 @@ var newHardRuleFixtures = map[string]func(*testing.T){
 	"G5-PS-RUNTIME-FREEZE": TestG5PSRuntimeFreeze_RedsOnNewReferenceAndGoesGreenWhenFrozen,
 	"G5-PS-CONSUMER-INDEX": TestG5PSConsumerIndex_RedsOnUndeclaredPairAndGoesGreenWhenFrozen,
 	"G5-AUDIT-VOCAB":       TestG5AuditVocab_RedsOnBareVocabLiteralAndGoesGreenWhenConstant,
+	"G5-ROUTE-AUTH":        TestG5RouteAuth_RedsOnUngatedHandlerAndGoesGreenWhenGated,
 }
 
 // TestHardRules_EveryHardRuleHasFixture is the meta guard of the guard

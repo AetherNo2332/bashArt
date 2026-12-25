@@ -1,0 +1,32 @@
+# Public-route ledger for G5-ROUTE-AUTH (2026-12-25).
+#
+# Every route -> handler -> ServeHTTP dispatch leaf is expected to reach an
+# authorization primitive (userID / adminActor / adminActorAuthFirst /
+# authorize / Authorize / principal / VerifyPlatformAuth / ...). A route that
+# is public by design must be listed here explicitly, one entry per line:
+#
+#   <key> <one-line reason>
+#
+# Keys:
+#   branch:<pkgRel>#<Type>.<Method>   one ServeHTTP dispatch leaf
+#   route:<file>#<pattern>            one whole-route registration (e.g. an inline handler)
+#
+# The ledger is fail-closed: a missing entry, or a key without a reason, clears
+# nothing. Triage record: docs/design/gen2/opt-ledger-2026-12-25/route-auth-triage-2026-12-25.md
+#
+route:assembly/slice1.go#/healthz 存活探针：内联体只写固定 {"status":"ok","slice":1}，无会话解析、无业务读取与 IO
+branch:capability/affiliate/surface/http#Handler.readSettings 匿名可读的 affiliate 策略快照（enabled/mode/rate_bps），DTO 不含调用者身份；真实图测试断言匿名 200（affiliate_surface_test.go:54-56）
+branch:capability/announcements/surface/http#Handler.publicBanners 首页 active 横幅公共读轴（ActiveBanners），无调用者标识；前端适配器标注公开读端点
+branch:capability/identity/surface/http#Handler.publicSettings 匿名登录页配置投影（PublicSettings），方法体不解析会话（handler.go:178-181）
+branch:capability/identity/surface/http#Handler.register 匿名注册端点；RegisterVerifiedWithReferral 校验通过后签发会话，注册前无会话可要求
+branch:capability/identity/surface/http#Handler.login 匿名凭证登录端点；auth.Login 校验通过后签发会话
+branch:capability/identity/surface/http#Handler.resetPassword 匿名密码重置端点；凭邮件一次性验证码（ResetPassword）校验，不解析会话
+branch:capability/identity/surface/http#Handler.loginWithCode 匿名验证码登录端点；LoginWithCode 凭一次性验证码校验后签发会话
+branch:capability/identity/surface/http#Handler.completeOAuth OAuth 完成回调；无会话，由一次性浏览器绑定 state cookie 校验（requireOAuthStateCookie handler.go:516-537，常量时间比对，缺失/过期/不一致 fail-closed 403）
+branch:capability/logicalmodel/surface/http#Handler.ServeHTTP 内联公共读分支：/api/models 与 /api/models/<code> 公共模型目录读（包文档声明公共读不要求 principal）；/api/model-defaults 与 /admin/* 不在该分支
+branch:capability/payment/surface/http#Handler.notify 支付服务商回调；无会话，X-Pay-Signature 在网关适配器 Parse 内于订单查询与落账前验签，缺签/伪造 fail-closed ErrSignatureInvalid（400，不可重试）
+branch:capability/policysettings/surface/http#FeaturesHandler.ServeHTTP /features 公共功能开关投影；FeaturesDeps 无 Authorize 端口，仅投影公共安全布尔量，无 actor/无密钥
+branch:capability/policysettings/surface/http#PublicHandler.readAppearance 匿名品牌外观公共读轴（PublicAppearance），无会话端口
+branch:capability/policysettings/surface/http#PublicHandler.readDrawingEngine 匿名默认画布引擎公共读轴（DrawingEngine），无会话端口
+branch:modules/workbench/surface/http#Handler.listTools 公共工具目录只读（仅 enabled 行）；含 disabled 的全量目录走 /api/workbench/admin/tools 管理员轴；匿名 200 已由真实图测试断言
+branch:modules/workbench/surface/http#Handler.listPresets 公共预设只读（仅 enabled 行，随所属工具目录），与 listTools 同一公共读轴

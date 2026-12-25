@@ -87,6 +87,7 @@ func rules() []Rule {
 		{"G8-error-hygiene", "error-hygiene: no string matching on *.Error(), no direct err ==/!= Err*, errclass.Code callers need errclass.* sentinels", g8ErrorHygiene},
 		{"G7", "isolated-build: build + race-test each capability/foundation/modules package separately (--isolated)", g7IsolatedBuildReport},
 		{"G8", "no-polling: capability/ and modules/ must not run time.Ticker/Tick/After/NewTimer/AfterFunc polling loops (publish/consume via eventbus); roster: capability/generation/polling/", g8NoPolling},
+		{"G5-ROUTE-AUTH", "route-auth: every registered route -> handler -> ServeHTTP dispatch leaf must reach an authorization primitive (userID/adminActor/adminActorAuthFirst/authorize/Authorize/principal/VerifyPlatformAuth); public routes need an explicit scripts/arch/route-auth-public.txt line with a reason", g5RouteAuth},
 	}
 }
 

@@ -71,6 +71,7 @@ func main() {
 		runPathTraversalAdvisory(p, *scope)
 		runSubpackageObserveAdvisory(p, *scope)
 		runAxisDeclarationAdvisory(p, *scope)
+		runRouteAuthAdvisory(p, *scope)
 	}
 
 	if *isolated {
