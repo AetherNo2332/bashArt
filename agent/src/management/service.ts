@@ -276,7 +276,16 @@ export class ManagementService {
 
   async getQueue(ownerUserId: string, sessionId: string): Promise<QueueDTO> {
     const { queue, messages } = await this.store.sessions.getQueue(ownerUserId, sessionId);
-    return queueDTO(queue, messages);
+    let activeRunMessageId: string | undefined;
+    if (queue.activeRunId !== '') {
+      try {
+        const activeRun = await this.store.runs.getRun(ownerUserId, queue.activeRunId);
+        if (activeRun.messageId !== '') activeRunMessageId = activeRun.messageId;
+      } catch (error) {
+        if (!(error instanceof AgentStoreError && error.code === 'not_found')) throw error;
+      }
+    }
+    return queueDTO(queue, messages, activeRunMessageId);
   }
 
   /**

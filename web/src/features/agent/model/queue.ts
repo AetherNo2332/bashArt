@@ -77,3 +77,35 @@ export function queueShowsHeader(entries: readonly AgentQueueEntry[], paused: bo
 export function queueEntryBusy(entry: AgentQueueEntry): boolean {
   return entry.dispatching === true || entry.status === 'sending'
 }
+
+/**
+ * 仅展示真正待发或失败的条目：排除正在由当前活跃 Run 执行的消息，以及刚发出
+ * 且队列未暂停、尚未被调度器 claim 的首发/当前消息（`inFlightMessageId`）。
+ * 失败条目（`status === 'failed'`）永远保留可见，避免被静默吞掉。
+ */
+export function visibleQueueEntries(args: {
+  items: readonly AgentQueueEntry[]
+  paused: boolean
+  activeRunMessageId?: string
+  inFlightMessageId?: string
+}): AgentQueueEntry[] {
+  const activeId = args.activeRunMessageId?.trim() || ''
+  const inFlightId = !args.paused ? args.inFlightMessageId?.trim() || '' : ''
+  return args.items.filter((entry) => {
+    if (entry.status === 'failed') return true
+    if (activeId !== '' && entry.id === activeId) return false
+    if (inFlightId !== '' && entry.id === inFlightId) return false
+    return true
+  })
+}
+
+/** 是否允许对该条目显示「插队」：仅限待发项，且队列已暂停或不在队首。 */
+export function canPromoteQueueEntry(
+  entries: readonly AgentQueueEntry[],
+  entry: AgentQueueEntry,
+  index: number,
+  paused: boolean,
+): boolean {
+  if (entry.status !== 'pending' || entry.dispatching) return false
+  return paused || (entries.length > 1 && index > 0)
+}

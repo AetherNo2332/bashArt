@@ -836,11 +836,12 @@ test('runs: GET run DTO has no events/lease state, list by session, approvals vi
   await h.env.store.runs.appendRunEvent(seed.guard, 'alice', runId, 'text_delta', JSON.stringify({ text: 'hi' }));
   await h.env.store.runs.appendRunEvent(seed.guard, 'alice', runId, 'status', JSON.stringify({ status: 'running' }));
 
-  // A bound active run appears as active_run_id on the queue; claimed messages stay visible.
+  // A bound active run appears as active_run_id + active_run_message_id on the queue; claimed messages stay visible.
   const queueWithRun = await request(h, 'GET', `/agent/sessions/${sid}/queue`, alice());
   assert.equal(queueWithRun.res.status, 200, queueWithRun.res.body);
-  assert.deepEqual(Object.keys(queueWithRun.json), ['session_id', 'paused', 'revision', 'active_run_id', 'items']);
+  assert.deepEqual(Object.keys(queueWithRun.json), ['session_id', 'paused', 'revision', 'active_run_id', 'active_run_message_id', 'items']);
   assert.equal(queueWithRun.json.active_run_id, runId);
+  assert.equal(queueWithRun.json.active_run_message_id, queueWithRun.json.items[0].id);
   assert.equal(queueWithRun.json.items.length, 1);
   assert.equal(queueWithRun.json.items[0].status, 'claimed');
   // mode was empty for this message, so omitempty drops it.

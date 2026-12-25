@@ -10,6 +10,7 @@ import {
   promoteQueueEntry,
   removeQueueEntry,
   retryQueueEntry,
+  visibleQueueEntries,
 } from '../model/queue'
 import { isActiveRunStatus, isTerminalRunStatus } from '../model/run-status'
 import { reasoningLevelsForModel } from '../model/reasoning-options'
@@ -271,6 +272,7 @@ export function useAgentConversation(args: {
   const expectMoreRunsRef = useRef(false)
   const queueRevisionRef = useRef<number | null>(null)
   const queueLoadedForRef = useRef('')
+  const inFlightMessageIdRef = useRef('')
   const entrySeqRef = useRef(0)
 
   const sendAbortRef = useRef<AbortController | null>(null)
@@ -300,6 +302,7 @@ export function useAgentConversation(args: {
     expectMoreRunsRef.current = false
     queueRevisionRef.current = null
     queueLoadedForRef.current = ''
+    inFlightMessageIdRef.current = ''
     sendingRef.current = false
     stoppingRef.current = false
     if (mountedRef.current) {
@@ -382,9 +385,26 @@ export function useAgentConversation(args: {
   const applyQueueView = (view: AgentQueueView) => {
     queueRevisionRef.current = view.revision
     queueLoadedForRef.current = conversationStore.getState().sessionId
-    setQueue(view.items)
+    const currentInFlight = inFlightMessageIdRef.current
+    if (currentInFlight !== '') {
+      const serverItem = view.items.find((entry) => entry.id === currentInFlight)
+      if (
+        (view.activeRunMessageId && view.activeRunMessageId === currentInFlight) ||
+        !serverItem ||
+        serverItem.status === 'failed'
+      ) {
+        inFlightMessageIdRef.current = ''
+      }
+    }
+    const visible = visibleQueueEntries({
+      items: view.items,
+      paused: view.paused,
+      activeRunMessageId: view.activeRunMessageId,
+      inFlightMessageId: inFlightMessageIdRef.current,
+    })
+    setQueue(visible)
     setQueuePaused(view.paused)
-    if (view.items.length > 0) expectMoreRunsRef.current = true
+    if (visible.some((entry) => entry.status !== 'failed')) expectMoreRunsRef.current = true
     setQueueError(null)
   }
 
@@ -484,7 +504,10 @@ export function useAgentConversation(args: {
         })
       }
     }
-    if (state.sessionId !== '') void refreshQueue(state.sessionId)
+    if (state.sessionId !== '') {
+      inFlightMessageIdRef.current = ''
+      void refreshQueue(state.sessionId)
+    }
     if (expectMoreRunsRef.current || state.queue.length > 0) {
       expectMoreRunsRef.current = false
       void discoverAndAttach(state.sessionId)
@@ -803,6 +826,7 @@ export function useAgentConversation(args: {
     request: AgentRunRequest,
     signal: AbortSignal,
     gen: number,
+    activeAtSend = false,
   ): Promise<void> => {
     const transport = transportRef.current
     const receipt = await transport.sendMessage(state.sessionId, request, signal)
@@ -811,7 +835,13 @@ export function useAgentConversation(args: {
       handledRunIdsRef.current.clear()
       queueRevisionRef.current = null
       queueLoadedForRef.current = ''
+      inFlightMessageIdRef.current = ''
       setSessionId(receipt.sessionId)
+    }
+    // Suppress the message just sent into an idle, unpaused session from
+    // flashing inside the pending queue tray before the scheduler claims it.
+    if (!activeAtSend && !state.queuePaused && receipt.messageId) {
+      inFlightMessageIdRef.current = receipt.messageId
     }
     for (const message of receipt.messages) {
       const current = conversationStore.getState().messages
@@ -871,7 +901,7 @@ export function useAgentConversation(args: {
     const runSend = async () => {
       const gen = sessionGenRef.current
       try {
-        await deliverRequest(state, request, controller.signal, gen)
+        await deliverRequest(state, request, controller.signal, gen, activeAtSend)
       } catch (error) {
         if (controller.signal.aborted || isAbortLike(error) || !mountedRef.current || gen !== sessionGenRef.current) return
         const detail = errorDetail(error)
