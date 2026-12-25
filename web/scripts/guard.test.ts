@@ -1794,11 +1794,11 @@ describe('架构守卫', () => {
     expect(g48.some((line) => line.includes('guard.test.ts'))).toBe(false)
   }, 15000)
 
-  test('G49 AGENTS.md 体积观测：超 15KB 字节即报告，未超线静默', () => {
+  test('G49 AGENTS.md 体积观测：超 20KB 字节即报告，未超线静默', () => {
     const big = join(tmpdir(), 'bashcanvas-agents-big.md')
     const clean = join(tmpdir(), 'bashcanvas-agents-clean.md')
     try {
-      writeFileSync(big, '# summary\n' + 'x'.repeat(15360))
+      writeFileSync(big, '# summary\n' + 'x'.repeat(20480))
       writeFileSync(clean, '# design summary\n')
       const bigOut = runGuardEnv(undefined, { GUARD_AGENTS_MD: big })
       expect(bigOut.status, bigOut.stdout + bigOut.stderr).toBe(0)

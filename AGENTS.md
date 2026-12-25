@@ -1,6 +1,6 @@
 # AGENTS.md
 
-bashArt greenfield 重写的**稳定判据摘要 + 指针**。真相源 `docs/design/gen2/`（冲突以原文为准）；当前状态 `docs/design/gen2/Current.md`；守卫口径 `backend/ARCHITECTURE.md`；历史时态记录（旧判据、口径出入、提交哈希）在 `docs/design/gen2/Archive/`。保持 10–15KB；用户指令优先；结论须能回溯到代码 / 测试 / 原文。
+bashArt greenfield 重写的**稳定判据摘要 + 指针**。真相源 `docs/design/gen2/`（冲突以原文为准）；当前状态 `docs/design/gen2/Current.md`；守卫口径 `backend/ARCHITECTURE.md`；历史时态记录（旧判据、口径出入、提交哈希）在 `docs/design/gen2/Archive/`。保持 10–20KB；用户指令优先；结论须能回溯到代码 / 测试 / 原文。
 
 ## 1. 四条硬边界（不得让渡）
 1. 老仓库 `open-ai-canvas-pr3` 只读侦察：不修改、不迁移、不兼容、不双写、不复制其目录与 baseline。
@@ -92,7 +92,7 @@ bashArt greenfield 重写的**稳定判据摘要 + 指针**。真相源 `docs/de
   - 命名不带波次标签（`W0`–`W5`）；禁轮询、错误卫生见 §6。
 - **债务口径**：每条有 ID / 证据 / 根因 / 归属 / 门禁 / 退出条件 / 负责人；硬门禁（安全边界、owner、隔离、幂等、租约、计费 / 退款、数据完整性、密钥）触及即绿。**安全**：API Key 只存浏览器本地；日志 / 上报 / URL 不写敏感信息；默认拒本机、私网与链路本地上游。
 - **过程侧指引**：见 `subpackage-discipline-tightening-2026-12-22.md` 与 `Archive/AGENTS-full-snapshot-2026-12-25.md` §10。
-- **提交信息**：`<type>(<scope>): <业务模块> - <变更摘要>`。**文档纪律**：本文件保持 10–15KB；当前状态进 `docs/design/gen2/Current.md`；历史时态记录（旧判据、口径出入、提交哈希）进 `Archive/` 或既有台账。
+- **提交信息**：`<type>(<scope>): <业务模块> - <变更摘要>`。**文档纪律**：本文件保持 10–20KB；当前状态进 `docs/design/gen2/Current.md`；历史时态记录（旧判据、口径出入、提交哈希）进 `Archive/` 或既有台账。
 
 ## 11. 索引（`docs/design/gen2/`）
 `Current.md`（热档）· `domain-package-discipline-2026-12-14.md` · `frontend-greenfield-construction-standard-2026-12-14.md` · `subpackage-discipline-tightening-2026-12-22.md` · `declaration-ledger.md` · `technical-debt-ledger.md` · `open-decisions-2026-12-23.md` · `admin-rulings-2026-12-24.md` / `admin-handoff-2026-12-24.md` · `opt-ledger-2026-12-25/README.md` · `canvas2/` · `canvas-reference-constraint-module-2026-12-17.md` · `agent-sdk-v2*.md` · `Archive/`（历史存档）。

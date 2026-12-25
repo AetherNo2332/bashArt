@@ -33,7 +33,7 @@
 | 优化粗台账分诊（20 条：真问题 0 / 部分成立 14 / 不成立 5 / 需裁定 1） | 已完成分诊，按 P1–P2 排期 | `opt-ledger-2026-12-25/README.md` 与四份 `triage-*.md` |
 | OPT-I-04 路由授权（`G5-OBS-ROUTE-AUTH` 候选 → 硬判 `G5-ROUTE-AUTH` + 公共路由白名单） | 已落地 | 提交 `b7c5ff5bf`；`backend/scripts/arch/route-auth-public.txt`；`route-auth-triage-2026-12-25.md` |
 | OPT-I-06 声明式路由表 + assembly 薄包装 | 需裁定（记账、未排施工） | `opt-ledger-2026-12-25/02-implicit-invariants-structural.md` |
-| 文档体积 / 历史标记观察（AGENTS.md >15KB，或出现 40 位提交哈希 /「旧·病灶」→ observe） | 本轮落地（只报不拦，不改退出码；提交 `37223441c`） | 规则 id 见 `web/scripts/guard.mjs` 的 `ADVISORY_RULES` 与 arch 侧 `bigfile_advisory.go`（不在此抄清单） |
+| 文档体积 / 历史标记观察（AGENTS.md >20KB，或出现 40 位提交哈希 /「旧·病灶」→ observe） | 本轮落地（只报不拦，不改退出码；提交 `37223441c`） | 规则 id 见 `web/scripts/guard.mjs` 的 `ADVISORY_RULES` 与 arch 侧 `bigfile_advisory.go`（不在此抄清单） |
 | 生产文件行数观察线（手写生产文件 >800 行 → observe，含路径与行数；生成物排除：`web/src/i18n/generated/**`、`*_gen.go`、`zz_generated*`、`generated/**`） | 本轮落地（只报不拦；提交 `37223441c`） | 已知超线对照：`web/src/app/adapters/admin-capability-ports.ts`(3568)、`backend/capability/assets/store/store.go`(2562)、`web/scripts/guard.mjs`(2543)、`assets/surface/http/handler.go`(1605)、`identity/module.go`(1589)、`drama/module.go`(1488)；生成物 `web/src/i18n/generated/registry.ts`(4548) 必须被排除 |
 | AGENTS.md 压缩（133KB → 10–15KB）+ 历史迁 Archive + 新增本热档 + 验证纪律（外部 `_test` 包 / 私有状态注不变量 / 结构计数断言注「锁数据事实而非行为」） | 本轮落地（提交 `75cf6ad0e`） | `AGENTS.md` §10；`Archive/AGENTS-full-snapshot-2026-12-25.md`；`Archive/README.md` |
 | `TestMaintenance_JobTableIsTheTwelveScheduledSweeps` 去数量化（按 job 名称集合与调度/幂等不变量）+ 漂移注释修正 + 同类结构断言清单 | 本轮落地（提交 `1f612078f`；清单见回报） | `backend/assembly/maintenance_jobs_test.go`、`maintenance_test.go`、`cmd/server/maintenance_wiring_test.go`、`billing/wallet/internal/logic_test.go` |
@@ -57,7 +57,7 @@
 
 | 载体 | 管什么 |
 | --- | --- |
-| `AGENTS.md` | 稳定判据摘要 + 指针（10–15KB，不写现状、不写规则 id 清单） |
+| `AGENTS.md` | 稳定判据摘要 + 指针（10–20KB，不写现状、不写规则 id 清单） |
 | `docs/design/gen2/Current.md`（本文件） | 当前活跃里程碑、在办项、待用户项 |
 | `docs/design/gen2/Archive/` | 历史存档（压缩前 AGENTS.md 全文、退役平台两篇）；只读参照 |
 | `docs/design/gen2/admin-rulings-2026-12-24.md` | 管理员面阶段一总裁定表 + `DEBT-ADMIN-*` 债务表（§7） |

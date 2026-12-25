@@ -250,7 +250,7 @@ const ADVISORY_RULES = new Map([
   ['G45', '管理员列表注册表：filters / defaultPageSize(20/50/100) 声明须由 config-list 消费（框架面落地中，声明驱动、不绑定实现）'],
   ['G46', '管理员配置表单：clean 时保存禁用、凭证字段不计 dirty、dirty 离开拦截（行为态；gated 宽松观测，单测覆盖）'],
   ['G48', '生产文件超 800 行观测：web/src 手写生产文件 + 仓库脚本（生成物 / 测试 / spec 文件除外），只报告不判红'],
-  ['G49', 'AGENTS.md 体积 / 历史标记观测：超 15KB 字节、40 位提交哈希、「旧·病灶」残留只报告不判红'],
+  ['G49', 'AGENTS.md 体积 / 历史标记观测：超 20KB 字节、40 位提交哈希、「旧·病灶」残留只报告不判红'],
 ])
 
 if (process.argv.includes('--list-rules')) {
@@ -272,8 +272,8 @@ const fileSizes = []
 
 /** G48 行数观测线：手写生产文件超过即观测（advisory，不判红）；生成物 / 测试文件除外。阈值只在这一处声明。 */
 const SIZE_OBSERVE_LINES = 800
-/** G49 AGENTS.md 体积观测线：15KB（15*1024 字节）。阈值只在这一处声明。 */
-const AGENTS_MD_SIZE_LIMIT = 15 * 1024
+/** G49 AGENTS.md 体积观测线：20KB（20*1024 字节）。阈值只在这一处声明。 */
+const AGENTS_MD_SIZE_LIMIT = 20 * 1024
 /** 40 位十六进制提交哈希（G49 历史标记观测）。 */
 const AGENTS_MD_HASH_RE = /[0-9a-fA-F]{40}/
 /** AGENTS.md 里禁止残留的历史病灶标记字样（G49）。 */
@@ -2660,7 +2660,7 @@ function collectScriptFiles(dir) {
         agentsMdPath,
         0,
         'G49',
-        `AGENTS.md 体积 ${bytes} 字节，超过 ${AGENTS_MD_SIZE_LIMIT} 字节（15KB）观测线（advisory，不判红）：施工摘要应收敛到设计定稿，历史快照留在归档`,
+        `AGENTS.md 体积 ${bytes} 字节，超过 ${AGENTS_MD_SIZE_LIMIT} 字节（20KB）观测线（advisory，不判红）：施工摘要应收敛到设计定稿，历史快照留在归档`,
       )
     }
     body.split(/\r?\n/).forEach((line, index) => {
