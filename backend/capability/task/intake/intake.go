@@ -462,7 +462,11 @@ func reserveRequestOf(userID, taskID, orderID string, prepared api.Prepared) api
 		ChannelModelID: snapshot.ChannelModelID,
 		// Quantity is a usage count fact carried through unchanged; intake does
 		// not default or rewrite it (0 stays 0).
-		Quantity:     snapshot.Quantity,
+		Quantity: snapshot.Quantity,
+		// Resolution and VideoSeconds are request-side selector facts carried
+		// through unchanged; intake neither interprets nor fabricates them.
+		Resolution:   snapshot.Resolution,
+		VideoSeconds: snapshot.VideoSeconds,
 		Microcredits: snapshot.Microcredits, ChargeLimitSet: snapshot.ChargeLimitSet,
 		ChargeLimitMicrocredits: snapshot.ChargeLimitMicrocredits, MultiplierBPS: snapshot.MultiplierBPS,
 		PriceTierID: snapshot.PriceTierID, PriceTierVersion: snapshot.PriceTierVersion,

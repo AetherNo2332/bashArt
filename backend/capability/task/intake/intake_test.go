@@ -257,6 +257,7 @@ func reserveRequestSnapshot(request api.ReserveRequest) api.ReserveSnapshot {
 		Capability: request.Capability, BillingMode: request.BillingMode, Microcredits: request.Microcredits,
 		Model: request.Model, LogicalModelID: request.LogicalModelID, ChannelID: request.ChannelID,
 		ChannelModelID: request.ChannelModelID, Quantity: request.Quantity,
+		Resolution: request.Resolution, VideoSeconds: request.VideoSeconds,
 		ChargeLimitSet: request.ChargeLimitSet, ChargeLimitMicrocredits: request.ChargeLimitMicrocredits,
 		MultiplierBPS: request.MultiplierBPS, PriceTierID: request.PriceTierID, PriceTierVersion: request.PriceTierVersion,
 		UserGroup: request.UserGroup, PriceCurrency: request.PriceCurrency,
@@ -373,6 +374,44 @@ func TestSubmit_ReserveRequestKeepsQuantityZeroWhenUnknown(t *testing.T) {
 	req := f.billing.lastRequest
 	if req.Quantity != 0 {
 		t.Fatalf("reserve request quantity = %d, want 0", req.Quantity)
+	}
+}
+
+// The reserve request carries the snapshot's request-side selector facts
+// (Resolution, VideoSeconds) unchanged, and the draft keeps them too.
+func TestSubmit_ReserveRequestCarriesSelectorFacts(t *testing.T) {
+	f := intakeFixture(t)
+	prepared := fakePrepared()
+	prepared.Reserve.Resolution = "1080p"
+	prepared.Reserve.VideoSeconds = 5
+	f.prep.out = prepared
+	if _, err := f.svc.Submit(context.Background(), intakePrincipal(), intakeSubmission()); err != nil {
+		t.Fatal(err)
+	}
+	req := f.billing.lastRequest
+	if req.Resolution != "1080p" || req.VideoSeconds != 5 {
+		t.Fatalf("reserve request selectors = resolution=%q video_seconds=%d, want 1080p/5",
+			req.Resolution, req.VideoSeconds)
+	}
+	if draft := f.store.lastDraft; draft.Prepared.Reserve.Resolution != "1080p" ||
+		draft.Prepared.Reserve.VideoSeconds != 5 {
+		t.Fatalf("draft reserve selectors = %+v", draft.Prepared.Reserve)
+	}
+}
+
+// Selector facts empty / 0 are carried through as empty / 0: intake does not
+// fabricate a value when the preparer leaves them unknown.
+func TestSubmit_ReserveRequestKeepsSelectorFactsZeroWhenUnknown(t *testing.T) {
+	f := intakeFixture(t)
+	prepared := fakePrepared()
+	f.prep.out = prepared
+	if _, err := f.svc.Submit(context.Background(), intakePrincipal(), intakeSubmission()); err != nil {
+		t.Fatal(err)
+	}
+	req := f.billing.lastRequest
+	if req.Resolution != "" || req.VideoSeconds != 0 {
+		t.Fatalf("reserve request selectors = resolution=%q video_seconds=%d, want empty/0",
+			req.Resolution, req.VideoSeconds)
 	}
 }
 

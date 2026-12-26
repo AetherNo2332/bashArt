@@ -157,6 +157,26 @@ func TestApply_CompleteSendsMeasuredUsageWithoutInjectingAmount(t *testing.T) {
 	}
 }
 
+// The reported billable count (Quantity) reaches the billing settle port and the
+// persisted completion unchanged; a non-negative count is accepted.
+func TestApply_CompleteSendsQuantityToSettle(t *testing.T) {
+	svc, store, billing, _ := execFixture()
+	usage := api.Usage{InputTokens: 120, OutputTokens: 30, Quantity: 3}
+	err := svc.Apply(context.Background(), Command{
+		Kind: "complete", TaskID: "task-1", WorkerID: "worker-1",
+		Completion: api.Completion{Status: "succeeded", Usage: usage, ResultJSON: `{"ok":true}`},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if billing.settled != 1 || billing.lastUsage.Quantity != 3 {
+		t.Fatalf("settle usage=%+v calls=%d", billing.lastUsage, billing.settled)
+	}
+	if store.finishCalls != 1 || store.lastFinish.Usage.Quantity != 3 {
+		t.Fatalf("finish completion = %+v calls=%d", store.lastFinish, store.finishCalls)
+	}
+}
+
 func TestApply_CompleteZeroUsageStaysZeroAndIsNotDefaultedToAuthorizedAmount(t *testing.T) {
 	svc, store, billing, _ := execFixture()
 	if err := svc.Apply(context.Background(), Command{
@@ -180,6 +200,7 @@ func TestApply_CompleteRejectsNegativeUsageBeforeSettle(t *testing.T) {
 		"cached":   {CachedTokens: -1},
 		"cache_wr": {CacheWriteTokens: -1},
 		"duration": {ActualDurationMillis: -1},
+		"quantity": {Quantity: -1},
 	}
 	for name, usage := range cases {
 		t.Run(name, func(t *testing.T) {

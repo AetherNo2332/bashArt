@@ -165,7 +165,16 @@ type ReserveSnapshot struct {
 	// to 1; non-image callers may leave 0 (the non-image fixed quantity=1 rule
 	// lives on the billing side, this DTO fabricates no count). It carries a
 	// count fact only, never a display label.
-	Quantity                         int64  `json:"quantity,omitempty"`
+	Quantity int64 `json:"quantity,omitempty"`
+	// Resolution and VideoSeconds are the request-side selector facts the upstream
+	// cost tier matches on. They are carried through unchanged for billing tier
+	// matching only: task persists them verbatim, never interprets them, never
+	// fabricates a value, and never derives a price from them. Empty / 0 means
+	// unknown.
+	Resolution string `json:"resolution,omitempty"`
+	// VideoSeconds is the requested video duration selector fact, in seconds; 0
+	// means unknown. It carries a selector count only, never a duration label.
+	VideoSeconds                     int64  `json:"video_seconds,omitempty"`
 	Microcredits                     int64  `json:"microcredits"`
 	ChargeLimitSet                   bool   `json:"charge_limit_set"`
 	ChargeLimitMicrocredits          int64  `json:"charge_limit_microcredits"`
@@ -206,7 +215,14 @@ type ReserveRequest struct {
 	// Quantity duplicates the ReserveSnapshot count fact: billable usage count
 	// (image count for fixed image). 0 = not provided / unknown, never defaulted
 	// to 1; non-image fixed quantity=1 is decided on the billing side.
-	Quantity                         int64  `json:"quantity,omitempty"`
+	Quantity int64 `json:"quantity,omitempty"`
+	// Resolution and VideoSeconds are copied flat from the ReserveSnapshot
+	// selector facts; task carries them through unchanged and fabricates no
+	// value. Empty / 0 means unknown.
+	Resolution string `json:"resolution,omitempty"`
+	// VideoSeconds is the requested video duration selector fact, in seconds; 0
+	// means unknown.
+	VideoSeconds                     int64  `json:"video_seconds,omitempty"`
 	Microcredits                     int64  `json:"microcredits"`
 	ChargeLimitSet                   bool   `json:"charge_limit_set"`
 	ChargeLimitMicrocredits          int64  `json:"charge_limit_microcredits"`
@@ -234,6 +250,11 @@ type Usage struct {
 	CachedTokens         int64 `json:"cached_tokens"`
 	CacheWriteTokens     int64 `json:"cache_write_tokens"`
 	ActualDurationMillis int64 `json:"actual_duration_millis"`
+	// Quantity is the actual delivered billable count the completer reports,
+	// derived from the persisted produced artifacts. 0 means not provided /
+	// unknown; a negative value is invalid. Task never defaults it to 1; the
+	// non-image fixed quantity=1 rule belongs to the billing side.
+	Quantity int64 `json:"quantity,omitempty"`
 }
 
 // Prepared is the frozen routing, capability and price plan. InputJSON and

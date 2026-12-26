@@ -181,7 +181,7 @@ func (t *T) Apply(ctx context.Context, command Command) error {
 		}
 		usage := completion.Usage
 		if usage.InputTokens < 0 || usage.OutputTokens < 0 || usage.CachedTokens < 0 ||
-			usage.CacheWriteTokens < 0 || usage.ActualDurationMillis < 0 {
+			usage.CacheWriteTokens < 0 || usage.ActualDurationMillis < 0 || usage.Quantity < 0 {
 			return fmt.Errorf("%w: usage counters must be non-negative", api.ErrInvalid)
 		}
 		// An unbilled control lease has no billing order: its terminal write

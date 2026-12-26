@@ -795,6 +795,7 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 			Capability: request.Capability, BillingMode: request.BillingMode, Microcredits: request.Microcredits,
 			Model: request.Model, LogicalModelID: request.LogicalModelID, ChannelID: request.ChannelID,
 			ChannelModelID: request.ChannelModelID, Quantity: request.Quantity,
+			Resolution: request.Resolution, VideoSeconds: request.VideoSeconds,
 			ChargeLimitSet: request.ChargeLimitSet, ChargeLimitMicrocredits: request.ChargeLimitMicrocredits,
 			MultiplierBPS: request.MultiplierBPS, PriceTierID: request.PriceTierID, PriceTierVersion: request.PriceTierVersion,
 			UserGroup: request.UserGroup, PriceCurrency: request.PriceCurrency,
