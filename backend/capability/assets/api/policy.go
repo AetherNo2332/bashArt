@@ -12,7 +12,7 @@ import "context"
 const KeyAssetsPolicy = "assets.policy"
 
 // Defaults and bounds of the assets runtime policy document. They mirror the
-// legacy runtime_policy storage/resource caliber so an unpinned deployment
+// legacy storage/resource policy caliber so an unpinned deployment
 // behaves as before.
 const (
 	DefaultTransferTimeoutSeconds int = 120

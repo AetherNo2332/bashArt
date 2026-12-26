@@ -57,7 +57,7 @@ func (f *fakeStore) Reset(_ context.Context, _ string, expectedRevision int64) (
 }
 
 // TestDefaultPolicyMatchesLegacyCaliber pins the built-in default to the legacy
-// runtime_policy request-group value: 300 seconds within [10, 600].
+// request-group policy value: 300 seconds within [10, 600].
 func TestDefaultPolicyMatchesLegacyCaliber(t *testing.T) {
 	if api.KeyProviderPolicy != "provider.policy" {
 		t.Fatalf("policy key = %q, want provider.policy", api.KeyProviderPolicy)

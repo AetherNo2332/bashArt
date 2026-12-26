@@ -5,15 +5,13 @@ package api
 import "context"
 
 // KeyProviderPolicy is the single provider-owned policy document key. It
-// replaces the legacy runtime_policy.request.upstream_request_timeout_seconds
-// leaf and carries the provider outbound policy as one JSON document: the
-// upstream request timeout.
+// replaces the legacy upstream request timeout policy leaf and carries the
+// provider outbound policy as one JSON document: the upstream request timeout.
 const KeyProviderPolicy = "provider.policy"
 
 // Bounds and built-in defaults of the provider outbound policy. They mirror
-// the legacy runtime_policy.request.upstream_request_timeout_seconds caliber so
-// an unpinned deployment behaves as before: 300 seconds by default, within
-// [10, 600].
+// the legacy upstream request timeout policy caliber so an unpinned
+// deployment behaves as before: 300 seconds by default, within [10, 600].
 const (
 	DefaultUpstreamRequestTimeoutSeconds = 300
 	MinUpstreamRequestTimeoutSeconds     = 10

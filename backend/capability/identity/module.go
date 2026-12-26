@@ -53,8 +53,8 @@ const profileReauthenticationTTL = 5 * time.Minute
 // enforces the same budget and the limit itself cannot enumerate accounts.
 // A counter is bumped on entry; a count above the limit is api.ErrRateLimited.
 // The register, email-code and login budgets read their limit from the identity
-// rate-limit policy (its defaults mirror the legacy runtime_policy request
-// group); the password and reset budgets stay local to this capability.
+// rate-limit policy (its defaults mirror the legacy request-group policy);
+// the password and reset budgets stay local to this capability.
 // The email-code and login budgets are additionally keyed by the requesting
 // peer address (policy email_code_per_hour / login_ip_per_ten_minutes), which is
 // the dimension the legacy surface enforced per client IP.

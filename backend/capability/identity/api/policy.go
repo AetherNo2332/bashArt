@@ -11,7 +11,7 @@ import "context"
 const KeyIdentityPolicy = "identity.policy"
 
 // Identity rate-limit bounds and defaults. They mirror the legacy
-// runtime_policy request group so an unpinned deployment behaves as before.
+// request-group policy defaults so an unpinned deployment behaves as before.
 const (
 	MinIdentityRateLimit int64 = 1
 	MaxIdentityRateLimit int64 = 999999

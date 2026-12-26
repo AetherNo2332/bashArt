@@ -14,7 +14,7 @@ import (
 func intPtr(v int) *int { return &v }
 
 // TestDefaultPolicyMatchesLegacyCaliber pins the built-in defaults to the legacy
-// runtime_policy storage/resource figures so an unpinned deployment behaves as
+// storage/resource policy figures so an unpinned deployment behaves as
 // before.
 func TestDefaultPolicyMatchesLegacyCaliber(t *testing.T) {
 	doc := DefaultPolicy()

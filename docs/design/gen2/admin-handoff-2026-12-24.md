@@ -105,7 +105,7 @@
 | H-INTEG-04 | 专项集成 agent | 波次 1 16 施工笔 + 2 纪律文档笔已提交；波次 2 首批 `10f404738` 已提交 | 按包显式路径分批 git 提交；总控监督确认 | rulings §5 派工架构；remaining-todo §5 | 每包提交路径清晰，无跨包混提 | **已完成（波次 1 + 波次 2 首批）**：波次 1 提交 17 笔（含纪律文档）+ 波次 2 首批 `10f404738`；后续波次 2 各面控产物仍由本 agent 统一提交 |
 | H-INTEG-05 | 专项集成 agent | assembly 接线已收口；前端波次 2 已启动 | 跨包收口验收（`go test ./assembly/... -count=1`）；通知总控唤醒前端面控（波次 2 七面控） | rulings §5 验收口径 | assembly 测试绿；前端面控按序唤醒 | **已完成（波次 1）**：assembly 接线收口；前端波次 2 七面控已并行施工 |
 | H-INTEG-06 | 专项集成 agent | 前置项已随波次 1 提交 | `foundation/audit` 词表与快照字段验收；00082–00088 迁移文件头与 `migrations/ownership.txt` 前缀登记验收 | rulings §5「集成者前置」、§4 迁移表 | 词表 / 快照字段被写线引用；迁移前缀登记齐备 | **已完成（波次 1）**：词表 / 快照字段 / 迁移前缀随 `04b9fd019`、`e5b435e7b` 落盘并验收 |
-| H-INTEG-07 | 专项集成 agent | 生产零引用，仅注释残留（如 `task/policy/internal/logic.go:17` 及 assembly 侧注释）；已退场提交 `7ce653664`；§8.7 判「删除」 | 清掉 `runtime_policy` 遗留注释口径；`G5-PS-RUNTIME-FREEZE` 维持（新增引用即红） | `adapter-contract-alignment-2026-12-25.md` §8.7（L298）；`docs/build/2026-12-23-admin-settings-handoff.md:137` | 仓内 `runtime_policy` 零代码引用（注释亦清）；守卫保持绿 | 待集成面清理 |
+| H-INTEG-07 | 集成面（专项集成 agent） | **已完成·已销**（2026-12-26）：13 个 policy 相关文件的 `runtime_policy` 注释口径已清理为零（task/api+policy 3 文件、assets/api+policy 3 文件、provider/api+policy 3 文件、identity/api+policy+module 4 文件）；守卫侧未动（`runtime-policy-allowlist.txt`、`G5-PS-RUNTIME-FREEZE`、`g5_policysettings.go`、`ARCHITECTURE.md` 注记保留）；生产代码与注释均零引用 | 清掉 `runtime_policy` 遗留注释口径；`G5-PS-RUNTIME-FREEZE` 维持（新增引用即红） | `adapter-contract-alignment-2026-12-25.md` §10（L532）、§8.7（L298）；`docs/build/2026-12-23-admin-settings-handoff.md:137` | 仓内 `runtime_policy` 零代码引用（注释亦清）；守卫保持绿（`go test` 相关 policy 包 + `go run ./scripts/arch --quiet` 0 findings） | 已完成·已销（2026-12-26） |
 
 ---
 

@@ -13,7 +13,7 @@ import (
 
 // DefaultPolicy returns the built-in fail-safe policy used when no policy row
 // is configured, the load fails, or the leaf is absent or out of range. The
-// value mirrors the legacy runtime_policy request-group default: 300 seconds.
+// value mirrors the legacy request-group policy default: 300 seconds.
 func DefaultPolicy() api.ProviderPolicy {
 	return api.ProviderPolicy{
 		UpstreamRequestTimeoutSeconds: api.DefaultUpstreamRequestTimeoutSeconds,

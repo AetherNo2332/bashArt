@@ -57,7 +57,7 @@ func (f *fakeStore) Reset(_ context.Context, _ string, expectedRevision int64) (
 }
 
 // TestDefaultPolicyMatchesLegacyCaliber pins the built-in defaults to the
-// legacy runtime_policy task-group values: worker concurrency 8, active task
+// legacy policy defaults for the task group: worker concurrency 8, active task
 // limit 5, image/text/audio 8 minutes, video 60 minutes, default 10 minutes.
 func TestDefaultPolicyMatchesLegacyCaliber(t *testing.T) {
 	if api.KeyTaskPolicy != "task.policy" {
