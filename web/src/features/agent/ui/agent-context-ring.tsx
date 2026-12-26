@@ -18,6 +18,7 @@ import type { AgentContextUsage, ContextPhase } from '../model/types'
 
 const RING_RADIUS = 7.5
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS
+const MIN_VISIBLE_RATIO = 0.04
 
 const RING_STROKE_VAR: Record<ContextPhase, string> = {
   idle: '--bc-ring-fg',
@@ -56,7 +57,8 @@ export function AgentContextRing({ usage, onOpenTrace }: AgentContextRingProps) 
   const ratio = ratioOf(usage)
   const strokeVar = `var(${RING_STROKE_VAR[phase]})`
   const clampedRatio = usage.measured ? Math.max(0, Math.min(1, ratio)) : 0
-  const dashOffset = RING_CIRCUMFERENCE * (1 - clampedRatio)
+  const visualRatio = clampedRatio > 0 ? Math.max(MIN_VISIBLE_RATIO, clampedRatio) : 0
+  const dashOffset = RING_CIRCUMFERENCE * (1 - visualRatio)
 
   const ariaLabel = usage.measured
     ? t('agent.ring.aria' as MessageKey, {
@@ -69,6 +71,11 @@ export function AgentContextRing({ usage, onOpenTrace }: AgentContextRingProps) 
   const compacting = phase === 'compacting'
   const dimmed = phase === 'unknown' || phase === 'stale'
   const percent = usage.measured ? Math.round(ratio * 100) : null
+  const percentLabel = !usage.measured
+    ? null
+    : clampedRatio > 0 && percent === 0
+      ? '<1%'
+      : `${percent}%`
 
   return (
     <Popover
@@ -112,6 +119,7 @@ export function AgentContextRing({ usage, onOpenTrace }: AgentContextRingProps) 
                 strokeWidth={2.5}
                 strokeDasharray={RING_CIRCUMFERENCE}
                 strokeDashoffset={dashOffset}
+                strokeLinecap="round"
                 className="transition-[stroke-dashoffset,stroke] duration-[280ms] ease-out"
               />
             ) : null}
@@ -130,7 +138,7 @@ export function AgentContextRing({ usage, onOpenTrace }: AgentContextRingProps) 
         <div className="flex items-start justify-between gap-3">
           <strong className="min-w-0 text-heading font-bold tabular-nums tracking-[-0.015em] text-fg">
             {usage.measured
-              ? `${t('agent.ring.used')} ${percent === null ? '' : `${percent}%`}`
+              ? `${t('agent.ring.used')} ${percentLabel ?? ''}`
               : t(CONTEXT_PHASE_KEYS[phase] as MessageKey)}
           </strong>
           {phase !== 'ok' && usage.measured ? (
@@ -153,7 +161,7 @@ export function AgentContextRing({ usage, onOpenTrace }: AgentContextRingProps) 
         <div className="mt-1 flex items-baseline justify-between gap-3 text-label font-semibold text-muted">
           <span>{t('agent.ring.used')}</span>
           <strong className="text-ui tabular-nums text-fg">
-            {percent === null ? '–' : `${percent}%`}
+            {percentLabel ?? '–'}
           </strong>
         </div>
         <div
@@ -180,7 +188,7 @@ export function AgentContextRing({ usage, onOpenTrace }: AgentContextRingProps) 
             {t('agent.ring.cacheHit')}{' '}
             {usage.cacheHitRatio === null
               ? t('agent.ring.cache.none')
-              : `${(usage.cacheHitRatio * 1000) / 10}%`}
+              : `${Math.round(usage.cacheHitRatio * 1000) / 10}%`}
           </span>
         </div>
 

@@ -470,6 +470,10 @@ export class HostLoopSession implements RunSession {
     return this.modelTurnHost?.usage();
   }
 
+  lastUsage(): import("../../frames.js").Usage | undefined {
+    return this.modelTurnHost?.lastUsage();
+  }
+
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;

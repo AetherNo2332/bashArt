@@ -113,6 +113,7 @@ export interface AgentConversationActions {
   switchSession: (sessionId: string) => void
   renameSession: (sessionId: string, title: string) => void
   archiveSession: (sessionId: string) => void
+  refreshContext: () => void
   refreshTrace: () => void
   traceLoading: boolean
 }
@@ -287,6 +288,7 @@ export function useAgentConversation(args: {
   const cancelAbortRef = useRef<AbortController | null>(null)
   const approvalAbortRef = useRef<AbortController | null>(null)
   const switchAbortRef = useRef<AbortController | null>(null)
+  const contextAbortRef = useRef<AbortController | null>(null)
   const traceAbortRef = useRef<AbortController | null>(null)
   const sessionActionAbortRef = useRef<AbortController | null>(null)
 
@@ -300,6 +302,7 @@ export function useAgentConversation(args: {
     cancelAbortRef.current?.abort()
     approvalAbortRef.current?.abort()
     switchAbortRef.current?.abort()
+    contextAbortRef.current?.abort()
     traceAbortRef.current?.abort()
     handledRunIdsRef.current.clear()
     streamCursorRef.current = { runId: null, seq: 0, afterTool: false }
@@ -343,6 +346,7 @@ export function useAgentConversation(args: {
       cancelAbortRef.current?.abort()
       approvalAbortRef.current?.abort()
       switchAbortRef.current?.abort()
+      contextAbortRef.current?.abort()
       traceAbortRef.current?.abort()
       sessionActionAbortRef.current?.abort()
     }
@@ -510,6 +514,7 @@ export function useAgentConversation(args: {
     if (state.sessionId !== '') {
       inFlightMessageIdRef.current = ''
       void refreshQueue(state.sessionId, undefined, sessionGenRef.current)
+      refreshContext(state.sessionId, sessionGenRef.current)
     }
     if (expectMoreRunsRef.current || state.queue.length > 0) {
       expectMoreRunsRef.current = false
@@ -686,6 +691,8 @@ export function useAgentConversation(args: {
 
   const resetConversation = (options?: { clearPreferences?: boolean }) => {
     abortSessionRequests()
+    setContext(emptyContextUsage())
+    setTrace({ requests: 0, totalUsed: 0, cacheHitRatio: null }, [])
     setDataLoading(false)
     setDataError(null)
     resetConversationStore(options)
@@ -739,6 +746,32 @@ export function useAgentConversation(args: {
         }
         setDataError(classifyLoadSessionError(error))
         setDataLoading(false)
+      })
+  }
+
+  const refreshContext = (targetSessionId?: string, gen = sessionGenRef.current): void => {
+    if (!connected) return
+    const transport = transportRef.current
+    const sid = (targetSessionId ?? conversationStore.getState().sessionId).trim()
+    if (!sid || typeof transport.getContext !== 'function') return
+    contextAbortRef.current?.abort()
+    const controller = new AbortController()
+    contextAbortRef.current = controller
+    void transport
+      .getContext(sid, controller.signal)
+      .then((nextContext) => {
+        if (
+          controller.signal.aborted ||
+          !mountedRef.current ||
+          gen !== sessionGenRef.current ||
+          conversationStore.getState().sessionId !== sid
+        ) {
+          return
+        }
+        setContext(nextContext)
+      })
+      .catch(() => {
+        // 上下文刷新失败时保留现有读数，避免跨 run 闪空。
       })
   }
 
@@ -797,9 +830,12 @@ export function useAgentConversation(args: {
         if (controller.signal.aborted || !mountedRef.current) return
         setRunStatus(result.status)
         if (isTerminalRunStatus(result.status)) {
-          const current = conversationStore.getState().messages
-          const next = finalizeRunMessages(current, targetRunId, result.status, Date.now())
-          if (next !== current) setMessages(next)
+          const currentState = conversationStore.getState()
+          const next = finalizeRunMessages(currentState.messages, targetRunId, result.status, Date.now())
+          if (next !== currentState.messages) setMessages(next)
+          if (currentState.sessionId !== '') {
+            refreshContext(currentState.sessionId, sessionGenRef.current)
+          }
         }
       })
       .catch((error) => {
@@ -1392,6 +1428,7 @@ export function useAgentConversation(args: {
     switchSession,
     renameSession,
     archiveSession,
+    refreshContext: () => refreshContext(),
     refreshTrace,
     traceLoading,
   }

@@ -138,6 +138,7 @@ function buildTerminalPayload(input: TerminalInput): string {
   if (input.finalText !== undefined && input.finalText.trim() !== '') payload['final_text'] = input.finalText;
   payload['status'] = input.status;
   if (input.usage) payload['usage'] = terminalUsagePayload(input.usage);
+  if (input.lastUsage) payload['last_usage'] = terminalUsagePayload(input.lastUsage);
   return JSON.stringify(payload);
 }
 

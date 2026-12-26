@@ -210,8 +210,8 @@ function leaseField(o: Obj): Obj {
   return validateLease(o["lease"]);
 }
 
-function validateUsage(v: unknown): void {
-  const u = objOf(v, "usage");
+function validateUsage(v: unknown, label = "usage"): void {
+  const u = objOf(v, label);
   verifyKeys(u, ["input_tokens", "output_tokens"], ["cached_tokens", "cache_write_tokens"]);
   for (const k of ["input_tokens", "output_tokens", "cached_tokens", "cache_write_tokens"]) {
     if (k in u) int(u, k, 0, 2 ** 40);
@@ -660,7 +660,7 @@ function validateFrameObject(m: Obj): void {
       int(m, "latest_seq", 0);
       return;
     case "terminal.request": {
-      verifyKeys(m, ["type", "protocol", "lease", "status"], ["final_text", "error", "usage"]);
+      verifyKeys(m, ["type", "protocol", "lease", "status"], ["final_text", "error", "usage", "last_usage"]);
       leaseField(m);
       enumOf(m, "status", ["succeeded", "failed", "canceled"]);
       optStr(m, "final_text");
@@ -672,7 +672,8 @@ function validateFrameObject(m: Obj): void {
         str(e, "message");
         if ("retryable" in e && typeof e["retryable"] !== "boolean") fail("invalid_type", "retryable must be a boolean");
       }
-      if ("usage" in m) validateUsage(m["usage"]);
+      if ("usage" in m) validateUsage(m["usage"], "usage");
+      if ("last_usage" in m) validateUsage(m["last_usage"], "last_usage");
       return;
     }
     case "terminal.result":

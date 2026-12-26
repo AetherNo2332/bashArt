@@ -208,7 +208,11 @@ export async function executeClaimedRun(options: ExecuteClaimedRunOptions): Prom
       let cancelRequested = snapshot?.cancel_requested === true;
       if (kind === "canceled") cancelRequested = true;
       const usage = session?.usage?.();
-      const usageField = usage ? { usage } : {};
+      const lastUsage = session?.lastUsage?.();
+      const usageField = {
+        ...(usage ? { usage } : {}),
+        ...(lastUsage ? { last_usage: lastUsage } : {}),
+      };
 
       if (cancelRequested) {
         try {

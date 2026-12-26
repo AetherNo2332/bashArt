@@ -87,6 +87,8 @@ export interface AgentTransport {
   openSession(declaration: AgentPanelDeclaration, signal?: AbortSignal): Promise<AgentSessionSnapshot>
   /** 按指定 sessionId 加载会话快照；404/403 须直接抛错，不伪造空会话。 */
   loadSession?(sessionId: string, signal?: AbortSignal): Promise<AgentSessionSnapshot>
+  /** 一次性读取会话上下文用量（run 终态后按需刷新，不走轮询）。 */
+  getContext?(sessionId: string, signal?: AbortSignal): Promise<AgentContextUsage>
   /** 一次性读取会话轨迹统计与行（用于切到轨迹视图或 run 终态后按需刷新）。 */
   getTrace?(sessionId: string, signal?: AbortSignal): Promise<{ stats: AgentTraceStats; rows: AgentTraceRow[] }>
   /** 提交一条运行请求。 */

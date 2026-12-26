@@ -627,6 +627,12 @@ export class LocalRuntimeBridge implements RunBridge {
         cached_tokens?: number;
         cache_write_tokens?: number;
       };
+      last_usage?: {
+        input_tokens: number;
+        output_tokens: number;
+        cached_tokens?: number;
+        cache_write_tokens?: number;
+      };
     },
     signal?: AbortSignal,
   ): Promise<TerminalResult> {
@@ -649,6 +655,16 @@ export class LocalRuntimeBridge implements RunBridge {
               outputTokens: input.usage.output_tokens,
               ...(input.usage.cached_tokens !== undefined ? { cachedTokens: input.usage.cached_tokens } : {}),
               ...(input.usage.cache_write_tokens !== undefined ? { cacheWriteTokens: input.usage.cache_write_tokens } : {}),
+            },
+          }
+        : {}),
+      ...(input.last_usage
+        ? {
+            lastUsage: {
+              inputTokens: input.last_usage.input_tokens,
+              outputTokens: input.last_usage.output_tokens,
+              ...(input.last_usage.cached_tokens !== undefined ? { cachedTokens: input.last_usage.cached_tokens } : {}),
+              ...(input.last_usage.cache_write_tokens !== undefined ? { cacheWriteTokens: input.last_usage.cache_write_tokens } : {}),
             },
           }
         : {}),

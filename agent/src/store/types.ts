@@ -310,6 +310,8 @@ export interface TerminalInput {
   errorMessage?: string;
   errorRetryable?: boolean;
   usage?: TerminalUsage;
+  /** Last completed model step's provider usage (not a run sum); drives context occupancy. */
+  lastUsage?: TerminalUsage;
   /** Optional reason recorded for the control-Task release (defaults to errorMessage/status). */
   reason?: string;
 }

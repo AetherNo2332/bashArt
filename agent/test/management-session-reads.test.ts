@@ -822,3 +822,92 @@ test('session transcript: projects model_id and reasoning_level on user messages
   assert.equal('model_id' in page.json.messages[1], false);
   assert.equal('reasoning_level' in page.json.messages[1], false);
 });
+
+test('session context: multi-step run uses terminal last_usage when no checkpoint exists', async (t) => {
+  const h = await createHarness(t);
+  const headers = alice();
+  h.env.clock.set(new Date('2026-12-17T12:50:00.000Z'));
+  const sent = await sendViaHttp(h, headers, 'last-usage-m1', 'inspect');
+  const seeded = await startRun(h, {
+    sessionId: sent.sessionId,
+    messageId: sent.messageId,
+    runId: 'run-last-usage',
+    model: 'model-x',
+    contextWindow: 10000,
+  });
+  await h.env.store.runs.appendRunEvent(
+    seeded.guard,
+    'alice',
+    'run-last-usage',
+    'tool_call',
+    JSON.stringify({ call_id: 'c1', name: 'skill.file.read' }),
+  );
+  await h.env.store.runs.appendRunEvent(
+    seeded.guard,
+    'alice',
+    'run-last-usage',
+    'tool_result',
+    JSON.stringify({ call_id: 'c1', name: 'skill.file.read', status: 'ok', text: 'content' }),
+  );
+  await h.env.store.runs.finishRunTerminal(seeded.guard, 'alice', 'run-last-usage', {
+    status: 'succeeded',
+    usage: { inputTokens: 1164, outputTokens: 200, cachedTokens: 512 },
+    lastUsage: { inputTokens: 640, outputTokens: 80, cachedTokens: 512 },
+  });
+
+  const context = await request(h, 'GET', `/agent/sessions/${sent.sessionId}/context`, headers);
+  assert.equal(context.res.status, 200, context.res.body);
+  assert.deepEqual(context.json, {
+    session_id: sent.sessionId,
+    measured: true,
+    used: 640,
+    budget: 10000,
+    remaining: 9360,
+    cache_hit_ratio: 512 / 640,
+    source: 'provider',
+    run_id: 'run-last-usage',
+    model: { id: 'model-x', context_window: 10000, max_output_tokens: 100 },
+    usage: { input_tokens: 1164, output_tokens: 200, cached_tokens: 512 },
+  });
+});
+
+test('session context: checkpoint keeps estimate source while using last_usage cache ratio', async (t) => {
+  const h = await createHarness(t);
+  const headers = alice();
+  h.env.clock.set(new Date('2026-12-17T12:55:00.000Z'));
+  const sent = await sendViaHttp(h, headers, 'last-usage-cp-m1', 'compact');
+  const seeded = await startRun(h, {
+    sessionId: sent.sessionId,
+    messageId: sent.messageId,
+    runId: 'run-last-usage-cp',
+    model: 'model-x',
+    contextWindow: 10000,
+  });
+  await h.env.store.runs.appendRunEvent(
+    seeded.guard,
+    'alice',
+    'run-last-usage-cp',
+    'tool_call',
+    JSON.stringify({ call_id: 'c1', name: 'skill.file.read' }),
+  );
+  await h.env.store.runs.appendRunEvent(
+    seeded.guard,
+    'alice',
+    'run-last-usage-cp',
+    'checkpoint',
+    JSON.stringify({ tokens_before: 8000, tokens_after: 1200 }),
+  );
+  await h.env.store.runs.finishRunTerminal(seeded.guard, 'alice', 'run-last-usage-cp', {
+    status: 'succeeded',
+    usage: { inputTokens: 1500, outputTokens: 200, cachedTokens: 300 },
+    lastUsage: { inputTokens: 600, outputTokens: 80, cachedTokens: 300 },
+  });
+
+  const context = await request(h, 'GET', `/agent/sessions/${sent.sessionId}/context`, headers);
+  assert.equal(context.res.status, 200, context.res.body);
+  assert.equal(context.json.measured, true);
+  assert.equal(context.json.source, 'estimate');
+  assert.equal(context.json.used, 1200);
+  assert.equal(context.json.remaining, 8800);
+  assert.equal(context.json.cache_hit_ratio, 0.5);
+});

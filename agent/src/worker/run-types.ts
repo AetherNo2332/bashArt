@@ -14,4 +14,6 @@ export interface RunSession {
   dispose(): Promise<void>;
   /** Optional aggregate of model-step usage for terminal reporting. */
   usage?(): Usage | undefined;
+  /** Optional usage of the last completed model step (context occupancy reading). */
+  lastUsage?(): Usage | undefined;
 }

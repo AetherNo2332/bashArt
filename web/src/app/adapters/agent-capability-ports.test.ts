@@ -1469,4 +1469,53 @@ describe('createAgentCapabilityPorts', () => {
     await ports.transport.listSessions({ kind: 'drama_episode', id: 'episode-1' })
     expect(queries).toEqual([{ scope_type: 'drama_episode', scope_id: 'episode-1', limit: 100 }])
   })
+
+  test('getContext 映射 measured=true 与 measured=false', async () => {
+    let measured = true
+    const ports = createAgentCapabilityPorts(
+      makeManagement({
+        async getSessionContext(sessionId) {
+          expect(sessionId).toBe('s-ctx')
+          if (!measured) {
+            return {
+              session_id: sessionId,
+              measured: false,
+              used: 0,
+              budget: 0,
+              remaining: 0,
+              cache_hit_ratio: null,
+            }
+          }
+          return {
+            session_id: sessionId,
+            measured: true,
+            used: 455,
+            budget: 131072,
+            remaining: 130617,
+            cache_hit_ratio: 384 / 455,
+            source: 'provider',
+          }
+        },
+      }),
+      { accountScope: 'u1' },
+    )
+    expect(await ports.transport.getContext?.('s-ctx')).toEqual({
+      measured: true,
+      used: 455,
+      budget: 131072,
+      remaining: 130617,
+      cacheHitRatio: 384 / 455,
+      breakdown: [],
+      source: 'provider',
+    })
+    measured = false
+    expect(await ports.transport.getContext?.('s-ctx')).toEqual({
+      measured: false,
+      used: 0,
+      budget: 0,
+      remaining: 0,
+      cacheHitRatio: null,
+      breakdown: [],
+    })
+  })
 })

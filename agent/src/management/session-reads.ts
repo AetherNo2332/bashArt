@@ -330,9 +330,9 @@ function parseSnapshotModel(snapshotJson: string): SessionContextModelDTO | unde
   return { id, context_window: contextWindow, max_output_tokens: maxOutputTokens };
 }
 
-function parseUsage(payload: Record<string, unknown> | null): SessionUsageDTO | undefined {
+function parseUsageField(payload: Record<string, unknown> | null, field: string): SessionUsageDTO | undefined {
   if (payload === null) return undefined;
-  const raw = payload['usage'];
+  const raw = payload[field];
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const usage = raw as Record<string, unknown>;
   const input = usage['input_tokens'];
@@ -344,12 +344,18 @@ function parseUsage(payload: Record<string, unknown> | null): SessionUsageDTO | 
   return out;
 }
 
-function latestTerminalUsage(events: readonly RunEvent[]): { event: RunEvent; usage: SessionUsageDTO } | undefined {
+function latestTerminalUsage(
+  events: readonly RunEvent[],
+): { event: RunEvent; usage: SessionUsageDTO; lastUsage?: SessionUsageDTO } | undefined {
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index]!;
     if (event.kind !== 'terminal') continue;
-    const usage = parseUsage(parseJsonObject(event.payloadJson));
-    if (usage !== undefined) return { event, usage };
+    const payload = parseJsonObject(event.payloadJson);
+    const usage = parseUsageField(payload, 'usage');
+    if (usage !== undefined) {
+      const lastUsage = parseUsageField(payload, 'last_usage');
+      return { event, usage, ...(lastUsage !== undefined ? { lastUsage } : {}) };
+    }
   }
   return undefined;
 }
@@ -396,7 +402,7 @@ export function buildSessionContext(
   };
 
   let readingRun: Run | undefined;
-  let reading: { event: RunEvent; usage: SessionUsageDTO } | undefined;
+  let reading: { event: RunEvent; usage: SessionUsageDTO; lastUsage?: SessionUsageDTO } | undefined;
   for (let index = runs.length - 1; index >= 0; index -= 1) {
     const run = runs[index]!;
     const found = latestTerminalUsage(eventsByRun.get(run.id) ?? []);
@@ -419,7 +425,6 @@ export function buildSessionContext(
   const runEvents = eventsByRun.get(readingRun.id) ?? [];
   const checkpoint = latestCheckpoint(runEvents);
   if (checkpoint !== undefined) out.checkpoint = checkpoint;
-  const ratio = cacheHitRatio(reading.usage);
   const toolActivity = runEvents.some((event) => event.kind === 'tool_call' || event.kind === 'tool_result');
 
   if (!toolActivity && reading.usage.input_tokens > 0) {
@@ -428,7 +433,7 @@ export function buildSessionContext(
     out.budget = windowSize;
     out.used = reading.usage.input_tokens;
     out.remaining = Math.max(0, windowSize - reading.usage.input_tokens);
-    out.cache_hit_ratio = ratio;
+    out.cache_hit_ratio = cacheHitRatio(reading.usage);
     return out;
   }
   if (checkpoint !== undefined) {
@@ -437,7 +442,16 @@ export function buildSessionContext(
     out.budget = windowSize;
     out.used = checkpoint.tokens_after;
     out.remaining = Math.max(0, windowSize - checkpoint.tokens_after);
-    out.cache_hit_ratio = ratio;
+    out.cache_hit_ratio = cacheHitRatio(reading.lastUsage ?? reading.usage);
+    return out;
+  }
+  if (reading.lastUsage !== undefined && reading.lastUsage.input_tokens > 0) {
+    out.measured = true;
+    out.source = 'provider';
+    out.budget = windowSize;
+    out.used = reading.lastUsage.input_tokens;
+    out.remaining = Math.max(0, windowSize - reading.lastUsage.input_tokens);
+    out.cache_hit_ratio = cacheHitRatio(reading.lastUsage);
   }
   return out;
 }

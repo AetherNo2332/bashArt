@@ -703,6 +703,9 @@ export function createAgentCapabilityPorts(
     return loadSessionSnapshot(sessionId, signal)
   }
 
+  const getContext: NonNullable<AgentTransport['getContext']> = async (sessionId, signal) =>
+    toContextUsage(await management.getSessionContext(sessionId, signal))
+
   const getTrace: NonNullable<AgentTransport['getTrace']> = async (sessionId, signal) =>
     toSessionTrace(await management.getSessionTrace(sessionId, signal))
 
@@ -914,6 +917,7 @@ export function createAgentCapabilityPorts(
     // 真实端口误标成不可用。只有后端确实没有端点的轴逐个转发 fallback 的空实现。
     openSession,
     loadSession,
+    getContext,
     getTrace,
     sendMessage,
     subscribeEvents,

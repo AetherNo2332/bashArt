@@ -547,6 +547,7 @@
         "status": {"enum": ["succeeded", "failed", "canceled"]},
         "final_text": {"type": "string", "minLength": 1},
         "usage": {"$ref": "#/$defs/usage"},
+        "last_usage": {"$ref": "#/$defs/usage"},
         "error": {
           "type": "object",
           "additionalProperties": false,

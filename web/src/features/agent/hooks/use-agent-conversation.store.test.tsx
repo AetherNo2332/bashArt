@@ -585,4 +585,194 @@ describe('useAgentConversation store 注入', () => {
       host.remove()
     }
   })
+
+  test('跨 run 自动刷新 context：保持稳态不闪空、乱序不覆盖、失败保留读数、resetConversation 清空', async () => {
+    const { act, createElement } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { initI18n } = await import('@/i18n')
+    const { createAgentStore } = await import('../model/store')
+    const { useAgentConversation } = await import('./use-agent-conversation')
+    const { platformAdapter } = await import('../model/run-request/platform')
+    const { platformPanelDeclaration } = await import('../model/configs/platform')
+    await initI18n()
+
+    const resolvers: Array<{
+      resolve: (value: {
+        measured: boolean
+        used: number
+        budget: number
+        remaining: number
+        cacheHitRatio: number | null
+        breakdown: []
+        source?: 'provider' | 'estimate'
+      }) => void
+      reject: (reason?: unknown) => void
+      signal?: AbortSignal
+    }> = []
+    let runCounter = 0
+    const contextCalls: string[] = []
+
+    const transport: AgentTransport = {
+      async openSession() {
+        throw new Error('unused')
+      },
+      async sendMessage(_sessionId, request) {
+        runCounter += 1
+        return {
+          sessionId: 's-ctx-live',
+          messageId: `m-${runCounter}`,
+          runId: `r-${runCounter}`,
+          messages: [
+            {
+              id: `m-${runCounter}`,
+              kind: 'user',
+              author: 'user',
+              text: request.prompt,
+              reasoning: [],
+              toolCalls: [],
+              attachments: [],
+              createdAt: runCounter,
+            },
+          ],
+          conflicts: [],
+        }
+      },
+      async *subscribeEvents(_sessionId, _cursor, _signal, options) {
+        const rid = options?.runId ?? ''
+        yield { seq: 1, kind: 'text_delta', runId: rid, text: `reply-${rid}`, at: 1 }
+        yield { seq: 2, kind: 'terminal', runId: rid, status: 'succeeded', at: 2 }
+      },
+      async decideApproval() {},
+      async listModels() {
+        return []
+      },
+      async listSkills() {
+        return []
+      },
+      async listSessions() {
+        return []
+      },
+      getContext(sessionId, signal) {
+        contextCalls.push(sessionId)
+        return new Promise((resolve, reject) => {
+          resolvers.push({ resolve, reject, signal })
+        })
+      },
+    }
+
+    const store = createAgentStore()
+    const ports: AgentPorts = { transport, accountScope: 'u-1' }
+    let current!: ReturnType<typeof useAgentConversation>
+    function Harness() {
+      current = useAgentConversation({
+        ports,
+        adapter: platformAdapter,
+        declaration: platformPanelDeclaration,
+        store,
+      })
+      return null
+    }
+    const host = win.document.createElement('div')
+    win.document.body.appendChild(host)
+    const root = createRoot(host as unknown as HTMLDivElement)
+    try {
+      await act(async () => {
+        root.render(createElement(Harness))
+      })
+
+      // Run 1 finishes -> triggers getContext call #0
+      await act(async () => {
+        current.startPrompt('turn 1', { idempotencyKey: 'ctx-1' })
+      })
+      await waitFor(() => resolvers.length === 1)
+      expect(contextCalls).toEqual(['s-ctx-live'])
+
+      await act(async () => {
+        resolvers[0]!.resolve({
+          measured: true,
+          used: 392,
+          budget: 131072,
+          remaining: 130680,
+          cacheHitRatio: 0,
+          breakdown: [],
+          source: 'provider',
+        })
+      })
+      await waitFor(() => store.getState().context.used === 392)
+
+      // Run 2 starts and finishes -> previous reading stays intact while in flight
+      await act(async () => {
+        current.setDraft('turn 2')
+      })
+      await act(async () => {
+        current.send('queue')
+      })
+      await waitFor(() => resolvers.length === 2)
+      expect(store.getState().context.used).toBe(392)
+
+      // Run 3 finishes before Run 2 getContext resolves -> Run 2 signal is aborted and ignored
+      await act(async () => {
+        current.setDraft('turn 3')
+      })
+      await act(async () => {
+        current.send('queue')
+      })
+      await waitFor(() => resolvers.length === 3)
+      expect(resolvers[1]!.signal?.aborted).toBe(true)
+
+      await act(async () => {
+        resolvers[2]!.resolve({
+          measured: true,
+          used: 640,
+          budget: 131072,
+          remaining: 130432,
+          cacheHitRatio: 0.5,
+          breakdown: [],
+          source: 'provider',
+        })
+      })
+      await waitFor(() => store.getState().context.used === 640)
+
+      // Late stale response from Run 2 must not overwrite Run 3
+      await act(async () => {
+        resolvers[1]!.resolve({
+          measured: true,
+          used: 455,
+          budget: 131072,
+          remaining: 130617,
+          cacheHitRatio: 0.84,
+          breakdown: [],
+          source: 'provider',
+        })
+      })
+      expect(store.getState().context.used).toBe(640)
+
+      // Failing refresh keeps the last real reading
+      await act(async () => {
+        current.refreshContext()
+      })
+      await waitFor(() => resolvers.length === 4)
+      await act(async () => {
+        resolvers[3]!.reject(new Error('network down'))
+      })
+      expect(store.getState().context.used).toBe(640)
+
+      // resetConversation clears context and trace cleanly
+      store.getState().setTrace({ requests: 2, totalUsed: 1000, cacheHitRatio: 0.5 }, [
+        { id: 't1', modelId: 'm', used: 500, at: 1, phase: 'after' },
+      ])
+      await act(async () => {
+        current.resetConversation()
+      })
+      expect(store.getState().context.measured).toBe(false)
+      expect(store.getState().context.used).toBe(0)
+      expect(store.getState().traceStats.requests).toBe(0)
+      expect(store.getState().traceRows).toEqual([])
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+    }
+  })
 })

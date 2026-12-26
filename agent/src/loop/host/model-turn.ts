@@ -90,6 +90,7 @@ export interface HostModelTurn {
   modelTurn(input: ModelTurnInput, signal?: AbortSignal, callReasoning?: string): Promise<ModelTurnResult>;
   failure(): TerminalErrorInfo | undefined;
   usage(): WireUsage | undefined;
+  lastUsage(): WireUsage | undefined;
 }
 
 function waitUnlessAborted(ms: number, signal?: AbortSignal): Promise<void> {
@@ -279,6 +280,7 @@ export function createHostModelTurn(
   let nextStepIndex = context.firstStepIndex;
   let lastFailure: TerminalErrorInfo | undefined;
   let totalUsage: WireUsage | undefined;
+  let lastUsage: WireUsage | undefined;
 
   async function modelTurn(
     input: ModelTurnInput,
@@ -384,6 +386,7 @@ export function createHostModelTurn(
         accumulated.cache_write_tokens = (accumulated.cache_write_tokens ?? 0) + result.usage.cache_write_tokens;
       }
       totalUsage = accumulated;
+      lastUsage = { ...result.usage };
 
       const text = result.message.text;
       const parts: ContentPart[] = text !== "" ? [{ type: "text", text }] : [];
@@ -411,5 +414,6 @@ export function createHostModelTurn(
     modelTurn,
     failure: () => lastFailure,
     usage: () => (totalUsage ? { ...totalUsage } : undefined),
+    lastUsage: () => (lastUsage ? { ...lastUsage } : undefined),
   };
 }
