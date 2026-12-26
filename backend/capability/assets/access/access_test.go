@@ -39,6 +39,16 @@ func (f *fakeResolver) Resolve(_ context.Context, _ api.Resource) (api.LocationB
 	return f.backend, f.err
 }
 
+// nonNilExpiry dereferences a signed URL's non-nil expiry. The legacy
+// direct-link fallback returns ExpiresAt nil and must not reach this helper.
+func nonNilExpiry(t *testing.T, u api.ResolvedURL) time.Time {
+	t.Helper()
+	if u.ExpiresAt == nil {
+		t.Fatalf("expected a non-nil expiry timestamp, got nil (permanent direct link)")
+	}
+	return *u.ExpiresAt
+}
+
 type level struct {
 	bucket, endpoint, cdn string
 	ok                    bool
@@ -158,8 +168,8 @@ func TestSign_IsStableInsideOneWindowAndChangesAcrossWindows(t *testing.T) {
 	if c.URL == a.URL {
 		t.Fatal("URL did not change across signing windows")
 	}
-	if !c.ExpiresAt.Equal(windowStart.Add(15*time.Minute + time.Hour)) {
-		t.Fatalf("expiry = %v", c.ExpiresAt)
+	if got := nonNilExpiry(t, c); !got.Equal(windowStart.Add(15*time.Minute + time.Hour)) {
+		t.Fatalf("expiry = %v", got)
 	}
 }
 
@@ -195,11 +205,11 @@ func TestSign_AudienceLifetimesComeFromTheirOwnResolver(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sign for provider: %v", err)
 	}
-	if !browser.ExpiresAt.Equal(windowStart.Add(time.Hour)) {
-		t.Fatalf("browser expiry = %v, want the access lifetime", browser.ExpiresAt)
+	if got := nonNilExpiry(t, browser); !got.Equal(windowStart.Add(time.Hour)) {
+		t.Fatalf("browser expiry = %v, want the access lifetime", got)
 	}
-	if !provider.ExpiresAt.Equal(windowStart.Add(2 * time.Hour)) {
-		t.Fatalf("provider expiry = %v, want the provider lifetime", provider.ExpiresAt)
+	if got := nonNilExpiry(t, provider); !got.Equal(windowStart.Add(2 * time.Hour)) {
+		t.Fatalf("provider expiry = %v, want the provider lifetime", got)
 	}
 	if browser.URL == provider.URL {
 		t.Fatal("both audiences share one signed URL despite different lifetimes")
@@ -236,12 +246,12 @@ func TestSign_UnwiredLifetimesKeepThePolicyDefaults(t *testing.T) {
 		t.Fatalf("sign for provider: %v", err)
 	}
 	wantBrowser := windowStart.Add(time.Duration(api.DefaultAccessURLTTLSeconds) * time.Second)
-	if !browser.ExpiresAt.Equal(wantBrowser) {
-		t.Fatalf("browser expiry = %v, want %v", browser.ExpiresAt, wantBrowser)
+	if got := nonNilExpiry(t, browser); !got.Equal(wantBrowser) {
+		t.Fatalf("browser expiry = %v, want %v", got, wantBrowser)
 	}
 	wantProvider := windowStart.Add(time.Duration(api.DefaultProviderAccessURLTTLSeconds) * time.Second)
-	if !provider.ExpiresAt.Equal(wantProvider) {
-		t.Fatalf("provider expiry = %v, want %v", provider.ExpiresAt, wantProvider)
+	if got := nonNilExpiry(t, provider); !got.Equal(wantProvider) {
+		t.Fatalf("provider expiry = %v, want %v", got, wantProvider)
 	}
 }
 
@@ -277,11 +287,11 @@ func TestSign_NonPositiveLifetimeFallsBackToTheDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sign for provider: %v", err)
 	}
-	if !browser.ExpiresAt.Equal(windowStart.Add(time.Duration(api.DefaultAccessURLTTLSeconds) * time.Second)) {
-		t.Fatalf("browser expiry = %v, want the access default", browser.ExpiresAt)
+	if got := nonNilExpiry(t, browser); !got.Equal(windowStart.Add(time.Duration(api.DefaultAccessURLTTLSeconds) * time.Second)) {
+		t.Fatalf("browser expiry = %v, want the access default", got)
 	}
-	if !provider.ExpiresAt.Equal(windowStart.Add(time.Duration(api.DefaultProviderAccessURLTTLSeconds) * time.Second)) {
-		t.Fatalf("provider expiry = %v, want the provider default", provider.ExpiresAt)
+	if got := nonNilExpiry(t, provider); !got.Equal(windowStart.Add(time.Duration(api.DefaultProviderAccessURLTTLSeconds) * time.Second)) {
+		t.Fatalf("provider expiry = %v, want the provider default", got)
 	}
 }
 
@@ -522,7 +532,7 @@ func TestSign_BoundBackendSignsWithItsOwnPlacement(t *testing.T) {
 // A legacy unbound resource that keeps a permanent public URL recorded on its
 // facts row returns that stored direct link for both audiences, mirroring the
 // old site's `publicUrl || signed/proxied URL` order. The link carries no
-// signing token and no expiry (ExpiresAt stays zero).
+// signing token and no expiry (ExpiresAt stays nil, not a zero time).
 func TestSign_LegacyPublicURLIsTheDirectLinkFallback(t *testing.T) {
 	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
 	res := &fakeResources{rows: map[string]api.Resource{
@@ -544,8 +554,8 @@ func TestSign_LegacyPublicURLIsTheDirectLinkFallback(t *testing.T) {
 	if strings.Contains(browser.URL, "?d=") {
 		t.Fatalf("direct link must not carry a signing token: %s", browser.URL)
 	}
-	if !browser.ExpiresAt.IsZero() {
-		t.Fatalf("direct link expiry = %v, want zero (permanent)", browser.ExpiresAt)
+	if browser.ExpiresAt != nil {
+		t.Fatalf("direct link expiry = %v, want nil (permanent)", *browser.ExpiresAt)
 	}
 
 	provider, err := inner.SignForProvider(ctx, "u1", "r1", "file")
@@ -554,6 +564,9 @@ func TestSign_LegacyPublicURLIsTheDirectLinkFallback(t *testing.T) {
 	}
 	if provider.URL != "https://cdn.example.com/permanent/r1" {
 		t.Fatalf("provider URL = %q, want the stored public link", provider.URL)
+	}
+	if provider.ExpiresAt != nil {
+		t.Fatalf("provider direct link expiry = %v, want nil (permanent)", *provider.ExpiresAt)
 	}
 }
 

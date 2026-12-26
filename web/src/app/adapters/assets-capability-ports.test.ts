@@ -169,6 +169,28 @@ describe('assets capability → domain ports', () => {
     ).toEqual({ uploadKey: 'key-1', sizeBytes: 42 })
   })
 
+  test('access.resolve：legacy 直链 ExpiresAt=null 映射为 null；非法时间串 fail-safe 归 null（不回落 0 / 负 epoch）', async () => {
+    const legacy = makePorts({
+      resolve: async () => ({ URL: 'https://cdn.example/legacy/obj', ExpiresAt: null }),
+    })
+    await expect(
+      legacy.ports.access.resolve({ resourceId: 'res1', version: null }),
+    ).resolves.toEqual({
+      url: 'https://cdn.example/legacy/obj',
+      expiresAt: null,
+    })
+
+    const invalid = makePorts({
+      resolve: async () => ({ URL: 'https://cdn.example/bad', ExpiresAt: 'not-a-timestamp' }),
+    })
+    await expect(
+      invalid.ports.access.resolve({ resourceId: 'res1', version: null }),
+    ).resolves.toEqual({
+      url: 'https://cdn.example/bad',
+      expiresAt: null,
+    })
+  })
+
   test('catalog.list 走 /assets/resources 并按真实 Resource 字段诚实映射；缺失字段为空 / null / 0', async () => {
     const calls: Array<{ filter?: Record<string, unknown> }> = []
     const { ports } = makePorts({

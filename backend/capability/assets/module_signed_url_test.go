@@ -53,6 +53,16 @@ func signedURLModule(t *testing.T, store *signedURLPolicyStore) (*Module, *contr
 	return module, fake
 }
 
+// nonNilExpiry dereferences a signed URL's non-nil expiry; the legacy direct-link
+// fallback returns ExpiresAt nil and must not reach this helper.
+func nonNilExpiry(t *testing.T, u api.ResolvedURL) time.Time {
+	t.Helper()
+	if u.ExpiresAt == nil {
+		t.Fatalf("expected a non-nil expiry timestamp, got nil (permanent direct link)")
+	}
+	return *u.ExpiresAt
+}
+
 // The two signed-URL audiences follow their own policy leaf, and the document is
 // read on every sign call: a policy edit applies to the next URL without a new
 // module.
@@ -69,15 +79,15 @@ func TestResolveURL_LifetimesFollowThePolicyAtCallTime(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve url: %v", err)
 	}
-	if want := now.Add(time.Hour); !browser.ExpiresAt.Equal(want) {
-		t.Fatalf("browser expiry = %v, want %v (access_url_ttl_seconds)", browser.ExpiresAt, want)
+	if got := nonNilExpiry(t, browser); !got.Equal(now.Add(time.Hour)) {
+		t.Fatalf("browser expiry = %v, want %v (access_url_ttl_seconds)", got, now.Add(time.Hour))
 	}
 	provider, err := module.ResolveProviderURL(ctx, "u1", "r1", "file")
 	if err != nil {
 		t.Fatalf("resolve provider url: %v", err)
 	}
-	if want := now.Add(2 * time.Hour); !provider.ExpiresAt.Equal(want) {
-		t.Fatalf("provider expiry = %v, want %v (provider_access_url_ttl_seconds)", provider.ExpiresAt, want)
+	if got := nonNilExpiry(t, provider); !got.Equal(now.Add(2 * time.Hour)) {
+		t.Fatalf("provider expiry = %v, want %v (provider_access_url_ttl_seconds)", got, now.Add(2*time.Hour))
 	}
 	if browser.URL == provider.URL {
 		t.Fatal("both audiences share one signed URL despite different lifetimes")
@@ -90,14 +100,14 @@ func TestResolveURL_LifetimesFollowThePolicyAtCallTime(t *testing.T) {
 	if browser, err = module.ResolveURL(ctx, "u1", "r1", "file"); err != nil {
 		t.Fatalf("resolve url after edit: %v", err)
 	}
-	if want := now.Add(2 * time.Hour); !browser.ExpiresAt.Equal(want) {
-		t.Fatalf("browser expiry after edit = %v, want %v", browser.ExpiresAt, want)
+	if got := nonNilExpiry(t, browser); !got.Equal(now.Add(2 * time.Hour)) {
+		t.Fatalf("browser expiry after edit = %v, want %v", got, now.Add(2*time.Hour))
 	}
 	if provider, err = module.ResolveProviderURL(ctx, "u1", "r1", "file"); err != nil {
 		t.Fatalf("resolve provider url after edit: %v", err)
 	}
-	if want := now.Add(time.Hour); !provider.ExpiresAt.Equal(want) {
-		t.Fatalf("provider expiry after edit = %v, want %v", provider.ExpiresAt, want)
+	if got := nonNilExpiry(t, provider); !got.Equal(now.Add(time.Hour)) {
+		t.Fatalf("provider expiry after edit = %v, want %v", got, now.Add(time.Hour))
 	}
 }
 
@@ -113,15 +123,15 @@ func TestResolveURL_DefaultLifetimeKeepsTheQuarterWindow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve url: %v", err)
 	}
-	if want := base.Add(4 * time.Hour); !first.ExpiresAt.Equal(want) {
-		t.Fatalf("expiry = %v, want the %ds default", first.ExpiresAt, api.DefaultAccessURLTTLSeconds)
+	if got := nonNilExpiry(t, first); !got.Equal(base.Add(4 * time.Hour)) {
+		t.Fatalf("expiry = %v, want the %ds default", got, api.DefaultAccessURLTTLSeconds)
 	}
 	provider, err := module.ResolveProviderURL(ctx, "u1", "r1", "file")
 	if err != nil {
 		t.Fatalf("resolve provider url: %v", err)
 	}
-	if want := base.Add(time.Duration(api.DefaultProviderAccessURLTTLSeconds) * time.Second); !provider.ExpiresAt.Equal(want) {
-		t.Fatalf("provider expiry = %v, want the %ds default", provider.ExpiresAt, api.DefaultProviderAccessURLTTLSeconds)
+	if got := nonNilExpiry(t, provider); !got.Equal(base.Add(time.Duration(api.DefaultProviderAccessURLTTLSeconds) * time.Second)) {
+		t.Fatalf("provider expiry = %v, want the %ds default", got, api.DefaultProviderAccessURLTTLSeconds)
 	}
 
 	// Inside the 1 h window (ttl/4 = 1 h) the descriptor, and thus the URL and
@@ -132,7 +142,7 @@ func TestResolveURL_DefaultLifetimeKeepsTheQuarterWindow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve url inside the window: %v", err)
 	}
-	if inside.URL != first.URL || !inside.ExpiresAt.Equal(first.ExpiresAt) {
+	if inside.URL != first.URL || !nonNilExpiry(t, inside).Equal(nonNilExpiry(t, first)) {
 		t.Fatalf("URL moved inside one signing window:\n%s\n%s", first.URL, inside.URL)
 	}
 
@@ -145,8 +155,8 @@ func TestResolveURL_DefaultLifetimeKeepsTheQuarterWindow(t *testing.T) {
 	if next.URL == first.URL {
 		t.Fatal("URL did not change across signing windows")
 	}
-	if want := base.Add(5 * time.Hour); !next.ExpiresAt.Equal(want) {
-		t.Fatalf("next expiry = %v, want %v (one window past the previous expiry)", next.ExpiresAt, want)
+	if got := nonNilExpiry(t, next); !got.Equal(base.Add(5 * time.Hour)) {
+		t.Fatalf("next expiry = %v, want %v (one window past the previous expiry)", got, base.Add(5*time.Hour))
 	}
 }
 
@@ -162,14 +172,14 @@ func TestResolveURL_FallsBackToDefaultWhenThePolicyLoadFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve url: %v", err)
 	}
-	if want := now.Add(time.Duration(api.DefaultAccessURLTTLSeconds) * time.Second); !browser.ExpiresAt.Equal(want) {
-		t.Fatalf("browser expiry = %v, want %v", browser.ExpiresAt, want)
+	if got := nonNilExpiry(t, browser); !got.Equal(now.Add(time.Duration(api.DefaultAccessURLTTLSeconds) * time.Second)) {
+		t.Fatalf("browser expiry = %v, want %v", got, now.Add(time.Duration(api.DefaultAccessURLTTLSeconds)*time.Second))
 	}
 	provider, err := module.ResolveProviderURL(ctx, "u1", "r1", "file")
 	if err != nil {
 		t.Fatalf("resolve provider url: %v", err)
 	}
-	if want := now.Add(time.Duration(api.DefaultProviderAccessURLTTLSeconds) * time.Second); !provider.ExpiresAt.Equal(want) {
-		t.Fatalf("provider expiry = %v, want %v", provider.ExpiresAt, want)
+	if got := nonNilExpiry(t, provider); !got.Equal(now.Add(time.Duration(api.DefaultProviderAccessURLTTLSeconds) * time.Second)) {
+		t.Fatalf("provider expiry = %v, want %v", got, now.Add(time.Duration(api.DefaultProviderAccessURLTTLSeconds)*time.Second))
 	}
 }

@@ -146,10 +146,14 @@ export interface AssetsResourceScope {
   ID: string
 }
 
-/** 签出的稳定读 URL（后端 `ResolvedURL`）。 */
+/**
+ * 签出的稳定读 URL（后端 `ResolvedURL`）。
+ * `ExpiresAt`：signed URL 为有效 RFC3339 时间串；legacy 直链兜底时为 `null`（无有效期 / 永久）。
+ * 后端不再下发零值时间串；不用 `0` 哨兵表达永久。
+ */
 export interface AssetsResolvedURL {
   URL: string
-  ExpiresAt: string
+  ExpiresAt: string | null
 }
 
 /** 密封读描述符（后端 `access.Descriptor`），经 `?d=` 回读。 */

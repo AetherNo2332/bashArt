@@ -59,9 +59,9 @@ export interface AssetIngestPort {
   registerDirect(req: AssetIngestRequest, signal?: AbortSignal): Promise<AssetItem>
 }
 
-/** 访问解析：签出稳定读 URL；不回传裸 storageKey。 */
+/** 访问解析：签出稳定读 URL；不回传裸 storageKey。`expiresAt` 为过期 ms 时间戳；`null` 表示无有效期（legacy 永久直链）。 */
 export interface AssetAccessPort {
-  resolve(ref: AssetRef, signal?: AbortSignal): Promise<{ url: string; expiresAt: number }>
+  resolve(ref: AssetRef, signal?: AbortSignal): Promise<{ url: string; expiresAt: number | null }>
 }
 
 /**

@@ -133,8 +133,11 @@ type Reservation struct {
 	CreatedAt time.Time
 }
 
-// ResolvedURL is one signed read URL and the instant it stops working.
+// ResolvedURL is one read URL and the instant it stops working. ExpiresAt is
+// nil for the legacy direct-link fallback (a stored permanent address with no
+// signing token and no expiry); a signed URL carries the non-nil instant it
+// stops working.
 type ResolvedURL struct {
 	URL       string
-	ExpiresAt time.Time
+	ExpiresAt *time.Time
 }

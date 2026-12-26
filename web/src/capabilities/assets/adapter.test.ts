@@ -57,6 +57,16 @@ describe('capabilities/assets adapter', () => {
     expect(calls[1]?.input).toContain('d=tok')
   })
 
+  test('resolve 对 legacy 直链兜底原样返回 ExpiresAt: null（无有效期 / 永久）', async () => {
+    const resolved = { URL: 'https://cdn.example/legacy/obj', ExpiresAt: null }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, resolved))
+    const adapter = makeAdapter(fetchImpl)
+
+    await expect(adapter.resolve('r1', 'file')).resolves.toEqual(resolved)
+    expect(calls[0]?.input).toContain('resource_id=r1')
+    expect(calls[0]?.input).toContain('mode=file')
+  })
+
   test('reserve 预留上传额度，201 解包 {reservation}', async () => {
     const reservation = {
       ID: 'rs1',

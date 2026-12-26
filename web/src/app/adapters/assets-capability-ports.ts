@@ -316,8 +316,11 @@ export function createAssetsCapabilityPorts(
           throw new Error('assets access.resolve requires a non-empty resourceId')
         }
         const resolved = await assets.resolve(ref.resourceId, 'file', signal)
-        const expiresAt = Date.parse(resolved.ExpiresAt)
-        return { url: resolved.URL, expiresAt: Number.isFinite(expiresAt) ? expiresAt : 0 }
+        // legacy 直链兜底 `ExpiresAt === null`（无有效期 / 永久）原样保留 null；合法时间串按
+        // `Date.parse` 取有限 ms；非法 / 空串 / 零值时间串 fail-safe 归 null。不保留旧的
+        // 零值时间 → 0 哨兵语义，也不把 null 转成 0 / 负 epoch。
+        const expiresAt = resolved.ExpiresAt === null ? null : parseTimestamp(resolved.ExpiresAt)
+        return { url: resolved.URL, expiresAt }
       },
     },
     ingest: {
