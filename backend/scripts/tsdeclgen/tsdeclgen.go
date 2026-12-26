@@ -139,16 +139,26 @@ func Generate(cfg Config) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(roots) == 0 {
-		return nil, fmt.Errorf("tsdeclgen: surface package %q references no api type from %q", cfg.SurfaceDir, cfg.APIPkg)
-	}
 	rootSet := map[string]bool{}
 	for _, r := range roots {
 		rootSet[r] = true
 	}
+	// Gated enum types are a closed vocabulary declared as an interface
+	// signature or constant reference, not a tagged wire struct field. They are
+	// materialized as roots even when no surface handler references them, still
+	// sourced solely from the api package declaration and deduped against the
+	// surface-referenced roots.
+	for _, name := range apiPkg.order {
+		if td, ok := apiPkg.decls[name]; ok && td.kind == declEnum && !rootSet[name] {
+			rootSet[name] = true
+		}
+	}
+	if len(rootSet) == 0 {
+		return nil, fmt.Errorf("tsdeclgen: surface package %q references no api type from %q", cfg.SurfaceDir, cfg.APIPkg)
+	}
 	// Roots follow the api package declaration order; handler reference order
 	// is not a contract ordering.
-	orderedRoots := make([]string, 0, len(roots))
+	orderedRoots := make([]string, 0, len(rootSet))
 	for _, name := range apiPkg.order {
 		if rootSet[name] {
 			orderedRoots = append(orderedRoots, name)

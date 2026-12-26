@@ -214,6 +214,12 @@ func (g *notifyGateway) Query(_ context.Context, _ paymentapi.PaymentOrder) (pay
 	return paymentapi.PaymentOrder{}, nil
 }
 
+// Close reports unsupported: this fixture gateway has no upstream cancel
+// endpoint. The capability proceeds with the local close on ErrUnsupportedOperation.
+func (g *notifyGateway) Close(_ context.Context, _ paymentapi.PaymentOrder) error {
+	return paymentapi.ErrUnsupportedOperation
+}
+
 func (g *notifyGateway) nextSeq() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()

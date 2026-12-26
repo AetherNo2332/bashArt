@@ -20,6 +20,15 @@ func Unsupported(detail string) error {
 	return fmt.Errorf("%w: %s: %w", api.ErrGatewayUnavailable, detail, ErrUnsupported)
 }
 
+// UnsupportedOperation marks an operation the channel protocol does not
+// provide (for example a close on a channel without a cancel endpoint). It is
+// classified as api.ErrUnsupportedOperation so the capability proceeds past
+// the unsupported upstream stage instead of failing closed; it keeps the
+// ErrUnsupported marker alongside the api sentinel.
+func UnsupportedOperation(detail string) error {
+	return fmt.Errorf("%w: %s: %w", api.ErrUnsupportedOperation, detail, ErrUnsupported)
+}
+
 // SignatureInvalid wraps api.ErrSignatureInvalid with a diagnostic detail.
 func SignatureInvalid(detail string) error {
 	return fmt.Errorf("%w: %s", api.ErrSignatureInvalid, detail)

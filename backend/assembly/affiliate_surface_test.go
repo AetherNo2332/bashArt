@@ -228,6 +228,12 @@ func (affiliateTestGateway) Query(context.Context, paymentapi.PaymentOrder) (pay
 	return paymentapi.PaymentOrder{}, nil
 }
 
+// Close reports unsupported: this scripted gateway has no upstream cancel
+// endpoint. The capability proceeds with the local close on ErrUnsupportedOperation.
+func (affiliateTestGateway) Close(context.Context, paymentapi.PaymentOrder) error {
+	return paymentapi.ErrUnsupportedOperation
+}
+
 // TestAffiliate_PaymentCommissionEndToEnd proves the cross-capability seam on a
 // real migrated SQLite file: paid callback -> payment checkout -> billing
 // top-up credit -> injected commission adapter -> affiliate commission record

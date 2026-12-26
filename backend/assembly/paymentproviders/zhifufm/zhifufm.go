@@ -200,6 +200,13 @@ func (g *gateway) Query(context.Context, api.PaymentOrder) (api.PaymentOrder, er
 	return api.PaymentOrder{}, common.Unsupported("zhifufm-pay has no query endpoint")
 }
 
+// Close: ZhiFuFM exposes no cancel endpoint; the old stub fabricated a closed
+// state without calling upstream, which this adapter never does. The operation
+// is reported unsupported so the capability proceeds with the local close.
+func (g *gateway) Close(context.Context, api.PaymentOrder) error {
+	return common.UnsupportedOperation("zhifufm-pay has no cancel endpoint")
+}
+
 // Settlements fails closed: ZhiFuFM offers no trade bill endpoint.
 func (g *gateway) Settlements(context.Context, string) ([]api.PaymentOrder, error) {
 	return nil, common.Unsupported("zhifufm-pay has no trade bill endpoint")

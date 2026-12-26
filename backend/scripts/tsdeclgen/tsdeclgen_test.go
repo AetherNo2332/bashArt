@@ -681,6 +681,101 @@ type Root struct {
 	}
 }
 
+// TestEnumUnreferencedStillEmitted pins the gated-enum root rule: a //
+// tsdeclgen:enum named string type is materialized as a TS literal union plus
+// const array even when no tagged wire struct or surface handler references it
+// (interface signature / constant reference vocabulary), and it appears only
+// once.
+func TestEnumUnreferencedStillEmitted(t *testing.T) {
+	contract := `package api
+
+// tsdeclgen:enum render a TS literal union and const array.
+type ResultKind string
+
+const (
+	ResultKindMatched      ResultKind = "matched"
+	ResultKindMissingOrder ResultKind = "missing_order"
+)
+
+type Root struct {
+	Name string ` + "`json:\"name\"`" + `
+}
+`
+	got, err := generateFixture(t, defaultFiles(contract, "Root"), "capability/demo/api", "capability/demo/surface/http")
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	artifact := string(got)
+	for _, want := range []string{
+		"export interface Root {",
+		"export type ResultKind = 'matched' | 'missing_order'",
+		"export const RESULT_KIND_OPERATIONS = ['matched', 'missing_order'] as const",
+	} {
+		if !strings.Contains(artifact, want) {
+			t.Fatalf("artifact missing %q:\n%s", want, artifact)
+		}
+	}
+	if strings.Count(artifact, "export type ResultKind =") != 1 {
+		t.Fatalf("unreferenced gated enum must be emitted once:\n%s", artifact)
+	}
+}
+
+// TestEnumReferencedAndAutoAddedDeduped pins that a gated enum already reached
+// through a tagged wire struct is not duplicated when also collected as a root.
+func TestEnumReferencedAndAutoAddedDeduped(t *testing.T) {
+	contract := `package api
+
+// tsdeclgen:enum render a TS literal union and const array.
+type CallLogOperation string
+
+const (
+	OperationCreate CallLogOperation = "create"
+	OperationPoll   CallLogOperation = "poll"
+)
+
+type Root struct {
+	Operation CallLogOperation ` + "`json:\"operation\"`" + `
+}
+`
+	got, err := generateFixture(t, defaultFiles(contract, "Root"), "capability/demo/api", "capability/demo/surface/http")
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	artifact := string(got)
+	if strings.Count(artifact, "export type CallLogOperation =") != 1 {
+		t.Fatalf("gated enum must not be duplicated:\n%s", artifact)
+	}
+	if strings.Count(artifact, "export const CALL_LOG_OPERATIONS") != 1 {
+		t.Fatalf("gated enum const array must not be duplicated:\n%s", artifact)
+	}
+}
+
+// TestUnreferencedUndirectedTypeSkipped keeps the legacy rule: a defined string
+// type without the tsdeclgen:enum directive is never added as a root, even when
+// it carries constants and the surface references only the wire struct.
+func TestUnreferencedUndirectedTypeSkipped(t *testing.T) {
+	contract := `package api
+
+type Status string
+
+const StatusHealthy Status = "healthy"
+
+type Root struct {
+	Name string ` + "`json:\"name\"`" + `
+}
+`
+	got, err := generateFixture(t, defaultFiles(contract, "Root"), "capability/demo/api", "capability/demo/surface/http")
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	artifact := string(got)
+	for _, forbidden := range []string{"export type Status =", "STATUS_OPERATIONS"} {
+		if strings.Contains(artifact, forbidden) {
+			t.Fatalf("artifact must not render undirected type %q:\n%s", forbidden, artifact)
+		}
+	}
+}
+
 // TestEnumDirectiveRequired keeps the legacy byte-stable mapping: a defined
 // string type with a const block but no tsdeclgen:enum directive still renders
 // as the plain string scalar, so pre-existing artifacts are unchanged.

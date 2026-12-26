@@ -389,6 +389,25 @@ func (g *gateway) Query(ctx context.Context, order api.PaymentOrder) (api.Paymen
 	return result, nil
 }
 
+// Close cancels the upstream Native checkout via the V3 close endpoint. A
+// 404 (order already closed or unknown to the provider) is treated as closed;
+// transport/upstream failures propagate as ErrGatewayUnavailable and this
+// method never invents a cancelled state.
+func (g *gateway) Close(ctx context.Context, order api.PaymentOrder) error {
+	no := common.MerchantOrderNo(order)
+	if no == "" {
+		return fmt.Errorf("%w: missing provider order id", api.ErrInvalidRequest)
+	}
+	path := "/v3/pay/transactions/out-trade-no/" + url.PathEscape(no) + "/close"
+	if err := g.do(ctx, http.MethodPost, path, map[string]string{"mchid": g.mchID}, nil); err != nil {
+		if errors.Is(err, errOrderNotFound) {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
 // Settlements downloads the SUCCESS trade bill for one day and checks SHA1.
 func (g *gateway) Settlements(ctx context.Context, day string) ([]api.PaymentOrder, error) {
 	path := "/v3/bill/tradebill?bill_date=" + url.QueryEscape(day) + "&bill_type=SUCCESS"

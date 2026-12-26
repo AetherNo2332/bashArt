@@ -171,3 +171,11 @@ func TestQueryAndUnsupportedSettlements(t *testing.T) {
 		t.Fatalf("Settlements must fail closed: %v", err)
 	}
 }
+
+func TestCloseUnsupported(t *testing.T) {
+	g := newGateway(t, nil, nil)
+	err := g.Close(context.Background(), api.PaymentOrder{ProviderOrderID: "xh-uns"})
+	if !errors.Is(err, api.ErrUnsupportedOperation) || !errors.Is(err, common.ErrUnsupported) {
+		t.Fatalf("Close unsupported = %v", err)
+	}
+}

@@ -318,6 +318,24 @@ func (g *gateway) Query(ctx context.Context, order api.PaymentOrder) (api.Paymen
 	return result, nil
 }
 
+// Close cancels the upstream checkout via alipay.trade.close. An order the
+// provider never knew about (TRADE_NOT_EXIST) is treated as already closed;
+// any transport or upstream failure propagates through the call helper as
+// ErrGatewayUnavailable, and this method never invents a cancelled state.
+func (g *gateway) Close(ctx context.Context, order api.PaymentOrder) error {
+	no := common.MerchantOrderNo(order)
+	if no == "" {
+		return fmt.Errorf("%w: missing provider order id", api.ErrInvalidRequest)
+	}
+	if err := g.call(ctx, "alipay.trade.close", map[string]string{"out_trade_no": no}, nil); err != nil {
+		if errors.Is(err, errOrderNotFound) {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
 // Settlements downloads the day's trade bill (ZIP CSV in GBK) and filters out
 // refund, reversal and closed rows.
 func (g *gateway) Settlements(ctx context.Context, day string) ([]api.PaymentOrder, error) {

@@ -17,6 +17,11 @@ func TestTaskAndWorkbenchContractSuites(t *testing.T) {
 			return task.New(deps)
 		})
 	})
+	t.Run("task-overview", func(t *testing.T) {
+		taskcontract.RunOverview(t, func(deps taskapi.Deps) (*task.Module, error) {
+			return task.New(deps)
+		})
+	})
 	t.Run("workbench", func(t *testing.T) {
 		workbenchcontract.Run(t, func(deps workbenchapi.Deps) (workbenchapi.Service, error) {
 			return workbench.New(deps)
