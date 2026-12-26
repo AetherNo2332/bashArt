@@ -35,6 +35,8 @@
  * - 本文件只放纯类型 + 错误分类常量，不含 IO / 浏览器 API。
  */
 
+import type { ResultKind } from './generated/contracts'
+
 // ---------------------------------------------------------------------------
 // 错误分类
 // ---------------------------------------------------------------------------
@@ -52,6 +54,7 @@
  * | 未知路由 | 404 | payment.route | route |
  * | ErrNotFound / ErrChannelNotFound | 404 | payment.not_found / payment.channel_not_found | not_found |
  * | ErrIllegalTransition / ErrVersionConflict | 409 | payment.illegal_transition / payment.version_conflict | conflict |
+ * | ErrReconciliationRunning / ErrReconciliationFenced | 409 | payment.reconciliation_running / payment.reconciliation_fenced | conflict |
  * | ErrGatewayUnavailable | 502 | payment.provider_unavailable | unavailable |
  * | 方法不允许 | 405 | payment.method | method |
  * | ErrLimitExceeded | 429 | payment.limit_exceeded | too_many_requests |
@@ -79,6 +82,14 @@ export interface PaymentError {
   code: string
   message: string
 }
+
+// ---------------------------------------------------------------------------
+// 生成物转发：对账明细 kind 闭包词表（真源 `./generated/contracts.ts`，
+// 后端 `api.ResultKind`；本文件不手写第二份枚举清单）
+// ---------------------------------------------------------------------------
+
+export type { ResultKind }
+export { RESULT_KIND_OPERATIONS } from './generated/contracts'
 
 // ---------------------------------------------------------------------------
 // 管理员读面 DTO（wire 形状，字段名与后端 api struct 导出字段逐字一致）
@@ -132,15 +143,34 @@ export interface OrderPage {
   PageSize: number
 }
 
-/** 一条对账批次头（后端 `api.ReconciliationRun`）。 */
+/**
+ * 一条对账批次头（后端 `api.ReconciliationRun`）。
+ *
+ * 生命周期字段描述当前 attempt：`AttemptCount` 为该行已吸收的认领次数；
+ * `StartedAt` / `LeaseExpiresAt` / `FinishedAt` 为后端 `time.Time` 编码的
+ * RFC3339 时间串（零值由后端原样编码）；`FailureCode` / `FailureSummary` 仅
+ * 失败态非空，前端不解析 `FailureCode` 做分支。
+ */
 export interface ReconciliationRun {
   ID: string
   Day: string
+  /** 对账所拉取结算的渠道（后端 `ReconciliationRun.Provider`）。 */
+  Provider: string
   Status: string
   Checked: number
   Mismatched: number
-  /** 对账所拉取结算的渠道（后端 `ReconciliationRun.Provider`）。 */
-  Provider: string
+  /** 该行已吸收的认领次数（后端 `AttemptCount` int64）。 */
+  AttemptCount: number
+  /** 当前 attempt 起始时刻（后端 `StartedAt`）。 */
+  StartedAt: string
+  /** 当前租约过期时刻（后端 `LeaseExpiresAt`）。 */
+  LeaseExpiresAt: string
+  /** 当前 attempt 结束时刻（后端 `FinishedAt`）；未终态为零值串。 */
+  FinishedAt: string
+  /** 失败分类码（后端 `ReconciliationFailureCode` 词表）；成功态为空串。 */
+  FailureCode: string
+  /** 截断后的失败摘要；不含敏感渠道值。 */
+  FailureSummary: string
   CreatedAt: string
 }
 
@@ -167,7 +197,8 @@ export interface ReconciliationItem {
   ID: string
   RunID: string
   PaymentOrderID: string
-  Kind: string
+  /** 明细分类词表（后端 `api.ResultKind`，生成物闭包联合）。 */
+  Kind: ResultKind
   Detail: string
   CreatedAt: string
 }

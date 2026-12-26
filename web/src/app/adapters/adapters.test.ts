@@ -2000,7 +2000,7 @@ describe('payment → admin 端口翻译', () => {
         if (listReconciliationsError) throw listReconciliationsError
         return {
           Runs: [
-            { ID: 'run-1', Day: '2026-12-17', Status: 'done', Checked: 3, Mismatched: 0, Provider: 'testpay', CreatedAt: '2026-12-18T00:00:00Z' },
+            { ID: 'run-1', Day: '2026-12-17', Status: 'done', Checked: 3, Mismatched: 0, Provider: 'testpay', AttemptCount: 1, StartedAt: '2026-12-18T00:00:00Z', LeaseExpiresAt: '2026-12-18T00:10:00:00Z', FinishedAt: '2026-12-18T00:01:00Z', FailureCode: '', FailureSummary: '', CreatedAt: '2026-12-18T00:00:00Z' },
           ],
           Total: 1,
           Page: 1,

@@ -96,7 +96,23 @@ describe('capabilities/payment adapter', () => {
   test('listReconciliations 打 /payment/admin/reconciliations 并解码批次页', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {
-        Runs: [{ ID: 'run-1', Day: '2026-12-17', Status: 'done', Checked: 3, Mismatched: 0, CreatedAt: '2026-12-18T00:00:00Z' }],
+        Runs: [
+          {
+            ID: 'run-1',
+            Day: '2026-12-17',
+            Status: 'done',
+            Checked: 3,
+            Mismatched: 0,
+            Provider: 'testpay',
+            AttemptCount: 1,
+            StartedAt: '2026-12-18T00:00:00Z',
+            LeaseExpiresAt: '2026-12-18T00:10:00:00Z',
+            FinishedAt: '2026-12-18T00:01:00Z',
+            FailureCode: '',
+            FailureSummary: '',
+            CreatedAt: '2026-12-18T00:00:00Z',
+          },
+        ],
         Total: 1,
         Page: 1,
         PageSize: 5,
@@ -107,6 +123,12 @@ describe('capabilities/payment adapter', () => {
     const page = await adapter.listReconciliations({ status: 'done', page: 1, page_size: 5 })
 
     expect(page.Runs?.[0]?.ID).toBe('run-1')
+    expect(page.Runs?.[0]?.AttemptCount).toBe(1)
+    expect(page.Runs?.[0]?.StartedAt).toBe('2026-12-18T00:00:00Z')
+    expect(page.Runs?.[0]?.LeaseExpiresAt).toBe('2026-12-18T00:10:00:00Z')
+    expect(page.Runs?.[0]?.FinishedAt).toBe('2026-12-18T00:01:00Z')
+    expect(page.Runs?.[0]?.FailureCode).toBe('')
+    expect(page.Runs?.[0]?.FailureSummary).toBe('')
     expect(page.Total).toBe(1)
     expect(calls[0]?.input).toBe('/payment/admin/reconciliations?status=done&page=1&page_size=5')
   })
@@ -173,6 +195,9 @@ describe('capabilities/payment adapter', () => {
       [404, 'payment.route', 'route'],
       [405, 'payment.method', 'method'],
       [409, 'payment.illegal_transition', 'conflict'],
+      [409, 'payment.version_conflict', 'conflict'],
+      [409, 'payment.reconciliation_running', 'conflict'],
+      [409, 'payment.reconciliation_fenced', 'conflict'],
       [429, 'payment.limit_exceeded', 'too_many_requests'],
       [502, 'payment.provider_unavailable', 'unavailable'],
       [503, 'payment.unavailable', 'unavailable'],

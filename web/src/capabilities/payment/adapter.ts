@@ -106,6 +106,8 @@ function classify(code: string, status: number, message: string): PaymentError {
       break
     case 'payment.illegal_transition':
     case 'payment.version_conflict':
+    case 'payment.reconciliation_running':
+    case 'payment.reconciliation_fenced':
       kind = 'conflict'
       break
     case 'payment.method':

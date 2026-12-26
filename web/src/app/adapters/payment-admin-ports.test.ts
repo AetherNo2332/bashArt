@@ -161,6 +161,12 @@ describe('payment → admin 端口读轴 query 透传', () => {
                 Checked: 3,
                 Mismatched: 0,
                 Provider: 'testpay',
+                AttemptCount: 1,
+                StartedAt: '2026-12-18T00:00:00Z',
+                LeaseExpiresAt: '2026-12-18T00:10:00:00Z',
+                FinishedAt: '2026-12-18T00:01:00:00Z',
+                FailureCode: '',
+                FailureSummary: '',
                 CreatedAt: '2026-12-18T00:00:00Z',
               },
             ],
@@ -213,7 +219,7 @@ describe('payment → admin 端口读轴 query 透传', () => {
                 ID: 'item-1',
                 RunID: 'run-1',
                 PaymentOrderID: 'order-1',
-                Kind: 'mismatched',
+                Kind: 'amount_mismatch',
                 Detail: 'amount diff',
                 CreatedAt: '2026-12-18T00:00:00Z',
               },
@@ -225,18 +231,18 @@ describe('payment → admin 端口读轴 query 透传', () => {
         },
       }),
     )
-    const query: AdminPaymentReconciliationItemQuery = { result: 'mismatched', page: 2, pageSize: 5 }
+    const query: AdminPaymentReconciliationItemQuery = { result: 'amount_mismatch', page: 2, pageSize: 5 }
 
     const page = await ports.listPaymentReconciliationItems('run-1', query)
 
     expect(calls).toEqual([
-      { runId: 'run-1', query: { result: 'mismatched', page: 2, page_size: 5 } },
+      { runId: 'run-1', query: { result: 'amount_mismatch', page: 2, page_size: 5 } },
     ])
     expect(page).toEqual({
       rows: [
         {
           order: 'order-1',
-          kind: 'mismatched',
+          kind: 'amount_mismatch',
           reference: 'item-1',
           time: '2026-12-18T00:00:00Z',
           memo: 'amount diff',
