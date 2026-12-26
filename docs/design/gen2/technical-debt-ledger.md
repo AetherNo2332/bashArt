@@ -60,7 +60,7 @@ outputs 字段写入是 LWW 整体覆盖；CAS 只覆盖指针 currentOutputId�
 
 **状态**
 
-**已裁定 + 已施工收口（2026-12-27，R-02 → B；波 2 槽 6，提交 `df9945bf7`）**。用户 2026-12-27 拍板 B：outputs 带基线写入 `BaseVersion` CAS，对齐指针 `:178` 口径（裁定正文 `debt-rulings-2026-12-21.md` §7）。
+**已销·已关闭（已施工收口 2026-12-27，R-02 → B；波 2 槽 6，提交 `df9945bf7`）**。用户 2026-12-27 拍板 B：outputs 带基线写入 `BaseVersion` CAS，对齐指针 `:178` 口径（裁定正文 `debt-rulings-2026-12-21.md` §7）。LWW 尾巴（过期 outputs 仍追加生效、基线未在提交时冻结）单独接账为 `admin-handoff-2026-12-24.md` H-FOLLOW-15（待 canvas 域负责人裁；不重开本条）。
 
 落地口径（施工后实读）：上方「证据」为**修前快照**，下列行号为修后状态——
 - `backend/modules/canvas/writeback/writeback.go:135-137,169` — outputs `FieldWrite` 携带基线：`outputsBaseVersion = fieldVersion(snap, nodeID, nodeType, node.KeyOutputs)`（合并所依据的既有 `outputs[]` 行版本；`fieldVersion` 在 `:213-214`，无既有行则 0 = 未跟踪）。

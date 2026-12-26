@@ -722,7 +722,7 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 
 ---
 
-## OD-2026-12-23-19 · 波 1 施工回报：billing 金额边界校验 helper 的归属与去重（pricing / wallet 各一份；是否上移 `foundation/`）——已裁定（2026-12-27）· 按口径 C 移交施工
+## OD-2026-12-23-19 · 波 1 施工回报：billing 金额边界校验 helper 的归属与去重（pricing / wallet 各一份；是否上移 `foundation/`）——已裁定（2026-12-27）· 已销·已关闭（口径 C，波 2 `a8c34bc73` + `b189c5a31`）
 
 - **事项**：A5-04 金额 `int64` 上限与边界校验的落点。§7.2 选项 A 字面写「金额语义（非负 + 上限）由 billing 能力包在 `api/` 收口」，但波 1 施工中 `G1` 禁 `api/` 导出函数、`G5 DAG` 仅登记 `order→pricing` 边（无 `wallet→pricing` 边），校验最终落在 `billing/pricing` 与 `billing/wallet/internal` 两处各一份。需裁定 helper 的唯一归属。
 - **现象 / 证据（逐条实读，2026-12-27）**：
@@ -742,7 +742,7 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 - **结项条件（裁定后）**：DAG 边登记 + wallet 重复校验删除 + `go test ./capability/billing/... -count=1` 与 `go run ./scripts/arch --quiet` 绿。
 - **施工收口（2026-12-27 波 2）**：槽 3 `a8c34bc73` 删 wallet 重复校验改调 `pricing.CheckNonNegativeMicrocredits` / `CheckSignedMicrocredits`（`billing/wallet/internal/logic.go:282-283,297`）；槽 4 `b189c5a31` 加 `dag.txt:30` `billing wallet pricing`；`go test ./capability/billing/... -count=1`、`go run ./scripts/arch --quiet`（0 findings）、`--decl` 全绿。本条结项。
 
-## OD-2026-12-23-20 · 波 1 施工回报：`runtime_policy` 退场后策略键「只登记不执行」的残余口径（R-06）——已裁定（2026-12-27）· 按口径 C 执行
+## OD-2026-12-23-20 · 波 1 施工回报：`runtime_policy` 退场后策略键「只登记不执行」的残余口径（R-06）——已裁定（2026-12-27）· 已销·已关闭（口径 C，波 2 复核收口）
 
 - **事项**：OD-13 收口（`runtime_policy` 聚合键退场、`runtime-policy-allowlist.txt` 为空，`7ce653664`）之后，哪些策略键保留为正式策略并须有执行点、哪些属「只登记不执行」，尚无书面口径。销项核对记 R-06「待确认」。
 - **现象 / 证据（逐条实读，2026-12-27）**：
@@ -761,7 +761,7 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 - **结项条件（裁定后）**：identity 两键记录已收口；task / assets 执行点复核结论落账；只登记不执行项获标注。
 - **施工 / 复核收口（2026-12-27 波 2）**：三键逐键复核完毕，均有真实执行点，无「只登记不执行」项——identity `email_code_per_hour`（`identity/module.go:599,634`）、`login_ip_per_ten_minutes`（`module.go:520,715`），测试 `rate_policy_test.go:122,161,193,229`；task `active_task_limit`（`task/intake/intake.go:147,299-313`，`store/store.go:868` `ActiveCount`，测试 `intake_test.go:499,519,556,599`）；assets 运行时消费（`assembly/slice1.go:846,878-913` `StorageTuning`、`assembly/maintenance.go:405-423` recycle-bin retention、`assets/access/access.go:76-81,114` TTL 默认回落）。状态回写 `admin-handoff-2026-12-24.md` H-FOLLOW-12；本条结项。
 
-## OD-2026-12-23-21 · OPT-I-06 声明式路由表 + assembly 薄包装（R-01）——已裁定（2026-12-27）· 不立项，只登记债务
+## OD-2026-12-23-21 · OPT-I-06 声明式路由表 + assembly 薄包装（R-01）——已裁定（2026-12-27）· 不立项，只登记债务（维持债务登记，不销项）
 
 - **事项**：`opt-ledger-2026-12-25/02-implicit-invariants-structural.md:41-45` 的 OPT-I-06（四条未决点：声明表位置、78 处 `Routes.Handle` 迁移、`G5-ROUTE-AUTH` 改派生、73 个 assembly 测试夹具跟随）。
 - **裁定（2026-12-27，用户拍板 A）**：**不立项，只登记债务**；`G5-ROUTE-AUTH` 维持现状硬判（`backend/scripts/arch/rule.go` 注册表不变），route 注册继续在 `backend/assembly/*.go`。
