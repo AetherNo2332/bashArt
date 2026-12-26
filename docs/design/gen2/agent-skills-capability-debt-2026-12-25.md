@@ -39,3 +39,20 @@
 | **门禁类型** | 功能缺口为**软门禁**；后续实现时以下保留为**硬门禁**：未授权/未解析 skill 必须 fail-closed（`skill_not_allowed`）；技能 `instructions` 不写入冻结 `Snapshot`/持久化 wire，只进 runtime prompt；不得用消费端 scope 映射绕过能力包。 |
 | **退出条件** | - 在 `DEBT-SKILLS-01` 关闭后，Go 平台 profile 由 `skills` 能力包 `ResolveSkills(principal, "platform")` 经窄端口投影 resolved skills（服务间私密，不暴露给浏览器直接调用）<br>- Node 以 per-run 方式接收/校验 resolved skills，经现有 `resolveSelectedSkills` + `formatSkillsPromptSection` 注入运行时 systemPrompt，冻结 Snapshot 不含 instructions<br>- Web 把用户勾选的技能以 `refs`（`kind: 'skill'`）或等价单一字段带入 `AgentSelection` → 三个 request builder → `skill_ids`；首页技能列表按 `platform` scope 解析<br>- 覆盖测试：Go profile 技能投影失败/成功、Node 有/无技能注入与 `skill_not_allowed` 拒绝、Web 发送体含 `skill_ids`、真实链路本地验证通过<br>- 全仓不存在 `platform → global` 映射 |
 | **负责人** | Agent 集成负责人（skills 能力包负责人 + Web agent 协同） |
+
+---
+
+## DEBT-SKILLS-02 · 技能 ZIP 上传不支持多技能合集包且单技能文件数上限低于真实合集/大技能包
+
+| 字段 | 内容 |
+| --- | --- |
+| **ID** | `DEBT-SKILLS-02` |
+| **现象** | 本地上传多技能合集 `.zip`（含多个 `skills/<name>/SKILL.md`）或文件数超过 100 的大技能包时，`POST /skills/install/zip` 返回 `skills.invalid: invalid skills request: zip archive exceeds maximum of 100 files`。 |
+| **证据路径** | - `backend/assembly/skills_remote.go:29`：`maxRemoteFiles = 100`（ZIP 解压上限，比保存上限更严）<br>- `backend/capability/skills/skill/internal/rules.go:22`：`MaxFilesPerSave = 128`（单技能保存文件数上限）<br>- 实测样本 `AI STUDIO洋子-V3.3.1-影策Native版-v2-技能合集.zip`（2026-12-26）：压缩 ~0.95 MB / 解压 ~1.95 MB，无反斜杠路径与 `__MACOSX`，共 **250 个文件**、**11 个 `SKILL.md`**（10 个子技能各 4–15 文件；仅 `skills/film-expert-bridge` 单技能即 **193 个文件**）。 |
+| **根因** | 1. 现行 `POST /skills/install/zip` 按**单技能包**建模（只认一个根 `SKILL.md`），无合集包识别与批量导入流程；<br>2. 即使拆包后，`film-expert-bridge`（193 文件）仍同时超过 `maxRemoteFiles`（100）与 `MaxFilesPerSave`（128）；<br>3. 当前运行时仅把入口 `SKILL.md` 注入 prompt，大技能包里的附加参考文件（`references/`、`docs/` 等）缺乏 `skill.read_file` 只读读取能力。 |
+| **归属** | `capability/skills`（文件上限与合集导入合同）+ `assembly/skills_remote.go` + 前端技能安装弹窗 |
+| **影响路径** | 用户从外部导入影策/Agent 多技能合集包或 >100 文件的大型参考型技能包时被直接拒绝。 |
+| **临时方案** | 先将 10 个小技能（4–15 文件）拆成单技能 `.zip` 分别上传；`film-expert-bridge` 等 >100 文件大技能包暂无法整包导入。 |
+| **门禁类型** | 功能/容量缺口为**软门禁**；后续调整上限或实现合集导入时，总包字节数（8 MiB）、单文件字节数（1 MiB）、压缩包体积（10 MiB）、zip-slip / symlink 拦截与单技能 fail-closed 校验必须维持为**硬门禁**。 |
+| **退出条件** | - 明确并统一单技能文件数上限（`maxRemoteFiles` 与 `MaxFilesPerSave` 同源对齐，避免两处不同数字）<br>- 若支持合集包导入：识别多 `skills/*/SKILL.md`，提供预览/勾选/逐个创建，保持单包原子失败语义<br>- 补齐多文件包运行时读取（参见 Wave 3 `skill.read_file` 只读工具） |
+| **负责人** | skills 能力包负责人（前端技能库协同） |
