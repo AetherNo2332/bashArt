@@ -19,10 +19,13 @@ export function RecentCanvases({
   ports,
   onOpenCanvas,
   onBrowseCanvases,
+  embedded = false,
 }: {
   ports?: CanvasLibraryPorts
   onOpenCanvas?: (canvasId: string) => void
   onBrowseCanvases?: () => void
+  /** 嵌入首页切换栏时去除重复的外层边距与大标题，保留「查看全部」入口。 */
+  embedded?: boolean
 }) {
   const t = useT()
   const { canvases, loading, error, available, reload } = useRecentCanvases(ports)
@@ -30,12 +33,20 @@ export function RecentCanvases({
   return (
     <section
       data-recent-canvases
-      className="mx-auto mt-10 flex w-full max-w-[1280px] flex-col gap-4 px-6 pb-12 sm:mt-12"
+      className={
+        embedded
+          ? 'flex w-full flex-col gap-4'
+          : 'mx-auto mt-10 flex w-full max-w-[1280px] flex-col gap-4 px-6 pb-12 sm:mt-12'
+      }
     >
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <h2 className="text-heading font-medium tracking-tight text-fg">
-          {t('creation.recentCanvases.title')}
-        </h2>
+        {embedded ? (
+          <span />
+        ) : (
+          <h2 className="text-heading font-medium tracking-tight text-fg">
+            {t('creation.recentCanvases.title')}
+          </h2>
+        )}
         <Button
           variant="outline"
           size="sm"

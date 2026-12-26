@@ -9,6 +9,11 @@ const mergeClasses = extendTailwindMerge({
           text: ['nano', 'label', 'caption', 'ui', 'body', 'heading', 'title', 'page-title', 'display'],
         },
       ],
+      h: [
+        {
+          h: ['control', 'control-sm', 'control-lg'],
+        },
+      ],
     },
   },
 })

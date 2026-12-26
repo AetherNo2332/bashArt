@@ -92,7 +92,7 @@ async function withSession(
   snapshot: Snapshot,
   bridge: ModelStepBridge,
   provider: LoopProvider,
-  options: { approvalPollMs?: number; signal?: AbortSignal } = {},
+  options: { approvalPollMs?: number; signal?: AbortSignal; maxToolCallsPerStep?: number } = {},
 ): Promise<{ outcome: RunOutcome; session: HostLoopSession }> {
   const base = await mkdtemp(join(tmpdir(), "bashart-loop-host-"));
   const session = new HostLoopSession({
@@ -102,6 +102,7 @@ async function withSession(
     workRoot: join(base, "work"),
     provider,
     ...(options.approvalPollMs !== undefined ? { approvalPollMs: options.approvalPollMs } : {}),
+    ...(options.maxToolCallsPerStep !== undefined ? { maxToolCallsPerStep: options.maxToolCallsPerStep } : {}),
   });
   try {
     const outcome = await session.execute(options.signal ?? new AbortController().signal);
@@ -177,6 +178,62 @@ test("provider-independent host contract: proposed max_output_tokens is clamped 
     assert.equal(outcome.status, "succeeded");
     assert.deepEqual(seen, [expected]);
   }
+});
+
+test("provider-independent host contract: maxToolCallsPerStep rejects an over-limit step before any tool batch", async () => {
+  const calls: ToolCall[] = [
+    { call_id: "c1", name: "tool.a", args: {} },
+    { call_id: "c2", name: "tool.a", args: {} },
+  ];
+  let modelSteps = 0;
+  let batchCalls = 0;
+  const bridge = {
+    async modelStep(_lease: Lease, stepId: string) {
+      modelSteps += 1;
+      return {
+        type: "model-step.result" as const,
+        protocol: PROTOCOL,
+        step_id: stepId,
+        status: "completed" as const,
+        message: { text: "", tool_calls: calls },
+        usage: { input_tokens: 1, output_tokens: 2 },
+        stop_reason: "tool_use" as const,
+        cost_microcredits: 0,
+      };
+    },
+    async toolBatch() {
+      batchCalls += 1;
+      throw new Error("an over-limit model step must not start a tool batch");
+    },
+    async toolAdvance() {
+      throw new Error("an over-limit model step must not advance tools");
+    },
+  };
+  const provider = providerWith(async (_input, host) => {
+    await host.modelTurn({
+      messages: [{ role: "user", parts: [{ type: "text", text: "hi" }] }],
+      tools: ["tool.a"],
+    });
+    return { status: "succeeded", final_text: "turn accepted" };
+  });
+
+  const rejected = await withSession(snapshotOf({ tools: [TOOL_A] }), bridge as never, provider, {
+    maxToolCallsPerStep: 1,
+  });
+  assert.equal(modelSteps, 1);
+  assert.equal(batchCalls, 0, "over-limit step is rejected before any tool batch");
+  assert.equal(rejected.outcome.status, "failed");
+  if (rejected.outcome.status === "failed") {
+    assert.equal(rejected.outcome.error.code, "invalid_value");
+    assert.match(rejected.outcome.error.message, /emitted 2 tool calls \(limit 1\)/);
+  }
+
+  // The boundary is inclusive: exactly the configured limit is accepted.
+  const accepted = await withSession(snapshotOf({ tools: [TOOL_A] }), bridge as never, provider, {
+    maxToolCallsPerStep: 2,
+  });
+  assert.equal(accepted.outcome.status, "succeeded");
+  assert.equal(batchCalls, 0, "the provider did not execute the accepted tool calls");
 });
 
 test("provider-independent host contract: ordered tool call goes through host batches", async () => {

@@ -56,6 +56,13 @@ export function AgentRoute() {
     navigate('/')
   }, [navigate])
 
+  const handleNavigate = useCallback(
+    (to: string) => {
+      navigate(to)
+    },
+    [navigate],
+  )
+
   return (
     <Suspense fallback={<RouteLoadingFallback />}>
       <AgentPageHost
@@ -65,6 +72,7 @@ export function AgentRoute() {
         onSelectSession={handleSelectSession}
         onNewSession={handleNewSession}
         onExitHome={handleExitHome}
+        onNavigate={handleNavigate}
       />
     </Suspense>
   )

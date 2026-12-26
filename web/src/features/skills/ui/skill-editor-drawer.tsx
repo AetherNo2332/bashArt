@@ -1,26 +1,36 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import { ImagePlus, Sparkles } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Select } from '@/shared/ui/select'
 import { Textarea } from '@/shared/ui/textarea'
 import type { SkillEditorSession } from '../hooks/use-skill-editor-drawer'
-import type { SkillLibraryCategory } from '../model/types'
+import { skillPublicationActionFor } from '../hooks/use-skill-publication'
+import type { SkillItem, SkillLibraryCategory } from '../model/types'
 
 export interface SkillEditorDrawerProps {
   editor: SkillEditorSession
   categories: SkillLibraryCategory[]
+  onOpenWorkbench?: (skill: SkillItem) => void
+  /** 发布 / 撤回写入进行中：禁用操作，防止重复提交与旧 revision 重放。 */
+  publicationPending?: boolean
+  /** 当前技能最近一次发布状态写入失败（在抽屉内展示本地化错误）。 */
+  publicationError?: boolean
+  /** 作者发布 / 撤回意图：组件只传请求目标状态，服务端回执与刷新由页面编排。 */
+  onUpdateStatus?: (skill: SkillItem, nextStatus: 'published' | 'draft') => void
 }
 
-/** 技能编辑抽屉：名称 / 分类 / 简介 / 指令 / 展示媒体外壳；保存走端口占位。 */
+/** 技能编辑抽屉：仅编辑元数据（名称 / 分类 / 简介），正文引导前往工作台 IDE。 */
 export function SkillEditorDrawer(props: SkillEditorDrawerProps) {
   const t = useT()
   const { editor, categories } = props
-  const { draft, unavailable, submitting } = editor
+  const { draft, unavailable, submitting, error, skill } = editor
 
   if (!editor.open) return null
 
+  const publicationAction =
+    skill === null ? null : skillPublicationActionFor(skill, !unavailable)
+  const publicationPending = props.publicationPending === true
   const categoryOptions = categories.map((category) => ({ value: category.id, label: category.name }))
 
   return (
@@ -42,49 +52,63 @@ export function SkillEditorDrawer(props: SkillEditorDrawerProps) {
               />
             </label>
 
-            <label className="flex flex-col gap-1.5">
-              <span className="text-label text-muted">{t('skills.editor.category')}</span>
-              <Select
-                options={categoryOptions}
-                disabled={unavailable}
-                placeholder={t('skills.category.all')}
-                value={draft.categoryId ?? ''}
-                onValueChange={(value) => editor.patchDraft({ categoryId: value || null })}
-              />
-            </label>
+            {categoryOptions.length > 0 ? (
+              <label className="flex flex-col gap-1.5">
+                <span className="text-label text-muted">{t('skills.editor.category')}</span>
+                <Select
+                  options={categoryOptions}
+                  disabled={unavailable}
+                  placeholder={t('skills.category.all')}
+                  value={draft.categoryId ?? ''}
+                  onValueChange={(value) => editor.patchDraft({ categoryId: value || null })}
+                />
+              </label>
+            ) : null}
 
             <label className="flex flex-col gap-1.5">
               <span className="text-label text-muted">{t('skills.editor.summary')}</span>
               <Textarea
-                rows={3}
+                rows={4}
                 disabled={unavailable}
                 value={draft.summary}
                 onChange={(event) => editor.patchDraft({ summary: event.target.value })}
               />
             </label>
 
-            <label className="flex flex-col gap-1.5">
-              <span className="text-label text-muted">{t('skills.editor.instructions')}</span>
-              <Textarea
-                rows={8}
-                disabled={unavailable}
-                value={draft.instructions}
-                onChange={(event) => editor.patchDraft({ instructions: event.target.value })}
-              />
-            </label>
-
-            <div className="flex flex-col gap-1.5">
-              <span className="text-label text-muted">{t('skills.editor.media')}</span>
-              <div className="flex items-center gap-2 rounded-lg border border-dashed border-line-strong bg-sunken px-3 py-4">
-                <ImagePlus className="size-4 text-faint" />
-                <span className="text-caption text-muted">{t('skills.editor.mediaEmpty')}</span>
-              </div>
+            <div className="flex flex-col gap-2 rounded-lg border border-line-subtle bg-sunken p-3">
+              <p className="text-caption text-muted">{t('skills.editor.instructionsHint')}</p>
+              {skill && props.onOpenWorkbench ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    const target = skill
+                    editor.close()
+                    props.onOpenWorkbench?.(target)
+                  }}
+                >
+                  {t('skills.card.menu.workbench')}
+                </Button>
+              ) : null}
             </div>
 
-            <Button variant="subtle" size="sm" disabled={unavailable}>
-              <Sparkles className="size-3.5" />
-              {t('skills.editor.draft')}
-            </Button>
+            {error ? (
+              <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-caption text-danger">
+                {error === 'name_required'
+                  ? t('skills.install.error.nameRequired')
+                  : t('skills.editor.saveFailed')}
+              </p>
+            ) : null}
+
+            {props.publicationError && skill !== null ? (
+              <p
+                role="alert"
+                data-skill-status-error="editor"
+                className="rounded-md bg-danger-soft px-3 py-2 text-caption text-danger"
+              >
+                {t('skills.status.updateFailed')}
+              </p>
+            ) : null}
 
             {unavailable ? (
               <p className="rounded-md bg-warning-soft px-3 py-2 text-caption text-warning">
@@ -93,7 +117,23 @@ export function SkillEditorDrawer(props: SkillEditorDrawerProps) {
             ) : null}
           </div>
 
-          <div className="flex justify-end gap-2 px-4 pb-3">
+          <div className="flex items-center justify-end gap-2 px-4 pb-3">
+            {publicationAction && skill !== null ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="mr-auto"
+                data-skill-id={skill.id}
+                data-skill-status-action={publicationAction.kind}
+                data-skill-status-target={publicationAction.targetStatus}
+                data-skill-status-surface="editor"
+                disabled={unavailable || publicationPending}
+                aria-busy={publicationPending || undefined}
+                onClick={() => props.onUpdateStatus?.(skill, publicationAction.targetStatus)}
+              >
+                {t(publicationAction.labelKey)}
+              </Button>
+            ) : null}
             <Button variant="ghost" size="sm" onClick={editor.close}>
               {t('skills.editor.cancel')}
             </Button>

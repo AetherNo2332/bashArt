@@ -17,6 +17,8 @@ func documents() [][]byte {
   "enabled": true,
   "capabilities": {
     "text": {
+      "context_window": {"control": "number", "kind": "context_window", "min": 1, "step": 1, "integer": true},
+      "max_output_tokens": {"control": "number", "kind": "max_output_tokens", "min": 1, "step": 1, "integer": true},
       "references": {
         "promptMaxChars": {"control": "number", "kind": "reference", "min": 0, "max": 32000, "step": 1, "default": 32000},
         "maxImages": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
@@ -63,6 +65,8 @@ func documents() [][]byte {
   "enabled": true,
   "capabilities": {
     "text": {
+      "context_window": {"control": "number", "kind": "context_window", "min": 1, "step": 1, "integer": true},
+      "max_output_tokens": {"control": "number", "kind": "max_output_tokens", "min": 1, "step": 1, "integer": true},
       "references": {
         "promptMaxChars": {"control": "number", "kind": "reference", "min": 0, "max": 32000, "step": 1, "default": 32000},
         "maxImages": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
@@ -109,6 +113,8 @@ func documents() [][]byte {
   "enabled": true,
   "capabilities": {
     "text": {
+      "context_window": {"control": "number", "kind": "context_window", "min": 1, "step": 1, "integer": true},
+      "max_output_tokens": {"control": "number", "kind": "max_output_tokens", "min": 1, "step": 1, "integer": true},
       "references": {
         "promptMaxChars": {"control": "number", "kind": "reference", "min": 0, "max": 32000, "step": 1, "default": 32000},
         "maxImages": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},

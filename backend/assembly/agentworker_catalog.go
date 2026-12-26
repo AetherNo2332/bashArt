@@ -18,6 +18,8 @@ import (
 	identityapi "bashart/backend/capability/identity/api"
 	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
 	"bashart/backend/capability/logicalmodel/reasoning"
+	"bashart/backend/capability/logicalmodel/window"
+	skillsapi "bashart/backend/capability/skills/api"
 	"bashart/backend/foundation/toolapi"
 	route "bashart/backend/foundation/toolcatalog"
 	agentcontextapi "bashart/backend/foundation/turncontext"
@@ -28,12 +30,8 @@ import (
 // old Go path froze into every run; Node may only shrink the returned set and
 // can never raise a platform ceiling through the request.
 const (
-	agentWorkerDefaultMaxSteps            = 12
-	agentWorkerDefaultMaxTokensPerStep    = 4096
-	agentWorkerDefaultMaxCostMicrocredits = int64(50_000)
-	agentWorkerDefaultContextWindow       = 131_072
-	agentWorkerDefaultDefinitionID        = "platform.agent"
-	agentWorkerDefaultDefinitionVersion   = 1
+	agentWorkerDefaultDefinitionID      = "platform.agent"
+	agentWorkerDefaultDefinitionVersion = 1
 
 	agentWorkerMaxProfileBodyBytes    = 64 << 10
 	agentWorkerMaxInvokeBodyBytes     = 2 << 20
@@ -66,6 +64,12 @@ type AgentWorkerOwnerDirectory interface {
 	Authorize(ctx context.Context, principal identityapi.Principal, request identityapi.AccessRequest) error
 }
 
+// AgentWorkerSkillResolver is the optional read-only skill resolution seam used
+// by the platform profile endpoint. *skills.Module satisfies it.
+type AgentWorkerSkillResolver interface {
+	ResolveSkills(ctx context.Context, principal identityapi.Principal, scope string) (skillsapi.ResolvedSkillsSnapshot, error)
+}
+
 // AgentWorkerLimits are the policy ceilings returned in the platform profile.
 // Node owns its static default profile; it can only narrow these limits.
 type AgentWorkerLimits struct {
@@ -76,6 +80,9 @@ type AgentWorkerLimits struct {
 	MaxToolCallsPerStep int   `json:"max_tool_calls_per_step,omitempty"`
 	MaxQueuePerSession  int   `json:"max_queue_per_session,omitempty"`
 	MaxQueuePerUser     int   `json:"max_queue_per_user,omitempty"`
+	// MaxReadCallsPerRun bounds the skill.file.read calls one agent run may
+	// spend. It is always serialized (default 20, policy range 1..200).
+	MaxReadCallsPerRun int `json:"max_read_calls_per_run"`
 }
 
 // AgentWorkerPlatformDeps is the closed dependency statement of the v1
@@ -95,11 +102,12 @@ type AgentWorkerPlatformDeps struct {
 	Catalog          *route.T
 	Models           AgentWorkerModelCatalog
 	Owners           AgentWorkerOwnerDirectory
+	Skills           AgentWorkerSkillResolver
 	ContextProviders []agentcontextapi.Provider
 	Journal          *operations.T
 	VerifyControl    AgentWorkerVerifyControl
 
-	Limits            AgentWorkerLimits
+	Limits AgentWorkerLimits
 	// Policy optionally supplies live agent.policy overrides per /profile call.
 	// Zero fields fall back to Limits / built-in defaults.
 	Policy            func(context.Context) agentgatewayapi.AgentPolicy
@@ -119,6 +127,7 @@ type AgentWorkerPlatform struct {
 	catalog           *route.T
 	models            AgentWorkerModelCatalog
 	owners            AgentWorkerOwnerDirectory
+	skills            AgentWorkerSkillResolver
 	contextProviders  []agentcontextapi.Provider
 	journal           *operations.T
 	verifyControl     AgentWorkerVerifyControl
@@ -166,16 +175,16 @@ func NewAgentWorkerPlatform(deps AgentWorkerPlatformDeps) (*AgentWorkerPlatform,
 	}
 	limits := deps.Limits
 	if limits.MaxSteps <= 0 {
-		limits.MaxSteps = agentWorkerDefaultMaxSteps
+		limits.MaxSteps = agentgatewayapi.DefaultMaxStepsPerTurn
 	}
 	if limits.MaxTokensPerStep <= 0 {
-		limits.MaxTokensPerStep = agentWorkerDefaultMaxTokensPerStep
+		limits.MaxTokensPerStep = agentgatewayapi.DefaultMaxTokensPerStep
 	}
 	if limits.MaxCostMicrocredits <= 0 {
-		limits.MaxCostMicrocredits = agentWorkerDefaultMaxCostMicrocredits
+		limits.MaxCostMicrocredits = agentgatewayapi.DefaultMaxCostMicrocredits
 	}
 	if limits.ContextWindow <= 0 {
-		limits.ContextWindow = agentWorkerDefaultContextWindow
+		limits.ContextWindow = agentgatewayapi.DefaultContextWindow
 	}
 	if limits.MaxToolCallsPerStep <= 0 {
 		limits.MaxToolCallsPerStep = agentgatewayapi.DefaultMaxToolCallsPerStep
@@ -185,6 +194,9 @@ func NewAgentWorkerPlatform(deps AgentWorkerPlatformDeps) (*AgentWorkerPlatform,
 	}
 	if limits.MaxQueuePerUser <= 0 {
 		limits.MaxQueuePerUser = agentgatewayapi.DefaultMaxQueuePerUser
+	}
+	if limits.MaxReadCallsPerRun <= 0 {
+		limits.MaxReadCallsPerRun = agentgatewayapi.DefaultMaxReadCallsPerRun
 	}
 	definitionID := strings.TrimSpace(deps.DefinitionID)
 	if definitionID == "" {
@@ -202,6 +214,7 @@ func NewAgentWorkerPlatform(deps AgentWorkerPlatformDeps) (*AgentWorkerPlatform,
 		catalog:           deps.Catalog,
 		models:            deps.Models,
 		owners:            deps.Owners,
+		skills:            deps.Skills,
 		contextProviders:  append([]agentcontextapi.Provider(nil), deps.ContextProviders...),
 		journal:           deps.Journal,
 		verifyControl:     deps.VerifyControl,
@@ -274,9 +287,13 @@ type agentWorkerScopeRef struct {
 
 // agentWorkerModelView is one allowed text model in the profile response.
 type agentWorkerModelView struct {
-	ID            string `json:"id"`
-	Capability    string `json:"capability"`
-	ContextWindow int    `json:"context_window"`
+	ID         string `json:"id"`
+	Capability string `json:"capability"`
+	// ContextWindow and MaxOutputTokens are the active revision's declared
+	// token window. Undeclared fields are omitted; the platform limits never
+	// synthesize a model window.
+	ContextWindow   int `json:"context_window,omitempty"`
+	MaxOutputTokens int `json:"max_output_tokens,omitempty"`
 	// Reasoning is the active revision's protocol-neutral reasoning
 	// declaration; absent when the revision does not declare one.
 	Reasoning *logicalmodelapi.ReasoningCapability `json:"reasoning,omitempty"`
@@ -298,12 +315,40 @@ type agentWorkerToolView struct {
 	Scopes       []string         `json:"scopes"`
 }
 
+// agentWorkerSkillView projects one resolved skill into the internal platform
+// profile response consumed by the Node worker.
+type agentWorkerSkillView struct {
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Version      string   `json:"version,omitempty"`
+	VersionID    string   `json:"version_id"`
+	Files        []string `json:"files"`
+	Source       string   `json:"source"`
+	Instructions string   `json:"instructions"`
+}
+
 type agentWorkerProfileResponse struct {
 	OwnerActive  bool                   `json:"owner_active"`
 	ScopeEnabled bool                   `json:"scope_enabled"`
 	Models       []agentWorkerModelView `json:"models"`
 	Limits       AgentWorkerLimits      `json:"limits"`
 	Tools        []agentWorkerToolView  `json:"tools"`
+	Skills       []agentWorkerSkillView `json:"skills"`
+}
+
+// agentWorkerSkillScope maps a runtime scope type onto the skills capability's
+// default scope vocabulary without aliasing platform onto global.
+func agentWorkerSkillScope(scopeType string) string {
+	switch scopeType {
+	case "platform":
+		return skillsapi.DefaultScopePlatform
+	case "canvas":
+		return skillsapi.DefaultScopeCanvas
+	case "drama", "drama_episode":
+		return skillsapi.DefaultScopeDrama
+	default:
+		return skillsapi.DefaultScopeGlobal
+	}
 }
 
 type agentWorkerProfileRequest struct {
@@ -311,44 +356,69 @@ type agentWorkerProfileRequest struct {
 	Scope       *agentWorkerScopeRef `json:"scope"`
 }
 
-// agentWorkerScopeEnabled is the closed list of scope types with a live
-// business tool/context provider on this platform.
+// agentWorkerScopeEnabled is the closed list of scope types the platform
+// serves. It is the only gate for profile scope resolution and invoke scope
+// admission; declared tool scopes still decide which tools each scope sees.
 func agentWorkerScopeEnabled(scopeType string) bool {
 	switch scopeType {
-	case "asset", "drama", "drama_episode":
+	case "platform", "asset", "canvas", "drama", "drama_episode":
 		return true
 	}
 	return false
 }
 
-// agentWorkerToolScopeMatches preserves the old authorized catalog rule: a
-// tool with no declared scope is a cross-scope capability; a drama work-scoped
-// tool also applies to drama_episode runs.
+// agentWorkerScopeUsable reports whether one requested scope names a live
+// platform scope. The platform scope is the owner's own platform workspace and
+// only "self" is valid; every other enabled scope needs an id.
+func agentWorkerScopeUsable(scope agentWorkerScopeRef) bool {
+	if !agentWorkerScopeEnabled(scope.Type) {
+		return false
+	}
+	if scope.Type == "platform" {
+		return scope.ID == "self"
+	}
+	return strings.TrimSpace(scope.ID) != ""
+}
+
+// agentWorkerToolScopeMatches reports whether a tool explicitly declares the
+// requested scope. Empty declared scopes are never a wildcard and a drama
+// work-scoped tool is not implicitly exposed to drama_episode runs.
 func agentWorkerToolScopeMatches(toolScopes []string, scopeType string) bool {
-	if len(toolScopes) == 0 {
-		return true
+	scopeType = strings.TrimSpace(scopeType)
+	if scopeType == "" {
+		return false
 	}
 	for _, scope := range toolScopes {
-		if scope == scopeType || (scopeType == "drama_episode" && scope == "drama") {
+		if strings.TrimSpace(scope) == scopeType {
 			return true
 		}
 	}
 	return false
 }
 
-// agentWorkerEffectiveScopes reports the scope types a tool is allowed under
-// for this profile response. A cross-scope tool (no declared scopes) is
-// reported as scoped to the requested effective scope; a drama work-scoped
-// tool also reports drama_episode because the old rule lets it run in episode
-// runs. The returned list always contains the requested scope type, so Node can
-// check membership without re-deriving the old inheritance rule, and the set
-// of tools disclosed is unchanged.
-func agentWorkerEffectiveScopes(declared []string, scopeType string) []string {
-	if len(declared) == 0 {
-		return []string{scopeType}
+// agentWorkerToolAllowedInScope applies the explicit scope declaration plus
+// the platform read-only rule: under the platform scope only tools that do not
+// write are exposed.
+func agentWorkerToolAllowedInScope(spec toolapi.Spec, scopeType string) bool {
+	scopeType = strings.TrimSpace(scopeType)
+	if !agentWorkerScopeEnabled(scopeType) {
+		return false
 	}
+	if !agentWorkerToolScopeMatches(spec.Scopes, scopeType) {
+		return false
+	}
+	if scopeType == "platform" && spec.Write {
+		return false
+	}
+	return true
+}
+
+// agentWorkerEffectiveScopes normalizes the scopes a tool explicitly declares.
+// It never synthesizes an undeclared scope and never treats an empty list as
+// a wildcard; an empty declaration stays empty.
+func agentWorkerEffectiveScopes(declared []string, _ string) []string {
 	seen := map[string]bool{}
-	out := make([]string, 0, len(declared)+1)
+	out := make([]string, 0, len(declared))
 	for _, scope := range declared {
 		scope = strings.TrimSpace(scope)
 		if scope == "" || seen[scope] {
@@ -356,10 +426,23 @@ func agentWorkerEffectiveScopes(declared []string, scopeType string) []string {
 		}
 		seen[scope] = true
 		out = append(out, scope)
-		if scope == "drama" && !seen["drama_episode"] {
-			seen["drama_episode"] = true
-			out = append(out, "drama_episode")
+	}
+	sort.Strings(out)
+	return out
+}
+
+// agentWorkerSkillFiles normalizes the resolved readable-file list for one
+// skill view: trimmed, unique, sorted and always a JSON array.
+func agentWorkerSkillFiles(files []string) []string {
+	seen := make(map[string]bool, len(files))
+	out := make([]string, 0, len(files))
+	for _, file := range files {
+		file = strings.TrimSpace(file)
+		if file == "" || seen[file] {
+			continue
 		}
+		seen[file] = true
+		out = append(out, file)
 	}
 	sort.Strings(out)
 	return out
@@ -476,10 +559,7 @@ func (h *AgentWorkerPlatform) serveAgentWorkerProfile(w http.ResponseWriter, r *
 			continue
 		}
 		seenCodes[model.Code] = true
-		models = append(models, agentWorkerModelView{
-			ID: model.Code, Capability: "text", ContextWindow: h.limits.ContextWindow,
-			Reasoning: h.agentWorkerModelReasoning(r.Context(), model),
-		})
+		models = append(models, h.agentWorkerModelProjection(r.Context(), model))
 	}
 
 	scopeEnabled := false
@@ -490,9 +570,9 @@ func (h *AgentWorkerPlatform) serveAgentWorkerProfile(w http.ResponseWriter, r *
 		scopeEnabled = agentWorkerScopeEnabled(scope.Type)
 	}
 	tools := make([]agentWorkerToolView, 0)
-	if scopeEnabled && scope.Type != "platform" && h.catalog != nil {
+	if scopeEnabled && h.catalog != nil {
 		for _, spec := range h.catalog.Catalog() {
-			if !agentWorkerToolScopeMatches(spec.Scopes, scope.Type) {
+			if !agentWorkerToolAllowedInScope(spec, scope.Type) {
 				continue
 			}
 			tools = append(tools, agentWorkerToolViewFromSpec(spec, scope.Type))
@@ -504,10 +584,41 @@ func (h *AgentWorkerPlatform) serveAgentWorkerProfile(w http.ResponseWriter, r *
 			return tools[i].Version < tools[j].Version
 		})
 	}
+	skills := make([]agentWorkerSkillView, 0)
+	if scopeEnabled && h.skills != nil {
+		resolved, err := h.skills.ResolveSkills(r.Context(), principal, agentWorkerSkillScope(scope.Type))
+		if err != nil {
+			if r.Context().Err() != nil {
+				return
+			}
+			agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "skill catalog is unavailable", true))
+			return
+		}
+		skills = make([]agentWorkerSkillView, 0, len(resolved.Items))
+		for _, item := range resolved.Items {
+			id := strings.TrimSpace(item.SkillID)
+			if id == "" {
+				continue
+			}
+			name := strings.TrimSpace(item.Name)
+			if name == "" {
+				name = id
+			}
+			skills = append(skills, agentWorkerSkillView{
+				ID:           id,
+				Name:         name,
+				Version:      strings.TrimSpace(item.VersionLabel),
+				VersionID:    strings.TrimSpace(item.VersionID),
+				Files:        agentWorkerSkillFiles(item.Files),
+				Source:       strings.TrimSpace(item.Source),
+				Instructions: item.Instructions,
+			})
+		}
+	}
 	effectiveLimits := h.effectiveLimits(r.Context())
 	agentgatewayhttp.WritePlatformJSON(w, http.StatusOK, agentWorkerProfileResponse{
 		OwnerActive: true, ScopeEnabled: scopeEnabled, Models: models,
-		Limits: effectiveLimits, Tools: tools,
+		Limits: effectiveLimits, Tools: tools, Skills: skills,
 	})
 }
 
@@ -529,31 +640,50 @@ func (h *AgentWorkerPlatform) effectiveLimits(ctx context.Context) AgentWorkerLi
 	if pol.MaxQueuePerUser >= agentgatewayapi.MinMaxQueuePerUser && pol.MaxQueuePerUser <= agentgatewayapi.MaxMaxQueuePerUser {
 		limits.MaxQueuePerUser = pol.MaxQueuePerUser
 	}
+	if pol.MaxTokensPerStep >= agentgatewayapi.MinMaxTokensPerStep && pol.MaxTokensPerStep <= agentgatewayapi.MaxMaxTokensPerStep {
+		limits.MaxTokensPerStep = pol.MaxTokensPerStep
+	}
+	if pol.MaxCostMicrocredits >= agentgatewayapi.MinMaxCostMicrocredits && pol.MaxCostMicrocredits <= agentgatewayapi.MaxMaxCostMicrocredits {
+		limits.MaxCostMicrocredits = pol.MaxCostMicrocredits
+	}
+	if pol.ContextWindow >= agentgatewayapi.MinContextWindow && pol.ContextWindow <= agentgatewayapi.MaxContextWindow {
+		limits.ContextWindow = pol.ContextWindow
+	}
+	if pol.MaxReadCallsPerRun >= agentgatewayapi.MinMaxReadCallsPerRun && pol.MaxReadCallsPerRun <= agentgatewayapi.MaxMaxReadCallsPerRun {
+		limits.MaxReadCallsPerRun = pol.MaxReadCallsPerRun
+	}
 	return limits
 }
 
-// agentWorkerModelReasoning reads the active revision's reasoning declaration
-// for a model view. A missing declaration is simply absent; the block shape is
-// already validated when the immutable revision is published.
-func (h *AgentWorkerPlatform) agentWorkerModelReasoning(ctx context.Context, model logicalmodelapi.LogicalModel) *logicalmodelapi.ReasoningCapability {
+// agentWorkerModelProjection builds one model view from the active revision's
+// declared reasoning and token-window blocks. Undeclared or unreadable
+// declarations stay absent; the blocks are already validated when the
+// immutable revision is published, and no value is derived from the platform
+// limits.
+func (h *AgentWorkerPlatform) agentWorkerModelProjection(ctx context.Context, model logicalmodelapi.LogicalModel) agentWorkerModelView {
+	view := agentWorkerModelView{ID: model.Code, Capability: "text"}
 	if h.models == nil || model.ActiveRevisionID == "" {
-		return nil
+		return view
 	}
 	revision, err := h.models.Revision(ctx, model.ActiveRevisionID)
 	if err != nil {
-		return nil
+		return view
 	}
-	capability, present, err := reasoning.Parse(revision.CapabilitySpecJSON)
-	if err != nil || !present {
-		return nil
+	if capability, present, err := reasoning.Parse(revision.CapabilitySpecJSON); err == nil && present {
+		view.Reasoning = &capability
 	}
-	return &capability
+	if declared, present, err := window.Parse(revision.CapabilitySpecJSON); err == nil && present {
+		view.ContextWindow = declared.ContextWindow
+		view.MaxOutputTokens = declared.MaxOutputTokens
+	}
+	return view
 }
 
 func (h *AgentWorkerPlatform) agentWorkerInactiveProfile() agentWorkerProfileResponse {
 	return agentWorkerProfileResponse{
 		OwnerActive: false, ScopeEnabled: false,
 		Models: []agentWorkerModelView{}, Limits: h.limits, Tools: []agentWorkerToolView{},
+		Skills: []agentWorkerSkillView{},
 	}
 }
 

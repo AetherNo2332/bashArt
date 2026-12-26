@@ -24,6 +24,8 @@ export interface AgentPanelHostProps {
   declaration?: AgentPanelDeclaration | null
   ports?: AgentPorts
   bindings?: AgentPanelBindings
+  /** app 注入的导航回调（技能库“去 /skills 管理”等）；feature 不直连 router。 */
+  onNavigate?: (to: string) => void
   store?: AgentStoreApi
 }
 
@@ -65,6 +67,7 @@ export function AgentPanelHost(props: AgentPanelHostProps) {
       bindings={bindings}
       status={status}
       onClose={surface.close}
+      onNavigate={props.onNavigate}
       store={panelStore}
     />
   )

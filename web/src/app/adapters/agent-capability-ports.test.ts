@@ -277,7 +277,6 @@ describe('createAgentCapabilityPorts', () => {
       idempotency_key: 'idem-1',
       text: 'hello agent',
       selections: [
-        { id: 'skill:skill-1', kind: 'skill', ref: 'skill-1' },
         { id: 'node:node-1', kind: 'node', ref: 'node-1' },
       ],
       skill_ids: ['skill-1'],
@@ -1331,5 +1330,143 @@ describe('createAgentCapabilityPorts', () => {
         },
       ],
     })
+  })
+
+  test('loadSession 从最新记录了选择的用户消息恢复 modelId 与 reasoningLevel', async () => {
+    const ports = createAgentCapabilityPorts(
+      makeManagement({
+        getSession: async () => session({ id: 's-pref' }),
+        sessionMessages: async () => ({
+          messages: [
+            {
+              id: 'm1',
+              session_id: 's-pref',
+              kind: 'user',
+              author: 'user',
+              text: 'first',
+              created_at: '2026-12-20T00:00:00Z',
+              status: 'completed',
+              model_id: 'deepseek-flash',
+              reasoning_level: 'low',
+            },
+            {
+              id: 'm2',
+              session_id: 's-pref',
+              kind: 'user',
+              author: 'user',
+              text: 'second',
+              created_at: '2026-12-20T00:01:00Z',
+              status: 'completed',
+              model_id: 'qwen4-35b-a3b',
+              reasoning_level: 'high',
+            },
+          ],
+        }),
+      }),
+      { accountScope: 'u1' },
+    )
+    const snapshot = await ports.transport.loadSession?.('s-pref')
+    expect(snapshot?.modelId).toBe('qwen4-35b-a3b')
+    expect(snapshot?.reasoningLevel).toBe('high')
+  })
+
+  test('loadSession 在存在 run 时始终返回 skillIds（无 skill_ids 时为 []，有值时原样拷贝）', async () => {
+    const absentPorts = createAgentCapabilityPorts(
+      makeManagement({
+        getSession: async () => session({ id: 's-empty-skills' }),
+        sessionHistory: async () => ({ runs: [run({ id: 'r-empty', status: 'succeeded' })] }),
+        getRun: async (runId) => ({ run: run({ id: runId, status: 'succeeded' }), approvals: [] }),
+      }),
+      { accountScope: 'u1' },
+    )
+    const absentSnap = await absentPorts.transport.loadSession?.('s-empty-skills')
+    expect(absentSnap?.skillIds).toEqual([])
+
+    const explicitPorts = createAgentCapabilityPorts(
+      makeManagement({
+        getSession: async () => session({ id: 's-with-skills' }),
+        sessionHistory: async () => ({
+          runs: [run({ id: 'r-skills', status: 'succeeded', skill_ids: ['sk-a'] })],
+        }),
+        getRun: async (runId) => ({
+          run: run({ id: runId, status: 'succeeded', skill_ids: ['sk-a', 'sk-b'] }),
+          approvals: [],
+        }),
+      }),
+      { accountScope: 'u1' },
+    )
+    const explicitSnap = await explicitPorts.transport.loadSession?.('s-with-skills')
+    expect(explicitSnap?.skillIds).toEqual(['sk-a', 'sk-b'])
+  })
+
+  test('sendMessage 仅把 skill ref 映射进 skill_ids，不混入 selections（platform scope 拒收 selections）', async () => {
+    const sent: unknown[] = []
+    const ports = createAgentCapabilityPorts(
+      makeManagement({
+        sendMessage: async (body) => {
+          sent.push(body)
+          return { session_id: 's-1', message_id: 'm-1', revision: 1, replayed: false }
+        },
+      }),
+      { accountScope: 'u1', newId: () => 'key-1' },
+    )
+    await ports.transport.sendMessage('', {
+      definitionId: 'platform.agent',
+      scope: { kind: 'platform', id: 'self' },
+      mode: 'queue',
+      prompt: 'hi',
+      refs: [{ kind: 'skill', refId: 'sk-user-1', label: 'User Skill' }],
+      budget: 20,
+      requirements: { text: true, vision: false, toolCalling: false, streamOutput: true },
+    })
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({
+      skill_ids: ['sk-user-1'],
+      selections: [],
+    })
+  })
+
+  test('short drama episode: send scope=drama_episode, work locator becomes wire selection, skills stay in skill_ids', async () => {
+    const sent: unknown[] = []
+    const picked = { kind: 'drama' as const, refId: 'work-1', label: 'work-1' }
+    const ports = createAgentCapabilityPorts(
+      makeManagement({
+        sendMessage: async (body) => {
+          sent.push(body)
+          return { session_id: 's-ep', message_id: 'm-1', revision: 1, replayed: false }
+        },
+      }),
+      { accountScope: 'u1', newId: () => 'key-ep' },
+    )
+    await ports.transport.sendMessage('', {
+      definitionId: 'drama.analysis',
+      scope: { kind: 'drama_episode', id: 'episode-1' },
+      mode: 'queue',
+      prompt: 'analyze this episode',
+      refs: [picked, { kind: 'skill', refId: 'sk-drama', label: 'Drama Skill' }],
+      budget: 20,
+      requirements: { text: true },
+    })
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({
+      scope: { type: 'drama_episode', id: 'episode-1' },
+      selections: [{ id: 'drama:work-1', kind: 'drama', ref: 'work-1' }],
+      skill_ids: ['sk-drama'],
+    })
+  })
+
+  test('short drama episode: listSessions uses the same drama_episode scope as the session', async () => {
+    const queries: Array<{ scope_type?: string; scope_id?: string; limit?: number } | undefined> = []
+    const ports = createAgentCapabilityPorts(
+      makeManagement({
+        listSessions: async (query) => {
+          queries.push(query)
+          return { sessions: [] }
+        },
+      }),
+      { accountScope: 'u1' },
+    )
+    await ports.transport.listSessions({ kind: 'drama_episode', id: 'episode-1' })
+    expect(queries).toEqual([{ scope_type: 'drama_episode', scope_id: 'episode-1', limit: 100 }])
   })
 })

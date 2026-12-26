@@ -326,7 +326,7 @@ func TestAgentWorkerContextFetch_ValidationAndAuthGates(t *testing.T) {
 		"missing_scope_id": map[string]any{
 			"owner_user_id": agentWorkerTestOwner, "scope": map[string]any{"type": "asset"},
 		},
-		"unknown_scope": agentWorkerContextBody(agentWorkerTestOwner, "canvas", "c-1", nil),
+		"unknown_scope": agentWorkerContextBody(agentWorkerTestOwner, "workbench", "wb-1", nil),
 		"selection_missing_id": agentWorkerContextBody(agentWorkerTestOwner, "asset", "asset-1",
 			[]map[string]any{{"kind": "asset_image", "ref": "a"}}),
 		"selection_missing_kind": agentWorkerContextBody(agentWorkerTestOwner, "asset", "asset-1",

@@ -1,7 +1,9 @@
+import { useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { FolderPlus, Trash2 } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
+import { Input } from '@/shared/ui/input'
 import { Tag } from '@/shared/ui/tag'
 import { EmptyState } from './empty-state'
 import type { SkillLibraryCategory } from '../model/types'
@@ -11,15 +13,29 @@ export interface CategoryManagementDialogProps {
   categories: SkillLibraryCategory[]
   available: boolean
   onClose: () => void
-  onNew: () => void
+  onCreate: (name: string) => Promise<boolean>
+  onDelete: (categoryId: string) => Promise<void>
 }
 
-/** 分类管理弹窗外壳：分类清单 + 新建 / 删除入口；端口缺失时空态与操作全部 disabled。 */
+/** 个人分类管理弹窗：清单 + 新建输入框 + 删除。 */
 export function CategoryManagementDialog(props: CategoryManagementDialogProps) {
   const t = useT()
-  const { open, categories, available, onClose, onNew } = props
+  const { open, categories, available, onClose, onCreate, onDelete } = props
+  const [name, setName] = useState('')
+  const [creating, setCreating] = useState(false)
 
   if (!open) return null
+
+  const submitCreate = () => {
+    const trimmed = name.trim()
+    if (!trimmed || creating || !available) return
+    setCreating(true)
+    void onCreate(trimmed)
+      .then((ok) => {
+        if (ok) setName('')
+      })
+      .finally(() => setCreating(false))
+  }
 
   return (
     <Dialog.Root open={open} onOpenChange={(next) => (next ? undefined : onClose())}>
@@ -31,8 +47,32 @@ export function CategoryManagementDialog(props: CategoryManagementDialogProps) {
           </Dialog.Title>
 
           <div className="flex flex-col gap-3 px-4 py-3">
+            <div className="flex items-center gap-2">
+              <Input
+                value={name}
+                disabled={!available || creating}
+                placeholder={t('skills.category.namePlaceholder')}
+                onChange={(event) => setName(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault()
+                    submitCreate()
+                  }
+                }}
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!available || creating || name.trim() === ''}
+                onClick={submitCreate}
+              >
+                <FolderPlus className="size-3.5" />
+                {t('skills.category.new')}
+              </Button>
+            </div>
+
             {categories.length === 0 ? (
-              <EmptyState title={t('skills.common.empty')} description={t('skills.common.unavailable')} />
+              <EmptyState title={t('skills.common.empty')} />
             ) : (
               <ul className="flex flex-col gap-1">
                 {categories.map((category) => (
@@ -49,7 +89,8 @@ export function CategoryManagementDialog(props: CategoryManagementDialogProps) {
                     <button
                       type="button"
                       aria-label={t('skills.category.delete')}
-                      disabled={!available}
+                      disabled={!available || category.scope !== 'personal'}
+                      onClick={() => void onDelete(category.id)}
                       className="inline-flex items-center rounded-xs text-muted transition-colors hover:bg-line-subtle hover:text-danger disabled:cursor-not-allowed disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted"
                     >
                       <Trash2 className="size-3.5" />
@@ -59,10 +100,9 @@ export function CategoryManagementDialog(props: CategoryManagementDialogProps) {
               </ul>
             )}
 
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" size="sm" disabled={!available} onClick={onNew}>
-                <FolderPlus className="size-3.5" />
-                {t('skills.category.new')}
+            <div className="flex justify-end">
+              <Button variant="ghost" size="sm" onClick={onClose}>
+                {t('skills.common.close')}
               </Button>
             </div>
           </div>

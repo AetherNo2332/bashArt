@@ -110,7 +110,6 @@ export {
   removeQueueEntry,
   editQueueEntry,
   promoteQueueEntry,
-  retryQueueEntry,
   setQueueEntryStatus,
 } from './model/queue'
 export {

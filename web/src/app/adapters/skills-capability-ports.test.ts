@@ -6,7 +6,6 @@ import type {
   SkillsError,
   SkillSummaryDTO,
 } from '@/capabilities/skills'
-import type { PluginItem, SkillsPorts } from '@/features/skills'
 import { createSkillsCapabilityPorts } from './skills-capability-ports'
 
 function makeSummary(overrides: Partial<SkillSummaryDTO> = {}): SkillSummaryDTO {
@@ -14,6 +13,7 @@ function makeSummary(overrides: Partial<SkillSummaryDTO> = {}): SkillSummaryDTO 
     id: 'skill-1',
     slug: 'writer',
     ownerUserId: 'user-1',
+    authorName: 'Alice',
     scope: 'user',
     name: 'Writer',
     summary: 'Draft scenes',
@@ -89,8 +89,13 @@ function makeAdapter(overrides: Partial<SkillsAdapter> = {}): SkillsAdapter {
     updateSkill: unused,
     deleteSkill: unused,
     installSkill: unused,
+    installSkillZip: unused,
+    inspectSkillZipBundle: unused,
+    installSkillZipBundle: unused,
     readSkillFiles: unused,
+    readSkillVersionFiles: unused,
     saveSkillFiles: unused,
+    updateSkillStatus: unused,
     favoriteSkill: unused,
     unfavoriteSkill: unused,
     addSkill: unused,
@@ -132,10 +137,16 @@ describe('createSkillsCapabilityPorts', () => {
         queries.push(query)
         return {
           items: [
-            makeSummary({ id: 's-own', ownerUserId: 'user-1', scope: 'user' }),
+            makeSummary({
+              id: 's-own',
+              ownerUserId: 'user-1',
+              authorName: 'Alice',
+              scope: 'user',
+            }),
             makeSummary({
               id: 's-pub',
               ownerUserId: 'user-2',
+              authorName: 'Bob',
               scope: 'marketplace',
               categoryId: '',
               libraryCategoryId: 'lib-9',
@@ -153,25 +164,38 @@ describe('createSkillsCapabilityPorts', () => {
     })
 
     const ports = createSkillsCapabilityPorts(adapter, { accountScope: 'user-1' })
-    const items = await ports.listSkills('public')
+    const result = await ports.listSkills({
+      scope: 'public',
+      keyword: 'draft',
+      categoryId: 'cat-1',
+      page: 2,
+      pageSize: 40,
+    })
 
-    expect(queries).toEqual([{ scope: 'marketplace' }])
-    expect(items).toEqual([
+    expect(queries).toEqual([
+      { scope: 'marketplace', keyword: 'draft', categoryId: 'cat-1', page: 2, pageSize: 40 },
+    ])
+    expect(result.total).toBe(2)
+    expect(result.counts).toEqual({ public: 1, mine: 1, created: 1, favorites: 1 })
+    expect(result.items).toEqual([
       {
         id: 's-own',
         name: 'Writer',
-        author: 'user-1',
+        author: 'Alice',
         category: 'cat-1',
         libraryCategoryId: 'lib-1',
         summary: 'Draft scenes',
         description: 'Draft scenes',
         kind: 'user',
+        status: 'published',
         isPrivate: true,
         isAdded: false,
         isFavorite: true,
         likeCount: 0,
         addedCount: 0,
         isOwner: true,
+        revision: 3,
+        versions: [],
         createdAt: Date.parse('2026-12-20T00:00:00Z'),
         updatedAt: Date.parse('2026-12-21T12:30:00Z'),
         files: [],
@@ -179,25 +203,28 @@ describe('createSkillsCapabilityPorts', () => {
       {
         id: 's-pub',
         name: 'Writer',
-        author: 'user-2',
+        author: 'Bob',
         category: 'lib-9',
         libraryCategoryId: 'lib-9',
         summary: 'Draft scenes',
         description: 'Draft scenes',
         kind: 'marketplace',
+        status: 'published',
         isPrivate: false,
         isAdded: true,
         isFavorite: false,
         likeCount: 0,
         addedCount: 0,
         isOwner: false,
+        revision: 3,
+        versions: [],
         createdAt: 0,
         updatedAt: Date.parse('2026-12-21T12:30:00Z'),
         files: [],
       },
     ])
 
-    await ports.listSkills('favorites')
+    await ports.listSkills({ scope: 'favorites' })
     expect(queries[1]).toEqual({ scope: 'favorites' })
   })
 
@@ -214,7 +241,7 @@ describe('createSkillsCapabilityPorts', () => {
       },
     })
     const ports = createSkillsCapabilityPorts(adapter, { accountScope: '' })
-    const [item] = await ports.listSkills('mine')
+    const { items: [item] } = await ports.listSkills({ scope: 'mine' })
     expect(item?.isOwner).toBe(false)
   })
 
@@ -249,15 +276,17 @@ describe('createSkillsCapabilityPorts', () => {
     expect(await ports.getSkillDetail('missing')).toBeNull()
   })
 
-  test('installSkill 映射 markdown 与 github 来源；501 unsupported 原样抛出不伪造成功', async () => {
+  test('installSkill 映射 markdown / blank / github 来源；installSkillZip 透传本地文件', async () => {
     const calls: unknown[] = []
+    const zipCalls: unknown[] = []
     const adapter = makeAdapter({
       async installSkill(input) {
         calls.push(input)
-        if (input.source === 'zip') {
-          throw makeSkillsError('unsupported', 501, 'skills.unsupported')
-        }
         return makeDetail({ id: `installed-${input.source}` })
+      },
+      async installSkillZip(input) {
+        zipCalls.push({ filename: input.filename, path: input.path, categoryId: input.categoryId })
+        return makeDetail({ id: 'installed-zip' })
       },
     })
     const ports = createSkillsCapabilityPorts(adapter, { accountScope: 'user-1' })
@@ -266,30 +295,55 @@ describe('createSkillsCapabilityPorts', () => {
       await ports.installSkill({
         mode: 'markdown',
         categoryId: 'cat-2',
-        visibility: 'private',
+        name: '',
+        summary: '',
         markdown: '# Demo',
+        zipFile: null,
+        zipSubdir: '',
         githubUrl: '',
         githubRef: '',
         githubSubdir: '',
-        autoSync: false,
       }),
     ).toEqual({ skillId: 'installed-markdown' })
 
     expect(
       await ports.installSkill({
+        mode: 'blank',
+        categoryId: null,
+        name: 'Starter',
+        summary: 'Short desc',
+        markdown: '',
+        zipFile: null,
+        zipSubdir: '',
+        githubUrl: '',
+        githubRef: '',
+        githubSubdir: '',
+      }),
+    ).toEqual({ skillId: 'installed-blank' })
+
+    expect(
+      await ports.installSkill({
         mode: 'github',
         categoryId: null,
-        visibility: 'public',
+        name: '',
+        summary: '',
         markdown: '',
+        zipFile: null,
+        zipSubdir: '',
         githubUrl: 'https://github.com/org/repo',
         githubRef: 'main',
         githubSubdir: 'skills/demo',
-        autoSync: true,
       }),
     ).toEqual({ skillId: 'installed-github' })
 
+    const archive = new File(['PK'], 'bundle.zip', { type: 'application/zip' })
+    expect(
+      await ports.installSkillZip(archive, { categoryId: 'cat-3', path: 'skills/sub' }),
+    ).toEqual({ skillId: 'installed-zip' })
+
     expect(calls).toEqual([
       { source: 'markdown', categoryId: 'cat-2', content: '# Demo' },
+      { source: 'blank', name: 'Starter', summary: 'Short desc' },
       {
         source: 'github',
         url: 'https://github.com/org/repo',
@@ -297,19 +351,115 @@ describe('createSkillsCapabilityPorts', () => {
         path: 'skills/demo',
       },
     ])
+    expect(zipCalls).toEqual([
+      { filename: 'bundle.zip', path: 'skills/sub', categoryId: 'cat-3' },
+    ])
+  })
 
-    await expect(
-      ports.installSkill({
-        mode: 'zip',
-        categoryId: null,
-        visibility: 'private',
-        markdown: '',
-        githubUrl: '',
-        githubRef: '',
-        githubSubdir: '',
-        autoSync: false,
+  test('inspectSkillZipBundle / installSkillZipBundle 透传本地文件、路径与逐项结果', async () => {
+    const inspectCalls: Array<{ file: string; filename?: string; path?: string }> = []
+    const installCalls: Array<{
+      file: string
+      filename?: string
+      path?: string
+      paths: readonly string[]
+      tags?: readonly string[]
+      categoryId?: string
+    }> = []
+    const preview = {
+      items: [
+        {
+          path: 'skills/alpha',
+          name: 'Alpha',
+          slug: 'alpha',
+          summary: 'A',
+          fileCount: 2,
+          totalBytes: 128,
+          valid: true,
+          error: '',
+        },
+        {
+          path: 'skills/beta',
+          name: 'Beta',
+          slug: 'beta',
+          summary: 'B',
+          fileCount: 1,
+          totalBytes: 64,
+          valid: false,
+          error: 'too large',
+        },
+      ],
+    }
+    const result = {
+      items: [
+        { ...preview.items[0]!, skillId: 'sk-alpha', success: true },
+        { ...preview.items[1]!, skillId: '', success: false },
+      ],
+      succeeded: 1,
+      failed: 1,
+    }
+    const adapter = makeAdapter({
+      async inspectSkillZipBundle(input) {
+        inspectCalls.push({
+          file: input.file instanceof File ? input.file.name : 'not-a-file',
+          filename: input.filename,
+          path: input.path,
+        })
+        return preview
+      },
+      async installSkillZipBundle(input) {
+        installCalls.push({
+          file: input.file instanceof File ? input.file.name : 'not-a-file',
+          filename: input.filename,
+          path: input.path,
+          paths: [...input.paths],
+          tags: input.tags ? [...input.tags] : undefined,
+          categoryId: input.categoryId,
+        })
+        return result
+      },
+    })
+    const ports = createSkillsCapabilityPorts(adapter, { accountScope: 'user-1' })
+    const archive = new File(['PK'], 'bundle.zip', { type: 'application/zip' })
+    const paths = ['skills/alpha', 'skills/beta']
+    const tags = ['drama', 'storyboard']
+
+    expect(await ports.inspectSkillZipBundle(archive, { path: '  skills/sub  ' })).toEqual(preview)
+    expect(await ports.inspectSkillZipBundle(archive)).toEqual(preview)
+    expect(
+      await ports.installSkillZipBundle(archive, {
+        paths,
+        path: '  skills/sub  ',
+        categoryId: 'cat-1',
+        tags,
       }),
-    ).rejects.toMatchObject({ kind: 'unsupported', status: 501 })
+    ).toEqual(result)
+    expect(await ports.installSkillZipBundle(archive, { paths, categoryId: null })).toEqual(result)
+
+    expect(inspectCalls).toEqual([
+      { file: 'bundle.zip', filename: 'bundle.zip', path: 'skills/sub' },
+      { file: 'bundle.zip', filename: 'bundle.zip', path: undefined },
+    ])
+    expect(installCalls).toEqual([
+      {
+        file: 'bundle.zip',
+        filename: 'bundle.zip',
+        path: 'skills/sub',
+        paths: ['skills/alpha', 'skills/beta'],
+        tags: ['drama', 'storyboard'],
+        categoryId: 'cat-1',
+      },
+      {
+        file: 'bundle.zip',
+        filename: 'bundle.zip',
+        path: undefined,
+        paths: ['skills/alpha', 'skills/beta'],
+        tags: undefined,
+        categoryId: undefined,
+      },
+    ])
+    expect(installCalls[0]?.paths).not.toBe(paths)
+    expect(installCalls[0]?.tags).not.toBe(tags)
   })
 
   test('updateSkill / toggleFavorite / toggleAdded 真实转发并返回服务端状态', async () => {
@@ -367,7 +517,6 @@ describe('createSkillsCapabilityPorts', () => {
         name: 'Renamed',
         categoryId: 'cat-9',
         summary: 'Updated',
-        instructions: '# Ignored by metadata endpoint',
       }),
     ).toBe(true)
     expect(updateCalls).toEqual([
@@ -456,7 +605,7 @@ describe('createSkillsCapabilityPorts', () => {
     ])
   })
 
-  test('readSkillFiles 缓存 versionId 供首次 saveSkillFiles；409 映射 conflict=true；501 原样抛出', async () => {
+  test('readSkillFiles 返回原子快照（files + versionId）；saveSkillFiles 直接使用传入的 baseVersionId；409 映射 conflict=true；501 原样抛出', async () => {
     const saveCalls: unknown[] = []
     let mode: 'ok' | 'conflict' | 'unsupported' = 'ok'
     const adapter = makeAdapter({
@@ -466,8 +615,8 @@ describe('createSkillsCapabilityPorts', () => {
           versionId: 'ver-10',
           versionLabel: 'v10',
           revision: 4,
-          fileCount: 1,
-          totalBytes: 5,
+          fileCount: 2,
+          totalBytes: 15,
           files: [
             {
               id: 'f1',
@@ -477,6 +626,17 @@ describe('createSkillsCapabilityPorts', () => {
               content: 'hello',
               mimeType: 'text/markdown',
               sizeBytes: 5,
+              createdAt: '2026-12-20T00:00:00Z',
+              updatedAt: '2026-12-21T00:00:00Z',
+            },
+            {
+              id: 'f2',
+              skillId: 'skill-1',
+              versionId: 'ver-10',
+              path: 'styles/app.css',
+              content: 'body{}',
+              mimeType: '',
+              sizeBytes: 6,
               createdAt: '2026-12-20T00:00:00Z',
               updatedAt: '2026-12-21T00:00:00Z',
             },
@@ -500,92 +660,171 @@ describe('createSkillsCapabilityPorts', () => {
     })
     const ports = createSkillsCapabilityPorts(adapter, { accountScope: 'user-1' })
 
-    const files = await ports.readSkillFiles('skill-1')
-    expect(files[0]?.language).toBe('markdown')
+    const snapshot = await ports.readSkillFiles('skill-1')
+    expect(snapshot.versionId).toBe('ver-10')
+    expect(snapshot.files[0]?.language).toBe('markdown')
+    expect(snapshot.files[1]?.language).toBe('css')
 
-    const saved = await ports.saveSkillFiles('skill-1', files, '')
+    const saved = await ports.saveSkillFiles('skill-1', snapshot.files, snapshot.versionId)
     expect(saved).toEqual({ revision: 'ver-11', conflict: false })
     expect(saveCalls[0]).toEqual({
       skillId: 'skill-1',
       input: {
         baseVersionId: 'ver-10',
-        files: [{ path: 'SKILL.md', content: 'hello', mimeType: 'text/markdown' }],
+        files: [
+          { path: 'SKILL.md', content: 'hello', mimeType: 'text/markdown' },
+          { path: 'styles/app.css', content: 'body{}', mimeType: 'text/css' },
+        ],
       },
     })
 
-    // 显式 baseVersionId 优先于缓存
-    await ports.saveSkillFiles('skill-1', files, 'ver-explicit')
-    expect((saveCalls[1] as { input: { baseVersionId: string } }).input.baseVersionId).toBe(
-      'ver-explicit',
-    )
+    // 不再有可变缓存回退：空 baseVersionId 原样传空字符串
+    await ports.saveSkillFiles('skill-1', snapshot.files, '')
+    expect((saveCalls[1] as { input: { baseVersionId: string } }).input.baseVersionId).toBe('')
 
     mode = 'conflict'
-    expect(await ports.saveSkillFiles('skill-1', files, 'ver-stale')).toEqual({
+    expect(await ports.saveSkillFiles('skill-1', snapshot.files, 'ver-stale')).toEqual({
       revision: '',
       conflict: true,
     })
 
     mode = 'unsupported'
-    await expect(ports.saveSkillFiles('skill-1', files, 'ver-11')).rejects.toMatchObject({
+    await expect(ports.saveSkillFiles('skill-1', snapshot.files, 'ver-11')).rejects.toMatchObject({
       kind: 'unsupported',
       status: 501,
     })
   })
 
-  test('插件方法诚实委托给 fallback', async () => {
-    const samplePlugin: PluginItem = {
-      id: 'pl-1',
-      name: 'Demo',
-      version: '1.0.0',
-      description: 'demo',
-      source: 'official',
-      trusted: true,
-      status: 'enabled',
-      categories: ['text'],
-      contributionType: 'panel',
-      entryPosition: 'sidebar',
-      capabilityTags: [],
-      publishedAt: null,
-      updatedAt: null,
-      blockedReason: null,
-      manifestFields: [],
-    }
+  test('deleteSkill / createCategory / deleteCategory 真实转发', async () => {
     const calls: string[] = []
-    const fallback: SkillsPorts = {
-      available: false,
-      accountScope: 'fallback',
-      listSkills: async () => [],
-      getSkillDetail: async () => null,
-      installSkill: async () => null,
-      updateSkill: async () => false,
-      toggleFavorite: async (_id, fav) => fav,
-      toggleAdded: async (_id, added) => added,
-      setLibraryCategory: async (_skillId, categoryId) => ({ libraryCategoryId: categoryId }),
-      listCategories: async () => [],
-      readSkillFiles: async () => [],
-      saveSkillFiles: async () => null,
-      async listPlugins() {
-        calls.push('listPlugins')
-        return [samplePlugin]
+    const adapter = makeAdapter({
+      async deleteSkill(skillId) {
+        calls.push(`deleteSkill:${skillId}`)
       },
-      async setPluginEnabled(pluginId, enabled) {
-        calls.push(`setPluginEnabled:${pluginId}:${String(enabled)}`)
-        return !enabled
+      async createCategory(input) {
+        calls.push(`createCategory:${input.name}`)
+        return {
+          id: 'cat-new',
+          userId: 'user-1',
+          name: input.name,
+          sortOrder: 0,
+          createdAt: '2026-12-26T00:00:00Z',
+          updatedAt: '2026-12-26T00:00:00Z',
+        }
       },
-      async savePluginSettings(settings) {
-        calls.push(`savePluginSettings:${settings.pluginId}`)
-        return true
+      async deleteCategory(categoryId) {
+        calls.push(`deleteCategory:${categoryId}`)
       },
-    }
+    })
+    const ports = createSkillsCapabilityPorts(adapter, { accountScope: 'user-1' })
 
-    const ports = createSkillsCapabilityPorts(makeAdapter(), {
-      accountScope: 'user-1',
-      fallback,
+    await ports.deleteSkill('skill-1')
+    expect(await ports.createCategory('  Scripts  ')).toEqual({
+      id: 'cat-new',
+      name: 'Scripts',
+      scope: 'personal',
+      count: 0,
+    })
+    await ports.deleteCategory('cat-new')
+    expect(calls).toEqual(['deleteSkill:skill-1', 'createCategory:Scripts', 'deleteCategory:cat-new'])
+  })
+
+  test('作者昵称投影、历史版本只读读取与状态 CAS 更新走真实能力包端口', async () => {
+    const versionCalls: Array<{ skillId: string; versionId: string }> = []
+    const statusCalls: Array<{ skillId: string; status: string; expectedRevision?: number }> = []
+    const adapter = makeAdapter({
+      async getSkill() {
+        return makeDetail({
+          authorName: 'Display Author',
+          revision: 7,
+          versions: [
+            {
+              id: 'ver-2',
+              skillId: 'skill-1',
+              versionLabel: 'v2',
+              summary: 'latest',
+              createdBy: 'user-1',
+              createdAt: '2026-12-22T00:00:00Z',
+            },
+            {
+              id: 'ver-1',
+              skillId: 'skill-1',
+              versionLabel: 'v1',
+              summary: 'initial',
+              createdBy: 'user-1',
+              createdAt: '2026-12-20T00:00:00Z',
+            },
+          ],
+        })
+      },
+      async readSkillVersionFiles(skillId, versionId) {
+        versionCalls.push({ skillId, versionId })
+        return {
+          skillId,
+          versionId,
+          versionLabel: 'v1',
+          revision: 1,
+          fileCount: 1,
+          totalBytes: 5,
+          files: [
+            {
+              id: 'file-old',
+              skillId,
+              versionId,
+              path: 'SKILL.md',
+              content: 'old v1',
+              mimeType: 'text/markdown',
+              sizeBytes: 5,
+              createdAt: '2026-12-20T00:00:00Z',
+              updatedAt: '2026-12-20T00:00:00Z',
+            },
+          ],
+        }
+      },
+      async updateSkillStatus(skillId, input) {
+        statusCalls.push({
+          skillId,
+          status: input.status,
+          ...(input.expectedRevision !== undefined
+            ? { expectedRevision: input.expectedRevision }
+            : {}),
+        })
+        return makeSummary({
+          id: skillId,
+          status: input.status,
+          revision: (input.expectedRevision ?? 0) + 1,
+        })
+      },
+    })
+    const ports = createSkillsCapabilityPorts(adapter, { accountScope: 'user-1' })
+
+    const detail = await ports.getSkillDetail('skill-1')
+    expect(detail?.author).toBe('Display Author')
+    expect(detail?.revision).toBe(7)
+    expect(detail?.versions.map((version) => version.id)).toEqual(['ver-2', 'ver-1'])
+    expect(detail?.versions[0]?.versionLabel).toBe('v2')
+
+    const historical = await ports.readSkillVersionFiles('skill-1', 'ver-1')
+    expect(versionCalls).toEqual([{ skillId: 'skill-1', versionId: 'ver-1' }])
+    expect(historical).toEqual({
+      versionId: 'ver-1',
+      files: [
+        {
+          path: 'SKILL.md',
+          content: 'old v1',
+          language: 'markdown',
+          sizeBytes: 5,
+          modifiedAt: Date.parse('2026-12-20T00:00:00Z'),
+        },
+      ],
     })
 
-    expect(await ports.listPlugins()).toEqual([samplePlugin])
-    expect(await ports.setPluginEnabled('pl-1', true)).toBe(false)
-    expect(await ports.savePluginSettings({ pluginId: 'pl-1', values: {} })).toBe(true)
-    expect(calls).toEqual(['listPlugins', 'setPluginEnabled:pl-1:true', 'savePluginSettings:pl-1'])
+    expect(await ports.updateSkillStatus('skill-1', 'published', 7)).toEqual({
+      status: 'published',
+      revision: 8,
+    })
+    expect(statusCalls).toEqual([
+      { skillId: 'skill-1', status: 'published', expectedRevision: 7 },
+    ])
   })
 })

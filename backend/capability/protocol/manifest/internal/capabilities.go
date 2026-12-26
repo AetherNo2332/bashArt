@@ -2,6 +2,7 @@ package internal
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"bashart/backend/capability/protocol/api"
@@ -20,14 +21,16 @@ const (
 // Kind values are the closed set of semantic meanings the front-end may use to
 // derive labels and behavior without a key comparison table.
 const (
-	kindRatio      = "ratio"
-	kindResolution = "resolution"
-	kindVoice      = "voice"
-	kindQuality    = "quality"
-	kindDuration   = "duration"
-	kindReference  = "reference"
-	kindCount      = "count"
-	kindParameter  = "parameter"
+	kindRatio           = "ratio"
+	kindResolution      = "resolution"
+	kindVoice           = "voice"
+	kindQuality         = "quality"
+	kindDuration        = "duration"
+	kindReference       = "reference"
+	kindCount           = "count"
+	kindParameter       = "parameter"
+	kindContextWindow   = "context_window"
+	kindMaxOutputTokens = "max_output_tokens"
 )
 
 // capabilities is the protocol-level capability specification carried by a
@@ -45,19 +48,21 @@ type capabilities struct {
 // protocol declares only the axes it actually serves. Every field is a
 // fieldSpec so the front-end can derive a control from the declaration alone.
 type capabilitySpec struct {
-	Ratios      *fieldSpec            `json:"ratios,omitempty"`
-	Resolutions *fieldSpec            `json:"resolutions,omitempty"`
-	Durations   *fieldSpec            `json:"durations,omitempty"`
-	Voices      *fieldSpec            `json:"voices,omitempty"`
-	Quality     *fieldSpec            `json:"quality,omitempty"`
-	MaxOutputs  *fieldSpec            `json:"maxOutputs,omitempty"`
-	References  map[string]*fieldSpec `json:"references,omitempty"`
-	Parameters  map[string]*fieldSpec `json:"parameters,omitempty"`
+	Ratios          *fieldSpec            `json:"ratios,omitempty"`
+	Resolutions     *fieldSpec            `json:"resolutions,omitempty"`
+	Durations       *fieldSpec            `json:"durations,omitempty"`
+	Voices          *fieldSpec            `json:"voices,omitempty"`
+	Quality         *fieldSpec            `json:"quality,omitempty"`
+	MaxOutputs      *fieldSpec            `json:"maxOutputs,omitempty"`
+	ContextWindow   *fieldSpec            `json:"context_window,omitempty"`
+	MaxOutputTokens *fieldSpec            `json:"max_output_tokens,omitempty"`
+	References      map[string]*fieldSpec `json:"references,omitempty"`
+	Parameters      map[string]*fieldSpec `json:"parameters,omitempty"`
 }
 
 // fieldSpec declares one selector: its control, semantic kind, value domain,
-// numeric bounds and default. Default is validated against that domain so a
-// malformed declaration fails closed at parse time.
+// numeric bounds, integer constraint and default. Default is validated against
+// that domain so a malformed declaration fails closed at parse time.
 type fieldSpec struct {
 	Control  string   `json:"control"`
 	Kind     string   `json:"kind"`
@@ -66,6 +71,7 @@ type fieldSpec struct {
 	Min      *float64 `json:"min,omitempty"`
 	Max      *float64 `json:"max,omitempty"`
 	Step     *float64 `json:"step,omitempty"`
+	Integer  bool     `json:"integer,omitempty"`
 	Required bool     `json:"required,omitempty"`
 }
 
@@ -99,6 +105,7 @@ func validateCapabilitySpec(category string, spec *capabilitySpec) error {
 		{"ratios", spec.Ratios}, {"resolutions", spec.Resolutions},
 		{"durations", spec.Durations}, {"voices", spec.Voices},
 		{"quality", spec.Quality}, {"maxOutputs", spec.MaxOutputs},
+		{"context_window", spec.ContextWindow}, {"max_output_tokens", spec.MaxOutputTokens},
 	}
 	for _, field := range fields {
 		if field.field == nil {
@@ -131,6 +138,9 @@ func validateFieldSpec(path string, field *fieldSpec) error {
 	if !validKind(field.Kind) {
 		return fmt.Errorf("%w: capabilities.%s has unsupported kind %q", api.ErrInvalidManifest, path, field.Kind)
 	}
+	if field.Integer && field.Control != controlNumber {
+		return fmt.Errorf("%w: capabilities.%s declares integer on a non-number control", api.ErrInvalidManifest, path)
+	}
 	switch field.Control {
 	case controlSelect, controlMultiselect:
 		if len(field.Values) == 0 {
@@ -160,6 +170,9 @@ func validateFieldSpec(path string, field *fieldSpec) error {
 			value, ok := numericValue(field.Default)
 			if !ok {
 				return fmt.Errorf("%w: capabilities.%s default is not numeric", api.ErrInvalidManifest, path)
+			}
+			if field.Integer && value != math.Trunc(value) {
+				return fmt.Errorf("%w: capabilities.%s default is not an integer", api.ErrInvalidManifest, path)
 			}
 			if field.Min != nil && value < *field.Min {
 				return fmt.Errorf("%w: capabilities.%s default is below min", api.ErrInvalidManifest, path)
@@ -195,7 +208,8 @@ func validControl(value string) bool {
 func validKind(value string) bool {
 	switch value {
 	case kindRatio, kindResolution, kindVoice, kindQuality,
-		kindDuration, kindReference, kindCount, kindParameter:
+		kindDuration, kindReference, kindCount, kindParameter,
+		kindContextWindow, kindMaxOutputTokens:
 		return true
 	}
 	return false

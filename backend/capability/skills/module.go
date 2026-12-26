@@ -29,12 +29,14 @@ var (
 // New validates injected ports and constructs the three invariant subpackages.
 func New(deps api.Deps) (*Module, error) {
 	sk, err := skill.New(skill.Deps{
-		Store:      deps.Store,
-		Clock:      deps.Clock,
-		IDGen:      deps.IDGen,
-		Audit:      deps.Audit,
-		Authorizer: deps.Authorizer,
-		Remote:     deps.RemoteFetcher,
+		Store:           deps.Store,
+		Clock:           deps.Clock,
+		IDGen:           deps.IDGen,
+		Audit:           deps.Audit,
+		Authorizer:      deps.Authorizer,
+		Remote:          deps.RemoteFetcher,
+		Extractor:       deps.PackageExtractor,
+		AuthorDirectory: deps.AuthorDirectory,
 	})
 	if err != nil {
 		return nil, err
@@ -81,6 +83,12 @@ func (m *Module) UpdateSkill(ctx context.Context, principal identity.Principal, 
 	return m.skill.Update(ctx, principal, id, in)
 }
 
+// UpdateMySkillStatus transitions an owner's own user-scoped skill between
+// draft and published.
+func (m *Module) UpdateMySkillStatus(ctx context.Context, principal identity.Principal, id string, in api.UpdateSkillStatusInput) (api.SkillSummary, error) {
+	return m.skill.UpdateMyStatus(ctx, principal, id, in)
+}
+
 // DeleteSkill removes a skill owned by principal (or admin).
 func (m *Module) DeleteSkill(ctx context.Context, principal identity.Principal, id string) error {
 	return m.skill.Delete(ctx, principal, id)
@@ -89,6 +97,21 @@ func (m *Module) DeleteSkill(ctx context.Context, principal identity.Principal, 
 // InstallSkill installs a skill from markdown, blank starter, or a wired remote fetcher.
 func (m *Module) InstallSkill(ctx context.Context, principal identity.Principal, in api.InstallSkillInput) (api.SkillDetail, error) {
 	return m.skill.Install(ctx, principal, in)
+}
+
+// InstallSkillZip installs a skill from an uploaded local ZIP archive.
+func (m *Module) InstallSkillZip(ctx context.Context, principal identity.Principal, in api.InstallSkillZipInput) (api.SkillDetail, error) {
+	return m.skill.InstallZip(ctx, principal, in)
+}
+
+// InspectSkillZipBundle discovers the skill roots of an uploaded ZIP archive.
+func (m *Module) InspectSkillZipBundle(ctx context.Context, principal identity.Principal, in api.InspectSkillZipBundleInput) (api.SkillZipBundlePreview, error) {
+	return m.skill.InspectZipBundle(ctx, principal, in)
+}
+
+// InstallSkillZipBundle installs the selected skill roots of an uploaded ZIP archive.
+func (m *Module) InstallSkillZipBundle(ctx context.Context, principal identity.Principal, in api.InstallSkillZipBundleInput) (api.InstallSkillZipBundleResult, error) {
+	return m.skill.InstallZipBundle(ctx, principal, in)
 }
 
 // MarkFavorite toggles the caller's favorite state for a visible skill.
@@ -125,6 +148,11 @@ func (m *Module) DeleteCategory(ctx context.Context, principal identity.Principa
 // ReadSkillFiles returns the current version and files for a visible skill.
 func (m *Module) ReadSkillFiles(ctx context.Context, principal identity.Principal, id string) (api.SaveSkillFilesResult, error) {
 	return m.skill.ReadFiles(ctx, principal, id)
+}
+
+// ReadSkillVersionFiles returns one historical immutable version's file snapshot.
+func (m *Module) ReadSkillVersionFiles(ctx context.Context, principal identity.Principal, skillID, versionID string) (api.SaveSkillFilesResult, error) {
+	return m.skill.ReadVersionFiles(ctx, principal, skillID, versionID)
 }
 
 // SaveSkillFiles saves a new version guarded by base_version_id CAS.

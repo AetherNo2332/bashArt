@@ -1,6 +1,8 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useT } from '@/i18n/react'
+import type { MessageKey } from '@/i18n/index'
 import { Button } from '@/shared/ui/button'
+import { ConfirmDialog } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { Select } from '@/shared/ui/select'
 import { createUnavailableSkillsPorts } from '../api/unavailable'
@@ -8,16 +10,11 @@ import { useSkillDetail } from '../hooks/use-skill-detail'
 import { useSkillEditorDrawer } from '../hooks/use-skill-editor-drawer'
 import { useSkillInstall } from '../hooks/use-skill-install'
 import { useSkillLibrary } from '../hooks/use-skill-library'
-import type { SkillsPorts } from '../model/ports'
+import { useSkillPublication } from '../hooks/use-skill-publication'
+import type { SkillPublicationSurface } from '../hooks/use-skill-publication'
+import type { SkillsPorts, SkillStatusUpdateResult } from '../model/ports'
 import { SKILL_PAGE_SIZES, SKILL_SORTS } from '../model/types'
-import type { MessageKey } from '@/i18n/index'
 import type { SkillItem, SkillSort } from '../model/types'
-
-const SORT_LABEL_KEY: Record<SkillSort, string> = {
-  mostAdded: 'skills.sort.mostAdded',
-  latest: 'skills.sort.latest',
-  updated: 'skills.sort.updated',
-}
 import { CategoryManagementDialog } from './category-management-dialog'
 import { CategoryRail } from './category-rail'
 import { EmptyState } from './empty-state'
@@ -27,54 +24,214 @@ import { SkillDetailModal } from './skill-detail-modal'
 import { SkillEditorDrawer } from './skill-editor-drawer'
 import { SkillInstallModal } from './skill-install-modal'
 
-export interface SkillsPageProps {
-  /** 装配层注入的端口；缺省回退未接入占位，页面仍完整渲染筛选 / 卡片 / 空态 / 弹窗外壳。 */
-  ports?: SkillsPorts
+const SORT_LABEL_KEY: Record<SkillSort, string> = {
+  updated: 'skills.sort.updated',
+  latest: 'skills.sort.latest',
 }
 
-/** 技能库页面：只做编排，目录 / 弹窗 / 抽屉状态经 hooks 与端口，视图不直接摸 IO。 */
+/**
+ * 发布状态写入回执后的快照合并：优先采用服务端最新详情；若详情仍是旧 revision
+ * （读副本滞后 / 测例未推进），至少落入本次 CAS 回执的 status 与 revision，
+ * 绝不让打开中的弹窗 / 抽屉继续持有旧 revision。
+ */
+function committedSkillSnapshot(
+  fresh: SkillItem | null,
+  submitted: SkillItem,
+  result: SkillStatusUpdateResult,
+): SkillItem {
+  const base = fresh !== null && fresh.id === submitted.id ? fresh : submitted
+  if (base !== submitted && base.revision > result.revision) return base
+  return { ...base, status: result.status, revision: result.revision }
+}
+
+export interface SkillsPageProps {
+  /** 装配层注入的端口；缺省回退未接入占位。 */
+  ports?: SkillsPorts
+  /** 路由层注入的工作台跳转回调（`/skills/:skillId/edit`）。 */
+  onOpenWorkbench?: (skillId: string) => void
+}
+
+/** 技能库页面：编排目录、安装、编辑、删除、个人分类与详情弹窗。 */
 export function SkillsPage(props: SkillsPageProps) {
   const t = useT()
   const ports = useMemo(() => props.ports ?? createUnavailableSkillsPorts(), [props.ports])
 
   const library = useSkillLibrary(ports)
   const detail = useSkillDetail(ports)
-  const install = useSkillInstall(ports)
-  const editor = useSkillEditorDrawer(ports)
+  const install = useSkillInstall(ports, {
+    onInstalled: () => library.reload(),
+  })
+  const editor = useSkillEditorDrawer(ports, {
+    onSaved: () => library.reload(),
+  })
+  const publication = useSkillPublication(ports)
+  const { pendingSkillId, failure, updateStatus, clearFailure } = publication
+  const detailRef = useRef(detail)
+  detailRef.current = detail
+  const editorRef = useRef(editor)
+  editorRef.current = editor
   const [manageOpen, setManageOpen] = useState(false)
-  const [categoryError, setCategoryError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<SkillItem | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   const toggleAdded = useCallback(
     (skill: SkillItem) => {
-      void ports.toggleAdded(skill.id, !skill.isAdded).catch(() => undefined)
+      setActionError(null)
+      clearFailure()
+      void ports
+        .toggleAdded(skill.id, !skill.isAdded)
+        .then(() => {
+          library.reload()
+          if (detail.skill?.id === skill.id) {
+            detail.openDetail({ ...detail.skill, isAdded: !skill.isAdded })
+          }
+        })
+        .catch(() => setActionError(t('skills.common.actionFailed')))
     },
-    [ports],
+    [ports, library.reload, detail, t, clearFailure],
   )
 
   const toggleFavorite = useCallback(
     (skill: SkillItem) => {
-      void ports.toggleFavorite(skill.id, !skill.isFavorite).catch(() => undefined)
+      setActionError(null)
+      clearFailure()
+      void ports
+        .toggleFavorite(skill.id, !skill.isFavorite)
+        .then(() => {
+          library.reload()
+          if (detail.skill?.id === skill.id) {
+            detail.openDetail({ ...detail.skill, isFavorite: !skill.isFavorite })
+          }
+        })
+        .catch(() => setActionError(t('skills.common.actionFailed')))
     },
-    [ports],
+    [ports, library.reload, detail, t, clearFailure],
   )
 
   const setLibraryCategory = useCallback(
     (skill: SkillItem, categoryId: string) => {
-      setCategoryError(null)
+      setActionError(null)
+      clearFailure()
       void ports
         .setLibraryCategory(skill.id, categoryId)
         .then(() => library.reload())
-        .catch(() => setCategoryError(t('skills.card.libraryCategoryUpdateFailed')))
+        .catch(() => setActionError(t('skills.card.libraryCategoryUpdateFailed')))
     },
-    [ports, library.reload, t],
+    [ports, library.reload, t, clearFailure],
+  )
+
+  const handleCreateCategory = useCallback(
+    async (name: string): Promise<boolean> => {
+      setActionError(null)
+      clearFailure()
+      try {
+        await ports.createCategory(name)
+        library.reload()
+        return true
+      } catch {
+        setActionError(t('skills.category.createFailed'))
+        return false
+      }
+    },
+    [ports, library.reload, t, clearFailure],
+  )
+
+  const handleDeleteCategory = useCallback(
+    async (categoryId: string): Promise<void> => {
+      setActionError(null)
+      clearFailure()
+      try {
+        await ports.deleteCategory(categoryId)
+        if (library.filter.categoryId === categoryId) {
+          library.patchFilter({ categoryId: null })
+        }
+        library.reload()
+      } catch {
+        setActionError(t('skills.category.deleteFailed'))
+      }
+    },
+    [ports, library, t, clearFailure],
+  )
+
+  const handleConfirmDelete = useCallback(() => {
+    if (pendingDelete === null || deleting) return
+    setDeleting(true)
+    setActionError(null)
+    clearFailure()
+    const targetId = pendingDelete.id
+    void ports
+      .deleteSkill(targetId)
+      .then(() => {
+        setPendingDelete(null)
+        if (detail.skill?.id === targetId) detail.close()
+        library.reload()
+      })
+      .catch(() => setActionError(t('skills.card.deleteFailed')))
+      .finally(() => setDeleting(false))
+  }, [pendingDelete, deleting, ports, detail, library, t, clearFailure])
+
+  const handleUpdateStatus = useCallback(
+    (
+      skill: SkillItem,
+      nextStatus: 'published' | 'draft',
+      surface: SkillPublicationSurface,
+    ) => {
+      setActionError(null)
+      void updateStatus(skill, nextStatus, surface, async (submitted, result, signal) => {
+        library.reload()
+        const detailAtCommit = detailRef.current
+        const editorAtCommit = editorRef.current
+        const refreshDetail = detailAtCommit.open && detailAtCommit.skill?.id === submitted.id
+        const refreshEditor = editorAtCommit.open && editorAtCommit.skill?.id === submitted.id
+        if (!refreshDetail && !refreshEditor) return
+
+        let fresh: SkillItem | null = null
+        try {
+          fresh = await ports.getSkillDetail(submitted.id, signal)
+        } catch {
+          if (signal.aborted) return
+        }
+        if (signal.aborted) return
+
+        const snapshot = committedSkillSnapshot(fresh, submitted, result)
+        const currentDetail = detailRef.current
+        if (refreshDetail && currentDetail.open && currentDetail.skill?.id === submitted.id) {
+          currentDetail.openDetail(snapshot)
+        }
+        const currentEditor = editorRef.current
+        if (refreshEditor && currentEditor.open && currentEditor.skill?.id === submitted.id) {
+          currentEditor.openEditor(snapshot)
+        }
+      })
+    },
+    [updateStatus, library.reload, ports],
+  )
+
+  const openDetail = useCallback(
+    (skill: SkillItem) => {
+      clearFailure('detail')
+      detail.openDetail(skill)
+    },
+    [clearFailure, detail.openDetail],
+  )
+
+  const openEditor = useCallback(
+    (skill: SkillItem) => {
+      clearFailure('editor')
+      editor.openEditor(skill)
+    },
+    [clearFailure, editor.openEditor],
+  )
+
+  const openWorkbench = useCallback(
+    (skill: SkillItem) => {
+      props.onOpenWorkbench?.(skill.id)
+    },
+    [props.onOpenWorkbench],
   )
 
   const personalCategories = library.categories.filter((category) => category.scope === 'personal')
-
-  const openWorkbench = useCallback((_skill: SkillItem) => {
-    // 工作台路由由 app 装配层接线；本页只保留入口外壳。
-  }, [])
-
   const sortOptions = SKILL_SORTS.map((sort) => ({
     value: sort,
     label: t(SORT_LABEL_KEY[sort] as MessageKey),
@@ -88,12 +245,6 @@ export function SkillsPage(props: SkillsPageProps) {
           <h1 className="text-title font-semibold text-fg">{t('skills.page.title')}</h1>
           <p className="text-body text-muted">{t('skills.page.subtitle')}</p>
         </div>
-        <Button variant="ghost" size="sm" disabled={!ports.available}>
-          {t('skills.page.guide')}
-        </Button>
-        <Button variant="ghost" size="sm" disabled={!ports.available}>
-          {t('skills.page.recommended')}
-        </Button>
         <Button variant="default" size="sm" disabled={!ports.available} onClick={install.openModal}>
           {t('skills.page.install')}
         </Button>
@@ -107,8 +258,9 @@ export function SkillsPage(props: SkillsPageProps) {
             activeCategory={library.filter.categoryId}
             onCategory={(id) => library.patchFilter({ categoryId: id })}
             available={ports.available}
-            onNew={install.openModal}
+            canManage={library.scope !== 'public'}
             onManage={() => setManageOpen(true)}
+            onDeleteCategory={(id) => void handleDeleteCategory(id)}
           />
         </aside>
 
@@ -137,23 +289,37 @@ export function SkillsPage(props: SkillsPageProps) {
             </Button>
           </div>
 
-          {categoryError ? (
+          {actionError ? (
             <p role="alert" className="text-caption text-danger">
-              {categoryError}
+              {actionError}
+            </p>
+          ) : null}
+
+          {failure?.surface === 'page' ? (
+            <p
+              role="alert"
+              data-skill-status-error="page"
+              className="text-caption text-danger"
+            >
+              {t('skills.status.updateFailed')}
             </p>
           ) : null}
 
           {library.status === 'error' ? (
             <EmptyState
-              title={t('skills.common.unavailable')}
+              title={t('skills.common.loadFailed')}
+              description={library.error ?? undefined}
               action={
                 <Button variant="outline" size="sm" onClick={library.reload}>
                   {t('skills.common.retry')}
                 </Button>
               }
             />
-          ) : library.items.length === 0 ? (
-            <EmptyState title={t('skills.common.empty')} description={t('skills.common.unavailable')} />
+          ) : library.items.length === 0 && library.status === 'ready' ? (
+            <EmptyState
+              title={t('skills.common.empty')}
+              description={ports.available ? undefined : t('skills.common.unavailable')}
+            />
           ) : (
             <div className="grid grid-cols-1 gap-3 overflow-y-auto sm:grid-cols-2 xl:grid-cols-3">
               {library.items.map((skill) => (
@@ -161,13 +327,18 @@ export function SkillsPage(props: SkillsPageProps) {
                   key={skill.id}
                   skill={skill}
                   available={ports.available}
-                  onDetail={detail.openDetail}
+                  onDetail={openDetail}
                   onToggleAdded={toggleAdded}
                   onToggleFavorite={toggleFavorite}
-                  onEdit={editor.openEditor}
+                  onEdit={openEditor}
+                  onDelete={(target) => setPendingDelete(target)}
                   onOpenWorkbench={openWorkbench}
                   personalCategories={personalCategories}
                   onSetLibraryCategory={setLibraryCategory}
+                  publicationPending={pendingSkillId !== null}
+                  onUpdateStatus={(target, nextStatus) =>
+                    handleUpdateStatus(target, nextStatus, 'page')
+                  }
                 />
               ))}
             </div>
@@ -202,19 +373,50 @@ export function SkillsPage(props: SkillsPageProps) {
       <SkillDetailModal
         detail={detail}
         available={ports.available}
-        onEdit={editor.openEditor}
+        onEdit={openEditor}
         onOpenWorkbench={openWorkbench}
         onToggleAdded={toggleAdded}
         onToggleFavorite={toggleFavorite}
+        publicationPending={pendingSkillId !== null}
+        publicationError={
+          failure?.surface === 'detail' && failure.skillId === detail.skill?.id
+        }
+        onUpdateStatus={(target, nextStatus) =>
+          handleUpdateStatus(target, nextStatus, 'detail')
+        }
       />
-      <SkillInstallModal install={install} categories={library.categories} />
-      <SkillEditorDrawer editor={editor} categories={library.categories} />
+      <SkillInstallModal install={install} categories={personalCategories} />
+      <SkillEditorDrawer
+        editor={editor}
+        categories={personalCategories}
+        onOpenWorkbench={openWorkbench}
+        publicationPending={pendingSkillId !== null}
+        publicationError={
+          failure?.surface === 'editor' && failure.skillId === editor.skill?.id
+        }
+        onUpdateStatus={(target, nextStatus) =>
+          handleUpdateStatus(target, nextStatus, 'editor')
+        }
+      />
       <CategoryManagementDialog
         open={manageOpen}
-        categories={library.categories}
+        categories={personalCategories}
         available={ports.available}
         onClose={() => setManageOpen(false)}
-        onNew={install.openModal}
+        onCreate={handleCreateCategory}
+        onDelete={handleDeleteCategory}
+      />
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={t('skills.card.deleteConfirmTitle')}
+        description={t('skills.card.deleteConfirmBody', { name: pendingDelete?.name ?? '' })}
+        confirmLabel={t('skills.card.menu.delete')}
+        cancelLabel={t('skills.common.cancel')}
+        danger
+        onConfirm={handleConfirmDelete}
+        onCancel={() => {
+          if (!deleting) setPendingDelete(null)
+        }}
       />
     </div>
   )

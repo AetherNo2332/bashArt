@@ -40,7 +40,7 @@ export function AgentPageHeader(props: AgentPageHeaderProps) {
   const t = useT()
 
   return (
-    <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line-subtle px-4">
+    <header className="flex h-14 shrink-0 items-center gap-2 px-4">
       <Tooltip label={t('agent.page.sidebarToggle')}>
         <Button
           variant="ghost"

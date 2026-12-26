@@ -47,6 +47,7 @@ async function mountDialog() {
   const { act } = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query')
+  const { ToastProvider } = await import('@/shared/ui/toast')
   const { AuthDialogHost } = await import('./auth-dialog-host')
 
   useAuthDialogStore.setState({ open: false, view: 'login', next: null, dismissedNext: null })
@@ -59,7 +60,13 @@ async function mountDialog() {
   // 没有 RouterProvider：若宿主误用 useNavigate/useLocation，这里就会抛错。
   const root = createRoot(host as unknown as HTMLDivElement)
   await act(async () => {
-    root.render(createElement(QueryClientProvider, { client }, createElement(AuthDialogHost)))
+    root.render(
+      createElement(
+        ToastProvider,
+        null,
+        createElement(QueryClientProvider, { client }, createElement(AuthDialogHost)),
+      ),
+    )
   })
 
   return {

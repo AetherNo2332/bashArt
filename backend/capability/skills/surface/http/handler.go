@@ -1,7 +1,7 @@
 // Package http is the HTTP surface of capability/skills. It projects the user
-// catalog/install/files/resolved routes and the admin catalog/files/curation/defaults
-// routes onto JSON using foundation/httpx and fails closed on unauthenticated or
-// non-admin requests.
+// catalog/install/files/status/version-history/resolved routes and the admin
+// catalog/files/curation/defaults routes onto JSON using foundation/httpx and
+// fails closed on unauthenticated or non-admin requests.
 package http
 
 import (
@@ -82,6 +82,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.userCategoryByID(w, r)
 	case p == "/skills/install":
 		h.userInstall(w, r)
+	case p == "/skills/install/zip":
+		h.userInstallZip(w, r)
+	case p == "/skills/install/zip/bundle/inspect":
+		h.userInspectZipBundle(w, r)
+	case p == "/skills/install/zip/bundle/install":
+		h.userInstallZipBundle(w, r)
 	case p == "/skills/resolved":
 		h.userResolved(w, r)
 	case strings.HasPrefix(p, "/skills/"):
@@ -222,6 +228,154 @@ func (h *Handler) userInstall(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusCreated, detail)
 }
 
+func (h *Handler) userInstallZip(w http.ResponseWriter, r *http.Request) {
+	principal, ok := h.requireUser(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, "POST")
+		return
+	}
+	archive, filename, ok := readZipUpload(w, r)
+	defer cleanupMultipart(r)
+	if !ok {
+		return
+	}
+	detail, err := h.catalog.InstallSkillZip(r.Context(), principal, api.InstallSkillZipInput{
+		Archive:    archive,
+		Filename:   filename,
+		Name:       strings.TrimSpace(r.FormValue("name")),
+		Summary:    strings.TrimSpace(r.FormValue("summary")),
+		Slug:       strings.TrimSpace(r.FormValue("slug")),
+		Path:       strings.TrimSpace(r.FormValue("path")),
+		CategoryID: strings.TrimSpace(r.FormValue("category_id")),
+	})
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, detail)
+}
+
+// userInspectZipBundle previews the skill roots of one multipart ZIP upload.
+func (h *Handler) userInspectZipBundle(w http.ResponseWriter, r *http.Request) {
+	principal, ok := h.requireUser(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, "POST")
+		return
+	}
+	archive, filename, ok := readZipUpload(w, r)
+	defer cleanupMultipart(r)
+	if !ok {
+		return
+	}
+	preview, err := h.catalog.InspectSkillZipBundle(r.Context(), principal, api.InspectSkillZipBundleInput{
+		Archive:  archive,
+		Filename: filename,
+		Path:     strings.TrimSpace(r.FormValue("path")),
+	})
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, preview)
+}
+
+// userInstallZipBundle installs the selected skill roots of one multipart ZIP
+// upload. Repeated "paths" fields select roots from the bundle preview;
+// repeated "tags" fields and category_id apply to every selected root.
+func (h *Handler) userInstallZipBundle(w http.ResponseWriter, r *http.Request) {
+	principal, ok := h.requireUser(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, "POST")
+		return
+	}
+	archive, filename, ok := readZipUpload(w, r)
+	defer cleanupMultipart(r)
+	if !ok {
+		return
+	}
+	result, err := h.catalog.InstallSkillZipBundle(r.Context(), principal, api.InstallSkillZipBundleInput{
+		Archive:    archive,
+		Filename:   filename,
+		Path:       strings.TrimSpace(r.FormValue("path")),
+		Paths:      multipartValues(r, "paths"),
+		Tags:       multipartValues(r, "tags"),
+		CategoryID: strings.TrimSpace(r.FormValue("category_id")),
+	})
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, result)
+}
+
+// readZipUpload parses the multipart envelope shared by the local ZIP upload
+// routes and returns the bounded archive bytes plus the uploaded filename. The
+// caller owns cleanup of r.MultipartForm after this returns.
+func readZipUpload(w http.ResponseWriter, r *http.Request) ([]byte, string, bool) {
+	// Bound total multipart envelope slightly above the archive limit to leave room for form metadata.
+	r.Body = http.MaxBytesReader(w, r.Body, api.MaxUploadedZipBytes+(1<<20))
+	if err := r.ParseMultipartForm(api.MaxUploadedZipBytes + (1 << 20)); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			httpx.WriteError(w, http.StatusRequestEntityTooLarge, "skills.too_large", "zip upload exceeds maximum size")
+			return nil, "", false
+		}
+		httpx.WriteError(w, http.StatusBadRequest, "skills.body", "invalid multipart zip upload")
+		return nil, "", false
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "skills.invalid", "zip file field is required")
+		return nil, "", false
+	}
+	defer file.Close()
+	archive, err := io.ReadAll(io.LimitReader(file, api.MaxUploadedZipBytes+1))
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "skills.body", "failed to read zip upload")
+		return nil, "", false
+	}
+	if int64(len(archive)) > api.MaxUploadedZipBytes {
+		httpx.WriteError(w, http.StatusRequestEntityTooLarge, "skills.too_large", "zip archive exceeds maximum size")
+		return nil, "", false
+	}
+	filename := ""
+	if header != nil {
+		filename = header.Filename
+	}
+	return archive, filename, true
+}
+
+func cleanupMultipart(r *http.Request) {
+	if r.MultipartForm != nil {
+		_ = r.MultipartForm.RemoveAll()
+	}
+}
+
+// multipartValues returns one repeated multipart form field in submit order.
+func multipartValues(r *http.Request, key string) []string {
+	if r.MultipartForm == nil {
+		return nil
+	}
+	raw := r.MultipartForm.Value[key]
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, v := range raw {
+		out = append(out, strings.TrimSpace(v))
+	}
+	return out
+}
+
 func (h *Handler) userResolved(w http.ResponseWriter, r *http.Request) {
 	principal, ok := h.requireUser(w, r)
 	if !ok {
@@ -246,7 +400,7 @@ func (h *Handler) userSkillByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parts := splitPath(strings.TrimPrefix(r.URL.Path, "/skills/"))
-	if len(parts) == 0 {
+	if len(parts) == 0 || parts[0] == "" {
 		httpx.WriteError(w, http.StatusNotFound, "skills.route", "unknown skills route")
 		return
 	}
@@ -269,7 +423,14 @@ func (h *Handler) userSkillByID(w http.ResponseWriter, r *http.Request) {
 		case "files":
 			h.userSkillFiles(w, r, principal, id)
 			return
+		case "status":
+			h.userSkillStatus(w, r, principal, id)
+			return
 		}
+	}
+	if len(parts) == 4 && parts[1] == "versions" && parts[2] != "" && parts[3] == "files" {
+		h.userSkillVersionFiles(w, r, principal, id, parts[2])
+		return
 	}
 	httpx.WriteError(w, http.StatusNotFound, "skills.route", "unknown skills route")
 }
@@ -410,6 +571,39 @@ func (h *Handler) userSkillFiles(w http.ResponseWriter, r *http.Request, princip
 	}
 }
 
+// userSkillStatus lets an owner move their own user-scoped skill between draft
+// and published. Disabled remains an administrator-only status.
+func (h *Handler) userSkillStatus(w http.ResponseWriter, r *http.Request, principal identity.Principal, id string) {
+	if r.Method != http.MethodPut {
+		methodNotAllowed(w, "PUT")
+		return
+	}
+	in, ok := decodeStatusUpdate(w, r)
+	if !ok {
+		return
+	}
+	updated, err := h.catalog.UpdateMySkillStatus(r.Context(), principal, id, in)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, updated)
+}
+
+// userSkillVersionFiles returns one immutable historical version's files.
+func (h *Handler) userSkillVersionFiles(w http.ResponseWriter, r *http.Request, principal identity.Principal, id, versionID string) {
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, "GET")
+		return
+	}
+	res, err := h.catalog.ReadSkillVersionFiles(r.Context(), principal, id, versionID)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, res)
+}
+
 // ---------------------------------------------------------------------------
 // Admin routes
 // ---------------------------------------------------------------------------
@@ -504,31 +698,42 @@ func (h *Handler) adminSkillStatus(w http.ResponseWriter, r *http.Request, princ
 		methodNotAllowed(w, "PATCH")
 		return
 	}
+	in, ok := decodeStatusUpdate(w, r)
+	if !ok {
+		return
+	}
+	updated, err := h.admin.AdminUpdateSkillStatus(r.Context(), principal, id, in)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, updated)
+}
+
+// decodeStatusUpdate validates the shared status update body for both the
+// owner and admin status routes. An omitted expected_revision means "current
+// revision"; an explicit value must be positive.
+func decodeStatusUpdate(w http.ResponseWriter, r *http.Request) (api.UpdateSkillStatusInput, bool) {
 	var body struct {
 		Status           string `json:"status"`
 		ExpectedRevision *int64 `json:"expected_revision"`
 	}
 	if err := httpx.DecodeJSON(w, r, &body, maxJSONBody); err != nil {
 		writeDecodeError(w, err)
-		return
+		return api.UpdateSkillStatusInput{}, false
 	}
 	var expected int64
 	if body.ExpectedRevision != nil {
 		if *body.ExpectedRevision < 1 {
 			httpx.WriteError(w, http.StatusBadRequest, "skills.revision", "expected_revision must be a positive integer")
-			return
+			return api.UpdateSkillStatusInput{}, false
 		}
 		expected = *body.ExpectedRevision
 	}
-	updated, err := h.admin.AdminUpdateSkillStatus(r.Context(), principal, id, api.UpdateSkillStatusInput{
+	return api.UpdateSkillStatusInput{
 		Status:           body.Status,
 		ExpectedRevision: expected,
-	})
-	if err != nil {
-		writeClassified(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, updated)
+	}, true
 }
 
 func (h *Handler) adminSkillFiles(w http.ResponseWriter, r *http.Request, principal identity.Principal, id string) {

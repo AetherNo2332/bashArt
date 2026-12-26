@@ -20,7 +20,7 @@ export function AgentViewHeader({ titleKey, subtitleKey, onBack, trailing }: Age
   const t = useT()
 
   return (
-    <div className="flex h-14 shrink-0 items-center gap-2 border-b border-line-subtle px-4">
+    <div className="flex h-14 shrink-0 items-center gap-2 px-4">
       <Button variant="ghost" size="icon-sm" className="rounded-full" onClick={onBack} aria-label={t('agent.header.back')}>
         <ArrowLeft className="size-4" />
       </Button>

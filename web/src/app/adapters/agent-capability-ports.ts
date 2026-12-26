@@ -14,7 +14,7 @@ import type {
   AgentSessionMessageToolCallDTO,
   AgentSessionTraceDTO,
 } from '@/capabilities/agent'
-import type { SkillsCatalogPort } from '@/capabilities/skills'
+import type { SkillsCatalogPort, SkillsLibraryPort } from '@/capabilities/skills'
 import {
   createUnavailableAgentPorts,
   isTerminalRunStatus,
@@ -60,9 +60,13 @@ import {
  * - 真实取消 `POST /agent/runs/{rid}/cancel`、runs 列表与 run 详情；
  * - 待发队列：读取 / CAS 暂停恢复插队 / 编辑 / 撤回（Node `/agent/sessions/{sid}/queue` 合同）；
  * - 模型目录：公共 `GET /api/models`（经能力包 `AgentPublicModelsPort`），按文本能力筛选。
+ * - 技能目录 `listSkills`：经 `SkillsCatalogPort.resolveSkills`（`GET /api/skills/resolved?scope=…`）
+ *   投影为域 SkillSummary，并经可选 `getCuration` / `listCategories` 将分类 ID 解析为展示名
+ *   （无法解析的 UUID 一律置空，不向 UI 泄漏原始 UUID）；透传正文 `instructions` 与
+ *   `bytes` / `estimatedTokens` 预算数据；
+ *   未注入技能端口时沿用 fallback 的空实现。
  *
  * 诚实保留缺口（不伪造数据）：
- * - 技能目录 `listSkills`：后端无对应端点，沿用 fallback 的空实现；
  * - 服务端能力声明（capabilities）：浏览器当前没有 profile/capabilities 读端点；
  * - 进行中 run 的部分助手正文不进入初始快照：面板挂载后会从 seq 0 重放该 run 的
  *   SSE 事件按原实时路径重建，避免同一段文字被追加两次。
@@ -72,11 +76,25 @@ export interface AgentCapabilityPortsOptions {
   /** 当前登录账号 scope；变化时 Host 会关闭面板并清会话态。 */
   accountScope: string
   fallback?: AgentPorts
-  /** 可选技能目录端口（`GET /skills/resolved`）；未注入时沿用 fallback 空实现。 */
-  skills?: Pick<SkillsCatalogPort, 'resolveSkills'>
+  /** 可选技能目录端口（`GET /api/skills/resolved?scope=…`）；可同时提供分类查询把 ID 解析为展示名。 */
+  skills?: Pick<SkillsCatalogPort, 'resolveSkills'> &
+    Partial<Pick<SkillsCatalogPort, 'getCuration'>> &
+    Partial<Pick<SkillsLibraryPort, 'listCategories'>>
   /** 提交幂等键生成器；测试可注入稳定实现。 */
   newId?: () => string
   now?: () => number
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function resolveSkillCategoryLabel(raw: string | undefined, labels: ReadonlyMap<string, string>): string {
+  const trimmed = (raw ?? '').trim()
+  if (trimmed === '') return ''
+  const matched = labels.get(trimmed)
+  if (matched) return matched
+  // 未能解析为可读名的 UUID 不泄漏到 UI 分类胶囊或徽标。
+  if (UUID_PATTERN.test(trimmed)) return ''
+  return trimmed
 }
 
 const EMPTY_CONTEXT = {
@@ -119,6 +137,17 @@ function toRunStatus(status: string): AgentRunStatus {
 
 function wireScope(scope: AgentScope): AgentScopeRefDTO {
   return { type: scope.kind, id: scope.id }
+}
+
+/**
+ * 运行时 scope → skills 能力包默认技能 scope 词表。
+ *
+ * skills 能力包只拥有 global / canvas / drama / platform；分集会话（drama_episode）
+ * 与作品会话共用 drama 默认技能，与 Go profile 的既有 scope 映射一致。
+ * platform 绝不映射为 global；canvas / drama 原样透传。
+ */
+function skillsScopeFor(scope: AgentScope): string {
+  return scope.kind === 'drama_episode' ? 'drama' : scope.kind
 }
 
 function toSessionSummary(session: AgentSessionDTO): AgentSessionSummary {
@@ -312,13 +341,17 @@ function toSessionTrace(dto: AgentSessionTraceDTO): { stats: AgentTraceStats; ro
  * Load the full stored transcript page by page. Partial assistant turns of
  * non-terminal runs are deliberately left out: after mount the existing live
  * path replays that run's SSE events from seq 0 and rebuilds the same turn.
+ * Also extracts the model/reasoning selection from the newest user message
+ * that recorded either field so switching sessions restores it.
  */
 async function loadSessionMessages(
   management: AgentManagementPort,
   sessionId: string,
   signal?: AbortSignal,
-): Promise<AgentMessage[]> {
+): Promise<{ messages: AgentMessage[]; modelId?: string; reasoningLevel?: string }> {
   const messages: AgentMessage[] = []
+  let lastModelId: string | undefined
+  let lastReasoningLevel: string | undefined
   let cursor: string | undefined
   for (let pageIndex = 0; pageIndex < MAX_MESSAGE_PAGES; pageIndex += 1) {
     const page = await management.sessionMessages(
@@ -327,6 +360,15 @@ async function loadSessionMessages(
       signal,
     )
     for (const dto of page.messages) {
+      if (dto.kind === 'user') {
+        const modelId = typeof dto.model_id === 'string' ? dto.model_id.trim() : ''
+        const reasoningLevel =
+          typeof dto.reasoning_level === 'string' ? dto.reasoning_level.trim() : ''
+        if (modelId !== '' || reasoningLevel !== '') {
+          lastModelId = modelId !== '' ? modelId : undefined
+          lastReasoningLevel = reasoningLevel !== '' ? reasoningLevel : undefined
+        }
+      }
       if (dto.kind === 'assistant') {
         const status = dto.run_status !== undefined ? toRunStatus(dto.run_status) : 'running'
         if (!isTerminalRunStatus(status)) continue
@@ -336,7 +378,11 @@ async function loadSessionMessages(
     if (!page.next_cursor || page.next_cursor === cursor) break
     cursor = page.next_cursor
   }
-  return messages
+  return {
+    messages,
+    ...(lastModelId !== undefined ? { modelId: lastModelId } : {}),
+    ...(lastReasoningLevel !== undefined ? { reasoningLevel: lastReasoningLevel } : {}),
+  }
 }
 
 function pendingApproval(approvals: readonly AgentApprovalViewDTO[]): AgentApprovalSnapshot | null {
@@ -393,6 +439,7 @@ function toQueueView(dto: AgentQueueDTO): AgentQueueView {
     revision: dto.revision,
     items,
     ...(dto.active_run_id ? { activeRunId: dto.active_run_id } : {}),
+    ...(dto.active_run_message_id ? { activeRunMessageId: dto.active_run_message_id } : {}),
   }
 }
 
@@ -568,13 +615,16 @@ export function createAgentCapabilityPorts(
   ): Promise<AgentSessionSnapshot> => {
     let approval: AgentApprovalSnapshot | null = null
     let run: AgentRunSummary | undefined
+    let lastRunSkillIds: string[] | undefined
     try {
       const history = await management.sessionHistory(sessionId, { limit: 1 }, signal)
       const latest = history.runs[0]
       if (latest) {
+        lastRunSkillIds = Array.isArray(latest.skill_ids) ? [...latest.skill_ids] : []
         run = toRunSummary(latest)
         try {
           const detail = await management.getRun(latest.id, signal)
+          if (Array.isArray(detail.run.skill_ids)) lastRunSkillIds = [...detail.run.skill_ids]
           run = toRunSummary(detail.run)
           approval = pendingApproval(detail.approvals)
         } catch (error) {
@@ -589,8 +639,13 @@ export function createAgentCapabilityPorts(
 
     // 三个只读投影各自独立降级：任一读轴失败不拖空其他真实数据。
     let messages: AgentMessage[] = []
+    let lastModelId: string | undefined
+    let lastReasoningLevel: string | undefined
     try {
-      messages = await loadSessionMessages(management, sessionId, signal)
+      const loaded = await loadSessionMessages(management, sessionId, signal)
+      messages = loaded.messages
+      lastModelId = loaded.modelId
+      lastReasoningLevel = loaded.reasoningLevel
     } catch (error) {
       if (signal?.aborted) throw error
     }
@@ -617,6 +672,9 @@ export function createAgentCapabilityPorts(
       capabilities: { available: false, permissionModes: [], skills: [], writeTools: [] },
       trace,
       ...(run && !isTerminalRunStatus(run.status) ? { run } : {}),
+      ...(lastModelId !== undefined ? { modelId: lastModelId } : {}),
+      ...(lastReasoningLevel !== undefined ? { reasoningLevel: lastReasoningLevel } : {}),
+      ...(lastRunSkillIds !== undefined ? { skillIds: lastRunSkillIds } : {}),
     }
   }
 
@@ -649,11 +707,13 @@ export function createAgentCapabilityPorts(
     signal?: AbortSignal,
   ): Promise<AgentReceipt> => {
     const scope = wireScope(request.scope)
-    const selections = request.refs.map((ref) => ({
-      id: selectionId(ref),
-      kind: ref.kind,
-      ref: ref.refId,
-    }))
+    const selections = request.refs
+      .filter((ref) => ref.kind !== 'skill')
+      .map((ref) => ({
+        id: selectionId(ref),
+        kind: ref.kind,
+        ref: ref.refId,
+      }))
     const skillIds = request.refs.filter((ref) => ref.kind === 'skill').map((ref) => ref.refId)
     const queueMode = request.mode
     const modelId = request.modelId?.trim() ?? ''
@@ -856,15 +916,32 @@ export function createAgentCapabilityPorts(
     listModels,
     listSkills: async (scope, signal) => {
       if (options.skills === undefined) return fallbackTransport.listSkills(scope, signal)
-      const snapshot = await options.skills.resolveSkills(scope.kind, signal)
+      const [snapshot, curation, categories] = await Promise.all([
+        options.skills.resolveSkills(skillsScopeFor(scope), signal),
+        options.skills.getCuration ? options.skills.getCuration(signal).catch(() => null) : Promise.resolve(null),
+        options.skills.listCategories ? options.skills.listCategories(signal).catch(() => null) : Promise.resolve(null),
+      ])
+      const categoryLabels = new Map<string, string>()
+      for (const cat of curation?.categories ?? []) {
+        const name = cat.name.trim()
+        if (cat.id && name) categoryLabels.set(cat.id, name)
+      }
+      for (const cat of categories ?? []) {
+        const name = cat.name.trim()
+        if (cat.id && name) categoryLabels.set(cat.id, name)
+      }
       return snapshot.items.map(
         (item): SkillSummary => ({
           id: item.skillId,
           label: item.name,
           description: item.summary,
+          category: resolveSkillCategoryLabel(item.categoryId, categoryLabels),
           locked: item.source === 'default',
           version: item.versionLabel,
           source: item.source === 'default' ? 'default' : 'installed',
+          ...(typeof item.instructions === 'string' ? { instructions: item.instructions } : {}),
+          ...(typeof item.bytes === 'number' ? { bytes: item.bytes } : {}),
+          ...(typeof item.estimatedTokens === 'number' ? { estimatedTokens: item.estimatedTokens } : {}),
         }),
       )
     },

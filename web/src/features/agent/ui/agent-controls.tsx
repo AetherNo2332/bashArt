@@ -4,7 +4,7 @@ import type { MessageKey } from '@/i18n'
 import { Dropdown, DropdownItem } from '@/shared/ui/dropdown'
 import { Select } from '@/shared/ui/select'
 import { controlEnabled } from '../model/panel-config'
-import { reasoningOptionsForModel } from '../model/reasoning-options'
+import { reasoningOptionsForModel } from '@/lib/reasoning-levels'
 import type {
   AgentPanelConfig,
   AgentPermissionMode,

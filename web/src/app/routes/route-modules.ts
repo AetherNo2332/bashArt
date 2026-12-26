@@ -20,6 +20,7 @@ import type {
   CreationPorts,
   HomeAgentModelOption,
   HomeAgentStartOptions,
+  InspirationPorts,
 } from '@/features/creation'
 import type { SkillIdePageProps, SkillsPageProps } from '@/features/skills'
 import type { TasksPageProps } from '@/features/tasks'
@@ -52,6 +53,8 @@ type CreationPageProps = {
   canvasLibrary?: CanvasLibraryPorts
   onOpenCanvas?: (canvasId: string) => void
   onBrowseCanvases?: () => void
+  inspirations?: InspirationPorts
+  onNotify?: (notice: { tone: 'success' | 'warning'; title: string }) => void
   greetingName?: string
 }
 
@@ -240,7 +243,6 @@ export const SkillsPage = componentFrom<'skills', SkillsPageProps>('skills', asy
       () =>
         capabilityPorts.createSkillsCapabilityPorts(runtime.appSkillsAdapter, {
           accountScope,
-          fallback: module.createUnavailableSkillsPorts(),
         }),
       [accountScope],
     )
@@ -256,14 +258,12 @@ export const SkillIdePage = componentFrom<'skills', SkillIdePageProps>('skills',
       () =>
         capabilityPorts.createSkillsCapabilityPorts(runtime.appSkillsAdapter, {
           accountScope,
-          fallback: module.createUnavailableSkillsPorts(),
         }),
       [accountScope],
     )
     return createElement(module.SkillIdePage, { ...props, ports: props.ports ?? ports })
   }
 })
-export const PluginsPage = componentFrom('skills', (module) => module.PluginsPage)
 
 // ecommerce
 export const EcommercePage = componentFrom('ecommerce', (module) => module.EcommercePage)
@@ -398,6 +398,7 @@ type AgentPanelHostProps = {
   declaration?: AgentPanelDeclaration | null
   ports?: AgentPorts
   bindings?: AgentPanelBindings
+  onNavigate?: (to: string) => void
 }
 
 type AgentPageHostRouteProps = Omit<AgentPageHostProps, 'ports'> & {
@@ -510,7 +511,7 @@ const FEATURE_PAGES: Readonly<Record<FeatureKey, readonly Preloadable[]>> = {
   assets: [AssetsPage],
   tasks: [TasksPage],
   workbench: [ImageWorkbenchPage, VideoWorkbenchPage],
-  skills: [SkillsPage, SkillIdePage, PluginsPage],
+  skills: [SkillsPage, SkillIdePage],
   ecommerce: [EcommercePage],
   account: [SettingsPage],
   affiliate: [ReferralPage],

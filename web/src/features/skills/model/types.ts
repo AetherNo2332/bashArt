@@ -1,18 +1,20 @@
 /**
  * skills 域纯值类型（无 React / IO / 兄弟层依赖）。
  *
- * 技能库 / 工作台 IDE / 插件中心共用一份目录投影；后端合同未对齐前，
- * 端口回退实现只返回空 / 不可用结果，页面据此渲染外壳与 disabled 占位。
+ * 技能库与工作台 IDE 共用一份目录投影；端口未接入时回退实现返回空 / 不可用结果。
  */
 
-/** 技能库四范围（侦察 §2.A：public 广场 / mine 我的 / created 我创建的 / favorites 收藏）。 */
+/** 技能库四范围（public 广场 / mine 我的 / created 我创建的 / favorites 收藏）。 */
 export type SkillScope = 'public' | 'mine' | 'created' | 'favorites'
 
-/** 技能列表排序口径（mostAdded 最多加入 / latest 最新 / updated 更新）。 */
-export type SkillSort = 'mostAdded' | 'latest' | 'updated'
+/** 技能生命周期状态（与后端 `capability/skills/api` 对齐）。 */
+export type SkillStatus = 'draft' | 'published' | 'disabled'
 
-/** 安装弹窗三来源：Markdown 文本 / ZIP 包 / GitHub 仓库。 */
-export type SkillInstallMode = 'markdown' | 'zip' | 'github'
+/** 技能列表排序口径（updated 更新 / latest 最新）。 */
+export type SkillSort = 'updated' | 'latest'
+
+/** 安装弹窗四来源：Markdown 文本 / 从空白创建 / 本地 ZIP 包 / GitHub 仓库。 */
+export type SkillInstallMode = 'markdown' | 'blank' | 'zip' | 'github'
 
 /** 工作台 IDE 视图：纯编辑 / 分栏 / 预览。 */
 export type IdeViewMode = 'edit' | 'split' | 'preview'
@@ -29,10 +31,19 @@ export interface SkillPackageFile {
   modifiedAt: number
 }
 
-/** 一条技能目录条目。字段语义以 capability/skills 合同为准，wire 适配在 api/。 */
+/** 技能包的一条不可变历史版本摘要（最新在前）。 */
+export interface SkillVersionSummary {
+  id: string
+  versionLabel: string
+  summary: string
+  createdAt: number
+}
+
+/** 一条技能目录条目。字段语义以 capability/skills 合同为准。 */
 export interface SkillItem {
   id: string
   name: string
+  /** 作者昵称投影（来自 identity）；缺失时为空串，由展示层回退，不暴露 owner UUID。 */
   author: string
   category: string
   /** 当前账号的个人库分类归属（user_skill_states.library_category_id）；空串=未分类。 */
@@ -40,18 +51,23 @@ export interface SkillItem {
   summary: string
   description: string
   kind: string
+  status: SkillStatus
   isPrivate: boolean
   isAdded: boolean
   isFavorite: boolean
   likeCount: number
   addedCount: number
   isOwner: boolean
+  /** 服务端乐观并发修订号；状态流转等 CAS 写操作的 expectedRevision 来源。 */
+  revision: number
+  /** 服务端不可变版本历史（最新在前）；目录列表项为空数组。 */
+  versions: SkillVersionSummary[]
   createdAt: number
   updatedAt: number
   files: SkillPackageFile[]
 }
 
-/** 个人 / 平台分类（侦察 §2.A：新建时选个人或平台范围，admin 才可选平台）。 */
+/** 个人 / 平台分类。 */
 export interface SkillLibraryCategory {
   id: string
   name: string
@@ -64,65 +80,55 @@ export interface SkillLibraryAssignment {
   libraryCategoryId: string
 }
 
-export type PluginStatus = 'enabled' | 'disabled'
-export type PluginTrustLevel = 'trusted' | 'untrusted'
-export type PluginSource = 'system' | 'official' | 'custom'
-
-/** Manifest 声明的设置字段（纯声明；控件由前端按 kind 派生，不手写第二份清单）。 */
-export interface PluginManifestField {
-  key: string
-  label: string
-  kind: 'text' | 'textarea' | 'switch' | 'select' | 'number' | 'url'
-  options: { value: string; label: string }[]
-  required: boolean
-  defaultValue: string | boolean | number | null
-  placeholder: string
-  help: string
-}
-
-/** 一条插件目录条目。 */
-export interface PluginItem {
-  id: string
-  name: string
-  version: string
-  description: string
-  source: PluginSource
-  trusted: boolean
-  status: PluginStatus
-  categories: string[]
-  contributionType: string
-  entryPosition: string
-  capabilityTags: string[]
-  publishedAt: number | null
-  updatedAt: number | null
-  blockedReason: string | null
-  manifestFields: PluginManifestField[]
-}
-
-/** 插件设置投影（只持有声明字段的值，不持有 File / blob）。 */
-export interface PluginSettings {
-  pluginId: string
-  values: Record<string, string | boolean | number>
-}
-
 /** 安装请求草稿（提交前的本地形状；mode 决定哪一组字段生效）。 */
 export interface SkillInstallDraft {
   mode: SkillInstallMode
   categoryId: string | null
-  visibility: 'public' | 'private'
+  name: string
+  summary: string
   markdown: string
+  zipFile: File | null
+  zipSubdir: string
   githubUrl: string
   githubRef: string
   githubSubdir: string
-  autoSync: boolean
 }
 
-/** 技能编辑抽屉草稿。 */
+/** 本地 ZIP 归档内的一个候选技能根（多技能包检查清单行）。 */
+export interface SkillZipBundleCandidate {
+  path: string
+  name: string
+  slug: string
+  summary: string
+  fileCount: number
+  totalBytes: number
+  valid: boolean
+  error: string
+}
+
+/** ZIP 归档检查预览：候选技能根清单。 */
+export interface SkillZipBundlePreview {
+  items: SkillZipBundleCandidate[]
+}
+
+/** 多技能包安装时单个候选技能的真实结果。 */
+export interface SkillZipBundleInstallItem extends SkillZipBundleCandidate {
+  skillId: string
+  success: boolean
+}
+
+/** 多技能包安装逐项结果汇总（允许部分成功 / 部分失败）。 */
+export interface SkillZipBundleInstallResult {
+  items: SkillZipBundleInstallItem[]
+  succeeded: number
+  failed: number
+}
+
+/** 技能编辑抽屉草稿（仅元数据；指令正文归技能包文件，经工作台 IDE 保存）。 */
 export interface SkillEditorDraft {
   name: string
   categoryId: string | null
   summary: string
-  instructions: string
 }
 
 /** 技能库筛选条件。 */
@@ -131,55 +137,34 @@ export interface SkillFilter {
   keyword: string
 }
 
-/** 插件中心筛选条件。 */
-export interface PluginFilter {
-  category: string | null
-  status: PluginStatus | 'all'
-  source: PluginSource | 'all'
-  keyword: string
-}
-
 /** 全部技能范围（顺序即 rail 口径）。 */
 export const SKILL_SCOPES: readonly SkillScope[] = ['public', 'mine', 'created', 'favorites']
 
 /** 全部排序口径（顺序即下拉口径）。 */
-export const SKILL_SORTS: readonly SkillSort[] = ['mostAdded', 'latest', 'updated']
+export const SKILL_SORTS: readonly SkillSort[] = ['updated', 'latest']
 
-/** 分页候选条数（侦察 §2.A：20 / 40 / 80）。 */
+/** 分页候选条数（20 / 40 / 80）。 */
 export const SKILL_PAGE_SIZES: readonly number[] = [20, 40, 80]
-
-/** 插件中心分类标识（全部 / 文本 / 图片 / 视频 / 音频 / 支付 / 应用插件）。 */
-export const PLUGIN_CATEGORIES: readonly string[] = [
-  'all',
-  'text',
-  'image',
-  'video',
-  'audio',
-  'payment',
-  'app',
-]
 
 export function emptySkillFilter(): SkillFilter {
   return { categoryId: null, keyword: '' }
-}
-
-export function emptyPluginFilter(): PluginFilter {
-  return { category: null, status: 'all', source: 'all', keyword: '' }
 }
 
 export function emptyInstallDraft(): SkillInstallDraft {
   return {
     mode: 'markdown',
     categoryId: null,
-    visibility: 'private',
+    name: '',
+    summary: '',
     markdown: '',
+    zipFile: null,
+    zipSubdir: '',
     githubUrl: '',
     githubRef: '',
     githubSubdir: '',
-    autoSync: false,
   }
 }
 
 export function emptyEditorDraft(): SkillEditorDraft {
-  return { name: '', categoryId: null, summary: '', instructions: '' }
+  return { name: '', categoryId: null, summary: '' }
 }

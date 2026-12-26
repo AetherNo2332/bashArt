@@ -35,6 +35,22 @@ export type {
 } from './model/types'
 
 export { filterTemplates } from './model/catalog'
+export {
+  EMPTY_INSPIRATION_CATALOG,
+  filterInspirations,
+  INSPIRATION_FAVORITES_KEY,
+  parseFavoriteIds,
+  safeExternalUrl,
+  serializeFavoriteIds,
+  toggleFavoriteId,
+} from './model/inspirations'
+export type {
+  InspirationCatalog,
+  InspirationCategoryFilter,
+  InspirationItem,
+  InspirationPorts,
+  InspirationSource,
+} from './model/inspirations'
 export { groupHistory, searchHistory, sortHistory } from './model/history'
 export {
   canSubmitDraft,

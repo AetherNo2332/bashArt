@@ -21,11 +21,13 @@ export interface AgentPageProps {
   config: AgentPanelConfig | null
   bindings: AgentPanelBindings
   status: 'declared' | 'undeclared' | 'unknown'
-  skillsEnabled?: boolean
   pendingStartMessage?: AgentMessage | null
   autoFocusComposer?: boolean
   onSelectSession: (sessionId: string) => void
   onNewSession: () => void
+  onOpenSkills?: () => void
+  /** app 注入的导航回调（技能库“去 /skills 管理”等）；feature 不直连 router。 */
+  onNavigate?: (to: string) => void
 }
 
 /**
@@ -79,7 +81,8 @@ export function AgentPage(props: AgentPageProps) {
         sidebarMode={sidebarMode}
         sidebarOpen={sidebarOpen}
         onCloseSidebar={() => setSidebarOpen(false)}
-        skillsEnabled={props.skillsEnabled ?? false}
+        onOpenSkills={props.onOpenSkills}
+        onNavigate={props.onNavigate}
         pendingStartMessage={props.pendingStartMessage}
         autoFocusComposer={props.autoFocusComposer}
         onSelectSession={handleSelectSession}

@@ -23,7 +23,7 @@ const labelFor = (t: ReturnType<typeof useT>, kind: string): string => {
   return t(derived) === derived ? t(generic, { kind }) : t(derived)
 }
 
-interface Declaration {
+export interface CapabilityFieldDeclaration {
   path: string[]
   spec: ProtocolFieldSpecDTO
 }
@@ -32,9 +32,15 @@ function isFieldSpec(value: unknown): value is ProtocolFieldSpecDTO {
   return typeof value === 'object' && value !== null && 'control' in value && 'kind' in value
 }
 
-function declarationsOf(spec: ProtocolCapabilitySpecDTO | undefined): Declaration[] {
+/**
+ * 从协议能力声明派生可编辑字段（根级标量 + references / parameters 命名映射）。
+ * 编辑器与修订弹窗校验共用这一份派生，不另写字段清单。
+ */
+export function declaredCapabilityFields(
+  spec: ProtocolCapabilitySpecDTO | undefined,
+): CapabilityFieldDeclaration[] {
   if (!spec) return []
-  const rows: Declaration[] = []
+  const rows: CapabilityFieldDeclaration[] = []
   for (const [key, value] of Object.entries(spec)) {
     if (isFieldSpec(value)) {
       rows.push({ path: [key], spec: value })
@@ -49,13 +55,35 @@ function declarationsOf(spec: ProtocolCapabilitySpecDTO | undefined): Declaratio
   return rows
 }
 
-function readPath(value: Record<string, unknown>, path: readonly string[]): unknown {
+export function readCapabilityValue(
+  value: Record<string, unknown>,
+  path: readonly string[],
+): unknown {
   let current: unknown = value
   for (const part of path) {
     if (typeof current !== 'object' || current === null) return undefined
     current = (current as Record<string, unknown>)[part]
   }
   return current
+}
+
+/** 数字控件清空：从对象副本删除该声明路径的键，不写 null。路径缺失时原样返回。 */
+export function withoutCapabilityValue(
+  value: Record<string, unknown>,
+  path: readonly string[],
+): Record<string, unknown> {
+  const head = path[0]
+  if (head === undefined || !(head in value)) return value
+  if (path.length === 1) {
+    const next = { ...value }
+    delete next[head]
+    return next
+  }
+  const current = value[head]
+  if (typeof current !== 'object' || current === null || Array.isArray(current)) return value
+  const child = withoutCapabilityValue(current as Record<string, unknown>, path.slice(1))
+  if (child === current) return value
+  return { ...value, [head]: child }
 }
 
 function writePath(
@@ -90,14 +118,63 @@ function asBoolean(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback
 }
 
-function FieldControl(props: {
-  decl: Declaration
+function setOptionalAttribute(
+  input: HTMLInputElement,
+  name: 'min' | 'max',
+  value: number | undefined,
+) {
+  if (value === undefined) input.removeAttribute(name)
+  else input.setAttribute(name, String(value))
+}
+
+/**
+ * 数字控件。integer 声明的非法值（0 / 负数 / 小数 / 越界）必须留给提交前的声明校验拒绝；
+ * InputNumber 会把键入值先 clamp 到 min/max，因此 integer 字段不把 min/max 作为 clamp 输入，
+ * 但仍通过 ref 保留为 <input> 的 min/max 属性。非 integer 字段继续沿用既有 clamp 行为。
+ */
+function NumberField(props: {
+  decl: CapabilityFieldDeclaration
+  raw: unknown
   value: Record<string, unknown>
   onChange: (next: Record<string, unknown>) => void
   disabled: boolean
 }) {
   const spec = props.decl.spec
-  const raw = readPath(props.value, props.decl.path)
+  const integer = spec.integer === true
+  return (
+    <InputNumber
+      ref={(input) => {
+        if (input === null) return
+        setOptionalAttribute(input, 'min', spec.min)
+        setOptionalAttribute(input, 'max', spec.max)
+      }}
+      aria-label={props.decl.path.join('.')}
+      value={asNumber(props.raw, asNumber(spec.default, undefined)) ?? null}
+      min={integer ? undefined : spec.min}
+      max={integer ? undefined : spec.max}
+      step={spec.step}
+      disabled={props.disabled}
+      onChange={(next) => {
+        if (next === null) {
+          props.onChange(withoutCapabilityValue(props.value, props.decl.path))
+          return
+        }
+        // 非有限数（如 1e999 解析成 Infinity）不进 JSON，避免被 stringify 成 null 后误当空值。
+        if (!Number.isFinite(next)) return
+        props.onChange(writePath(props.value, props.decl.path, next))
+      }}
+    />
+  )
+}
+
+function FieldControl(props: {
+  decl: CapabilityFieldDeclaration
+  value: Record<string, unknown>
+  onChange: (next: Record<string, unknown>) => void
+  disabled: boolean
+}) {
+  const spec = props.decl.spec
+  const raw = readCapabilityValue(props.value, props.decl.path)
   const commit = (next: unknown) =>
     props.onChange(writePath(props.value, props.decl.path, next))
 
@@ -153,13 +230,12 @@ function FieldControl(props: {
       )
     case 'number':
       return (
-        <InputNumber
-          value={asNumber(raw, asNumber(spec.default, undefined))}
-          min={spec.min}
-          max={spec.max}
-          step={spec.step}
+        <NumberField
+          decl={props.decl}
+          raw={raw}
+          value={props.value}
+          onChange={props.onChange}
           disabled={props.disabled}
-          onChange={commit}
         />
       )
     case 'text':
@@ -182,7 +258,7 @@ export function CapabilityEditor(props: {
   disabled?: boolean
 }) {
   const t = useT()
-  const declarations = declarationsOf(props.spec)
+  const declarations = declaredCapabilityFields(props.spec)
 
   if (declarations.length === 0) {
     return <p className="text-caption text-muted">{t(i18nKey('admin.capabilityEditor.noSpec'))}</p>

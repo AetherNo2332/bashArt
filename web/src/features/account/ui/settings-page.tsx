@@ -59,9 +59,9 @@ export function SettingsPage({ ports }: { ports?: AccountPorts }) {
   const { section, selectSection } = useSettingsSection(data.flags)
 
   return (
-    <div className="flex h-full min-h-0">
+    <div className="flex flex-col gap-6 px-4 py-6 md:flex-row md:items-start md:gap-8">
       <SettingsNav flags={data.flags} section={section} onSelect={selectSection} />
-      <div className="min-w-0 flex-1 overflow-y-auto p-4">
+      <div key={section} className="bc-pane-enter min-w-0 flex-1">
         <ActivePane section={section} ports={resolvedPorts} data={data} />
       </div>
     </div>

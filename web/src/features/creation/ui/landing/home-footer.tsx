@@ -72,9 +72,6 @@ export function HomeFooter({
               <Link to="/skills" className={linkClass}>
                 {t('creation.footer.link.skills')}
               </Link>
-              <Link to="/plugins" className={linkClass}>
-                {t('creation.footer.link.plugins')}
-              </Link>
               <Link to="/assets" className={linkClass}>
                 {t('creation.footer.link.assets')}
               </Link>

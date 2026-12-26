@@ -8,11 +8,14 @@
 
 import type {
   AdminSkillPage,
-  AdminSkillStatusRequest,
   AgentSkillDefaultsSnapshotDTO,
   CreateSkillRequest,
   CurationSnapshotDTO,
+  InspectSkillZipBundleRequest,
+  InstallSkillZipBundleRequest,
+  InstallSkillZipBundleResultDTO,
   InstallSkillRequest,
+  InstallSkillZipRequest,
   ListAdminSkillsQuery,
   ListSkillsQuery,
   ResolvedSkillsSnapshotDTO,
@@ -24,9 +27,11 @@ import type {
   SkillLibraryCategoryDTO,
   SkillListPage,
   SkillSummaryDTO,
+  SkillZipBundlePreviewDTO,
   UpdateAgentSkillDefaultsRequest,
   UpdateCurationRequest,
   UpdateSkillRequest,
+  UpdateSkillStatusRequest,
   UserSkillStateDTO,
 } from './contracts'
 
@@ -40,6 +45,12 @@ export interface SkillsCatalogPort {
   getCuration(signal?: AbortSignal): Promise<CurationSnapshotDTO>
   /** `GET /skills/resolved?scope=` */
   resolveSkills(scope?: string, signal?: AbortSignal): Promise<ResolvedSkillsSnapshotDTO>
+  /** `GET /skills/{id}/versions/{versionId}/files` (immutable historical snapshot) */
+  readSkillVersionFiles(
+    skillId: string,
+    versionId: string,
+    signal?: AbortSignal,
+  ): Promise<SaveSkillFilesResultDTO>
 }
 
 /** 用户创作与文件轴：新建、编辑、删除、安装、读写技能包文件。 */
@@ -56,6 +67,18 @@ export interface SkillsAuthoringPort {
   deleteSkill(skillId: string, signal?: AbortSignal): Promise<void>
   /** `POST /skills/install` */
   installSkill(input: InstallSkillRequest, signal?: AbortSignal): Promise<SkillDetailDTO>
+  /** `POST /skills/install/zip` (multipart local archive upload) */
+  installSkillZip(input: InstallSkillZipRequest, signal?: AbortSignal): Promise<SkillDetailDTO>
+  /** `POST /skills/install/zip/bundle/inspect` (multipart local archive upload) */
+  inspectSkillZipBundle(
+    input: InspectSkillZipBundleRequest,
+    signal?: AbortSignal,
+  ): Promise<SkillZipBundlePreviewDTO>
+  /** `POST /skills/install/zip/bundle/install` (multipart local archive upload + selected paths) */
+  installSkillZipBundle(
+    input: InstallSkillZipBundleRequest,
+    signal?: AbortSignal,
+  ): Promise<InstallSkillZipBundleResultDTO>
   /** `GET /skills/{id}/files` */
   readSkillFiles(skillId: string, signal?: AbortSignal): Promise<SaveSkillFilesResultDTO>
   /** `PUT /skills/{id}/files` */
@@ -64,6 +87,12 @@ export interface SkillsAuthoringPort {
     input: SaveSkillFilesRequest,
     signal?: AbortSignal,
   ): Promise<SaveSkillFilesResultDTO>
+  /** `PUT /skills/{id}/status` (owner draft ↔ published; disabled stays admin-only) */
+  updateSkillStatus(
+    skillId: string,
+    input: UpdateSkillStatusRequest,
+    signal?: AbortSignal,
+  ): Promise<SkillSummaryDTO>
 }
 
 /** 用户库与分类轴：收藏、加入、个人分类管理。 */
@@ -108,7 +137,7 @@ export interface SkillsAdminPort {
   /** `PATCH /admin/skills/{id}/status` */
   updateAdminSkillStatus(
     skillId: string,
-    input: AdminSkillStatusRequest,
+    input: UpdateSkillStatusRequest,
     signal?: AbortSignal,
   ): Promise<SkillSummaryDTO>
   /** `DELETE /admin/skills/{id}` */

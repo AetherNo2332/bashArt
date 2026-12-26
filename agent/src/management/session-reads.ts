@@ -250,6 +250,8 @@ export function buildSessionTranscript(
       created_at: rfc3339Nano(message.createdAt),
       status: message.status,
     };
+    if (message.modelId.trim() !== '') dto.model_id = message.modelId.trim();
+    if (message.reasoningLevel.trim() !== '') dto.reasoning_level = message.reasoningLevel.trim();
     entries.push({ key: [message.createdAt, '0', message.id, '', ''], message: dto });
   }
 

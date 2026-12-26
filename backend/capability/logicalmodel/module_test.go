@@ -291,3 +291,86 @@ func TestGroupCodeIsImmutableAfterCreate(t *testing.T) {
 		t.Fatalf("empty group id = %v, want api.ErrInvalid", err)
 	}
 }
+
+func newPublishRevisionFixture(t *testing.T) (*contracttest.Memory, *Module, api.LogicalModel) {
+	t.Helper()
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	module, err := New(memory.Deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := module.CreateModel(ctx, "admin", api.LogicalModel{
+		Code: "text-window", Name: "Text Window", Capability: "text", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return memory, module, model
+}
+
+func TestPublishRevision_AcceptsOptionalTokenWindowAndOtherSpecFields(t *testing.T) {
+	ctx := context.Background()
+	_, module, model := newPublishRevisionFixture(t)
+	specs := []string{
+		`{}`,
+		`{"capability":"text"}`,
+		`{"context_window":null,"max_output_tokens":null}`,
+		`{"context_window":131072}`,
+		`{"max_output_tokens":8192}`,
+		`{"version":1,"capability":"text","context_window":131072,"max_output_tokens":8192,"reasoning":{"supported":true,"levels":["low"]},"custom_block":{"kept":true},"resolutions":[{"name":"1080p","width":1920,"height":1080}]}`,
+	}
+	for i, spec := range specs {
+		rev, err := module.PublishRevision(ctx, "admin", model.ID, spec, "{}")
+		if err != nil {
+			t.Fatalf("PublishRevision(%s): %v", spec, err)
+		}
+		if rev.CapabilitySpecJSON != spec {
+			t.Fatalf("PublishRevision(%s) stored spec %q", spec, rev.CapabilitySpecJSON)
+		}
+		if rev.Version != int64(i+1) {
+			t.Fatalf("PublishRevision(%s) version = %d, want %d", spec, rev.Version, i+1)
+		}
+	}
+}
+
+func TestPublishRevision_RejectsInvalidTokenWindowBeforeWrite(t *testing.T) {
+	ctx := context.Background()
+	memory, module, model := newPublishRevisionFixture(t)
+	auditsBefore := memory.Audits()
+	invalid := []string{
+		`{"context_window":0}`,
+		`{"context_window":-1}`,
+		`{"context_window":1.5}`,
+		`{"context_window":"131072"}`,
+		`{"context_window":true}`,
+		`{"max_output_tokens":0}`,
+		`{"max_output_tokens":-5}`,
+		`{"max_output_tokens":4096.0}`,
+		`{"max_output_tokens":"4096"}`,
+		`{"reasoning":{"supported":true,"levels":["low"]},"context_window":131072,"max_output_tokens":0}`,
+	}
+	for _, spec := range invalid {
+		_, err := module.PublishRevision(ctx, "admin", model.ID, spec, "{}")
+		if !errors.Is(err, api.ErrInvalid) {
+			t.Fatalf("PublishRevision(%s) error = %v, want api.ErrInvalid", spec, err)
+		}
+		if memory.Audits() != auditsBefore {
+			t.Fatalf("rejected PublishRevision(%s) recorded a success audit", spec)
+		}
+		stored, err := memory.Model(ctx, model.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.RevisionSequence != 0 || stored.ActiveRevisionID != "" {
+			t.Fatalf("rejected PublishRevision(%s) advanced model: %+v", spec, stored)
+		}
+	}
+	rev, err := module.PublishRevision(ctx, "admin", model.ID, `{"context_window":131072,"max_output_tokens":8192}`, "{}")
+	if err != nil {
+		t.Fatalf("valid PublishRevision after rejections: %v", err)
+	}
+	if rev.Version != 1 {
+		t.Fatalf("valid PublishRevision version = %d, want 1", rev.Version)
+	}
+}

@@ -54,24 +54,39 @@ type remoteFetcher interface {
 	FetchSkill(ctx context.Context, req api.RemoteFetchRequest) (api.RemoteSkillPackage, error)
 }
 
+type packageExtractor interface {
+	ExtractZIP(archive []byte, filename, subdir string) (api.RemoteSkillPackage, error)
+	ExtractZIPBundle(archive []byte, filename, subdir string) ([]api.ZipBundlePackage, error)
+}
+
+// authorDirectory resolves owner account ids to display names in one batch.
+// It is optional: nil or a failed lookup degrades to an empty author name.
+type authorDirectory interface {
+	DisplayNames(ctx context.Context, userIDs []string) (map[string]string, error)
+}
+
 // Deps is the skill subpackage's complete dependency statement.
 type Deps struct {
-	Store      store
-	Clock      clock
-	IDGen      idGen
-	Audit      audit.Sink
-	Authorizer authorizer
-	Remote     remoteFetcher
+	Store           store
+	Clock           clock
+	IDGen           idGen
+	Audit           audit.Sink
+	Authorizer      authorizer
+	Remote          remoteFetcher
+	Extractor       packageExtractor
+	AuthorDirectory authorDirectory
 }
 
 // T is the skill invariant facade. All fields are immutable after New.
 type T struct {
-	store  store
-	clock  clock
-	idGen  idGen
-	audit  audit.Sink
-	authz  authorizer
-	remote remoteFetcher
+	store     store
+	clock     clock
+	idGen     idGen
+	audit     audit.Sink
+	authz     authorizer
+	remote    remoteFetcher
+	extractor packageExtractor
+	directory authorDirectory
 }
 
 // New validates required ports and freezes them.
@@ -87,12 +102,14 @@ func New(deps Deps) (*T, error) {
 		return nil, internal.Invalid("skill: Deps.Authorizer is required")
 	}
 	return &T{
-		store:  deps.Store,
-		clock:  deps.Clock,
-		idGen:  deps.IDGen,
-		audit:  deps.Audit,
-		authz:  deps.Authorizer,
-		remote: deps.Remote,
+		store:     deps.Store,
+		clock:     deps.Clock,
+		idGen:     deps.IDGen,
+		audit:     deps.Audit,
+		authz:     deps.Authorizer,
+		remote:    deps.Remote,
+		extractor: deps.Extractor,
+		directory: deps.AuthorDirectory,
 	}, nil
 }
 
@@ -119,6 +136,7 @@ func (t *T) List(ctx context.Context, principal identity.Principal, query api.Li
 	if items == nil {
 		items = []api.SkillSummary{}
 	}
+	t.fillListAuthorNames(ctx, items)
 	return api.SkillListPage{
 		Items:    items,
 		Counts:   counts,
@@ -141,6 +159,7 @@ func (t *T) Get(ctx context.Context, principal identity.Principal, id string) (a
 		return api.SkillDetail{}, api.ErrNotFound
 	}
 	normalizeDetailSlices(&detail)
+	t.fillAuthorNames(ctx, []*api.SkillSummary{&detail.SkillSummary})
 	return detail, nil
 }
 
@@ -299,6 +318,268 @@ func (t *T) Install(ctx context.Context, principal identity.Principal, in api.In
 	return t.createWithFiles(ctx, principal, api.SkillScopeUser, api.StatusDraft, slug, validName, validSummary, normTags, in.IconResourceID, in.CategoryID, versionLabel, filesIn, "skills.install")
 }
 
+// InstallZip creates a user skill from an uploaded local ZIP archive using the
+// injected PackageExtractor.
+func (t *T) InstallZip(ctx context.Context, principal identity.Principal, in api.InstallSkillZipInput) (api.SkillDetail, error) {
+	if err := t.authorizeSelf(ctx, principal, identity.CapWrite, ""); err != nil {
+		return api.SkillDetail{}, err
+	}
+	if t.extractor == nil {
+		return api.SkillDetail{}, fmt.Errorf("%w: zip upload install requires a configured PackageExtractor", api.ErrUnsupported)
+	}
+	if len(in.Archive) == 0 {
+		return api.SkillDetail{}, internal.Invalid("zip archive is required")
+	}
+	if int64(len(in.Archive)) > api.MaxUploadedZipBytes {
+		return api.SkillDetail{}, internal.Invalid("zip archive exceeds %d bytes", api.MaxUploadedZipBytes)
+	}
+	pkg, err := t.extractor.ExtractZIP(in.Archive, strings.TrimSpace(in.Filename), strings.TrimSpace(in.Path))
+	if err != nil {
+		if errors.Is(err, api.ErrUnsupported) || errors.Is(err, api.ErrInvalidRequest) || errors.Is(err, api.ErrNotFound) {
+			return api.SkillDetail{}, err
+		}
+		return api.SkillDetail{}, fmt.Errorf("%w: zip extract failed: %v", api.ErrInvalidRequest, err)
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		name = pkg.Name
+	}
+	summary := strings.TrimSpace(in.Summary)
+	if summary == "" {
+		summary = pkg.Summary
+	}
+	slug := strings.TrimSpace(in.Slug)
+	if slug == "" {
+		slug = pkg.Slug
+	}
+	tags := in.Tags
+	if len(tags) == 0 {
+		tags = pkg.Tags
+	}
+	validName, err := internal.ValidateName(name)
+	if err != nil {
+		return api.SkillDetail{}, err
+	}
+	validSummary, err := internal.ValidateSummary(summary)
+	if err != nil {
+		return api.SkillDetail{}, err
+	}
+	normTags, err := internal.NormalizeTags(tags)
+	if err != nil {
+		return api.SkillDetail{}, err
+	}
+	return t.createWithFiles(ctx, principal, api.SkillScopeUser, api.StatusDraft, slug, validName, validSummary, normTags, "", in.CategoryID, pkg.VersionLabel, pkg.Files, "skills.install.zip")
+}
+
+// InspectZipBundle discovers the skill roots of an uploaded ZIP archive and
+// reports one preview row per candidate root. Archive-level structural or
+// security failures reject the whole request; a per-skill limit or validation
+// failure only marks that candidate invalid so its siblings stay installable.
+func (t *T) InspectZipBundle(ctx context.Context, principal identity.Principal, in api.InspectSkillZipBundleInput) (api.SkillZipBundlePreview, error) {
+	if err := t.authorizeSelf(ctx, principal, identity.CapRead, ""); err != nil {
+		return api.SkillZipBundlePreview{}, err
+	}
+	pkgs, err := t.extractZipBundle(in.Archive, in.Filename, in.Path)
+	if err != nil {
+		return api.SkillZipBundlePreview{}, err
+	}
+	items := make([]api.SkillZipBundleItem, 0, len(pkgs))
+	for _, pkg := range pkgs {
+		items = append(items, bundlePreviewItem(pkg))
+	}
+	return api.SkillZipBundlePreview{Items: items}, nil
+}
+
+// InstallZipBundle installs the selected skill roots of one uploaded ZIP
+// archive. Each selected root is created through its own atomic store
+// transaction; one root's failure is reported on its result item and never
+// rolls back another root that already succeeded.
+func (t *T) InstallZipBundle(ctx context.Context, principal identity.Principal, in api.InstallSkillZipBundleInput) (api.InstallSkillZipBundleResult, error) {
+	if err := t.authorizeSelf(ctx, principal, identity.CapWrite, ""); err != nil {
+		return api.InstallSkillZipBundleResult{}, err
+	}
+	selected := make([]string, 0, len(in.Paths))
+	hasPath := false
+	for _, raw := range in.Paths {
+		p := strings.TrimSpace(raw)
+		selected = append(selected, p)
+		if p != "" {
+			hasPath = true
+		}
+	}
+	if len(selected) == 0 || !hasPath {
+		return api.InstallSkillZipBundleResult{}, internal.Invalid("at least one skill path is required")
+	}
+	inputTags := in.Tags
+	if len(inputTags) > 0 {
+		normTags, err := internal.NormalizeTags(inputTags)
+		if err != nil {
+			return api.InstallSkillZipBundleResult{}, err
+		}
+		inputTags = normTags
+	}
+	pkgs, err := t.extractZipBundle(in.Archive, in.Filename, in.Path)
+	if err != nil {
+		return api.InstallSkillZipBundleResult{}, err
+	}
+	byPath := make(map[string]api.ZipBundlePackage, len(pkgs))
+	for _, pkg := range pkgs {
+		byPath[pkg.Path] = pkg
+	}
+	categoryID := strings.TrimSpace(in.CategoryID)
+	result := api.InstallSkillZipBundleResult{Items: make([]api.SkillZipBundleInstallItem, 0, len(selected))}
+	seen := make(map[string]bool, len(selected))
+	for _, rawPath := range selected {
+		item := api.SkillZipBundleInstallItem{SkillZipBundleItem: api.SkillZipBundleItem{Path: rawPath}}
+		switch {
+		case rawPath == "":
+			item.Error = "skill path is required"
+		case !validBundleRootPath(rawPath):
+			item.Error = fmt.Sprintf("invalid skill path %q", rawPath)
+		case seen[rawPath]:
+			if pkg, ok := byPath[rawPath]; ok {
+				item.SkillZipBundleItem = bundlePreviewItem(pkg)
+			}
+			item.Error = fmt.Sprintf("duplicate selected path %q", rawPath)
+		default:
+			seen[rawPath] = true
+			pkg, ok := byPath[rawPath]
+			if !ok {
+				item.Error = fmt.Sprintf("unknown skill path %q", rawPath)
+				break
+			}
+			item.SkillZipBundleItem = bundlePreviewItem(pkg)
+			if !item.Valid {
+				if item.Error == "" {
+					item.Error = "skill root is invalid"
+				}
+				break
+			}
+			tags := inputTags
+			if len(in.Tags) == 0 {
+				tags = pkg.Package.Tags
+			}
+			detail, installErr := t.createWithFiles(
+				ctx, principal, api.SkillScopeUser, api.StatusDraft,
+				pkg.Package.Slug, item.Name, item.Summary, tags,
+				"", categoryID, pkg.Package.VersionLabel, pkg.Package.Files,
+				"skills.install.zip.bundle",
+			)
+			if installErr != nil {
+				item.Error = installErr.Error()
+				break
+			}
+			item.Success = true
+			item.SkillID = detail.ID
+		}
+		if item.Success {
+			result.Succeeded++
+		} else {
+			result.Failed++
+		}
+		result.Items = append(result.Items, item)
+	}
+	return result, nil
+}
+
+// extractZipBundle runs the shared upload gates and package extraction for
+// both bundle preview and bundle install. The extractor reports per-root
+// problems inside each ZipBundlePackage.Error; only archive-level failures
+// come back as an error here.
+func (t *T) extractZipBundle(archive []byte, filename, subdir string) ([]api.ZipBundlePackage, error) {
+	if t.extractor == nil {
+		return nil, fmt.Errorf("%w: zip bundle install requires a configured PackageExtractor", api.ErrUnsupported)
+	}
+	if len(archive) == 0 {
+		return nil, internal.Invalid("zip archive is required")
+	}
+	if int64(len(archive)) > api.MaxUploadedZipBytes {
+		return nil, internal.Invalid("zip archive exceeds %d bytes", api.MaxUploadedZipBytes)
+	}
+	pkgs, err := t.extractor.ExtractZIPBundle(archive, strings.TrimSpace(filename), strings.TrimSpace(subdir))
+	if err != nil {
+		if errors.Is(err, api.ErrUnsupported) || errors.Is(err, api.ErrInvalidRequest) || errors.Is(err, api.ErrNotFound) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: zip extract failed: %v", api.ErrInvalidRequest, err)
+	}
+	if len(pkgs) == 0 {
+		return nil, internal.Invalid("zip archive contains no skill roots")
+	}
+	return pkgs, nil
+}
+
+// bundlePreviewItem projects one parsed skill root onto its preview row. A
+// root is valid only when the extractor reported no package-level problem and
+// the package passes the same metadata, slug and file rules used by create.
+func bundlePreviewItem(pkg api.ZipBundlePackage) api.SkillZipBundleItem {
+	item := api.SkillZipBundleItem{
+		Path:       pkg.Path,
+		Name:       pkg.Package.Name,
+		Slug:       strings.TrimSpace(pkg.Package.Slug),
+		Summary:    pkg.Package.Summary,
+		FileCount:  len(pkg.Package.Files),
+		TotalBytes: filesTotalBytes(pkg.Package.Files),
+	}
+	if pkg.Error != "" {
+		item.Error = pkg.Error
+		return item
+	}
+	name, summary, err := validateBundlePackage(pkg.Package)
+	if err != nil {
+		item.Error = err.Error()
+		return item
+	}
+	item.Name = name
+	item.Summary = summary
+	item.Valid = true
+	return item
+}
+
+// validateBundlePackage applies the single-skill create rules to one bundle
+// root so the preview's Valid flag matches what install would accept.
+func validateBundlePackage(pkg api.RemoteSkillPackage) (string, string, error) {
+	name, err := internal.ValidateName(pkg.Name)
+	if err != nil {
+		return "", "", err
+	}
+	summary, err := internal.ValidateSummary(pkg.Summary)
+	if err != nil {
+		return "", "", err
+	}
+	if _, err := internal.NormalizeTags(pkg.Tags); err != nil {
+		return "", "", err
+	}
+	if _, err := internal.NormalizeSlug(pkg.Slug, name, "bundle"); err != nil {
+		return "", "", err
+	}
+	if _, _, err := internal.ValidateFiles(pkg.Files); err != nil {
+		return "", "", err
+	}
+	return name, summary, nil
+}
+
+func filesTotalBytes(files []api.SkillFileInput) int64 {
+	var total int64
+	for _, f := range files {
+		total += int64(len(f.Content))
+	}
+	return total
+}
+
+// validBundleRootPath accepts "." (the archive root) or a clean relative POSIX
+// directory path. Anything else is a failed selection item, not an install.
+func validBundleRootPath(p string) bool {
+	if p == "." {
+		return true
+	}
+	if len(p) >= 2 && p[1] == ':' {
+		return false
+	}
+	clean, err := internal.SanitizeFilePath(p)
+	return err == nil && clean == p
+}
+
 // Update updates metadata for a skill owned by principal.
 func (t *T) Update(ctx context.Context, principal identity.Principal, id string, in api.UpdateSkillInput) (api.SkillDetail, error) {
 	if in.ExpectedRevision < 0 {
@@ -315,6 +596,27 @@ func (t *T) Update(ctx context.Context, principal identity.Principal, id string,
 		return api.SkillDetail{}, err
 	}
 	return t.applyMetadataUpdate(ctx, principal, existing, in, "skills.update")
+}
+
+// UpdateMyStatus lets an owner unpublish or publish their own user-scoped
+// skill. Owner transitions are limited to draft <-> published; disabling and
+// re-enabling a disabled skill remain administrator decisions.
+func (t *T) UpdateMyStatus(ctx context.Context, principal identity.Principal, id string, in api.UpdateSkillStatusInput) (api.SkillSummary, error) {
+	status, err := validateStatusInput(in)
+	if err != nil {
+		return api.SkillSummary{}, err
+	}
+	existing, ok, err := t.store.GetSkillSummary(ctx, strings.TrimSpace(id))
+	if err != nil {
+		return api.SkillSummary{}, mapStoreErr(err)
+	}
+	if !ok {
+		return api.SkillSummary{}, api.ErrNotFound
+	}
+	if err := t.authorizeOwner(ctx, principal, existing.OwnerUserID, existing.ID); err != nil {
+		return api.SkillSummary{}, err
+	}
+	return t.applyStatusTransition(ctx, principal, existing, status, in.ExpectedRevision, true, "skills.status")
 }
 
 // Delete removes a skill owned by principal.
@@ -454,6 +756,55 @@ func (t *T) ReadFiles(ctx context.Context, principal identity.Principal, id stri
 	return t.readFilesResult(ctx, existing)
 }
 
+// ReadVersionFiles returns the immutable file snapshot of one historical skill
+// version. Owners, administrators and callers who can see a published public
+// skill may read it; a non-visible draft is reported as not found. The version
+// must belong to the skill, and nothing is written by this read.
+func (t *T) ReadVersionFiles(ctx context.Context, principal identity.Principal, skillID, versionID string) (api.SaveSkillFilesResult, error) {
+	if err := t.authorizeSelf(ctx, principal, identity.CapRead, skillID); err != nil {
+		return api.SaveSkillFilesResult{}, err
+	}
+	id := strings.TrimSpace(skillID)
+	detail, ok, err := t.store.GetSkill(ctx, id, principal.UserID)
+	if err != nil {
+		return api.SaveSkillFilesResult{}, mapStoreErr(err)
+	}
+	if !ok {
+		return api.SaveSkillFilesResult{}, api.ErrNotFound
+	}
+	if !internal.IsVisibleToCaller(detail.SkillSummary, principal.UserID) {
+		// Administrators may read history for any skill, including drafts.
+		// Everyone else gets the same not-found answer as a non-visible skill.
+		if err := t.authorizeAdmin(ctx, principal, id); err != nil {
+			return api.SaveSkillFilesResult{}, api.ErrNotFound
+		}
+	}
+	version, found := findSkillVersion(detail.Versions, strings.TrimSpace(versionID))
+	if !found {
+		return api.SaveSkillFilesResult{}, api.ErrNotFound
+	}
+	files, err := t.store.ReadSkillFiles(ctx, detail.ID, version.ID)
+	if err != nil {
+		return api.SaveSkillFilesResult{}, mapStoreErr(err)
+	}
+	if files == nil {
+		files = []api.SkillPackageFile{}
+	}
+	var totalBytes int64
+	for _, f := range files {
+		totalBytes += int64(len(f.Content))
+	}
+	return api.SaveSkillFilesResult{
+		SkillID:      detail.ID,
+		VersionID:    version.ID,
+		VersionLabel: version.VersionLabel,
+		Revision:     detail.Revision,
+		FileCount:    len(files),
+		TotalBytes:   totalBytes,
+		Files:        files,
+	}, nil
+}
+
 // SaveFiles creates a new package version guarded by base_version_id CAS (owner only).
 func (t *T) SaveFiles(ctx context.Context, principal identity.Principal, id string, in api.SaveSkillFilesInput) (api.SaveSkillFilesResult, error) {
 	existing, ok, err := t.store.GetSkillSummary(ctx, strings.TrimSpace(id))
@@ -536,10 +887,7 @@ func (t *T) Resolve(ctx context.Context, principal identity.Principal, scope str
 		if err != nil {
 			return api.ResolvedSkillsSnapshot{}, mapStoreErr(err)
 		}
-		if !ok || summary.Status != api.StatusPublished {
-			continue
-		}
-		if cand.source == api.ResolvedSourceUser && !internal.IsVisibleToCaller(summary, principal.UserID) {
+		if !ok || !internal.IsResolvableForCaller(summary, principal.UserID, cand.source) {
 			continue
 		}
 		versionID := strings.TrimSpace(cand.versionID)
@@ -567,12 +915,14 @@ func (t *T) Resolve(ctx context.Context, principal identity.Principal, scope str
 			Slug:            summary.Slug,
 			Name:            summary.Name,
 			Summary:         summary.Summary,
+			CategoryID:      summary.CategoryID,
 			Scope:           summary.Scope,
 			Source:          cand.source,
 			VersionID:       versionID,
 			VersionLabel:    summary.VersionLabel,
 			EntryPath:       entryPath,
 			Instructions:    instructions,
+			Files:           internal.ReadableTextFilePaths(files),
 			Bytes:           nBytes,
 			EstimatedTokens: tokens,
 			SortOrder:       cand.sortOrder,
@@ -610,6 +960,7 @@ func (t *T) AdminList(ctx context.Context, principal identity.Principal, query a
 	if items == nil {
 		items = []api.SkillSummary{}
 	}
+	t.fillListAuthorNames(ctx, items)
 	return api.AdminSkillPage{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
 }
 
@@ -626,6 +977,7 @@ func (t *T) AdminGet(ctx context.Context, principal identity.Principal, id strin
 		return api.SkillDetail{}, api.ErrNotFound
 	}
 	normalizeDetailSlices(&detail)
+	t.fillAuthorNames(ctx, []*api.SkillSummary{&detail.SkillSummary})
 	return detail, nil
 }
 
@@ -652,10 +1004,7 @@ func (t *T) AdminUpdateStatus(ctx context.Context, principal identity.Principal,
 	if err := t.authorizeAdmin(ctx, principal, id); err != nil {
 		return api.SkillSummary{}, err
 	}
-	if in.ExpectedRevision < 0 {
-		return api.SkillSummary{}, internal.Invalid("expected_revision must not be negative")
-	}
-	status, err := internal.ValidateSkillStatus(in.Status)
+	status, err := validateStatusInput(in)
 	if err != nil {
 		return api.SkillSummary{}, err
 	}
@@ -666,18 +1015,7 @@ func (t *T) AdminUpdateStatus(ctx context.Context, principal identity.Principal,
 	if !ok {
 		return api.SkillSummary{}, api.ErrNotFound
 	}
-	expected := in.ExpectedRevision
-	if expected == 0 {
-		expected = existing.Revision
-	} else if existing.Revision != expected {
-		return api.SkillSummary{}, api.ErrRevisionConflict
-	}
-	then := t.auditFn(ctx, principal.UserID, "skills.admin.status", existing.ID, "update skill status to "+status)
-	updated, err := t.store.UpdateSkillStatus(ctx, existing.ID, status, expected, t.nowUTC(), then)
-	if err != nil {
-		return api.SkillSummary{}, mapStoreErr(err)
-	}
-	return updated, nil
+	return t.applyStatusTransition(ctx, principal, existing, status, in.ExpectedRevision, false, "skills.admin.status")
 }
 
 // AdminDelete deletes any skill (admin only).
@@ -729,6 +1067,115 @@ func (t *T) AdminSaveFiles(ctx context.Context, principal identity.Principal, id
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+// validateStatusInput is the shared payload validation for every skill status
+// write on both the admin and owner axes.
+func validateStatusInput(in api.UpdateSkillStatusInput) (string, error) {
+	if in.ExpectedRevision < 0 {
+		return "", internal.Invalid("expected_revision must not be negative")
+	}
+	return internal.ValidateSkillStatus(in.Status)
+}
+
+// applyStatusTransition performs the shared status write for both axes:
+// expected_revision CAS (0 means the current revision), the audited store
+// transition, and author-name projection. ownerAxis adds the owner-only
+// narrowing to draft <-> published on user-scoped skills.
+func (t *T) applyStatusTransition(
+	ctx context.Context,
+	principal identity.Principal,
+	existing api.SkillSummary,
+	targetStatus string,
+	expectedRevision int64,
+	ownerAxis bool,
+	auditAction string,
+) (api.SkillSummary, error) {
+	if ownerAxis {
+		if err := internal.ValidateOwnerStatusTransition(existing, targetStatus); err != nil {
+			return api.SkillSummary{}, err
+		}
+	}
+	expected := expectedRevision
+	if expected == 0 {
+		expected = existing.Revision
+	} else if existing.Revision != expected {
+		return api.SkillSummary{}, api.ErrRevisionConflict
+	}
+	then := t.auditFn(ctx, principal.UserID, auditAction, existing.ID, "update skill status to "+targetStatus)
+	updated, err := t.store.UpdateSkillStatus(ctx, existing.ID, targetStatus, expected, t.nowUTC(), then)
+	if err != nil {
+		return api.SkillSummary{}, mapStoreErr(err)
+	}
+	t.fillAuthorNames(ctx, []*api.SkillSummary{&updated})
+	return updated, nil
+}
+
+// fillListAuthorNames resolves display names for a whole page in one batch.
+func (t *T) fillListAuthorNames(ctx context.Context, items []api.SkillSummary) {
+	if t.directory == nil || len(items) == 0 {
+		return
+	}
+	ptrs := make([]*api.SkillSummary, len(items))
+	for i := range items {
+		ptrs[i] = &items[i]
+	}
+	t.fillAuthorNames(ctx, ptrs)
+}
+
+// fillAuthorNames resolves display names for the unique non-empty owner ids in
+// one directory batch and projects them onto summaries. The directory is
+// optional: a nil port, a failed lookup or a partial map leave names empty (or
+// partially filled) without failing the catalog operation. Names echoing the
+// owner id are ignored so the owner UUID is never exposed as an author name.
+func (t *T) fillAuthorNames(ctx context.Context, summaries []*api.SkillSummary) {
+	if t.directory == nil || len(summaries) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(summaries))
+	seen := make(map[string]struct{}, len(summaries))
+	for _, s := range summaries {
+		if s == nil {
+			continue
+		}
+		owner := strings.TrimSpace(s.OwnerUserID)
+		if owner == "" {
+			continue
+		}
+		if _, ok := seen[owner]; ok {
+			continue
+		}
+		seen[owner] = struct{}{}
+		ids = append(ids, owner)
+	}
+	if len(ids) == 0 {
+		return
+	}
+	// A failed lookup may still carry a partial map; apply whatever resolved.
+	names, _ := t.directory.DisplayNames(ctx, ids)
+	for _, s := range summaries {
+		if s == nil {
+			continue
+		}
+		owner := strings.TrimSpace(s.OwnerUserID)
+		name := strings.TrimSpace(names[owner])
+		if name == "" || strings.EqualFold(name, owner) {
+			continue
+		}
+		s.AuthorName = name
+	}
+}
+
+func findSkillVersion(versions []api.SkillVersion, versionID string) (api.SkillVersion, bool) {
+	if versionID == "" {
+		return api.SkillVersion{}, false
+	}
+	for _, v := range versions {
+		if v.ID == versionID {
+			return v, true
+		}
+	}
+	return api.SkillVersion{}, false
+}
 
 func (t *T) createWithFiles(
 	ctx context.Context,
@@ -809,6 +1256,7 @@ func (t *T) createWithFiles(
 		return api.SkillDetail{}, mapStoreErr(err)
 	}
 	normalizeDetailSlices(&detail)
+	t.fillAuthorNames(ctx, []*api.SkillSummary{&detail.SkillSummary})
 	return detail, nil
 }
 
@@ -861,6 +1309,7 @@ func (t *T) applyMetadataUpdate(ctx context.Context, principal identity.Principa
 		return api.SkillDetail{}, api.ErrNotFound
 	}
 	normalizeDetailSlices(&detail)
+	t.fillAuthorNames(ctx, []*api.SkillSummary{&detail.SkillSummary})
 	return detail, nil
 }
 

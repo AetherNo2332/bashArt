@@ -118,16 +118,20 @@ export function usePlatformStorage(ports: AdminPorts): PlatformStorageController
   const [notice, setNotice] = useState<PlatformStorageNotice | null>(null)
   const aliveRef = useRef(true)
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // StrictMode 会挂载 → 清理 → 再挂载：每次挂载都要复位存活标记，
+    // 否则首次清理置 false 后异步读轴结果全被丢弃，页面永久停在加载态。
+    aliveRef.current = true
+    return () => {
       aliveRef.current = false
-    },
-    [],
-  )
+    }
+  }, [])
 
-  const load = useCallback(async () => {
-    setStatus('loading')
-    setNotice(null)
+  const load = useCallback(async (keepNotice: boolean) => {
+    if (!keepNotice) {
+      setStatus('loading')
+      setNotice(null)
+    }
     let next: AdminPlatformStorageConfig | null
     try {
       next = await ports.getPlatformStorageConfig()
@@ -148,7 +152,7 @@ export function usePlatformStorage(ports: AdminPorts): PlatformStorageController
   }, [ports])
 
   useEffect(() => {
-    void load()
+    void load(false)
   }, [load])
 
   const dirty = config !== null && isDirty(draft, config)
@@ -185,7 +189,7 @@ export function usePlatformStorage(ports: AdminPorts): PlatformStorageController
       setSaving(false)
       if (result.ok) {
         setNotice({ tone: 'info', messageKey: 'admin.platformStorage.notice.saveSuccess' })
-        await load()
+        await load(true)
         return
       }
       const tone = result.kind === 'conflict' ? 'warning' : result.kind === 'unavailable' ? 'warning' : 'danger'
@@ -240,6 +244,10 @@ export function usePlatformStorage(ports: AdminPorts): PlatformStorageController
     })()
   }, [config, draft, ports, probing, saving])
 
+  const reload = useCallback(() => {
+    void load(false)
+  }, [load])
+
   return {
     status,
     config,
@@ -253,6 +261,6 @@ export function usePlatformStorage(ports: AdminPorts): PlatformStorageController
     reset,
     save,
     test,
-    reload: load,
+    reload,
   }
 }

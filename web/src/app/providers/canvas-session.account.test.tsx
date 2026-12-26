@@ -181,10 +181,21 @@ async function mountCanvasSession(loadProfile: ProfileLoader) {
     }
   }
 
+  const openCanvasesTab = async () => {
+    const tabs = Array.from(host.querySelectorAll('[role="tab"]'))
+    const canvasesTab = tabs[1] as unknown as HTMLButtonElement | undefined
+    expect(canvasesTab).toBeDefined()
+    await act(async () => {
+      canvasesTab?.click()
+    })
+    await settle()
+  }
+
   return {
     host,
     act,
     settle,
+    openCanvasesTab,
     ports: () => latestPorts,
     switchProfile: async (next: IdentityProfile) => {
       await act(async () => {
@@ -204,6 +215,7 @@ describe('CanvasSessionProvider 游客/登录/切号', () => {
     const view = await mountCanvasSession(async () => null)
     try {
       await view.settle()
+      await view.openCanvasesTab()
       expect(view.ports()).not.toBeNull()
       expect(view.ports()?.library).toBeUndefined()
       expect(view.ports()?.accountScope).toBe('unauthenticated')
@@ -222,6 +234,7 @@ describe('CanvasSessionProvider 游客/登录/切号', () => {
     const view = await mountCanvasSession(async () => profile('user-42'))
     try {
       await view.settle()
+      await view.openCanvasesTab()
       expect(view.ports()?.accountScope).toBe('user-42')
       expect(view.ports()?.library?.accountScope).toBe('user-42')
       expect(view.ports()?.library?.status).toBe('ready')
@@ -238,6 +251,7 @@ describe('CanvasSessionProvider 游客/登录/切号', () => {
     const view = await mountCanvasSession(async () => profile('user-a'))
     try {
       await view.settle()
+      await view.openCanvasesTab()
       expect(view.ports()?.library?.accountScope).toBe('user-a')
       expect(view.host.querySelector('[data-recent-canvas-card="user-a-canvas"]')).not.toBeNull()
       expect(fetchCalls.filter((call) => call === 'GET /api/canvases')).toHaveLength(1)

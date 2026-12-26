@@ -14,14 +14,14 @@ func Invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", api.ErrInvalidRequest, fmt.Sprintf(format, args...))
 }
 
-// NormalizeScope validates global | canvas | drama (empty defaults to global).
+// NormalizeScope validates global | canvas | drama | platform (empty defaults to global).
 func NormalizeScope(scope string) (string, error) {
 	s := strings.TrimSpace(strings.ToLower(scope))
 	if s == "" {
 		return api.DefaultScopeGlobal, nil
 	}
 	switch s {
-	case api.DefaultScopeGlobal, api.DefaultScopeCanvas, api.DefaultScopeDrama:
+	case api.DefaultScopeGlobal, api.DefaultScopeCanvas, api.DefaultScopeDrama, api.DefaultScopePlatform:
 		return s, nil
 	default:
 		return "", Invalid("unsupported agent skill defaults scope %q", scope)

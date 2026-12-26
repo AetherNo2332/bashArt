@@ -1,6 +1,7 @@
 package assembly
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -36,20 +37,28 @@ func capabilityPolicySettingSpecs() []policysettingsapi.KeySpec {
 			Key:     agentgatewayapi.KeyAgentPolicy,
 			Kind:    "json",
 			Owner:   "agentgateway",
-			Default: json.RawMessage(`{"max_steps_per_turn":12,"max_tool_calls_per_step":8,"max_queue_per_session":10,"max_queue_per_user":20}`),
+			Default: json.RawMessage(`{"max_steps_per_turn":12,"max_tool_calls_per_step":8,"max_queue_per_session":10,"max_queue_per_user":20,"max_tokens_per_step":4096,"max_cost_microcredits":50000,"context_window":131072,"max_read_calls_per_run":20}`),
 			Validate: func(raw json.RawMessage) error {
+				trimmed := bytes.TrimSpace(raw)
+				if len(trimmed) == 0 || trimmed[0] != '{' {
+					return fmt.Errorf("must be an agent policy JSON object")
+				}
 				var doc agentgatewayapi.AgentPolicy
-				if err := json.Unmarshal(raw, &doc); err != nil {
+				if err := json.Unmarshal(trimmed, &doc); err != nil {
 					return fmt.Errorf("must be an agent policy JSON object")
 				}
 				checks := []struct {
 					name          string
-					val, min, max int
+					val, min, max int64
 				}{
-					{"max_steps_per_turn", doc.MaxStepsPerTurn, agentgatewayapi.MinMaxStepsPerTurn, agentgatewayapi.MaxMaxStepsPerTurn},
-					{"max_tool_calls_per_step", doc.MaxToolCallsPerStep, agentgatewayapi.MinMaxToolCallsPerStep, agentgatewayapi.MaxMaxToolCallsPerStep},
-					{"max_queue_per_session", doc.MaxQueuePerSession, agentgatewayapi.MinMaxQueuePerSession, agentgatewayapi.MaxMaxQueuePerSession},
-					{"max_queue_per_user", doc.MaxQueuePerUser, agentgatewayapi.MinMaxQueuePerUser, agentgatewayapi.MaxMaxQueuePerUser},
+					{"max_steps_per_turn", int64(doc.MaxStepsPerTurn), int64(agentgatewayapi.MinMaxStepsPerTurn), int64(agentgatewayapi.MaxMaxStepsPerTurn)},
+					{"max_tool_calls_per_step", int64(doc.MaxToolCallsPerStep), int64(agentgatewayapi.MinMaxToolCallsPerStep), int64(agentgatewayapi.MaxMaxToolCallsPerStep)},
+					{"max_queue_per_session", int64(doc.MaxQueuePerSession), int64(agentgatewayapi.MinMaxQueuePerSession), int64(agentgatewayapi.MaxMaxQueuePerSession)},
+					{"max_queue_per_user", int64(doc.MaxQueuePerUser), int64(agentgatewayapi.MinMaxQueuePerUser), int64(agentgatewayapi.MaxMaxQueuePerUser)},
+					{"max_tokens_per_step", int64(doc.MaxTokensPerStep), int64(agentgatewayapi.MinMaxTokensPerStep), int64(agentgatewayapi.MaxMaxTokensPerStep)},
+					{"max_cost_microcredits", doc.MaxCostMicrocredits, agentgatewayapi.MinMaxCostMicrocredits, agentgatewayapi.MaxMaxCostMicrocredits},
+					{"context_window", int64(doc.ContextWindow), int64(agentgatewayapi.MinContextWindow), int64(agentgatewayapi.MaxContextWindow)},
+					{"max_read_calls_per_run", int64(doc.MaxReadCallsPerRun), int64(agentgatewayapi.MinMaxReadCallsPerRun), int64(agentgatewayapi.MaxMaxReadCallsPerRun)},
 				}
 				for _, c := range checks {
 					if c.val != 0 && (c.val < c.min || c.val > c.max) {

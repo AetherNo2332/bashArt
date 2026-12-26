@@ -222,7 +222,12 @@ export async function seedQueuedMessage(
   env: TestEnv,
   ownerUserId = "alice",
   text = "hello agent",
-  options: { delegation?: string | null; delegationTtlMs?: number } = {},
+  options: {
+    delegation?: string | null;
+    delegationTtlMs?: number;
+    skillIdsJson?: string;
+    skillVersionsJson?: string;
+  } = {},
 ): Promise<{ sessionId: string; messageId: string; revision: number }> {
   const send = await env.store.sessions.sendFirst({
     ownerUserId,
@@ -233,6 +238,8 @@ export async function seedQueuedMessage(
     scopeId: "asset-1",
     definitionId: "platform.agent",
     definitionVersion: 1,
+    ...(options.skillIdsJson !== undefined ? { skillIdsJson: options.skillIdsJson } : {}),
+    ...(options.skillVersionsJson !== undefined ? { skillVersionsJson: options.skillVersionsJson } : {}),
   });
   if (options.delegation !== null) {
     await env.store.delegations.saveSessionDelegation({

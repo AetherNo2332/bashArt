@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { SkillsPorts } from '../model/ports'
-import { filterSkills, paginateSkills, sortSkills } from '../model/filters'
+import { sortSkills } from '../model/filters'
 import {
   emptySkillFilter,
   SKILL_PAGE_SIZES,
@@ -36,45 +36,69 @@ export interface SkillLibrary {
   changePageSize: (pageSize: number) => void
 }
 
+const ZERO_COUNTS: Record<SkillScope, number> = {
+  public: 0,
+  mine: 0,
+  created: 0,
+  favorites: 0,
+}
+
 /**
- * 技能库读模型：目录 / 分类经端口读取，范围 / 分类 / 关键词 / 排序 / 分页状态本地持有。
- * 端口未接入时整体保持空态外壳；单项失败不拖垮整页。
+ * 技能库读模型：目录 / 分类经端口服务端查询，counts 来自服务端响应且独立于搜索/分类。
+ * 目录加载失败时进入 `error` 状态，不再静默伪装为空数组。
  */
 export function useSkillLibrary(ports: SkillsPorts): SkillLibrary {
   const [skills, setSkills] = useState<SkillItem[]>([])
+  const [total, setTotal] = useState(0)
+  const [counts, setCounts] = useState<Record<SkillScope, number>>(ZERO_COUNTS)
   const [categories, setCategories] = useState<SkillLibraryCategory[]>([])
   const [status, setStatus] = useState<SkillLibraryStatus>('loading')
   const [error, setError] = useState<string | null>(null)
   const [scope, setScope] = useState<SkillScope>('public')
   const [filter, setFilter] = useState<SkillFilter>(emptySkillFilter())
-  const [sort, setSort] = useState<SkillSort>('mostAdded')
+  const [sort, setSort] = useState<SkillSort>('updated')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState<number>(SKILL_PAGE_SIZES[0] ?? 20)
   const [reloadToken, setReloadToken] = useState(0)
 
   useEffect(() => {
+    const controller = new AbortController()
     let alive = true
     setStatus('loading')
     setError(null)
     Promise.all([
-      ports.listSkills(scope).catch(() => [] as SkillItem[]),
-      ports.listCategories(scope).catch(() => [] as SkillLibraryCategory[]),
+      ports.listSkills(
+        {
+          scope,
+          keyword: filter.keyword,
+          categoryId: filter.categoryId,
+          page,
+          pageSize,
+        },
+        controller.signal,
+      ),
+      ports.listCategories(scope, controller.signal).catch(() => [] as SkillLibraryCategory[]),
     ])
-      .then(([list, categoryList]) => {
+      .then(([result, categoryList]) => {
         if (!alive) return
-        setSkills(list)
+        setSkills(result.items)
+        setTotal(result.total)
+        setCounts(result.counts)
         setCategories(categoryList)
         setStatus('ready')
       })
       .catch((reason: unknown) => {
-        if (!alive) return
-        setError(reason instanceof Error ? reason.message : null)
+        if (!alive || controller.signal.aborted) return
+        setSkills([])
+        setTotal(0)
+        setError(reason instanceof Error ? reason.message : 'load_failed')
         setStatus('error')
       })
     return () => {
       alive = false
+      controller.abort()
     }
-  }, [ports, scope, reloadToken])
+  }, [ports, scope, filter.keyword, filter.categoryId, page, pageSize, reloadToken])
 
   const reload = useCallback(() => setReloadToken((token) => token + 1), [])
 
@@ -91,7 +115,6 @@ export function useSkillLibrary(ports: SkillsPorts): SkillLibrary {
 
   const changeSort = useCallback((next: SkillSort) => {
     setSort(next)
-    setPage(1)
   }, [])
 
   const changePage = useCallback((next: number) => setPage(next), [])
@@ -101,14 +124,8 @@ export function useSkillLibrary(ports: SkillsPorts): SkillLibrary {
     setPage(1)
   }, [])
 
-  const filtered = useMemo(() => filterSkills(skills, filter), [skills, filter])
-  const sorted = useMemo(() => sortSkills(filtered, sort), [filtered, sort])
-  const pageResult = useMemo(() => paginateSkills(sorted, page, pageSize), [sorted, page, pageSize])
-
-  const counts = useMemo<Record<SkillScope, number>>(
-    () => ({ public: 0, mine: 0, created: 0, favorites: 0, [scope]: skills.length }),
-    [skills, scope],
-  )
+  const sorted = useMemo(() => sortSkills(skills, sort), [skills, sort])
+  const pageCount = Math.max(1, Math.ceil(total / pageSize))
 
   return {
     status,
@@ -120,9 +137,9 @@ export function useSkillLibrary(ports: SkillsPorts): SkillLibrary {
     pageSize,
     categories,
     counts,
-    items: pageResult.items,
-    total: pageResult.total,
-    pageCount: pageResult.pageCount,
+    items: sorted,
+    total,
+    pageCount,
     reload,
     changeScope,
     patchFilter,

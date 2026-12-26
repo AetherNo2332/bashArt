@@ -38,18 +38,31 @@ export interface ProtocolMetadataDTO {
  */
 export interface ProtocolFieldSpecDTO {
   control: 'select' | 'multiselect' | 'switch' | 'number' | 'text'
-  kind: 'ratio' | 'resolution' | 'voice' | 'quality' | 'duration' | 'reference' | 'count' | 'parameter'
+  kind:
+    | 'ratio'
+    | 'resolution'
+    | 'voice'
+    | 'quality'
+    | 'duration'
+    | 'reference'
+    | 'count'
+    | 'parameter'
+    | 'context_window'
+    | 'max_output_tokens'
   values?: string[]
   default?: unknown
   min?: number
   max?: number
   step?: number
+  /** 数字控件是否只接受整数（json:"integer,omitempty"）。 */
+  integer?: boolean
   required?: boolean
 }
 
 /**
  * 协议级能力规格声明：后端随协议目录每行 `capabilities` 下发。
- * 六个标量字段 + 两个命名映射（references / parameters），映射值同为该声明形状。
+ * 标量字段（含根级 `context_window` / `max_output_tokens`，json 键为 snake_case）
+ * + 两个命名映射（references / parameters），映射值同为该声明形状。
  */
 export interface ProtocolCapabilitySpecDTO {
   ratios?: ProtocolFieldSpecDTO
@@ -58,6 +71,10 @@ export interface ProtocolCapabilitySpecDTO {
   voices?: ProtocolFieldSpecDTO
   quality?: ProtocolFieldSpecDTO
   maxOutputs?: ProtocolFieldSpecDTO
+  /** 模型上下文窗口上限（tokens）；缺省 / 留空表示回落平台默认。 */
+  context_window?: ProtocolFieldSpecDTO
+  /** 模型单次输出上限（tokens）；缺省 / 留空表示回落平台默认。 */
+  max_output_tokens?: ProtocolFieldSpecDTO
   references?: Record<string, ProtocolFieldSpecDTO>
   parameters?: Record<string, ProtocolFieldSpecDTO>
 }

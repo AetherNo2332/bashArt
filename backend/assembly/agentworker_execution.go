@@ -18,6 +18,7 @@ import (
 	identityapi "bashart/backend/capability/identity/api"
 	"bashart/backend/capability/task"
 	taskapi "bashart/backend/capability/task/api"
+	"bashart/backend/foundation/toolcatalog"
 )
 
 // This file owns the B02 §3.1 platform execution ports the Node-managed Agent
@@ -169,6 +170,9 @@ func parseAgentWorkerClockSkewEnv(lookup func(string) string) (time.Duration, er
 type AgentWorkerExecutionDeps struct {
 	Workbench *Workbench
 	Config    AgentWorkerExecutionConfig
+	// Catalog optionally supplies the frozen tool catalog used to project
+	// requested tool names onto provider `resolved_tools` schemas.
+	Catalog *toolcatalog.T
 	// ModelSteps optionally overrides the real runner built from Workbench.
 	// Nil uses NewAgentModelStepRunner(Workbench).
 	ModelSteps agentWorkerModelStepRunner
@@ -239,7 +243,7 @@ func NewAgentWorkerExecutionHandler(deps AgentWorkerExecutionDeps) (*AgentWorker
 	if deps.ModelSteps != nil {
 		modelSteps = deps.ModelSteps
 	} else {
-		runner, err := NewAgentModelStepRunner(w)
+		runner, err := newAgentModelStepRunnerWithCatalog(w, deps.Catalog)
 		if err != nil {
 			return nil, fmt.Errorf("assembly: agent worker execution model-step runner: %w", err)
 		}

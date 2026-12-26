@@ -326,4 +326,263 @@ describe('useAgentConversation store 注入', () => {
       host.remove()
     }
   })
+
+  test('switchSession 切到无技能会话时清空上一会话残留 skillIds', async () => {
+    const { act, createElement } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { initI18n } = await import('@/i18n')
+    const { createAgentStore } = await import('../model/store')
+    const { useAgentConversation } = await import('./use-agent-conversation')
+    const { platformPanelDeclaration } = await import('../model/configs/platform')
+    await initI18n()
+
+    const transport: AgentTransport = {
+      async openSession() {
+        throw new Error('unused')
+      },
+      async loadSession(sessionId) {
+        return makeSnapshot(sessionId, `msg-${sessionId}`)
+      },
+      async sendMessage() {
+        throw new Error('unused')
+      },
+      async *subscribeEvents() {},
+      async decideApproval() {},
+      async listModels() {
+        return []
+      },
+      async listSkills() {
+        return []
+      },
+      async listSessions() {
+        return []
+      },
+    }
+    const store = createAgentStore()
+    store.getState().setSessionId('s-old')
+    store.getState().setSkillIds(['skill-stale'])
+    const ports: AgentPorts = { transport, accountScope: 'u-1' }
+    let current!: ReturnType<typeof useAgentConversation>
+    function Harness() {
+      current = useAgentConversation({ ports, adapter: null, declaration: platformPanelDeclaration, store })
+      return null
+    }
+    const host = win.document.createElement('div')
+    win.document.body.appendChild(host)
+    const root = createRoot(host as unknown as HTMLDivElement)
+    try {
+      await act(async () => {
+        root.render(createElement(Harness))
+      })
+      await act(async () => {
+        current.switchSession('s-clean')
+      })
+      await waitFor(() => store.getState().sessionId === 's-clean')
+      expect(store.getState().skillIds).toEqual([])
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+    }
+  })
+
+  test('run 发现超时后清理 inFlightMessageId 并刷新队列，避免首发消息永久被隐藏', async () => {
+    const { act, createElement } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { initI18n } = await import('@/i18n')
+    const { createAgentStore } = await import('../model/store')
+    const { useAgentConversation } = await import('./use-agent-conversation')
+    const { platformAdapter } = await import('../model/run-request/platform')
+    const { platformPanelDeclaration } = await import('../model/configs/platform')
+    await initI18n()
+
+    let queueGets = 0
+    let listRunsCalls = 0
+    const transport: AgentTransport = {
+      async openSession() {
+        throw new Error('unused')
+      },
+      async sendMessage(_sessionId, request) {
+        return {
+          sessionId: 's-timeout',
+          messageId: 'm-stalled',
+          messages: [
+            {
+              id: 'm-stalled',
+              kind: 'user',
+              author: 'user',
+              text: request.prompt,
+              reasoning: [],
+              toolCalls: [],
+              attachments: [],
+              createdAt: 1,
+            },
+          ],
+          conflicts: [],
+        }
+      },
+      async listRuns() {
+        listRunsCalls += 1
+        return []
+      },
+      async getQueue() {
+        queueGets += 1
+        return {
+          paused: false,
+          revision: 1,
+          items: [{ id: 'm-stalled', text: 'stalled prompt', mode: 'queue', status: 'pending' }],
+        }
+      },
+      async *subscribeEvents() {},
+      async decideApproval() {},
+      async listModels() {
+        return []
+      },
+      async listSkills() {
+        return []
+      },
+      async listSessions() {
+        return []
+      },
+    }
+
+    const store = createAgentStore()
+    const ports: AgentPorts = { transport, accountScope: 'u-1' }
+    let current!: ReturnType<typeof useAgentConversation>
+    function Harness() {
+      current = useAgentConversation({
+        ports,
+        adapter: platformAdapter,
+        declaration: platformPanelDeclaration,
+        store,
+      })
+      return null
+    }
+    const host = win.document.createElement('div')
+    win.document.body.appendChild(host)
+    const root = createRoot(host as unknown as HTMLDivElement)
+    try {
+      await act(async () => {
+        root.render(createElement(Harness))
+      })
+      await act(async () => {
+        current.startPrompt('stalled prompt', { idempotencyKey: 'k-stalled' })
+      })
+      // 发现循环总计约 0+400+1000+1800 = 3200ms。
+      await waitFor(
+        () => listRunsCalls === 4 && store.getState().queue.some((entry) => entry.id === 'm-stalled'),
+        5500,
+      )
+      expect(queueGets).toBeGreaterThanOrEqual(2)
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+    }
+  })
+
+  test('运行中 decideApproval(skip, reason) 不把理由消息误标为 inFlight 而隐藏', async () => {
+    const { act, createElement } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { initI18n } = await import('@/i18n')
+    const { createAgentStore } = await import('../model/store')
+    const { useAgentConversation } = await import('./use-agent-conversation')
+    const { platformAdapter } = await import('../model/run-request/platform')
+    const { platformPanelDeclaration } = await import('../model/configs/platform')
+    await initI18n()
+
+    const transport: AgentTransport = {
+      async openSession() {
+        throw new Error('unused')
+      },
+      async sendMessage(_sessionId, request) {
+        return {
+          sessionId: 's-ap',
+          messageId: 'm-reason',
+          messages: [
+            {
+              id: 'm-reason',
+              kind: 'user',
+              author: 'user',
+              text: request.prompt,
+              reasoning: [],
+              toolCalls: [],
+              attachments: [],
+              createdAt: 2,
+            },
+          ],
+          conflicts: [],
+        }
+      },
+      async getQueue() {
+        return {
+          paused: false,
+          revision: 3,
+          activeRunId: 'r-live',
+          activeRunMessageId: 'm-orig',
+          items: [
+            { id: 'm-orig', text: 'original', mode: 'queue', status: 'sending', dispatching: true },
+            { id: 'm-reason', text: 'reason', mode: 'interject', status: 'pending' },
+          ],
+        }
+      },
+      async listRuns() {
+        return [{ runId: 'r-live', sessionId: 's-ap', status: 'waiting_approval', latestSeq: 1 }]
+      },
+      async *subscribeEvents() {},
+      async decideApproval() {},
+      async listModels() {
+        return []
+      },
+      async listSkills() {
+        return []
+      },
+      async listSessions() {
+        return []
+      },
+    }
+
+    const store = createAgentStore()
+    store.getState().setSessionId('s-ap')
+    store.getState().setRun('r-live', 'waiting_approval')
+    store.getState().setApproval({
+      approvalId: 'ap-live',
+      title: 'write',
+      objects: [{ opId: 'op-1', label: 'op', decision: 'pending' }],
+      reason: '',
+      decided: false,
+    })
+    const ports: AgentPorts = { transport, accountScope: 'u-1' }
+    let current!: ReturnType<typeof useAgentConversation>
+    function Harness() {
+      current = useAgentConversation({
+        ports,
+        adapter: platformAdapter,
+        declaration: platformPanelDeclaration,
+        store,
+      })
+      return null
+    }
+    const host = win.document.createElement('div')
+    win.document.body.appendChild(host)
+    const root = createRoot(host as unknown as HTMLDivElement)
+    try {
+      await act(async () => {
+        root.render(createElement(Harness))
+      })
+      await act(async () => {
+        current.decideApproval('skip', 'not ready')
+      })
+      await waitFor(() => store.getState().messages.some((m) => m.id === 'm-reason'))
+      await waitFor(() => store.getState().queue.some((entry) => entry.id === 'm-reason'))
+      expect(store.getState().queue.some((entry) => entry.id === 'm-orig')).toBe(false)
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+    }
+  })
 })

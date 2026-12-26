@@ -183,18 +183,18 @@ func TestPlatform_M1NonCanvasHTTPEntry(t *testing.T) {
 		t.Fatalf("drama after enable = %d %s, want 200", rec.Code, rec.Body.String())
 	}
 
-	if providers := g.graph.AgentToolProviders(); len(providers) != 1 {
-		t.Fatalf("agent tool providers = %d, want Drama", len(providers))
+	if providers := g.graph.AgentToolProviders(); len(providers) != 2 {
+		t.Fatalf("agent tool providers = %d, want Drama and skills", len(providers))
 	}
 	catalog := g.graph.AgentToolCatalog()
-	if catalog == nil || len(catalog.Catalog()) != 4 {
-		t.Fatalf("agent tool catalog = %+v, want the four Drama tools", catalog)
+	if catalog == nil || len(catalog.Catalog()) != 5 {
+		t.Fatalf("agent tool catalog = %+v, want the four Drama tools and skill.file.read", catalog)
 	}
 	names := map[string]bool{}
 	for _, spec := range catalog.Catalog() {
 		names[string(spec.Name)] = true
 	}
-	for _, want := range []string{"drama.work.list", "drama.shot.list"} {
+	for _, want := range []string{"drama.work.list", "drama.shot.list", "skill.file.read"} {
 		if !names[want] {
 			t.Fatalf("agent tool catalog lacks %q", want)
 		}

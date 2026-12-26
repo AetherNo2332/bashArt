@@ -146,6 +146,99 @@ test("snapshot: requested allowed model and a lowered budget are frozen", async 
   assert.equal(validateFrame({ type: "snapshot.result", protocol: PROTOCOL, snapshot: built.snapshot }).valid, true);
 });
 
+test("snapshot: optional per-model context/output ceilings narrow effective model values; policy caps always win", async () => {
+  const baseLimits = makeProfile().limits;
+  const scenarios: Array<{
+    label: string;
+    model: { id: string; capability: string; context_window?: number; max_output_tokens?: number };
+    limits: typeof baseLimits;
+    contextWindow: number;
+    maxOutputTokens: number;
+  }> = [
+    {
+      label: "both model fields omitted fall back to policy",
+      model: { id: "agent-text", capability: "text" },
+      limits: baseLimits,
+      contextWindow: 131072,
+      maxOutputTokens: 4096,
+    },
+    {
+      label: "smaller per-model context and output ceilings are used",
+      model: { id: "agent-text", capability: "text", context_window: 64000, max_output_tokens: 128 },
+      limits: baseLimits,
+      contextWindow: 64000,
+      maxOutputTokens: 128,
+    },
+    {
+      label: "model output ceiling above policy token limit is capped",
+      model: { id: "agent-text", capability: "text", context_window: 64000, max_output_tokens: 8192 },
+      limits: baseLimits,
+      contextWindow: 64000,
+      maxOutputTokens: 4096,
+    },
+    {
+      label: "model ceilings above policy are capped by policy",
+      model: { id: "agent-text", capability: "text", context_window: 200000, max_output_tokens: 8192 },
+      limits: baseLimits,
+      contextWindow: 131072,
+      maxOutputTokens: 4096,
+    },
+    {
+      label: "model output ceiling is capped by effective context window",
+      model: { id: "agent-text", capability: "text", context_window: 2048, max_output_tokens: 3000 },
+      limits: baseLimits,
+      contextWindow: 2048,
+      maxOutputTokens: 2048,
+    },
+    {
+      label: "per-model context only falls back on output policy",
+      model: { id: "agent-text", capability: "text", context_window: 8192 },
+      limits: baseLimits,
+      contextWindow: 8192,
+      maxOutputTokens: 4096,
+    },
+    {
+      label: "per-model output only falls back on context policy",
+      model: { id: "agent-text", capability: "text", max_output_tokens: 1024 },
+      limits: baseLimits,
+      contextWindow: 131072,
+      maxOutputTokens: 1024,
+    },
+    {
+      label: "tight policy ceiling caps larger model fields",
+      model: { id: "agent-text", capability: "text", context_window: 16000, max_output_tokens: 2000 },
+      limits: { ...baseLimits, context_window: 8000, max_tokens_per_step: 1000 },
+      contextWindow: 8000,
+      maxOutputTokens: 1000,
+    },
+    {
+      label: "tight policy token ceiling keeps smaller model output",
+      model: { id: "agent-text", capability: "text", context_window: 5000, max_output_tokens: 600 },
+      limits: { ...baseLimits, context_window: 8000, max_tokens_per_step: 1000 },
+      contextWindow: 5000,
+      maxOutputTokens: 600,
+    },
+    {
+      label: "effective model output never exceeds effective context window",
+      model: { id: "agent-text", capability: "text", context_window: 500, max_output_tokens: 600 },
+      limits: { ...baseLimits, context_window: 8000, max_tokens_per_step: 1000 },
+      contextWindow: 500,
+      maxOutputTokens: 500,
+    },
+  ];
+  for (const scenario of scenarios) {
+    const fake = makePlatform(makeProfile({ models: [scenario.model], limits: scenario.limits }));
+    const built = await buildInitialSnapshot(buildInput(fake.platform));
+    assert.deepEqual(
+      built.snapshot.model,
+      { id: "agent-text", context_window: scenario.contextWindow, max_output_tokens: scenario.maxOutputTokens },
+      scenario.label,
+    );
+    assert.equal(validateFrame({ type: "snapshot.result", protocol: PROTOCOL, snapshot: built.snapshot }).valid, true);
+    assert.equal(Object.keys(built.snapshot.model).length, 3, `${scenario.label}: snake_case effective model only`);
+  }
+});
+
 test("snapshot: unknown model and budget above the profile ceiling fail closed", async () => {
   const fake = makePlatform();
   await expectCodeAsync(() => buildInitialSnapshot(buildInput(fake.platform, { message: { modelId: "not-allowed" } })), "model_not_allowed");
@@ -172,6 +265,12 @@ test("snapshot: invalid profiles fail closed (limits, models, tools, approval po
     ["negative cost", { limits: { max_steps: 12, max_tokens_per_step: 4096, max_cost_microcredits: -1, context_window: 131072 } }],
     ["no models", { models: [] }],
     ["non-text model", { models: [{ id: "img", capability: "image", context_window: 1000 }] }],
+    ["zero model context window", { models: [{ id: "agent-text", capability: "text", context_window: 0 }] }],
+    ["fractional model context window", { models: [{ id: "agent-text", capability: "text", context_window: 12.5 }] }],
+    ["string model context window", { models: [{ id: "agent-text", capability: "text", context_window: "131072" as unknown as number }] }],
+    ["zero model max output tokens", { models: [{ id: "agent-text", capability: "text", max_output_tokens: 0 }] }],
+    ["negative model max output tokens", { models: [{ id: "agent-text", capability: "text", max_output_tokens: -1 }] }],
+    ["string model max output tokens", { models: [{ id: "agent-text", capability: "text", max_output_tokens: "128" as unknown as number }] }],
     [
       "duplicate model",
       {
@@ -292,9 +391,10 @@ test("snapshot: skills are admitted only by the static profile; selections and e
     { staticProfile: { skills: ["critique", "drama"] } },
   );
   assert.equal("skills" in (built.snapshot as unknown as Record<string, unknown>), false);
-  // Empty request means the full admitted set.
+  // Frozen empty list is accepted and stays empty (never expands admitted skills).
   const full = await buildInitialSnapshot(buildInput(fake.platform), { staticProfile: { skills: ["critique"] } });
   assert.equal(validateFrame({ type: "snapshot.result", protocol: PROTOCOL, snapshot: full.snapshot }).valid, true);
+  assert.equal("systemPrompt" in full, false);
 
   const withSelections = await buildInitialSnapshot(
     buildInput(fake.platform, {
@@ -326,7 +426,35 @@ test("snapshot: scope and static allowlist narrow the frozen tools", async () =>
     makeProfile({
       scope_enabled: true,
       tools: [
-        ...makeProfile().tools,
+        // drama tools explicitly declare both scopes; there is no implicit
+        // drama -> drama_episode inheritance on the Node side either.
+        ...makeProfile().tools.map((tool) =>
+          tool.name === "drama.episode.read" ? { ...tool, scopes: ["drama", "drama_episode"] } : tool,
+        ),
+        {
+          name: "drama.only.read",
+          version: 1,
+          description: "",
+          input_schema: { type: "object" },
+          output_schema: null,
+          write: false,
+          approval: "none",
+          cost: {},
+          surfaces: ["agent"],
+          scopes: ["drama"],
+        },
+        {
+          name: "unscoped.tool",
+          version: 1,
+          description: "",
+          input_schema: { type: "object" },
+          output_schema: null,
+          write: false,
+          approval: "none",
+          cost: {},
+          surfaces: ["agent"],
+          scopes: [],
+        },
         {
           name: "critique.episode.read",
           version: 1,
@@ -355,8 +483,11 @@ test("snapshot: scope and static allowlist narrow the frozen tools", async () =>
     }),
   );
   const dramaEpisode = await buildInitialSnapshot(buildInput(fake.platform, { session: { scopeType: "drama_episode", scopeId: "ep_1" } }));
-  // Scopes: drama_episode admits drama + drama_episode, not asset; user-only surface excluded.
+  // Scopes are explicit only: a tool must list drama_episode itself; a tool
+  // scoped only to drama is NOT inherited; asset and user-only tools excluded.
   assert.deepEqual(dramaEpisode.snapshot.tools.map((tool) => tool.name), ["critique.episode.read", "drama.episode.read"]);
+  const drama = await buildInitialSnapshot(buildInput(fake.platform, { session: { scopeType: "drama", scopeId: "work_1" } }));
+  assert.deepEqual(drama.snapshot.tools.map((tool) => tool.name), ["drama.episode.read", "drama.only.read"]);
 
   const narrowed = await buildInitialSnapshot(buildInput(fake.platform), {
     staticProfile: { allowedToolNames: ["critique.report.read"] },
@@ -392,28 +523,31 @@ test("resolveSendDefaults: fills model/budget/skills without raising the profile
     modelId: "agent-text",
     budgetMicrocredits: 50000,
     skillIds: [],
+    skillVersions: {},
     reasoningLevel: "off",
   });
   assert.deepEqual(resolveSendDefaults(profile, { modelId: "agent-alt", budgetMicrocredits: 10, skillIds: [] }), {
     modelId: "agent-alt",
     budgetMicrocredits: 10,
     skillIds: [],
+    skillVersions: {},
     reasoningLevel: "off",
   });
   assert.deepEqual(
     resolveSendDefaults(profile, { skillIds: ["s2"] }, { staticProfile: { skills: ["s1", "s2"] } }),
-    { modelId: "agent-text", budgetMicrocredits: 50000, skillIds: ["s2"], reasoningLevel: "off" },
+    { modelId: "agent-text", budgetMicrocredits: 50000, skillIds: ["s2"], skillVersions: {}, reasoningLevel: "off" },
   );
   // Empty skill request means the full admitted set.
   assert.deepEqual(resolveSendWireDefaults(profile, { model_id: "", budget_microcredits: 0, skill_ids: [] }), {
     model_id: "agent-text",
     budget_microcredits: 50000,
     skill_ids: [],
+    skill_versions: {},
     reasoning_level: "off",
   });
   assert.deepEqual(
     resolveSendWireDefaults(profile, { model_id: "agent-alt", budget_microcredits: 25 }, { staticProfile: { skills: ["s1"] } }),
-    { model_id: "agent-alt", budget_microcredits: 25, skill_ids: ["s1"], reasoning_level: "off" },
+    { model_id: "agent-alt", budget_microcredits: 25, skill_ids: ["s1"], skill_versions: {}, reasoning_level: "off" },
   );
   expectCode(() => resolveSendDefaults(profile, { modelId: "nope" }), "model_not_allowed");
   expectCode(() => resolveSendDefaults(profile, { budgetMicrocredits: 50001 }), "budget_exceeded");

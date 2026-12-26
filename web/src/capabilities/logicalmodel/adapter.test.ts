@@ -467,7 +467,7 @@ describe('capabilities/logicalmodel adapter', () => {
     expect(body).not.toHaveProperty('sortOrder')
   })
 
-  test('publishRevision POST .../revisions，body 用 capability_spec_json/default_options_json 且空串原样下发', async () => {
+  test('publishRevision POST .../revisions，body 用 capability_spec_json/default_options_json JSON 对象且空串归一为 {}', async () => {
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(201, PUBLIC_REVISION))
     const adapter = makeAdapter(fetchImpl)
     const input: LogicalRevisionPublishInput = {
@@ -481,9 +481,21 @@ describe('capabilities/logicalmodel adapter', () => {
     expect(calls[0]?.input).toBe('/admin/logical-models/lm1/revisions')
     expect(calls[0]?.init.method).toBe('POST')
     expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
-      capability_spec_json: '{"capability":"video"}',
-      default_options_json: '',
+      capability_spec_json: { capability: 'video' },
+      default_options_json: {},
     })
+  })
+
+  test('publishRevision 在前端拦截非法或非对象 JSON，不发网络请求', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(201, PUBLIC_REVISION))
+    const adapter = makeAdapter(fetchImpl)
+    await expect(
+      adapter.publishRevision('lm1', { capabilitySpecJson: '{bad', defaultOptionsJson: '{}' }),
+    ).rejects.toMatchObject({ kind: 'invalid', status: 400 })
+    await expect(
+      adapter.publishRevision('lm1', { capabilitySpecJson: '[1,2]', defaultOptionsJson: '{}' }),
+    ).rejects.toMatchObject({ kind: 'invalid', status: 400 })
+    expect(calls).toHaveLength(0)
   })
 
   test('saveRoute POST /admin/logical-routes，wire 字段 snake_case 且 id 有值才下发', async () => {

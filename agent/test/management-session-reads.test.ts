@@ -776,3 +776,43 @@ test('session reads: multi-step run with a checkpoint reports an estimate readin
   assert.equal(trace.json.stats.requests, 1);
   assert.equal(trace.json.stats.total_used, 900);
 });
+
+test('session transcript: projects model_id and reasoning_level on user messages when stored', async (t) => {
+  const h = await createHarness(t);
+  const headers = alice();
+  h.env.clock.set(new Date('2026-12-17T12:40:00.000Z'));
+  const sent1 = await request(h, 'POST', '/agent/conversations/messages', headers, {
+    scope: { type: 'asset', id: 'asset-1' },
+    idempotency_key: 'reads-model-1',
+    text: 'first message',
+    model_id: 'deepseek-flash',
+    reasoning_level: 'high',
+    selections: [],
+    skill_ids: [],
+    budget_microcredits: 0,
+    queue_mode: 'queue',
+  });
+  assert.equal(sent1.res.status, 200, sent1.res.body);
+  const sid = sent1.json.session_id;
+
+  h.env.clock.set(new Date('2026-12-17T12:40:01.000Z'));
+  const sent2 = await request(h, 'POST', '/agent/conversations/messages', headers, {
+    session_id: sid,
+    scope: { type: 'asset', id: 'asset-1' },
+    idempotency_key: 'reads-model-2',
+    text: 'second message without selection',
+    selections: [],
+    skill_ids: [],
+    budget_microcredits: 0,
+    queue_mode: 'queue',
+  });
+  assert.equal(sent2.res.status, 200, sent2.res.body);
+
+  const page = await request(h, 'GET', `/agent/sessions/${sid}/messages`, headers);
+  assert.equal(page.res.status, 200, page.res.body);
+  assert.equal(page.json.messages.length, 2);
+  assert.equal(page.json.messages[0].model_id, 'deepseek-flash');
+  assert.equal(page.json.messages[0].reasoning_level, 'high');
+  assert.equal('model_id' in page.json.messages[1], false);
+  assert.equal('reasoning_level' in page.json.messages[1], false);
+});

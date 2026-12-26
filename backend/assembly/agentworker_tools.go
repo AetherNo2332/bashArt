@@ -20,6 +20,7 @@ import (
 	"bashart/backend/capability/agentgateway/operations"
 	agentgatewayhttp "bashart/backend/capability/agentgateway/surface/http"
 	identityapi "bashart/backend/capability/identity/api"
+	skillsagent "bashart/backend/capability/skills/surface/agent"
 	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/toolapi"
 )
@@ -59,16 +60,19 @@ type agentWorkerApprovalInput struct {
 }
 
 type agentWorkerToolInvokeRequest struct {
-	OwnerUserID string                    `json:"owner_user_id"`
-	RunID       string                    `json:"run_id"`
-	OperationID string                    `json:"operation_id"`
-	IdemKey     string                    `json:"idem_key"`
-	Control     *AgentWorkerControlRef    `json:"control"`
-	ToolName    string                    `json:"tool_name"`
-	ToolVersion int                       `json:"tool_version"`
-	Args        json.RawMessage           `json:"args"`
-	Scope       *agentWorkerScopeRef      `json:"scope"`
-	Approval    *agentWorkerApprovalInput `json:"approval"`
+	OwnerUserID string                 `json:"owner_user_id"`
+	RunID       string                 `json:"run_id"`
+	OperationID string                 `json:"operation_id"`
+	IdemKey     string                 `json:"idem_key"`
+	Control     *AgentWorkerControlRef `json:"control"`
+	ToolName    string                 `json:"tool_name"`
+	ToolVersion int                    `json:"tool_version"`
+	// SkillVersionID is a trusted envelope pin for immutable-version tools
+	// (skill.file.read). It is never read from model args.
+	SkillVersionID string                    `json:"skill_version_id"`
+	Args           json.RawMessage           `json:"args"`
+	Scope          *agentWorkerScopeRef      `json:"scope"`
+	Approval       *agentWorkerApprovalInput `json:"approval"`
 }
 
 type agentWorkerToolResultRequest struct {
@@ -101,13 +105,32 @@ type agentWorkerToolResultResponse struct {
 }
 
 type agentWorkerOperationBinding struct {
-	OwnerUserID string              `json:"owner_user_id"`
-	RunID       string              `json:"run_id"`
-	OperationID string              `json:"operation_id"`
-	ToolName    string              `json:"tool_name"`
-	ToolVersion int                 `json:"tool_version"`
-	ArgsDigest  string              `json:"args_digest"`
-	Scope       agentWorkerScopeRef `json:"scope"`
+	OwnerUserID    string              `json:"owner_user_id"`
+	RunID          string              `json:"run_id"`
+	OperationID    string              `json:"operation_id"`
+	ToolName       string              `json:"tool_name"`
+	ToolVersion    int                 `json:"tool_version"`
+	ArgsDigest     string              `json:"args_digest"`
+	SkillVersionID string              `json:"skill_version_id"`
+	Scope          agentWorkerScopeRef `json:"scope"`
+}
+
+// agentWorkerMaxSkillVersionIDLength bounds the trusted version pin envelope.
+const agentWorkerMaxSkillVersionIDLength = 256
+
+// agentWorkerSkillVersionIDValid accepts an absent pin or a bounded opaque
+// version id without control characters. Whether a pin is required is decided
+// from the resolved tool spec.
+func agentWorkerSkillVersionIDValid(pin string) bool {
+	if len(pin) > agentWorkerMaxSkillVersionIDLength {
+		return false
+	}
+	for _, r := range pin {
+		if r < 0x20 || r == 0x7f || r == ' ' {
+			return false
+		}
+	}
+	return true
 }
 
 // agentWorkerOperationBindingDigest binds the whole request (owner, run,
@@ -217,6 +240,11 @@ func (h *AgentWorkerPlatform) serveAgentWorkerToolInvoke(w http.ResponseWriter, 
 		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "args are too large", false))
 		return
 	}
+	skillVersionID := strings.TrimSpace(req.SkillVersionID)
+	if !agentWorkerSkillVersionIDValid(skillVersionID) {
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "skill_version_id is invalid", false))
+		return
+	}
 
 	// Live account state: a suspended, missing or mismatched principal is
 	// rejected before any tool lookup, journal write or provider call.
@@ -262,8 +290,14 @@ func (h *AgentWorkerPlatform) serveAgentWorkerToolInvoke(w http.ResponseWriter, 
 		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusForbidden, "forbidden", "tool is not available on the agent surface", false))
 		return
 	}
-	if !agentWorkerScopeEnabled(scope.Type) || !agentWorkerToolScopeMatches(spec.Scopes, scope.Type) {
+	if !agentWorkerScopeUsable(scope) || !agentWorkerToolAllowedInScope(spec, scope.Type) {
 		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusForbidden, "scope_not_enabled", "scope is not enabled for this tool", false))
+		return
+	}
+	// Immutable-version tools require the trusted envelope pin; a missing pin
+	// fails closed before authorization, approval or the journal are touched.
+	if toolName == skillsagent.ToolFileRead && skillVersionID == "" {
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "skill_version_id is required for this tool", false))
 		return
 	}
 
@@ -305,7 +339,7 @@ func (h *AgentWorkerPlatform) serveAgentWorkerToolInvoke(w http.ResponseWriter, 
 	}
 	bindingDigest, bderr := agentWorkerOperationBindingDigest(agentWorkerOperationBinding{
 		OwnerUserID: owner, RunID: runID, OperationID: operationID, ToolName: toolName,
-		ToolVersion: req.ToolVersion, ArgsDigest: argsDigest, Scope: scope,
+		ToolVersion: req.ToolVersion, ArgsDigest: argsDigest, SkillVersionID: skillVersionID, Scope: scope,
 	})
 	if bderr != nil {
 		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusInternalServerError, "internal", "operation binding could not be computed", false))
@@ -345,7 +379,7 @@ func (h *AgentWorkerPlatform) serveAgentWorkerToolInvoke(w http.ResponseWriter, 
 		Name:   toolapi.Name(toolName),
 		Run:    toolapi.RunRef{RunID: runID, LeaseID: control.LeaseID, Surface: "agent", ScopeID: scope.ID},
 		Caller: toolapi.PrincipalView{UserID: owner},
-		Args:   args, IdemKey: idemKey,
+		Args:   args, IdemKey: idemKey, VersionPin: skillVersionID,
 	}
 	if err := toolapi.ValidateCall(call); err != nil {
 		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "tool call is invalid", false))
@@ -613,11 +647,16 @@ func agentWorkerToolSurfaceMatches(surfaces []string) bool {
 
 // agentWorkerIdentityTargetKind maps the platform scope type to the registered
 // Identity target kind. Drama work and episode scopes both authorize the drama
-// target kind (drama_episode is not a registered Identity kind).
+// target kind (drama_episode is not a registered Identity kind); the platform
+// scope authorizes the owner's own user target, never a global alias.
 func agentWorkerIdentityTargetKind(scopeType string) string {
 	switch scopeType {
+	case "platform":
+		return "user"
 	case "asset":
 		return "asset"
+	case "canvas":
+		return "canvas"
 	case "drama", "drama_episode":
 		return "drama"
 	}

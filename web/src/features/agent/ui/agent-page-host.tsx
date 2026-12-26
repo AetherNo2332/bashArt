@@ -11,6 +11,7 @@ import { getAgentPanelAdapter } from '../model/run-request/registry'
 import { createAgentStore } from '../model/store'
 import type { AgentMessage, AgentPanelBindings } from '../model/types'
 import { AgentPage } from './agent-page'
+import { AgentSkillLibraryModal } from './agent-skill-library-modal'
 
 // 幂等注册内置配置与适配器，确保首帧（含 StrictMode 首发前）即可取得 platform 配置与适配器。
 registerBuiltinAgentPanelConfigs()
@@ -31,12 +32,14 @@ export interface AgentPageHostProps {
   onSelectSession?: (sessionId: string) => void
   onNewSession?: () => void
   onExitHome?: () => void
+  /** app 注入的导航回调（技能库“去 /skills 管理”等）；feature 不直连 router。 */
+  onNavigate?: (to: string) => void
 }
 
 /**
  * 整页宿主（/agent、/agent/new、/agent/:sessionId）：
  * - 每次挂载新建独立 createAgentStore()，与全局悬浮面板 useAgentStore 完全隔离；
- * - 固定 platform/self，skillsEnabled={false} 且不调 listSkills；
+ * - 固定 platform/self，启用 skills（经 `/api/skills/resolved?scope=platform` 拉取并随发送体携带 `skill_ids`）；
  * - 新建首发拿到 sessionId 回执后触发 onSessionCreated(sid)；随后同一实例接收相同 sessionId prop 时
  *   直接跳过 loadSession，保护活跃 SSE 流式输出不被中断。
  */
@@ -49,6 +52,7 @@ export function AgentPageHost(props: AgentPageHostProps) {
     if (initialReasoningLevel) created.getState().setReasoningLevel(initialReasoningLevel)
     return created
   })
+  const [skillsOpen, setSkillsOpen] = useState(false)
   const bindings = useMemo<AgentPanelBindings>(() => ({ extensions: [] }), [])
   const targetSessionId = props.sessionId?.trim() ?? ''
 
@@ -62,7 +66,7 @@ export function AgentPageHost(props: AgentPageHostProps) {
     declaration: platformPanelDeclaration,
     store,
     mode: 'blank',
-    loadSkills: false,
+    loadSkills: true,
   })
 
   const config = useAgentPanelConfig(platformPanelDeclaration, store)
@@ -97,7 +101,7 @@ export function AgentPageHost(props: AgentPageHostProps) {
     scopeRef.current = props.ports.accountScope
     startedKeyRef.current = null
     createdSessionIdRef.current = ''
-    conversation.resetConversation()
+    conversation.resetConversation({ clearPreferences: true })
     onExitHomeRef.current?.()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.ports.accountScope])
@@ -197,18 +201,34 @@ export function AgentPageHost(props: AgentPageHostProps) {
     props.onNewSession?.()
   }
 
+  // 默认 / 锁定技能始终自动生效：即使历史快照把它带回 skillIds，也不允许经 toggle 移除。
+  const handleToggleSkill = (id: string) => {
+    if (store.getState().skills.some((skill) => skill.id === id && (skill.locked || skill.source === 'default'))) return
+    conversation.toggleSkill(id)
+  }
+
   return (
-    <AgentPage
-      store={store}
-      conversation={conversation}
-      config={config}
-      bindings={bindings}
-      status={status}
-      skillsEnabled={false}
-      pendingStartMessage={pendingStartMessage}
-      autoFocusComposer={Boolean(props.start && targetSessionId === '')}
-      onSelectSession={handleSelectSession}
-      onNewSession={handleNewSession}
-    />
+    <>
+      <AgentPage
+        store={store}
+        conversation={conversation}
+        config={config}
+        bindings={bindings}
+        status={status}
+        pendingStartMessage={pendingStartMessage}
+        autoFocusComposer={Boolean(props.start && targetSessionId === '')}
+        onSelectSession={handleSelectSession}
+        onNewSession={handleNewSession}
+        onOpenSkills={() => setSkillsOpen(true)}
+        onNavigate={props.onNavigate}
+      />
+      <AgentSkillLibraryModal
+        open={skillsOpen}
+        onClose={() => setSkillsOpen(false)}
+        store={store}
+        onToggleSkill={handleToggleSkill}
+        onNavigate={props.onNavigate}
+      />
+    </>
   )
 }
