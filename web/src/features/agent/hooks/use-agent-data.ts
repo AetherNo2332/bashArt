@@ -1,8 +1,9 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 import { isUnavailableTransport } from '../api/unavailable-ports'
 import type { AgentPorts } from '../api/ports'
 import { resolveReasoningLevel } from '@/lib/reasoning-levels'
+import { subscribeSkillsChanged } from '@/lib/skills-events'
 import { applySessionSnapshot } from '../model/session-snapshot'
 import { useAgentStore, type AgentStoreApi } from '../model/store'
 import type { AgentPanelDeclaration } from '../model/types'
@@ -135,6 +136,31 @@ export function useAgentData(args: {
     setSkills,
     setSessions,
   ])
+
+  const [skillsVersion, setSkillsVersion] = useState(0)
+
+  useEffect(() => {
+    if (!connected || !declaration || !shouldLoadSkills) return
+    return subscribeSkillsChanged(() => setSkillsVersion((version) => version + 1))
+  }, [connected, declaration, shouldLoadSkills])
+
+  useEffect(() => {
+    if (!connected || !declaration || !shouldLoadSkills || skillsVersion === 0) return
+    let cancelled = false
+    const controller = new AbortController()
+    transport
+      .listSkills(declaration.scope, controller.signal)
+      .then((list) => {
+        if (!cancelled) setSkills(list)
+      })
+      .catch(() => {
+        if (!cancelled && !controller.signal.aborted) setSkills([])
+      })
+    return () => {
+      cancelled = true
+      controller.abort()
+    }
+  }, [connected, declaration, shouldLoadSkills, skillsVersion, transport, setSkills])
 
   useEffect(() => {
     if (!connected || !declaration) return

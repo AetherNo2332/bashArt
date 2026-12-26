@@ -116,6 +116,8 @@ export function operationKeyFor(runId: string, operationId: string): string {
   return `op_${sha256Hex(`${runId}\u0000${operationId}`).slice(0, 32)}`;
 }
 
+const MAX_TOOL_ERROR_MESSAGE_CHARS = 2400;
+
 function clip(value: string, max = 300): string {
   const flat = value.replace(/[\r\n\t]+/g, " ").trim();
   return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
@@ -701,7 +703,7 @@ export class LocalToolRuntime implements ToolRuntime {
       const denied = platformError.code === "approval_required" || platformError.code === "approval_invalid" || platformError.code === "approval_expired";
       const result = denied
         ? deniedResult(call, clip(platformError.message, 240) || "approval was rejected")
-        : errorResult(call, errorClassForPlatform(platformError.code), clip(platformError.message, 240) || "platform rejected the tool call");
+        : errorResult(call, errorClassForPlatform(platformError.code), platformError.message || "platform rejected the tool call");
       await this.failReceiptQuietly(idemKey, result);
       return { kind: denied ? "denied" : "result", result };
     }
@@ -850,7 +852,11 @@ function deniedResult(call: ToolCall, message: string): ToolResult {
 }
 
 function errorResult(call: ToolCall, errorClass: string, message: string, retryable = false): ToolResult {
-  return { call_id: call.call_id, status: "error", error: { class: errorClass, message: clip(message, 300) || "tool call failed", ...(retryable ? { retryable: true } : {}) } };
+  return {
+    call_id: call.call_id,
+    status: "error",
+    error: { class: errorClass, message: clip(message, MAX_TOOL_ERROR_MESSAGE_CHARS) || "tool call failed", ...(retryable ? { retryable: true } : {}) },
+  };
 }
 
 function readBudgetExhaustedResult(call: ToolCall, used: number, limit: number): ToolResult {
@@ -874,7 +880,7 @@ function platformResultToWire(callId: string, result: PlatformToolResult): ToolR
     call_id: callId,
     status: result.status,
     ...(content.length > 0 ? { content } : {}),
-    ...(result.error ? { error: { class: result.error.class, message: clip(result.error.message, 300), retryable: result.error.retryable } } : {}),
+    ...(result.error ? { error: { class: result.error.class, message: clip(result.error.message, MAX_TOOL_ERROR_MESSAGE_CHARS), retryable: result.error.retryable } } : {}),
     ...(result.cost && result.cost.length > 0
       ? { cost: result.cost.map((cost) => ({ unit: cost.unit, amount: cost.amount, ledger: cost.ledger })) }
       : {}),

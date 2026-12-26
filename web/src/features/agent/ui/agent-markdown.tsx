@@ -64,12 +64,22 @@ interface TaskBlock {
 
 type ExtraBlock = TableBlock | TaskBlock
 
+type MarkdownSegment = { kind: 'markdown'; text: string } | ExtraBlock
+
 function isTableRow(line: string): boolean {
   return /^\s*\|.+\|\s*$/.test(line)
 }
 
 function isTaskLine(line: string): boolean {
   return /^\s*[-*+]\s+\[[ xX]\]\s+/.test(line)
+}
+
+function fenceMarker(line: string): { char: '`' | '~'; length: number } | null {
+  const match = /^\s*(`{3,}|~{3,})/.exec(line)
+  const raw = match?.[1]
+  if (!raw) return null
+  const char = raw[0] === '~' ? '~' : '`'
+  return { char, length: raw.length }
 }
 
 function splitCells(line: string): string[] {
@@ -80,16 +90,47 @@ function splitCells(line: string): string[] {
     .map((cell) => cell.trim())
 }
 
-function parseExtraBlocks(source: string): { extra: ExtraBlock[]; rest: string } {
+function parseSegments(source: string): MarkdownSegment[] {
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
-  const extra: ExtraBlock[] = []
-  const rest: string[] = []
+  const segments: MarkdownSegment[] = []
+  let buffer: string[] = []
+  let activeFence: { char: '`' | '~'; length: number } | null = null
   let index = 0
+
+  const flushMarkdown = () => {
+    if (buffer.length === 0) return
+    const text = buffer.join('\n')
+    buffer = []
+    if (text.trim() !== '') {
+      segments.push({ kind: 'markdown', text })
+    }
+  }
 
   while (index < lines.length) {
     const line = lines[index] ?? ''
+    const fence = fenceMarker(line)
+    if (activeFence !== null) {
+      buffer.push(line)
+      if (
+        fence !== null &&
+        fence.char === activeFence.char &&
+        fence.length >= activeFence.length &&
+        line.trim() === fence.char.repeat(fence.length)
+      ) {
+        activeFence = null
+      }
+      index += 1
+      continue
+    }
+    if (fence !== null) {
+      activeFence = fence
+      buffer.push(line)
+      index += 1
+      continue
+    }
 
     if (isTableRow(line)) {
+      flushMarkdown()
       const header = splitCells(line)
       const rows: string[][] = []
       index += 1
@@ -101,23 +142,25 @@ function parseExtraBlocks(source: string): { extra: ExtraBlock[]; rest: string }
         rows.push(splitCells(lines[index] ?? ''))
         index += 1
       }
-      extra.push({ kind: 'table', header, rows })
+      segments.push({ kind: 'table', header, rows })
       continue
     }
 
     if (isTaskLine(line)) {
-      const checked = /^\s*[-*+]\s+\[xX\]\s+/.test(line)
+      flushMarkdown()
+      const checked = /^\s*[-*+]\s+\[[xX]\]\s+/.test(line)
       const text = line.replace(/^\s*[-*+]\s+\[[ xX]\]\s+/, '')
-      extra.push({ kind: 'task', checked, children: parseInline(text) })
+      segments.push({ kind: 'task', checked, children: parseInline(text) })
       index += 1
       continue
     }
 
-    rest.push(line)
+    buffer.push(line)
     index += 1
   }
 
-  return { extra, rest: rest.join('\n') }
+  flushMarkdown()
+  return segments
 }
 
 function renderBlock(block: MarkdownBlock, key: string): ReactNode {
@@ -176,7 +219,7 @@ function renderExtra(block: ExtraBlock, key: string): ReactNode {
             <tr className="bg-control-surface">
               {block.header.map((cell, index) => (
                 <th key={index} className="border-b border-line-subtle px-[0.65em] py-[0.48em] text-left font-semibold text-fg">
-                  {cell}
+                  {renderInline(parseInline(cell))}
                 </th>
               ))}
             </tr>
@@ -186,7 +229,7 @@ function renderExtra(block: ExtraBlock, key: string): ReactNode {
               <tr key={rowIndex}>
                 {row.map((cell, cellIndex) => (
                   <td key={cellIndex} className="border-b border-line-subtle px-[0.65em] py-[0.48em] text-muted">
-                    {cell}
+                    {renderInline(parseInline(cell))}
                   </td>
                 ))}
               </tr>
@@ -205,8 +248,7 @@ function renderExtra(block: ExtraBlock, key: string): ReactNode {
 }
 
 export function AgentMarkdown({ source, streaming = false }: AgentMarkdownProps) {
-  const { extra, rest } = parseExtraBlocks(source)
-  const blocks = parseMarkdown(rest)
+  const segments = parseSegments(source)
 
   return (
     <div
@@ -214,8 +256,13 @@ export function AgentMarkdown({ source, streaming = false }: AgentMarkdownProps)
         streaming ? 'animate-agent-rise' : ''
       }`}
     >
-      {extra.map((block, index) => renderExtra(block, `extra-${index}`))}
-      {blocks.map((block, index) => renderBlock(block, `block-${index}`))}
+      {segments.map((segment, segIndex) =>
+        segment.kind === 'markdown'
+          ? parseMarkdown(segment.text).map((block, blockIndex) =>
+              renderBlock(block, `seg-${segIndex}-block-${blockIndex}`),
+            )
+          : renderExtra(segment, `seg-${segIndex}-${segment.kind}`),
+      )}
     </div>
   )
 }

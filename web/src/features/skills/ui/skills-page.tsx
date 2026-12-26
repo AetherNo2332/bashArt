@@ -5,6 +5,7 @@ import { Button } from '@/shared/ui/button'
 import { ConfirmDialog } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { Select } from '@/shared/ui/select'
+import { emitSkillsChanged } from '@/lib/skills-events'
 import { createUnavailableSkillsPorts } from '../api/unavailable'
 import { useSkillDetail } from '../hooks/use-skill-detail'
 import { useSkillEditorDrawer } from '../hooks/use-skill-editor-drawer'
@@ -59,10 +60,16 @@ export function SkillsPage(props: SkillsPageProps) {
   const library = useSkillLibrary(ports)
   const detail = useSkillDetail(ports)
   const install = useSkillInstall(ports, {
-    onInstalled: () => library.reload(),
+    onInstalled: () => {
+      library.reload()
+      emitSkillsChanged()
+    },
   })
   const editor = useSkillEditorDrawer(ports, {
-    onSaved: () => library.reload(),
+    onSaved: () => {
+      library.reload()
+      emitSkillsChanged()
+    },
   })
   const publication = useSkillPublication(ports)
   const { pendingSkillId, failure, updateStatus, clearFailure } = publication
@@ -83,6 +90,7 @@ export function SkillsPage(props: SkillsPageProps) {
         .toggleAdded(skill.id, !skill.isAdded)
         .then(() => {
           library.reload()
+          emitSkillsChanged()
           if (detail.skill?.id === skill.id) {
             detail.openDetail({ ...detail.skill, isAdded: !skill.isAdded })
           }
@@ -166,6 +174,7 @@ export function SkillsPage(props: SkillsPageProps) {
         setPendingDelete(null)
         if (detail.skill?.id === targetId) detail.close()
         library.reload()
+        emitSkillsChanged()
       })
       .catch(() => setActionError(t('skills.card.deleteFailed')))
       .finally(() => setDeleting(false))
@@ -180,6 +189,7 @@ export function SkillsPage(props: SkillsPageProps) {
       setActionError(null)
       void updateStatus(skill, nextStatus, surface, async (submitted, result, signal) => {
         library.reload()
+        emitSkillsChanged()
         const detailAtCommit = detailRef.current
         const editorAtCommit = editorRef.current
         const refreshDetail = detailAtCommit.open && detailAtCommit.skill?.id === submitted.id

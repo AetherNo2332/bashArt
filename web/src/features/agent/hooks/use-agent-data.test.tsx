@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { win } from '../ui/test-dom.test'
 import type { AgentPorts, AgentSessionSnapshot, AgentTransport } from '../api/ports'
 import type { AgentPanelDeclaration, ModelOption } from '../model/types'
+import { emitSkillsChanged } from '@/lib/skills-events'
 
 const PLATFORM_DECLARATION: AgentPanelDeclaration = {
   configId: 'platform',
@@ -299,6 +300,67 @@ describe('useAgentData', () => {
         })
         host.remove()
       }
+    }
+  })
+
+  test('收到 skills-changed 事件后仅重拉 listSkills 并刷新 store', async () => {
+    const { createElement, act } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { createAgentStore } = await import('../model/store')
+    const { useAgentData } = await import('./use-agent-data')
+
+    let skillCalls = 0
+    let modelCalls = 0
+    const transport: AgentTransport = {
+      async openSession() {
+        return makeSnapshot('s-refresh')
+      },
+      async sendMessage() {
+        throw new Error('unused')
+      },
+      async *subscribeEvents() {},
+      async decideApproval() {},
+      async listModels() {
+        modelCalls += 1
+        return [MODEL_A]
+      },
+      async listSkills() {
+        skillCalls += 1
+        return skillCalls === 1
+          ? []
+          : [{ id: 'sk-new', label: 'New Skill', description: '', locked: false }]
+      },
+      async listSessions() {
+        return []
+      },
+    }
+    const store = createAgentStore()
+    const ports: AgentPorts = { transport, accountScope: 'u-1' }
+
+    function Harness() {
+      useAgentData({ ports, declaration: PLATFORM_DECLARATION, store })
+      return null
+    }
+    const host = win.document.createElement('div')
+    win.document.body.appendChild(host)
+    const root = createRoot(host as unknown as HTMLDivElement)
+    try {
+      await act(async () => {
+        root.render(createElement(Harness))
+      })
+      await waitFor(() => skillCalls === 1 && modelCalls === 1)
+      expect(store.getState().skills).toEqual([])
+      await act(async () => {
+        emitSkillsChanged()
+      })
+      await waitFor(() => store.getState().skills.length === 1)
+      expect(store.getState().skills[0]?.id).toBe('sk-new')
+      expect(modelCalls).toBe(1)
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
     }
   })
 })

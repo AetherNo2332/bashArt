@@ -315,7 +315,11 @@ func (t *T) Install(ctx context.Context, principal identity.Principal, in api.In
 	if err != nil {
 		return api.SkillDetail{}, err
 	}
-	return t.createWithFiles(ctx, principal, api.SkillScopeUser, api.StatusDraft, slug, validName, validSummary, normTags, in.IconResourceID, in.CategoryID, versionLabel, filesIn, "skills.install")
+	detail, err := t.createWithFiles(ctx, principal, api.SkillScopeUser, api.StatusDraft, slug, validName, validSummary, normTags, in.IconResourceID, in.CategoryID, versionLabel, filesIn, "skills.install")
+	if err != nil {
+		return api.SkillDetail{}, err
+	}
+	return t.markInstalledByOwner(ctx, principal, detail)
 }
 
 // InstallZip creates a user skill from an uploaded local ZIP archive using the
@@ -368,7 +372,11 @@ func (t *T) InstallZip(ctx context.Context, principal identity.Principal, in api
 	if err != nil {
 		return api.SkillDetail{}, err
 	}
-	return t.createWithFiles(ctx, principal, api.SkillScopeUser, api.StatusDraft, slug, validName, validSummary, normTags, "", in.CategoryID, pkg.VersionLabel, pkg.Files, "skills.install.zip")
+	detail, err := t.createWithFiles(ctx, principal, api.SkillScopeUser, api.StatusDraft, slug, validName, validSummary, normTags, "", in.CategoryID, pkg.VersionLabel, pkg.Files, "skills.install.zip")
+	if err != nil {
+		return api.SkillDetail{}, err
+	}
+	return t.markInstalledByOwner(ctx, principal, detail)
 }
 
 // InspectZipBundle discovers the skill roots of an uploaded ZIP archive and
@@ -465,6 +473,11 @@ func (t *T) InstallZipBundle(ctx context.Context, principal identity.Principal, 
 				"", categoryID, pkg.Package.VersionLabel, pkg.Package.Files,
 				"skills.install.zip.bundle",
 			)
+			if installErr != nil {
+				item.Error = installErr.Error()
+				break
+			}
+			detail, installErr = t.markInstalledByOwner(ctx, principal, detail)
 			if installErr != nil {
 				item.Error = installErr.Error()
 				break
@@ -1257,6 +1270,17 @@ func (t *T) createWithFiles(
 	}
 	normalizeDetailSlices(&detail)
 	t.fillAuthorNames(ctx, []*api.SkillSummary{&detail.SkillSummary})
+	return detail, nil
+}
+
+// markInstalledByOwner adds a newly installed user skill to the installer's
+// library so it is immediately selectable by the Agent without manual toggling.
+func (t *T) markInstalledByOwner(ctx context.Context, principal identity.Principal, detail api.SkillDetail) (api.SkillDetail, error) {
+	added := true
+	if _, err := t.store.UpsertUserState(ctx, principal.UserID, detail.ID, nil, &added, t.nowUTC()); err != nil {
+		return api.SkillDetail{}, mapStoreErr(err)
+	}
+	detail.IsAdded = true
 	return detail, nil
 }
 

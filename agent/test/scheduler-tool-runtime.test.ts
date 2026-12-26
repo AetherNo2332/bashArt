@@ -1144,3 +1144,36 @@ test("skill.file.read denied provider outcome does not consume the per-run budge
     await env.close();
   }
 });
+
+test("tool runtime preserves long available-files error hints up to 2400 chars", async () => {
+  const env = await createTestEnv();
+  try {
+    const files = Array.from({ length: 20 }, (_, i) => `references/catalog/section-${String(i).padStart(2, "0")}/INDEX.md`);
+    const longHint = `file "references/missing.md" was not found in the pinned skill version; available readable files: ${files.join(", ")}`;
+    assert.ok(longHint.length > 600 && longHint.length < 2400);
+    const fake = createFakePlatform({
+      async toolsInvoke() {
+        return {
+          status: "error" as const,
+          content: [],
+          error: { class: "invalid", message: longHint, retryable: false },
+        };
+      },
+    });
+    const setup = await setupToolRun(env, [SKILL_READ_TOOL], {
+      delegation: "deleg-skill-hint",
+      skillIdsJson: JSON.stringify(["skill-a"]),
+      skillVersionsJson: JSON.stringify({ "skill-a": "ver-a-1" }),
+    });
+    const { bridge } = bridgeFor(env, setup, fake.platform);
+    await bridge.snapshot(setup.lease);
+    await bridge.toolBatch(setup.lease, "tb_hint", "ms_hint", [
+      { call_id: "h1", name: "skill.file.read", args: { skill_id: "skill-a", path: "references/missing.md" } },
+    ]);
+    const res = await bridge.toolAdvance(setup.lease, "tb_hint", 0);
+    assert.equal(res.results[0]?.status, "error");
+    assert.equal(res.results[0]?.error?.message, longHint);
+  } finally {
+    await env.close();
+  }
+});
