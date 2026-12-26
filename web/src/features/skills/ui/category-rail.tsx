@@ -1,4 +1,4 @@
-import { FolderPlus, Trash2 } from 'lucide-react'
+import { Trash2 } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { cn } from '@/shared/ui/cn'
@@ -9,14 +9,15 @@ export interface CategoryRailProps {
   activeCategory: string | null
   onCategory: (id: string | null) => void
   available: boolean
-  onNew: () => void
+  canManage: boolean
   onManage: () => void
+  onDeleteCategory: (id: string) => void
 }
 
-/** 分类筛选 rail：全部分类 + 个人 / 平台分类，附计数与删除入口；新建 / 管理走外壳占位。 */
+/** 分类筛选 rail：全部分类 + 个人 / 平台分类，个人分类支持管理与删除。 */
 export function CategoryRail(props: CategoryRailProps) {
   const t = useT()
-  const { categories, activeCategory, available } = props
+  const { categories, activeCategory, available, canManage } = props
 
   return (
     <div className="flex w-full flex-col gap-1">
@@ -24,14 +25,11 @@ export function CategoryRail(props: CategoryRailProps) {
         <span className="text-label uppercase tracking-[var(--ls-caps)] text-muted">
           {t('skills.category.all')}
         </span>
-        <div className="flex items-center gap-1">
-          <Button variant="ghost" size="icon-sm" disabled={!available} onClick={props.onNew}>
-            <FolderPlus />
-          </Button>
+        {canManage ? (
           <Button variant="ghost" size="sm" disabled={!available} onClick={props.onManage}>
             {t('skills.category.manage')}
           </Button>
-        </div>
+        ) : null}
       </div>
 
       <button
@@ -66,14 +64,17 @@ export function CategoryRail(props: CategoryRailProps) {
               {category.name}
             </button>
             <span className="text-caption text-muted">{category.count}</span>
-            <button
-              type="button"
-              aria-label={t('skills.category.delete')}
-              disabled={!available}
-              className="inline-flex items-center rounded-xs text-muted opacity-0 transition-colors hover:bg-line-subtle hover:text-danger group-hover:opacity-100 disabled:cursor-not-allowed disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted"
-            >
-              <Trash2 className="size-3.5" />
-            </button>
+            {category.scope === 'personal' ? (
+              <button
+                type="button"
+                aria-label={t('skills.category.delete')}
+                disabled={!available}
+                onClick={() => props.onDeleteCategory(category.id)}
+                className="inline-flex items-center rounded-xs text-muted opacity-0 transition-colors hover:bg-line-subtle hover:text-danger group-hover:opacity-100 disabled:cursor-not-allowed disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted"
+              >
+                <Trash2 className="size-3.5" />
+              </button>
+            ) : null}
           </div>
         )
       })}

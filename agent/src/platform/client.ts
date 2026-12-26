@@ -83,7 +83,10 @@ export interface PlatformProfileReasoning {
 export interface PlatformProfileModel {
   id: string;
   capability: string;
-  context_window: number;
+  /** Optional per-model context ceiling; missing falls back to limits.context_window. */
+  context_window?: number;
+  /** Optional per-model output ceiling; missing falls back to limits.max_tokens_per_step. */
+  max_output_tokens?: number;
   reasoning?: PlatformProfileReasoning;
 }
 
@@ -95,6 +98,8 @@ export interface PlatformProfileLimits {
   max_tool_calls_per_step?: number;
   max_queue_per_session?: number;
   max_queue_per_user?: number;
+  /** Per-run skill.file.read call budget; defaults to 20, valid range 1..200. */
+  max_read_calls_per_run?: number;
 }
 
 export interface PlatformProfileTool {
@@ -110,12 +115,25 @@ export interface PlatformProfileTool {
   scopes: string[];
 }
 
+export interface PlatformProfileSkill {
+  id: string;
+  name: string;
+  version?: string;
+  /** Immutable version id frozen at send time for skill.file.read. */
+  version_id?: string;
+  /** Readable relative file paths of this skill version; a prompt/read hint only. */
+  files?: string[];
+  source?: "default" | "user";
+  instructions: string;
+}
+
 export interface PlatformProfileResponse {
   owner_active: boolean;
   scope_enabled: boolean;
   models: PlatformProfileModel[];
   limits: PlatformProfileLimits;
   tools: PlatformProfileTool[];
+  skills?: PlatformProfileSkill[];
 }
 
 export interface PlatformClaim {
@@ -288,6 +306,11 @@ export interface PlatformToolsInvokeInput {
   toolName: string;
   toolVersion: number;
   args: Record<string, unknown>;
+  /**
+   * Top-level trusted version pin for skill.file.read, resolved by Node from
+   * the run's frozen skill_versions. Never merged into `args`.
+   */
+  skillVersionId?: string;
   scope: PlatformScope;
   approval?: { credential: string };
   delegation: string;
@@ -529,6 +552,7 @@ export class PlatformClient implements PlatformPort {
     const maxToolCallsPerStep = optionalPositiveInt("max_tool_calls_per_step");
     const maxQueuePerSession = optionalPositiveInt("max_queue_per_session");
     const maxQueuePerUser = optionalPositiveInt("max_queue_per_user");
+    const maxReadCallsPerRun = optionalPositiveInt("max_read_calls_per_run");
     const limits: PlatformProfileLimits = {
       max_steps: requireInt(limitsObj, "max_steps", 1),
       max_tokens_per_step: requireInt(limitsObj, "max_tokens_per_step", 1),
@@ -537,6 +561,7 @@ export class PlatformClient implements PlatformPort {
       ...(maxToolCallsPerStep !== undefined ? { max_tool_calls_per_step: maxToolCallsPerStep } : {}),
       ...(maxQueuePerSession !== undefined ? { max_queue_per_session: maxQueuePerSession } : {}),
       ...(maxQueuePerUser !== undefined ? { max_queue_per_user: maxQueuePerUser } : {}),
+      ...(maxReadCallsPerRun !== undefined ? { max_read_calls_per_run: maxReadCallsPerRun } : {}),
     };
     const models = requireArray(obj, "models").map((item) => {
       const m = requireObject(item, "models[]");
@@ -556,10 +581,18 @@ export class PlatformClient implements PlatformPort {
           ...(levelDefault !== undefined ? { default: levelDefault } : {}),
         };
       }
+      const optionalModelPositiveInt = (field: string): number | undefined => {
+        const value = m[field];
+        if (value === undefined || value === null) return undefined;
+        return requireInt(m, field, 1);
+      };
+      const contextWindow = optionalModelPositiveInt("context_window");
+      const maxOutputTokens = optionalModelPositiveInt("max_output_tokens");
       return {
         id: requireTrimmed(m, "id"),
         capability: requireTrimmed(m, "capability"),
-        context_window: requireInt(m, "context_window", 1),
+        ...(contextWindow !== undefined ? { context_window: contextWindow } : {}),
+        ...(maxOutputTokens !== undefined ? { max_output_tokens: maxOutputTokens } : {}),
         ...(reasoning !== undefined ? { reasoning } : {}),
       };
     });
@@ -581,7 +614,59 @@ export class PlatformClient implements PlatformPort {
         scopes,
       };
     });
-    return { owner_active: ownerActive, scope_enabled: scopeEnabled, models, limits, tools };
+    const rawSkills = obj["skills"];
+    const skills: PlatformProfileSkill[] = rawSkills === undefined || rawSkills === null
+      ? []
+      : requireArray(obj, "skills").map((item) => {
+          const s = requireObject(item, "skills[]");
+          const rawVersion = s["version"];
+          const version = typeof rawVersion === "string" && rawVersion.trim() !== "" ? rawVersion.trim() : undefined;
+          const rawVersionId = s["version_id"];
+          let versionId: string | undefined;
+          if (rawVersionId !== undefined && rawVersionId !== null) {
+            if (typeof rawVersionId !== "string" || rawVersionId.trim() === "") {
+              throw invalidResponse("skills[].version_id must be a non-empty string");
+            }
+            versionId = rawVersionId.trim();
+          }
+          const rawFiles = s["files"];
+          let files: string[] | undefined;
+          if (rawFiles !== undefined && rawFiles !== null) {
+            if (!Array.isArray(rawFiles) || rawFiles.some((value) => typeof value !== "string")) {
+              throw invalidResponse("skills[].files must be an array of strings");
+            }
+            files = rawFiles.map((value) => (value as string).trim());
+          }
+          const rawSource = s["source"];
+          let source: "default" | "user" | undefined;
+          if (rawSource !== undefined && rawSource !== null && rawSource !== "") {
+            if (rawSource !== "default" && rawSource !== "user") {
+              throw invalidResponse("skills[].source must be default or user");
+            }
+            source = rawSource;
+          }
+          const instructions = s["instructions"];
+          if (typeof instructions !== "string") {
+            throw invalidResponse("skills[].instructions must be a string");
+          }
+          return {
+            id: requireTrimmed(s, "id"),
+            name: requireTrimmed(s, "name"),
+            ...(version !== undefined ? { version } : {}),
+            ...(versionId !== undefined ? { version_id: versionId } : {}),
+            ...(files !== undefined ? { files } : {}),
+            ...(source !== undefined ? { source } : {}),
+            instructions,
+          };
+        });
+    return {
+      owner_active: ownerActive,
+      scope_enabled: scopeEnabled,
+      models,
+      limits,
+      tools,
+      ...(rawSkills !== undefined && rawSkills !== null ? { skills } : {}),
+    };
   }
 
   async controlSubmit(input: PlatformControlSubmitInput): Promise<PlatformSubmitResponse> {
@@ -736,6 +821,10 @@ export class PlatformClient implements PlatformPort {
     const control = this.requireControl(input.control);
     const scope = this.requireScope(input.scope);
     if (!isRecord(input.args)) throw new PlatformError("invalid", "tool args must be a JSON object", { retryable: false });
+    let skillVersionId: string | undefined;
+    if (input.skillVersionId !== undefined) {
+      skillVersionId = this.requireText(input.skillVersionId, "skillVersionId");
+    }
     const body: Record<string, unknown> = {
       owner_user_id: owner,
       run_id: runId,
@@ -745,6 +834,7 @@ export class PlatformClient implements PlatformPort {
       tool_name: toolName,
       tool_version: input.toolVersion,
       args: input.args,
+      ...(skillVersionId !== undefined ? { skill_version_id: skillVersionId } : {}),
       scope,
     };
     if (input.approval) {

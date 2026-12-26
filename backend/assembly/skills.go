@@ -13,6 +13,7 @@ import (
 	skillsapi "bashart/backend/capability/skills/api"
 	skillsstore "bashart/backend/capability/skills/store"
 	skillssurface "bashart/backend/capability/skills/surface/http"
+	foundationaudit "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/errclass"
 	"bashart/backend/foundation/sqldb"
 )
@@ -23,7 +24,45 @@ var (
 	_ skillsapi.CurationService = (*skills.Module)(nil)
 	_ skillsapi.DefaultsService = (*skills.Module)(nil)
 	_ skillsapi.Authorizer      = (*identity.Module)(nil)
+	_ skillsapi.AuthorDirectory = (*skillsAuthorDirectory)(nil)
 )
+
+// skillsAuthorDirectory projects identity display names for skills summaries.
+// It is a thin forwarding adapter: identity remains the owner of account data
+// and naming policy, while skills only batches owner IDs.
+type skillsAuthorDirectory struct {
+	auth *identity.Module
+}
+
+func (d *skillsAuthorDirectory) DisplayNames(ctx context.Context, userIDs []string) (map[string]string, error) {
+	names := make(map[string]string, len(userIDs))
+	if d == nil || d.auth == nil {
+		return names, nil
+	}
+	seen := make(map[string]struct{}, len(userIDs))
+	var firstErr error
+	for _, raw := range userIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		profile, err := d.auth.Profile(ctx, id)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if name := strings.TrimSpace(profile.DisplayName); name != "" {
+			names[id] = name
+		}
+	}
+	return names, firstErr
+}
 
 type skillsClock struct{ now func() time.Time }
 
@@ -51,13 +90,20 @@ func wireSkills(
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.skills.remote", "skills remote fetcher wiring failed", err)
 	}
+	var auditSink foundationaudit.Sink
+	if auditModule != nil {
+		auditSink = auditModule
+	}
+	directory := &skillsAuthorDirectory{auth: auth}
 	module, err := skills.New(skillsapi.Deps{
-		Store:         store,
-		Clock:         skillsClock{now: now},
-		IDGen:         skillsIDGen{newID: newID},
-		Audit:         auditModule,
-		Authorizer:    auth,
-		RemoteFetcher: remoteFetcher,
+		Store:            store,
+		Clock:            skillsClock{now: now},
+		IDGen:            skillsIDGen{newID: newID},
+		Audit:            auditSink,
+		Authorizer:       auth,
+		RemoteFetcher:    remoteFetcher,
+		PackageExtractor: remoteFetcher,
+		AuthorDirectory:  directory,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.skills", "skills module wiring failed", err)

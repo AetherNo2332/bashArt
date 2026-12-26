@@ -15,15 +15,35 @@ import type { RunOutcome, RunSession } from "./run-types.js";
 
 export interface RunBridge extends RunnerBridge {
   cancel(lease: Lease, reason: string, signal?: AbortSignal): Promise<import("../frames.js").CancelResult>;
+  /**
+   * Optional runtime-only policy sink: the runner hands the resolved policy to
+   * the bridge so the tool runtime can enforce the per-run read budget and use
+   * the frozen skill version pins. Never persisted in the snapshot.
+   */
+  setRuntimePolicy?(policy: RunRuntimePolicy): void;
 }
 
-export interface RunSessionFactoryInput {
+/**
+ * Runtime-only policy for one run. Neither field is part of the frozen wire
+ * Snapshot schema or `snapshotJson`; both are resolved from the live platform
+ * profile for this execution and passed down to the session/model turn.
+ */
+export interface RunRuntimePolicy {
+  /** Optional runtime-only system prompt; never part of the frozen wire snapshot. */
+  systemPrompt?: string;
+  /** Current policy per-step tool-call ceiling; never part of the frozen snapshot. */
+  maxToolCallsPerStep?: number;
+  /** Frozen per-run skill.file.read call budget; never part of the frozen snapshot. */
+  maxReadCallsPerRun?: number;
+  /** Frozen send-time skill version pins (`skillId -> versionId`); never re-resolved. */
+  skillVersions?: Readonly<Record<string, string>>;
+}
+
+export interface RunSessionFactoryInput extends RunRuntimePolicy {
   bridge: RunBridge;
   lease: Lease;
   snapshot: Snapshot;
   workRoot: string;
-  /** Optional runtime-only system prompt; never part of the frozen wire snapshot. */
-  systemPrompt?: string;
 }
 
 export type RunSessionFactory = (input: RunSessionFactoryInput) => RunSession;
@@ -34,8 +54,27 @@ export interface ExecuteClaimedRunOptions {
   bridge: RunBridge;
   claim: Claim;
   workRoot: string;
-  /** Optional runtime-only system prompt; never part of the frozen wire snapshot. */
+  /** Optional pre-resolved runtime-only system prompt; never part of the frozen wire snapshot. */
   systemPrompt?: string;
+  /** Optional pre-resolved current-policy tool-call ceiling; never part of the frozen snapshot. */
+  maxToolCallsPerStep?: number;
+  /** Optional pre-resolved per-run skill.file.read budget; never part of the frozen snapshot. */
+  maxReadCallsPerRun?: number;
+  /** Optional pre-resolved frozen skill version pins; never part of the frozen snapshot. */
+  skillVersions?: Readonly<Record<string, string>>;
+  /**
+   * Async runtime-policy resolver, used when no pre-resolved policy was passed
+   * (e.g. worker restart / takeover / cache eviction). It reads the current
+   * platform policy and validates the run's frozen skill ids. Any fields it
+   * returns take precedence over pre-resolved values. Running inside
+   * `executeClaimedRun` ensures non-retryable failures such as
+   * `skill_not_allowed` settle cleanly to terminal `failed` instead of looping.
+   */
+  resolveRuntimePolicy?: (input: {
+    snapshot: Snapshot;
+    lease: Lease;
+    signal?: AbortSignal;
+  }) => Promise<RunRuntimePolicy | undefined>;
   /**
    * Hard-stop signal fired once the drain grace has elapsed. It only aborts
    * local work: the run stays recoverable (no terminal/cancel write).
@@ -72,6 +111,7 @@ function defaultSessionFactory(
     provider,
     ...(approvalPollMs !== undefined ? { approvalPollMs } : {}),
     ...(input.systemPrompt !== undefined ? { systemPrompt: input.systemPrompt } : {}),
+    ...(input.maxToolCallsPerStep !== undefined ? { maxToolCallsPerStep: input.maxToolCallsPerStep } : {}),
   });
 }
 
@@ -129,6 +169,19 @@ export async function executeClaimedRun(options: ExecuteClaimedRunOptions): Prom
     if (stopKind() !== undefined) return;
     if (snapshot.cancel_requested) return;
 
+    let runtimePolicy: RunRuntimePolicy = {
+      ...(options.systemPrompt !== undefined ? { systemPrompt: options.systemPrompt } : {}),
+      ...(options.maxToolCallsPerStep !== undefined ? { maxToolCallsPerStep: options.maxToolCallsPerStep } : {}),
+      ...(options.maxReadCallsPerRun !== undefined ? { maxReadCallsPerRun: options.maxReadCallsPerRun } : {}),
+      ...(options.skillVersions !== undefined ? { skillVersions: options.skillVersions } : {}),
+    };
+    if (options.resolveRuntimePolicy) {
+      const resolved = await options.resolveRuntimePolicy({ snapshot, lease, signal: requestSignal });
+      if (stopKind() !== undefined) return;
+      if (resolved !== undefined) runtimePolicy = { ...runtimePolicy, ...resolved };
+    }
+    bridge.setRuntimePolicy?.(runtimePolicy);
+
     const factory =
       options.createSession ??
       ((input: RunSessionFactoryInput) => defaultSessionFactory(input, options.loopProvider, options.approvalPollMs));
@@ -137,7 +190,14 @@ export async function executeClaimedRun(options: ExecuteClaimedRunOptions): Prom
       lease,
       snapshot,
       workRoot,
-      ...(options.systemPrompt !== undefined ? { systemPrompt: options.systemPrompt } : {}),
+      ...(runtimePolicy.systemPrompt !== undefined ? { systemPrompt: runtimePolicy.systemPrompt } : {}),
+      ...(runtimePolicy.maxToolCallsPerStep !== undefined
+        ? { maxToolCallsPerStep: runtimePolicy.maxToolCallsPerStep }
+        : {}),
+      ...(runtimePolicy.maxReadCallsPerRun !== undefined
+        ? { maxReadCallsPerRun: runtimePolicy.maxReadCallsPerRun }
+        : {}),
+      ...(runtimePolicy.skillVersions !== undefined ? { skillVersions: runtimePolicy.skillVersions } : {}),
     });
     outcome = await session.execute(requestSignal);
   } catch (error) {

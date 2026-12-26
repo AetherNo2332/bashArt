@@ -39,9 +39,10 @@ const (
 
 // Agent skill default scopes.
 const (
-	DefaultScopeGlobal = "global"
-	DefaultScopeCanvas = "canvas"
-	DefaultScopeDrama  = "drama"
+	DefaultScopeGlobal   = "global"
+	DefaultScopeCanvas   = "canvas"
+	DefaultScopeDrama    = "drama"
+	DefaultScopePlatform = "platform"
 )
 
 // Install source vocabulary.
@@ -52,10 +53,20 @@ const (
 	InstallSourceZIP      = "zip"
 )
 
-// Pagination bounds.
+// Pagination and upload bounds.
 const (
-	DefaultPageSize = 20
-	MaxPageSize     = 100
+	DefaultPageSize     = 20
+	MaxPageSize         = 100
+	MaxUploadedZipBytes = 10 << 20
+
+	// MaxFilesPerSkill is the single source of truth for the number of files
+	// one skill package may contain. Every save, upload and archive extraction
+	// path enforces this same ceiling.
+	MaxFilesPerSkill = 256
+	// MaxFileBytes bounds one file of a skill package.
+	MaxFileBytes = 1 << 20
+	// MaxTotalPackageBytes bounds the combined size of one skill package.
+	MaxTotalPackageBytes = 8 << 20
 )
 
 // Resolved skill origin markers.
@@ -70,6 +81,7 @@ type SkillSummary struct {
 	ID                string    `json:"id"`
 	Slug              string    `json:"slug"`
 	OwnerUserID       string    `json:"owner_user_id"`
+	AuthorName        string    `json:"author_name,omitempty"`
 	Scope             string    `json:"scope"`
 	Name              string    `json:"name"`
 	Summary           string    `json:"summary"`
@@ -218,6 +230,73 @@ type InstallSkillInput struct {
 	Files          []SkillFileInput `json:"files,omitempty"`
 }
 
+// InstallSkillZipInput installs a skill from an uploaded local ZIP archive.
+type InstallSkillZipInput struct {
+	Archive    []byte
+	Filename   string
+	Name       string
+	Summary    string
+	Slug       string
+	Path       string
+	Tags       []string
+	CategoryID string
+}
+
+// SkillZipBundleItem is one candidate skill root discovered in an uploaded
+// ZIP archive. It is the preview row for that root.
+type SkillZipBundleItem struct {
+	Path       string `json:"path"`
+	Name       string `json:"name"`
+	Slug       string `json:"slug"`
+	Summary    string `json:"summary"`
+	FileCount  int    `json:"file_count"`
+	TotalBytes int64  `json:"total_bytes"`
+	Valid      bool   `json:"valid"`
+	Error      string `json:"error,omitempty"`
+}
+
+// SkillZipBundlePreview is the inspect result for one uploaded archive. An
+// archive with more than one candidate root is a multi-skill bundle; a single
+// candidate is still previewed here so the caller can classify the archive.
+type SkillZipBundlePreview struct {
+	Items []SkillZipBundleItem `json:"items"`
+}
+
+// InspectSkillZipBundleInput is one uploaded local ZIP archive to inspect.
+type InspectSkillZipBundleInput struct {
+	Archive  []byte
+	Filename string
+	Path     string
+}
+
+// InstallSkillZipBundleInput installs a selected subset of the skill roots of
+// one uploaded archive. Every selected root is created as its own skill with
+// the same atomic single-skill failure semantics as InstallSkillZip.
+type InstallSkillZipBundleInput struct {
+	Archive    []byte
+	Filename   string
+	Path       string
+	Paths      []string
+	Tags       []string
+	CategoryID string
+}
+
+// SkillZipBundleInstallItem is the real outcome of importing one selected
+// skill root. Success is true only when that root was created in full.
+type SkillZipBundleInstallItem struct {
+	SkillZipBundleItem
+	SkillID string `json:"skill_id,omitempty"`
+	Success bool   `json:"success"`
+}
+
+// InstallSkillZipBundleResult reports independent per-skill outcomes. A
+// failure of one selected root never rolls back another root that succeeded.
+type InstallSkillZipBundleResult struct {
+	Items     []SkillZipBundleInstallItem `json:"items"`
+	Succeeded int                         `json:"succeeded"`
+	Failed    int                         `json:"failed"`
+}
+
 // SaveSkillFilesInput replaces a skill's package files by creating a new version
 // guarded by BaseVersionID optimistic concurrency.
 type SaveSkillFilesInput struct {
@@ -266,19 +345,24 @@ type UserSkillState struct {
 
 // ResolvedSkill is one effective skill projected for Agent runtime snapshot injection.
 type ResolvedSkill struct {
-	SkillID         string `json:"skill_id"`
-	Slug            string `json:"slug"`
-	Name            string `json:"name"`
-	Summary         string `json:"summary"`
-	Scope           string `json:"scope"`
-	Source          string `json:"source"`
-	VersionID       string `json:"version_id"`
-	VersionLabel    string `json:"version_label"`
-	EntryPath       string `json:"entry_path"`
-	Instructions    string `json:"instructions"`
-	Bytes           int64  `json:"bytes"`
-	EstimatedTokens int64  `json:"estimated_tokens"`
-	SortOrder       int    `json:"sort_order"`
+	SkillID      string `json:"skill_id"`
+	Slug         string `json:"slug"`
+	Name         string `json:"name"`
+	Summary      string `json:"summary"`
+	CategoryID   string `json:"category_id,omitempty"`
+	Scope        string `json:"scope"`
+	Source       string `json:"source"`
+	VersionID    string `json:"version_id"`
+	VersionLabel string `json:"version_label"`
+	EntryPath    string `json:"entry_path"`
+	Instructions string `json:"instructions"`
+	// Files lists the readable text files of this resolved version in
+	// lexicographic order, bounded by MaxFilesPerSkill. It is a hint for the
+	// model to address skill.file.read paths, never file content.
+	Files           []string `json:"files,omitempty"`
+	Bytes           int64    `json:"bytes"`
+	EstimatedTokens int64    `json:"estimated_tokens"`
+	SortOrder       int      `json:"sort_order"`
 }
 
 // ResolvedSkillsSnapshot aggregates the effective enabled skills for a user and scope.
@@ -397,14 +481,29 @@ type RemoteSkillPackage struct {
 	Files        []SkillFileInput `json:"files"`
 }
 
+// ZipBundlePackage is one skill root parsed out of an uploaded ZIP archive.
+// Path is the candidate root inside the archive. Error is non-empty when the
+// root is a valid archive entry but its package cannot be installed (for
+// example a single-skill size or file-count limit is exceeded); the other
+// candidates of the same archive remain inspectable and installable.
+type ZipBundlePackage struct {
+	Path    string
+	Package RemoteSkillPackage
+	Error   string
+}
+
 // SkillCatalog is the authenticated user axis of capability/skills.
 type SkillCatalog interface {
 	ListSkills(ctx context.Context, principal identity.Principal, query ListSkillsQuery) (SkillListPage, error)
 	GetSkill(ctx context.Context, principal identity.Principal, id string) (SkillDetail, error)
 	CreateSkill(ctx context.Context, principal identity.Principal, in CreateSkillInput) (SkillDetail, error)
 	UpdateSkill(ctx context.Context, principal identity.Principal, id string, in UpdateSkillInput) (SkillDetail, error)
+	UpdateMySkillStatus(ctx context.Context, principal identity.Principal, id string, in UpdateSkillStatusInput) (SkillSummary, error)
 	DeleteSkill(ctx context.Context, principal identity.Principal, id string) error
 	InstallSkill(ctx context.Context, principal identity.Principal, in InstallSkillInput) (SkillDetail, error)
+	InstallSkillZip(ctx context.Context, principal identity.Principal, in InstallSkillZipInput) (SkillDetail, error)
+	InspectSkillZipBundle(ctx context.Context, principal identity.Principal, in InspectSkillZipBundleInput) (SkillZipBundlePreview, error)
+	InstallSkillZipBundle(ctx context.Context, principal identity.Principal, in InstallSkillZipBundleInput) (InstallSkillZipBundleResult, error)
 	MarkFavorite(ctx context.Context, principal identity.Principal, id string, favorite bool) (UserSkillState, error)
 	MarkAdded(ctx context.Context, principal identity.Principal, id string, added bool) (UserSkillState, error)
 	AssignLibraryCategory(ctx context.Context, principal identity.Principal, id string, categoryID string) (UserSkillState, error)
@@ -412,6 +511,7 @@ type SkillCatalog interface {
 	CreateCategory(ctx context.Context, principal identity.Principal, in CreateCategoryInput) (SkillLibraryCategory, error)
 	DeleteCategory(ctx context.Context, principal identity.Principal, id string) error
 	ReadSkillFiles(ctx context.Context, principal identity.Principal, id string) (SaveSkillFilesResult, error)
+	ReadSkillVersionFiles(ctx context.Context, principal identity.Principal, skillID, versionID string) (SaveSkillFilesResult, error)
 	SaveSkillFiles(ctx context.Context, principal identity.Principal, id string, in SaveSkillFilesInput) (SaveSkillFilesResult, error)
 	ResolveSkills(ctx context.Context, principal identity.Principal, scope string) (ResolvedSkillsSnapshot, error)
 }

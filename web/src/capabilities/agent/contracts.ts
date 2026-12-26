@@ -134,6 +134,8 @@ export interface AgentSessionMessageDTO {
   text: string
   created_at: string
   status?: string
+  model_id?: string
+  reasoning_level?: string
   run_id?: string
   run_status?: string
   error?: AgentRunErrorDTO
@@ -253,6 +255,7 @@ export interface AgentQueueDTO {
   paused: boolean
   revision: number
   active_run_id?: string
+  active_run_message_id?: string
   items: AgentQueuedMessageDTO[]
 }
 

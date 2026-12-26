@@ -34,7 +34,7 @@
     SFMono-Regular, Menlo, Consolas, monospace;
 
   /* --- 可配置品牌图标资源（唯一品牌源；不在代码中引第三方厂商图标库）--- */
-  --bc-brand-logo: url("/logo.svg");
+  --bc-brand-logo: url("/logo-mark.png");
 
   /* --- 间距：4px 栅格（与 Tailwind 默认 spacing 同源，组件直接用 p-4 / gap-2 等数值）--- */
   --space-0: 0px;
@@ -274,6 +274,25 @@
   --bc-button-danger-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.16), 0 1px 2px rgb(127 29 29 / 0.22);
   --bc-button-disabled-opacity: 0.42;
+  /* 双层倒角输入框（外暗凹槽 + 内亮抬升 + 上缘柔和顺光高光） */
+  --bc-bezel-shell-bg: #e9e9ee;
+  --bc-bezel-shell-edge-top: rgb(24 24 27 / 0.13);
+  --bc-bezel-shell-edge-bottom: rgb(24 24 27 / 0.07);
+  --bc-bezel-shell-edge-top-focus: rgb(24 24 27 / 0.22);
+  --bc-bezel-shell-shadow: inset 0 1px 2px rgb(24 24 27 / 0.05), 0 1px 2px rgb(24 24 27 / 0.04);
+  --bc-bezel-core-top: #ffffff;
+  --bc-bezel-core-bottom: #f7f7f9;
+  --bc-bezel-core-edge-top: rgb(24 24 27 / 0.08);
+  --bc-bezel-core-edge-mid: rgb(24 24 27 / 0.13);
+  --bc-bezel-core-edge-bottom: rgb(24 24 27 / 0.18);
+  --bc-bezel-core-edge-top-focus: rgb(24 24 27 / 0.18);
+  --bc-bezel-core-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.96),
+    inset 0 1px 3px rgb(255 255 255 / 0.55),
+    0 1px 3px rgb(24 24 27 / 0.07);
+  --bc-bezel-core-glow:
+    inset 0 1px 0 rgb(255 255 255 / 1),
+    inset 0 6px 14px -10px rgb(24 24 27 / 0.08);
 
   /* ===== ③ 画布语义 · light ===== */
   --canvas-bg: #f0f0f0;
@@ -423,6 +442,26 @@
   --bc-button-secondary-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04);
   --bc-button-danger-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.12), 0 1px 2px rgb(0 0 0 / 0.32);
+  /* 双层倒角输入框（外暗凹槽 + 内亮抬升 + 上缘圆角柔和顺光过渡） */
+  --bc-bezel-shell-bg: #08080a;
+  --bc-bezel-shell-edge-top: rgb(255 255 255 / 0.09);
+  --bc-bezel-shell-edge-bottom: rgb(255 255 255 / 0.035);
+  --bc-bezel-shell-edge-top-focus: rgb(255 255 255 / 0.15);
+  --bc-bezel-shell-shadow: inset 0 1px 2px rgb(0 0 0 / 0.72), 0 12px 32px rgb(0 0 0 / 0.48);
+  --bc-bezel-core-top: #1a1a1e;
+  --bc-bezel-core-bottom: #121215;
+  --bc-bezel-core-edge-top: rgb(255 255 255 / 0.22);
+  --bc-bezel-core-edge-mid: rgb(255 255 255 / 0.09);
+  --bc-bezel-core-edge-bottom: rgb(255 255 255 / 0.035);
+  --bc-bezel-core-edge-top-focus: rgb(255 255 255 / 0.34);
+  --bc-bezel-core-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.12),
+    inset 0 1px 2px rgb(255 255 255 / 0.05),
+    inset 0 8px 16px -10px rgb(255 255 255 / 0.06),
+    0 2px 8px rgb(0 0 0 / 0.48);
+  --bc-bezel-core-glow:
+    inset 0 1px 0 rgb(255 255 255 / 0.16),
+    inset 0 10px 22px -12px rgb(255 255 255 / 0.1);
 
   /* ===== ③ 画布语义 · dark ===== */
   --canvas-bg: #000000;
@@ -676,6 +715,9 @@
 }
 @utility z-modal {
   z-index: var(--z-modal);
+}
+@utility z-toast {
+  z-index: var(--z-toast);
 }
 
 /* 浮层材质：画布上的浮动面板 / dock 共用一套（模糊 + 半透明 + 1px 描边）。 */
@@ -1119,23 +1161,98 @@ body {
 
   /* 双层倒角输入外壳：外层柔和发丝槽 + 内层微高光雾面面板（首页、会话、PromptInput 共用）。 */
   .bc-bezel-shell {
-    border: 1px solid var(--bc-line-subtle);
+    position: relative;
+    border: 1px solid transparent;
     border-radius: var(--r-shell);
-    background: var(--bc-sunken);
+    background:
+      linear-gradient(var(--bc-bezel-shell-bg), var(--bc-bezel-shell-bg)) padding-box,
+      linear-gradient(180deg, var(--bc-bezel-shell-edge-top), var(--bc-bezel-shell-edge-bottom)) border-box;
     padding: 4px;
-    box-shadow: var(--bc-shadow-sm);
-    transition: border-color var(--motion-dur-fast) var(--motion-ease-out);
+    box-shadow: var(--bc-bezel-shell-shadow);
+    transition: box-shadow var(--motion-dur-base) var(--motion-ease-out);
   }
 
-  .bc-bezel-shell:focus-within {
-    border-color: var(--bc-line);
+  .bc-bezel-shell::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    border: 1px solid transparent;
+    background: linear-gradient(180deg, var(--bc-bezel-shell-edge-top-focus), var(--bc-bezel-shell-edge-bottom)) border-box;
+    -webkit-mask: linear-gradient(#000 0 0) padding-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--motion-dur-base) var(--motion-ease-out);
+  }
+
+  .bc-bezel-shell:hover::before {
+    opacity: 0.45;
+  }
+
+  .bc-bezel-shell:focus-within::before {
+    opacity: 1;
   }
 
   .bc-bezel-core {
-    border: 1px solid var(--bc-line);
+    position: relative;
+    border: 1px solid transparent;
     border-radius: var(--r-2xl);
-    background: var(--bc-raised);
-    box-shadow: var(--bc-inset);
+    background:
+      linear-gradient(180deg, var(--bc-bezel-core-top), var(--bc-bezel-core-bottom)) padding-box,
+      linear-gradient(
+          180deg,
+          var(--bc-bezel-core-edge-top) 0%,
+          var(--bc-bezel-core-edge-mid) 36%,
+          var(--bc-bezel-core-edge-bottom) 100%
+        )
+        border-box;
+    box-shadow: var(--bc-bezel-core-shadow);
+    transition: box-shadow var(--motion-dur-base) var(--motion-ease-out);
+  }
+
+  /* 单独一层可插值 opacity 的高光描边，避免线性渐变无法平滑过渡。 */
+  .bc-bezel-core::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    border: 1px solid transparent;
+    background: linear-gradient(
+        180deg,
+        var(--bc-bezel-core-edge-top-focus) 0%,
+        var(--bc-bezel-core-edge-mid) 44%,
+        transparent 88%
+      )
+      border-box;
+    -webkit-mask: linear-gradient(#000 0 0) padding-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--motion-dur-base) var(--motion-ease-out);
+  }
+
+  .bc-bezel-shell:hover .bc-bezel-core::before {
+    opacity: 0.5;
+  }
+
+  .bc-bezel-shell:focus-within .bc-bezel-core {
+    box-shadow: var(--bc-bezel-core-glow);
+  }
+
+  .bc-bezel-shell:focus-within .bc-bezel-core::before {
+    opacity: 1;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bc-bezel-shell,
+    .bc-bezel-shell::before,
+    .bc-bezel-core,
+    .bc-bezel-core::before {
+      transition: none;
+    }
   }
 
   /* 品牌舞台点阵波纹背景：纯 CSS 语义 token，无视频/海报时替代灰块占位。 */
@@ -1293,6 +1410,12 @@ body {
       var(--bc-sunken);
   }
 
+  /* 工作区主滚动区常驻滚动条槽位，防止短页/长页切换时顶栏与内容左右抖动。 */
+  .app-workspace-scroll {
+    scrollbar-gutter: stable;
+    overflow-x: clip;
+  }
+
   @media (prefers-reduced-motion: no-preference) {
     .bc-popup[data-state="open"],
     .bc-quiet[data-state="open"] {
@@ -1314,6 +1437,51 @@ body {
     .bc-dialog-content[data-state="closed"] {
       animation: bc-dialog-out var(--motion-dur-fast) var(--motion-ease-in-out) forwards;
     }
+
+    /* 页面与面板切换：fill-mode 用 backwards，结束后不残留 transform（不破坏 sticky / fixed）。
+       入场仅做淡入与极轻收缩→复位，绝不向下撑高容器引发滚动条闪烁。 */
+    .bc-page-enter {
+      animation: bc-page-enter var(--motion-dur-base) var(--motion-ease-out) backwards;
+    }
+
+    .bc-page-fade {
+      animation: bc-page-fade var(--motion-dur-base) var(--motion-ease-out) backwards;
+    }
+
+    .bc-pane-enter {
+      animation: bc-pane-enter var(--motion-dur-base) var(--motion-ease-out) backwards;
+    }
+  }
+}
+
+@keyframes bc-page-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.996);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes bc-page-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes bc-pane-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
   }
 }
 

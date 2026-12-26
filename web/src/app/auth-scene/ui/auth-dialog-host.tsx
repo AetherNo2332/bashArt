@@ -9,7 +9,6 @@ import { useAuthDialogStore } from '../hooks/use-auth-dialog'
 import { useAuthSettings } from '../hooks/use-auth-settings'
 import type { AuthView } from '../model/types'
 import { AuthPanel } from './auth-panel'
-import { BrandStage } from './brand-stage'
 import { SettingsNotices } from './settings-notices'
 
 export interface AuthDialogHostProps {
@@ -18,8 +17,8 @@ export interface AuthDialogHostProps {
 }
 
 /**
- * 全局登录弹窗宿主：左侧品牌舞台（4 项能力）+ 右侧共用 AuthPanel。
- * 弹窗开合 / 视图 / 回跳 next 归 zustand 跨 feature UI 态；不复制页面表单。
+ * 全局登录弹窗宿主（OpenCode 极简居中单列风格）：
+ * 去除吵闹的左侧点阵与彩色横幅，用克制的纯底窄容器让品牌徽标与表单本身说话。
  */
 export function AuthDialogHost({ ports }: AuthDialogHostProps) {
   const t = useT()
@@ -47,32 +46,31 @@ export function AuthDialogHost({ ports }: AuthDialogHostProps) {
   return (
     <Dialog.Root open={open} onOpenChange={(nextOpen) => (!nextOpen ? onDismiss() : undefined)}>
       <Dialog.Portal>
-        <Dialog.Overlay className="bc-dialog-overlay fixed inset-0 z-overlay bg-overlay" />
-        <Dialog.Content className="bc-dialog-content fixed left-1/2 top-1/2 z-modal w-[min(var(--modal-width-wide),calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-line bg-elevated shadow-xl">
+        <Dialog.Overlay className="bc-dialog-overlay fixed inset-0 z-overlay bg-overlay backdrop-blur-md" />
+        <Dialog.Content className="bc-dialog-content fixed left-1/2 top-1/2 z-modal w-[min(420px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-line bg-app shadow-overlay">
           <Dialog.Title className="sr-only">{t('auth.dialog.title')}</Dialog.Title>
           <button
             type="button"
             aria-label={t('auth.dialog.close')}
             onClick={onDismiss}
-            className="absolute right-4 top-4 z-10 inline-flex size-8 items-center justify-center rounded-md text-muted transition-colors duration-[var(--motion-dur-fast)] hover:bg-line-subtle hover:text-fg"
+            className="absolute right-3.5 top-3.5 z-10 inline-flex size-8 items-center justify-center rounded-md text-faint transition-colors duration-[var(--motion-dur-fast)] hover:bg-line-subtle hover:text-fg"
           >
             <X className="size-4" />
           </button>
-          <div className="grid max-h-[calc(100dvh-2rem)] overflow-y-auto md:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)]">
-            <BrandStage variant="dialog" />
-            <div className="flex min-h-0 flex-col justify-center gap-5 p-6 pt-12 sm:p-8 sm:pt-12">
-              <SettingsNotices status={status} settings={settings} error={error} reload={reload} />
-              <AuthPanel
-                view={view}
-                ports={resolvedPorts}
-                settings={settings}
-                nextPath={nextPath}
-                onSuccess={onSuccess}
-                onNavigate={onNavigate}
-              />
-            </div>
+          <div className="flex max-h-[calc(100dvh-2rem)] flex-col gap-5 overflow-y-auto px-8 pb-9 pt-11">
+            <AuthPanel
+              view={view}
+              ports={resolvedPorts}
+              settings={settings}
+              nextPath={nextPath}
+              onSuccess={onSuccess}
+              onNavigate={onNavigate}
+            />
           </div>
         </Dialog.Content>
+        {open ? (
+          <SettingsNotices status={status} settings={settings} error={error} reload={reload} />
+        ) : null}
       </Dialog.Portal>
     </Dialog.Root>
   )

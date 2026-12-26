@@ -12,7 +12,7 @@ func TestSelectProviderOutboundPrefersDedicatedClient(t *testing.T) {
 	if err != nil {
 		t.Fatalf("identity outbound: %v", err)
 	}
-	provider, err := NewProviderOutbound(false)
+	provider, err := NewProviderOutbound(false, false)
 	if err != nil {
 		t.Fatalf("provider outbound: %v", err)
 	}

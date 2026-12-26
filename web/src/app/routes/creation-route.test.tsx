@@ -117,6 +117,7 @@ async function mountRoute(initialProfile: IdentityProfile | null = profile('u-1'
   const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query')
   const { MemoryRouter, Route, Routes, useLocation } = await import('react-router-dom')
   const { DeviceProvider } = await import('@/shared/device/device-context')
+  const { ToastProvider } = await import('@/shared/ui/toast')
   const { createFakeDevicePorts } = await import('@/foundation/device')
   const { CanvasPortsProvider } = await import('@/features/canvas')
   const { IdentitySessionProvider, IDENTITY_PROFILE_QUERY_KEY } = await import('../providers/identity-session')
@@ -156,20 +157,24 @@ async function mountRoute(initialProfile: IdentityProfile | null = profile('u-1'
               DeviceProvider,
               { ports: createFakeDevicePorts() },
               createElement(
-                CanvasPortsProvider,
-                { value: canvasPorts },
+                ToastProvider,
+                null,
                 createElement(
-                  MemoryRouter,
-                  { initialEntries: ['/'] },
-                  createElement(LocationProbe),
+                  CanvasPortsProvider,
+                  { value: canvasPorts },
                   createElement(
-                    Routes,
-                    null,
-                    createElement(Route, { path: '/', element: createElement(CreationHomeRoute) }),
-                    createElement(Route, {
-                      path: '/agent/new',
-                      element: createElement('div', { 'data-agent-new-sentinel': '' }),
-                    }),
+                    MemoryRouter,
+                    { initialEntries: ['/'] },
+                    createElement(LocationProbe),
+                    createElement(
+                      Routes,
+                      null,
+                      createElement(Route, { path: '/', element: createElement(CreationHomeRoute) }),
+                      createElement(Route, {
+                        path: '/agent/new',
+                        element: createElement('div', { 'data-agent-new-sentinel': '' }),
+                      }),
+                    ),
                   ),
                 ),
               ),
@@ -252,7 +257,7 @@ describe('CreationHomeRoute 首页入口跳 /agent/new', () => {
       const start = page.state() as { idempotencyKey?: string }
       expect(typeof start.idempotencyKey).toBe('string')
       expect((start.idempotencyKey ?? '').length).toBeGreaterThan(0)
-      expect(fetchCalls).toEqual(['GET /api/models'])
+      expect([...fetchCalls].sort()).toEqual(['GET /api/models', 'GET /inspirations/catalog.json'])
     } finally {
       await page.cleanup()
     }
@@ -268,7 +273,7 @@ describe('CreationHomeRoute 首页入口跳 /agent/new', () => {
       expect(page.path()).toBe('/')
       const textarea = page.host.querySelector('textarea') as HTMLTextAreaElement | null
       expect(textarea?.value).toBe('游客草稿')
-      expect(fetchCalls).toEqual(['GET /api/models'])
+      expect([...fetchCalls].sort()).toEqual(['GET /api/models', 'GET /inspirations/catalog.json'])
     } finally {
       await page.cleanup()
     }

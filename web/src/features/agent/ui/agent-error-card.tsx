@@ -38,35 +38,31 @@ export function AgentErrorCard({ error, canRetry, onRetry }: AgentErrorCardProps
   const warning = severity === 'warning'
   const tone = warning
     ? {
-        shell: 'border-warning-soft bg-warning-soft/40',
+        shell: 'border-warning-soft border-l-warning bg-raised',
         icon: 'text-warning',
-        iconShell: 'bg-warning-soft/60',
         title: 'agent.message.error.warningTitle',
       }
     : {
-        shell: 'border-danger-soft bg-danger-soft/40',
+        shell: 'border-danger-soft border-l-danger bg-raised',
         icon: 'text-danger',
-        iconShell: 'bg-danger-soft/60',
         title: 'agent.message.error.errorTitle',
       }
 
   return (
-    <div className={`flex w-full max-w-[560px] flex-col gap-2 rounded-xl border px-4 py-3.5 ${tone.shell}`}>
+    <div className={`flex w-full max-w-[680px] flex-col gap-2.5 rounded-xl border border-l-2 px-4 py-3.5 shadow-sm ${tone.shell}`}>
       <div className="flex items-center gap-2">
-        <span className={`grid size-6 place-items-center rounded-md ${tone.iconShell} ${tone.icon}`}>
-          <CircleAlert className="size-3.5" />
-        </span>
-        <span className="text-body font-medium text-fg">{t(tone.title as MessageKey)}</span>
+        <CircleAlert className={`size-4 shrink-0 ${tone.icon}`} />
+        <span className="text-ui font-medium text-fg">{t(tone.title as MessageKey)}</span>
       </div>
       <p className="whitespace-pre-wrap text-caption leading-6 text-muted">{error.message}</p>
 
       {error.diagnostic || error.runId ? (
         <details className="text-caption">
-          <summary className="flex min-h-6 w-fit cursor-pointer items-center gap-1 rounded-md text-label text-muted hover:text-fg">
+          <summary className="flex min-h-6 w-fit cursor-pointer items-center gap-1 rounded-md text-label text-faint transition-colors hover:text-fg">
             <ChevronDown className="size-3 transition-transform" />
             {t('agent.message.error.diagnostics')}
           </summary>
-          <div className="mt-2 flex flex-col gap-1 rounded-md bg-control-surface px-3 py-2 text-muted">
+          <div className="mt-2 flex flex-col gap-1 rounded-lg border border-line-subtle bg-surface px-3 py-2 text-muted">
             {error.diagnostic ? (
               <span>
                 {t('agent.message.error.diagnosticHint')}
@@ -86,11 +82,11 @@ export function AgentErrorCard({ error, canRetry, onRetry }: AgentErrorCardProps
       {error.meta ? <div className="text-label text-faint">{error.meta}</div> : null}
 
       <Button
-        variant="ghost"
+        variant="outline"
         size="sm"
         disabled={!canRetry || error.retrying === true}
         onClick={onRetry}
-        className="mt-1 w-fit"
+        className="mt-0.5 w-fit rounded-lg"
       >
         {error.retrying ? <LoaderCircle className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
         {error.retrying ? t('agent.message.error.retrying') : t('agent.message.error.retryRound')}

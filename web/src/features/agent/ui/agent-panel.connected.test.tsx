@@ -36,6 +36,14 @@ const CANVAS_DECLARATION: AgentPanelDeclaration = {
   enabled: true,
 }
 
+const DRAMA_EPISODE_DECLARATION: AgentPanelDeclaration = {
+  configId: 'drama',
+  businessType: 'drama',
+  definitionId: 'drama.analysis',
+  scope: { kind: 'drama_episode', id: 'episode-9' },
+  enabled: true,
+}
+
 const MODEL_A: ModelOption = {
   id: 'text-a',
   label: 'Text A',
@@ -466,6 +474,33 @@ describe('AgentPanel 真实端口接线', () => {
     }
   })
 
+  test('短剧分集面板：发送 scope=drama_episode，bindings.selections 作品 locator 随 refs 上送', async () => {
+    const { useAgentStore } = await import('../model/store')
+    const page = await mountPanel(
+      { models: [MODEL_A] },
+      {
+        declaration: DRAMA_EPISODE_DECLARATION,
+        bindings: {
+          scopeId: 'episode-9',
+          selections: [{ kind: 'drama', refId: 'work-7', label: 'work-7' }],
+          extensions: [],
+        },
+      },
+    )
+    try {
+      await waitFor(() => useAgentStore.getState().models.length === 1)
+      await typeDraft(page.panel, '分析这一集的镜头')
+      await click(page.panel.querySelector('[data-agent-composer] button[aria-busy]'))
+      await waitFor(() => page.fake.calls.send.length === 1)
+      const request = page.fake.calls.send[0]?.request
+      expect(request?.definitionId).toBe('drama.analysis')
+      expect(request?.scope).toEqual({ kind: 'drama_episode', id: 'episode-9' })
+      expect(request?.refs).toEqual([{ kind: 'drama', refId: 'work-7', label: 'work-7' }])
+    } finally {
+      await page.cleanup()
+    }
+  })
+
   test('发送失败：错误卡真实显示、草稿恢复；重试成功清除错误', async () => {
     const { useAgentStore } = await import('../model/store')
     const page = await mountPanel({ models: [MODEL_A], sendFailures: 1 })
@@ -653,16 +688,18 @@ describe('AgentPanel 真实端口接线', () => {
       })
       await waitFor(() => useAgentStore.getState().queue[0]?.text === 'edited queued')
 
-      // 插队使用编辑回执后的新 revision。
-      await click(page.panel.querySelector('[aria-label="插队"]'))
+      // 折叠态只展示首条，队首不显示「插队」；先展开再对第二条插队，使用编辑回执后的新 revision。
+      await click(page.panel.querySelector('[aria-label="展开待发队列"]'))
+      const promoteButtons = page.panel.querySelectorAll('[aria-label="插队"]')
+      expect(promoteButtons.length).toBe(1)
+      await click(promoteButtons[0]!)
       await waitFor(() => page.fake.calls.queueUpdate.length === 3)
       expect(page.fake.calls.queueUpdate[2]).toEqual({
         expectedRevision: 5,
-        promoteMessageId: 'q1',
+        promoteMessageId: 'q2',
       })
 
-      // 展开后移除第二行，revision 来自 promote 回执（6）。
-      await click(page.panel.querySelector('[aria-label="展开待发队列"]'))
+      // 已展开：移除第二行 q2，revision 来自 promote 回执（6）。
       const removeButtons = page.panel.querySelectorAll('[aria-label="移除"]')
       expect(removeButtons.length).toBe(2)
       await click(removeButtons[1]!)
@@ -838,7 +875,8 @@ describe('AgentPanel 真实端口接线', () => {
       })
       const deleteButtons = page.panel.querySelectorAll('[aria-label="删除"]')
       expect(deleteButtons.length).toBe(2)
-      await click(deleteButtons[0]!)
+      // 侧栏按 updatedAt 倒序展示（s2 在前、s1 在后）；当前会话 s1 对应第二个删除按钮。
+      await click(deleteButtons[1]!)
       // Radix Dialog portal 在 body 上渲染二次确认。
       const dialog = win.document.body.querySelector('[role="dialog"]')
       expect(dialog).not.toBeNull()

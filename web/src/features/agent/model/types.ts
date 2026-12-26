@@ -5,9 +5,9 @@
  * 后端全缺（B-02/B-03/B-04/B-05/B-06），这里的 DTO 是前端外壳形状，不承诺线格式。
  */
 
-/** 会话归属范围：平台 / 画布 / 短剧 / 电商 / 创作。 */
+/** 会话归属范围：平台 / 画布 / 短剧作品 / 短剧分集 / 电商 / 创作。 */
 export interface AgentScope {
-  kind: 'platform' | 'canvas' | 'drama' | 'ecommerce' | 'creation'
+  kind: 'platform' | 'canvas' | 'drama' | 'drama_episode' | 'ecommerce' | 'creation'
   id: string
 }
 
@@ -299,9 +299,9 @@ export interface AgentQueueEntry {
   dispatching?: boolean
 }
 
-/** 引用选择：节点 / 资产 / @提及 / 技能。 */
+/** 引用选择：节点 / 资产 / @提及 / 技能；`drama` 是业务页注入的作品定位项。 */
 export interface RefSelection {
-  kind: 'node' | 'asset' | 'mention' | 'skill'
+  kind: 'node' | 'asset' | 'mention' | 'skill' | 'drama'
   refId: string
   label: string
 }
@@ -313,6 +313,8 @@ export interface AgentSelection {
   prompt: string
   /** 业务域目标对象 id（如画布 id / 剧集 id），由注入侧提供。 */
   scopeId?: string
+  /** 声明里的 scope kind；drama 适配器据此区分作品（drama）与分集（drama_episode）。 */
+  scopeKind?: AgentScope['kind']
   modelId?: string
   reasoningLevel?: string
 }
@@ -358,6 +360,7 @@ export interface AgentQueueView {
   revision: number
   items: AgentQueueEntry[]
   activeRunId?: string
+  activeRunMessageId?: string
 }
 
 export interface AgentQueueUpdate {
@@ -481,6 +484,12 @@ export interface SkillSummary {
   source?: 'market' | 'installed' | 'default'
   selected?: boolean
   coverUrl?: string
+  /** 解析后的技能正文；未取得时为 undefined，不伪造 0 字符。 */
+  instructions?: string
+  /** skills 能力包给出的 UTF-8 字节数。 */
+  bytes?: number
+  /** 服务端给出的 token 估算；缺省时由共享预算 helper 按字节口径估算。 */
+  estimatedTokens?: number
 }
 
 /** 域扩展槽：只传 data/声明，业务域不往统一 UI 塞 JSX。 */
@@ -492,6 +501,8 @@ export interface AgentExtensionSlot {
 /** 业务域经 app 装配层注入的绑定（选择对象、一次性草稿、扩展槽）。 */
 export interface AgentPanelBindings {
   scopeId?: string
+  /** 页面级固定定位选择项（如 drama_episode 的所属作品 locator），随每次发送并入 refs。 */
+  selections?: readonly RefSelection[]
   prefill?: string
   extensions: readonly AgentExtensionSlot[]
 }

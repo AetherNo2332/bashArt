@@ -130,6 +130,7 @@ describe('admin 页面外壳（未接入回退）', () => {
       '/admin/settings/access',
       '/admin/settings/appearance',
       '/admin/settings/email',
+      '/admin/settings/agent',
       '/admin/announcements',
     ]
     const gapTexts = [
@@ -158,7 +159,7 @@ describe('admin 页面外壳（未接入回退）', () => {
     }
 
     const missing: Array<[string, string]> = [
-      ['/admin/settings/agent', zh['admin.gap.B-05']],
+      ['/admin/settings/ark-private-assets', zh['admin.gap.B-06']],
     ]
     for (const [path, gapText] of missing) {
       const device = createFakeDevicePorts()
@@ -176,6 +177,475 @@ describe('admin 页面外壳（未接入回退）', () => {
       })
       expect(win.document.body.textContent).toContain(gapText)
       root.unmount()
+      host.remove()
+    }
+  })
+
+  test('/admin/settings/agent 接 agent.policy：8 个 wire 字段预填、可保存、默认技能链接可点击', async () => {
+    const { act, createElement } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { MemoryRouter } = await import('react-router-dom')
+    const { initI18n, changeLocale } = await import('@/i18n')
+    const { DeviceProvider } = await import('@/shared/device/device-context')
+    const { createFakeDevicePorts } = await import('@/foundation/device')
+    const { createUnavailableAdminPorts } = await import('../api/unavailable-ports')
+    const { AdminPage } = await import('./admin-page')
+    const zh = (await import('../messages/zh-CN')).default
+
+    await initI18n()
+    await changeLocale('zh-CN')
+
+    // 与真实 passthroughRow 同形：wire snake_case 字段平铺 + revision。
+    const policyRow = {
+      max_steps_per_turn: 12,
+      max_tool_calls_per_step: 8,
+      max_queue_per_session: 10,
+      max_queue_per_user: 20,
+      max_tokens_per_step: 4096,
+      max_cost_microcredits: 50000,
+      context_window: 131072,
+      max_read_calls_per_run: 20,
+      revision: 7,
+    }
+    const reads: string[] = []
+    const saves: Array<{
+      scope: string
+      draft: Record<string, unknown>
+      expectedRevision: number | Record<string, number> | undefined
+    }> = []
+    const ports = {
+      ...createUnavailableAdminPorts(),
+      getPolicySetting: async (scope: string) => {
+        reads.push(scope)
+        return scope === 'agent.policy' ? { ...policyRow } : null
+      },
+      savePolicySetting: async (
+        scope: string,
+        draft: Record<string, unknown>,
+        expectedRevision?: number | Record<string, number>,
+      ) => {
+        saves.push({ scope, draft: { ...draft }, expectedRevision })
+        return { ok: true as const, key: scope, revision: 8 }
+      },
+    }
+
+    const navigations: string[] = []
+    const host = win.document.createElement('div')
+    win.document.body.appendChild(host)
+    const root = createRoot(host as unknown as HTMLDivElement)
+    await act(async () => {
+      root.render(
+        createElement(
+          DeviceProvider,
+          { ports: createFakeDevicePorts() },
+          createElement(
+            MemoryRouter,
+            { initialEntries: ['/admin/settings/agent'] },
+            createElement(AdminPage, {
+              ports,
+              onNavigate: (to: string) => navigations.push(to),
+            }),
+          ),
+        ),
+      )
+    })
+    const flush = async () => {
+      await act(async () => {
+        for (let i = 0; i < 8; i += 1) await Promise.resolve()
+      })
+    }
+    await flush()
+
+    try {
+      const text = host.textContent ?? ''
+      expect(text).toContain(zh['admin.config.agent.title'])
+      expect(text).not.toContain(zh['admin.gap.B-05'])
+      expect(reads).toContain('agent.policy')
+      // 两条 token 上限说明明确标注“平台上限与未声明模型兜底值”；默认技能链接可见。
+      expect(text).toContain(zh['admin.config.agent.description'])
+      expect(zh['admin.field.agent.maxTokensPerStep.hint']).toContain('平台上限与未声明模型兜底值')
+      expect(zh['admin.field.agent.contextWindow.hint']).toContain('平台上限与未声明模型兜底值')
+      expect(text).toContain(zh['admin.field.agent.maxTokensPerStep.hint'])
+      expect(text).toContain(zh['admin.field.agent.contextWindow.hint'])
+      expect(text).toContain(zh['admin.field.agent.contextWindow.link'])
+      expect(zh['admin.field.agent.maxReadCallsPerRun.hint']).toContain('范围 1–200')
+      expect(zh['admin.field.agent.maxReadCallsPerRun.hint']).toContain('默认 20')
+      expect(text).toContain(zh['admin.field.agent.maxReadCallsPerRun'])
+      expect(text).toContain(zh['admin.field.agent.maxReadCallsPerRun.hint'])
+
+      // 8 个字段均为数字控件，按 AGENT_FIELDS 声明顺序渲染并由 snake_case 行值预填。
+      const numberInputs = Array.from(
+        host.querySelectorAll('input[inputmode="decimal"]'),
+      ) as unknown as HTMLInputElement[]
+      expect(numberInputs.map((input) => input.value)).toEqual([
+        '12',
+        '8',
+        '10',
+        '20',
+        '4096',
+        '50000',
+        '131072',
+        '20',
+      ])
+      // 旧的 6 个占位字段（switch / text / number）不再渲染。
+      expect(host.querySelectorAll('input[type="checkbox"]').length).toBe(0)
+      expect(host.textContent ?? '').not.toContain('slotCount')
+      expect(host.textContent ?? '').not.toContain('defaultSkills')
+      expect(text).not.toContain(zh['admin.field.slotCount'])
+      expect(text).not.toContain(zh['admin.field.defaultSkills.placeholder'])
+
+      // 声明式 hint link 可点击并经 onNavigate 跳到技能分类页的 Agent 默认技能 Tab。
+      const link = host.querySelector('a[href="/admin/skill-curation?tab=defaults"]') as HTMLAnchorElement | null
+      expect(link).not.toBeNull()
+      await act(async () => {
+        link?.dispatchEvent(
+          new win.MouseEvent('click', { bubbles: true, cancelable: true }) as unknown as Event,
+        )
+      })
+      await flush()
+      expect(navigations).toEqual(['/admin/skill-curation?tab=defaults'])
+
+      // 修改字段后保存：载荷保持 wire snake_case，带读到的 revision 做 CAS。
+      const firstInput = numberInputs[0]!
+      const readCallsInput = numberInputs[7]!
+      const setter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value')!.set!
+      await act(async () => {
+        setter.call(firstInput, '20')
+        firstInput.dispatchEvent(new win.Event('input', { bubbles: true }) as unknown as Event)
+      })
+      await act(async () => {
+        setter.call(readCallsInput, '50')
+        readCallsInput.dispatchEvent(new win.Event('input', { bubbles: true }) as unknown as Event)
+      })
+      await flush()
+
+      const saveButton = Array.from(host.querySelectorAll('button')).find(
+        (button) => button.textContent?.trim() === zh['admin.common.save'],
+      ) as HTMLButtonElement | undefined
+      expect(saveButton).toBeDefined()
+      expect(saveButton?.disabled).toBe(false)
+      await act(async () => {
+        saveButton?.dispatchEvent(new win.MouseEvent('click', { bubbles: true }) as unknown as Event)
+      })
+      await flush()
+
+      expect(saves).toHaveLength(1)
+      expect(saves[0]?.scope).toBe('agent.policy')
+      expect(saves[0]?.expectedRevision).toBe(7)
+      expect(saves[0]?.draft).toEqual({
+        max_steps_per_turn: 20,
+        max_tool_calls_per_step: 8,
+        max_queue_per_session: 10,
+        max_queue_per_user: 20,
+        max_tokens_per_step: 4096,
+        max_cost_microcredits: 50000,
+        context_window: 131072,
+        max_read_calls_per_run: 50,
+      })
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+    }
+  })
+
+  test('/admin/settings/agent 旧 4 字段 agent.policy 行：新增 4 字段留空可保存且不下发缺省键', async () => {
+    const { act, createElement } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { MemoryRouter } = await import('react-router-dom')
+    const { initI18n, changeLocale } = await import('@/i18n')
+    const { DeviceProvider } = await import('@/shared/device/device-context')
+    const { createFakeDevicePorts } = await import('@/foundation/device')
+    const { createUnavailableAdminPorts } = await import('../api/unavailable-ports')
+    const { AdminPage } = await import('./admin-page')
+    const zh = (await import('../messages/zh-CN')).default
+
+    await initI18n()
+    await changeLocale('zh-CN')
+
+    // 已落库的旧 agent.policy：只有 4 个基础字段，4 个新字段缺失（= 0，后端回落内置默认）。
+    const legacyRow = {
+      max_steps_per_turn: 12,
+      max_tool_calls_per_step: 8,
+      max_queue_per_session: 10,
+      max_queue_per_user: 20,
+      revision: 3,
+    }
+    const saves: Array<{
+      scope: string
+      draft: Record<string, unknown>
+      expectedRevision: number | Record<string, number> | undefined
+    }> = []
+    const ports = {
+      ...createUnavailableAdminPorts(),
+      getPolicySetting: async (scope: string) =>
+        scope === 'agent.policy' ? { ...legacyRow } : null,
+      savePolicySetting: async (
+        scope: string,
+        draft: Record<string, unknown>,
+        expectedRevision?: number | Record<string, number>,
+      ) => {
+        saves.push({ scope, draft: { ...draft }, expectedRevision })
+        return { ok: true as const, key: scope, revision: 4 }
+      },
+    }
+
+    const host = win.document.createElement('div')
+    win.document.body.appendChild(host)
+    const root = createRoot(host as unknown as HTMLDivElement)
+    await act(async () => {
+      root.render(
+        createElement(
+          DeviceProvider,
+          { ports: createFakeDevicePorts() },
+          createElement(
+            MemoryRouter,
+            { initialEntries: ['/admin/settings/agent'] },
+            createElement(AdminPage, { ports }),
+          ),
+        ),
+      )
+    })
+    const flush = async () => {
+      await act(async () => {
+        for (let i = 0; i < 8; i += 1) await Promise.resolve()
+      })
+    }
+    await flush()
+
+    const numberInputs = () =>
+      Array.from(host.querySelectorAll('input[inputmode="decimal"]')) as unknown as HTMLInputElement[]
+    const saveButton = () =>
+      Array.from(host.querySelectorAll('button')).find(
+        (button) => button.textContent?.trim() === zh['admin.common.save'],
+      ) as HTMLButtonElement | undefined
+    const setInput = async (input: HTMLInputElement, value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value')!.set!
+      await act(async () => {
+        setter.call(input, value)
+        input.dispatchEvent(new win.Event('input', { bubbles: true }) as unknown as Event)
+      })
+      await flush()
+    }
+    const clickSave = async () => {
+      const button = saveButton()
+      expect(button).toBeDefined()
+      expect(button?.disabled).toBe(false)
+      await act(async () => {
+        button?.dispatchEvent(new win.MouseEvent('click', { bubbles: true }) as unknown as Event)
+      })
+      await flush()
+    }
+
+    try {
+      // 缺失的 4 个新字段留空但不判 invalid，8 个输入仍全部渲染。
+      expect(numberInputs().map((input) => input.value)).toEqual([
+        '12',
+        '8',
+        '10',
+        '20',
+        '',
+        '',
+        '',
+        '',
+      ])
+      expect(host.textContent ?? '').not.toContain(zh['admin.error.invalid'])
+
+      // 直接保存旧行：只下发既有 4 键（改了一键），缺失的 3 键不写入 payload，revision 照常 CAS。
+      await setInput(numberInputs()[0]!, '20')
+      await clickSave()
+      expect(saves).toHaveLength(1)
+      expect(saves[0]?.scope).toBe('agent.policy')
+      expect(saves[0]?.expectedRevision).toBe(3)
+      expect(saves[0]?.draft).toEqual({
+        max_steps_per_turn: 20,
+        max_tool_calls_per_step: 8,
+        max_queue_per_session: 10,
+        max_queue_per_user: 20,
+      })
+      for (const omitted of [
+        'max_tokens_per_step',
+        'max_cost_microcredits',
+        'context_window',
+        'max_read_calls_per_run',
+      ]) {
+        expect(saves[0]?.draft).not.toHaveProperty(omitted)
+      }
+      expect(host.textContent ?? '').toContain(zh['admin.form.saveSuccess'])
+
+      // 已保存的 allowEmpty 字段被显式清空时同样不下发该键，由后端回落默认。
+      await setInput(numberInputs()[3]!, '')
+      expect(host.textContent ?? '').not.toContain(zh['admin.error.invalid'])
+      await clickSave()
+      expect(saves).toHaveLength(2)
+      expect(saves[1]?.draft).toEqual({
+        max_steps_per_turn: 12,
+        max_tool_calls_per_step: 8,
+        max_queue_per_session: 10,
+      })
+      expect(saves[1]?.draft).not.toHaveProperty('max_queue_per_user')
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+    }
+  })
+
+  test('/admin/settings/agent 旧 7 字段 agent.policy 行：max_read_calls_per_run 留空显示且不下发 0，可填整数保存', async () => {
+    const { act, createElement } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { MemoryRouter } = await import('react-router-dom')
+    const { initI18n, changeLocale } = await import('@/i18n')
+    const { DeviceProvider } = await import('@/shared/device/device-context')
+    const { createFakeDevicePorts } = await import('@/foundation/device')
+    const { createUnavailableAdminPorts } = await import('../api/unavailable-ports')
+    const { AdminPage } = await import('./admin-page')
+    const zh = (await import('../messages/zh-CN')).default
+
+    await initI18n()
+    await changeLocale('zh-CN')
+
+    // 已落库的旧 7 字段 agent.policy：第 8 字段缺省（后端回落默认 20），读回时应留空而不是显示 0。
+    const legacyRow = {
+      max_steps_per_turn: 12,
+      max_tool_calls_per_step: 8,
+      max_queue_per_session: 10,
+      max_queue_per_user: 20,
+      max_tokens_per_step: 4096,
+      max_cost_microcredits: 50000,
+      context_window: 131072,
+      revision: 11,
+    }
+    const saves: Array<{
+      scope: string
+      draft: Record<string, unknown>
+      expectedRevision: number | Record<string, number> | undefined
+    }> = []
+    const ports = {
+      ...createUnavailableAdminPorts(),
+      getPolicySetting: async (scope: string) =>
+        scope === 'agent.policy' ? { ...legacyRow } : null,
+      savePolicySetting: async (
+        scope: string,
+        draft: Record<string, unknown>,
+        expectedRevision?: number | Record<string, number>,
+      ) => {
+        saves.push({ scope, draft: { ...draft }, expectedRevision })
+        return { ok: true as const, key: scope, revision: 12 }
+      },
+    }
+
+    const host = win.document.createElement('div')
+    win.document.body.appendChild(host)
+    const root = createRoot(host as unknown as HTMLDivElement)
+    await act(async () => {
+      root.render(
+        createElement(
+          DeviceProvider,
+          { ports: createFakeDevicePorts() },
+          createElement(
+            MemoryRouter,
+            { initialEntries: ['/admin/settings/agent'] },
+            createElement(AdminPage, { ports }),
+          ),
+        ),
+      )
+    })
+    const flush = async () => {
+      await act(async () => {
+        for (let i = 0; i < 8; i += 1) await Promise.resolve()
+      })
+    }
+    await flush()
+
+    const numberInputs = () =>
+      Array.from(host.querySelectorAll('input[inputmode="decimal"]')) as unknown as HTMLInputElement[]
+    const saveButton = () =>
+      Array.from(host.querySelectorAll('button')).find(
+        (button) => button.textContent?.trim() === zh['admin.common.save'],
+      ) as HTMLButtonElement | undefined
+    const setInput = async (input: HTMLInputElement, value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value')!.set!
+      await act(async () => {
+        setter.call(input, value)
+        input.dispatchEvent(new win.Event('input', { bubbles: true }) as unknown as Event)
+      })
+      await flush()
+    }
+    const clickSave = async () => {
+      const button = saveButton()
+      expect(button).toBeDefined()
+      expect(button?.disabled).toBe(false)
+      await act(async () => {
+        button?.dispatchEvent(new win.MouseEvent('click', { bubbles: true }) as unknown as Event)
+      })
+      await flush()
+    }
+
+    try {
+      // 第 8 字段留空（不是 0），标签与范围 / 默认值提示可见，整份草稿不判 invalid。
+      expect(numberInputs().map((input) => input.value)).toEqual([
+        '12',
+        '8',
+        '10',
+        '20',
+        '4096',
+        '50000',
+        '131072',
+        '',
+      ])
+      const text = host.textContent ?? ''
+      expect(text).toContain(zh['admin.field.agent.maxReadCallsPerRun'])
+      expect(text).toContain(zh['admin.field.agent.maxReadCallsPerRun.hint'])
+      expect(text).not.toContain(zh['admin.error.invalid'])
+      expect(text).not.toContain(zh['admin.error.range'])
+
+      // 直接保存旧 7 字段行：max_read_calls_per_run 不下发（不写 0），由后端回落默认 20。
+      await clickSave()
+      expect(saves).toHaveLength(1)
+      expect(saves[0]?.scope).toBe('agent.policy')
+      expect(saves[0]?.expectedRevision).toBe(11)
+      expect(saves[0]?.draft).toEqual({
+        max_steps_per_turn: 12,
+        max_tool_calls_per_step: 8,
+        max_queue_per_session: 10,
+        max_queue_per_user: 20,
+        max_tokens_per_step: 4096,
+        max_cost_microcredits: 50000,
+        context_window: 131072,
+      })
+      expect(saves[0]?.draft).not.toHaveProperty('max_read_calls_per_run')
+      expect(Object.values(saves[0]?.draft ?? {})).not.toContain(0)
+      expect(host.textContent ?? '').toContain(zh['admin.form.saveSuccess'])
+
+      // 小数 / 非整数被校验拦截：显示错误且不提交；改成整数 50 后可保存并进入 wire 载荷。
+      await setInput(numberInputs()[7]!, '20.5')
+      expect(host.textContent ?? '').toContain(zh['admin.error.invalid'])
+      await clickSave()
+      expect(saves).toHaveLength(1)
+
+      await setInput(numberInputs()[7]!, '50')
+      expect(host.textContent ?? '').not.toContain(zh['admin.error.invalid'])
+      await clickSave()
+      expect(saves).toHaveLength(2)
+      expect(saves[1]?.scope).toBe('agent.policy')
+      expect(saves[1]?.expectedRevision).toBe(11)
+      expect(saves[1]?.draft).toEqual({
+        max_steps_per_turn: 12,
+        max_tool_calls_per_step: 8,
+        max_queue_per_session: 10,
+        max_queue_per_user: 20,
+        max_tokens_per_step: 4096,
+        max_cost_microcredits: 50000,
+        context_window: 131072,
+        max_read_calls_per_run: 50,
+      })
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
       host.remove()
     }
   })

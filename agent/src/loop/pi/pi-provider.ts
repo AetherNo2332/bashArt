@@ -405,6 +405,8 @@ export interface PiRunSessionOptions {
   workRoot: string;
   /** Optional runtime-only system prompt; never part of the frozen wire snapshot. */
   systemPrompt?: string;
+  /** Optional runtime-only current-policy tool-call ceiling; never part of the frozen snapshot. */
+  maxToolCallsPerStep?: number;
   createModelStream?: PiModelStreamFactory;
   host?: PiSessionHost;
   /** Context usage percentage that triggers one confirmed native compaction. */
@@ -435,6 +437,7 @@ export class PiRunSession implements RunSession {
       workRoot: options.workRoot,
       provider,
       ...(options.systemPrompt !== undefined ? { systemPrompt: options.systemPrompt } : {}),
+      ...(options.maxToolCallsPerStep !== undefined ? { maxToolCallsPerStep: options.maxToolCallsPerStep } : {}),
       ...(options.approvalPollMs !== undefined ? { approvalPollMs: options.approvalPollMs } : {}),
     };
     this.inner = new HostLoopSession(hostOptions);

@@ -20,6 +20,7 @@ import {
   verifyAgentData,
   type AgentDataDump,
 } from '../src/store/index.js';
+import { LATEST_SCHEMA_VERSION, MIGRATIONS } from '../migrations/index.js';
 import { expectCode, unique } from './store-helpers.js';
 
 function tempDir(): string {
@@ -34,14 +35,14 @@ test('migrations: 12 tables + Node tables, ledger, idempotent repeat, status and
     try {
       const before = await schemaStatus(db);
       assert.equal(before.currentVersion, null);
-      assert.deepEqual(before.pending, ['0001', '0002', '0003']);
+      assert.deepEqual(before.pending, ['0001', '0002', '0003', '0004']);
       await expectCode(assertSchemaCurrent(db), 'invalid');
       await expectCode(createAgentStore({ db, ownerGate: () => true, runOccupancy: () => false }), 'invalid');
 
       const first = await applyMigrations(db);
-      assert.deepEqual(first.applied, ['0001', '0002', '0003']);
+      assert.deepEqual(first.applied, ['0001', '0002', '0003', '0004']);
       assert.deepEqual(first.skipped, []);
-      assert.equal(first.currentVersion, '0003');
+      assert.equal(first.currentVersion, '0004');
       const tables = await db.query<{ name: string }>(`SELECT name FROM sqlite_master WHERE type='table' ORDER BY name`);
       const names = tables.map((row) => row.name);
       for (const table of [
@@ -70,19 +71,19 @@ test('migrations: 12 tables + Node tables, ledger, idempotent repeat, status and
 
       const second = await applyMigrations(db);
       assert.deepEqual(second.applied, []);
-      assert.deepEqual(second.skipped, ['0001', '0002', '0003']);
-      assert.equal(second.currentVersion, '0003');
+      assert.deepEqual(second.skipped, ['0001', '0002', '0003', '0004']);
+      assert.equal(second.currentVersion, '0004');
 
       const status = await schemaStatus(db);
-      assert.equal(status.currentVersion, '0003');
-      assert.equal(status.latestVersion, '0003');
+      assert.equal(status.currentVersion, '0004');
+      assert.equal(status.latestVersion, '0004');
       assert.deepEqual(status.pending, []);
       assert.deepEqual(status.checksumMismatches, []);
-      assert.equal(status.applied.length, 3);
+      assert.equal(status.applied.length, 4);
       assert.equal(status.applied[0]!.source, 'node');
-      assert.equal(await assertSchemaCurrent(db).then((s) => s.currentVersion), '0003');
+      assert.equal(await assertSchemaCurrent(db).then((s) => s.currentVersion), '0004');
       const meta = await db.query<{ key: string; value: string }>(`SELECT key, value FROM agent_meta ORDER BY key`);
-      assert.equal(meta.find((m) => m.key === 'schema_version')?.value, '0003');
+      assert.equal(meta.find((m) => m.key === 'schema_version')?.value, '0004');
       assert.equal(meta.find((m) => m.key === 'schema_source')?.value, 'node');
     } finally {
       await db.close();
@@ -339,15 +340,15 @@ test('migration CLI: up twice, status, export/import and runtime-credential refu
     let result = runCli(['up'], { ...envBase, BASHART_AGENT_MIGRATION_SQLITE_PATH: path });
     assert.equal(result.status, 0, result.stderr);
     const first = JSON.parse(result.stdout.trim()) as { applied: string[]; currentVersion: string };
-    assert.deepEqual(first.applied, ['0001', '0002', '0003']);
-    assert.equal(first.currentVersion, '0003');
+    assert.deepEqual(first.applied, ['0001', '0002', '0003', '0004']);
+    assert.equal(first.currentVersion, '0004');
     result = runCli(['up'], { ...envBase, BASHART_AGENT_MIGRATION_SQLITE_PATH: path });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual((JSON.parse(result.stdout.trim()) as { applied: string[] }).applied, []);
     result = runCli(['status'], { ...envBase, BASHART_AGENT_MIGRATION_SQLITE_PATH: path });
     assert.equal(result.status, 0, result.stderr);
     const status = JSON.parse(result.stdout.trim()) as { currentVersion: string; pending: string[] };
-    assert.equal(status.currentVersion, '0003');
+    assert.equal(status.currentVersion, '0004');
     assert.deepEqual(status.pending, []);
 
     // Seed a session through the library, then export via the CLI.
@@ -407,4 +408,137 @@ test('AgentStoreError codes map to the frozen platform error vocabulary', async 
   assert.equal(isAgentStoreError(error), true);
   assert.equal(error.retryable, false);
   assert.equal(JSON.stringify(error).includes('x'), false); // message is not enumerable JSON
+});
+
+test('skill_versions_json migration: upgrades a 0003 database in place, defaults old rows and is idempotent across reopen', async () => {
+  const dir = tempDir();
+  const path = join(dir, 'upgrade.sqlite');
+  try {
+    // Build the previous (0003) schema and seed an old message/run row.
+    const oldDb = createSqliteDb(path);
+    try {
+      await applyMigrations(oldDb, { migrations: MIGRATIONS.filter((m) => m.version !== '0004') });
+      const oldStatus = await schemaStatus(oldDb);
+      assert.equal(oldStatus.currentVersion, '0003');
+      assert.deepEqual(oldStatus.pending, ['0004']);
+      const stamp = '2026-12-26T00:00:00.000000000Z';
+      await oldDb.run(
+        `INSERT INTO agent_sessions (id, user_id, scope_type, scope_id, definition_id, definition_version, created_at, updated_at)
+         VALUES (?,?,?,?,?,?,?,?)`,
+        ['sess-old', 'alice', 'drama', 'work_1', 'platform.agent', 1, stamp, stamp],
+      );
+      await oldDb.run(
+        `INSERT INTO agent_messages (id, session_id, user_id, text, created_at, updated_at) VALUES (?,?,?,?,?,?)`,
+        ['msg-old', 'sess-old', 'alice', 'old message', stamp, stamp],
+      );
+      await oldDb.run(
+        `INSERT INTO agent_runs (id, session_id, user_id, scope_type, scope_id, message_id, created_at, updated_at)
+         VALUES (?,?,?,?,?,?,?,?)`,
+        ['run-old', 'sess-old', 'alice', 'drama', 'work_1', 'msg-old', stamp, stamp],
+      );
+      const upgrade = await applyMigrations(oldDb);
+      assert.deepEqual(upgrade.applied, ['0004']);
+      assert.deepEqual(upgrade.skipped, ['0001', '0002', '0003']);
+      assert.equal(upgrade.currentVersion, LATEST_SCHEMA_VERSION);
+
+      for (const table of ['agent_messages', 'agent_runs']) {
+        const columns = (await oldDb.query<{ name: string }>(`PRAGMA table_info(${table})`)).map((row) => row.name);
+        assert.equal(columns.includes('skill_versions_json'), true, `missing ${table}.skill_versions_json`);
+      }
+      const oldMessage = await oldDb.query<{ text: string; skill_versions_json: string; skill_ids_json: string }>(
+        `SELECT text, skill_versions_json, skill_ids_json FROM agent_messages WHERE id='msg-old'`,
+      );
+      assert.equal(oldMessage[0]!.text, 'old message');
+      assert.equal(oldMessage[0]!.skill_versions_json, '{}');
+      assert.equal(oldMessage[0]!.skill_ids_json, '[]');
+      const oldRun = await oldDb.query<{ skill_versions_json: string }>(
+        `SELECT skill_versions_json FROM agent_runs WHERE id='run-old'`,
+      );
+      assert.equal(oldRun[0]!.skill_versions_json, '{}');
+
+      const again = await applyMigrations(oldDb);
+      assert.deepEqual(again.applied, []);
+      assert.deepEqual(again.skipped, ['0001', '0002', '0003', '0004']);
+    } finally {
+      await oldDb.close();
+    }
+
+    // Reopen: the schema stays current and applying again is a no-op.
+    const reopened = createSqliteDb(path);
+    try {
+      const status = await assertSchemaCurrent(reopened);
+      assert.equal(status.currentVersion, LATEST_SCHEMA_VERSION);
+      const replay = await applyMigrations(reopened);
+      assert.deepEqual(replay.applied, []);
+      assert.equal(replay.skipped.length, 4);
+    } finally {
+      await reopened.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('frozen skill_versions_json persists through message/run creation, send replay and a store restart', async () => {
+  const dir = tempDir();
+  const path = join(dir, 'frozen.sqlite');
+  let db: ReturnType<typeof createSqliteDb> | null = null;
+  let store: Awaited<ReturnType<typeof createAgentStore>> | null = null;
+  try {
+    db = createSqliteDb(path);
+    await applyMigrations(db);
+    store = await createAgentStore({ db, ownerGate: () => true, runOccupancy: () => false });
+    const versionsJson = '{"skill-a":"ver-a-1","skill-b":"ver-b-2"}';
+    const sendInput = {
+      ownerUserId: 'alice',
+      idempotencyKey: 'freeze-key',
+      fingerprint: 'freeze-fp',
+      text: 'pinned message',
+      scopeType: 'drama',
+      scopeId: 'work_1',
+      definitionId: 'platform.agent',
+      definitionVersion: 1,
+      skillIdsJson: JSON.stringify(['skill-a', 'skill-b']),
+      skillVersionsJson: versionsJson,
+    } as const;
+    const send = await store.sessions.sendFirst(sendInput);
+    const message = await store.sessions.getMessage('alice', send.messageId);
+    assert.equal(message.skillIdsJson, '["skill-a","skill-b"]');
+    assert.equal(message.skillVersionsJson, versionsJson);
+
+    await store.sessions.claimQueuedMessage('alice', send.sessionId, send.messageId, send.revision);
+    const runId = unique('run-frozen');
+    const run = await store.runs.startRunForMessage({
+      runId,
+      ownerUserId: 'alice',
+      sessionId: send.sessionId,
+      messageId: send.messageId,
+    });
+    assert.equal(run.skillVersionsJson, versionsJson, 'run copies the message pins atomically');
+    await store.close();
+    store = null;
+    db = null;
+
+    // Restart: reopen the same file, re-apply migrations (no-op), replay the send
+    // and read the run back; the frozen pins are unchanged.
+    db = createSqliteDb(path);
+    store = await createAgentStore({ db, ownerGate: () => true, runOccupancy: () => false });
+    const applied = await applyMigrations(db);
+    assert.deepEqual(applied.applied, []);
+    const replay = await store.sessions.sendFirst(sendInput);
+    assert.equal(replay.replayed, true);
+    assert.equal(replay.messageId, send.messageId);
+    const messageAfter = await store.sessions.getMessage('alice', send.messageId);
+    assert.equal(messageAfter.skillVersionsJson, versionsJson);
+    const runAfter = await store.runs.getRun('alice', runId);
+    assert.equal(runAfter.skillVersionsJson, versionsJson);
+    assert.ok(runAfter.skillIdsJson.includes('skill-a'));
+    await store.close();
+    store = null;
+    db = null;
+  } finally {
+    await store?.close().catch(() => undefined);
+    await db?.close().catch(() => undefined);
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

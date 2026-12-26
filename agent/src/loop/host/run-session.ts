@@ -54,6 +54,8 @@ export interface HostLoopSessionOptions {
   provider: LoopProvider;
   /** Optional runtime-only system prompt; never part of the frozen snapshot. */
   systemPrompt?: string;
+  /** Optional runtime-only current-policy tool-call ceiling; never part of the frozen snapshot. */
+  maxToolCallsPerStep?: number;
   approvalPollMs?: number;
 }
 
@@ -320,22 +322,29 @@ export class HostLoopSession implements RunSession {
       return failedOutcome(error);
     }
 
-    const modelTurnHost = createHostModelTurn({
-      bridge,
-      lease,
-      snapshot,
-      signal: this.sessionSignal!,
-      firstStepIndex: assistantTurnsOnBranch(plan),
-      ...(systemPrompt !== undefined ? { systemPrompt } : {}),
-      ...(this.outbox ? { events: this.outbox } : {}),
-      ...(this.tools
-        ? {
-            onToolCalls: (stepId: string, stepIndex: number, calls: import("../../frames.js").ToolCall[]) =>
-              this.tools?.registerModelToolCalls(stepId, stepIndex, calls),
-          }
-        : {}),
-      reasoningLevel: snapshot.reasoning_level,
-    });
+    const modelTurnHost = createHostModelTurn(
+      {
+        bridge,
+        lease,
+        snapshot,
+        signal: this.sessionSignal!,
+        firstStepIndex: assistantTurnsOnBranch(plan),
+        ...(systemPrompt !== undefined ? { systemPrompt } : {}),
+        ...(this.outbox ? { events: this.outbox } : {}),
+        ...(this.tools
+          ? {
+              onToolCalls: (stepId: string, stepIndex: number, calls: import("../../frames.js").ToolCall[]) =>
+                this.tools?.registerModelToolCalls(stepId, stepIndex, calls),
+            }
+          : {}),
+        reasoningLevel: snapshot.reasoning_level,
+      },
+      {
+        ...(this.options.maxToolCallsPerStep !== undefined
+          ? { maxToolCallsPerStep: this.options.maxToolCallsPerStep }
+          : {}),
+      },
+    );
     this.modelTurnHost = modelTurnHost;
 
     const host: LoopHost = {

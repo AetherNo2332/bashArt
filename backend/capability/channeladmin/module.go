@@ -35,7 +35,7 @@ func New(deps api.Deps) (*Module, error) {
 	if deps.Store == nil || deps.Audit == nil || deps.Now == nil || deps.NewID == nil {
 		return nil, fmt.Errorf("channeladmin: Store, Audit, Now and NewID are required")
 	}
-	ch, err := channels.New(channels.Deps{AllowInsecure: deps.AllowInsecureBaseURL, AllowedProxyHosts: deps.AllowedProxyHosts})
+	ch, err := channels.New(channels.Deps{AllowInsecure: deps.AllowInsecureBaseURL, AllowPrivate: deps.AllowPrivateBaseURL, AllowedProxyHosts: deps.AllowedProxyHosts})
 	if err != nil {
 		return nil, err
 	}

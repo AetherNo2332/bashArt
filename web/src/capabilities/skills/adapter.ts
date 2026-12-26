@@ -13,7 +13,6 @@ import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/ht
 import type {
   AdminSkillPage,
   AdminSkillPageWire,
-  AdminSkillStatusRequest,
   AgentSkillDefaultDTO,
   AgentSkillDefaultInput,
   AgentSkillDefaultInputWire,
@@ -29,7 +28,12 @@ import type {
   CurationRootWire,
   CurationSnapshotDTO,
   CurationSnapshotWire,
+  InspectSkillZipBundleRequest,
   InstallSkillRequest,
+  InstallSkillZipBundleRequest,
+  InstallSkillZipBundleResultDTO,
+  InstallSkillZipBundleResultWire,
+  InstallSkillZipRequest,
   ListAdminSkillsQuery,
   ListSkillsQuery,
   ResolvedSkillDTO,
@@ -60,9 +64,16 @@ import type {
   SkillSummaryWire,
   SkillVersionDTO,
   SkillVersionWire,
+  SkillZipBundleInstallItemDTO,
+  SkillZipBundleInstallItemWire,
+  SkillZipBundleItemDTO,
+  SkillZipBundleItemWire,
+  SkillZipBundlePreviewDTO,
+  SkillZipBundlePreviewWire,
   UpdateAgentSkillDefaultsRequest,
   UpdateCurationRequest,
   UpdateSkillRequest,
+  UpdateSkillStatusRequest,
   UserSkillStateDTO,
   UserSkillStateWire,
 } from './contracts'
@@ -179,6 +190,7 @@ function summaryFromWire(wire: SkillSummaryWire): SkillSummaryDTO {
     id: wire.id,
     slug: wire.slug,
     ownerUserId: wire.owner_user_id,
+    authorName: wire.author_name ?? '',
     scope: wire.scope,
     name: wire.name,
     summary: wire.summary,
@@ -288,12 +300,14 @@ function resolvedFromWire(wire: ResolvedSkillWire): ResolvedSkillDTO {
     slug: wire.slug,
     name: wire.name,
     summary: wire.summary,
+    categoryId: wire.category_id ?? '',
     scope: wire.scope,
     source: wire.source,
     versionId: wire.version_id,
     versionLabel: wire.version_label,
     entryPath: wire.entry_path,
     instructions: wire.instructions,
+    files: wire.files ?? [],
     bytes: wire.bytes,
     estimatedTokens: wire.estimated_tokens,
     sortOrder: wire.sort_order,
@@ -306,6 +320,43 @@ function resolvedSnapshotFromWire(wire: ResolvedSkillsSnapshotWire): ResolvedSki
     items: (wire.items ?? []).map(resolvedFromWire),
     totalBytes: wire.total_bytes,
     estimatedTokens: wire.estimated_tokens,
+  }
+}
+
+function zipBundleItemFromWire(wire: SkillZipBundleItemWire): SkillZipBundleItemDTO {
+  return {
+    path: wire.path,
+    name: wire.name,
+    slug: wire.slug,
+    summary: wire.summary,
+    fileCount: wire.file_count,
+    totalBytes: wire.total_bytes,
+    valid: wire.valid === true,
+    error: wire.error ?? '',
+  }
+}
+
+function zipBundlePreviewFromWire(wire: SkillZipBundlePreviewWire): SkillZipBundlePreviewDTO {
+  return { items: (wire.items ?? []).map(zipBundleItemFromWire) }
+}
+
+function zipBundleInstallItemFromWire(
+  wire: SkillZipBundleInstallItemWire,
+): SkillZipBundleInstallItemDTO {
+  return {
+    ...zipBundleItemFromWire(wire),
+    skillId: wire.skill_id ?? '',
+    success: wire.success === true,
+  }
+}
+
+function zipBundleInstallResultFromWire(
+  wire: InstallSkillZipBundleResultWire,
+): InstallSkillZipBundleResultDTO {
+  return {
+    items: (wire.items ?? []).map(zipBundleInstallItemFromWire),
+    succeeded: wire.succeeded,
+    failed: wire.failed,
   }
 }
 
@@ -600,6 +651,61 @@ export function createSkillsAdapter(deps: SkillsAdapterDeps): SkillsAdapter {
       })
     },
 
+    installSkillZip(input: InstallSkillZipRequest, signal?: AbortSignal): Promise<SkillDetailDTO> {
+      return run(async () => {
+        const form = new FormData()
+        form.append('file', input.file, input.filename ?? 'skill.zip')
+        if (input.name) form.append('name', input.name)
+        if (input.summary) form.append('summary', input.summary)
+        if (input.slug) form.append('slug', input.slug)
+        if (input.path) form.append('path', input.path)
+        if (input.categoryId) form.append('category_id', input.categoryId)
+        const wire = await requestJson<SkillDetailWire>(
+          joinUrl(baseUrl, '/skills/install/zip'),
+          { method: 'POST', credentials: 'include', body: form, signal },
+          fetchImpl,
+        )
+        return detailFromWire(wire)
+      })
+    },
+
+    inspectSkillZipBundle(
+      input: InspectSkillZipBundleRequest,
+      signal?: AbortSignal,
+    ): Promise<SkillZipBundlePreviewDTO> {
+      return run(async () => {
+        const form = new FormData()
+        form.append('file', input.file, input.filename ?? 'skill.zip')
+        if (input.path) form.append('path', input.path)
+        const wire = await requestJson<SkillZipBundlePreviewWire>(
+          joinUrl(baseUrl, '/skills/install/zip/bundle/inspect'),
+          { method: 'POST', credentials: 'include', body: form, signal },
+          fetchImpl,
+        )
+        return zipBundlePreviewFromWire(wire)
+      })
+    },
+
+    installSkillZipBundle(
+      input: InstallSkillZipBundleRequest,
+      signal?: AbortSignal,
+    ): Promise<InstallSkillZipBundleResultDTO> {
+      return run(async () => {
+        const form = new FormData()
+        form.append('file', input.file, input.filename ?? 'skill.zip')
+        for (const path of input.paths) form.append('paths', path)
+        if (input.path) form.append('path', input.path)
+        if (input.categoryId) form.append('category_id', input.categoryId)
+        for (const tag of input.tags ?? []) form.append('tags', tag)
+        const wire = await requestJson<InstallSkillZipBundleResultWire>(
+          joinUrl(baseUrl, '/skills/install/zip/bundle/install'),
+          { method: 'POST', credentials: 'include', body: form, signal },
+          fetchImpl,
+        )
+        return zipBundleInstallResultFromWire(wire)
+      })
+    },
+
     favoriteSkill(skillId: string, signal?: AbortSignal): Promise<UserSkillStateDTO> {
       return run(async () => {
         const wire = await sendJson<UserSkillStateWire>(
@@ -700,6 +806,20 @@ export function createSkillsAdapter(deps: SkillsAdapterDeps): SkillsAdapter {
       })
     },
 
+    readSkillVersionFiles(
+      skillId: string,
+      versionId: string,
+      signal?: AbortSignal,
+    ): Promise<SaveSkillFilesResultDTO> {
+      return run(async () => {
+        const wire = await getJson<SaveSkillFilesResultWire>(
+          `/skills/${encodeURIComponent(skillId)}/versions/${encodeURIComponent(versionId)}/files`,
+          signal,
+        )
+        return saveFilesResultFromWire(wire)
+      })
+    },
+
     saveSkillFiles(
       skillId: string,
       input: SaveSkillFilesRequest,
@@ -713,6 +833,24 @@ export function createSkillsAdapter(deps: SkillsAdapterDeps): SkillsAdapter {
           signal,
         )
         return saveFilesResultFromWire(wire)
+      })
+    },
+
+    updateSkillStatus(
+      skillId: string,
+      input: UpdateSkillStatusRequest,
+      signal?: AbortSignal,
+    ): Promise<SkillSummaryDTO> {
+      const body: Record<string, unknown> = { status: input.status }
+      if (input.expectedRevision !== undefined) body.expected_revision = input.expectedRevision
+      return run(async () => {
+        const wire = await sendJson<SkillSummaryWire>(
+          'PUT',
+          `/skills/${encodeURIComponent(skillId)}/status`,
+          body,
+          signal,
+        )
+        return summaryFromWire(wire)
       })
     },
 
@@ -780,7 +918,7 @@ export function createSkillsAdapter(deps: SkillsAdapterDeps): SkillsAdapter {
 
     updateAdminSkillStatus(
       skillId: string,
-      input: AdminSkillStatusRequest,
+      input: UpdateSkillStatusRequest,
       signal?: AbortSignal,
     ): Promise<SkillSummaryDTO> {
       const body: Record<string, unknown> = { status: input.status }

@@ -168,6 +168,7 @@ export class RunsStore {
       status: 'queued';
       model: string;
       skillIdsJson: string;
+      skillVersionsJson: string;
       budgetMicrocredits: number;
       definitionId: string;
       definitionVersion: number;
@@ -177,11 +178,11 @@ export class RunsStore {
   ): Promise<void> {
     await tx.run(
       `INSERT INTO agent_runs
-       (id, session_id, user_id, scope_type, scope_id, message_id, status, model, skill_ids_json,
+       (id, session_id, user_id, scope_type, scope_id, message_id, status, model, skill_ids_json, skill_versions_json,
         budget_microcredits, definition_id, definition_version, latest_seq, event_count, confirmed_seq,
         cleanup_pending, error_code, error_message, error_retryable, created_at, updated_at,
         started_at, completed_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         input.id,
         input.sessionId,
@@ -192,6 +193,7 @@ export class RunsStore {
         input.status,
         input.model,
         input.skillIdsJson,
+        input.skillVersionsJson,
         input.budgetMicrocredits,
         input.definitionId,
         input.definitionVersion,
@@ -232,6 +234,10 @@ export class RunsStore {
     if (input.snapshotJson !== undefined) {
       snapshotJson = validateJsonText(input.snapshotJson, 'snapshotJson');
     }
+    let skillVersionsJson = '{}';
+    if (input.skillVersionsJson !== undefined && input.skillVersionsJson.trim() !== '') {
+      skillVersionsJson = validateJsonText(input.skillVersionsJson, 'skillVersionsJson');
+    }
     const id = input.id ?? (await this.ctx.newId());
     if (snapshotJson !== '') {
       this.assertSnapshotBelongs(snapshotJson, id, input.sessionId);
@@ -254,6 +260,7 @@ export class RunsStore {
           status: 'queued',
           model: input.model ?? '',
           skillIdsJson: input.skillIdsJson && input.skillIdsJson.trim() !== '' ? input.skillIdsJson : '[]',
+          skillVersionsJson,
           budgetMicrocredits: input.budgetMicrocredits ?? 0,
           definitionId: input.definitionId,
           definitionVersion: input.definitionVersion,
@@ -464,6 +471,12 @@ export class RunsStore {
           : message.skillIdsJson !== ''
             ? message.skillIdsJson
             : '[]';
+      const skillVersionsJson =
+        input.skillVersionsJson !== undefined && input.skillVersionsJson.trim() !== ''
+          ? validateJsonText(input.skillVersionsJson, 'skillVersionsJson')
+          : message.skillVersionsJson !== undefined && message.skillVersionsJson.trim() !== ''
+            ? message.skillVersionsJson
+            : '{}';
       const budget =
         input.budgetMicrocredits !== undefined && input.budgetMicrocredits !== 0
           ? input.budgetMicrocredits
@@ -479,6 +492,7 @@ export class RunsStore {
           status: 'queued',
           model: input.model !== undefined && input.model !== '' ? input.model : message.modelId,
           skillIdsJson: skillIds,
+          skillVersionsJson,
           budgetMicrocredits: budget,
           definitionId: session.definitionId,
           definitionVersion: session.definitionVersion,

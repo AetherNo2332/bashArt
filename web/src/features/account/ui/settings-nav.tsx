@@ -1,3 +1,18 @@
+import {
+  Activity,
+  Brain,
+  Cpu,
+  FolderKanban,
+  HardDrive,
+  MessageSquare,
+  Plug,
+  SlidersHorizontal,
+  Sparkles,
+  User,
+  Wallet,
+  Workflow,
+  type LucideIcon,
+} from 'lucide-react'
 import type { MessageKey } from '@/i18n'
 import { useT } from '@/i18n/react'
 import { cn } from '@/shared/ui/cn'
@@ -31,9 +46,25 @@ const SECTION_LABELS: Record<SettingSectionId, MessageKey> = {
   diagnostics: 'account.section.diagnostics',
 }
 
+const SECTION_ICONS: Record<SettingSectionId, LucideIcon> = {
+  profile: User,
+  wallet: Wallet,
+  preferences: SlidersHorizontal,
+  models: Cpu,
+  prompts: Sparkles,
+  'agent-memory': Brain,
+  channels: Plug,
+  runninghub: Workflow,
+  storage: HardDrive,
+  'ark-assets': FolderKanban,
+  feedbacks: MessageSquare,
+  diagnostics: Activity,
+}
+
 /**
- * 设置左侧导航：四组分组 + 门控过滤。分组可见性由 flags 派生，
- * 当前分组高亮随深链 section 同步；不做路由跳转之外的业务动作。
+ * 设置左侧浮动导航轨：
+ * - 去除通高灰底盒子与悬空分割线，直接贴合内容自然高度并随滚动 sticky 固定；
+ * - 补齐语义图标与层级字距，窄屏回落为横向滚动分组条避免挤压右侧表单。
  */
 export function SettingsNav(props: {
   flags: AccountFeatureFlags
@@ -46,36 +77,56 @@ export function SettingsNav(props: {
   return (
     <nav
       aria-label={t('account.nav.label')}
-      className="flex w-52 shrink-0 flex-col gap-5 overflow-y-auto border-r border-line bg-surface px-3 py-4"
+      className={cn(
+        'flex shrink-0 gap-4 overflow-x-auto pb-2',
+        'md:sticky md:top-20 md:w-52 md:flex-col md:gap-5 md:self-start md:overflow-x-visible md:pb-0',
+      )}
     >
       {SECTION_GROUPS.map((group) => {
         const visible = group.sections.filter((item) => isSectionEnabled(item, flags))
         if (visible.length === 0) return null
         return (
-          <div key={group.id} role="group" aria-labelledby={`account-group-${group.id}`}>
+          <div
+            key={group.id}
+            role="group"
+            aria-labelledby={`account-group-${group.id}`}
+            className="flex shrink-0 items-center gap-1 md:flex-col md:items-stretch md:gap-0"
+          >
             <p
               id={`account-group-${group.id}`}
-              className="px-2 text-caption text-muted"
+              className="hidden px-2.5 pb-1.5 text-label font-medium tracking-[var(--ls-caps)] text-faint md:block"
             >
               {t(GROUP_LABELS[group.id])}
             </p>
-            <div className="mt-1.5 flex flex-col gap-0.5">
-              {visible.map((item) => (
-                <button
-                  key={item}
-                  type="button"
-                  aria-pressed={item === section}
-                  onClick={() => onSelect(item)}
-                  className={cn(
-                    'flex h-9 items-center rounded-md px-3 text-ui text-muted',
-                    'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
-                    'hover:bg-line-subtle hover:text-fg',
-                    item === section && 'bg-control-selected-bg text-control-selected-fg',
-                  )}
-                >
-                  {t(SECTION_LABELS[item])}
-                </button>
-              ))}
+            <div className="flex items-center gap-1 md:flex-col md:items-stretch md:gap-0.5">
+              {visible.map((item) => {
+                const Icon = SECTION_ICONS[item]
+                const active = item === section
+                return (
+                  <button
+                    key={item}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onSelect(item)}
+                    className={cn(
+                      'group flex h-8 shrink-0 items-center gap-2.5 whitespace-nowrap rounded-lg px-2.5 text-ui',
+                      'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
+                      active
+                        ? 'bg-control-selected-bg font-medium text-fg'
+                        : 'text-muted hover:bg-line-subtle hover:text-fg',
+                    )}
+                  >
+                    <Icon
+                      aria-hidden="true"
+                      className={cn(
+                        'size-4 shrink-0 stroke-[1.75] transition-colors duration-[var(--motion-dur-fast)]',
+                        active ? 'text-fg' : 'text-faint group-hover:text-muted',
+                      )}
+                    />
+                    <span>{t(SECTION_LABELS[item])}</span>
+                  </button>
+                )
+              })}
             </div>
           </div>
         )

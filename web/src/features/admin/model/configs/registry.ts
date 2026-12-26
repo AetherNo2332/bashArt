@@ -125,13 +125,92 @@ const FEATURES_FIELDS: readonly ConfigField[] = [
   { key: 'ecommerceVideoEnabled', labelKey: 'admin.field.ecommerceVideoEnabled', kind: 'switch' },
 ]
 
+/**
+ * Agent 运行策略字段，对齐 agentgateway 能力包的 `agent.policy` 文档（wire snake_case 键）。
+ * 表单 field key 即 wire 键：通用表单按 key 原样读写，不做 camelCase 翻译。
+ *
+ * 上下界镜像 `backend/capability/agentgateway/api/policy.go` 的常量（注释标出常量名，
+ * 改服务端区间时必须同步本表；前端只做即时输入范围提示，服务端 Validate 仍是裁决方）。
+ * `max_tokens_per_step` / `context_window` 是平台上限与未声明模型兜底值；旧 `defaultSkills`
+ * 等占位字段已移除，默认技能改由 `/admin/skill-curation` 的「Agent 默认技能」页维护，
+ * 链接经声明式 `hintLink` 由 ConfigForm 通用渲染。
+ * `max_read_calls_per_run` 是单次运行的文件读取调用预算（`skill.file.read`），默认 20；
+ * 旧 7 字段行缺该键时按 `allowEmpty` 留空显示，保存时不下发该键，由后端回落默认 20。
+ */
 const AGENT_FIELDS: readonly ConfigField[] = [
-  { key: 'slotCount', labelKey: 'admin.field.slotCount', kind: 'number', min: 0, max: 64 },
-  { key: 'residentEnabled', labelKey: 'admin.field.residentEnabled', kind: 'switch' },
-  { key: 'canvasLimit', labelKey: 'admin.field.canvasLimit', kind: 'number', min: 1, max: 1000 },
-  { key: 'dynamicSubagents', labelKey: 'admin.field.dynamicSubagents', kind: 'switch' },
-  { key: 'webSearch', labelKey: 'admin.field.webSearch', kind: 'switch' },
-  { key: 'defaultSkills', labelKey: 'admin.field.defaultSkills', kind: 'text', placeholderKey: 'admin.field.defaultSkills.placeholder' },
+  {
+    key: 'max_steps_per_turn',
+    labelKey: 'admin.field.agent.maxStepsPerTurn',
+    kind: 'number',
+    min: 1, // agentgatewayapi.MinMaxStepsPerTurn
+    max: 100, // agentgatewayapi.MaxMaxStepsPerTurn
+    hintKey: 'admin.field.agent.maxStepsPerTurn.hint',
+    allowEmpty: true,
+  },
+  {
+    key: 'max_tool_calls_per_step',
+    labelKey: 'admin.field.agent.maxToolCallsPerStep',
+    kind: 'number',
+    min: 1, // agentgatewayapi.MinMaxToolCallsPerStep
+    max: 64, // agentgatewayapi.MaxMaxToolCallsPerStep
+    hintKey: 'admin.field.agent.maxToolCallsPerStep.hint',
+    allowEmpty: true,
+  },
+  {
+    key: 'max_queue_per_session',
+    labelKey: 'admin.field.agent.maxQueuePerSession',
+    kind: 'number',
+    min: 1, // agentgatewayapi.MinMaxQueuePerSession
+    max: 100, // agentgatewayapi.MaxMaxQueuePerSession
+    hintKey: 'admin.field.agent.maxQueuePerSession.hint',
+    allowEmpty: true,
+  },
+  {
+    key: 'max_queue_per_user',
+    labelKey: 'admin.field.agent.maxQueuePerUser',
+    kind: 'number',
+    min: 1, // agentgatewayapi.MinMaxQueuePerUser
+    max: 200, // agentgatewayapi.MaxMaxQueuePerUser
+    hintKey: 'admin.field.agent.maxQueuePerUser.hint',
+    allowEmpty: true,
+  },
+  {
+    key: 'max_tokens_per_step',
+    labelKey: 'admin.field.agent.maxTokensPerStep',
+    kind: 'number',
+    min: 1, // agentgatewayapi.MinMaxTokensPerStep
+    max: 131072, // agentgatewayapi.MaxMaxTokensPerStep
+    hintKey: 'admin.field.agent.maxTokensPerStep.hint',
+    allowEmpty: true,
+  },
+  {
+    key: 'max_cost_microcredits',
+    labelKey: 'admin.field.agent.maxCostMicrocredits',
+    kind: 'number',
+    min: 1, // agentgatewayapi.MinMaxCostMicrocredits
+    max: 1000000000, // agentgatewayapi.MaxMaxCostMicrocredits
+    hintKey: 'admin.field.agent.maxCostMicrocredits.hint',
+    allowEmpty: true,
+  },
+  {
+    key: 'context_window',
+    labelKey: 'admin.field.agent.contextWindow',
+    kind: 'number',
+    min: 1, // agentgatewayapi.MinContextWindow
+    max: 4194304, // agentgatewayapi.MaxContextWindow
+    hintKey: 'admin.field.agent.contextWindow.hint',
+    allowEmpty: true,
+    hintLink: { to: '/admin/skill-curation?tab=defaults', labelKey: 'admin.field.agent.contextWindow.link' },
+  },
+  {
+    key: 'max_read_calls_per_run',
+    labelKey: 'admin.field.agent.maxReadCallsPerRun',
+    kind: 'number',
+    min: 1, // agentgatewayapi.MinMaxReadCallsPerRun
+    max: 200, // agentgatewayapi.MaxMaxReadCallsPerRun
+    hintKey: 'admin.field.agent.maxReadCallsPerRun.hint',
+    allowEmpty: true,
+  },
 ]
 
 /**
@@ -763,12 +842,12 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.agent.title',
     descriptionKey: 'admin.config.agent.description',
     kind: 'form',
-    // 真实缺口：agent 设置尚无后端合同，保存动作保持声明禁用。
-    gap: 'B-05',
-    gapLabelKey: 'admin.gap.B-05',
+    // agent 运行预算（agentgateway 能力包）：agent.policy 文档 8 字段（含单次运行文件读取调用预算），
+    // 通用表单按 wire 键透传读写；缺省字段留空，由后端回落默认。
     port: 'getPolicySetting',
+    policyKey: 'agent.policy',
     fields: AGENT_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
     id: 'access',

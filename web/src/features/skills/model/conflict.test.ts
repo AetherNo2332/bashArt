@@ -26,24 +26,52 @@ describe('保存冲突状态机', () => {
     expect(requestConfirm(initialConflictState(), 'adoptServer').status).toBe('idle')
   })
 
-  test('beginSubmit 登记飞行引用；非 confirming 状态不覆盖', () => {
+  test('beginSubmit 允许从 idle（普通保存）与 confirming（冲突重试）进入 submitting', () => {
+    const normal = beginSubmit(initialConflictState(), 'flight-normal')
+    expect(normal.status).toBe('submitting')
+    expect(normal.flightRef).toBe('flight-normal')
+    expect(normal.reason).toBeNull()
+
     const confirming = requestConfirm(detectConflict(initialConflictState(), 'c'), 'adoptServer')
-    const submitting = beginSubmit(confirming, 'flight-1')
-    expect(submitting.status).toBe('submitting')
-    expect(submitting.flightRef).toBe('flight-1')
-    expect(beginSubmit(initialConflictState(), 'flight-2').status).toBe('idle')
+    const retry = beginSubmit(confirming, 'flight-1')
+    expect(retry.status).toBe('submitting')
+    expect(retry.flightRef).toBe('flight-1')
+    expect(retry.reason).toBe('c')
   })
 
-  test('提交成功回 idle，失败保持 detected 供重试', () => {
-    const submitting = beginSubmit(requestConfirm(detectConflict(initialConflictState(), 'c'), 'keepDraft'), 'flight-1')
-    expect(settleSubmit(submitting, true).status).toBe('idle')
-    const failed = settleSubmit(submitting, false)
+  test('beginSubmit 拒绝在 submitting 中或 flightRef 匹配时重复提交', () => {
+    const submitting = beginSubmit(initialConflictState(), 'flight-1')
+    expect(beginSubmit(submitting, 'flight-2')).toBe(submitting)
+    expect(beginSubmit(submitting, 'flight-1')).toBe(submitting)
+
+    const detected = detectConflict(initialConflictState(), 'c')
+    expect(beginSubmit(detected, 'flight-3')).toBe(detected)
+
+    const sameFlight = { ...initialConflictState(), flightRef: 'flight-dup' }
+    expect(beginSubmit(sameFlight, 'flight-dup')).toBe(sameFlight)
+  })
+
+  test('提交成功回 idle；普通保存失败回 idle；冲突重试失败保持 detected', () => {
+    const normalSubmitting = beginSubmit(initialConflictState(), 'flight-n')
+    expect(settleSubmit(normalSubmitting, true).status).toBe('idle')
+    expect(settleSubmit(normalSubmitting, false).status).toBe('idle')
+
+    const conflictSubmitting = beginSubmit(
+      requestConfirm(detectConflict(initialConflictState(), 'c'), 'keepDraft'),
+      'flight-1',
+    )
+    expect(settleSubmit(conflictSubmitting, true).status).toBe('idle')
+    const failed = settleSubmit(conflictSubmitting, false)
     expect(failed.status).toBe('detected')
     expect(failed.flightRef).toBeNull()
+    expect(failed.reason).toBe('c')
   })
 
   test('flight ref 仅在进行中且引用匹配时视为活跃', () => {
-    const submitting = beginSubmit(requestConfirm(detectConflict(initialConflictState(), 'c'), 'exportDraft'), 'flight-1')
+    const submitting = beginSubmit(
+      requestConfirm(detectConflict(initialConflictState(), 'c'), 'exportDraft'),
+      'flight-1',
+    )
     expect(isFlightActive(submitting, 'flight-1')).toBe(true)
     expect(isFlightActive(submitting, 'flight-9')).toBe(false)
     expect(isFlightActive(initialConflictState(), 'flight-1')).toBe(false)

@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"testing"
 	"time"
 
 	"bashart/backend/capability/skills/api"
+	"bashart/backend/foundation/audit"
 	"bashart/backend/foundation/identity"
 	"bashart/backend/foundation/tx"
 )
@@ -42,6 +44,7 @@ func (fakeAuthz) Authorize(_ context.Context, p identity.Principal, req identity
 
 type fakeStore struct {
 	skills   map[string]api.SkillSummary
+	versions map[string][]api.SkillVersion
 	files    map[string][]api.SkillPackageFile
 	defaults []api.AgentSkillDefault
 	added    []string
@@ -49,13 +52,15 @@ type fakeStore struct {
 
 func newFakeStore() *fakeStore {
 	return &fakeStore{
-		skills: map[string]api.SkillSummary{},
-		files:  map[string][]api.SkillPackageFile{},
+		skills:   map[string]api.SkillSummary{},
+		versions: map[string][]api.SkillVersion{},
+		files:    map[string][]api.SkillPackageFile{},
 	}
 }
 
 func (s *fakeStore) CreateSkill(_ context.Context, sk api.SkillSummary, v api.SkillVersion, files []api.SkillPackageFile, _ func(tx.Tx) error) (api.SkillDetail, error) {
 	s.skills[sk.ID] = sk
+	s.versions[sk.ID] = append(s.versions[sk.ID], v)
 	s.files[sk.ID+"|"+v.ID] = files
 	return api.SkillDetail{SkillSummary: sk, Versions: []api.SkillVersion{v}, Files: files}, nil
 }
@@ -65,7 +70,11 @@ func (s *fakeStore) GetSkill(_ context.Context, id, _ string) (api.SkillDetail, 
 	if !ok {
 		return api.SkillDetail{}, false, nil
 	}
-	return api.SkillDetail{SkillSummary: sk, Files: s.files[id+"|"+sk.CurrentVersionID]}, true, nil
+	return api.SkillDetail{
+		SkillSummary: sk,
+		Versions:     append([]api.SkillVersion{}, s.versions[id]...),
+		Files:        s.files[id+"|"+sk.CurrentVersionID],
+	}, true, nil
 }
 
 func (s *fakeStore) GetSkillSummary(_ context.Context, id string) (api.SkillSummary, bool, error) {
@@ -73,7 +82,7 @@ func (s *fakeStore) GetSkillSummary(_ context.Context, id string) (api.SkillSumm
 	return sk, ok, nil
 }
 
-func (s *fakeStore) UpdateSkill(_ context.Context, sk api.SkillSummary, expected int64, _ func(tx.Tx) error) (api.SkillSummary, error) {
+func (s *fakeStore) UpdateSkill(_ context.Context, sk api.SkillSummary, expected int64, then func(tx.Tx) error) (api.SkillSummary, error) {
 	cur, ok := s.skills[sk.ID]
 	if !ok {
 		return api.SkillSummary{}, api.ErrNotFound
@@ -82,10 +91,15 @@ func (s *fakeStore) UpdateSkill(_ context.Context, sk api.SkillSummary, expected
 		return api.SkillSummary{}, api.ErrRevisionConflict
 	}
 	s.skills[sk.ID] = sk
+	if then != nil {
+		if err := then(nil); err != nil {
+			return api.SkillSummary{}, err
+		}
+	}
 	return sk, nil
 }
 
-func (s *fakeStore) UpdateSkillStatus(_ context.Context, id, status string, expected int64, _ time.Time, _ func(tx.Tx) error) (api.SkillSummary, error) {
+func (s *fakeStore) UpdateSkillStatus(_ context.Context, id, status string, expected int64, _ time.Time, then func(tx.Tx) error) (api.SkillSummary, error) {
 	cur, ok := s.skills[id]
 	if !ok {
 		return api.SkillSummary{}, api.ErrNotFound
@@ -96,6 +110,11 @@ func (s *fakeStore) UpdateSkillStatus(_ context.Context, id, status string, expe
 	cur.Status = status
 	cur.Revision++
 	s.skills[id] = cur
+	if then != nil {
+		if err := then(nil); err != nil {
+			return api.SkillSummary{}, err
+		}
+	}
 	return cur, nil
 }
 
@@ -105,18 +124,29 @@ func (s *fakeStore) DeleteSkill(_ context.Context, id string, _ func(tx.Tx) erro
 }
 
 func (s *fakeStore) ListSkills(_ context.Context, _ string, _ api.ListSkillsQuery) ([]api.SkillSummary, int64, api.SkillCounts, error) {
-	return nil, 0, api.SkillCounts{}, nil
+	out := s.sortedSkills()
+	return out, int64(len(out)), api.SkillCounts{}, nil
 }
 
 func (s *fakeStore) AdminListSkills(_ context.Context, _ api.AdminSkillQuery) ([]api.SkillSummary, int64, error) {
-	return nil, 0, nil
+	out := s.sortedSkills()
+	return out, int64(len(out)), nil
+}
+
+func (s *fakeStore) sortedSkills() []api.SkillSummary {
+	out := make([]api.SkillSummary, 0, len(s.skills))
+	for _, sk := range s.skills {
+		out = append(out, sk)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
 }
 
 func (s *fakeStore) ReadSkillFiles(_ context.Context, skillID, versionID string) ([]api.SkillPackageFile, error) {
 	return s.files[skillID+"|"+versionID], nil
 }
 
-func (s *fakeStore) SaveSkillFiles(_ context.Context, skillID, baseVersionID string, v api.SkillVersion, files []api.SkillPackageFile, _ time.Time, _ func(tx.Tx) error) (api.SaveSkillFilesResult, error) {
+func (s *fakeStore) SaveSkillFiles(_ context.Context, skillID, baseVersionID string, v api.SkillVersion, files []api.SkillPackageFile, updatedAt time.Time, then func(tx.Tx) error) (api.SaveSkillFilesResult, error) {
 	cur, ok := s.skills[skillID]
 	if !ok {
 		return api.SaveSkillFilesResult{}, api.ErrNotFound
@@ -124,11 +154,33 @@ func (s *fakeStore) SaveSkillFiles(_ context.Context, skillID, baseVersionID str
 	if cur.CurrentVersionID != baseVersionID {
 		return api.SaveSkillFilesResult{}, api.ErrRevisionConflict
 	}
+	var totalBytes int64
+	for _, f := range files {
+		totalBytes += f.SizeBytes
+	}
 	cur.CurrentVersionID = v.ID
+	cur.VersionLabel = v.VersionLabel
+	cur.FileCount = len(files)
+	cur.TotalBytes = totalBytes
 	cur.Revision++
+	cur.UpdatedAt = updatedAt
 	s.skills[skillID] = cur
+	s.versions[skillID] = append([]api.SkillVersion{v}, s.versions[skillID]...)
 	s.files[skillID+"|"+v.ID] = files
-	return api.SaveSkillFilesResult{SkillID: skillID, VersionID: v.ID, VersionLabel: v.VersionLabel, Revision: cur.Revision, FileCount: len(files), Files: files}, nil
+	if then != nil {
+		if err := then(nil); err != nil {
+			return api.SaveSkillFilesResult{}, err
+		}
+	}
+	return api.SaveSkillFilesResult{
+		SkillID:      skillID,
+		VersionID:    v.ID,
+		VersionLabel: v.VersionLabel,
+		Revision:     cur.Revision,
+		FileCount:    len(files),
+		TotalBytes:   totalBytes,
+		Files:        files,
+	}, nil
 }
 
 func (s *fakeStore) UpsertUserState(_ context.Context, userID, skillID string, fav, add *bool, now time.Time) (api.UserSkillState, error) {
@@ -173,6 +225,19 @@ func (r stubRemote) FetchSkill(_ context.Context, _ api.RemoteFetchRequest) (api
 	return r.pkg, r.err
 }
 
+type stubExtractor struct {
+	pkg api.RemoteSkillPackage
+	err error
+}
+
+func (e stubExtractor) ExtractZIP(_ []byte, _, _ string) (api.RemoteSkillPackage, error) {
+	return e.pkg, e.err
+}
+
+func (e stubExtractor) ExtractZIPBundle(_ []byte, _, _ string) ([]api.ZipBundlePackage, error) {
+	return nil, e.err
+}
+
 func TestInstallMarkdownAndBlank(t *testing.T) {
 	fs := newFakeStore()
 	f, err := New(Deps{
@@ -187,7 +252,7 @@ func TestInstallMarkdownAndBlank(t *testing.T) {
 	user := identity.Principal{UserID: "u1", Role: "user"}
 
 	md, err := f.Install(context.Background(), user, api.InstallSkillInput{
-		Source: api.InstallSourceMarkdown,
+		Source:  api.InstallSourceMarkdown,
 		Content: "---\nname: Lighting Guide\ndescription: Cinematic lighting rules\ntags:\n  - film\n  - light\nversion: v0.1\n---\n# Ignored Heading\nBody text.\n",
 	})
 	if err != nil {
@@ -234,6 +299,39 @@ func TestRemoteInstallRespectsFetcher(t *testing.T) {
 	}
 }
 
+func TestInstallZipRespectsExtractor(t *testing.T) {
+	user := identity.Principal{UserID: "u1", Role: "user"}
+	noExtractor, _ := New(Deps{
+		Store: newFakeStore(), Clock: fakeClock{now: time.Now()}, IDGen: &seqID{}, Authorizer: fakeAuthz{},
+	})
+	if _, err := noExtractor.InstallZip(context.Background(), user, api.InstallSkillZipInput{
+		Archive:  []byte("PK"),
+		Filename: "demo.zip",
+	}); !errors.Is(err, api.ErrUnsupported) {
+		t.Fatalf("expected ErrUnsupported, got %v", err)
+	}
+
+	withExtractor, _ := New(Deps{
+		Store: newFakeStore(), Clock: fakeClock{now: time.Now()}, IDGen: &seqID{}, Authorizer: fakeAuthz{},
+		Extractor: stubExtractor{pkg: api.RemoteSkillPackage{
+			Name:    "Uploaded ZIP Skill",
+			Summary: "From local archive",
+			Files:   []api.SkillFileInput{{Path: "SKILL.md", Content: "# Zip\n"}},
+		}},
+	})
+	got, err := withExtractor.InstallZip(context.Background(), user, api.InstallSkillZipInput{
+		Archive:    []byte("PK"),
+		Filename:   "demo.zip",
+		CategoryID: "cat-1",
+	})
+	if err != nil {
+		t.Fatalf("install zip: %v", err)
+	}
+	if got.Name != "Uploaded ZIP Skill" || got.Status != api.StatusDraft || got.Scope != api.SkillScopeUser || got.CategoryID != "cat-1" {
+		t.Fatalf("unexpected zip skill: %+v", got)
+	}
+}
+
 func TestSaveFilesRejectsTraversalAndStaleBaseVersion(t *testing.T) {
 	fs := newFakeStore()
 	f, _ := New(Deps{Store: fs, Clock: fakeClock{now: time.Now()}, IDGen: &seqID{}, Authorizer: fakeAuthz{}})
@@ -256,11 +354,12 @@ func TestSaveFilesRejectsTraversalAndStaleBaseVersion(t *testing.T) {
 	}
 }
 
-func TestResolveDeduplicatesAndSkipsDraftAndDangling(t *testing.T) {
+func TestResolveDeduplicatesAndAllowsOwnerDraftUserSkill(t *testing.T) {
 	fs := newFakeStore()
 	f, _ := New(Deps{Store: fs, Clock: fakeClock{now: time.Now()}, IDGen: &seqID{}, Authorizer: fakeAuthz{}})
 	admin := identity.Principal{UserID: "admin-1", Role: "admin"}
 	user := identity.Principal{UserID: "u1", Role: "user"}
+	other := identity.Principal{UserID: "u2", Role: "user"}
 
 	pub, err := f.Create(context.Background(), admin, api.CreateSkillInput{
 		Name: "Global Shot", Scope: api.SkillScopeMarketplace, Status: api.StatusPublished,
@@ -271,6 +370,28 @@ func TestResolveDeduplicatesAndSkipsDraftAndDangling(t *testing.T) {
 	}
 	draft, err := f.Create(context.Background(), user, api.CreateSkillInput{
 		Name: "Draft Skill", Scope: api.SkillScopeUser, Status: api.StatusDraft,
+		Files: []api.SkillFileInput{{Path: "SKILL.md", Content: "Draft instructions."}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabledUser, err := f.Create(context.Background(), user, api.CreateSkillInput{
+		Name: "Disabled Skill", Scope: api.SkillScopeUser, Status: api.StatusDisabled,
+		Files: []api.SkillFileInput{{Path: "SKILL.md", Content: "Disabled instructions."}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	marketDraft, err := f.Create(context.Background(), admin, api.CreateSkillInput{
+		Name: "Market Draft", Scope: api.SkillScopeMarketplace, Status: api.StatusDraft,
+		Files: []api.SkillFileInput{{Path: "SKILL.md", Content: "Unpublished market."}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherDraft, err := f.Create(context.Background(), other, api.CreateSkillInput{
+		Name: "Other Draft", Scope: api.SkillScopeUser, Status: api.StatusDraft,
+		Files: []api.SkillFileInput{{Path: "SKILL.md", Content: "Other user draft."}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -278,17 +399,97 @@ func TestResolveDeduplicatesAndSkipsDraftAndDangling(t *testing.T) {
 	fs.defaults = []api.AgentSkillDefault{
 		{Scope: api.DefaultScopeGlobal, SkillID: pub.ID, Enabled: true, SortOrder: 1},
 		{Scope: api.DefaultScopeDrama, SkillID: "deleted-skill", Enabled: true, SortOrder: 2},
+		{Scope: api.DefaultScopeDrama, SkillID: marketDraft.ID, Enabled: true, SortOrder: 3},
 	}
-	fs.added = []string{pub.ID, draft.ID}
+	fs.added = []string{pub.ID, draft.ID, disabledUser.ID, marketDraft.ID, otherDraft.ID}
 
 	snap, err := f.Resolve(context.Background(), user, api.DefaultScopeDrama)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if len(snap.Items) != 1 || snap.Items[0].SkillID != pub.ID || snap.Items[0].Source != api.ResolvedSourceDefault {
-		t.Fatalf("unexpected resolved snapshot: %+v", snap)
+	if len(snap.Items) != 2 {
+		t.Fatalf("expected 2 resolved items (default pub + owner draft user), got %+v", snap.Items)
 	}
-	if snap.EstimatedTokens == 0 || snap.TotalBytes != int64(len("Use close-up shots.")) {
-		t.Fatalf("unexpected byte/token estimate: %+v", snap)
+	if snap.Items[0].SkillID != pub.ID || snap.Items[0].Source != api.ResolvedSourceDefault {
+		t.Fatalf("unexpected first item: %+v", snap.Items[0])
+	}
+	if snap.Items[1].SkillID != draft.ID || snap.Items[1].Source != api.ResolvedSourceUser {
+		t.Fatalf("unexpected second item: %+v", snap.Items[1])
+	}
+	wantBytes := int64(len("Use close-up shots.") + len("Draft instructions."))
+	if snap.EstimatedTokens == 0 || snap.TotalBytes != wantBytes {
+		t.Fatalf("unexpected byte/token estimate: %+v wantBytes=%d", snap, wantBytes)
+	}
+}
+
+type stubAuthorDirectory struct {
+	names     map[string]string
+	err       error
+	calls     int
+	requested [][]string
+}
+
+func (d *stubAuthorDirectory) DisplayNames(_ context.Context, userIDs []string) (map[string]string, error) {
+	d.calls++
+	d.requested = append(d.requested, append([]string(nil), userIDs...))
+	return d.names, d.err
+}
+
+func (d *stubAuthorDirectory) reset() {
+	d.calls = 0
+	d.requested = nil
+}
+
+type recordingAudit struct {
+	entries []audit.Entry
+}
+
+func (a *recordingAudit) AppendTx(_ context.Context, _ tx.Tx, entry audit.Entry) error {
+	a.entries = append(a.entries, entry)
+	return nil
+}
+
+func newTestSkill(t *testing.T, fs *fakeStore, configure ...func(*Deps)) *T {
+	t.Helper()
+	deps := Deps{
+		Store:      fs,
+		Clock:      fakeClock{now: time.Date(2026, 12, 26, 9, 30, 0, 0, time.UTC)},
+		IDGen:      &seqID{},
+		Authorizer: fakeAuthz{},
+	}
+	for _, apply := range configure {
+		apply(&deps)
+	}
+	f, err := New(deps)
+	if err != nil {
+		t.Fatalf("new skill module: %v", err)
+	}
+	return f
+}
+
+func withDirectory(d *stubAuthorDirectory) func(*Deps) {
+	return func(deps *Deps) { deps.AuthorDirectory = d }
+}
+
+func withAuditSink(a audit.Sink) func(*Deps) {
+	return func(deps *Deps) { deps.Audit = a }
+}
+
+func sortedCopy(in []string) []string {
+	out := append([]string(nil), in...)
+	sort.Strings(out)
+	return out
+}
+
+func stringPtr(v string) *string { return &v }
+
+func assertSkillState(t *testing.T, fs *fakeStore, id, status string, revision int64) {
+	t.Helper()
+	sk, ok := fs.skills[id]
+	if !ok {
+		t.Fatalf("skill %s missing from store", id)
+	}
+	if sk.Status != status || sk.Revision != revision {
+		t.Fatalf("stored skill %s = status %q rev %d, want %q rev %d", id, sk.Status, sk.Revision, status, revision)
 	}
 }

@@ -106,6 +106,7 @@ export interface QueueDTO {
   paused: boolean;
   revision: number;
   active_run_id?: string;
+  active_run_message_id?: string;
   items: QueuedMessageDTO[];
 }
 
@@ -177,6 +178,9 @@ export interface SessionMessageDTO {
   created_at: string;
   /** User messages: stored message status (`queued` | `claimed` | `completed`). */
   status?: string;
+  /** User messages: model and reasoning level submitted with this message, when recorded. */
+  model_id?: string;
+  reasoning_level?: string;
   /** Assistant messages: owning run id and raw run status. */
   run_id?: string;
   run_status?: string;
@@ -409,13 +413,22 @@ export function messageDTO(message: Message): QueuedMessageDTO {
 }
 
 /** `dto.Queue` projection from `ops.go` `queueDTO`. */
-export function queueDTO(queue: Queue, messages: readonly Message[]): QueueDTO {
+export function queueDTO(
+  queue: Queue,
+  messages: readonly Message[],
+  activeRunMessageId?: string,
+): QueueDTO {
   const out = {
     session_id: queue.sessionId,
     paused: queue.paused,
     revision: queue.revision,
   } as QueueDTO;
-  if (queue.activeRunId !== '') out.active_run_id = queue.activeRunId;
+  if (queue.activeRunId !== '') {
+    out.active_run_id = queue.activeRunId;
+    if (activeRunMessageId && activeRunMessageId !== '') {
+      out.active_run_message_id = activeRunMessageId;
+    }
+  }
   out.items = messages.map(messageDTO);
   return out;
 }

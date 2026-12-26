@@ -34,7 +34,14 @@ export function useSkillDetail(ports: SkillsPorts): SkillDetailSession {
       .getSkillDetail(skill.id)
       .then((detail) => {
         if (!alive) return
-        if (detail !== null) setSkill(detail)
+        if (detail !== null) {
+          setSkill(detail)
+          setSelectedPath((prev) =>
+            prev !== null && detail.files.some((file) => file.path === prev)
+              ? prev
+              : defaultSelectedPath(detail.files.map((file) => file.path)),
+          )
+        }
       })
       .catch(() => undefined)
       .finally(() => {

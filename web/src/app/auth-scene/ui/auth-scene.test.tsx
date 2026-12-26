@@ -46,6 +46,7 @@ async function mountScene({ entry, externalOnSuccess }: MountOptions) {
   const { createRoot } = await import('react-dom/client')
   const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query')
   const { createMemoryRouter, RouterProvider } = await import('react-router-dom')
+  const { ToastProvider } = await import('@/shared/ui/toast')
   const { AuthScene } = await import('./auth-scene')
   const { createUnavailableAuthPorts } = await import('../api/unavailable')
 
@@ -73,9 +74,13 @@ async function mountScene({ entry, externalOnSuccess }: MountOptions) {
   await act(async () => {
     root.render(
       createElement(
-        QueryClientProvider,
-        { client },
-        createElement(RouterProvider, { router }),
+        ToastProvider,
+        null,
+        createElement(
+          QueryClientProvider,
+          { client },
+          createElement(RouterProvider, { router }),
+        ),
       ),
     )
   })

@@ -587,3 +587,146 @@ test("runtime systemPrompt is forwarded to RunSessionFactoryInput and omitted wh
     { present: false, value: undefined },
   ]);
 });
+
+test("runtime maxToolCallsPerStep is forwarded to RunSessionFactoryInput and omitted when absent", async () => {
+  const bridge = bridgeWith({
+    async snapshot() {
+      return snapshotOf();
+    },
+    async terminal(_lease, input) {
+      return { type: "terminal.result", protocol: PROTOCOL, status: input.status, duplicate: false } as TerminalResult;
+    },
+  });
+  const captured: Array<{ present: boolean; value: number | undefined }> = [];
+  await executeClaimedRun({
+    bridge,
+    claim: claimOf(),
+    workRoot: "unused",
+    maxToolCallsPerStep: 4,
+    createSession: (input) => {
+      captured.push({ present: "maxToolCallsPerStep" in input, value: input.maxToolCallsPerStep });
+      return sessionWith({ status: "succeeded", finalText: "done" })(input);
+    },
+  });
+  await executeClaimedRun({
+    bridge,
+    claim: claimOf(),
+    workRoot: "unused",
+    createSession: (input) => {
+      captured.push({ present: "maxToolCallsPerStep" in input, value: input.maxToolCallsPerStep });
+      return sessionWith({ status: "succeeded", finalText: "done" })(input);
+    },
+  });
+  assert.deepEqual(captured, [
+    { present: true, value: 4 },
+    { present: false, value: undefined },
+  ]);
+});
+
+test("resolveRuntimePolicy supplies the system prompt and max tool-call ceiling for recovery", async () => {
+  const bridge = bridgeWith({
+    async snapshot() {
+      return snapshotOf();
+    },
+    async terminal(_lease, input) {
+      return { type: "terminal.result", protocol: PROTOCOL, status: input.status, duplicate: false } as TerminalResult;
+    },
+  });
+  const captured: Array<RunSessionFactoryInput> = [];
+  let resolverCalls = 0;
+  await executeClaimedRun({
+    bridge,
+    claim: claimOf(),
+    workRoot: "unused",
+    resolveRuntimePolicy: async () => {
+      resolverCalls += 1;
+      return { systemPrompt: "resolved runtime prompt", maxToolCallsPerStep: 2 };
+    },
+    createSession: (input) => {
+      captured.push(input);
+      return sessionWith({ status: "succeeded", finalText: "done" })(input);
+    },
+  });
+  assert.equal(resolverCalls, 1);
+  assert.equal(captured[0]?.systemPrompt, "resolved runtime prompt");
+  assert.equal(captured[0]?.maxToolCallsPerStep, 2);
+  assert.deepEqual(captured[0]?.snapshot.model, { id: "model_a", context_window: 1000, max_output_tokens: 100 });
+});
+
+test("pre-resolved runtime policy is forwarded to RunSessionFactoryInput without a resolver", async () => {
+  const bridge = bridgeWith({
+    async snapshot() {
+      return snapshotOf();
+    },
+    async terminal(_lease, input) {
+      return { type: "terminal.result", protocol: PROTOCOL, status: input.status, duplicate: false } as TerminalResult;
+    },
+  });
+  const captured: Array<RunSessionFactoryInput> = [];
+  await executeClaimedRun({
+    bridge,
+    claim: claimOf(),
+    workRoot: "unused",
+    systemPrompt: "cached prompt",
+    maxToolCallsPerStep: 5,
+    createSession: (input) => {
+      captured.push(input);
+      return sessionWith({ status: "succeeded", finalText: "done" })(input);
+    },
+  });
+  assert.equal(captured[0]?.systemPrompt, "cached prompt");
+  assert.equal(captured[0]?.maxToolCallsPerStep, 5);
+});
+
+test("runtime read budget and frozen skill versions flow to the session factory and the bridge policy sink", async () => {
+  const policies: Array<Record<string, unknown>> = [];
+  const bridge = bridgeWith({
+    async snapshot() {
+      return snapshotOf();
+    },
+    async terminal(_lease, input) {
+      return { type: "terminal.result", protocol: PROTOCOL, status: input.status, duplicate: false } as TerminalResult;
+    },
+    setRuntimePolicy(policy) {
+      policies.push({ ...policy });
+    },
+  });
+  const captured: Array<RunSessionFactoryInput> = [];
+  await executeClaimedRun({
+    bridge,
+    claim: claimOf(),
+    workRoot: "unused",
+    maxReadCallsPerRun: 5,
+    skillVersions: { "skill-a": "ver-a-1" },
+    createSession: (input) => {
+      captured.push(input);
+      return sessionWith({ status: "succeeded", finalText: "done" })(input);
+    },
+  });
+  assert.equal(captured[0]?.maxReadCallsPerRun, 5);
+  assert.deepEqual(captured[0]?.skillVersions, { "skill-a": "ver-a-1" });
+  assert.equal(policies.length, 1);
+  assert.equal(policies[0]?.["maxReadCallsPerRun"], 5);
+  assert.deepEqual(policies[0]?.["skillVersions"], { "skill-a": "ver-a-1" });
+
+  // Resolver fields take precedence and are handed to the bridge as runtime-only policy.
+  policies.length = 0;
+  captured.length = 0;
+  await executeClaimedRun({
+    bridge,
+    claim: claimOf(),
+    workRoot: "unused",
+    createSession: (input) => {
+      captured.push(input);
+      return sessionWith({ status: "succeeded", finalText: "done" })(input);
+    },
+    resolveRuntimePolicy: async () => ({
+      maxReadCallsPerRun: 2,
+      skillVersions: { "skill-b": "ver-b-2" },
+    }),
+  });
+  assert.equal(captured[0]?.maxReadCallsPerRun, 2);
+  assert.deepEqual(captured[0]?.skillVersions, { "skill-b": "ver-b-2" });
+  assert.equal(policies[0]?.["maxReadCallsPerRun"], 2);
+  assert.deepEqual(policies[0]?.["skillVersions"], { "skill-b": "ver-b-2" });
+});

@@ -43,6 +43,10 @@ describe('admin 配置对象注册表', () => {
     for (const config of ADMIN_CONFIGS) {
       for (const field of config.fields ?? []) {
         expect(field.labelKey.startsWith('admin.field.')).toBe(true)
+        if (field.hintLink !== undefined) {
+          expect(field.hintLink.to.startsWith('/admin/')).toBe(true)
+          expect(field.hintLink.labelKey.startsWith('admin.')).toBe(true)
+        }
       }
       for (const column of config.columns ?? []) {
         expect(column.labelKey.startsWith('admin.column.')).toBe(true)
@@ -115,6 +119,7 @@ describe('admin 配置对象注册表', () => {
       'appearance',
       'drawing-engine',
       'features',
+      'agent',
       'access',
       'email',
       'storage',
@@ -142,7 +147,6 @@ describe('admin 配置对象注册表', () => {
     }
 
     const missing: Array<[string, GapId, string]> = [
-      ['agent', 'B-05', 'admin.gap.B-05'],
       ['ark-private-assets', 'B-06', 'admin.gap.B-06'],
       ['agent-lessons', 'B-06', 'admin.gap.B-06'],
     ]
@@ -154,16 +158,117 @@ describe('admin 配置对象注册表', () => {
     }
   })
 
-  test('真缺后端的 2 个 disabled:true 动作保持不变', () => {
+  test('真缺后端的 disabled:true 动作仅剩 ark-private-assets:save', () => {
     const disabled = ADMIN_CONFIGS.flatMap((config) =>
       (config.actions ?? [])
         .filter((action) => action.disabled === true)
         .map((action) => `${config.id}:${action.key}`),
     )
-    expect(disabled).toEqual([
-      'agent:save',
-      'ark-private-assets:save',
+    expect(disabled).toEqual(['ark-private-assets:save'])
+  })
+
+  test('agent 表单接 agent.policy：8 个 wire 字段、服务端边界与可保存动作', () => {
+    const config = configById('agent')
+    expect(config).toBeDefined()
+    expect(config?.group).toBe('F')
+    expect(config?.route).toBe('/admin/settings/agent')
+    expect(config?.kind).toBe('form')
+    expect(config?.port).toBe('getPolicySetting')
+    expect(config?.policyKey).toBe('agent.policy')
+    expect(config?.gap).toBeUndefined()
+    expect(config?.gapLabelKey).toBeUndefined()
+
+    const fields = config?.fields ?? []
+    expect(fields.map((field) => field.key)).toEqual([
+      'max_steps_per_turn',
+      'max_tool_calls_per_step',
+      'max_queue_per_session',
+      'max_queue_per_user',
+      'max_tokens_per_step',
+      'max_cost_microcredits',
+      'context_window',
+      'max_read_calls_per_run',
     ])
+    expect(fields.map((field) => ({ key: field.key, kind: field.kind }))).toEqual([
+      { key: 'max_steps_per_turn', kind: 'number' },
+      { key: 'max_tool_calls_per_step', kind: 'number' },
+      { key: 'max_queue_per_session', kind: 'number' },
+      { key: 'max_queue_per_user', kind: 'number' },
+      { key: 'max_tokens_per_step', kind: 'number' },
+      { key: 'max_cost_microcredits', kind: 'number' },
+      { key: 'context_window', kind: 'number' },
+      { key: 'max_read_calls_per_run', kind: 'number' },
+    ])
+    // 上下界镜像 backend/capability/agentgateway/api/policy.go 的 agentgatewayapi.* 常量。
+    expect(fields.map((field) => ({ key: field.key, min: field.min, max: field.max }))).toEqual([
+      { key: 'max_steps_per_turn', min: 1, max: 100 },
+      { key: 'max_tool_calls_per_step', min: 1, max: 64 },
+      { key: 'max_queue_per_session', min: 1, max: 100 },
+      { key: 'max_queue_per_user', min: 1, max: 200 },
+      { key: 'max_tokens_per_step', min: 1, max: 131072 },
+      { key: 'max_cost_microcredits', min: 1, max: 1000000000 },
+      { key: 'context_window', min: 1, max: 4194304 },
+      { key: 'max_read_calls_per_run', min: 1, max: 200 },
+    ])
+    // 单次运行读取调用预算：第 8 个 wire 字段排在 context_window 之后，文案 / 提示成对声明，
+    // allowEmpty 让旧 7 字段行缺省留空、保存不下发 0，由后端回落默认 20。
+    expect(fields[7]).toEqual({
+      key: 'max_read_calls_per_run',
+      labelKey: 'admin.field.agent.maxReadCallsPerRun',
+      kind: 'number',
+      min: 1,
+      max: 200,
+      hintKey: 'admin.field.agent.maxReadCallsPerRun.hint',
+      allowEmpty: true,
+    })
+    for (const field of fields) {
+      expect(field.hintKey?.startsWith('admin.field.agent.')).toBe(true)
+      // 旧 4 字段行缺的新字段留空可保存：留空不下发该键，由后端回落内置默认。
+      expect(field.allowEmpty).toBe(true)
+      // 表单 key 必须保持 wire snake_case，才能经 generic pass-through 原样读写。
+      expect(field.key).toMatch(/^[a-z][a-z0-9_]*$/)
+      expect(field.key).not.toMatch(/[A-Z]/)
+    }
+
+    for (const legacy of [
+      'slotCount',
+      'residentEnabled',
+      'canvasLimit',
+      'dynamicSubagents',
+      'webSearch',
+      'defaultSkills',
+    ]) {
+      expect(fields.some((field) => field.key === legacy)).toBe(false)
+    }
+
+    expect(config?.actions).toEqual([
+      { key: 'save', labelKey: 'admin.common.save', variant: 'default' },
+    ])
+    expect(config?.actions?.some((action) => action.disabled === true)).toBe(false)
+  })
+
+  test('agent 表单声明可点击提示链接：指向 /admin/skill-curation?tab=defaults 管理默认技能', () => {
+    const config = configById('agent')
+    const fields = config?.fields ?? []
+    const linkField = fields.find((field) => field.hintLink !== undefined)
+    expect(linkField).toBeDefined()
+    expect(linkField?.hintLink).toEqual({
+      to: '/admin/skill-curation?tab=defaults',
+      labelKey: 'admin.field.agent.contextWindow.link',
+    })
+    // 目标（去掉查询串后）必须是已登记的配置对象路由，避免声明死链。
+    const targetPath = linkField?.hintLink?.to.split('?')[0]
+    expect(ADMIN_CONFIGS.some((item) => item.route === targetPath)).toBe(true)
+    // context_window / max_tokens_per_step 的说明 key 必须声明（文案见 handoff）。
+    expect(fields.find((field) => field.key === 'max_tokens_per_step')?.hintKey).toBe(
+      'admin.field.agent.maxTokensPerStep.hint',
+    )
+    expect(fields.find((field) => field.key === 'context_window')?.hintKey).toBe(
+      'admin.field.agent.contextWindow.hint',
+    )
+    expect(fields.find((field) => field.key === 'max_read_calls_per_run')?.hintKey).toBe(
+      'admin.field.agent.maxReadCallsPerRun.hint',
+    )
   })
 
   test('system-performance 改为只读专用面板：无缺口 / 无字段 / 无动作', () => {

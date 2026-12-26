@@ -50,13 +50,18 @@ const (
 )
 
 // Tools returns the immutable read-only tool catalog of Drama.
+//
+// Every Drama tool declares both authorized runtime scopes explicitly: the
+// work-scoped "drama" session and the episode-scoped "drama_episode" session.
+// The catalog never widens a scope by naming convention; a tool is available
+// under a scope only when that scope is listed here.
 func (p *Provider) Tools() []toolapi.Spec {
 	return []toolapi.Spec{
 		{
 			Name:         toolapi.Name(ToolWorkList),
 			Version:      1,
 			Surfaces:     []string{"agent"},
-			Scopes:       []string{"drama"},
+			Scopes:       []string{"drama", "drama_episode"},
 			InputSchema:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`),
 			OutputSchema: json.RawMessage(`{"type":"object","required":["works"],"properties":{"works":{"type":"array"}}}`),
 			Write:        false,
@@ -66,7 +71,7 @@ func (p *Provider) Tools() []toolapi.Spec {
 			Name:         toolapi.Name(ToolEpisodeList),
 			Version:      1,
 			Surfaces:     []string{"agent"},
-			Scopes:       []string{"drama"},
+			Scopes:       []string{"drama", "drama_episode"},
 			InputSchema:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["work_id"],"properties":{"work_id":{"type":"string","minLength":1}}}`),
 			OutputSchema: json.RawMessage(`{"type":"object","required":["episodes"],"properties":{"episodes":{"type":"array"}}}`),
 			Write:        false,
@@ -76,7 +81,7 @@ func (p *Provider) Tools() []toolapi.Spec {
 			Name:         toolapi.Name(ToolEpisodeRead),
 			Version:      1,
 			Surfaces:     []string{"agent"},
-			Scopes:       []string{"drama"},
+			Scopes:       []string{"drama", "drama_episode"},
 			InputSchema:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["work_id","episode_id"],"properties":{"work_id":{"type":"string","minLength":1},"episode_id":{"type":"string","minLength":1}}}`),
 			OutputSchema: json.RawMessage(`{"type":"object","required":["episode","shots"],"properties":{"episode":{"type":"object"},"shots":{"type":"array"}}}`),
 			Write:        false,
@@ -86,7 +91,7 @@ func (p *Provider) Tools() []toolapi.Spec {
 			Name:         toolapi.Name(ToolShotList),
 			Version:      1,
 			Surfaces:     []string{"agent"},
-			Scopes:       []string{"drama"},
+			Scopes:       []string{"drama", "drama_episode"},
 			InputSchema:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["work_id","episode_id"],"properties":{"work_id":{"type":"string","minLength":1},"episode_id":{"type":"string","minLength":1}}}`),
 			OutputSchema: json.RawMessage(`{"type":"object","required":["shots"],"properties":{"shots":{"type":"array"}}}`),
 			Write:        false,

@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"bashart/backend/capability/skills/api"
 )
@@ -19,9 +20,6 @@ const (
 	MaxSlugLength     = 120
 	MaxTagLength      = 64
 	MaxTags           = 32
-	MaxFilesPerSave   = 128
-	MaxFileBytes      = 1 << 20
-	MaxTotalPkgBytes  = 8 << 20
 	PrimaryEntryFile  = "SKILL.md"
 	MarkdownMimeType  = "text/markdown; charset=utf-8"
 	PlainTextMimeType = "text/plain; charset=utf-8"
@@ -60,6 +58,26 @@ func ValidateSkillStatus(status string) (string, error) {
 	}
 }
 
+// ValidateOwnerStatusTransition enforces the owner axis of skill status
+// changes. Only the owner's own user-scoped skill may move between draft and
+// published; disabling a skill and re-enabling a disabled skill stay
+// administrator actions.
+func ValidateOwnerStatusTransition(existing api.SkillSummary, target string) error {
+	if existing.Scope != api.SkillScopeUser {
+		return fmt.Errorf("%w: owners may only change the status of user-scoped skills", api.ErrForbidden)
+	}
+	if target == api.StatusDisabled {
+		return fmt.Errorf("%w: only administrators can disable a skill", api.ErrForbidden)
+	}
+	if existing.Status == api.StatusDisabled {
+		return fmt.Errorf("%w: a disabled skill can only be re-enabled by an administrator", api.ErrForbidden)
+	}
+	if target == existing.Status || (target != api.StatusDraft && target != api.StatusPublished) {
+		return Invalid("owner status changes are limited to draft <-> published transitions")
+	}
+	return nil
+}
+
 // NormalizeQueryScope validates the filter scope for ListSkills.
 func NormalizeQueryScope(scope string) (string, error) {
 	s := strings.TrimSpace(strings.ToLower(scope))
@@ -82,7 +100,7 @@ func NormalizeResolveScope(scope string) (string, error) {
 		return api.DefaultScopeGlobal, nil
 	}
 	switch s {
-	case api.DefaultScopeCanvas, api.DefaultScopeDrama:
+	case api.DefaultScopeCanvas, api.DefaultScopeDrama, api.DefaultScopePlatform:
 		return s, nil
 	default:
 		return "", Invalid("unsupported resolve scope %q", scope)
@@ -257,13 +275,14 @@ func SanitizeFilePath(raw string) (string, error) {
 }
 
 // ValidateFiles normalizes paths, rejects duplicates, infers MIME types and
-// enforces per-file and total package size limits.
+// enforces the api package's single-source file-count, per-file and total
+// package size limits.
 func ValidateFiles(files []api.SkillFileInput) ([]api.SkillFileInput, int64, error) {
 	if len(files) == 0 {
 		return nil, 0, Invalid("at least one skill file is required")
 	}
-	if len(files) > MaxFilesPerSave {
-		return nil, 0, Invalid("too many files (max %d)", MaxFilesPerSave)
+	if len(files) > api.MaxFilesPerSkill {
+		return nil, 0, Invalid("too many files (max %d)", api.MaxFilesPerSkill)
 	}
 	seen := make(map[string]bool, len(files))
 	out := make([]api.SkillFileInput, 0, len(files))
@@ -278,12 +297,12 @@ func ValidateFiles(files []api.SkillFileInput) ([]api.SkillFileInput, int64, err
 		}
 		seen[cleanPath] = true
 		size := int64(len(f.Content))
-		if size > MaxFileBytes {
-			return nil, 0, Invalid("file %q exceeds %d bytes", cleanPath, MaxFileBytes)
+		if size > api.MaxFileBytes {
+			return nil, 0, Invalid("file %q exceeds %d bytes", cleanPath, api.MaxFileBytes)
 		}
 		total += size
-		if total > MaxTotalPkgBytes {
-			return nil, 0, Invalid("skill package exceeds %d bytes", MaxTotalPkgBytes)
+		if total > api.MaxTotalPackageBytes {
+			return nil, 0, Invalid("skill package exceeds %d bytes", api.MaxTotalPackageBytes)
 		}
 		mime := strings.TrimSpace(f.MimeType)
 		if mime == "" {
@@ -299,6 +318,123 @@ func ValidateFiles(files []api.SkillFileInput) ([]api.SkillFileInput, int64, err
 		return out[i].Path < out[j].Path
 	})
 	return out, total, nil
+}
+
+// isReadableTextExtension is the closed allowlist of text/script/data file
+// extensions exposed to skill.file.read and advertised in ResolvedSkill.Files.
+// Binary media, archives, keys and certificates stay unreadable. It is a
+// switch (not a package-level map) so the rule stays immutable and passes the
+// arch guard against mutable package state; skill.file.read mirrors the exact
+// same set.
+func isReadableTextExtension(ext string) bool {
+	switch ext {
+	case ".md", ".markdown", ".mdx", ".txt", ".rst", ".adoc",
+		".json", ".jsonl", ".ndjson", ".yaml", ".yml", ".toml",
+		".ini", ".cfg", ".conf", ".properties",
+		".csv", ".tsv", ".xml",
+		".html", ".htm", ".css", ".scss", ".sass", ".less",
+		".js", ".mjs", ".cjs", ".jsx",
+		".ts", ".mts", ".cts", ".tsx",
+		".vue", ".svelte", ".astro",
+		".py", ".sh", ".bash", ".zsh", ".fish", ".ps1", ".bat", ".cmd",
+		".sql", ".graphql", ".gql", ".proto",
+		".go", ".rs", ".java", ".kt", ".kts", ".scala",
+		".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".swift",
+		".lua", ".pl", ".pm", ".r", ".jl", ".dart",
+		".ex", ".exs", ".erl", ".hrl", ".hs", ".clj", ".cljs",
+		".rb", ".php", ".diff", ".patch", ".svg":
+		return true
+	}
+	return false
+}
+
+// isReadableSecretName reports basenames that stay unreadable even when they
+// use a text extension, because they conventionally hold credentials or
+// secrets.
+func isReadableSecretName(base string) bool {
+	switch base {
+	case ".htpasswd", "credentials", "credentials.json",
+		"secrets", "secrets.json", "secrets.yaml", "secrets.yml",
+		"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519":
+		return true
+	}
+	return false
+}
+
+// ReadableTextContent reports whether content is safe to expose as text: valid
+// UTF-8 with no binary control characters (C0 except tab/LF/CR, DEL and C1).
+func ReadableTextContent(content string) bool {
+	if !utf8.ValidString(content) {
+		return false
+	}
+	for _, r := range content {
+		switch {
+		case r == '\t' || r == '\n' || r == '\r':
+			continue
+		case r < 0x20:
+			return false
+		case r == 0x7f:
+			return false
+		case r >= 0x80 && r <= 0x9f:
+			return false
+		}
+	}
+	return true
+}
+
+// ReadableTextFile reports whether one package file may be read through
+// skill.file.read and listed in ResolvedSkill.Files. Hidden path segments
+// (.git, .env, .npmrc, ...), secret-like basenames, non-text extensions and
+// binary content are excluded. The path shape mirrors surface/agent's frozen
+// read-path gate: canonical relative POSIX, valid UTF-8, no colon, at most
+// maxReadablePathRunes runes.
+func ReadableTextFile(file api.SkillPackageFile) bool {
+	cleanPath, err := SanitizeFilePath(file.Path)
+	if err != nil || cleanPath != file.Path || !utf8.ValidString(cleanPath) {
+		return false
+	}
+	if utf8.RuneCountInString(cleanPath) > maxReadablePathRunes || strings.ContainsRune(cleanPath, ':') {
+		return false
+	}
+	segments := strings.Split(cleanPath, "/")
+	for _, seg := range segments {
+		if strings.HasPrefix(seg, ".") {
+			return false
+		}
+	}
+	base := strings.ToLower(segments[len(segments)-1])
+	if isReadableSecretName(base) {
+		return false
+	}
+	if !isReadableTextExtension(strings.ToLower(path.Ext(base))) {
+		return false
+	}
+	return ReadableTextContent(file.Content)
+}
+
+// maxReadablePathRunes mirrors surface/agent.MaxReadPathLength: a package path
+// longer than this is never a skill.file.read target, so it must not be
+// announced in ResolvedSkill.Files either.
+const maxReadablePathRunes = 1000
+
+// ReadableTextFilePaths returns the sorted, unique, readable-text paths of a
+// package, bounded by api.MaxFilesPerSkill. ResolvedSkill.Files and
+// skill.file.read share this rule.
+func ReadableTextFilePaths(files []api.SkillPackageFile) []string {
+	seen := make(map[string]bool, len(files))
+	out := make([]string, 0, len(files))
+	for _, f := range files {
+		if seen[f.Path] || !ReadableTextFile(f) {
+			continue
+		}
+		seen[f.Path] = true
+		out = append(out, f.Path)
+	}
+	sort.Strings(out)
+	if len(out) > api.MaxFilesPerSkill {
+		out = out[:api.MaxFilesPerSkill]
+	}
+	return out
 }
 
 // GuessMimeType infers a safe text MIME type from the package file extension.
@@ -523,4 +659,22 @@ func IsVisibleToCaller(skill api.SkillSummary, callerUserID string) bool {
 	}
 	return (skill.Scope == api.SkillScopeSystem || skill.Scope == api.SkillScopeMarketplace) &&
 		skill.Status == api.StatusPublished
+}
+
+// IsResolvableForCaller reports whether a skill may enter the caller's Agent
+// runtime prompt snapshot. Disabled skills never resolve. Defaults and skills
+// owned by others require StatusPublished; a caller's own user-scoped skill may
+// also resolve while in StatusDraft so personal skills work immediately without
+// marketplace publication.
+func IsResolvableForCaller(skill api.SkillSummary, callerUserID, source string) bool {
+	if skill.Status == api.StatusDisabled {
+		return false
+	}
+	if source == api.ResolvedSourceUser {
+		if skill.Scope == api.SkillScopeUser && callerUserID != "" && skill.OwnerUserID == callerUserID {
+			return skill.Status == api.StatusDraft || skill.Status == api.StatusPublished
+		}
+		return skill.Status == api.StatusPublished && IsVisibleToCaller(skill, callerUserID)
+	}
+	return skill.Status == api.StatusPublished
 }

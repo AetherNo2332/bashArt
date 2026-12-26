@@ -34,7 +34,6 @@ const EXACT: Readonly<Record<string, FeatureKey>> = {
   '/toolbox/image': 'workbench',
   '/toolbox/video': 'workbench',
   '/skills': 'skills',
-  '/plugins': 'skills',
   '/settings': 'account',
   '/referral': 'affiliate',
   '/projects': 'drama',

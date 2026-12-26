@@ -216,6 +216,51 @@ test("profile, contextFetch and ownerCheck map wire shapes and scope", async () 
   }
 });
 
+test("profile accepts optional per-model ceilings and fails closed on non-positive values", async () => {
+  const validModels = [
+    { id: "m-both", capability: "text", context_window: 32000, max_output_tokens: 512 },
+    { id: "m-context", capability: "text", context_window: 65536 },
+    { id: "m-policy", capability: "text" },
+  ];
+  const invalidModels = [
+    { id: "m", capability: "text", context_window: 0 },
+    { id: "m", capability: "text", context_window: 1.5 },
+    { id: "m", capability: "text", context_window: "32000" },
+    { id: "m", capability: "text", max_output_tokens: 0 },
+    { id: "m", capability: "text", max_output_tokens: -1 },
+    { id: "m", capability: "text", max_output_tokens: 2.5 },
+  ];
+  const replies: unknown[] = [validModels, ...invalidModels.map((model) => [model])];
+  const server = await startFakeServer((_req, index) => ({
+    body: {
+      owner_active: true,
+      scope_enabled: true,
+      models: replies[index] ?? [],
+      limits: { max_steps: 12, max_tokens_per_step: 4096, max_cost_microcredits: 50000, context_window: 131072 },
+      tools: [],
+    },
+  }));
+  try {
+    const client = clientFor(server);
+    const profile = await client.profile({ ownerUserId: "alice", scope: SCOPE, delegation: DELEGATION });
+    assert.deepEqual(profile.models, validModels);
+    for (const invalid of invalidModels) {
+      await assert.rejects(
+        client.profile({ ownerUserId: "alice", scope: SCOPE, delegation: DELEGATION }),
+        (error: unknown) =>
+          error instanceof PlatformError &&
+          error.code === "internal" &&
+          error.retryable === false &&
+          /(context_window|max_output_tokens)/.test(error.message),
+        JSON.stringify(invalid),
+      );
+    }
+    assert.equal(server.requests.length, replies.length);
+  } finally {
+    await server.close();
+  }
+});
+
 test("controlClaim parses null and claim results; controlRenew returns the direct claim object", async () => {
   const expires = "2026-12-17T12:02:00.000000000Z";
   const claim = {
@@ -616,6 +661,108 @@ test("modelStep rejects empty messages before the network", async () => {
       (error: unknown) => error instanceof PlatformError && error.code === "invalid",
     );
     assert.equal(server.requests.length, 0);
+  } finally {
+    await server.close();
+  }
+});
+
+test("profile maps max_read_calls_per_run and skill version_id/files; malformed values fail closed", async () => {
+  const base = {
+    owner_active: true,
+    scope_enabled: true,
+    models: [{ id: "agent-text", capability: "text" }],
+    limits: {
+      max_steps: 12,
+      max_tokens_per_step: 4096,
+      max_cost_microcredits: 50000,
+      context_window: 131072,
+      max_read_calls_per_run: 7,
+    },
+    tools: [],
+    skills: [
+      {
+        id: "s1",
+        name: "Skill",
+        version: "1.0",
+        version_id: "ver_1",
+        source: "user",
+        instructions: "I",
+        files: ["z.md", "a.md"],
+      },
+      { id: "s2", name: "Skill 2", source: "user", instructions: "I2" },
+    ],
+  };
+  const replies: FakeReply[] = [
+    { body: base },
+    { body: { ...base, skills: [{ id: "s", name: "S", version_id: "", instructions: "x" }] } },
+    { body: { ...base, skills: [{ id: "s", name: "S", instructions: "x", files: "a.md" }] } },
+    { body: { ...base, skills: [{ id: "s", name: "S", instructions: "x", files: [7] }] } },
+    { body: { ...base, limits: { ...base.limits, max_read_calls_per_run: 0 } } },
+  ];
+  const server = await startFakeServer((_req, index) => replies[index] ?? { status: 500, body: {} });
+  try {
+    const client = clientFor(server);
+    const profile = await client.profile({ ownerUserId: "alice", scope: SCOPE, delegation: DELEGATION });
+    assert.equal(profile.limits.max_read_calls_per_run, 7);
+    assert.deepEqual(profile.skills?.[0], {
+      id: "s1",
+      name: "Skill",
+      version: "1.0",
+      version_id: "ver_1",
+      source: "user",
+      instructions: "I",
+      files: ["z.md", "a.md"],
+    });
+    assert.equal("version_id" in (profile.skills?.[1] ?? {}), false);
+    assert.equal("files" in (profile.skills?.[1] ?? {}), false);
+    for (let index = 1; index < replies.length; index++) {
+      await assert.rejects(
+        client.profile({ ownerUserId: "alice", scope: SCOPE, delegation: DELEGATION }),
+        (error: unknown) => error instanceof PlatformError && error.code === "internal" && error.retryable === false,
+        `reply ${index}`,
+      );
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+test("toolsInvoke carries skill_version_id as a top-level envelope beside args, never inside args", async () => {
+  const server = await startFakeServer(() => ({
+    body: { status: "ok", content: [{ kind: "text", text: "file body" }] },
+  }));
+  const baseInput = {
+    ownerUserId: "alice",
+    runId: "run-1",
+    operationId: "tb_batch:0",
+    idemKey: "op_key",
+    control: { worker_id: "worker-1", lease_id: "task-1", fence: 7 },
+    toolName: "skill.file.read",
+    toolVersion: 1,
+    args: { skill_id: "s1", path: "SKILL.md" },
+    scope: SCOPE,
+    delegation: DELEGATION,
+  };
+  try {
+    const client = clientFor(server);
+    const invoked = await client.toolsInvoke({ ...baseInput, skillVersionId: "ver_1" });
+    assert.equal(invoked.status, "ok");
+    const pinnedBody = server.requests[0]?.body as Record<string, unknown>;
+    assert.equal(pinnedBody["skill_version_id"], "ver_1");
+    assert.deepEqual(pinnedBody["args"], { skill_id: "s1", path: "SKILL.md" });
+    assert.equal("skill_version_id" in (pinnedBody["args"] as Record<string, unknown>), false);
+
+    await client.toolsInvoke(baseInput);
+    const plainBody = server.requests[1]?.body as Record<string, unknown>;
+    assert.equal("skill_version_id" in plainBody, false);
+    assert.equal("skill_version_id" in (plainBody["args"] as Record<string, unknown>), false);
+
+    const before = server.requests.length;
+    await assert.rejects(
+      client.toolsInvoke({ ...baseInput, skillVersionId: "   " }),
+      (error: unknown) => error instanceof PlatformError && error.code === "invalid",
+    );
+    assert.equal(server.requests.length, before, "an empty pin never reaches the network");
   } finally {
     await server.close();
   }

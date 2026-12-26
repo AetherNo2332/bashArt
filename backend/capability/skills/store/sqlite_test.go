@@ -134,7 +134,7 @@ CREATE INDEX IF NOT EXISTS idx_skill_curation_assignments_root_cat
   ON skill_curation_assignments (root_tag, category_id);
 
 CREATE TABLE IF NOT EXISTS skill_agent_defaults (
-  scope      TEXT NOT NULL CHECK (scope IN ('global', 'canvas', 'drama')),
+  scope      TEXT NOT NULL CHECK (scope IN ('global', 'canvas', 'drama', 'platform')),
   skill_id   TEXT NOT NULL,
   version_id TEXT NOT NULL DEFAULT '',
   sort_order INTEGER NOT NULL DEFAULT 0,

@@ -54,6 +54,12 @@ export interface AgentSessionSnapshot {
   trace: { stats: AgentTraceStats; rows: AgentTraceRow[] }
   /** 最近一次 run 的真实状态；用于面板挂载 / 重开时决定是否续订 SSE。 */
   run?: AgentRunSummary
+  /** 该会话最近一次用户消息提交的模型 id（服务端有记录时返回）。 */
+  modelId?: string
+  /** 该会话最近一次用户消息提交的思考强度（服务端有记录时返回）。 */
+  reasoningLevel?: string
+  /** 该会话最近一次 run 冻结的技能 id 集合（服务端有记录时返回）。 */
+  skillIds?: string[]
 }
 
 /** 运行回执：消息增量与冲突提示（回执 changes 仅作 ACK，事件流才是权威）。 */

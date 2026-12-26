@@ -8,9 +8,10 @@ import (
 )
 
 // Deps configures URL validation. The zero value is the production policy:
-// HTTPS only and no proxy host allowlist (any syntactically safe proxy host).
+// HTTPS only, public hosts only, and no proxy host allowlist.
 type Deps struct {
 	AllowInsecure     bool
+	AllowPrivate      bool
 	AllowedProxyHosts []string
 }
 
@@ -21,7 +22,7 @@ type T struct {
 
 // New freezes the URL policy.
 func New(deps Deps) (*T, error) {
-	inner, err := internal.New(internal.Deps{AllowInsecure: deps.AllowInsecure, AllowedProxyHosts: deps.AllowedProxyHosts})
+	inner, err := internal.New(internal.Deps{AllowInsecure: deps.AllowInsecure, AllowPrivate: deps.AllowPrivate, AllowedProxyHosts: deps.AllowedProxyHosts})
 	if err != nil {
 		return nil, err
 	}

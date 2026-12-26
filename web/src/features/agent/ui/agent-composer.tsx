@@ -7,11 +7,13 @@ import {
   ListOrdered,
   ListPlus,
   LoaderCircle,
+  Lock,
   Plus,
   Square,
+  X,
   type LucideIcon,
 } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
 import { Dropdown, DropdownItem } from '@/shared/ui/dropdown'
@@ -24,6 +26,7 @@ import {
 } from '../hooks/use-agent-composer-height'
 import { useComposerCandidates } from '../hooks/use-composer-candidates'
 import type { AgentConversationActions } from '../hooks/use-agent-conversation'
+import { effectiveSkillChips } from '../model/composer-tokens'
 import { resolveSendAction } from '../model/send-mode'
 import { canSubmitWithLimit, overLimit, showCount } from '../model/send-mode'
 import { resolveSendButton, sendButtonEnabled, type SendButtonIcon } from '../model/send-button'
@@ -66,11 +69,16 @@ export function AgentComposer(props: AgentComposerProps) {
   const conversation = props.conversation
   const charLimit = props.config?.charLimit
   const { ref, height, onInput, onHandlePointerDown, nudgeHeight } = useAgentComposerHeight()
+  const skillChips = useMemo(
+    () => effectiveSkillChips(props.skills, conversation.skillIds),
+    [props.skills, conversation.skillIds],
+  )
 
   const candidates = useComposerCandidates({
     draft: conversation.draft,
     skills: props.skills,
     mentions: [],
+    selectedSkillIds: conversation.skillIds,
     onInsert: (next) => {
       conversation.setDraft(next)
       requestAnimationFrame(() => {
@@ -80,7 +88,16 @@ export function AgentComposer(props: AgentComposerProps) {
         el.selectionStart = el.selectionEnd = next.length
       })
     },
+    onSelectSkill: (id) => conversation.selectSkill(id),
   })
+
+  // 默认 / 锁定技能自动生效且不可移除；只有用户选中的 chip 才提供 X。
+  const removeSkill = (id: string) => {
+    const chip = skillChips.find((item) => item.id === id)
+    if (!chip || chip.locked) return
+    if (!conversation.skillIds.includes(id)) return
+    conversation.toggleSkill(id)
+  }
 
   useDismissOnOutside({
     active: candidates.open,
@@ -141,7 +158,7 @@ export function AgentComposer(props: AgentComposerProps) {
     <div
       data-agent-composer
       onWheelCapture={(event) => event.stopPropagation()}
-      className="min-w-0 shrink-0 px-4 pb-5 pt-2 max-sm:pb-[max(var(--space-4),env(safe-area-inset-bottom))]"
+      className="min-w-0 shrink-0 px-4 pb-6 pt-2 max-sm:pb-[max(var(--space-4),env(safe-area-inset-bottom))]"
     >
       {/* 有队列条时外壳托住托盘与双层倒角输入卡，形成一张整卡；无队列时外壳透明。 */}
       <div
@@ -157,7 +174,6 @@ export function AgentComposer(props: AgentComposerProps) {
               onEdit={conversation.queueEdit}
               onPromote={conversation.queuePromote}
               onRemove={conversation.queueRemove}
-              onRetry={conversation.queueRetry}
               onTogglePause={conversation.toggleQueuePaused}
             />
           </div>
@@ -173,7 +189,10 @@ export function AgentComposer(props: AgentComposerProps) {
         <div className="bc-bezel-core relative flex flex-col gap-2 p-3 pb-2.5">
           <div className="relative">
             {candidates.open ? (
-              <div className="absolute bottom-full left-0 z-modal mb-2 flex max-h-40 w-full max-w-xs flex-col overflow-y-auto rounded-2xl bg-raised p-2 shadow-2xl">
+              <div
+                data-composer-candidates
+                className="absolute bottom-full left-0 z-modal mb-2 flex max-h-40 w-full max-w-xs flex-col overflow-y-auto rounded-2xl bg-raised p-2 shadow-2xl"
+              >
                 {candidates.items.length === 0 ? (
                   <span className="px-2 py-1.5 text-caption text-faint">
                     {t('agent.composer.candidates.empty')}
@@ -183,6 +202,8 @@ export function AgentComposer(props: AgentComposerProps) {
                   <button
                     key={candidate.id}
                     type="button"
+                    data-candidate-id={candidate.id}
+                    data-candidate-kind={candidate.kind}
                     aria-selected={candidates.activeIndex === index}
                     onMouseEnter={() => candidates.onHover(index)}
                     onMouseDown={(event) => event.preventDefault()}
@@ -215,7 +236,7 @@ export function AgentComposer(props: AgentComposerProps) {
               onKeyDown={onResizeKey}
               className="group grid h-3 w-full cursor-ns-resize touch-none place-items-center rounded-none border-0 bg-transparent p-0 focus-visible:outline-none"
             >
-              <span className="h-[3px] w-[34px] rounded-full bg-fg/20 transition-[width,background-color] duration-150 group-hover:w-[46px] group-hover:bg-fg/50 group-focus-visible:w-[46px] group-focus-visible:bg-fg/50 group-active:w-[46px] group-active:bg-fg/50" />
+              <span className="h-[3px] w-[30px] rounded-full bg-fg/10 transition-[width,background-color] duration-150 group-hover:w-[44px] group-hover:bg-fg/40 group-focus-visible:w-[44px] group-focus-visible:bg-fg/40 group-active:w-[44px] group-active:bg-fg/40" />
             </button>
 
             <textarea
@@ -236,9 +257,50 @@ export function AgentComposer(props: AgentComposerProps) {
               aria-label={t('agent.composer.input')}
               style={{ height }}
               rows={1}
-              className="max-h-[min(240px,34vh)] min-h-[60px] w-full resize-none overflow-x-hidden overflow-y-auto scrollbar-gutter-stable border-0 bg-transparent px-1 py-1 text-body leading-5 text-fg transition-[height] duration-[180ms] ease-out placeholder:text-faint focus:shadow-none focus-visible:outline-none!"
+              className="thin-scrollbar max-h-[min(240px,34vh)] min-h-[60px] w-full resize-none overflow-x-hidden overflow-y-auto border-0 bg-transparent px-1 py-1 text-body leading-5 text-fg transition-[height] duration-[180ms] ease-out placeholder:text-faint focus:shadow-none focus-visible:outline-none!"
             />
           </div>
+
+          {skillChips.length > 0 ? (
+            <div
+              data-agent-skill-chips
+              role="list"
+              aria-label={t('agent.control.skills')}
+              className="flex min-w-0 flex-wrap items-center gap-1.5 px-1"
+            >
+              {skillChips.map((chip) => (
+                <span
+                  key={chip.id}
+                  role="listitem"
+                  data-skill-chip={chip.id}
+                  data-skill-locked={chip.locked ? '' : undefined}
+                  title={chip.locked ? t('agent.settings.defaultSkillNote') : chip.label}
+                  className={cn(
+                    'inline-flex min-w-0 max-w-full items-center gap-1 rounded-full py-0.5 pl-2 text-caption leading-5',
+                    chip.locked
+                      ? 'bg-control-surface pr-2 text-muted'
+                      : 'bg-control-selected-bg pr-0.5 text-control-selected-fg',
+                  )}
+                >
+                  {chip.locked ? <Lock className="size-3 shrink-0" aria-hidden="true" /> : null}
+                  <span className="min-w-0 truncate">{chip.label}</span>
+                  {chip.locked ? null : (
+                    <button
+                      type="button"
+                      data-skill-remove={chip.id}
+                      aria-label={`${t('agent.queue.remove')} ${chip.label}`}
+                      title={`${t('agent.queue.remove')} ${chip.label}`}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => removeSkill(chip.id)}
+                      className="grid size-5 shrink-0 place-items-center rounded-full border-0 bg-transparent p-0 text-current opacity-70 transition-opacity duration-[var(--motion-dur-fast)] ease-out hover:bg-control-surface-hover hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--bc-focus)]"
+                    >
+                      <X className="size-3" aria-hidden="true" />
+                    </button>
+                  )}
+                </span>
+              ))}
+            </div>
+          ) : null}
 
           <div className="flex min-w-0 items-center gap-2">
             <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-hidden">

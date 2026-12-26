@@ -406,12 +406,12 @@ const [groupDialog, setGroupDialog] = useState<GroupDialogState | null>(null)
   const protocolsLoadRef = useRef<Promise<readonly ProtocolMetadataDTO[]> | null>(null)
   const protocolsAliveRef = useRef(true)
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    protocolsAliveRef.current = true
+    return () => {
       protocolsAliveRef.current = false
-    },
-    [],
-  )
+    }
+  }, [])
 
   const loadProtocols = useCallback(() => {
     if (protocolsLoadRef.current !== null) return protocolsLoadRef.current

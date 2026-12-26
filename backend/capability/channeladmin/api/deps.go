@@ -31,9 +31,11 @@ type Deps struct {
 	// Media locates and reads the produced media attached to a call log. It may
 	// be nil (fail closed); the capability never opens a direct asset lookup.
 	Media CallLogMediaSource
-	// AllowInsecureBaseURL and AllowedProxyHosts are explicit construction-time
-	// policy values (default false/empty). They exist so a composition root can
-	// test or run an internal gateway without weakening the default URL policy.
+	// AllowInsecureBaseURL, AllowPrivateBaseURL and AllowedProxyHosts are
+	// explicit construction-time policy values (default false/false/empty). They
+	// exist so a composition root can test or run an internal/local gateway
+	// without weakening the default URL policy.
 	AllowInsecureBaseURL bool
+	AllowPrivateBaseURL  bool
 	AllowedProxyHosts    []string
 }

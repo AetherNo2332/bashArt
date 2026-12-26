@@ -17,8 +17,10 @@ import type { Message, Session } from "../store/index.js";
 import { AgentCoreError } from "./errors.js";
 import {
   formatSkillsPromptSection,
+  mergeProfileSkills,
   normalizeProfile,
   parseSkillIdsJson,
+  parseSkillVersionsJson,
   resolveBudgetMicrocredits,
   resolveReasoningLevel,
   resolveSelectedSkills,
@@ -188,18 +190,26 @@ export async function buildInitialSnapshot(
     delegation: input.delegation,
   });
   const normalized = normalizeProfile(profile);
+  const effectiveStatic = mergeProfileSkills(profile, options.staticProfile);
 
   const model = selectProfileModel(normalized, input.message.modelId);
   const reasoningLevel = resolveReasoningLevel(model.reasoning, input.message.reasoningLevel);
   const budget = resolveBudgetMicrocredits(normalized, input.message.budgetMicrocredits);
   const selections = parseSelectionsJson(input.message.selectionsJson);
   const requestedSkills = parseSkillIdsJson(input.message.skillIdsJson);
-  // Fail-closed validation against the static profile. The frozen wire Snapshot
-  // schema has no skills/prompt field, so formatted instructions for selected
-  // resolved skills are attached only to the runtime-only `systemPrompt` field.
-  const selectedSkills = resolveSelectedSkills(staticProfile, requestedSkills);
+  // The message's frozen skill version pins are validated fail-closed here but
+  // never synthesized from the live profile: an old message with no pins is
+  // valid (reads then fail closed), malformed persisted pins do not dispatch.
+  parseSkillVersionsJson(input.message.skillVersionsJson);
+  // `message.skillIdsJson` is already the send-time frozen selection (defaults
+  // ∪ explicitly requested skills). Snapshot build / execution / recovery
+  // validate it as an exact list: an empty list stays empty and never
+  // re-expands the profile's current defaults. The frozen wire Snapshot schema
+  // has no skills/prompt field, so formatted instructions for the selected
+  // resolved skills are attached only to the runtime-only `systemPrompt`.
+  const selectedSkills = resolveSelectedSkills(effectiveStatic, requestedSkills);
   const skillsSection = formatSkillsPromptSection(selectedSkills);
-  const tools: ToolSpec[] = selectProfileTools(normalized, { scopeType, staticProfile });
+  const tools: ToolSpec[] = selectProfileTools(normalized, { scopeType, staticProfile: effectiveStatic });
 
   // Continuation recovery (prior terminal runs of this session), if any.
   let continuation: Awaited<ReturnType<typeof buildContinuationRecovery>> = null;
@@ -292,7 +302,10 @@ export function createSnapshotBuilder(options: SnapshotBuilderOptions = {}): Bui
   if (typeof options !== "object" || options === null || Array.isArray(options)) {
     throw new AgentCoreError("invalid_input", "snapshot builder options must be an object");
   }
-  const staticProfile = resolveStaticProfile(options.staticProfile);
+  // Validate overrides eagerly at construction, but forward the raw override so
+  // omitted `skills` / `resolvedSkills` still inherit live skills from profile().
+  resolveStaticProfile(options.staticProfile);
+  const rawStaticProfile = options.staticProfile;
   const platform = options.platform;
   if (platform !== undefined && (typeof platform !== "object" || platform === null || typeof platform.profile !== "function")) {
     throw new AgentCoreError("invalid_input", "snapshot builder platform must expose profile()");
@@ -300,7 +313,7 @@ export function createSnapshotBuilder(options: SnapshotBuilderOptions = {}): Bui
   return async (input: SnapshotBuildRequest): Promise<BuiltSnapshot> => {
     return buildInitialSnapshot(input, {
       ...(platform !== undefined ? { platform } : {}),
-      staticProfile,
+      ...(rawStaticProfile !== undefined ? { staticProfile: rawStaticProfile } : {}),
       ...(options.now !== undefined ? { now: options.now } : {}),
     });
   };

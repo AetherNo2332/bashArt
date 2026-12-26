@@ -187,7 +187,7 @@ export function AgentMessageList(props: AgentMessageListProps) {
     // 滚动由外层会话区（[data-agent-conversation]）承担；本组件只负责消息列排版，
     // 不做第二个滚动容器（避免嵌套滚动与高度塌陷）。
     <div className="flex min-w-0 flex-col px-4 pt-6 pb-4">
-      <div className="mx-auto flex w-full min-w-0 max-w-[760px] flex-col gap-5">
+      <div className="mx-auto flex w-full min-w-0 max-w-[960px] flex-col gap-5">
         {props.messages.map((message) => (
           <MessageBubble
             key={message.id}

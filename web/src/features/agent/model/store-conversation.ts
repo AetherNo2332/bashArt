@@ -32,6 +32,8 @@ export interface ConversationSlice {
   expandedReasoning: string[]
   modelId: string | undefined
   reasoningLevel: string
+  /** 是否已被用户、启动参数或历史会话显式指定（区分初始占位 'off'）。 */
+  reasoningExplicit: boolean
   permissionMode: AgentPermissionMode
   skillIds: string[]
   setSessionId(id: string): void
@@ -46,10 +48,13 @@ export interface ConversationSlice {
   setApproval(snapshot: AgentApprovalSnapshot | null): void
   toggleReasoning(id: string): void
   setModelId(id: string | undefined): void
-  setReasoningLevel(level: string): void
+  setReasoningLevel(level: string, options?: { explicit?: boolean }): void
   setPermissionMode(mode: AgentPermissionMode): void
   toggleSkill(id: string): void
-  resetConversation(): void
+  /** 幂等选中（已存在则保持原状），与 `toggleSkill` 的切换语义区分。 */
+  selectSkill(id: string): void
+  setSkillIds(ids: string[]): void
+  resetConversation(options?: { clearPreferences?: boolean }): void
 }
 
 export const createConversationSlice: StateCreator<
@@ -70,6 +75,7 @@ export const createConversationSlice: StateCreator<
   expandedReasoning: [],
   modelId: undefined,
   reasoningLevel: DEFAULT_REASONING_LEVEL,
+  reasoningExplicit: false,
   permissionMode: 'request_approval',
   skillIds: [],
 
@@ -125,8 +131,11 @@ export const createConversationSlice: StateCreator<
     set({ modelId: id })
   },
 
-  setReasoningLevel(level) {
-    set({ reasoningLevel: level })
+  setReasoningLevel(level, options) {
+    set({
+      reasoningLevel: level,
+      reasoningExplicit: options?.explicit ?? true,
+    })
   },
 
   setPermissionMode(mode) {
@@ -141,7 +150,21 @@ export const createConversationSlice: StateCreator<
     }))
   },
 
-  resetConversation() {
+  selectSkill(id) {
+    const normalized = id.trim()
+    if (normalized === '') return
+    set((state) =>
+      state.skillIds.includes(normalized)
+        ? state
+        : { skillIds: [...state.skillIds, normalized] },
+    )
+  },
+
+  setSkillIds(ids) {
+    set({ skillIds: [...new Set(ids.map((id) => id.trim()).filter((id) => id !== ''))] })
+  },
+
+  resetConversation(options) {
     set({
       sessionId: '',
       runId: null,
@@ -151,8 +174,14 @@ export const createConversationSlice: StateCreator<
       queue: [],
       approval: null,
       expandedReasoning: [],
-      modelId: undefined,
       skillIds: [],
+      ...(options?.clearPreferences
+        ? {
+            modelId: undefined,
+            reasoningLevel: DEFAULT_REASONING_LEVEL,
+            reasoningExplicit: false,
+          }
+        : {}),
     })
   },
 })

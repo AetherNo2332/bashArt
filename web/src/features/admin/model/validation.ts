@@ -10,7 +10,7 @@ export type FieldErrorCode = 'empty' | 'invalid' | 'range' | 'json'
 /** 单字段校验；通过返回 null。 */
 export function validateFieldValue(
   field: ConfigField,
-  value: AdminRow[string],
+  value: AdminRow[string] | undefined,
 ): FieldErrorCode | null {
   const text = typeof value === 'string' ? value.trim() : ''
 
@@ -19,8 +19,16 @@ export function validateFieldValue(
   if (field.required && text.length === 0) return 'empty'
 
   if (field.kind === 'number') {
-    if (value === null || value === '' || Number.isNaN(Number(value))) return 'invalid'
-    const numeric = Number(value)
+    const blank =
+      value === null ||
+      value === undefined ||
+      (typeof value === 'string' && value.trim() === '')
+    // allowEmpty 的字段把空值视为“未声明”，由后端缺失 / 0 回落默认；非空仍按 min/max 校验。
+    if (field.allowEmpty === true && blank) return null
+    if (blank) return 'invalid'
+    // 注册表的 number 字段均为整数语义（次数 / 端口 / 微积分 / 万分比）：小数与非有限值按 invalid 拒绝。
+    const numeric = typeof value === 'number' ? value : Number(String(value).trim())
+    if (!Number.isInteger(numeric)) return 'invalid'
     if (field.min !== undefined && numeric < field.min) return 'range'
     if (field.max !== undefined && numeric > field.max) return 'range'
     return null

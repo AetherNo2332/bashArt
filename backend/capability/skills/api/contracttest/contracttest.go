@@ -588,4 +588,76 @@ func Run(t *testing.T, newModule func(Deps) (Contract, error)) {
 			t.Fatalf("clear category = %+v err=%v", cleared, err)
 		}
 	})
+
+	t.Run("owner_status_and_version_history", func(t *testing.T) {
+		mod := setup()
+		detail, err := mod.InstallSkill(ctx, user, api.InstallSkillInput{
+			Source:  api.InstallSourceMarkdown,
+			Content: "# History Helper\nv1\n",
+		})
+		if err != nil {
+			t.Fatalf("install: %v", err)
+		}
+		v1ID := detail.CurrentVersionID
+
+		// Owners may publish and unpublish their own user-scoped skill.
+		published, err := mod.UpdateMySkillStatus(ctx, user, detail.ID, api.UpdateSkillStatusInput{Status: api.StatusPublished})
+		if err != nil || published.Status != api.StatusPublished {
+			t.Fatalf("owner publish = %+v err=%v", published, err)
+		}
+		// Disabling stays an administrator decision; non-owners cannot use the
+		// owner route and an owner cannot re-enable a disabled skill.
+		if _, err := mod.UpdateMySkillStatus(ctx, user, detail.ID, api.UpdateSkillStatusInput{Status: api.StatusDisabled}); !errors.Is(err, api.ErrForbidden) {
+			t.Fatalf("owner disable err = %v, want ErrForbidden", err)
+		}
+		if _, err := mod.UpdateMySkillStatus(ctx, other, detail.ID, api.UpdateSkillStatusInput{Status: api.StatusDraft}); !errors.Is(err, api.ErrForbidden) {
+			t.Fatalf("non-owner status err = %v, want ErrForbidden", err)
+		}
+		if _, err := mod.AdminUpdateSkillStatus(ctx, admin, detail.ID, api.UpdateSkillStatusInput{Status: api.StatusDisabled}); err != nil {
+			t.Fatalf("admin disable: %v", err)
+		}
+		if _, err := mod.UpdateMySkillStatus(ctx, user, detail.ID, api.UpdateSkillStatusInput{Status: api.StatusPublished}); !errors.Is(err, api.ErrForbidden) {
+			t.Fatalf("owner re-enable err = %v, want ErrForbidden", err)
+		}
+		if _, err := mod.AdminUpdateSkillStatus(ctx, admin, detail.ID, api.UpdateSkillStatusInput{Status: api.StatusPublished}); err != nil {
+			t.Fatalf("admin re-enable: %v", err)
+		}
+
+		// Save v2 and read the immutable v1 snapshot back without moving HEAD.
+		saved, err := mod.SaveSkillFiles(ctx, user, detail.ID, api.SaveSkillFilesInput{
+			BaseVersionID: v1ID,
+			Files:         []api.SkillFileInput{{Path: "SKILL.md", Content: "# History Helper\nv2\n"}},
+		})
+		if err != nil {
+			t.Fatalf("save v2: %v", err)
+		}
+		draftDetail, err := mod.InstallSkill(ctx, user, api.InstallSkillInput{
+			Source:  api.InstallSourceMarkdown,
+			Content: "# Private Draft\n",
+		})
+		if err != nil {
+			t.Fatalf("install draft: %v", err)
+		}
+		if _, err := mod.ReadSkillVersionFiles(ctx, other, draftDetail.ID, draftDetail.CurrentVersionID); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("non-owner draft history err = %v, want ErrNotFound", err)
+		}
+		if _, err := mod.ReadSkillVersionFiles(ctx, admin, draftDetail.ID, draftDetail.CurrentVersionID); err != nil {
+			t.Fatalf("admin draft history: %v", err)
+		}
+		if _, err := mod.ReadSkillVersionFiles(ctx, user, draftDetail.ID, detail.CurrentVersionID); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("cross-skill version err = %v, want ErrNotFound", err)
+		}
+		history, err := mod.ReadSkillVersionFiles(ctx, user, detail.ID, v1ID)
+		if err != nil {
+			t.Fatalf("read v1 history: %v", err)
+		}
+		if history.VersionID != v1ID || history.VersionLabel != "v1" || history.Revision != saved.Revision ||
+			len(history.Files) != 1 || history.Files[0].Content != "# History Helper\nv1\n" {
+			t.Fatalf("v1 history = %+v", history)
+		}
+		current, err := mod.ReadSkillFiles(ctx, user, detail.ID)
+		if err != nil || current.VersionID != saved.VersionID || current.Files[0].Content != "# History Helper\nv2\n" {
+			t.Fatalf("current files = %+v err=%v", current, err)
+		}
+	})
 }

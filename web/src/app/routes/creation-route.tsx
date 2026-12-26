@@ -1,7 +1,15 @@
-import { Suspense, useCallback } from 'react'
+import { Suspense, useCallback, useMemo } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useCanvasPorts } from '@/features/canvas'
-import type { HomeAgentStartOptions } from '@/features/creation'
+import type { HomeAgentStartOptions, InspirationPorts } from '@/features/creation'
+import { useT } from '@/i18n/react'
+import { useDevice } from '@/shared/device/device-context'
+import { useToast } from '@/shared/ui/toast'
+import {
+  loadStaticInspirationCatalog,
+  readStoredInspirationFavorites,
+  writeStoredInspirationFavorites,
+} from '../adapters/inspirations-loader'
 import { useAuthDialogStore } from '../auth-scene'
 import { RouteLoadingFallback } from '../layout/route-loading-fallback'
 import { useIdentitySession, useIdentitySessionGate } from '../providers/identity-session'
@@ -39,8 +47,41 @@ export function CreationHomeRoute() {
   const appearance = usePublicAppearance()
   const navigate = useNavigate()
   const canvasPorts = useCanvasPorts()
+  const device = useDevice()
+  const toast = useToast()
+  const t = useT()
   const { profile } = useIdentitySession()
   const accountScope = profile?.user_id ?? ''
+
+  const inspirations = useMemo<InspirationPorts>(
+    () => ({
+      loadCatalog: loadStaticInspirationCatalog,
+      readFavorites: readStoredInspirationFavorites,
+      writeFavorites: writeStoredInspirationFavorites,
+      copyText: async (text) => {
+        try {
+          await device.clipboard.writeText(text)
+          return true
+        } catch {
+          return false
+        }
+      },
+    }),
+    [device],
+  )
+
+  const onNotify = useCallback(
+    (notice: { tone: 'success' | 'warning'; title: string }) => {
+      toast.show({
+        id: 'creation:inspiration-notice',
+        tone: notice.tone,
+        title: notice.title,
+        closeLabel: t('creation.inspiration.close'),
+        durationMs: 2400,
+      })
+    },
+    [toast, t],
+  )
 
   const onStartAgentConversation = useCallback(
     (prompt: string, options?: HomeAgentStartOptions) => {
@@ -60,6 +101,8 @@ export function CreationHomeRoute() {
         canvasLibrary={canvasPorts.library}
         onOpenCanvas={(canvasId) => navigate(`/canvas/${encodeURIComponent(canvasId)}`)}
         onBrowseCanvases={() => navigate('/canvas')}
+        inspirations={inspirations}
+        onNotify={onNotify}
       />
     </Suspense>
   )

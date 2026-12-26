@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import {
+  ArrowUpToLine,
   Check,
   ChevronDown,
   ChevronUp,
-  CornerUpLeft,
   ListOrdered,
   Pause,
   Pencil,
@@ -12,10 +12,9 @@ import {
   X,
 } from 'lucide-react'
 import { useT } from '@/i18n/react'
-import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
 import { cn } from '@/shared/ui/cn'
-import { queueEntryBusy, queueShowsHeader } from '../model/queue'
+import { canPromoteQueueEntry, queueEntryBusy, queueShowsHeader } from '../model/queue'
 import type { AgentQueueEntry } from '../model/types'
 
 /**
@@ -30,7 +29,6 @@ export interface AgentMessageQueueProps {
   onEdit: (id: string, text: string) => void
   onPromote: (id: string) => void
   onRemove: (id: string) => void
-  onRetry: (id: string) => void
   onTogglePause: () => void
   /** 全局提交忙碌：条目操作钮禁用。 */
   busy?: boolean
@@ -168,10 +166,15 @@ export function AgentMessageQueue(props: AgentMessageQueueProps) {
                     {entry.text}
                   </p>
 
-                  {entry.dispatching ? (
+                  {entry.dispatching || entry.status === 'sending' ? (
                     <span className="shrink-0 text-caption text-muted">{t('agent.queue.dispatching')}</span>
+                  ) : entry.status === 'failed' ? (
+                    <span className="shrink-0 text-caption text-danger">{t('agent.queue.status.failed')}</span>
                   ) : (
-                    <div className="flex items-center gap-0">
+                    <div className="flex items-center gap-0.5">
+                      {!showsHeader ? (
+                        <span className="mr-1 shrink-0 text-caption text-muted">{t('agent.queue.status.pending')}</span>
+                      ) : null}
                       <Button
                         variant="ghost"
                         size="icon-sm"
@@ -179,23 +182,27 @@ export function AgentMessageQueue(props: AgentMessageQueueProps) {
                         disabled={busy}
                         onClick={() => startEdit(entry)}
                         aria-label={t('agent.queue.edit')}
+                        title={t('agent.queue.edit')}
                         onMouseDown={stopPointer}
                         onPointerDown={stopPointer}
                       >
                         <Pencil className="size-3.5" />
                       </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        className="size-7! rounded-md p-0 [&_svg]:size-3.5!"
-                        disabled={busy}
-                        onClick={() => props.onPromote(entry.id)}
-                        aria-label={t('agent.queue.promote')}
-                        onMouseDown={stopPointer}
-                        onPointerDown={stopPointer}
-                      >
-                        <CornerUpLeft className="size-3.5" />
-                      </Button>
+                      {canPromoteQueueEntry(props.queue, entry, index, props.paused) ? (
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          className="size-7! rounded-md p-0 [&_svg]:size-3.5!"
+                          disabled={busy}
+                          onClick={() => props.onPromote(entry.id)}
+                          aria-label={t('agent.queue.promote')}
+                          title={t('agent.queue.promote')}
+                          onMouseDown={stopPointer}
+                          onPointerDown={stopPointer}
+                        >
+                          <ArrowUpToLine className="size-3.5" />
+                        </Button>
+                      ) : null}
                       <Button
                         variant="ghost"
                         size="icon-sm"
@@ -203,6 +210,7 @@ export function AgentMessageQueue(props: AgentMessageQueueProps) {
                         disabled={busy}
                         onClick={() => props.onRemove(entry.id)}
                         aria-label={t('agent.queue.remove')}
+                        title={t('agent.queue.remove')}
                         onMouseDown={stopPointer}
                         onPointerDown={stopPointer}
                       >

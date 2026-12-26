@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -62,6 +63,29 @@ func TestProviderToolsAreReadOnly(t *testing.T) {
 		if s.Version < 1 || len(s.InputSchema) == 0 {
 			t.Fatalf("tool %s has an incomplete spec", s.Name)
 		}
+	}
+}
+
+func TestProviderToolsDeclareWorkAndEpisodeScopesExplicitly(t *testing.T) {
+	p, err := New(Deps{Reader: &fakeReader{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both runtime scopes are declared explicitly on every Drama tool: a
+	// work-scoped ("drama") and an episode-scoped ("drama_episode") session
+	// expose the same read-only catalog, without implicit scope inheritance.
+	wantScopes := []string{"drama", "drama_episode"}
+	wantNames := []string{ToolWorkList, ToolEpisodeList, ToolEpisodeRead, ToolShotList}
+	specs := p.Tools()
+	names := make([]string, 0, len(specs))
+	for _, s := range specs {
+		names = append(names, string(s.Name))
+		if !reflect.DeepEqual(s.Scopes, wantScopes) {
+			t.Fatalf("tool %s scopes = %v, want explicit %v", s.Name, s.Scopes, wantScopes)
+		}
+	}
+	if !reflect.DeepEqual(names, wantNames) {
+		t.Fatalf("tool names = %v, want %v", names, wantNames)
 	}
 }
 

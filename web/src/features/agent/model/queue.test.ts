@@ -1,13 +1,14 @@
 import { describe, expect, test } from 'bun:test'
 import {
   addQueueEntry,
+  canPromoteQueueEntry,
   editQueueEntry,
   promoteQueueEntry,
   queueEntryBusy,
   queueShowsHeader,
   removeQueueEntry,
-  retryQueueEntry,
   setQueueEntryStatus,
+  visibleQueueEntries,
 } from './queue'
 import type { AgentQueueEntry } from './types'
 
@@ -38,9 +39,7 @@ describe('队列纯操作', () => {
     expect(next.map((item) => item.id)).toEqual(['c', 'a', 'b'])
   })
 
-  test('重试把失败条目回到待发送态；setStatus 写状态', () => {
-    const retried = retryQueueEntry([entry('a', 'x', 'failed')], 'a')
-    expect(retried[0]!.status).toBe('pending')
+  test('setStatus 写状态', () => {
     const marked = setQueueEntryStatus([entry('a')], 'a', 'sending')
     expect(marked[0]!.status).toBe('sending')
   })
@@ -58,5 +57,58 @@ describe('队列纯操作', () => {
     expect(queueEntryBusy(entry('a', 'x', 'failed'))).toBe(false)
     expect(queueEntryBusy(entry('a', 'x', 'sending'))).toBe(true)
     expect(queueEntryBusy({ ...entry('a'), dispatching: true })).toBe(true)
+  })
+
+  test('visibleQueueEntries：排除活跃 Run 与未暂停的 inFlight 消息，保留后续排队项与失败项', () => {
+    const m1 = entry('m1', 'first', 'sending')
+    const m2 = entry('m2', 'second', 'pending')
+    const mFail = entry('m3', 'broken', 'failed')
+
+    // Active run message is hidden; queued follow-up and failed entry stay visible.
+    expect(
+      visibleQueueEntries({
+        items: [m1, m2, mFail],
+        paused: false,
+        activeRunMessageId: 'm1',
+      }).map((item) => item.id),
+    ).toEqual(['m2', 'm3'])
+
+    // Fresh send before scheduler claim (no activeRunMessageId yet): inFlight is hidden when unpaused.
+    expect(
+      visibleQueueEntries({
+        items: [entry('m1', 'first', 'pending')],
+        paused: false,
+        inFlightMessageId: 'm1',
+      }),
+    ).toEqual([])
+
+    // When queue is paused, inFlight must remain visible so user knows it is held.
+    expect(
+      visibleQueueEntries({
+        items: [entry('m1', 'first', 'pending')],
+        paused: true,
+        inFlightMessageId: 'm1',
+      }).map((item) => item.id),
+    ).toEqual(['m1'])
+
+    // Failed message must never be suppressed even if its id matches inFlightMessageId.
+    expect(
+      visibleQueueEntries({
+        items: [entry('m1', 'first', 'failed')],
+        paused: false,
+        inFlightMessageId: 'm1',
+      }).map((item) => item.id),
+    ).toEqual(['m1'])
+  })
+
+  test('canPromoteQueueEntry：仅 pending 且 (暂停 或 非队首) 可插队', () => {
+    const a = entry('a', 'first', 'pending')
+    const b = entry('b', 'second', 'pending')
+    const f = entry('f', 'fail', 'failed')
+    expect(canPromoteQueueEntry([a], a, 0, false)).toBe(false)
+    expect(canPromoteQueueEntry([a], a, 0, true)).toBe(true)
+    expect(canPromoteQueueEntry([a, b], a, 0, false)).toBe(false)
+    expect(canPromoteQueueEntry([a, b], b, 1, false)).toBe(true)
+    expect(canPromoteQueueEntry([a, f], f, 1, true)).toBe(false)
   })
 })
