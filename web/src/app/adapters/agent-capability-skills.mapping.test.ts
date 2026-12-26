@@ -6,7 +6,7 @@ import type { ResolvedSkillsSnapshotDTO, SkillsCatalogPort } from '@/capabilitie
 import { createAgentCapabilityPorts } from './agent-capability-ports'
 
 describe('createAgentCapabilityPorts listSkills 技能目录映射', () => {
-  test('经 resolveSkills 投影 SkillSummary 并透传 instructions / bytes / estimatedTokens', async () => {
+  test('经 resolveSkills 投影 SkillSummary 并透传 category / instructions / bytes / estimatedTokens', async () => {
     const scopes: Array<string | undefined> = []
     const snapshot: ResolvedSkillsSnapshotDTO = {
       scope: 'platform',
@@ -16,7 +16,7 @@ describe('createAgentCapabilityPorts listSkills 技能目录映射', () => {
           slug: 'default-skill',
           name: 'Default Skill',
           summary: 'Always on',
-          categoryId: '',
+          categoryId: 'cat-writing',
           scope: 'platform',
           source: 'default',
           versionId: 'ver-1',
@@ -63,6 +63,7 @@ describe('createAgentCapabilityPorts listSkills 技能目录映射', () => {
         id: 'sk-default',
         label: 'Default Skill',
         description: 'Always on',
+        category: 'cat-writing',
         locked: true,
         version: 'v1',
         source: 'default',
@@ -74,6 +75,7 @@ describe('createAgentCapabilityPorts listSkills 技能目录映射', () => {
         id: 'sk-user',
         label: 'User Skill',
         description: 'Mine',
+        category: '',
         locked: false,
         version: 'v2',
         source: 'installed',
@@ -82,6 +84,9 @@ describe('createAgentCapabilityPorts listSkills 技能目录映射', () => {
         estimatedTokens: 7,
       },
     ])
+    expect(items[0]?.category).toBe('cat-writing')
+    // DTO 的 categoryId 是唯一来源：空字符串照实透传，不在适配器里编造分类。
+    expect(items[1]?.category).toBe('')
   })
 
   test('未注入 skills 端口时沿用 fallback 空目录，不伪造技能正文', async () => {

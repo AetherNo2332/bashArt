@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
-import { PanelLeft } from 'lucide-react'
+import { History, Loader2, PanelLeft } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { useDevice } from '@/shared/device/device-context'
 import { Button } from '@/shared/ui/button'
+import { ConfirmDialog } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { Segmented } from '@/shared/ui/segmented'
 import { createUnavailableSkillsPorts } from '../api/unavailable'
@@ -98,9 +99,55 @@ export function SkillIdePage(props: SkillIdePageProps) {
         </Button>
       </header>
 
+      {ide.previewVersion ? (
+        <div
+          role="status"
+          data-ide-version-banner
+          data-preview-version-id={ide.previewVersion.id}
+          className="flex flex-wrap items-center gap-2 border-b border-line bg-warning-soft px-3 py-1.5 text-caption text-fg"
+        >
+          <History className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
+          <span data-ide-version-previewing className="min-w-0 flex-1 truncate">
+            {t('skills.ide.versions.previewing', { version: ide.previewVersion.versionLabel })}
+          </span>
+          <Button
+            variant="ghost"
+            size="sm"
+            data-ide-version-back
+            disabled={ide.rollbackSubmitting}
+            onClick={ide.backToCurrent}
+          >
+            {t('skills.ide.versions.backToCurrent')}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            data-ide-version-rollback
+            disabled={!ports.available || !ide.isOwner || ide.rollbackSubmitting || ide.versionLoading}
+            onClick={ide.requestRollback}
+          >
+            {ide.rollbackSubmitting ? <Loader2 className="animate-spin" aria-hidden="true" /> : null}
+            {t('skills.ide.versions.rollback')}
+          </Button>
+        </div>
+      ) : null}
+
       {ide.saveError ? (
         <div role="alert" className="border-b border-line bg-danger-soft px-3 py-1.5 text-caption text-danger">
           {t('skills.ide.saveFailed')}
+        </div>
+      ) : null}
+
+      {ide.versionError ? (
+        <div
+          role="alert"
+          data-ide-version-error={ide.versionError}
+          data-version-conflict={ide.versionError === 'rollback_conflict' ? 'true' : undefined}
+          className="border-b border-line bg-danger-soft px-3 py-1.5 text-caption text-danger"
+        >
+          {ide.versionError === 'load_failed'
+            ? t('skills.ide.versions.loadFailed')
+            : t('skills.ide.versions.rollbackFailed')}
         </div>
       ) : null}
 
@@ -149,6 +196,13 @@ export function SkillIdePage(props: SkillIdePageProps) {
             width={ide.explorerWidth}
             quickOpenSignal={ide.quickOpenSignal}
             disabled={ide.readonly}
+            versions={ide.versions}
+            currentVersionId={ide.currentVersionId}
+            previewVersionId={ide.previewVersionId}
+            versionLoading={ide.versionLoading}
+            loadingVersionId={ide.loadingVersionId}
+            versionsDisabled={ide.rollbackSubmitting}
+            onSelectVersion={ide.selectVersion}
             onOpen={ide.openFile}
             onNewFile={startNewFile}
             onRename={startRename}
@@ -191,6 +245,42 @@ export function SkillIdePage(props: SkillIdePageProps) {
         }}
         onConfirm={() => void ide.save()}
         onCancel={ide.cancelResolution}
+      />
+
+      <ConfirmDialog
+        open={ide.pendingVersionSwitch !== null}
+        title={t('skills.ide.versions.unsavedSwitchTitle')}
+        description={
+          ide.pendingVersionSwitch
+            ? t('skills.ide.versions.unsavedSwitchBody', {
+                version: ide.pendingVersionSwitch.versionLabel,
+              })
+            : undefined
+        }
+        confirmLabel={t('skills.ide.versions.unsavedSwitchConfirm')}
+        cancelLabel={t('skills.common.cancel')}
+        danger
+        onConfirm={ide.confirmVersionSwitch}
+        onCancel={ide.cancelVersionSwitch}
+      />
+
+      <ConfirmDialog
+        open={ide.rollbackConfirm !== null}
+        title={t('skills.ide.versions.rollbackConfirmTitle')}
+        description={
+          ide.rollbackConfirm
+            ? t('skills.ide.versions.rollbackConfirmBody', {
+                version: ide.rollbackConfirm.versionLabel,
+              })
+            : undefined
+        }
+        confirmLabel={t('skills.common.confirm')}
+        cancelLabel={t('skills.common.cancel')}
+        danger
+        onConfirm={() => {
+          void ide.confirmRollback()
+        }}
+        onCancel={ide.cancelRollback}
       />
     </div>
   )

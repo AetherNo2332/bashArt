@@ -61,7 +61,8 @@ import {
  * - 待发队列：读取 / CAS 暂停恢复插队 / 编辑 / 撤回（Node `/agent/sessions/{sid}/queue` 合同）；
  * - 模型目录：公共 `GET /api/models`（经能力包 `AgentPublicModelsPort`），按文本能力筛选。
  * - 技能目录 `listSkills`：经 `SkillsCatalogPort.resolveSkills`（`GET /api/skills/resolved?scope=…`）
- *   投影为域 SkillSummary，并透传正文 `instructions` 与 `bytes` / `estimatedTokens` 预算数据；
+ *   投影为域 SkillSummary，透传分类 `categoryId → category`、正文 `instructions` 与
+ *   `bytes` / `estimatedTokens` 预算数据；
  *   未注入技能端口时沿用 fallback 的空实现。
  *
  * 诚实保留缺口（不伪造数据）：
@@ -895,6 +896,7 @@ export function createAgentCapabilityPorts(
           id: item.skillId,
           label: item.name,
           description: item.summary,
+          category: item.categoryId,
           locked: item.source === 'default',
           version: item.versionLabel,
           source: item.source === 'default' ? 'default' : 'installed',

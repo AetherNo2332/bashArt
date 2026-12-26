@@ -1,7 +1,7 @@
 // Package http is the HTTP surface of capability/skills. It projects the user
-// catalog/install/files/resolved routes and the admin catalog/files/curation/defaults
-// routes onto JSON using foundation/httpx and fails closed on unauthenticated or
-// non-admin requests.
+// catalog/install/files/status/version-history/resolved routes and the admin
+// catalog/files/curation/defaults routes onto JSON using foundation/httpx and
+// fails closed on unauthenticated or non-admin requests.
 package http
 
 import (
@@ -308,7 +308,7 @@ func (h *Handler) userSkillByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parts := splitPath(strings.TrimPrefix(r.URL.Path, "/skills/"))
-	if len(parts) == 0 {
+	if len(parts) == 0 || parts[0] == "" {
 		httpx.WriteError(w, http.StatusNotFound, "skills.route", "unknown skills route")
 		return
 	}
@@ -331,7 +331,14 @@ func (h *Handler) userSkillByID(w http.ResponseWriter, r *http.Request) {
 		case "files":
 			h.userSkillFiles(w, r, principal, id)
 			return
+		case "status":
+			h.userSkillStatus(w, r, principal, id)
+			return
 		}
+	}
+	if len(parts) == 4 && parts[1] == "versions" && parts[2] != "" && parts[3] == "files" {
+		h.userSkillVersionFiles(w, r, principal, id, parts[2])
+		return
 	}
 	httpx.WriteError(w, http.StatusNotFound, "skills.route", "unknown skills route")
 }
@@ -472,6 +479,39 @@ func (h *Handler) userSkillFiles(w http.ResponseWriter, r *http.Request, princip
 	}
 }
 
+// userSkillStatus lets an owner move their own user-scoped skill between draft
+// and published. Disabled remains an administrator-only status.
+func (h *Handler) userSkillStatus(w http.ResponseWriter, r *http.Request, principal identity.Principal, id string) {
+	if r.Method != http.MethodPut {
+		methodNotAllowed(w, "PUT")
+		return
+	}
+	in, ok := decodeStatusUpdate(w, r)
+	if !ok {
+		return
+	}
+	updated, err := h.catalog.UpdateMySkillStatus(r.Context(), principal, id, in)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, updated)
+}
+
+// userSkillVersionFiles returns one immutable historical version's files.
+func (h *Handler) userSkillVersionFiles(w http.ResponseWriter, r *http.Request, principal identity.Principal, id, versionID string) {
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, "GET")
+		return
+	}
+	res, err := h.catalog.ReadSkillVersionFiles(r.Context(), principal, id, versionID)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, res)
+}
+
 // ---------------------------------------------------------------------------
 // Admin routes
 // ---------------------------------------------------------------------------
@@ -566,31 +606,42 @@ func (h *Handler) adminSkillStatus(w http.ResponseWriter, r *http.Request, princ
 		methodNotAllowed(w, "PATCH")
 		return
 	}
+	in, ok := decodeStatusUpdate(w, r)
+	if !ok {
+		return
+	}
+	updated, err := h.admin.AdminUpdateSkillStatus(r.Context(), principal, id, in)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, updated)
+}
+
+// decodeStatusUpdate validates the shared status update body for both the
+// owner and admin status routes. An omitted expected_revision means "current
+// revision"; an explicit value must be positive.
+func decodeStatusUpdate(w http.ResponseWriter, r *http.Request) (api.UpdateSkillStatusInput, bool) {
 	var body struct {
 		Status           string `json:"status"`
 		ExpectedRevision *int64 `json:"expected_revision"`
 	}
 	if err := httpx.DecodeJSON(w, r, &body, maxJSONBody); err != nil {
 		writeDecodeError(w, err)
-		return
+		return api.UpdateSkillStatusInput{}, false
 	}
 	var expected int64
 	if body.ExpectedRevision != nil {
 		if *body.ExpectedRevision < 1 {
 			httpx.WriteError(w, http.StatusBadRequest, "skills.revision", "expected_revision must be a positive integer")
-			return
+			return api.UpdateSkillStatusInput{}, false
 		}
 		expected = *body.ExpectedRevision
 	}
-	updated, err := h.admin.AdminUpdateSkillStatus(r.Context(), principal, id, api.UpdateSkillStatusInput{
+	return api.UpdateSkillStatusInput{
 		Status:           body.Status,
 		ExpectedRevision: expected,
-	})
-	if err != nil {
-		writeClassified(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, updated)
+	}, true
 }
 
 func (h *Handler) adminSkillFiles(w http.ResponseWriter, r *http.Request, principal identity.Principal, id string) {

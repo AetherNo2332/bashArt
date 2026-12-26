@@ -58,15 +58,22 @@ type packageExtractor interface {
 	ExtractZIP(archive []byte, filename, subdir string) (api.RemoteSkillPackage, error)
 }
 
+// authorDirectory resolves owner account ids to display names in one batch.
+// It is optional: nil or a failed lookup degrades to an empty author name.
+type authorDirectory interface {
+	DisplayNames(ctx context.Context, userIDs []string) (map[string]string, error)
+}
+
 // Deps is the skill subpackage's complete dependency statement.
 type Deps struct {
-	Store      store
-	Clock      clock
-	IDGen      idGen
-	Audit      audit.Sink
-	Authorizer authorizer
-	Remote     remoteFetcher
-	Extractor  packageExtractor
+	Store           store
+	Clock           clock
+	IDGen           idGen
+	Audit           audit.Sink
+	Authorizer      authorizer
+	Remote          remoteFetcher
+	Extractor       packageExtractor
+	AuthorDirectory authorDirectory
 }
 
 // T is the skill invariant facade. All fields are immutable after New.
@@ -78,6 +85,7 @@ type T struct {
 	authz     authorizer
 	remote    remoteFetcher
 	extractor packageExtractor
+	directory authorDirectory
 }
 
 // New validates required ports and freezes them.
@@ -100,6 +108,7 @@ func New(deps Deps) (*T, error) {
 		authz:     deps.Authorizer,
 		remote:    deps.Remote,
 		extractor: deps.Extractor,
+		directory: deps.AuthorDirectory,
 	}, nil
 }
 
@@ -126,6 +135,7 @@ func (t *T) List(ctx context.Context, principal identity.Principal, query api.Li
 	if items == nil {
 		items = []api.SkillSummary{}
 	}
+	t.fillListAuthorNames(ctx, items)
 	return api.SkillListPage{
 		Items:    items,
 		Counts:   counts,
@@ -148,6 +158,7 @@ func (t *T) Get(ctx context.Context, principal identity.Principal, id string) (a
 		return api.SkillDetail{}, api.ErrNotFound
 	}
 	normalizeDetailSlices(&detail)
+	t.fillAuthorNames(ctx, []*api.SkillSummary{&detail.SkillSummary})
 	return detail, nil
 }
 
@@ -377,6 +388,27 @@ func (t *T) Update(ctx context.Context, principal identity.Principal, id string,
 	return t.applyMetadataUpdate(ctx, principal, existing, in, "skills.update")
 }
 
+// UpdateMyStatus lets an owner unpublish or publish their own user-scoped
+// skill. Owner transitions are limited to draft <-> published; disabling and
+// re-enabling a disabled skill remain administrator decisions.
+func (t *T) UpdateMyStatus(ctx context.Context, principal identity.Principal, id string, in api.UpdateSkillStatusInput) (api.SkillSummary, error) {
+	status, err := validateStatusInput(in)
+	if err != nil {
+		return api.SkillSummary{}, err
+	}
+	existing, ok, err := t.store.GetSkillSummary(ctx, strings.TrimSpace(id))
+	if err != nil {
+		return api.SkillSummary{}, mapStoreErr(err)
+	}
+	if !ok {
+		return api.SkillSummary{}, api.ErrNotFound
+	}
+	if err := t.authorizeOwner(ctx, principal, existing.OwnerUserID, existing.ID); err != nil {
+		return api.SkillSummary{}, err
+	}
+	return t.applyStatusTransition(ctx, principal, existing, status, in.ExpectedRevision, true, "skills.status")
+}
+
 // Delete removes a skill owned by principal.
 func (t *T) Delete(ctx context.Context, principal identity.Principal, id string) error {
 	existing, ok, err := t.store.GetSkillSummary(ctx, strings.TrimSpace(id))
@@ -514,6 +546,55 @@ func (t *T) ReadFiles(ctx context.Context, principal identity.Principal, id stri
 	return t.readFilesResult(ctx, existing)
 }
 
+// ReadVersionFiles returns the immutable file snapshot of one historical skill
+// version. Owners, administrators and callers who can see a published public
+// skill may read it; a non-visible draft is reported as not found. The version
+// must belong to the skill, and nothing is written by this read.
+func (t *T) ReadVersionFiles(ctx context.Context, principal identity.Principal, skillID, versionID string) (api.SaveSkillFilesResult, error) {
+	if err := t.authorizeSelf(ctx, principal, identity.CapRead, skillID); err != nil {
+		return api.SaveSkillFilesResult{}, err
+	}
+	id := strings.TrimSpace(skillID)
+	detail, ok, err := t.store.GetSkill(ctx, id, principal.UserID)
+	if err != nil {
+		return api.SaveSkillFilesResult{}, mapStoreErr(err)
+	}
+	if !ok {
+		return api.SaveSkillFilesResult{}, api.ErrNotFound
+	}
+	if !internal.IsVisibleToCaller(detail.SkillSummary, principal.UserID) {
+		// Administrators may read history for any skill, including drafts.
+		// Everyone else gets the same not-found answer as a non-visible skill.
+		if err := t.authorizeAdmin(ctx, principal, id); err != nil {
+			return api.SaveSkillFilesResult{}, api.ErrNotFound
+		}
+	}
+	version, found := findSkillVersion(detail.Versions, strings.TrimSpace(versionID))
+	if !found {
+		return api.SaveSkillFilesResult{}, api.ErrNotFound
+	}
+	files, err := t.store.ReadSkillFiles(ctx, detail.ID, version.ID)
+	if err != nil {
+		return api.SaveSkillFilesResult{}, mapStoreErr(err)
+	}
+	if files == nil {
+		files = []api.SkillPackageFile{}
+	}
+	var totalBytes int64
+	for _, f := range files {
+		totalBytes += int64(len(f.Content))
+	}
+	return api.SaveSkillFilesResult{
+		SkillID:      detail.ID,
+		VersionID:    version.ID,
+		VersionLabel: version.VersionLabel,
+		Revision:     detail.Revision,
+		FileCount:    len(files),
+		TotalBytes:   totalBytes,
+		Files:        files,
+	}, nil
+}
+
 // SaveFiles creates a new package version guarded by base_version_id CAS (owner only).
 func (t *T) SaveFiles(ctx context.Context, principal identity.Principal, id string, in api.SaveSkillFilesInput) (api.SaveSkillFilesResult, error) {
 	existing, ok, err := t.store.GetSkillSummary(ctx, strings.TrimSpace(id))
@@ -624,6 +705,7 @@ func (t *T) Resolve(ctx context.Context, principal identity.Principal, scope str
 			Slug:            summary.Slug,
 			Name:            summary.Name,
 			Summary:         summary.Summary,
+			CategoryID:      summary.CategoryID,
 			Scope:           summary.Scope,
 			Source:          cand.source,
 			VersionID:       versionID,
@@ -667,6 +749,7 @@ func (t *T) AdminList(ctx context.Context, principal identity.Principal, query a
 	if items == nil {
 		items = []api.SkillSummary{}
 	}
+	t.fillListAuthorNames(ctx, items)
 	return api.AdminSkillPage{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
 }
 
@@ -683,6 +766,7 @@ func (t *T) AdminGet(ctx context.Context, principal identity.Principal, id strin
 		return api.SkillDetail{}, api.ErrNotFound
 	}
 	normalizeDetailSlices(&detail)
+	t.fillAuthorNames(ctx, []*api.SkillSummary{&detail.SkillSummary})
 	return detail, nil
 }
 
@@ -709,10 +793,7 @@ func (t *T) AdminUpdateStatus(ctx context.Context, principal identity.Principal,
 	if err := t.authorizeAdmin(ctx, principal, id); err != nil {
 		return api.SkillSummary{}, err
 	}
-	if in.ExpectedRevision < 0 {
-		return api.SkillSummary{}, internal.Invalid("expected_revision must not be negative")
-	}
-	status, err := internal.ValidateSkillStatus(in.Status)
+	status, err := validateStatusInput(in)
 	if err != nil {
 		return api.SkillSummary{}, err
 	}
@@ -723,18 +804,7 @@ func (t *T) AdminUpdateStatus(ctx context.Context, principal identity.Principal,
 	if !ok {
 		return api.SkillSummary{}, api.ErrNotFound
 	}
-	expected := in.ExpectedRevision
-	if expected == 0 {
-		expected = existing.Revision
-	} else if existing.Revision != expected {
-		return api.SkillSummary{}, api.ErrRevisionConflict
-	}
-	then := t.auditFn(ctx, principal.UserID, "skills.admin.status", existing.ID, "update skill status to "+status)
-	updated, err := t.store.UpdateSkillStatus(ctx, existing.ID, status, expected, t.nowUTC(), then)
-	if err != nil {
-		return api.SkillSummary{}, mapStoreErr(err)
-	}
-	return updated, nil
+	return t.applyStatusTransition(ctx, principal, existing, status, in.ExpectedRevision, false, "skills.admin.status")
 }
 
 // AdminDelete deletes any skill (admin only).
@@ -786,6 +856,115 @@ func (t *T) AdminSaveFiles(ctx context.Context, principal identity.Principal, id
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+// validateStatusInput is the shared payload validation for every skill status
+// write on both the admin and owner axes.
+func validateStatusInput(in api.UpdateSkillStatusInput) (string, error) {
+	if in.ExpectedRevision < 0 {
+		return "", internal.Invalid("expected_revision must not be negative")
+	}
+	return internal.ValidateSkillStatus(in.Status)
+}
+
+// applyStatusTransition performs the shared status write for both axes:
+// expected_revision CAS (0 means the current revision), the audited store
+// transition, and author-name projection. ownerAxis adds the owner-only
+// narrowing to draft <-> published on user-scoped skills.
+func (t *T) applyStatusTransition(
+	ctx context.Context,
+	principal identity.Principal,
+	existing api.SkillSummary,
+	targetStatus string,
+	expectedRevision int64,
+	ownerAxis bool,
+	auditAction string,
+) (api.SkillSummary, error) {
+	if ownerAxis {
+		if err := internal.ValidateOwnerStatusTransition(existing, targetStatus); err != nil {
+			return api.SkillSummary{}, err
+		}
+	}
+	expected := expectedRevision
+	if expected == 0 {
+		expected = existing.Revision
+	} else if existing.Revision != expected {
+		return api.SkillSummary{}, api.ErrRevisionConflict
+	}
+	then := t.auditFn(ctx, principal.UserID, auditAction, existing.ID, "update skill status to "+targetStatus)
+	updated, err := t.store.UpdateSkillStatus(ctx, existing.ID, targetStatus, expected, t.nowUTC(), then)
+	if err != nil {
+		return api.SkillSummary{}, mapStoreErr(err)
+	}
+	t.fillAuthorNames(ctx, []*api.SkillSummary{&updated})
+	return updated, nil
+}
+
+// fillListAuthorNames resolves display names for a whole page in one batch.
+func (t *T) fillListAuthorNames(ctx context.Context, items []api.SkillSummary) {
+	if t.directory == nil || len(items) == 0 {
+		return
+	}
+	ptrs := make([]*api.SkillSummary, len(items))
+	for i := range items {
+		ptrs[i] = &items[i]
+	}
+	t.fillAuthorNames(ctx, ptrs)
+}
+
+// fillAuthorNames resolves display names for the unique non-empty owner ids in
+// one directory batch and projects them onto summaries. The directory is
+// optional: a nil port, a failed lookup or a partial map leave names empty (or
+// partially filled) without failing the catalog operation. Names echoing the
+// owner id are ignored so the owner UUID is never exposed as an author name.
+func (t *T) fillAuthorNames(ctx context.Context, summaries []*api.SkillSummary) {
+	if t.directory == nil || len(summaries) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(summaries))
+	seen := make(map[string]struct{}, len(summaries))
+	for _, s := range summaries {
+		if s == nil {
+			continue
+		}
+		owner := strings.TrimSpace(s.OwnerUserID)
+		if owner == "" {
+			continue
+		}
+		if _, ok := seen[owner]; ok {
+			continue
+		}
+		seen[owner] = struct{}{}
+		ids = append(ids, owner)
+	}
+	if len(ids) == 0 {
+		return
+	}
+	// A failed lookup may still carry a partial map; apply whatever resolved.
+	names, _ := t.directory.DisplayNames(ctx, ids)
+	for _, s := range summaries {
+		if s == nil {
+			continue
+		}
+		owner := strings.TrimSpace(s.OwnerUserID)
+		name := strings.TrimSpace(names[owner])
+		if name == "" || strings.EqualFold(name, owner) {
+			continue
+		}
+		s.AuthorName = name
+	}
+}
+
+func findSkillVersion(versions []api.SkillVersion, versionID string) (api.SkillVersion, bool) {
+	if versionID == "" {
+		return api.SkillVersion{}, false
+	}
+	for _, v := range versions {
+		if v.ID == versionID {
+			return v, true
+		}
+	}
+	return api.SkillVersion{}, false
+}
 
 func (t *T) createWithFiles(
 	ctx context.Context,
@@ -866,6 +1045,7 @@ func (t *T) createWithFiles(
 		return api.SkillDetail{}, mapStoreErr(err)
 	}
 	normalizeDetailSlices(&detail)
+	t.fillAuthorNames(ctx, []*api.SkillSummary{&detail.SkillSummary})
 	return detail, nil
 }
 
@@ -918,6 +1098,7 @@ func (t *T) applyMetadataUpdate(ctx context.Context, principal identity.Principa
 		return api.SkillDetail{}, api.ErrNotFound
 	}
 	normalizeDetailSlices(&detail)
+	t.fillAuthorNames(ctx, []*api.SkillSummary{&detail.SkillSummary})
 	return detail, nil
 }
 

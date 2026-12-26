@@ -23,8 +23,6 @@ import type { LogicalRevisionDraft } from '../../model/types'
  * 无声明时只做 JSON 语法校验，字段语义交后端最终校验。
  */
 
-const handoffKey = (value: string): MessageKey => value as MessageKey
-
 function parseSpecObject(raw: string): Record<string, unknown> {
   try {
     const parsed: unknown = JSON.parse(raw)
@@ -61,7 +59,7 @@ export function validateDeclaredIntegers(
       continue
     }
     if (typeof raw !== 'number' || !Number.isFinite(raw) || !Number.isSafeInteger(raw) || raw <= 0) {
-      return { value, error: handoffKey('admin.error.positiveInteger') }
+      return { value, error: 'admin.error.positiveInteger' }
     }
     if (decl.spec.min !== undefined && raw < decl.spec.min) {
       return { value, error: 'admin.error.range' }

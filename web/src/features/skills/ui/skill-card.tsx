@@ -12,6 +12,7 @@ import {
   libraryCategoryIdFromSelectValue,
   libraryCategorySelectValue,
 } from '../model/library-category'
+import { skillPublicationActionFor } from '../hooks/use-skill-publication'
 import type { SkillItem, SkillLibraryCategory, SkillStatus } from '../model/types'
 
 const STATUS_LABEL_KEY: Record<SkillStatus, MessageKey> = {
@@ -32,6 +33,10 @@ export interface SkillCardProps {
   /** 当前账号的个人库分类；用于给技能归属个人分类。 */
   personalCategories?: readonly SkillLibraryCategory[]
   onSetLibraryCategory?: (skill: SkillItem, categoryId: string) => void
+  /** 发布 / 撤回写入进行中：禁用操作，防止重复提交与旧 revision 重放。 */
+  publicationPending?: boolean
+  /** 作者发布 / 撤回意图：组件只传请求目标状态，服务端回执与刷新由页面编排。 */
+  onUpdateStatus?: (skill: SkillItem, nextStatus: 'published' | 'draft') => void
 }
 
 /** 技能卡：状态角标 / 个人分类选择 / 收藏与加入开关 / 编辑工作台删除菜单。 */
@@ -40,6 +45,9 @@ export function SkillCard(props: SkillCardProps) {
   const { skill, available } = props
   const personalCategories = props.personalCategories ?? []
   const canAdd = available && skill.status !== 'disabled'
+  const publicationAction = skillPublicationActionFor(skill, available)
+  const publicationPending = props.publicationPending === true
+  const author = (skill.author ?? '').trim()
   const showLikeCount = skill.likeCount > 0
   const showAddedCount = skill.addedCount > 0
 
@@ -69,7 +77,11 @@ export function SkillCard(props: SkillCardProps) {
               </Tag>
             ) : null}
           </div>
-          <p className="truncate text-caption text-muted">{t('skills.card.author', { author: skill.author })}</p>
+          <p data-skill-author className="truncate text-caption text-muted">
+            {author
+              ? t('skills.card.author', { author })
+              : t('skills.card.authorFallback')}
+          </p>
         </div>
         <Dropdown
           trigger={
@@ -143,7 +155,22 @@ export function SkillCard(props: SkillCardProps) {
             {formatCompactCount(skill.addedCount)}
           </span>
         ) : null}
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-1.5">
+          {publicationAction ? (
+            <Button
+              variant="outline"
+              size="sm"
+              data-skill-id={skill.id}
+              data-skill-status-action={publicationAction.kind}
+              data-skill-status-target={publicationAction.targetStatus}
+              data-skill-status-surface="card"
+              disabled={!available || publicationPending}
+              aria-busy={publicationPending || undefined}
+              onClick={() => props.onUpdateStatus?.(skill, publicationAction.targetStatus)}
+            >
+              {t(publicationAction.labelKey)}
+            </Button>
+          ) : null}
           <Button
             variant={skill.isAdded ? 'subtle' : 'outline'}
             size="sm"

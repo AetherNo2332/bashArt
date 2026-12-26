@@ -50,12 +50,21 @@ func (simpleAuthz) Authorize(_ context.Context, p identity.Principal, req identi
 
 func newTestHandler(t *testing.T) *Handler {
 	t.Helper()
-	mod, err := skills.New(contracttest.Deps{
+	return newTestHandlerWith(t, nil)
+}
+
+func newTestHandlerWith(t *testing.T, configure func(*contracttest.Deps)) *Handler {
+	t.Helper()
+	deps := contracttest.Deps{
 		Store:      contracttest.NewMemoryStore(),
 		Clock:      fixedClock{now: time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)},
 		IDGen:      &seqID{},
 		Authorizer: simpleAuthz{},
-	})
+	}
+	if configure != nil {
+		configure(&deps)
+	}
+	mod, err := skills.New(deps)
 	if err != nil {
 		t.Fatalf("new module: %v", err)
 	}
@@ -426,5 +435,442 @@ func TestHTTP_InstallZipMultipart(t *testing.T) {
 	}
 	if detail.Name != "Local Zip Skill" || detail.Status != api.StatusDraft || detail.CategoryID != "cat-9" {
 		t.Fatalf("unexpected detail: %+v", detail)
+	}
+}
+
+type stubDirectory struct {
+	names     map[string]string
+	err       error
+	calls     int
+	requested [][]string
+}
+
+func (d *stubDirectory) DisplayNames(_ context.Context, userIDs []string) (map[string]string, error) {
+	d.calls++
+	d.requested = append(d.requested, append([]string(nil), userIDs...))
+	return d.names, d.err
+}
+
+func errorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var body struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode error envelope %q: %v", rec.Body.String(), err)
+	}
+	return body.Code
+}
+
+func TestHTTP_UserSkillStatusTransitions(t *testing.T) {
+	h := newTestHandler(t)
+
+	rec := doReq(h, http.MethodPost, "/skills", "u1", "user",
+		`{"name":"Owner Status","files":[{"path":"SKILL.md","content":"# draft"}]}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var created api.SkillDetail
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Status != api.StatusDraft || created.Revision != 1 {
+		t.Fatalf("created = %+v, want draft rev 1", created)
+	}
+
+	// Owner publishes without expected_revision (0 means the current revision).
+	rec = doReq(h, http.MethodPut, "/skills/"+created.ID+"/status", "u1", "user", `{"status":"published"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("publish = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var published api.SkillSummary
+	if err := json.Unmarshal(rec.Body.Bytes(), &published); err != nil {
+		t.Fatal(err)
+	}
+	if published.ID != created.ID || published.Status != api.StatusPublished || published.Revision != 2 {
+		t.Fatalf("published = %+v, want published rev 2", published)
+	}
+
+	// Owner unpublishes with the explicit current revision.
+	rec = doReq(h, http.MethodPut, "/skills/"+created.ID+"/status", "u1", "user",
+		`{"status":"draft","expected_revision":2}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unpublish = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var drafted api.SkillSummary
+	if err := json.Unmarshal(rec.Body.Bytes(), &drafted); err != nil {
+		t.Fatal(err)
+	}
+	if drafted.Status != api.StatusDraft || drafted.Revision != 3 {
+		t.Fatalf("drafted = %+v, want draft rev 3", drafted)
+	}
+
+	// A stale explicit revision conflicts.
+	rec = doReq(h, http.MethodPut, "/skills/"+created.ID+"/status", "u1", "user",
+		`{"status":"published","expected_revision":2}`)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("stale revision = %d body=%s, want 409", rec.Code, rec.Body.String())
+	}
+	if code := errorCode(t, rec); code != "skills.revision_conflict" {
+		t.Fatalf("stale error code = %q, want skills.revision_conflict", code)
+	}
+
+	// Owner cannot disable; non-owners and admin outsiders cannot use the owner route.
+	rec = doReq(h, http.MethodPut, "/skills/"+created.ID+"/status", "u1", "user", `{"status":"disabled"}`)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("owner disable = %d body=%s, want 403", rec.Code, rec.Body.String())
+	}
+	if code := errorCode(t, rec); code != "skills.forbidden" {
+		t.Fatalf("owner disable error code = %q, want skills.forbidden", code)
+	}
+	for _, caller := range []struct{ uid, role string }{{"u2", "user"}, {"admin-1", "admin"}} {
+		rec = doReq(h, http.MethodPut, "/skills/"+created.ID+"/status", caller.uid, caller.role, `{"status":"published"}`)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("caller %s status = %d body=%s, want 403", caller.uid, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Admin disables through the admin route; the owner cannot re-enable it.
+	rec = doReq(h, http.MethodPatch, "/admin/skills/"+created.ID+"/status", "admin-1", "admin", `{"status":"disabled"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin disable = %d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(h, http.MethodPut, "/skills/"+created.ID+"/status", "u1", "user", `{"status":"published"}`)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("owner re-enable disabled = %d body=%s, want 403", rec.Code, rec.Body.String())
+	}
+	rec = doReq(h, http.MethodGet, "/skills/"+created.ID, "u1", "user", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get after disabled = %d", rec.Code)
+	}
+	var after api.SkillDetail
+	if err := json.Unmarshal(rec.Body.Bytes(), &after); err != nil || after.Status != api.StatusDisabled {
+		t.Fatalf("status after denied re-enable = %q err=%v, want disabled", after.Status, err)
+	}
+
+	// Admin can re-enable through the admin route (admin path regression).
+	rec = doReq(h, http.MethodPatch, "/admin/skills/"+created.ID+"/status", "admin-1", "admin", `{"status":"published"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin re-enable = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var reenabled api.SkillSummary
+	if err := json.Unmarshal(rec.Body.Bytes(), &reenabled); err != nil || reenabled.Status != api.StatusPublished {
+		t.Fatalf("admin re-enable body = %+v err=%v", reenabled, err)
+	}
+}
+
+func TestHTTP_UserSkillStatusValidationAndMethods(t *testing.T) {
+	h := newTestHandler(t)
+	rec := doReq(h, http.MethodPost, "/skills", "u1", "user", `{"name":"Validate Status"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var created api.SkillDetail
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	id := created.ID
+	statusPath := "/skills/" + id + "/status"
+
+	for _, tc := range []struct {
+		name       string
+		body       string
+		wantStatus int
+		wantCode   string
+	}{
+		{"invalid status", `{"status":"archived"}`, http.StatusBadRequest, "skills.invalid"},
+		{"zero expected revision", `{"status":"published","expected_revision":0}`, http.StatusBadRequest, "skills.revision"},
+		{"negative expected revision", `{"status":"published","expected_revision":-1}`, http.StatusBadRequest, "skills.revision"},
+		{"non-integer expected revision", `{"status":"published","expected_revision":"abc"}`, http.StatusBadRequest, "skills.body"},
+		{"unknown field", `{"status":"published","unexpected":true}`, http.StatusBadRequest, "skills.body"},
+		{"malformed json", `{"status":`, http.StatusBadRequest, "skills.body"},
+	} {
+		rec := doReq(h, http.MethodPut, statusPath, "u1", "user", tc.body)
+		if rec.Code != tc.wantStatus {
+			t.Fatalf("%s: status = %d body=%s, want %d", tc.name, rec.Code, rec.Body.String(), tc.wantStatus)
+		}
+		if code := errorCode(t, rec); code != tc.wantCode {
+			t.Fatalf("%s: code = %q, want %q", tc.name, code, tc.wantCode)
+		}
+	}
+
+	if rec := doReq(h, http.MethodPut, statusPath, "", "", `{"status":"published"}`); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated status = %d, want 401", rec.Code)
+	}
+	if rec := doReq(h, http.MethodPut, "/skills/missing/status", "u1", "user", `{"status":"published"}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing skill status = %d, want 404", rec.Code)
+	}
+
+	// Method guards set Allow and never fall through to another route.
+	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodDelete} {
+		rec := doReq(h, method, statusPath, "u1", "user", "")
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("%s status = %d, want 405", method, rec.Code)
+		}
+		if allow := rec.Header().Get("Allow"); allow != "PUT" {
+			t.Fatalf("%s status Allow = %q, want PUT", method, allow)
+		}
+	}
+	if rec := doReq(h, http.MethodPut, "/admin/skills/"+id+"/status", "admin-1", "admin", `{"status":"disabled"}`); rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "PATCH" {
+		t.Fatalf("admin PUT status = %d allow=%q, want 405 Allow PATCH", rec.Code, rec.Header().Get("Allow"))
+	}
+
+	// Unknown paths stay 404 instead of being swallowed by the status route.
+	for _, path := range []string{
+		"/skills/" + id + "/status/extra",
+		"/skills/" + id + "/unknown",
+		"/skills/" + id + "/versions",
+		"/skills/" + id + "/versions/missing",
+		"/skills/" + id + "/versions/missing/other",
+	} {
+		if rec := doReq(h, http.MethodGet, path, "u1", "user", ""); rec.Code != http.StatusNotFound {
+			t.Fatalf("GET %s = %d, want 404", path, rec.Code)
+		}
+	}
+}
+
+func TestHTTP_ReadSkillVersionFilesAndRouteGuards(t *testing.T) {
+	h := newTestHandler(t)
+
+	rec := doReq(h, http.MethodPost, "/skills", "u1", "user",
+		`{"name":"Versioned Skill","files":[{"path":"SKILL.md","content":"v1 body"},{"path":"notes.md","content":"v1 notes"}]}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var created api.SkillDetail
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	v1ID := created.CurrentVersionID
+
+	rec = doReq(h, http.MethodPut, "/skills/"+created.ID+"/files", "u1", "user",
+		fmt.Sprintf(`{"base_version_id":%q,"version_label":"v2","files":[{"path":"SKILL.md","content":"v2 body"}]}`, v1ID))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save v2 = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var saved api.SaveSkillFilesResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &saved); err != nil {
+		t.Fatal(err)
+	}
+	v2ID := saved.VersionID
+
+	// Owner reads the historical v1 snapshot.
+	rec = doReq(h, http.MethodGet, "/skills/"+created.ID+"/versions/"+v1ID+"/files", "u1", "user", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("read v1 = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var v1 api.SaveSkillFilesResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &v1); err != nil {
+		t.Fatal(err)
+	}
+	if v1.SkillID != created.ID || v1.VersionID != v1ID || v1.VersionLabel != "v1" {
+		t.Fatalf("v1 identity = %+v", v1)
+	}
+	if v1.Revision != 2 || v1.FileCount != 2 || v1.TotalBytes != int64(len("v1 body")+len("v1 notes")) {
+		t.Fatalf("v1 metadata = %+v", v1)
+	}
+	if len(v1.Files) != 2 || v1.Files[0].Path != "SKILL.md" || v1.Files[0].Content != "v1 body" ||
+		v1.Files[1].Path != "notes.md" || v1.Files[1].Content != "v1 notes" {
+		t.Fatalf("v1 files = %+v", v1.Files)
+	}
+
+	// Owner reads the current v2 snapshot.
+	rec = doReq(h, http.MethodGet, "/skills/"+created.ID+"/versions/"+v2ID+"/files", "u1", "user", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("read v2 = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var v2 api.SaveSkillFilesResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &v2); err != nil {
+		t.Fatal(err)
+	}
+	if v2.VersionID != v2ID || v2.VersionLabel != "v2" || v2.Revision != 2 || v2.FileCount != 1 || v2.TotalBytes != int64(len("v2 body")) {
+		t.Fatalf("v2 result = %+v", v2)
+	}
+	if len(v2.Files) != 1 || v2.Files[0].Path != "SKILL.md" || v2.Files[0].Content != "v2 body" {
+		t.Fatalf("v2 files = %+v", v2.Files)
+	}
+
+	// Reads created no version: the detail still holds two versions and v2 is current.
+	rec = doReq(h, http.MethodGet, "/skills/"+created.ID, "u1", "user", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get detail = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var detail api.SkillDetail
+	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Versions) != 2 || detail.CurrentVersionID != v2ID || detail.Revision != 2 {
+		t.Fatalf("detail after reads = %+v, want two versions with v2 current", detail)
+	}
+
+	// Non-owner draft -> 404; admin draft -> 200.
+	rec = doReq(h, http.MethodGet, "/skills/"+created.ID+"/versions/"+v1ID+"/files", "u2", "user", "")
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("non-owner draft read = %d body=%s, want 404", rec.Code, rec.Body.String())
+	}
+	if code := errorCode(t, rec); code != "skills.not_found" {
+		t.Fatalf("non-owner draft code = %q, want skills.not_found", code)
+	}
+	rec = doReq(h, http.MethodGet, "/skills/"+created.ID+"/versions/"+v1ID+"/files", "admin-1", "admin", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin draft read = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var adminRead api.SaveSkillFilesResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &adminRead); err != nil || adminRead.Files[0].Content != "v1 body" {
+		t.Fatalf("admin draft read = %+v err=%v", adminRead, err)
+	}
+
+	// A published marketplace skill is readable by another user.
+	rec = doReq(h, http.MethodPost, "/skills", "admin-1", "admin",
+		`{"name":"Public Pack","scope":"marketplace","status":"published","files":[{"path":"SKILL.md","content":"public body"}]}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create public = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var pub api.SkillDetail
+	if err := json.Unmarshal(rec.Body.Bytes(), &pub); err != nil {
+		t.Fatal(err)
+	}
+	rec = doReq(h, http.MethodGet, "/skills/"+pub.ID+"/versions/"+pub.CurrentVersionID+"/files", "u1", "user", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("public read = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var pubRead api.SaveSkillFilesResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &pubRead); err != nil || len(pubRead.Files) != 1 || pubRead.Files[0].Content != "public body" {
+		t.Fatalf("public read = %+v err=%v", pubRead, err)
+	}
+
+	// Cross-skill, missing and malformed version references -> 404.
+	for _, path := range []string{
+		"/skills/" + created.ID + "/versions/" + pub.CurrentVersionID + "/files",
+		"/skills/" + created.ID + "/versions/missing-version/files",
+		"/skills/missing-skill/versions/" + v1ID + "/files",
+		"/skills/" + created.ID + "/versions//files",
+		"/skills//versions/" + v1ID + "/files",
+	} {
+		if rec := doReq(h, http.MethodGet, path, "u1", "user", ""); rec.Code != http.StatusNotFound {
+			t.Fatalf("GET %s = %d body=%s, want 404", path, rec.Code, rec.Body.String())
+		}
+	}
+
+	if rec := doReq(h, http.MethodGet, "/skills/"+created.ID+"/versions/"+v1ID+"/files", "", "", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated version read = %d, want 401", rec.Code)
+	}
+
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+		rec := doReq(h, method, "/skills/"+created.ID+"/versions/"+v1ID+"/files", "u1", "user", "")
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("%s version files = %d, want 405", method, rec.Code)
+		}
+		if allow := rec.Header().Get("Allow"); allow != "GET" {
+			t.Fatalf("%s version files Allow = %q, want GET", method, allow)
+		}
+	}
+	for _, path := range []string{
+		"/skills/" + created.ID + "/versions",
+		"/skills/" + created.ID + "/versions/" + v1ID,
+		"/skills/" + created.ID + "/versions/" + v1ID + "/other",
+		"/skills/" + created.ID + "/versions/" + v1ID + "/files/extra",
+		"/skills/" + created.ID + "/files/extra",
+	} {
+		if rec := doReq(h, http.MethodGet, path, "u1", "user", ""); rec.Code != http.StatusNotFound {
+			t.Fatalf("GET %s = %d, want 404", path, rec.Code)
+		}
+	}
+}
+
+func TestHTTP_AuthorNamesProjectedThroughAuthorDirectory(t *testing.T) {
+	dir := &stubDirectory{names: map[string]string{"u1": "Alice"}}
+	h := newTestHandlerWith(t, func(deps *contracttest.Deps) {
+		deps.AuthorDirectory = dir
+	})
+
+	rec := doReq(h, http.MethodPost, "/skills", "u1", "user", `{"name":"Authored Skill"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var created api.SkillDetail
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.AuthorName != "Alice" {
+		t.Fatalf("created author_name = %q, want Alice", created.AuthorName)
+	}
+	if dir.calls != 1 || len(dir.requested) != 1 || len(dir.requested[0]) != 1 || dir.requested[0][0] != "u1" {
+		t.Fatalf("create directory calls=%d requested=%v, want one batch [u1]", dir.calls, dir.requested)
+	}
+
+	rec = doReq(h, http.MethodGet, "/skills?scope=created", "u1", "user", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var page api.SkillListPage
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if dir.calls != 2 || len(page.Items) != 1 || page.Items[0].AuthorName != "Alice" {
+		t.Fatalf("list author_name = %+v calls=%d", page.Items, dir.calls)
+	}
+
+	rec = doReq(h, http.MethodGet, "/skills/"+created.ID, "u1", "user", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("detail = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var detail api.SkillDetail
+	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil || detail.AuthorName != "Alice" {
+		t.Fatalf("detail author_name = %q err=%v", detail.AuthorName, err)
+	}
+	if dir.calls != 3 {
+		t.Fatalf("detail directory calls = %d, want 3", dir.calls)
+	}
+
+	rec = doReq(h, http.MethodPut, "/skills/"+created.ID+"/status", "u1", "user", `{"status":"published"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var statusSummary api.SkillSummary
+	if err := json.Unmarshal(rec.Body.Bytes(), &statusSummary); err != nil || statusSummary.AuthorName != "Alice" {
+		t.Fatalf("status author_name = %q err=%v", statusSummary.AuthorName, err)
+	}
+	if dir.calls != 4 {
+		t.Fatalf("status directory calls = %d, want 4", dir.calls)
+	}
+
+	rec = doReq(h, http.MethodGet, "/admin/skills", "admin-1", "admin", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin list = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var adminPage api.AdminSkillPage
+	if err := json.Unmarshal(rec.Body.Bytes(), &adminPage); err != nil {
+		t.Fatal(err)
+	}
+	if len(adminPage.Items) != 1 || adminPage.Items[0].AuthorName != "Alice" {
+		t.Fatalf("admin list items = %+v", adminPage.Items)
+	}
+	if dir.calls != 5 {
+		t.Fatalf("admin list directory calls = %d, want 5", dir.calls)
+	}
+
+	rec = doReq(h, http.MethodGet, "/admin/skills/"+created.ID, "admin-1", "admin", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin detail = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var adminDetail api.SkillDetail
+	if err := json.Unmarshal(rec.Body.Bytes(), &adminDetail); err != nil || adminDetail.AuthorName != "Alice" {
+		t.Fatalf("admin detail author_name = %q err=%v", adminDetail.AuthorName, err)
+	}
+	if dir.calls != 6 {
+		t.Fatalf("admin detail directory calls = %d, want 6", dir.calls)
+	}
+
+	rec = doReq(h, http.MethodPatch, "/admin/skills/"+created.ID+"/status", "admin-1", "admin", `{"status":"disabled"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var adminStatus api.SkillSummary
+	if err := json.Unmarshal(rec.Body.Bytes(), &adminStatus); err != nil || adminStatus.AuthorName != "Alice" {
+		t.Fatalf("admin status author_name = %q err=%v", adminStatus.AuthorName, err)
+	}
+	if dir.calls != 7 {
+		t.Fatalf("admin status directory calls = %d, want 7", dir.calls)
 	}
 }

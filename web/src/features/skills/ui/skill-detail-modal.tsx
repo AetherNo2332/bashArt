@@ -8,6 +8,7 @@ import { Tag } from '@/shared/ui/tag'
 import { cn } from '@/shared/ui/cn'
 import { buildFileTree, type FileTreeNode } from '../model/file-tree'
 import type { SkillDetailSession } from '../hooks/use-skill-detail'
+import { skillPublicationActionFor } from '../hooks/use-skill-publication'
 import type { SkillItem, SkillStatus } from '../model/types'
 
 const STATUS_LABEL_KEY: Record<SkillStatus, MessageKey> = {
@@ -23,6 +24,12 @@ export interface SkillDetailModalProps {
   onOpenWorkbench: (skill: SkillItem) => void
   onToggleAdded: (skill: SkillItem) => void
   onToggleFavorite: (skill: SkillItem) => void
+  /** 发布 / 撤回写入进行中：禁用操作，防止重复提交与旧 revision 重放。 */
+  publicationPending?: boolean
+  /** 当前技能最近一次发布状态写入失败（在弹窗内展示本地化错误）。 */
+  publicationError?: boolean
+  /** 作者发布 / 撤回意图：组件只传请求目标状态，服务端回执与刷新由页面编排。 */
+  onUpdateStatus?: (skill: SkillItem, nextStatus: 'published' | 'draft') => void
 }
 
 function TreeBranch(props: {
@@ -65,6 +72,9 @@ export function SkillDetailModal(props: SkillDetailModalProps) {
 
   if (!detail.open || skill === null) return null
 
+  const publicationAction = skillPublicationActionFor(skill, available)
+  const publicationPending = props.publicationPending === true
+  const author = (skill.author ?? '').trim()
   const tree = buildFileTree(skill.files.map((file) => file.path))
   const file = skill.files.find((item) => item.path === detail.selectedPath) ?? null
   const viewOptions = [
@@ -89,8 +99,10 @@ export function SkillDetailModal(props: SkillDetailModalProps) {
                   {t(STATUS_LABEL_KEY[skill.status])}
                 </Tag>
               </div>
-              <p className="truncate text-caption text-muted">
-                {t('skills.card.author', { author: skill.author })}
+              <p data-skill-author className="truncate text-caption text-muted">
+                {author
+                  ? t('skills.card.author', { author })
+                  : t('skills.card.authorFallback')}
               </p>
             </div>
             {skill.isOwner ? (
@@ -101,6 +113,21 @@ export function SkillDetailModal(props: SkillDetailModalProps) {
             <Button variant="outline" size="sm" disabled={!available} onClick={() => props.onOpenWorkbench(skill)}>
               {t('skills.detail.action.workbench')}
             </Button>
+            {publicationAction ? (
+              <Button
+                variant="outline"
+                size="sm"
+                data-skill-id={skill.id}
+                data-skill-status-action={publicationAction.kind}
+                data-skill-status-target={publicationAction.targetStatus}
+                data-skill-status-surface="detail"
+                disabled={!available || publicationPending}
+                aria-busy={publicationPending || undefined}
+                onClick={() => props.onUpdateStatus?.(skill, publicationAction.targetStatus)}
+              >
+                {t(publicationAction.labelKey)}
+              </Button>
+            ) : null}
             <Button variant="subtle" size="sm" disabled={!available} onClick={() => props.onToggleFavorite(skill)}>
               {skill.isFavorite ? t('skills.card.favorite') : t('skills.detail.action.favorite')}
             </Button>
@@ -113,6 +140,16 @@ export function SkillDetailModal(props: SkillDetailModalProps) {
               {skill.isAdded ? t('skills.card.added') : t('skills.detail.action.add')}
             </Button>
           </header>
+
+          {props.publicationError ? (
+            <p
+              role="alert"
+              data-skill-status-error="detail"
+              className="mx-4 rounded-md bg-danger-soft px-3 py-2 text-caption text-danger"
+            >
+              {t('skills.status.updateFailed')}
+            </p>
+          ) : null}
 
           <div className="flex min-h-0 flex-1 gap-3 px-4 pb-3">
             <aside className="flex w-56 shrink-0 flex-col gap-1 overflow-y-auto rounded-lg border border-line-subtle bg-sunken p-2">

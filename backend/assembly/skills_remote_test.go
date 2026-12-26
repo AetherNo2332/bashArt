@@ -536,4 +536,18 @@ func TestWireSkillsInjectsRemoteFetcher(t *testing.T) {
 	if detail.Name != "Local Archive" || detail.Summary != "From upload" || len(detail.Files) != 2 {
 		t.Fatalf("unexpected detail from InstallSkillZip: %+v", detail)
 	}
+	if detail.AuthorName != "Alice" {
+		t.Fatalf("installed skill author_name = %q, want identity display name Alice", detail.AuthorName)
+	}
+	listed, err := module.ListSkills(ctx, principal, skillsapi.ListSkillsQuery{
+		Scope:    skillsapi.QueryScopeCreated,
+		Page:     1,
+		PageSize: 20,
+	})
+	if err != nil {
+		t.Fatalf("ListSkills after install: %v", err)
+	}
+	if len(listed.Items) != 1 || listed.Items[0].AuthorName != "Alice" {
+		t.Fatalf("listed skills author_name = %+v, want Alice", listed.Items)
+	}
 }

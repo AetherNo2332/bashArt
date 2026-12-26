@@ -62,6 +62,20 @@ function matchesQuery(skill: SkillSummary, query: string): boolean {
   return [skill.label, skill.description, skill.author ?? ''].some((field) => field.toLowerCase().includes(needle))
 }
 
+function skillCategory(skill: SkillSummary): string {
+  return (skill.category ?? '').trim()
+}
+
+/** 分类只从当前已加载的技能派生：trim 后非空、去重、保持首次出现顺序。 */
+function deriveSkillCategories(items: readonly SkillSummary[]): string[] {
+  const seen = new Set<string>()
+  for (const skill of items) {
+    const category = skillCategory(skill)
+    if (category !== '') seen.add(category)
+  }
+  return [...seen]
+}
+
 export function AgentSkillLibraryModal({
   open,
   onClose,
@@ -75,10 +89,15 @@ export function AgentSkillLibraryModal({
   const skillIds = useStore(store, (state) => state.skillIds)
   const [query, setQuery] = useState('')
   const [tab, setTab] = useState<SkillTab>('all')
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null)
 
   const defaults = useMemo(() => skills.filter(isLockedSkill), [skills])
   const effectiveIds = useMemo(() => effectiveSkillIds(defaults, skillIds), [defaults, skillIds])
   const effectiveIdSet = useMemo(() => new Set(effectiveIds), [effectiveIds])
+  const categories = useMemo(() => deriveSkillCategories(skills), [skills])
+  // 已加载目录里该分类消失时自动回落到「全部分类」；派生回落而非 effect 同步，不产生状态循环。
+  const activeCategory =
+    selectedCategory !== null && categories.includes(selectedCategory) ? selectedCategory : null
 
   const budget = useMemo(() => {
     const byId = new Map(skills.map((skill) => [skill.id, skill]))
@@ -97,12 +116,13 @@ export function AgentSkillLibraryModal({
 
   const filtered = useMemo(() => {
     return skills.filter((skill) => {
+      if (activeCategory !== null && skillCategory(skill) !== activeCategory) return false
       if (!matchesQuery(skill, query)) return false
       if (tab === 'installed' && skill.source !== 'installed') return false
       if (tab === 'enabled' && !effectiveIdSet.has(skill.id)) return false
       return true
     })
-  }, [skills, query, tab, effectiveIdSet])
+  }, [skills, query, tab, effectiveIdSet, activeCategory])
 
   const defaultCount = defaults.length
   const enabledCount = effectiveIds.length
@@ -250,6 +270,37 @@ export function AgentSkillLibraryModal({
                 ) : null}
               </div>
 
+              <div
+                className="mx-6 mb-4 flex shrink-0 flex-wrap items-center gap-1.5"
+                role="group"
+                aria-label={t('agent.skills.category.all')}
+                data-agent-skill-categories
+              >
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="rounded-full"
+                  aria-pressed={activeCategory === null}
+                  data-skill-category-filter="all"
+                  onClick={() => setSelectedCategory(null)}
+                >
+                  {t('agent.skills.category.all')}
+                </Button>
+                {categories.map((category) => (
+                  <Button
+                    key={category}
+                    variant="ghost"
+                    size="sm"
+                    className="rounded-full"
+                    aria-pressed={activeCategory === category}
+                    data-skill-category-filter={category}
+                    onClick={() => setSelectedCategory(activeCategory === category ? null : category)}
+                  >
+                    {category}
+                  </Button>
+                ))}
+              </div>
+
               {filtered.length === 0 ? (
                 <div className="grid min-h-[260px] col-span-1 flex-1 place-items-center gap-3 p-6 text-body text-center text-muted">
                   <Blocks className="size-6" />
@@ -261,6 +312,7 @@ export function AgentSkillLibraryModal({
                     const selected = effectiveIdSet.has(skill.id)
                     const locked = isLockedSkill(skill)
                     const budgetEntry = catalogBudgetById.get(skill.id)
+                    const category = skillCategory(skill)
                     return (
                       <article
                         key={skill.id}
@@ -274,9 +326,12 @@ export function AgentSkillLibraryModal({
                               <Check className="size-4" />
                             </span>
                           ) : null}
-                          {skill.category ? (
-                            <span className="absolute bottom-3 left-3 max-w-[calc(100%-24px)] truncate rounded-sm bg-fg/75 px-2 py-1 text-label text-raised backdrop-blur">
-                              {skill.category}
+                          {category !== '' ? (
+                            <span
+                              data-skill-category-badge={category}
+                              className="absolute bottom-3 left-3 max-w-[calc(100%-24px)] truncate rounded-sm bg-fg/75 px-2 py-1 text-label text-raised backdrop-blur"
+                            >
+                              {category}
                             </span>
                           ) : null}
                         </div>

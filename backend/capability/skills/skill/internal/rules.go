@@ -60,6 +60,26 @@ func ValidateSkillStatus(status string) (string, error) {
 	}
 }
 
+// ValidateOwnerStatusTransition enforces the owner axis of skill status
+// changes. Only the owner's own user-scoped skill may move between draft and
+// published; disabling a skill and re-enabling a disabled skill stay
+// administrator actions.
+func ValidateOwnerStatusTransition(existing api.SkillSummary, target string) error {
+	if existing.Scope != api.SkillScopeUser {
+		return fmt.Errorf("%w: owners may only change the status of user-scoped skills", api.ErrForbidden)
+	}
+	if target == api.StatusDisabled {
+		return fmt.Errorf("%w: only administrators can disable a skill", api.ErrForbidden)
+	}
+	if existing.Status == api.StatusDisabled {
+		return fmt.Errorf("%w: a disabled skill can only be re-enabled by an administrator", api.ErrForbidden)
+	}
+	if target == existing.Status || (target != api.StatusDraft && target != api.StatusPublished) {
+		return Invalid("owner status changes are limited to draft <-> published transitions")
+	}
+	return nil
+}
+
 // NormalizeQueryScope validates the filter scope for ListSkills.
 func NormalizeQueryScope(scope string) (string, error) {
 	s := strings.TrimSpace(strings.ToLower(scope))

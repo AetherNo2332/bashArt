@@ -29,13 +29,14 @@ var (
 // New validates injected ports and constructs the three invariant subpackages.
 func New(deps api.Deps) (*Module, error) {
 	sk, err := skill.New(skill.Deps{
-		Store:      deps.Store,
-		Clock:      deps.Clock,
-		IDGen:      deps.IDGen,
-		Audit:      deps.Audit,
-		Authorizer: deps.Authorizer,
-		Remote:     deps.RemoteFetcher,
-		Extractor:  deps.PackageExtractor,
+		Store:           deps.Store,
+		Clock:           deps.Clock,
+		IDGen:           deps.IDGen,
+		Audit:           deps.Audit,
+		Authorizer:      deps.Authorizer,
+		Remote:          deps.RemoteFetcher,
+		Extractor:       deps.PackageExtractor,
+		AuthorDirectory: deps.AuthorDirectory,
 	})
 	if err != nil {
 		return nil, err
@@ -80,6 +81,12 @@ func (m *Module) CreateSkill(ctx context.Context, principal identity.Principal, 
 // UpdateSkill updates metadata for a skill owned by principal (or admin).
 func (m *Module) UpdateSkill(ctx context.Context, principal identity.Principal, id string, in api.UpdateSkillInput) (api.SkillDetail, error) {
 	return m.skill.Update(ctx, principal, id, in)
+}
+
+// UpdateMySkillStatus transitions an owner's own user-scoped skill between
+// draft and published.
+func (m *Module) UpdateMySkillStatus(ctx context.Context, principal identity.Principal, id string, in api.UpdateSkillStatusInput) (api.SkillSummary, error) {
+	return m.skill.UpdateMyStatus(ctx, principal, id, in)
 }
 
 // DeleteSkill removes a skill owned by principal (or admin).
@@ -131,6 +138,11 @@ func (m *Module) DeleteCategory(ctx context.Context, principal identity.Principa
 // ReadSkillFiles returns the current version and files for a visible skill.
 func (m *Module) ReadSkillFiles(ctx context.Context, principal identity.Principal, id string) (api.SaveSkillFilesResult, error) {
 	return m.skill.ReadFiles(ctx, principal, id)
+}
+
+// ReadSkillVersionFiles returns one historical immutable version's file snapshot.
+func (m *Module) ReadSkillVersionFiles(ctx context.Context, principal identity.Principal, skillID, versionID string) (api.SaveSkillFilesResult, error) {
+	return m.skill.ReadVersionFiles(ctx, principal, skillID, versionID)
 }
 
 // SaveSkillFiles saves a new version guarded by base_version_id CAS.
