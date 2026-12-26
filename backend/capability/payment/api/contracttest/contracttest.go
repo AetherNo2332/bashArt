@@ -44,10 +44,6 @@ type Memory struct {
 	reports  map[string]api.ReconcileReport
 	runs     map[string]api.ReconciliationRun
 	runItems map[string][]api.ReconciliationItem
-	// claimSnapshot holds the day's pre-claim run, its items and its report so a
-	// failed finish can restore the previously stored batch the same way a real
-	// transaction compensates a committed reservation.
-	claimSnapshot map[string]claimSnapshot
 
 	// Channel management plane state.
 	configs  map[string]api.ChannelConfigRecord
@@ -68,17 +64,6 @@ type inboxRow struct {
 	lastError     string
 	processed     bool
 	exhausted     bool
-}
-
-// claimSnapshot is the pre-claim state of one reconciliation day, captured when
-// the running claim takes the slot and restored if the terminal finish fails
-// its audit callback. hadRun marks whether any prior batch existed at all.
-type claimSnapshot struct {
-	hadRun    bool
-	run       api.ReconciliationRun
-	items     []api.ReconciliationItem
-	hadReport bool
-	report    api.ReconcileReport
 }
 
 // fakeGateway scripts the provider ABI seam: every call can be failed, and the
@@ -198,7 +183,6 @@ func newMemory() *Memory {
 		reports:      map[string]api.ReconcileReport{},
 		runs:         map[string]api.ReconciliationRun{},
 		runItems:     map[string][]api.ReconciliationItem{},
-		claimSnapshot: map[string]claimSnapshot{},
 		configs:  map[string]api.ChannelConfigRecord{},
 		gateway:  &fakeGateway{},
 		audit:    &fakeAudit{},
@@ -919,8 +903,9 @@ func (m *Memory) ActivePayments(_ context.Context, userID string) (int64, error)
 const reconciliationMemoryLease = 5 * time.Minute
 
 // ClaimReconciliation takes the day's single run slot, mirroring the store: a
-// fresh day inserts a running attempt, a done/failed day starts a new attempt,
-// a live running lease refuses with ErrReconciliationRunning.
+// fresh day inserts a running attempt; a done/failed/expired-lease day starts a
+// new attempt that overwrites the previous batch; a live running lease refuses
+// with ErrReconciliationRunning.
 func (m *Memory) ClaimReconciliation(_ context.Context, day, provider, runID string) (api.ReconciliationClaim, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -928,19 +913,9 @@ func (m *Memory) ClaimReconciliation(_ context.Context, day, provider, runID str
 	if ok && existing.Status == api.ReconciliationStatusRunning && !leaseExpiredMemory(existing.LeaseExpiresAt, m.now) {
 		return api.ReconciliationClaim{}, api.ErrReconciliationRunning
 	}
-	// Capture the pre-claim batch before it is overwritten: a finish whose audit
-	// callback fails must restore this prior state instead of leaving the claim.
-	snap := claimSnapshot{}
 	attempt := int64(1)
 	if ok {
 		attempt = existing.AttemptCount + 1
-		snap.hadRun = true
-		snap.run = existing
-		snap.items = m.runItems[existing.ID]
-		if report, had := m.reports[day]; had {
-			snap.hadReport = true
-			snap.report = report
-		}
 		delete(m.runItems, existing.ID)
 	}
 	run := api.ReconciliationRun{
@@ -954,14 +929,14 @@ func (m *Memory) ClaimReconciliation(_ context.Context, day, provider, runID str
 	}
 	m.runs[day] = run
 	delete(m.reports, day)
-	m.claimSnapshot[day] = snap
 	return api.ReconciliationClaim{RunID: runID, Day: day, Provider: provider, AttemptCount: attempt}, nil
 }
 
 // FinishReconciliation closes a held claim as done. It verifies the claim
 // still owns the running row; a mismatched claim returns ErrReconciliationFenced.
 // The governance callback rides the same in-memory unit: a callback failure
-// restores the previously stored run, its items and the day report.
+// rolls back only the finish's done header, items and report; the committed
+// claim row stays running and the previous attempt is not restored.
 func (m *Memory) FinishReconciliation(_ context.Context, claim api.ReconciliationClaim, report api.ReconcileReport, then func(tx.Tx) error) error {
 	m.mu.Lock()
 	existing, ok := m.runs[claim.Day]
@@ -969,37 +944,20 @@ func (m *Memory) FinishReconciliation(_ context.Context, claim api.Reconciliatio
 		m.mu.Unlock()
 		return api.ErrReconciliationFenced
 	}
-	snap := m.claimSnapshot[claim.Day]
 	m.storeReconciliation(report, api.ReconciliationStatusDone)
 	m.mu.Unlock()
 
 	if then == nil {
-		m.mu.Lock()
-		delete(m.claimSnapshot, claim.Day)
-		m.mu.Unlock()
 		return nil
 	}
 	if err := then(memoryTx{}); err != nil {
 		m.mu.Lock()
 		delete(m.runItems, report.RunID)
-		if snap.hadReport {
-			m.reports[claim.Day] = snap.report
-		} else {
-			delete(m.reports, claim.Day)
-		}
-		if snap.hadRun {
-			m.runs[claim.Day] = snap.run
-			m.runItems[snap.run.ID] = snap.items
-		} else {
-			delete(m.runs, claim.Day)
-		}
-		delete(m.claimSnapshot, claim.Day)
+		delete(m.reports, claim.Day)
+		m.runs[claim.Day] = existing
 		m.mu.Unlock()
 		return err
 	}
-	m.mu.Lock()
-	delete(m.claimSnapshot, claim.Day)
-	m.mu.Unlock()
 	return nil
 }
 
@@ -1018,7 +976,6 @@ func (m *Memory) FailReconciliation(_ context.Context, claim api.ReconciliationC
 	existing.FailureCode = failureCode
 	existing.FailureSummary = failureSummary
 	m.runs[claim.Day] = existing
-	delete(m.claimSnapshot, claim.Day)
 	return nil
 }
 
@@ -1817,15 +1774,35 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 			t.Fatalf("runs = %+v, err %v", runs, err)
 		}
 
-		// A failing audit append rolls the whole run back: the day keeps its
-		// previously stored run instead of the new one.
+		// The second run's claim B overwrites finished batch A, then its audit
+		// append fails: the finish transaction rolls back only its done header,
+		// counts and items. The committed claim B stays running as attempt 2; A
+		// is gone, neither A's nor B's items survive, and no new audit entry is
+		// written.
 		b.fake.audit.err = errors.New("audit journal down")
 		if _, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17", "testpay"); !errors.Is(err, api.ErrStoreUnavailable) {
 			t.Fatalf("reconcile with a failing audit err = %v, want ErrStoreUnavailable", err)
 		}
 		kept, err := b.admin.ListReconciliations(ctx, api.ReconciliationQuery{})
-		if err != nil || kept.Total != 1 || kept.Runs[0].ID != report.RunID {
-			t.Fatalf("runs after rollback = %+v, err %v, want the previous run", kept, err)
+		if err != nil || kept.Total != 1 {
+			t.Fatalf("runs after failed finish = %+v, err %v, want one running claim", kept, err)
+		}
+		residual := kept.Runs[0]
+		if residual.ID == report.RunID || residual.Status != api.ReconciliationStatusRunning {
+			t.Fatalf("residual run = %+v, want a new running attempt, not the finished batch", residual)
+		}
+		if residual.AttemptCount != 2 || residual.Checked != 0 || residual.Mismatched != 0 ||
+			!residual.FinishedAt.IsZero() || residual.FailureCode != "" {
+			t.Fatalf("residual run = %+v, want running attempt 2 with cleared counts and failure record", residual)
+		}
+		for _, runID := range []string{report.RunID, residual.ID} {
+			items, err := b.admin.ListReconciliationItems(ctx, api.ReconciliationItemQuery{RunID: runID})
+			if err != nil || items.Total != 0 {
+				t.Fatalf("items for %s = %+v, err %v, want 0", runID, items, err)
+			}
+		}
+		if b.fake.audit.count() != 1 {
+			t.Fatalf("audit entries = %d, want only the first successful run's entry", b.fake.audit.count())
 		}
 		b.fake.audit.err = nil
 

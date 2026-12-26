@@ -96,7 +96,12 @@ type AdminWrite interface {
 	// selects which channel's settlements are pulled; an empty provider falls
 	// back to the configured active provider. It applies the same classification
 	// and MaxExportRows bound as Pay.Reconcile; the actor is audited in the same
-	// transaction as the run header and its items.
+	// transaction as the run header and its items. The run is claim/finish in
+	// two committed transactions: the claim is the committed slot reservation;
+	// a finish whose audit callback fails rolls back only the finish's done
+	// header, counts and items, leaves the running claim in place (bumped
+	// attempt, no restored previous batch), and the row is retaken after the
+	// lease expires.
 	RunReconciliation(ctx context.Context, actorUserID, day, provider string) (ReconcileReport, error)
 	// QueryOrder asks the provider for the current state of one order and
 	// applies the same evidence, credit and close rules as the callback. A

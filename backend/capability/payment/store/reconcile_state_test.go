@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/payment/api"
+	"bashart/backend/foundation/tx"
 )
 
 // This file proves the reconciliation claim/lease/finish/fail state machine on
@@ -173,5 +174,93 @@ func TestSQLite_RerunAfterFailedCompletes(t *testing.T) {
 	}
 	if items := countItems(t, db, "2026-12-17"); items != 2 {
 		t.Fatalf("items = %d, want 2 (old failed detail replaced)", items)
+	}
+}
+
+// TestSQLite_RerunFinishFailureKeepsRunningClaimAndRetakesAfterLease proves the
+// latest-attempt-per-day rollback boundary: a finished batch A is overwritten by
+// the same-day claim B; a finish whose audit callback fails rolls back only the
+// done header, counts and items, leaving B running as attempt 2 with no restored
+// previous batch. The claim is retaken after the lease expires and finishes
+// cleanly.
+func TestSQLite_RerunFinishFailureKeepsRunningClaimAndRetakesAfterLease(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	seedMarkerTable(t, db)
+
+	// Batch A: a successful finished run.
+	claimA, err := s.ClaimReconciliation(ctx, "2026-12-17", "testpay", "run-a")
+	if err != nil {
+		t.Fatalf("claim A: %v", err)
+	}
+	reportA := api.ReconcileReport{Day: "2026-12-17", RunID: "run-a", Checked: 1, Mismatched: 0,
+		Items: []string{"matched|order-1|100 cents"}}
+	if err := s.FinishReconciliation(ctx, claimA, reportA, marker(ctx)); err != nil {
+		t.Fatalf("finish A: %v", err)
+	}
+
+	// Claim B overwrites A in its own committed transaction; its finish audit
+	// append fails.
+	claimB, err := s.ClaimReconciliation(ctx, "2026-12-17", "testpay", "run-b")
+	if err != nil {
+		t.Fatalf("claim B: %v", err)
+	}
+	reportB := api.ReconcileReport{Day: "2026-12-17", RunID: "run-b", Checked: 1, Mismatched: 1,
+		Items: []string{"missing_order||prov-x has no local order"}}
+	injected := errors.New("audit append failed")
+	if err := s.FinishReconciliation(ctx, claimB, reportB, func(tx.Tx) error {
+		return injected
+	}); !errors.Is(err, injected) {
+		t.Fatalf("finish B err = %v, want the injected failure", err)
+	}
+
+	// Residual: B stays running as attempt 2, counts and failure record cleared,
+	// A's batch and its items are gone, and no second marker row was written.
+	row := runRow(t, db, "2026-12-17")
+	if row.ID != "run-b" || row.Status != api.ReconciliationStatusRunning || row.AttemptCount != 2 {
+		t.Fatalf("residual row = %+v, want run-b running attempt 2", row)
+	}
+	if row.Checked != 0 || row.Mismatched != 0 || !row.FinishedAt.IsZero() || row.FailureCode != "" {
+		t.Fatalf("residual row = %+v, want cleared counts and failure record", row)
+	}
+	if old, err := s.FindReconciliationRun(ctx, "run-a"); err != nil || old.ID != "" {
+		t.Fatalf("FindReconciliationRun(run-a) = %+v, err %v, want the zero run", old, err)
+	}
+	if items := countItems(t, db, "2026-12-17"); items != 0 {
+		t.Fatalf("items = %d, want 0 (neither A's nor B's detail)", items)
+	}
+	if markers := countMarkers(t, db); markers != 1 {
+		t.Fatalf("markers = %d, want only A's commit marker", markers)
+	}
+
+	// Lapse B's lease: the next claimant retakes the row and finishes cleanly.
+	past := fixedClock.Add(-time.Minute).Format(time.RFC3339Nano)
+	if _, err := db.ExecContext(ctx,
+		`UPDATE payment_reconciliation_runs SET lease_expires_at = ? WHERE day = ?`, past, "2026-12-17"); err != nil {
+		t.Fatalf("lapse lease: %v", err)
+	}
+	claimC, err := s.ClaimReconciliation(ctx, "2026-12-17", "testpay", "run-c")
+	if err != nil {
+		t.Fatalf("claim takeover: %v", err)
+	}
+	reportC := api.ReconcileReport{Day: "2026-12-17", RunID: "run-c", Checked: 1, Mismatched: 0,
+		Items: []string{"matched|order-2|100 cents"}}
+	markerC := func(txn tx.Tx) error {
+		_, err := txn.Exec(ctx, `INSERT INTO payment_test_markers (id, note) VALUES (?, ?)`, "m-c", "audited")
+		return err
+	}
+	if err := s.FinishReconciliation(ctx, claimC, reportC, markerC); err != nil {
+		t.Fatalf("finish takeover claim: %v", err)
+	}
+	row = runRow(t, db, "2026-12-17")
+	if row.ID != "run-c" || row.Status != api.ReconciliationStatusDone || row.AttemptCount != 3 ||
+		row.Checked != 1 || row.Mismatched != 0 {
+		t.Fatalf("finished takeover row = %+v, want done attempt 3", row)
+	}
+	if items := countItems(t, db, "2026-12-17"); items != 1 {
+		t.Fatalf("items = %d, want C's one item", items)
+	}
+	if markers := countMarkers(t, db); markers != 2 {
+		t.Fatalf("markers = %d, want A's and C's commit markers", markers)
 	}
 }

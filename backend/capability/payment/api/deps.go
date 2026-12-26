@@ -194,21 +194,26 @@ type Gateway interface {
 type Patrol interface {
 	// ActivePayments counts the user's in-flight top-up orders.
 	ActivePayments(ctx context.Context, userID string) (int64, error)
-	// ClaimReconciliation atomically takes the day's single run slot. A fresh
-	// day inserts a running attempt (attempt_count 1); a done/failed day starts
-	// a new attempt on the same row; a running row whose lease has expired is
-	// taken over. A running row whose lease is still live refuses with
-	// ErrReconciliationRunning. The returned claim carries the run identity and
-	// attempt count the terminal writes must match.
+	// ClaimReconciliation takes the day's single run slot in its own committed
+	// transaction: the slot reservation survives a later finish failure. A fresh
+	// day inserts a running attempt (attempt_count 1); a done/failed day and an
+	// expired-lease running row start a new attempt on the same row, replacing the
+	// previous batch (latest-attempt-per-day; no history rows are kept). A running
+	// row whose lease is still live refuses with ErrReconciliationRunning. The
+	// returned claim carries the run identity and attempt count the terminal
+	// writes must match.
 	ClaimReconciliation(ctx context.Context, day, provider, runID string) (ReconciliationClaim, error)
 	// FinishReconciliation closes a held claim as a successful run in one
 	// transaction: it re-verifies the claim still owns the running lease, writes
 	// the done header, checked/mismatched counts, finished_at, clears the lease
 	// and failure record, stores the item rows, and runs the optional then
-	// callback (the administrator audit append) on the same transaction. A
-	// callback error rolls the whole run back. A claim that no longer matches
-	// the row returns ErrReconciliationFenced and must not overwrite a newer
-	// attempt.
+	// callback (the administrator audit append) on the same transaction. The
+	// atomic range is the done header, counts, items and callback only: a
+	// callback error rolls back those writes; the committed claim row stays
+	// running with its bumped attempt count, the previous attempt is not
+	// restored, and the row is retaken later once its lease expires. A claim that
+	// no longer matches the row returns ErrReconciliationFenced and must not
+	// overwrite a newer attempt.
 	FinishReconciliation(ctx context.Context, claim ReconciliationClaim, report ReconcileReport, then func(tx.Tx) error) error
 	// FailReconciliation records a held claim as failed, after the same claim
 	// verification as FinishReconciliation: status failed, finished_at, lease

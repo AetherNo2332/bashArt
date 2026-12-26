@@ -33,7 +33,12 @@ const (
 
 // Reconciliation run lifecycle statuses. One business day owns at most one run
 // row; its lifecycle is running -> done | failed, and a later claim of the same
-// day starts a new attempt on that same row.
+// day starts a new attempt on that same row. Storage keeps the latest attempt
+// per day only: a claim overwrites the previous batch, and a finish whose
+// callback fails rolls back the finish writes without restoring the earlier
+// attempt. The claim row commits in its own transaction, so a failed finish
+// leaves a running claim in place that a later claim retakes after the lease
+// expires.
 const (
 	// ReconciliationStatusRunning: the claim holds the day's lease and the run
 	// has not reached a terminal state.
