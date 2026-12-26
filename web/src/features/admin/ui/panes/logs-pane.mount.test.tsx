@@ -5,6 +5,7 @@ import type { AdminPorts } from '../../model/ports'
 import type {
   AdminRow,
   AnalyticsLogQuery,
+  CallLogRecoveryDraft,
   CallLogUpstreamTaskDraft,
   CallLogUpstreamTaskOutcome,
   CallLogUrlRecoveryDraft,
@@ -95,9 +96,13 @@ const ROWS: AdminRow[] = Array.from({ length: 20 }, (_, index) => ({
   status: 'succeeded',
   taskId: 'task-1',
   taskStatus: 'succeeded',
+  capability: 'image',
+  traceId: index === 0 ? 'trace-1' : null,
+  requestId: index === 0 ? 'req-1' : null,
   mediaResourceId: 'media-1',
   mediaKind: index === 0 ? 'image' : '',
   mediaName: index === 0 ? 'poster.png' : '',
+  ...(index === 0 ? { userDisplayName: '展示名甲', channelName: '渠道名甲' } : {}),
 }))
 
 async function mount(
@@ -114,6 +119,9 @@ async function mount(
   const urlCalls: CallLogUrlRecoveryDraft[] = []
   const queryCalls: CallLogUpstreamTaskDraft[] = []
   const queryBatchCalls: CallLogUpstreamTaskDraft[][] = []
+  const recoverMediaCalls: CallLogRecoveryDraft[] = []
+  const batchRecoverCalls: CallLogRecoveryDraft[][] = []
+  let detailCalls = 0
   const mediaBlob =
     options.mediaBlob === undefined
       ? new Blob(['media'], { type: 'image/png' })
@@ -130,7 +138,10 @@ async function mount(
       statsQueries.push(query)
       return { total: 45, succeeded: 40, failed: 5, avgLatencyMs: 123 }
     },
-    getCallLogDetail: async (id) => ({ ...ROWS[0], id, ...(options.detail ?? {}) }),
+    getCallLogDetail: async (id) => {
+      detailCalls++
+      return { ...ROWS[0], id, ...(options.detail ?? {}) }
+    },
     listChannels: async () => ({ rows: [{ id: 'ch-1', name: 'Channel 1' }], total: 1, page: 1 }),
     exportCallLogsCsv: async (query) => {
       exportQueries.push(query)
@@ -139,6 +150,28 @@ async function mount(
     readCallLogMedia: async (id) => {
       mediaCalls.push(id)
       return mediaBlob
+    },
+    recoverCallLogMedia: async (draft) => {
+      recoverMediaCalls.push(draft)
+      return {
+        logId: draft.logId,
+        taskId: 'task-1',
+        orderId: undefined,
+        status: 'restored',
+        replayed: false,
+      }
+    },
+    recoverCallLogMediaBatch: async (drafts) => {
+      batchRecoverCalls.push(drafts)
+      return {
+        items: drafts.map((draft) => ({
+          logId: draft.logId,
+          taskId: 'task-1',
+          orderId: undefined,
+          status: 'restored',
+          replayed: false,
+        })),
+      }
     },
     recoverCallLogUrl: async (draft) => {
       urlCalls.push(draft)
@@ -223,6 +256,16 @@ async function mount(
     win.document.querySelector(`input[aria-label="${label}"]`) as HTMLInputElement | null
   const textareaByLabel = (label: string) =>
     win.document.querySelector(`textarea[aria-label="${label}"]`) as HTMLTextAreaElement | null
+  /** 按可见标签文本定位表单内文本输入（幂等键输入无 aria-label）。 */
+  const labeledInput = (label: string) =>
+    Array.from(win.document.querySelectorAll('label'))
+      .find((labelEl) => labelEl.textContent?.includes(label))
+      ?.querySelector('input') as HTMLInputElement | null
+  /** 按可见标签文本定位表单内多行输入（原因框部分弹窗无 aria-label）。 */
+  const labeledTextarea = (label: string) =>
+    Array.from(win.document.querySelectorAll('label'))
+      .find((labelEl) => labelEl.textContent?.includes(label))
+      ?.querySelector('textarea') as HTMLTextAreaElement | null
 
   const optionByText = (label: string, optionText: string) =>
     Array.from(win.document.querySelectorAll('[role="option"]')).find(
@@ -240,6 +283,21 @@ async function mount(
     await _act(async () => undefined)
   }
 
+  /** 按可见标签文本定位 Select 触发器（决策选择器部分弹窗无 aria-label）。 */
+  const labeledSelectOption = async (label: string, optionText: string) => {
+    const labelEl = Array.from(win.document.querySelectorAll('label')).find((el) =>
+      el.textContent?.includes(label),
+    )
+    const trigger = labelEl?.querySelector('button') as HTMLButtonElement | undefined
+    if (!trigger) throw new Error(`labeled trigger ${label} not found`)
+    await click(trigger)
+    await _act(async () => undefined)
+    const option = optionByText(label, optionText)
+    if (!option) throw new Error(`option ${optionText} not found for ${label}`)
+    await click(option)
+    await _act(async () => undefined)
+  }
+
   return {
     listQueries,
     statsQueries,
@@ -248,13 +306,19 @@ async function mount(
     urlCalls,
     queryCalls,
     queryBatchCalls,
+    recoverMediaCalls,
+    batchRecoverCalls,
+    getDetailCalls: () => detailCalls,
     device,
     click,
     setInputValue,
     buttonByText,
     inputByLabel,
+    labeledInput,
+    labeledTextarea,
     textareaByLabel,
     selectOption,
+    labeledSelectOption,
     cleanup: async () => {
       await _act(async () => {
         root.unmount()
@@ -274,6 +338,7 @@ describe('LogsPane：筛选、分页与导出透传', () => {
       expect(view.listQueries[0]?.model ?? null).toBeNull()
       expect(view.listQueries[0]?.user ?? null).toBeNull()
       expect(view.listQueries[0]?.keyword ?? null).toBeNull()
+      expect(view.listQueries[0]?.operation ?? null).toBeNull()
       expect(view.listQueries[0]?.from ?? null).toBeNull()
       expect(view.listQueries[0]?.to ?? null).toBeNull()
       expect(view.statsQueries[0]).toEqual(view.listQueries[0])
@@ -313,6 +378,7 @@ describe('LogsPane：筛选、分页与导出透传', () => {
         channel: 'ch-1',
         capability: 'image',
         keyword: 'timeout',
+        operation: null,
         from: new Date('2026-12-19T00:05').toISOString(),
         to: new Date('2026-12-19T23:59').toISOString(),
       }
@@ -345,10 +411,12 @@ describe('LogsPane：筛选、分页与导出透传', () => {
       expect(view.listQueries.at(-1)?.channel ?? null).toBeNull()
       expect(view.listQueries.at(-1)?.capability ?? null).toBeNull()
       expect(view.listQueries.at(-1)?.keyword ?? null).toBeNull()
+      expect(view.listQueries.at(-1)?.operation ?? null).toBeNull()
       expect(view.listQueries.at(-1)?.from ?? null).toBeNull()
       expect(view.listQueries.at(-1)?.to ?? null).toBeNull()
       expect((view.inputByLabel('关键词') as HTMLInputElement).value).toBe('')
       expect((view.inputByLabel('模型') as HTMLInputElement).value).toBe('')
+      expect((view.inputByLabel('操作') as HTMLInputElement).value).toBe('')
     } finally {
       await view.cleanup()
     }
@@ -423,7 +491,7 @@ describe('LogsPane：筛选、分页与导出透传', () => {
       await _act(async () => undefined)
 
       // 先选免款决策（waive 金额恒 0），隔离 URL 校验分支。
-      await view.selectOption('决策', '免款重排')
+      await view.labeledSelectOption('决策', '免款重排')
       await view.setInputValue(view.inputByLabel('媒体 URL')!, 'ftp://cdn.example.com/x')
       await view.setInputValue(view.textareaByLabel('原因')!, '免款重排')
 
@@ -446,27 +514,36 @@ describe('LogsPane：筛选、分页与导出透传', () => {
           decision: 'waive',
           amountMicrocredits: 0,
           reason: '免款重排',
-          idempotencyKey: undefined,
+          idempotencyKey: expect.any(String),
         },
       ])
+      expect(typeof view.urlCalls[0]?.idempotencyKey).toBe('string')
+      expect(view.urlCalls[0]?.idempotencyKey).not.toBe('')
+      // 幂等回放回执展示中文文案，不外露英文裸状态。
+      expect(win.document.body.textContent).toContain('幂等回放（未重复执行）')
+      expect(win.document.body.textContent).not.toContain('replayed')
       expect(win.document.body.textContent).toContain('恢复请求已提交。')
     } finally {
       await view.cleanup()
     }
   })
 
-  test('URL 转存门禁：缺 task_id 或状态非 failed/succeeded 禁用并提示；failed 且有 task_id 可用', async () => {
+  test('恢复 / 查询 / URL 门禁：缺 task_id 三者全禁用；状态非 failed/succeeded 仅 URL 禁用；failed 可用', async () => {
     const missingTask = await mount({ detail: { taskId: '', taskStatus: 'succeeded' } })
     try {
       const row = win.document.querySelector('tbody tr') as unknown as HTMLElement
       await missingTask.click(row)
       await _act(async () => undefined)
-      const button = missingTask.buttonByText('URL 转存')!
-      expect(button.disabled).toBe(true)
+      expect(missingTask.buttonByText('恢复媒体')!.disabled).toBe(true)
+      expect(missingTask.buttonByText('URL 转存')!.disabled).toBe(true)
+      expect(missingTask.buttonByText('查询上游任务')!.disabled).toBe(true)
       expect(win.document.body.textContent).toContain(
+        '仅当日志带 task_id 时可恢复媒体 / 查询上游任务',
+      )
+      expect(win.document.body.textContent).not.toContain(
         '仅当日志带 task_id 且任务状态为 failed 或 succeeded 时才可转存 URL',
       )
-      await missingTask.click(button)
+      await missingTask.click(missingTask.buttonByText('URL 转存')!)
       await _act(async () => undefined)
       expect(missingTask.urlCalls).toHaveLength(0)
     } finally {
@@ -478,6 +555,8 @@ describe('LogsPane：筛选、分页与导出透传', () => {
       const row = win.document.querySelector('tbody tr') as unknown as HTMLElement
       await running.click(row)
       await _act(async () => undefined)
+      expect(running.buttonByText('恢复媒体')!.disabled).toBe(false)
+      expect(running.buttonByText('查询上游任务')!.disabled).toBe(false)
       expect(running.buttonByText('URL 转存')!.disabled).toBe(true)
       expect(win.document.body.textContent).toContain(
         '仅当日志带 task_id 且任务状态为 failed 或 succeeded 时才可转存 URL',
@@ -491,6 +570,8 @@ describe('LogsPane：筛选、分页与导出透传', () => {
       const row = win.document.querySelector('tbody tr') as unknown as HTMLElement
       await emptyStatus.click(row)
       await _act(async () => undefined)
+      expect(emptyStatus.buttonByText('恢复媒体')!.disabled).toBe(false)
+      expect(emptyStatus.buttonByText('查询上游任务')!.disabled).toBe(false)
       expect(emptyStatus.buttonByText('URL 转存')!.disabled).toBe(true)
     } finally {
       await emptyStatus.cleanup()
@@ -501,6 +582,8 @@ describe('LogsPane：筛选、分页与导出透传', () => {
       const row = win.document.querySelector('tbody tr') as unknown as HTMLElement
       await failed.click(row)
       await _act(async () => undefined)
+      expect(failed.buttonByText('恢复媒体')!.disabled).toBe(false)
+      expect(failed.buttonByText('查询上游任务')!.disabled).toBe(false)
       expect(failed.buttonByText('URL 转存')!.disabled).toBe(false)
     } finally {
       await failed.cleanup()
@@ -526,9 +609,14 @@ describe('LogsPane：筛选、分页与导出透传', () => {
           decision: undefined,
           amountMicrocredits: undefined,
           reason: undefined,
-          idempotencyKey: undefined,
+          idempotencyKey: expect.any(String),
         },
       ])
+      expect(typeof view.queryCalls[0]?.idempotencyKey).toBe('string')
+      expect(view.queryCalls[0]?.idempotencyKey).not.toBe('')
+      // 成功后手工刷新：列表 / 统计被重新读取（无轮询）。
+      expect(view.listQueries).toHaveLength(2)
+      expect(view.statsQueries).toHaveLength(2)
       const body = win.document.body.textContent
       expect(body).toContain('已恢复')
       expect(body).toContain('task-1')
@@ -594,6 +682,14 @@ describe('LogsPane：筛选、分页与导出透传', () => {
 
       expect(view.queryBatchCalls).toHaveLength(1)
       expect(view.queryBatchCalls[0]?.map((draft) => draft.logId)).toEqual(['log-1', 'log-2'])
+      expect(
+        view.queryBatchCalls[0]?.every(
+          (draft) => typeof draft.idempotencyKey === 'string' && draft.idempotencyKey !== '',
+        ),
+      ).toBe(true)
+      // 成功后手工刷新：列表 / 统计被重新读取（无轮询）。
+      expect(view.listQueries).toHaveLength(2)
+      expect(view.statsQueries).toHaveLength(2)
       const body = win.document.body.textContent
       expect(body).toContain('poster.png')
       expect(body).toContain('日志未关联任务')
@@ -603,6 +699,178 @@ describe('LogsPane：筛选、分页与导出透传', () => {
       expect(body).toContain('未知错误，请稍后重试或核对后端接入状态')
       // 未知码回退通用失败文案，原始码不外露、不吞成成功。
       expect(body).not.toContain('some_unknown_code')
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('操作筛选：应用后精确透传 operation（trim），重置后回到 null', async () => {
+    const view = await mount()
+    try {
+      await view.setInputValue(view.inputByLabel('操作')!, '  text_to_image  ')
+      await view.click(view.buttonByText('应用筛选')!)
+      await _act(async () => undefined)
+      expect(view.listQueries.at(-1)?.operation).toBe('text_to_image')
+      expect(view.statsQueries.at(-1)?.operation).toBe('text_to_image')
+
+      await view.click(view.buttonByText('重置')!)
+      await _act(async () => undefined)
+      expect(view.listQueries.at(-1)?.operation ?? null).toBeNull()
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('列表展示：用户 / 渠道展示名优先，缺失回落裸 user / channel', async () => {
+    const view = await mount()
+    try {
+      const rows = Array.from(win.document.querySelectorAll('tbody tr'))
+      const firstCells = rows[0]!.querySelectorAll('td')
+      const secondCells = rows[1]!.querySelectorAll('td')
+      // COLUMNS：time, model, user, channel, kind, status → td[2]=user, td[3]=channel。
+      expect(firstCells[2]!.textContent).toBe('展示名甲')
+      expect(firstCells[3]!.textContent).toBe('渠道名甲')
+      expect(secondCells[2]!.textContent).toBe('u1')
+      expect(secondCells[3]!.textContent).toBe('ch-1')
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('详情抽屉展示 id / capability / traceId / requestId / 媒体资源字段', async () => {
+    const view = await mount({
+      detail: {
+        capability: 'image',
+        traceId: 'trace-1',
+        requestId: 'req-1',
+        mediaResourceId: 'media-res-1',
+        mediaKind: 'image',
+        mediaName: 'poster.png',
+      },
+    })
+    try {
+      const row = win.document.querySelector('tbody tr') as unknown as HTMLElement
+      await view.click(row)
+      await _act(async () => undefined)
+      const body = win.document.body.textContent
+      expect(body).toContain('日志 ID')
+      expect(body).toContain('log-1')
+      expect(body).toContain('能力')
+      expect(body).toContain('trace-1')
+      expect(body).toContain('req-1')
+      expect(body).toContain('media-res-1')
+      expect(body).toContain('poster.png')
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('单条媒体恢复成功后手工刷新：列表 / 统计 / 详情重新读取（无轮询）', async () => {
+    const view = await mount()
+    try {
+      const row = win.document.querySelector('tbody tr') as unknown as HTMLElement
+      await view.click(row)
+      await _act(async () => undefined)
+      expect(view.getDetailCalls()).toBe(1)
+
+      await view.click(view.buttonByText('恢复媒体')!)
+      await _act(async () => undefined)
+      await view.labeledSelectOption('决策', '免款重排')
+      await view.setInputValue(view.labeledTextarea('原因')!, '免款重排')
+      await view.click(view.buttonByText('恢复')!)
+      await _act(async () => undefined)
+
+      expect(view.recoverMediaCalls).toHaveLength(1)
+      expect(view.listQueries).toHaveLength(2)
+      expect(view.statsQueries).toHaveLength(2)
+      expect(view.getDetailCalls()).toBe(2)
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('批量媒体恢复成功后手工刷新：列表 / 统计重新读取（无轮询）', async () => {
+    const view = await mount()
+    try {
+      await view.click(view.buttonByText('批量恢复')!)
+      await _act(async () => undefined)
+
+      const boxes = Array.from(
+        win.document.querySelectorAll('input[type="checkbox"]'),
+      ) as unknown as HTMLInputElement[]
+      await view.click(boxes[0]!)
+      await _act(async () => undefined)
+      await view.click(boxes[1]!)
+      await _act(async () => undefined)
+
+      await view.labeledSelectOption('决策', '免款重排')
+      await view.setInputValue(view.labeledTextarea('原因')!, '免款重排')
+      await view.click(view.buttonByText('恢复')!)
+      await _act(async () => undefined)
+
+      expect(view.batchRecoverCalls).toHaveLength(1)
+      expect(view.batchRecoverCalls[0]?.map((draft) => draft.logId)).toEqual(['log-1', 'log-2'])
+      expect(view.listQueries).toHaveLength(2)
+      expect(view.statsQueries).toHaveLength(2)
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('幂等键：单条恢复弹窗打开预填；同次打开稳定；关闭重开换新；清空提交省略', async () => {
+    const view = await mount()
+    try {
+      const row = win.document.querySelector('tbody tr') as unknown as HTMLElement
+      await view.click(row)
+      await _act(async () => undefined)
+
+      await view.click(view.buttonByText('恢复媒体')!)
+      await _act(async () => undefined)
+      const firstKey = view.labeledInput('幂等键（可选）')!.value
+      expect(typeof firstKey).toBe('string')
+      expect(firstKey).not.toBe('')
+
+      // 同一次打开内提交，键保持不变。
+      await view.labeledSelectOption('决策', '免款重排')
+      await view.setInputValue(view.labeledTextarea('原因')!, '免款重排')
+      await view.click(view.buttonByText('恢复')!)
+      await _act(async () => undefined)
+      expect(view.recoverMediaCalls[0]?.idempotencyKey).toBe(firstKey)
+
+      // 关闭弹窗后重新打开，换新键。
+      await view.click(view.buttonByText('取消')!)
+      await _act(async () => undefined)
+      await view.click(view.buttonByText('恢复媒体')!)
+      await _act(async () => undefined)
+      const reopenedKey = view.labeledInput('幂等键（可选）')!.value
+      expect(reopenedKey).not.toBe(firstKey)
+
+      // 清空幂等键后提交，省略为 undefined。
+      await view.setInputValue(view.labeledInput('幂等键（可选）')!, '')
+      await view.labeledSelectOption('决策', '免款重排')
+      await view.setInputValue(view.labeledTextarea('原因')!, '免款重排')
+      await view.click(view.buttonByText('恢复')!)
+      await _act(async () => undefined)
+      expect(view.recoverMediaCalls[1]?.idempotencyKey).toBeUndefined()
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('批量恢复弹窗：关闭重开换新幂等键', async () => {
+    const view = await mount()
+    try {
+      await view.click(view.buttonByText('批量恢复')!)
+      await _act(async () => undefined)
+      const firstKey = view.labeledInput('幂等键（可选）')!.value
+      expect(firstKey).not.toBe('')
+
+      await view.click(view.buttonByText('取消')!)
+      await _act(async () => undefined)
+
+      await view.click(view.buttonByText('批量恢复')!)
+      await _act(async () => undefined)
+      expect(view.labeledInput('幂等键（可选）')!.value).not.toBe(firstKey)
     } finally {
       await view.cleanup()
     }

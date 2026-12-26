@@ -1468,6 +1468,7 @@ function toCallLogFilters(query: AnalyticsLogQuery): CallLogQuery {
     channel_id: empty(query.channel),
     capability: empty(query.capability),
     keyword: empty(query.keyword),
+    operation: empty(query.operation),
     from: query.from ?? undefined,
     to: query.to ?? undefined,
   }
@@ -1684,12 +1685,15 @@ function callLogToRow(record: CallLogRecord): AdminRow {
     userDisplayName: record.user_display_name ?? '',
     channel: record.channel_id,
     channelName: record.channel_name ?? '',
+    capability: record.capability,
     protocol: record.protocol,
     status: record.status,
     kind: record.operation,
     httpStatus: record.http_status,
     latencyMs: record.latency_ms,
     taskId: record.task_id,
+    traceId: record.trace_id,
+    requestId: record.request_id,
     providerRequestId: record.provider_request_id,
     method: record.method,
     endpointPath: record.endpoint_path,
@@ -1749,6 +1753,8 @@ function analyticsModelFromWire(row: CallLogAnalyticsModelStat): AnalyticsModelS
     successRate: row.success_rate,
     uniqueUsers: row.unique_users,
     avgLatencyMs: row.avg_latency_ms,
+    p50LatencyMs: row.p50_latency_ms,
+    p95LatencyMs: row.p95_latency_ms,
   }
 }
 
@@ -1760,6 +1766,8 @@ function analyticsUserFromWire(row: CallLogAnalyticsUserStat): AnalyticsUserStat
     failed: row.failed,
     successRate: row.success_rate,
     lastSeenAt: row.last_seen_at,
+    topModels: row.top_models ?? [],
+    userDisplayName: row.user_display_name ?? '',
   }
 }
 
@@ -1768,6 +1776,7 @@ function analyticsFailureFromWire(row: CallLogAnalyticsFailureStat): AnalyticsFa
     model: row.model,
     capability: row.capability,
     errorSummary: row.error_summary,
+    errorType: row.error_type,
     count: row.count,
     lastSeenAt: row.last_seen_at,
   }

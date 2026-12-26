@@ -20,6 +20,7 @@ import type {
   CallLogUpstreamTaskReceipt,
   CallLogUrlRecoveryDraft,
 } from '../../model/types'
+import { newCallLogRecoveryIdempotencyKey } from '../../model/call-log-recovery'
 import { WorkspaceDialog } from '../channels/dialog'
 
 /** 单次批量恢复上限（对齐后端 MaxMediaRecoveryBatchSize=50）。 */
@@ -68,14 +69,19 @@ function isValidHttpUrl(raw: string): boolean {
   return parsed.hostname !== ''
 }
 
-function useRecoveryForm(resetKey: string | null) {
-  const [form, setForm] = useState<FormState>(EMPTY_FORM)
+/** 新建恢复表单：默认携带一个打开期内稳定的幂等键；用户可编辑 / 清空。 */
+function freshRecoveryForm(prefix: string): FormState {
+  return { ...EMPTY_FORM, idempotencyKey: newCallLogRecoveryIdempotencyKey(prefix) }
+}
+
+function useRecoveryForm(resetKey: string | null, idempotencyPrefix: string) {
+  const [form, setForm] = useState<FormState>(() => freshRecoveryForm(idempotencyPrefix))
   const [error, setError] = useState<FormError>(null)
 
   useEffect(() => {
-    setForm(EMPTY_FORM)
+    setForm(freshRecoveryForm(idempotencyPrefix))
     setError(null)
-  }, [resetKey])
+  }, [resetKey, idempotencyPrefix])
 
   /**
    * 校验：原因必填；`restore_charge` 金额必须为正、`waive` 金额恒为 0；
@@ -133,7 +139,8 @@ function ReceiptLine(props: { receipt: CallLogRecoveryReceipt }) {
   return (
     <li className="text-success">
       {receipt.logId}
-      {detail ? ` · ${detail}` : ''} · {receipt.status}
+      {detail ? ` · ${detail}` : ''} ·{' '}
+      {receipt.replayed === true ? t('admin.logs.recover.receipt.replayed') : receipt.status}
     </li>
   )
 }
@@ -150,6 +157,7 @@ export function CallLogRecoveryDialog(props: {
   const t = useT()
   const { form, setForm, error, setError, validate, toDraft } = useRecoveryForm(
     props.target ? String(props.target.id ?? '') : null,
+    'log-recover',
   )
 
   const decisionOptions = [
@@ -236,7 +244,10 @@ export function CallLogBatchRecoveryDialog(props: {
   onSubmit: (drafts: CallLogRecoveryDraft[]) => void
 }) {
   const t = useT()
-  const { form, setForm, error, setError, validate, toDraft } = useRecoveryForm('batch')
+  const { form, setForm, error, setError, validate, toDraft } = useRecoveryForm(
+    props.open ? 'batch' : null,
+    'log-recover-batch',
+  )
 
   const decisionOptions = [
     { value: 'restore_charge', label: t('admin.logs.recover.decision.restoreCharge') },
@@ -364,6 +375,11 @@ const EMPTY_QUERY_FORM: QueryFormState = {
   idempotencyKey: '',
 }
 
+/** 新建查询表单：默认携带一个打开期内稳定的幂等键；用户可编辑 / 清空。 */
+function freshQueryForm(prefix: string): QueryFormState {
+  return { ...EMPTY_QUERY_FORM, idempotencyKey: newCallLogRecoveryIdempotencyKey(prefix) }
+}
+
 /** 校验失败的稳定文案键；null = 通过。 */
 type QueryFormError = 'emptyReason' | 'amountInvalid' | null
 
@@ -487,13 +503,14 @@ export function CallLogQueryTaskDialog(props: {
   onSubmit: (draft: CallLogUpstreamTaskDraft) => void
 }) {
   const t = useT()
-  const [form, setForm] = useState<QueryFormState>(EMPTY_QUERY_FORM)
+  const resetKey = props.target ? String(props.target.id ?? '') : null
+  const [form, setForm] = useState<QueryFormState>(() => freshQueryForm('log-query-task'))
   const [error, setError] = useState<QueryFormError>(null)
 
   useEffect(() => {
-    setForm(EMPTY_QUERY_FORM)
+    setForm(freshQueryForm('log-query-task'))
     setError(null)
-  }, [props.target ? String(props.target.id ?? '') : null])
+  }, [resetKey])
 
   const decisionOptions = [
     { value: 'none', label: t('admin.logs.queryTask.decision.none') },
@@ -589,8 +606,13 @@ export function CallLogBatchQueryDialog(props: {
   onSubmit: (drafts: CallLogUpstreamTaskDraft[]) => void
 }) {
   const t = useT()
-  const [form, setForm] = useState<QueryFormState>(EMPTY_QUERY_FORM)
+  const [form, setForm] = useState<QueryFormState>(() => freshQueryForm('log-query-batch'))
   const [error, setError] = useState<QueryFormError>(null)
+
+  useEffect(() => {
+    setForm(freshQueryForm('log-query-batch'))
+    setError(null)
+  }, [props.open])
 
   const decisionOptions = [
     { value: 'none', label: t('admin.logs.queryTask.decision.none') },
@@ -711,6 +733,7 @@ export function CallLogUrlRecoveryDialog(props: {
   const t = useT()
   const { form, setForm, error, setError, validate, toUrlDraft } = useRecoveryForm(
     props.target ? String(props.target.id ?? '') : null,
+    'log-url-recover',
   )
 
   const decisionOptions = [

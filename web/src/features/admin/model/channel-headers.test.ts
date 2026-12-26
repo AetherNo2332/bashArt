@@ -167,7 +167,6 @@ describe('channel-headers 纯逻辑', () => {
       'control_char',
       'too_long',
       'total_too_large',
-      'serialize_failed',
     ]
     for (const code of codes) {
       expect(headerIssueKey(code)).toBe(CHANNEL_HEADER_ISSUE_KEYS[code])

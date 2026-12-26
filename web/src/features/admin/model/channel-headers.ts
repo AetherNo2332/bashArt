@@ -1,10 +1,10 @@
 /**
  * 渠道自定义请求头纯逻辑（无 IO、无 React、无译文）：
- * 行草稿 ↔ `headers_json`、分类化校验（空 key / 非法头名 / 大小写不敏感重复 / 值类型 /
+ * 行草稿 ↔ `headers`（wire snake_case 对象 `Record<string, string>`；DB 存储列仍为 `headers_json`）、分类化校验（空 key / 非法头名 / 大小写不敏感重复 / 值类型 /
  * 控制字符 / 长度与总量）以及敏感请求头标记与脱敏展示建议。
  *
  * 后端展示 DTO 不回显请求头，编辑态“留空保留旧值、填写整体替换”的语义由渠道表单承担；
- * 本文件只回答：草稿是否合法、规范 JSON 是什么、哪些头需要脱敏显示。
+ * 本文件只回答：草稿是否合法、规范请求头表是什么、哪些头需要脱敏显示。
  */
 
 import type { MessageKey } from '@/i18n'
@@ -47,7 +47,6 @@ export type ChannelHeaderIssueCode =
   | 'control_char'
   | 'too_long'
   | 'total_too_large'
-  | 'serialize_failed'
 
 export interface ChannelHeaderRowIssue {
   rowIndex: number
@@ -77,7 +76,6 @@ export const CHANNEL_HEADER_ISSUE_KEYS: Record<ChannelHeaderIssueCode, MessageKe
   control_char: 'admin.channelWorkspace.headers.error.controlChar',
   too_long: 'admin.channelWorkspace.headers.error.tooLong',
   total_too_large: 'admin.channelWorkspace.headers.error.totalTooLarge',
-  serialize_failed: 'admin.channelWorkspace.headers.error.serializeFailed',
 }
 
 /** 分类化校验码 → i18n key（单一映射 owner，UI 只查表）。 */

@@ -342,6 +342,8 @@ export interface CallLogAnalyticsModelStat {
   success_rate: number
   unique_users: number
   avg_latency_ms: number
+  p50_latency_ms: number
+  p95_latency_ms: number
 }
 
 /** 按用户聚合统计行。 */
@@ -352,6 +354,8 @@ export interface CallLogAnalyticsUserStat {
   failed: number
   success_rate: number
   last_seen_at: string
+  top_models: string[]
+  user_display_name?: string
 }
 
 /** 失败归因聚合行。 */
@@ -359,6 +363,7 @@ export interface CallLogAnalyticsFailureStat {
   model: string
   capability: string
   error_summary: string
+  error_type: string
   count: number
   last_seen_at: string
 }
@@ -384,6 +389,7 @@ export interface CallLogQuery {
   capability?: string
   status?: string
   keyword?: string
+  operation?: string
   /** 起始时间（含），RFC3339 / RFC3339Nano；后端解析失败会回 400。 */
   from?: string
   /** 结束时间（含），RFC3339 / RFC3339Nano。 */

@@ -2,7 +2,7 @@
  * 定价档表单纯逻辑：草稿 ↔ `AdminPriceTierRecord` 转换与分类化校验（无 IO、无 React）。
  *
  * - 价格输入以积分填写（最多 6 位小数），落库为 microcredits；
- * - `selector_json` 仅由结构化字段生成，字段集合严格对齐后端 `PriceTierSelector`，
+ * - `selector` 仅由结构化字段生成（wire 为 snake_case 对象，DB 存储列仍为 `selector_json`），字段集合严格对齐后端 `PriceTierSelector`，
  *   不塞额外字段（后端拒绝未知字段）；
  * - `selector_key` 由后端归一化生成，表单只透传已有值，不在前端复刻归一化规则；
  * - 失败一律返回判别联合 / typed error，不用裸 null 含糊表达。
@@ -59,7 +59,6 @@ export interface PriceTierDraft {
 export type PriceTierDraftField = keyof PriceTierDraft | 'selector'
 
 export type PriceTierErrorReason =
-  | 'selector_invalid_json'
   | 'selector_invalid_shape'
   | 'selector_unknown_field'
   | 'selector_invalid_field'
@@ -88,7 +87,6 @@ export type PriceTierDraftResult =
   | {
       ok: false
       reason:
-        | 'selector_invalid_json'
         | 'selector_invalid_shape'
         | 'selector_unknown_field'
         | 'selector_invalid_field'
@@ -100,7 +98,6 @@ export type PriceTierFormResult =
   | { ok: false; errors: PriceTierFormError[] }
 
 const PRICE_TIER_ERROR_KEYS: Record<PriceTierErrorReason, MessageKey> = {
-  selector_invalid_json: 'admin.channelWorkspace.tier.error.selectorInvalidJson',
   selector_invalid_shape: 'admin.channelWorkspace.tier.error.selectorInvalidShape',
   selector_unknown_field: 'admin.channelWorkspace.tier.error.selectorUnknownField',
   selector_invalid_field: 'admin.channelWorkspace.tier.error.selectorInvalidField',
@@ -341,7 +338,7 @@ const PRICE_DRAFT_FIELDS: ReadonlyArray<{ draft: PriceDraftField; record: TierPr
   { draft: 'referenceVideoOutputTokenPrice', record: 'referenceVideoOutputTokenPriceMicrocredits' },
 ]
 
-/** 草稿 → 持久化记录：先做全量分类化校验，全部通过才生成记录（selector_json 仅含白名单字段）。 */
+/** 草稿 → 持久化记录：先做全量分类化校验，全部通过才生成记录（wire `selector` 仅含白名单 snake_case 字段）。 */
 export function priceTierFromDraft(draft: PriceTierDraft, modelId: string): PriceTierFormResult {
   const errors: PriceTierFormError[] = []
   const prices = new Map<TierPriceField, number>()

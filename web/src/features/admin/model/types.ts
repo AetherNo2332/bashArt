@@ -518,6 +518,10 @@ export interface AnalyticsModelStat {
   successRate: number
   uniqueUsers: number
   avgLatencyMs: number
+  /** 后端已发；adapter 已投影，缺省时展示 / 导出为空。 */
+  p50LatencyMs?: number
+  /** 后端已发；adapter 已投影，缺省时展示 / 导出为空。 */
+  p95LatencyMs?: number
 }
 
 /** 运行总览按用户聚合统计行。 */
@@ -528,6 +532,10 @@ export interface AnalyticsUserStat {
   failed: number
   successRate: number
   lastSeenAt: string
+  /** 后端已发；adapter 已投影，缺省为空。 */
+  topModels?: string[]
+  /** 后端已发；adapter 已投影，缺省为空。 */
+  userDisplayName?: string
 }
 
 /** 运行总览失败归因聚合行。 */
@@ -537,6 +545,8 @@ export interface AnalyticsFailureStat {
   errorSummary: string
   count: number
   lastSeenAt: string
+  /** 后端已发；adapter 已投影，缺省为空。 */
+  errorType?: string
 }
 
 /** 运行总览分析看板（域投影；空集合为 `[]`，models/users/failures 后端截断 ≤50）。 */
@@ -567,6 +577,8 @@ export interface AnalyticsLogQuery {
   from?: string | null
   /** 结束时间（含），RFC3339；空 / null 不下发。 */
   to?: string | null
+  /** operation 精确过滤；null / 空串不下发。 */
+  operation?: string | null
 }
 
 /** 调用日志聚合统计（后端 `CallLogStats` 的域投影）。 */

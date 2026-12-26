@@ -1,9 +1,9 @@
 /**
- * 能力规格纯逻辑：从渠道模型 `capability_config_json` 推导规格、多来源合并、
+ * 能力规格纯逻辑：从渠道模型 wire `capability_config` 对象推导规格、多来源合并、
  * 按来源归一 / 修复历史通配（`*`）范围、覆盖度校验、来源错误分类、option 控件归类。
  *
  * 无 IO、无 React、无译文；错误一律返回分类码，文案由渲染层按码取 i18n。
- * 类型 / 空规格 / JSON 解析规则复用 `logical-model-form` 与 `channel-model-form`，
+ * 类型 / 空规格 / 对象解析规则复用 `logical-model-form` 与 `channel-model-form`，
  * 不在此复制第二份等价规则。
  */
 

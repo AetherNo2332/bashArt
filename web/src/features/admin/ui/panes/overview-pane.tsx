@@ -6,8 +6,8 @@ import { Button } from '@/shared/ui/button'
 import { EmptyState } from '@/shared/ui/empty-state'
 import { Notice } from '@/shared/ui/notice'
 import type { AdminConfigData } from '../../hooks/use-admin-data'
-import { emptyLogQuery } from '../../model/log-query'
 import { formatCreditAmount } from '../../model/channel-pricing'
+import { buildOverviewCsv } from '../../model/overview-export'
 import type { AdminPorts } from '../../model/ports'
 import type {
   AdminActivityMetrics,
@@ -41,7 +41,7 @@ interface OverviewNotice {
 }
 
 /**
- * 运行总览看板：KPI 汇总、按日趋势、模型 / 用户 / 失败归因统计与明细 CSV 导出。
+ * 运行总览看板：KPI 汇总、按日趋势、模型 / 用户 / 失败归因统计与本地概览 CSV 导出。
  * 数据经 `AdminPorts` 投影；未接通 / 聚合失败归一为 null，走空态，不造假指标。
  */
 export function OverviewPane(props: {
@@ -101,24 +101,30 @@ export function OverviewPane(props: {
     }
   }, [ports])
 
-  const onExport = useCallback(async () => {
+  const onExport = useCallback(() => {
+    if (overview === null) return
     setExporting(true)
     setNotice(null)
-    // 导出按默认查询导出全部命中行（后端上限 200 行 / 次）。
-    const blob = await ports.exportCallLogsCsv(emptyLogQuery())
-    setExporting(false)
-    if (blob === null) {
-      setNotice({ tone: 'warning', messageKey: 'admin.overview.exportUnavailable' })
-      return
-    }
-    const url = device.download.createObjectUrl(blob)
     try {
-      device.download.triggerDownload(url, 'api-call-logs.csv')
+      const result = buildOverviewCsv(overview)
+      if (!result.ok) {
+        setNotice({ tone: 'warning', messageKey: 'admin.overview.exportTooManyRows' })
+        return
+      }
+      const blob = new Blob([result.value.csv], { type: 'text/csv;charset=utf-8' })
+      const url = device.download.createObjectUrl(blob)
+      try {
+        device.download.triggerDownload(url, result.value.filename)
+      } finally {
+        device.download.revokeObjectUrl(url)
+      }
+      setNotice({ tone: 'info', messageKey: 'admin.overview.exportDone' })
+    } catch {
+      setNotice({ tone: 'warning', messageKey: 'admin.overview.exportUnavailable' })
     } finally {
-      device.download.revokeObjectUrl(url)
+      setExporting(false)
     }
-    setNotice({ tone: 'info', messageKey: 'admin.logs.notice.done' })
-  }, [device, ports])
+  }, [device, overview])
 
   if (overview === null) {
     return (
@@ -137,7 +143,7 @@ export function OverviewPane(props: {
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-caption text-muted">{t('admin.config.overview.description')}</p>
-        <Button variant="outline" size="sm" disabled={exporting} onClick={() => void onExport()}>
+        <Button variant="outline" size="sm" disabled={exporting} onClick={() => onExport()}>
           {t('admin.overview.exportCsv')}
         </Button>
       </div>
@@ -182,6 +188,8 @@ export function OverviewPane(props: {
                 <th className="px-3 py-2 text-left text-caption font-semibold text-muted">{t('admin.overview.column.successRate')}</th>
                 <th className="px-3 py-2 text-left text-caption font-semibold text-muted">{t('admin.overview.column.uniqueUsers')}</th>
                 <th className="px-3 py-2 text-left text-caption font-semibold text-muted">{t('admin.overview.column.avgLatencyMs')}</th>
+                <th className="px-3 py-2 text-left text-caption font-semibold text-muted">{t('admin.overview.column.p50LatencyMs')}</th>
+                <th className="px-3 py-2 text-left text-caption font-semibold text-muted">{t('admin.overview.column.p95LatencyMs')}</th>
               </tr>
             </thead>
             <tbody>
@@ -207,6 +215,7 @@ export function OverviewPane(props: {
                 <th className="px-3 py-2 text-left text-caption font-semibold text-muted">{t('admin.overview.column.failed')}</th>
                 <th className="px-3 py-2 text-left text-caption font-semibold text-muted">{t('admin.overview.column.successRate')}</th>
                 <th className="px-3 py-2 text-left text-caption font-semibold text-muted">{t('admin.overview.column.lastSeenAt')}</th>
+                <th className="px-3 py-2 text-left text-caption font-semibold text-muted">{t('admin.overview.column.topModels')}</th>
               </tr>
             </thead>
             <tbody>
@@ -229,13 +238,17 @@ export function OverviewPane(props: {
                 <th className="px-3 py-2 text-left text-caption font-semibold text-muted">{t('admin.column.model')}</th>
                 <th className="px-3 py-2 text-left text-caption font-semibold text-muted">{t('admin.column.capability')}</th>
                 <th className="px-3 py-2 text-left text-caption font-semibold text-muted">{t('admin.overview.column.errorSummary')}</th>
+                <th className="px-3 py-2 text-left text-caption font-semibold text-muted">{t('admin.overview.column.errorType')}</th>
                 <th className="px-3 py-2 text-left text-caption font-semibold text-muted">{t('admin.overview.column.count')}</th>
                 <th className="px-3 py-2 text-left text-caption font-semibold text-muted">{t('admin.overview.column.lastSeenAt')}</th>
               </tr>
             </thead>
             <tbody>
               {overview.failures.map((row) => (
-                <FailureRow key={`${row.model}:${row.errorSummary}`} row={row} />
+                <FailureRow
+                  key={`${row.model}:${row.capability}:${row.errorType ?? ''}:${row.errorSummary}`}
+                  row={row}
+                />
               ))}
             </tbody>
           </table>
@@ -400,20 +413,24 @@ function ModelRow(props: { row: AnalyticsModelStat }) {
       <td className="px-3 py-2 text-fg">{formatPercent(row.successRate)}</td>
       <td className="px-3 py-2 text-fg">{row.uniqueUsers}</td>
       <td className="px-3 py-2 text-fg">{row.avgLatencyMs}</td>
+      <td className="px-3 py-2 text-fg">{row.p50LatencyMs === undefined ? '—' : String(row.p50LatencyMs)}</td>
+      <td className="px-3 py-2 text-fg">{row.p95LatencyMs === undefined ? '—' : String(row.p95LatencyMs)}</td>
     </tr>
   )
 }
 
 function UserRow(props: { row: AnalyticsUserStat }) {
   const { row } = props
+  const topModels = (row.topModels ?? []).join(', ')
   return (
     <tr className="border-b border-line last:border-b-0">
-      <td className="max-w-64 truncate px-3 py-2 text-fg">{row.userId}</td>
+      <td className="max-w-64 truncate px-3 py-2 text-fg">{row.userDisplayName || row.userId}</td>
       <td className="px-3 py-2 text-fg">{row.requests}</td>
       <td className="px-3 py-2 text-fg">{row.succeeded}</td>
       <td className="px-3 py-2 text-fg">{row.failed}</td>
       <td className="px-3 py-2 text-fg">{formatPercent(row.successRate)}</td>
       <td className="px-3 py-2 text-fg">{row.lastSeenAt}</td>
+      <td className="max-w-64 truncate px-3 py-2 text-fg">{topModels || '—'}</td>
     </tr>
   )
 }
@@ -425,6 +442,7 @@ function FailureRow(props: { row: AnalyticsFailureStat }) {
       <td className="max-w-56 truncate px-3 py-2 text-fg">{row.model}</td>
       <td className="px-3 py-2 text-fg">{row.capability}</td>
       <td className="max-w-72 truncate px-3 py-2 text-fg">{row.errorSummary}</td>
+      <td className="max-w-56 truncate px-3 py-2 text-fg">{row.errorType ? row.errorType : '—'}</td>
       <td className="px-3 py-2 text-fg">{row.count}</td>
       <td className="px-3 py-2 text-fg">{row.lastSeenAt}</td>
     </tr>

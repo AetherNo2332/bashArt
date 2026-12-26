@@ -82,6 +82,13 @@ const DETAIL_FIELDS: readonly { rowKey: keyof AdminRow; labelKey: MessageKey }[]
   { rowKey: 'providerStatus', labelKey: 'admin.logs.detail.field.providerStatus' },
   { rowKey: 'pollCount', labelKey: 'admin.logs.detail.field.pollCount' },
   { rowKey: 'upstreamBaseUrl', labelKey: 'admin.logs.detail.field.upstreamBaseUrl' },
+  { rowKey: 'id', labelKey: 'admin.logs.detail.field.id' },
+  { rowKey: 'capability', labelKey: 'admin.logs.detail.field.capability' },
+  { rowKey: 'traceId', labelKey: 'admin.logs.detail.field.traceId' },
+  { rowKey: 'requestId', labelKey: 'admin.logs.detail.field.requestId' },
+  { rowKey: 'mediaResourceId', labelKey: 'admin.logs.detail.field.mediaResourceId' },
+  { rowKey: 'mediaKind', labelKey: 'admin.logs.detail.field.mediaKind' },
+  { rowKey: 'mediaName', labelKey: 'admin.logs.detail.field.mediaName' },
 ]
 
 /** 能力筛选项：与后端 capability 词汇对齐；列表项可按需增补。 */
@@ -113,6 +120,19 @@ function modelCellText(row: AdminRow): string {
   const code = cellText(row, 'modelCode')
   if (code !== '') return code
   return cellText(row, 'model')
+}
+
+/** 列表列展示：展示名优先，缺失回落裸标识；不造值。 */
+function rowCellText(row: AdminRow, rowKey: keyof AdminRow): string {
+  if (rowKey === 'user') {
+    const name = cellText(row, 'userDisplayName')
+    return name !== '' ? name : cellText(row, 'user')
+  }
+  if (rowKey === 'channel') {
+    const name = cellText(row, 'channelName')
+    return name !== '' ? name : cellText(row, 'channel')
+  }
+  return cellText(row, rowKey)
 }
 
 /** RFC3339 → `<input type="datetime-local">` 的本地时间值；非法 / 空返回空串。 */
@@ -170,6 +190,7 @@ export function LogsPane(props: {
   const [querySelectedIds, setQuerySelectedIds] = useState<ReadonlySet<string>>(new Set())
   const [queryBatchResult, setQueryBatchResult] = useState<CallLogUpstreamTaskBatchResult | null>(null)
   const [queryBatchSubmitting, setQueryBatchSubmitting] = useState(false)
+  const [refreshTick, setRefreshTick] = useState(0)
   const media = useLogMedia(ports)
 
   // 筛选草稿：输入期间不请求；点“应用筛选”才提交并回到第一页。
@@ -179,6 +200,7 @@ export function LogsPane(props: {
   const [channelDraft, setChannelDraft] = useState(query.channel ?? '')
   const [capabilityDraft, setCapabilityDraft] = useState(query.capability ?? '')
   const [keywordDraft, setKeywordDraft] = useState(query.keyword ?? '')
+  const [operationDraft, setOperationDraft] = useState(query.operation ?? '')
   const [fromDraft, setFromDraft] = useState(() => toLocalInputValue(query.from))
   const [toDraft, setToDraft] = useState(() => toLocalInputValue(query.to))
   const [channelOptions, setChannelOptions] = useState<{ value: string; label: string }[]>([])
@@ -190,6 +212,7 @@ export function LogsPane(props: {
     setChannelDraft(query.channel ?? '')
     setCapabilityDraft(query.capability ?? '')
     setKeywordDraft(query.keyword ?? '')
+    setOperationDraft(query.operation ?? '')
     setFromDraft(toLocalInputValue(query.from))
     setToDraft(toLocalInputValue(query.to))
   }, [query])
@@ -229,7 +252,7 @@ export function LogsPane(props: {
     return () => {
       alive = false
     }
-  }, [ports, query])
+  }, [ports, query, refreshTick])
 
   useEffect(() => {
     if (selectedId === null) {
@@ -255,7 +278,7 @@ export function LogsPane(props: {
     return () => {
       alive = false
     }
-  }, [ports, selectedId])
+  }, [ports, selectedId, refreshTick])
 
   const onExport = useCallback(async () => {
     setExporting(true)
@@ -292,6 +315,13 @@ export function LogsPane(props: {
     setRecoveryTarget(detail)
   }
 
+  // 成功 / 有结果后手工刷新：列表经外壳 reload 递增 reloadKey 重取；统计 / 详情经 refreshTick 重取。
+  // 不引入定时器或轮询；失败 / 错误不刷新。
+  const refreshAfterSuccess = () => {
+    data.reload?.()
+    setRefreshTick((tick) => tick + 1)
+  }
+
   const submitRecovery = async (draft: CallLogRecoveryDraft) => {
     setRecovering(true)
     setNotice(null)
@@ -303,6 +333,7 @@ export function LogsPane(props: {
     }
     setRecoveryReceipt(receipt)
     setNotice({ tone: 'info', messageKey: 'admin.logs.recover.done' })
+    refreshAfterSuccess()
   }
 
   const openUrlRecovery = () => {
@@ -316,6 +347,9 @@ export function LogsPane(props: {
     cellText(detail, 'taskId') !== '' &&
     (cellText(detail, 'taskStatus') === 'failed' || cellText(detail, 'taskStatus') === 'succeeded')
 
+  // 媒体恢复 / 上游任务查询门禁：仅当日志带 task_id 时可用；URL 转存在此之上再加状态门禁。
+  const taskRecoveryEligible = detail !== null && cellText(detail, 'taskId') !== ''
+
   const submitUrlRecovery = async (draft: CallLogUrlRecoveryDraft) => {
     setUrlRecovering(true)
     setNotice(null)
@@ -327,6 +361,7 @@ export function LogsPane(props: {
     }
     setUrlRecoveryReceipt(receipt)
     setNotice({ tone: 'info', messageKey: 'admin.logs.recover.done' })
+    refreshAfterSuccess()
   }
 
   const openQuery = () => {
@@ -342,6 +377,7 @@ export function LogsPane(props: {
     setQueryResult(result)
     if (result.ok) {
       setNotice({ tone: 'info', messageKey: 'admin.logs.queryTask.done' })
+      refreshAfterSuccess()
     } else {
       // 分类原因由弹窗按 reason 显式展示；顶层保留通用不可用提示。
       setNotice({ tone: 'warning', messageKey: 'admin.logs.queryTask.unavailable' })
@@ -374,6 +410,7 @@ export function LogsPane(props: {
     }
     setQueryBatchResult(result)
     setNotice({ tone: 'info', messageKey: 'admin.logs.queryTask.done' })
+    refreshAfterSuccess()
   }
 
   const openBatch = () => {
@@ -402,6 +439,7 @@ export function LogsPane(props: {
     }
     setBatchResult(result)
     setNotice({ tone: 'info', messageKey: 'admin.logs.recover.done' })
+    refreshAfterSuccess()
   }
 
   const applyFilters = () => {
@@ -414,6 +452,7 @@ export function LogsPane(props: {
       channel: channelDraft || null,
       capability: capabilityDraft || null,
       keyword: keywordDraft.trim() || null,
+      operation: operationDraft.trim() || null,
       from: toRfc3339(fromDraft),
       to: toRfc3339(toDraft),
     })
@@ -426,6 +465,7 @@ export function LogsPane(props: {
     setChannelDraft('')
     setCapabilityDraft('')
     setKeywordDraft('')
+    setOperationDraft('')
     setFromDraft('')
     setToDraft('')
     onQueryChange(emptyLogQuery())
@@ -547,6 +587,17 @@ export function LogsPane(props: {
         </label>
 
         <label className="flex flex-col gap-1.5">
+          <span className="text-caption text-muted">{t('admin.logs.filter.operation')}</span>
+          <Input
+            aria-label={t('admin.logs.filter.operation')}
+            value={operationDraft}
+            onChange={(event) => setOperationDraft(event.target.value)}
+            placeholder={t('admin.logs.filter.operationPlaceholder')}
+            className="w-36"
+          />
+        </label>
+
+        <label className="flex flex-col gap-1.5">
           <span className="text-caption text-muted">{t('admin.logs.filter.from')}</span>
           <Input
             type="datetime-local"
@@ -613,7 +664,7 @@ export function LogsPane(props: {
                   >
                     {COLUMNS.map((column) => {
                       const text =
-                        column.rowKey === 'model' ? modelCellText(row) : cellText(row, column.rowKey)
+                        column.rowKey === 'model' ? modelCellText(row) : rowCellText(row, column.rowKey)
                       return (
                         <td key={column.rowKey} className="max-w-64 truncate px-3 py-2 text-fg">
                           {column.rowKey === 'status' ? <StatusBadge status={text} /> : text}
@@ -700,7 +751,12 @@ export function LogsPane(props: {
                   </div>
                 ) : null}
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button variant="outline" size="sm" onClick={openRecovery}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!taskRecoveryEligible}
+                    onClick={openRecovery}
+                  >
                     {t('admin.logs.recover.title')}
                   </Button>
                   <Button
@@ -711,11 +767,18 @@ export function LogsPane(props: {
                   >
                     {t('admin.logs.recoverUrl.title')}
                   </Button>
-                  <Button variant="outline" size="sm" onClick={openQuery}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!taskRecoveryEligible}
+                    onClick={openQuery}
+                  >
                     {t('admin.logs.queryTask')}
                   </Button>
                 </div>
-                {!urlRecoveryEligible ? (
+                {!taskRecoveryEligible ? (
+                  <p className="text-caption text-muted">{t('admin.logs.recover.gateHint')}</p>
+                ) : !urlRecoveryEligible ? (
                   <p className="text-caption text-muted">{t('admin.logs.recoverUrl.gateHint')}</p>
                 ) : null}
                 <dl className="grid gap-2 sm:grid-cols-2">

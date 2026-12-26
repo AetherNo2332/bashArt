@@ -16,5 +16,6 @@ export function emptyLogQuery(): AnalyticsLogQuery {
     keyword: null,
     from: null,
     to: null,
+    operation: null,
   }
 }

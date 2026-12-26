@@ -3,7 +3,6 @@ import { Window } from 'happy-dom'
 import type { ReactElement } from 'react'
 import type { AdminPorts } from '../../model/ports'
 import type {
-  AnalyticsLogQuery,
   AnalyticsOverview,
   AdminActivityMetrics,
   AdminOrderMetrics,
@@ -12,7 +11,7 @@ import type {
 /**
  * 运行总览挂载回归（经 AdminPage → AdminShell → useAdminConfigData → OverviewPane）：
  * - 真实结构数据渲染 KPI / 趋势 / 模型 / 用户 / 失败归因表；
- * - 导出走默认查询并触发设备下载；未接通 / 聚合失败走空态，不造假指标。
+ * - 概览 CSV 在本地纯函数生成并触发设备下载，不调用明细导出端口；未接通 / 聚合失败走空态，不造假指标。
  */
 
 const win = new Window({ url: 'http://localhost:5274/admin' })
@@ -96,27 +95,17 @@ const OVERVIEW: AnalyticsOverview = {
     { day: '2026-12-21', requests: 4, succeeded: 3, failed: 1, successRate: 0.75, avgLatencyMs: 110 },
   ],
   models: [
-    { model: 'm1', capability: 'image', requests: 10, succeeded: 8, failed: 2, successRate: 0.8, uniqueUsers: 3, avgLatencyMs: 120 },
+    { model: 'm1', capability: 'image', requests: 10, succeeded: 8, failed: 2, successRate: 0.8, uniqueUsers: 3, avgLatencyMs: 120, p50LatencyMs: 90, p95LatencyMs: 280 },
+    { model: 'm2', capability: 'video', requests: 2, succeeded: 2, failed: 0, successRate: 1, uniqueUsers: 1, avgLatencyMs: 160 },
   ],
   users: [
-    { userId: 'u1', requests: 5, succeeded: 4, failed: 1, successRate: 0.8, lastSeenAt: '2026-12-21T10:00:00Z' },
+    { userId: 'u1', requests: 5, succeeded: 4, failed: 1, successRate: 0.8, lastSeenAt: '2026-12-21T10:00:00Z', userDisplayName: '张三', topModels: ['m1', 'm2'] },
+    { userId: 'u2', requests: 3, succeeded: 3, failed: 0, successRate: 1, lastSeenAt: '2026-12-20T09:00:00Z' },
   ],
   failures: [
-    { model: 'm1', capability: 'image', errorSummary: 'boom', count: 2, lastSeenAt: '2026-12-21T10:00:00Z' },
+    { model: 'm1', capability: 'image', errorType: 'timeout', errorSummary: 'boom', count: 2, lastSeenAt: '2026-12-21T10:00:00Z' },
+    { model: 'm1', capability: 'image', errorType: 'rate_limit', errorSummary: 'boom', count: 1, lastSeenAt: '2026-12-21T09:30:00Z' },
   ],
-}
-
-const EMPTY_QUERY: AnalyticsLogQuery = {
-  page: 1,
-  pageSize: 20,
-  status: null,
-  model: null,
-  user: null,
-  channel: null,
-  capability: null,
-  keyword: null,
-  from: null,
-  to: null,
 }
 
 const METRICS: AdminOrderMetrics = {
@@ -165,26 +154,33 @@ const ACTIVITY: AdminActivityMetrics = {
 async function mount(
   options: {
     overview?: AnalyticsOverview | null
-    exportBlob?: Blob | null
     metrics?: AdminOrderMetrics | null
     activity?: AdminActivityMetrics | null
+    /** 提供后 `createObjectUrl` 抛错，模拟下载链路异常兜底。 */
+    downloadError?: Error
   } = {},
 ) {
-  const exportQueries: AnalyticsLogQuery[] = []
+  let exportCalls = 0
+  const capturedBlobs: Blob[] = []
   const ports: AdminPorts = {
     ...createUnavailableAdminPorts(),
     getAnalyticsOverview: async () =>
       options.overview === undefined ? OVERVIEW : options.overview,
     getOrderMetrics: async () => (options.metrics === undefined ? null : options.metrics),
     getActivityMetrics: async () => (options.activity === undefined ? null : options.activity),
-    exportCallLogsCsv: async (query) => {
-      exportQueries.push(query)
-      return options.exportBlob === undefined
-        ? new Blob(['id\nlog-1'], { type: 'text/csv' })
-        : options.exportBlob
+    // 概览导出走本地纯函数；该明细端口不应被调用，被调即记一次并抛错。
+    exportCallLogsCsv: async () => {
+      exportCalls += 1
+      throw new Error('exportCallLogsCsv must not be called for overview export')
     },
   }
   const device = createFakeDevicePorts()
+  const createObjectUrl = device.download.createObjectUrl.bind(device.download)
+  device.download.createObjectUrl = (blob: Blob) => {
+    if (options.downloadError) throw options.downloadError
+    capturedBlobs.push(blob)
+    return createObjectUrl(blob)
+  }
   const host = win.document.createElement('div')
   win.document.body.appendChild(host)
   const root = _createRoot(host as unknown as HTMLDivElement)
@@ -209,7 +205,8 @@ async function mount(
     ) as HTMLButtonElement | undefined
 
   return {
-    exportQueries,
+    exportCalls,
+    capturedBlobs,
     device,
     click,
     buttonByText,
@@ -220,6 +217,15 @@ async function mount(
       host.remove()
     },
   }
+}
+
+/** 按表头文案定位一张明细表，返回其 tbody 行。 */
+function tableRows(headerText: string): HTMLTableRowElement[] {
+  const tables = Array.from(win.document.querySelectorAll('table'))
+  const table = tables.find((candidate) => candidate.textContent?.includes(headerText))
+  return table
+    ? (Array.from(table.querySelectorAll('tbody tr')) as unknown as HTMLTableRowElement[])
+    : []
 }
 
 describe('OverviewPane：真实分析看板', () => {
@@ -237,7 +243,7 @@ describe('OverviewPane：真实分析看板', () => {
       // 趋势 / 模型 / 用户 / 失败行标识。
       expect(body).toContain('2026-12-21')
       expect(body).toContain('m1')
-      expect(body).toContain('u1')
+      expect(body).toContain('张三')
       expect(body).toContain('boom')
       // 各分区标题存在。
       expect(body).toContain('按日趋势')
@@ -249,40 +255,128 @@ describe('OverviewPane：真实分析看板', () => {
     }
   })
 
-  test('导出按默认查询请求明细 CSV 并触发设备下载', async () => {
+  test('本地生成概览 CSV 并触发设备下载，不调用明细导出端口', async () => {
     const view = await mount()
     try {
-      const exportButton = view.buttonByText('导出请求明细 CSV')!
+      const exportButton = view.buttonByText('导出概览 CSV')!
       await view.click(exportButton)
       await _act(async () => undefined)
 
-      expect(view.exportQueries).toEqual([EMPTY_QUERY])
-      expect(view.device.downloads).toEqual([{ url: expect.any(String), filename: 'api-call-logs.csv' }])
+      expect(view.exportCalls).toBe(0)
+      expect(view.device.downloads).toEqual([
+        { url: expect.any(String), filename: 'overview-analytics-20261122-20261222.csv' },
+      ])
+      // 下载 Blob 文本：21 列表头 + kpi/trend/model/user/failure 段行。
+      expect(view.capturedBlobs).toHaveLength(1)
+      const csv = await view.capturedBlobs[0]!.text()
+      const headerLine = csv.split('\n')[0]
+      expect(headerLine).toContain('section')
+      expect(headerLine).toContain('window_from')
+      expect(headerLine).toContain('p50_latency_ms')
+      expect(headerLine).toContain('p95_latency_ms')
+      expect(headerLine).toContain('error_type')
+      expect(headerLine).toContain('top_models')
+      expect(csv).toContain('kpi')
+      expect(csv).toContain('trend')
+      expect(csv).toContain('model')
+      expect(csv).toContain('user')
+      expect(csv).toContain('failure')
+      expect(win.document.body.textContent).toContain('概览 CSV 已开始下载。')
     } finally {
       await view.cleanup()
     }
   })
 
-  test('聚合未接通走空态，不渲染假指标', async () => {
+  test('聚合未接通走空态，不渲染假指标，也不出现导出按钮', async () => {
     const view = await mount({ overview: null })
     try {
       const body = win.document.body.textContent ?? ''
       expect(body).toContain('运行总览暂不可用')
       expect(body).not.toContain('按日趋势')
+      expect(view.buttonByText('导出概览 CSV')).toBeUndefined()
     } finally {
       await view.cleanup()
     }
   })
 
-  test('导出未接通给出 warning 提示，不假装成功', async () => {
-    const view = await mount({ exportBlob: null })
+  test('聚合行数超 200 时提示 warning，不生成文件也不调用端口', async () => {
+    const trend = Array.from({ length: 201 }, (_, index) => ({
+      day: `2026-12-${String(index + 1).padStart(2, '0')}`,
+      requests: 1,
+      succeeded: 1,
+      failed: 0,
+      successRate: 1,
+      avgLatencyMs: 100,
+    }))
+    const overview: AnalyticsOverview = { ...OVERVIEW, trend, models: [], users: [], failures: [] }
+    const view = await mount({ overview })
     try {
-      const exportButton = view.buttonByText('导出请求明细 CSV')!
+      const exportButton = view.buttonByText('导出概览 CSV')!
       await view.click(exportButton)
       await _act(async () => undefined)
 
+      expect(view.exportCalls).toBe(0)
       expect(view.device.downloads).toEqual([])
-      expect(win.document.body.textContent).toContain('明细导出暂不可用，请核对后端接入状态。')
+      expect(view.capturedBlobs).toEqual([])
+      expect(win.document.body.textContent).toContain('当前聚合行数超过 200 行上限，未生成文件。')
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('下载链路抛错时提示生成失败，不假装成功', async () => {
+    const view = await mount({ downloadError: new Error('object url unavailable') })
+    try {
+      const exportButton = view.buttonByText('导出概览 CSV')!
+      await view.click(exportButton)
+      await _act(async () => undefined)
+
+      expect(view.exportCalls).toBe(0)
+      expect(view.device.downloads).toEqual([])
+      expect(win.document.body.textContent).toContain('概览 CSV 生成失败，请稍后重试。')
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('模型表渲染 P50/P95 时延列，缺省显示短横', async () => {
+    const view = await mount()
+    try {
+      const rows = tableRows('P50 时延（ms）')
+      expect(rows).toHaveLength(2)
+      const m1 = rows.find((row) => row.textContent?.includes('m1'))!
+      const m2 = rows.find((row) => row.textContent?.includes('m2'))!
+      expect(m1.textContent).toContain('90')
+      expect(m1.textContent).toContain('280')
+      // m2 缺 p50/p95：对应单元格渲染短横，不造 0。
+      expect(m2.textContent).toContain('—')
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('用户表首列回落展示 userId，常用模型按逗号连接，缺省显示短横', async () => {
+    const view = await mount()
+    try {
+      const rows = tableRows('常用模型')
+      expect(rows).toHaveLength(2)
+      const u1 = rows.find((row) => row.textContent?.includes('张三'))!
+      const u2 = rows.find((row) => row.textContent?.includes('u2'))!
+      expect(u1.textContent).toContain('m1, m2')
+      // u2 无 displayName / topModels：首列回落 userId，常用模型短横。
+      expect(u2.textContent).toContain('—')
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('失败表渲染错误类型；同 model+errorSummary 不同 errorType 两行都保留', async () => {
+    const view = await mount()
+    try {
+      const rows = tableRows('错误类型')
+      expect(rows).toHaveLength(2)
+      expect(rows[0]!.textContent).toContain('timeout')
+      expect(rows[1]!.textContent).toContain('rate_limit')
     } finally {
       await view.cleanup()
     }

@@ -1100,13 +1100,13 @@ describe('admin 适配器：调用日志筛选映射与导出', () => {
             { day: '2026-12-21', requests: 4, succeeded: 3, failed: 1, success_rate: 0.75, avg_latency_ms: 110 },
           ],
           models: [
-            { model: 'm1', capability: 'image', requests: 10, succeeded: 8, failed: 2, success_rate: 0.8, unique_users: 3, avg_latency_ms: 120 },
+            { model: 'm1', capability: 'image', requests: 10, succeeded: 8, failed: 2, success_rate: 0.8, unique_users: 3, avg_latency_ms: 120, p50_latency_ms: 90, p95_latency_ms: 310 },
           ],
           users: [
-            { user_id: 'u1', requests: 5, succeeded: 4, failed: 1, success_rate: 0.8, last_seen_at: '2026-12-21T10:00:00Z' },
+            { user_id: 'u1', requests: 5, succeeded: 4, failed: 1, success_rate: 0.8, last_seen_at: '2026-12-21T10:00:00Z', top_models: ['m1'], user_display_name: 'Alice' },
           ],
           failures: [
-            { model: 'm1', capability: 'image', error_summary: 'boom', count: 2, last_seen_at: '2026-12-21T10:00:00Z' },
+            { model: 'm1', capability: 'image', error_summary: 'boom', error_type: 'upstream_error', count: 2, last_seen_at: '2026-12-21T10:00:00Z' },
           ],
         }
       },
@@ -1123,6 +1123,7 @@ describe('admin 适配器：调用日志筛选映射与导出', () => {
     channel: 'c1',
     capability: 'image',
     keyword: 'timeout',
+    operation: 'generate',
     from: '2026-12-19T00:00:00.000Z',
     to: '2026-12-19T23:59:59.000Z',
   }
@@ -1154,11 +1155,12 @@ describe('admin 适配器：调用日志筛选映射与导出', () => {
         channel_id: 'c1',
         capability: 'image',
         keyword: 'timeout',
+        operation: 'generate',
         from: '2026-12-19T00:00:00.000Z',
         to: '2026-12-19T23:59:59.000Z',
       },
     ])
-    expect(page?.rows[0]).toMatchObject({ id: 'log-1', model: 'm1', user: 'u1', status: 'failed' })
+    expect(page?.rows[0]).toMatchObject({ id: 'log-1', model: 'm1', user: 'u1', status: 'failed', capability: 'image', traceId: 't1', requestId: 'r1' })
     expect(page?.total).toBe(1)
     expect(page?.page).toBe(2)
 
@@ -1195,6 +1197,7 @@ describe('admin 适配器：调用日志筛选映射与导出', () => {
         channel_id: 'c1',
         capability: 'image',
         keyword: 'timeout',
+        operation: 'generate',
         from: '2026-12-19T00:00:00.000Z',
         to: '2026-12-19T23:59:59.000Z',
       },
@@ -1266,13 +1269,13 @@ describe('admin 适配器：调用日志筛选映射与导出', () => {
         { day: '2026-12-21', requests: 4, succeeded: 3, failed: 1, successRate: 0.75, avgLatencyMs: 110 },
       ],
       models: [
-        { model: 'm1', capability: 'image', requests: 10, succeeded: 8, failed: 2, successRate: 0.8, uniqueUsers: 3, avgLatencyMs: 120 },
+        { model: 'm1', capability: 'image', requests: 10, succeeded: 8, failed: 2, successRate: 0.8, uniqueUsers: 3, avgLatencyMs: 120, p50LatencyMs: 90, p95LatencyMs: 310 },
       ],
       users: [
-        { userId: 'u1', requests: 5, succeeded: 4, failed: 1, successRate: 0.8, lastSeenAt: '2026-12-21T10:00:00Z' },
+        { userId: 'u1', requests: 5, succeeded: 4, failed: 1, successRate: 0.8, lastSeenAt: '2026-12-21T10:00:00Z', topModels: ['m1'], userDisplayName: 'Alice' },
       ],
       failures: [
-        { model: 'm1', capability: 'image', errorSummary: 'boom', count: 2, lastSeenAt: '2026-12-21T10:00:00Z' },
+        { model: 'm1', capability: 'image', errorSummary: 'boom', errorType: 'upstream_error', count: 2, lastSeenAt: '2026-12-21T10:00:00Z' },
       ],
     })
     // 分析聚合缺省最近 30 天：不传任何筛选键（参数为 undefined）。
@@ -2895,6 +2898,7 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     user: null,
     channel: null,
     capability: null,
+    operation: null,
   }
 
   /** 只注入待测轴所需的能力包，其余轴留空（真调用即失败，不伪造成功）。 */

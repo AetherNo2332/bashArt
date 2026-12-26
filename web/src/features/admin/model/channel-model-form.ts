@@ -1,10 +1,10 @@
 /**
- * 渠道模型富编辑器纯逻辑：草稿 ↔ 写 payload、标签去重与校验、能力规格（capability_config_json）
+ * 渠道模型富编辑器纯逻辑：草稿 ↔ 写 payload、标签去重与校验、能力规格（wire `capability_config` 对象）
  * 校验 / 模板 / 切换能力兼容判定、五项积分价格解析、参考视频计费 wire 标记翻译。
  *
  * 无 IO、无 React、无译文；全部返回判别联合或 typed error，不用裸 null 含糊表达。
- * `capability_config_json` 是能力规格唯一真源：结构化控件只从可解析的 JSON 派生，
- * 非法 JSON 原样保留并明确报错，绝不静默覆盖或丢弃未知字段。
+ * wire `capability_config` 是能力规格唯一真源（DB 存储列仍为 `capability_config_json`）：结构化控件只从可解析的对象派生，
+ * 非法 JSON 文本原样保留并明确报错，绝不静默覆盖或丢弃未知字段。
  */
 
 import type { MessageKey } from '@/i18n'
@@ -47,7 +47,7 @@ export function isModelTagColor(value: string): value is ModelTagColor {
 }
 
 // ---------------------------------------------------------------------------
-// 标签：JSON 往返、去重、分类化校验
+// 标签：结构化列表往返（wire `tags: ModelTag[]`）、去重、分类化校验
 // ---------------------------------------------------------------------------
 
 export type ModelTagErrorReason = 'too_many' | 'text_empty' | 'text_too_long' | 'duplicate' | 'color_invalid'
@@ -136,7 +136,7 @@ export function modelTagsWithColor(
 }
 
 // ---------------------------------------------------------------------------
-// 能力规格（capability_config_json = 生成能力声明 CapabilitySpec）
+// 能力规格（wire `capability_config` 对象 = 生成能力声明 CapabilitySpec；DB 存储列仍为 `capability_config_json`）
 // ---------------------------------------------------------------------------
 
 export interface CapabilitySpecInputConstraint {

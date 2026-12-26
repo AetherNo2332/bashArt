@@ -463,9 +463,9 @@ describe('capabilities/channeladmin adapter', () => {
         unique_users: 3,
       },
       trend: [{ day: '2026-12-21', requests: 4, succeeded: 3, failed: 1, success_rate: 0.75, avg_latency_ms: 110 }],
-      models: [{ model: 'm1', capability: 'image', requests: 10, succeeded: 8, failed: 2, success_rate: 0.8, unique_users: 3, avg_latency_ms: 120 }],
-      users: [{ user_id: 'u1', requests: 5, succeeded: 4, failed: 1, success_rate: 0.8, last_seen_at: '2026-12-21T10:00:00Z' }],
-      failures: [{ model: 'm1', capability: 'image', error_summary: 'boom', count: 2, last_seen_at: '2026-12-21T10:00:00Z' }],
+      models: [{ model: 'm1', capability: 'image', requests: 10, succeeded: 8, failed: 2, success_rate: 0.8, unique_users: 3, avg_latency_ms: 120, p50_latency_ms: 90, p95_latency_ms: 310 }],
+      users: [{ user_id: 'u1', requests: 5, succeeded: 4, failed: 1, success_rate: 0.8, last_seen_at: '2026-12-21T10:00:00Z', top_models: ['m1'], user_display_name: 'Alice' }],
+      failures: [{ model: 'm1', capability: 'image', error_summary: 'boom', error_type: 'upstream_error', count: 2, last_seen_at: '2026-12-21T10:00:00Z' }],
     }
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, analytics))
     const adapter = createChannelAdminAdapter({ baseUrl: '/api', fetchImpl })
