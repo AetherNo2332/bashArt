@@ -12,16 +12,14 @@
  *   适配器映射从它派生，不再在框架层另写一份字段清单。
  */
 
-/** 策略文档 wire（后端 storagequota policy DTO 的 json tag 逐字对齐）。 */
-export interface StorageQuotaPolicyWire {
-  default_base_bytes: number
-  grace_period_days: number
-  daily_upload_bytes: number
-  max_upload_bytes: number
-  max_user_bytes: number
-  plans: StorageQuotaPolicyPlanWire[]
-  overrides: StorageQuotaPolicyOverrideWire[]
-}
+import type {
+  PlanCapacity as PolicyPlanWireGen,
+  StorageQuotaPolicy as PolicyWireGen,
+  UserCapacityOverride as PolicyOverrideWireGen,
+} from './generated/contracts'
+
+/** 策略文档 wire（后端 `StorageQuotaPolicy`，生成物逐字对齐）。 */
+export type StorageQuotaPolicyWire = PolicyWireGen
 
 /** 策略读 / 写 / 重置响应 wire：`{ policy, revision }`（revision 为乐观并发版本）。 */
 export interface StorageQuotaPolicyEnvelopeWire {
@@ -30,17 +28,10 @@ export interface StorageQuotaPolicyEnvelopeWire {
 }
 
 /** 计划档位容量 wire（后端 `PlanCapacity`，经 `plansWire` 投影）。 */
-export interface StorageQuotaPolicyPlanWire {
-  plan_code: string
-  base_bytes: number
-}
+export type StorageQuotaPolicyPlanWire = PolicyPlanWireGen
 
 /** 单用户容量覆盖 wire（后端 `UserCapacityOverride`；未设置的可选容量字段不下发）。 */
-export interface StorageQuotaPolicyOverrideWire {
-  user_id: string
-  base_bytes?: number
-  max_bytes?: number
-}
+export type StorageQuotaPolicyOverrideWire = PolicyOverrideWireGen
 
 /** 存储配额策略文档投影（字段与后端 `StorageQuotaPolicy` 对齐，字节口径原样保留）。 */
 export interface StorageQuotaPolicy {

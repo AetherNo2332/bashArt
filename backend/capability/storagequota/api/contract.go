@@ -71,17 +71,17 @@ const (
 // read-only interception (GET/HEAD/OPTIONS/DELETE exemptions) belongs to the
 // HTTP layer / assembly, not to this package.
 type QuotaStatus struct {
-	UserID           string
-	UsedBytes        int64
-	ReservedBytes    int64
-	EffectiveBytes   int64
-	BaseBytes        int64
-	DailyUsedBytes   int64
-	DailyBudgetBytes int64
-	OverLimitSince   time.Time
-	OverLimit        bool
-	GraceExpired     bool
-	ReadOnly         bool
+	UserID           string    `json:"user_id"`
+	UsedBytes        int64     `json:"used_bytes"`
+	ReservedBytes    int64     `json:"reserved_bytes"`
+	EffectiveBytes   int64     `json:"effective_bytes"`
+	BaseBytes        int64     `json:"base_bytes"`
+	DailyUsedBytes   int64     `json:"daily_used_bytes"`
+	DailyBudgetBytes int64     `json:"daily_budget_bytes"`
+	OverLimitSince   time.Time `json:"over_limit_since"`
+	OverLimit        bool      `json:"over_limit"`
+	GraceExpired     bool      `json:"grace_expired"`
+	ReadOnly         bool      `json:"read_only"`
 }
 
 // Grant is one row of the multi-row storage-grant ledger. Effective account
@@ -89,23 +89,23 @@ type QuotaStatus struct {
 // is NULL, starts_at has passed, and expires_at is NULL (permanent) or in the
 // future. A zero ExpiresAt means permanent; a zero RevokedAt means active.
 type Grant struct {
-	ID             string
-	UserID         string
-	Source         string
-	PaymentOrderID string
-	ProductID      string
-	ProductName    string
-	Bytes          int64
-	DurationDays   int32
-	StartsAt       time.Time
-	ExpiresAt      time.Time
-	RevokedAt      time.Time
-	RevokedBy      string
-	RevokeReason   string
-	ReferenceKey   string
-	Note           string
-	CreatedBy      string
-	CreatedAt      time.Time
+	ID             string    `json:"id"`
+	UserID         string    `json:"user_id"`
+	Source         string    `json:"source"`
+	PaymentOrderID string    `json:"payment_order_id"`
+	ProductID      string    `json:"product_id"`
+	ProductName    string    `json:"product_name"`
+	Bytes          int64     `json:"bytes"`
+	DurationDays   int32     `json:"duration_days"`
+	StartsAt       time.Time `json:"starts_at"`
+	ExpiresAt      time.Time `json:"expires_at"`
+	RevokedAt      time.Time `json:"revoked_at"`
+	RevokedBy      string    `json:"revoked_by"`
+	RevokeReason   string    `json:"revoke_reason"`
+	ReferenceKey   string    `json:"reference_key"`
+	Note           string    `json:"note"`
+	CreatedBy      string    `json:"created_by"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 // IssueGrantRequest is the ledger issuance request. Bytes must be positive;
@@ -128,10 +128,10 @@ type IssueGrantRequest struct {
 	DurationDays   int32
 	// StartsAt optionally overrides the grant effective-from instant; the zero
 	// value means "now" at issuance.
-	StartsAt    time.Time
-	Note        string
+	StartsAt     time.Time
+	Note         string
 	ReferenceKey string
-	CreatedBy   string
+	CreatedBy    string
 }
 
 // AdminStorageOverview is the per-user admin storage read model: usage,
@@ -140,30 +140,30 @@ type IssueGrantRequest struct {
 // are copied from the quota Status: state computation is owned by this
 // capability alone and the read side must not recompute them.
 type AdminStorageOverview struct {
-	UserID         string
-	UsedBytes      int64
-	ReservedBytes  int64
-	EffectiveBytes int64
-	BaseBytes      int64
+	UserID         string `json:"user_id"`
+	UsedBytes      int64  `json:"used_bytes"`
+	ReservedBytes  int64  `json:"reserved_bytes"`
+	EffectiveBytes int64  `json:"effective_bytes"`
+	BaseBytes      int64  `json:"base_bytes"`
 
 	// OverLimit reports whether the account is over its effective grant.
-	OverLimit bool
+	OverLimit bool `json:"over_limit"`
 	// OverLimitSince is when the over-limit clock started; zero when it has
 	// never started.
-	OverLimitSince time.Time
+	OverLimitSince time.Time `json:"over_limit_since"`
 	// GraceExpired reports whether the over-limit grace window has run out.
-	GraceExpired bool
+	GraceExpired bool `json:"grace_expired"`
 	// ReadOnly follows the grace-expired verdict of the clock.
-	ReadOnly bool
+	ReadOnly bool `json:"read_only"`
 
 	// PurchasedBytes is the sum of bytes of every active grant: revoked_at
 	// NULL, starts_at has passed, expires_at NULL or in the future.
-	PurchasedBytes int64
+	PurchasedBytes int64 `json:"purchased_bytes"`
 	// NextExpiresAt is the earliest ExpiresAt among active grants that expire;
 	// zero when there is no expiring active grant.
-	NextExpiresAt time.Time
+	NextExpiresAt time.Time `json:"next_expires_at"`
 
-	Grants []Grant
+	Grants []Grant `json:"grants"`
 }
 
 // PlanCapacity is one plan tier in the capacity policy: the plan code maps to
@@ -178,9 +178,9 @@ type PlanCapacity struct {
 // set. Both are optional pointers so an unset field can be told apart from a
 // deliberate zero.
 type UserCapacityOverride struct {
-	UserID    string  `json:"user_id"`
-	BaseBytes *int64  `json:"base_bytes,omitempty"`
-	MaxBytes  *int64  `json:"max_bytes,omitempty"`
+	UserID    string `json:"user_id"`
+	BaseBytes *int64 `json:"base_bytes,omitempty"`
+	MaxBytes  *int64 `json:"max_bytes,omitempty"`
 }
 
 // KeyStorageQuotaPolicy is the single storagequota-owned persistence key of the
@@ -196,13 +196,13 @@ const KeyStorageQuotaPolicy = "storage.quota_policy"
 // filled from the built-in defaults on read; the document is validated before
 // it is persisted.
 type StorageQuotaPolicy struct {
-	DefaultBaseBytes int64                   `json:"default_base_bytes"`
-	GracePeriodDays  int                     `json:"grace_period_days"`
-	DailyUploadBytes int64                   `json:"daily_upload_bytes"`
-	MaxUploadBytes   int64                   `json:"max_upload_bytes"`
-	MaxUserBytes     int64                   `json:"max_user_bytes"`
-	Plans            []PlanCapacity          `json:"plans,omitempty"`
-	Overrides        []UserCapacityOverride  `json:"overrides,omitempty"`
+	DefaultBaseBytes int64                  `json:"default_base_bytes"`
+	GracePeriodDays  int                    `json:"grace_period_days"`
+	DailyUploadBytes int64                  `json:"daily_upload_bytes"`
+	MaxUploadBytes   int64                  `json:"max_upload_bytes"`
+	MaxUserBytes     int64                  `json:"max_user_bytes"`
+	Plans            []PlanCapacity         `json:"plans,omitempty"`
+	Overrides        []UserCapacityOverride `json:"overrides,omitempty"`
 }
 
 // Reservation is one row of upload_reservations: bytes promised but not yet

@@ -1,72 +1,35 @@
 /**
  * storage-quota 能力包对外合同（与后端 `capability/storagequota` HTTP 面对齐）。
  *
- * 对齐口径（以后端 `surface/http/handler.go` 为准，不凭想象改 wire）：
- * - 响应 DTO 经 handler 投影为 snake_case wire：`status` / `overview` 裸体返回，
- *   `grants` 包一层 `{ grants: [...] }`；发放回执为单条 grant 裸体返回；
- * - 时间字段为 RFC3339 字符串；零值时间序列化为 `null`；
- * - 错误体为 `{"code":"storagequota.xxx","message":"..."}`；
- * - 会话由 HttpOnly session cookie 维持，前端调用必须带 `credentials: 'include'`；
+ * 对齐口径（以后端源码为准，不凭想象改 wire）：
+ * - wire DTO 由后端声明生成物提供，落点 `./generated/contracts.ts`（`// Code generated`
+ *   标记，真源 `backend/capability/storagequota/api` DTO 与 `surface/http` 路由）；本文件以
+ *   既有导出名转发 wire 别名，DTO 投影派生自 wire 别名，不再手写 wire 字段清单；
+ * - 后端 DTO 使用 snake_case JSON 标签；错误体为 `{"code":"storagequota.xxx","message":"..."}`；
+ *   会话由 HttpOnly session cookie 维持，前端调用必须带 `credentials: 'include'`；
+ * - 时间字段为 RFC3339 字符串；零值时间由 handler 投影为 `null`；
  * - 本文件只放纯类型 + 错误分类常量，不含 IO / 浏览器 API。
  */
 
 // ---------------------------------------------------------------------------
-// wire DTO（字段名与后端 JSON tag 一致）
+// wire DTO（转发自生成物；字段名与后端 Go json tag 一致）
 // ---------------------------------------------------------------------------
 
-/** 一条额度账本行 wire（后端 `Grant`，经 `grantWire` 投影）。 */
-export interface StorageQuotaGrantWire {
-  id: string
-  user_id: string
-  source: string
-  payment_order_id: string
-  product_id: string
-  product_name: string
-  bytes: number
-  duration_days: number
-  starts_at: string | null
-  expires_at: string | null
-  revoked_at: string | null
-  revoked_by: string
-  revoke_reason: string
-  reference_key: string
-  note: string
-  created_by: string
-  created_at: string | null
-}
+import type {
+  AdminStorageOverview as StorageQuotaOverviewWireGen,
+  Grant as StorageQuotaGrantWireGen,
+  QuotaStatus as StorageQuotaStatusWireGen,
+} from './generated/contracts'
 
-/** `GET /storage-quota/status` 裸体响应 wire（后端 `QuotaStatus`，经 `statusWire` 投影）。 */
-export interface StorageQuotaStatusWire {
-  user_id: string
-  used_bytes: number
-  reserved_bytes: number
-  effective_bytes: number
-  base_bytes: number
-  daily_used_bytes: number
-  daily_budget_bytes: number
-  over_limit_since: string | null
-  over_limit: boolean
-  grace_expired: boolean
-  read_only: boolean
-}
+type StorageQuotaGrantWire = StorageQuotaGrantWireGen
+type StorageQuotaStatusWire = StorageQuotaStatusWireGen
+type StorageQuotaOverviewWire = StorageQuotaOverviewWireGen
 
-/** `GET /storage-quota/admin/users/{id}/storage` 裸体响应 wire（后端 `AdminStorageOverview`）。 */
-export interface StorageQuotaOverviewWire {
-  user_id: string
-  used_bytes: number
-  reserved_bytes: number
-  effective_bytes: number
-  base_bytes: number
-  over_limit: boolean
-  over_limit_since: string | null
-  grace_expired: boolean
-  read_only: boolean
-  purchased_bytes: number
-  next_expires_at: string | null
-  grants: StorageQuotaGrantWire[]
+export type {
+  StorageQuotaGrantWire,
+  StorageQuotaStatusWire,
+  StorageQuotaOverviewWire,
 }
-
-/** 策略文档 / 计划档位 / 用户覆盖的 wire 与投影形状、策略快照合同见 `./policy`。 */
 
 // ---------------------------------------------------------------------------
 // 能力包投影 DTO（camelCase，供端口消费方使用）
