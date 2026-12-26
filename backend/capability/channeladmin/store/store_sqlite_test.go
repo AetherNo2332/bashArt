@@ -230,6 +230,64 @@ func TestStore_ActivePartialUniqueIndexesAllowRecreateAfterSoftDelete(t *testing
 	}
 }
 
+// TestStore_PriceTierCostColumnsRoundTrip pins the five upstream-cost legs and
+// cost_configured flag persisted by SavePriceTier. This locks the data fact that
+// the cost columns are real persisted columns (not a projection): a tier saved
+// with known cost reads the legs back, and a tier saved without cost defaults to
+// unknown (false / zero) rather than free.
+func TestStore_PriceTierCostColumnsRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLite(t)
+	s := newStore(t, db)
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "P", BaseURL: "https://api.example.com", APIKey: "k", Models: []string{}, RetiredModels: []string{}, Headers: map[string]string{}, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	model, err := s.SaveChannelModel(ctx, api.ChannelModel{ID: "m1", ChannelID: "c1", ModelKey: "video-1", Capability: "video", Protocol: "acme", Enabled: true, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	known, err := s.SavePriceTier(ctx, api.PriceTier{
+		ID: "t-cost", ChannelModelID: model.ID, SelectorKey: `{"resolution":"1080p"}`,
+		Selector: api.PriceTierSelector{Resolution: "1080p"}, Enabled: true, PriceVersion: 1,
+		CostConfigured:            true,
+		CostUnitPriceMicrocredits: 500, CostInputTokenPriceMicrocredits: 11,
+		CostOutputTokenPriceMicrocredits: 22, CostCachedTokenPriceMicrocredits: 33,
+		CostCacheWriteTokenPriceMicrocredits: 44, CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("save known-cost tier: %v", err)
+	}
+	got, err := s.PriceTier(ctx, known.ID)
+	if err != nil {
+		t.Fatalf("read known-cost tier: %v", err)
+	}
+	if !got.CostConfigured || got.CostUnitPriceMicrocredits != 500 || got.CostInputTokenPriceMicrocredits != 11 ||
+		got.CostOutputTokenPriceMicrocredits != 22 || got.CostCachedTokenPriceMicrocredits != 33 ||
+		got.CostCacheWriteTokenPriceMicrocredits != 44 {
+		t.Fatalf("known cost roundtrip = %+v", got)
+	}
+
+	unknown, err := s.SavePriceTier(ctx, api.PriceTier{
+		ID: "t-zero", ChannelModelID: model.ID, SelectorKey: `{"resolution":"720p"}`,
+		Selector: api.PriceTierSelector{Resolution: "720p"}, Enabled: true, PriceVersion: 1,
+		CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("save unknown-cost tier: %v", err)
+	}
+	got, err = s.PriceTier(ctx, unknown.ID)
+	if err != nil {
+		t.Fatalf("read unknown-cost tier: %v", err)
+	}
+	if got.CostConfigured || got.CostUnitPriceMicrocredits != 0 || got.CostInputTokenPriceMicrocredits != 0 ||
+		got.CostOutputTokenPriceMicrocredits != 0 || got.CostCachedTokenPriceMicrocredits != 0 ||
+		got.CostCacheWriteTokenPriceMicrocredits != 0 {
+		t.Fatalf("unknown cost defaults = %+v", got)
+	}
+}
+
 func TestStore_SnapshotHealthToggleAndReorder(t *testing.T) {
 	ctx := context.Background()
 	db := openSQLite(t)

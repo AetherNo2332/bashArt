@@ -120,7 +120,7 @@ func TestSavePriceTierMergesSelectorAttributesAndReferenceSeconds(t *testing.T) 
 			Attributes:       map[string]any{"voice": "nova", "lang": "zh"},
 			ReferenceSeconds: 5,
 		},
-		Enabled:      true, PriceConfigured: true,
+		Enabled: true, PriceConfigured: true,
 	})
 	if err != nil {
 		t.Fatalf("save tier: %v", err)
@@ -142,6 +142,72 @@ func TestSavePriceTierMergesSelectorAttributesAndReferenceSeconds(t *testing.T) 
 		ChannelModelID: model.ID, Selector: api.PriceTierSelector{ReferenceSeconds: -1}, Enabled: true,
 	}); !errors.Is(err, api.ErrInvalidPriceTier) {
 		t.Fatalf("negative reference seconds = %v", err)
+	}
+}
+
+func TestPriceTierCostRoundtripValidationAndSubsetMatch(t *testing.T) {
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	module, err := New(memory.Deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel, err := module.CreateChannel(ctx, "admin", api.ChannelWrite{Name: "P", BaseURL: "https://api.example.com", APIKey: "k", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := module.SaveChannelModel(ctx, "admin", api.ChannelModel{ChannelID: channel.ID, ModelKey: "v1", Capability: "video", Protocol: "video.ark", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Known-cost tier roundtrips its five legs through SavePriceTier.
+	known, err := module.SavePriceTier(ctx, "admin", api.PriceTier{
+		ChannelModelID: model.ID, Resolution: "1080p",
+		Selector: api.PriceTierSelector{Resolution: "1080p"},
+		Enabled:  true, PriceConfigured: true,
+		CostConfigured: true, CostUnitPriceMicrocredits: 500, CostInputTokenPriceMicrocredits: 11,
+		CostOutputTokenPriceMicrocredits: 22, CostCachedTokenPriceMicrocredits: 33, CostCacheWriteTokenPriceMicrocredits: 44,
+	})
+	if err != nil {
+		t.Fatalf("save known-cost tier: %v", err)
+	}
+	got, err := module.PriceTier(ctx, known.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.CostConfigured || got.CostUnitPriceMicrocredits != 500 || got.CostInputTokenPriceMicrocredits != 11 ||
+		got.CostOutputTokenPriceMicrocredits != 22 || got.CostCachedTokenPriceMicrocredits != 33 ||
+		got.CostCacheWriteTokenPriceMicrocredits != 44 {
+		t.Fatalf("cost roundtrip = %+v", got)
+	}
+
+	// Unknown upstream cost with any nonzero leg is rejected rather than read as free.
+	if _, err := module.SavePriceTier(ctx, "admin", api.PriceTier{
+		ChannelModelID: model.ID, Selector: api.PriceTierSelector{Resolution: "720p"},
+		Enabled: true, CostConfigured: false, CostInputTokenPriceMicrocredits: 1,
+	}); !errors.Is(err, api.ErrInvalidPriceTier) {
+		t.Fatalf("unknown-cost nonzero leg = %v", err)
+	}
+
+	// Subset match: a tier declaring resolution+video_seconds still matches a
+	// request that carries an extra billing_mode field, and beats the less
+	// specific resolution-only tier.
+	specific, err := module.SavePriceTier(ctx, "admin", api.PriceTier{
+		ChannelModelID: model.ID, Selector: api.PriceTierSelector{Resolution: "1080p", VideoSeconds: 8},
+		Resolution: "1080p", VideoSeconds: 8, Enabled: true, PriceVersion: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	matched, err := module.MatchPriceTier(ctx, model.ID, api.PriceTierSelector{Resolution: "1080p", VideoSeconds: 8, BillingMode: "token"})
+	if err != nil || matched.ID != specific.ID {
+		t.Fatalf("subset match = %+v err=%v", matched, err)
+	}
+
+	// Unmatched selector falls through to ErrPriceTierNotFound (no wildcard tier).
+	if _, err := module.MatchPriceTier(ctx, model.ID, api.PriceTierSelector{Resolution: "4k"}); !errors.Is(err, api.ErrPriceTierNotFound) {
+		t.Fatalf("unmatched = %v", err)
 	}
 }
 
@@ -323,7 +389,8 @@ func TestImportExportRoundTripLegacyFormat(t *testing.T) {
 			Name: "legacy-bridge", BaseURL: "https://api.example.com", APIFormat: "openai", Enabled: true,
 			Models: []api.ChannelTransferModel{{
 				ModelKey: "models/gpt-x", DisplayName: "GPT-X", Capability: "text", Protocol: "chat-completion", Enabled: true,
-				Tiers: []api.ChannelTransferTier{{UnitPriceMicrocredits: 10, PriceConfigured: true, Enabled: true}},
+				Tiers: []api.ChannelTransferTier{{UnitPriceMicrocredits: 10, PriceConfigured: true, Enabled: true,
+					CostConfigured: true, CostUnitPriceMicrocredits: 123, CostInputTokenPriceMicrocredits: 45}},
 			}},
 		}},
 	}
@@ -356,6 +423,11 @@ func TestImportExportRoundTripLegacyFormat(t *testing.T) {
 	// import normalizes away the "models/" prefix, matching legacy semantics
 	if exported.Channels[0].Models[0].ModelKey != "gpt-x" {
 		t.Fatalf("model key lost: %+v", exported.Channels[0].Models[0])
+	}
+	// The envelope round trip preserves the upstream-cost legs and flag.
+	exportedTier := exported.Channels[0].Models[0].Tiers[0]
+	if !exportedTier.CostConfigured || exportedTier.CostUnitPriceMicrocredits != 123 || exportedTier.CostInputTokenPriceMicrocredits != 45 {
+		t.Fatalf("export lost cost: %+v", exportedTier)
 	}
 }
 

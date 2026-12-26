@@ -55,6 +55,7 @@ func seedChannelWithModelsAndTiers(t *testing.T, m *Module, memory *contracttest
 		tier, err := m.SavePriceTier(ctx, "admin-1", api.PriceTier{
 			ChannelModelID: model.ID, Selector: api.PriceTierSelector{Resolution: "720p"},
 			Resolution: "720p", Enabled: true, UnitPriceMicrocredits: 25,
+			CostConfigured: true, CostUnitPriceMicrocredits: 6, CostOutputTokenPriceMicrocredits: 9,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -94,6 +95,9 @@ func TestDuplicateChannelCopiesConfigModelsAndTiersWithoutSecrets(t *testing.T) 
 		tiers, err := m.PriceTiers(ctx, model.ID, true)
 		if err != nil || len(tiers) != 1 || tiers[0].UnitPriceMicrocredits != 25 || tiers[0].Resolution != "720p" {
 			t.Fatalf("unexpected copied tiers: %+v err=%v", tiers, err)
+		}
+		if !tiers[0].CostConfigured || tiers[0].CostUnitPriceMicrocredits != 6 || tiers[0].CostOutputTokenPriceMicrocredits != 9 {
+			t.Fatalf("copied tier lost cost: %+v", tiers[0])
 		}
 		if tiers[0].ID == "" {
 			t.Fatal("copied tier has no fresh id")

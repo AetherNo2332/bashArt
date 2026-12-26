@@ -39,7 +39,9 @@ func seedBatchSQLite(t *testing.T, s *S, now time.Time) (map[string]api.ChannelM
 		models[spec.id] = model
 		tier, err := s.SavePriceTier(ctx, api.PriceTier{
 			ID: "tier-" + spec.id, ChannelModelID: spec.id, SelectorKey: "{}", Selector: api.PriceTierSelector{},
-			Enabled: true, UnitPriceMicrocredits: 99, CreatedAt: now, UpdatedAt: now,
+			Enabled: true, UnitPriceMicrocredits: 99,
+			CostConfigured: true, CostUnitPriceMicrocredits: 7, CostInputTokenPriceMicrocredits: 8,
+			CreatedAt: now, UpdatedAt: now,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -82,6 +84,10 @@ func TestStoreDuplicateChannelIsCredentialFreeAndTransactional(t *testing.T) {
 		tiers, err := s.PriceTiers(ctx, model.ID, true)
 		if err != nil || len(tiers) != 1 || tiers[0].UnitPriceMicrocredits != 99 {
 			t.Fatalf("copied tiers = %+v err=%v", tiers, err)
+		}
+		// The upstream-cost legs are copied with the tier, not reset to unknown.
+		if !tiers[0].CostConfigured || tiers[0].CostUnitPriceMicrocredits != 7 || tiers[0].CostInputTokenPriceMicrocredits != 8 {
+			t.Fatalf("copied tier lost cost: %+v", tiers[0])
 		}
 	}
 	// Missing source or duplicate target id must fail without writing.

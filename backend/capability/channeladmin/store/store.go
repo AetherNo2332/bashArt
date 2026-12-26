@@ -455,8 +455,11 @@ func (s *S) DeleteChannelModel(ctx context.Context, id string, now time.Time) er
 const priceTierColumns = `id, channel_model_id, selector_key, selector_json, resolution, video_seconds,
 	provider_model_key, billing_mode, unit_price_microcredits, input_token_price_microcredits,
 	output_token_price_microcredits, cached_token_price_microcredits, cache_write_token_price_microcredits,
+	cost_unit_price_microcredits, cost_input_token_price_microcredits, cost_output_token_price_microcredits,
+	cost_cached_token_price_microcredits, cost_cache_write_token_price_microcredits,
 	token_price_rules_enabled, token_price_rules_json, reference_video_unit_price_microcredits,
-	reference_video_output_token_price_microcredits, price_configured, enabled, price_version, created_at, updated_at`
+	reference_video_output_token_price_microcredits, price_configured, cost_configured, enabled, price_version,
+	created_at, updated_at`
 
 // SavePriceTier inserts or updates the active (channel_model_id, selector_key)
 // row. The expiry and replacement happen through the soft-deleted row path.
@@ -489,30 +492,43 @@ func (s *S) SavePriceTier(ctx context.Context, tier api.PriceTier) (api.PriceTie
 		_, err = s.exec(ctx, `UPDATE channel_model_price_tiers SET
 			selector_json=?, resolution=?, video_seconds=?, provider_model_key=?, billing_mode=?,
 			unit_price_microcredits=?, input_token_price_microcredits=?, output_token_price_microcredits=?,
-			cached_token_price_microcredits=?, cache_write_token_price_microcredits=?, token_price_rules_enabled=?,
+			cached_token_price_microcredits=?, cache_write_token_price_microcredits=?,
+			cost_unit_price_microcredits=?, cost_input_token_price_microcredits=?,
+			cost_output_token_price_microcredits=?, cost_cached_token_price_microcredits=?,
+			cost_cache_write_token_price_microcredits=?, token_price_rules_enabled=?,
 			token_price_rules_json=?, reference_video_unit_price_microcredits=?,
-			reference_video_output_token_price_microcredits=?, price_configured=?, enabled=?, price_version=?, updated_at=?
+			reference_video_output_token_price_microcredits=?, price_configured=?, cost_configured=?,
+			enabled=?, price_version=?, updated_at=?
 			WHERE id=? AND deleted_at IS NULL`,
 			encodeSelector(tier.Selector), tier.Resolution, tier.VideoSeconds, tier.ProviderModelKey, tier.BillingMode,
 			tier.UnitPriceMicrocredits, tier.InputTokenPriceMicrocredits, tier.OutputTokenPriceMicrocredits,
-			tier.CachedTokenPriceMicrocredits, tier.CacheWriteTokenPriceMicrocredits, s.boolArg(tier.TokenPriceRulesEnabled),
+			tier.CachedTokenPriceMicrocredits, tier.CacheWriteTokenPriceMicrocredits,
+			tier.CostUnitPriceMicrocredits, tier.CostInputTokenPriceMicrocredits, tier.CostOutputTokenPriceMicrocredits,
+			tier.CostCachedTokenPriceMicrocredits, tier.CostCacheWriteTokenPriceMicrocredits,
+			s.boolArg(tier.TokenPriceRulesEnabled),
 			encodeRawMessage(tier.TokenPriceRules), tier.ReferenceVideoUnitPriceMicrocredits,
-			tier.ReferenceVideoOutputTokenPriceMicrocredits, s.boolArg(tier.PriceConfigured), s.boolArg(tier.Enabled), tier.PriceVersion,
+			tier.ReferenceVideoOutputTokenPriceMicrocredits, s.boolArg(tier.PriceConfigured), s.boolArg(tier.CostConfigured),
+			s.boolArg(tier.Enabled), tier.PriceVersion,
 			ts(tier.UpdatedAt), tier.ID)
 	} else {
 		_, err = s.exec(ctx, `INSERT INTO channel_model_price_tiers
 			(id, channel_model_id, selector_key, selector_json, resolution, video_seconds, provider_model_key,
 			 billing_mode, unit_price_microcredits, input_token_price_microcredits, output_token_price_microcredits,
-			 cached_token_price_microcredits, cache_write_token_price_microcredits, token_price_rules_enabled,
-			 token_price_rules_json, reference_video_unit_price_microcredits,
-			 reference_video_output_token_price_microcredits, price_configured, enabled, price_version,
+			 cached_token_price_microcredits, cache_write_token_price_microcredits,
+			 cost_unit_price_microcredits, cost_input_token_price_microcredits, cost_output_token_price_microcredits,
+			 cost_cached_token_price_microcredits, cost_cache_write_token_price_microcredits,
+			 token_price_rules_enabled, token_price_rules_json, reference_video_unit_price_microcredits,
+			 reference_video_output_token_price_microcredits, price_configured, cost_configured, enabled, price_version,
 			 created_at, updated_at, deleted_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
 			tier.ID, tier.ChannelModelID, tier.SelectorKey, encodeSelector(tier.Selector), tier.Resolution, tier.VideoSeconds,
 			tier.ProviderModelKey, tier.BillingMode, tier.UnitPriceMicrocredits, tier.InputTokenPriceMicrocredits,
 			tier.OutputTokenPriceMicrocredits, tier.CachedTokenPriceMicrocredits, tier.CacheWriteTokenPriceMicrocredits,
+			tier.CostUnitPriceMicrocredits, tier.CostInputTokenPriceMicrocredits, tier.CostOutputTokenPriceMicrocredits,
+			tier.CostCachedTokenPriceMicrocredits, tier.CostCacheWriteTokenPriceMicrocredits,
 			s.boolArg(tier.TokenPriceRulesEnabled), encodeRawMessage(tier.TokenPriceRules), tier.ReferenceVideoUnitPriceMicrocredits,
-			tier.ReferenceVideoOutputTokenPriceMicrocredits, s.boolArg(tier.PriceConfigured), s.boolArg(tier.Enabled), tier.PriceVersion,
+			tier.ReferenceVideoOutputTokenPriceMicrocredits, s.boolArg(tier.PriceConfigured), s.boolArg(tier.CostConfigured),
+			s.boolArg(tier.Enabled), tier.PriceVersion,
 			ts(tier.CreatedAt), ts(tier.UpdatedAt))
 	}
 	if err != nil {
@@ -560,13 +576,15 @@ func scanPriceTiers(rows tx.Rows) ([]api.PriceTier, error) {
 		var t api.PriceTier
 		var created, updated string
 		var selectorRaw, rulesRaw string
-		var tokenRulesEnabledRaw, priceConfiguredRaw, enabledRaw any
+		var tokenRulesEnabledRaw, priceConfiguredRaw, costConfiguredRaw, enabledRaw any
 		var err error
 		if err := rows.Scan(&t.ID, &t.ChannelModelID, &t.SelectorKey, &selectorRaw, &t.Resolution, &t.VideoSeconds,
 			&t.ProviderModelKey, &t.BillingMode, &t.UnitPriceMicrocredits, &t.InputTokenPriceMicrocredits,
 			&t.OutputTokenPriceMicrocredits, &t.CachedTokenPriceMicrocredits, &t.CacheWriteTokenPriceMicrocredits,
+			&t.CostUnitPriceMicrocredits, &t.CostInputTokenPriceMicrocredits, &t.CostOutputTokenPriceMicrocredits,
+			&t.CostCachedTokenPriceMicrocredits, &t.CostCacheWriteTokenPriceMicrocredits,
 			&tokenRulesEnabledRaw, &rulesRaw, &t.ReferenceVideoUnitPriceMicrocredits,
-			&t.ReferenceVideoOutputTokenPriceMicrocredits, &priceConfiguredRaw, &enabledRaw, &t.PriceVersion,
+			&t.ReferenceVideoOutputTokenPriceMicrocredits, &priceConfiguredRaw, &costConfiguredRaw, &enabledRaw, &t.PriceVersion,
 			&created, &updated); err != nil {
 			return nil, err
 		}
@@ -580,6 +598,9 @@ func scanPriceTiers(rows tx.Rows) ([]api.PriceTier, error) {
 			return nil, err
 		}
 		if t.PriceConfigured, err = sqldb.BoolDecode(priceConfiguredRaw); err != nil {
+			return nil, err
+		}
+		if t.CostConfigured, err = sqldb.BoolDecode(costConfiguredRaw); err != nil {
 			return nil, err
 		}
 		if t.Enabled, err = sqldb.BoolDecode(enabledRaw); err != nil {

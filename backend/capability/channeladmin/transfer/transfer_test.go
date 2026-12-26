@@ -97,6 +97,31 @@ func TestEncodeDecodeRoundTrip(t *testing.T) {
 	}
 }
 
+func TestEncodeDecodeRoundTripPreservesCostLegs(t *testing.T) {
+	g, _ := New(Deps{})
+	payload := sampleEnvelope()
+	payload.Channels[0].Models[0].Tiers = []api.ChannelTransferTier{{
+		Selector: api.PriceTierSelector{}, Enabled: true,
+		CostConfigured: true, CostUnitPriceMicrocredits: 500, CostInputTokenPriceMicrocredits: 11,
+		CostOutputTokenPriceMicrocredits: 22, CostCachedTokenPriceMicrocredits: 33,
+		CostCacheWriteTokenPriceMicrocredits: 44,
+	}}
+	raw, err := g.Encode(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := g.Decode(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tier := decoded.Channels[0].Models[0].Tiers[0]
+	if !tier.CostConfigured || tier.CostUnitPriceMicrocredits != 500 || tier.CostInputTokenPriceMicrocredits != 11 ||
+		tier.CostOutputTokenPriceMicrocredits != 22 || tier.CostCachedTokenPriceMicrocredits != 33 ||
+		tier.CostCacheWriteTokenPriceMicrocredits != 44 {
+		t.Fatalf("cost legs lost in envelope round trip: %+v", tier)
+	}
+}
+
 func TestDecodeRejectsGarbage(t *testing.T) {
 	g, _ := New(Deps{})
 	if _, err := g.Decode([]byte("not json")); !errors.Is(err, api.ErrInvalidTransfer) {

@@ -113,18 +113,23 @@ func (s *S) DuplicateChannel(ctx context.Context, sourceID, newID, name string, 
 				_, err = txn.Exec(ctx, `INSERT INTO channel_model_price_tiers
 					(id, channel_model_id, selector_key, selector_json, resolution, video_seconds, provider_model_key,
 					 billing_mode, unit_price_microcredits, input_token_price_microcredits, output_token_price_microcredits,
-					 cached_token_price_microcredits, cache_write_token_price_microcredits, token_price_rules_enabled,
+					 cached_token_price_microcredits, cache_write_token_price_microcredits,
+					cost_unit_price_microcredits, cost_input_token_price_microcredits, cost_output_token_price_microcredits,
+					cost_cached_token_price_microcredits, cost_cache_write_token_price_microcredits,
+					token_price_rules_enabled,
 					 token_price_rules_json, reference_video_unit_price_microcredits,
-					 reference_video_output_token_price_microcredits, price_configured, enabled, price_version,
+					 reference_video_output_token_price_microcredits, price_configured, cost_configured, enabled, price_version,
 					 created_at, updated_at, deleted_at)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
 					tierID, modelID, tier.SelectorKey, encodeSelector(tier.Selector), tier.Resolution, tier.VideoSeconds,
 					tier.ProviderModelKey, tier.BillingMode, tier.UnitPriceMicrocredits,
 					tier.InputTokenPriceMicrocredits, tier.OutputTokenPriceMicrocredits,
 					tier.CachedTokenPriceMicrocredits, tier.CacheWriteTokenPriceMicrocredits,
+					tier.CostUnitPriceMicrocredits, tier.CostInputTokenPriceMicrocredits, tier.CostOutputTokenPriceMicrocredits,
+					tier.CostCachedTokenPriceMicrocredits, tier.CostCacheWriteTokenPriceMicrocredits,
 					sqldb.BoolArg(tier.TokenPriceRulesEnabled, dialect), encodeRawMessage(tier.TokenPriceRules),
 					tier.ReferenceVideoUnitPriceMicrocredits, tier.ReferenceVideoOutputTokenPriceMicrocredits,
-					sqldb.BoolArg(tier.PriceConfigured, dialect), sqldb.BoolArg(tier.Enabled, dialect),
+					sqldb.BoolArg(tier.PriceConfigured, dialect), sqldb.BoolArg(tier.CostConfigured, dialect), sqldb.BoolArg(tier.Enabled, dialect),
 					tier.PriceVersion, stamp, stamp)
 				if err != nil {
 					if sqldb.IsUniqueViolation(err) {
