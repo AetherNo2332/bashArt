@@ -78,9 +78,9 @@ const (
 // Banner font-weight vocabulary.
 const (
 	BannerWeightNormal   = "400"
-	BannerWeightMedium  = "500"
+	BannerWeightMedium   = "500"
 	BannerWeightSemiBold = "600"
-	BannerWeightBold    = "700"
+	BannerWeightBold     = "700"
 )
 
 // Banner font-family vocabulary.
@@ -151,13 +151,23 @@ type AnnouncementFeed struct {
 	UnreadCount int64                  `json:"unread_count"`
 }
 
+// MarkReadInput is the authenticated caller's mark-read payload.
+type MarkReadInput struct {
+	AnnouncementIDs []string `json:"announcement_ids"`
+}
+
+// MarkReadResult is the mark-read receipt: marked_read is true on success.
+type MarkReadResult struct {
+	MarkedRead bool `json:"marked_read"`
+}
+
 // AdminAnnouncementQuery pages and filters the admin announcement listing.
 // Page is 1-based; an empty Keyword matches every title.
 type AdminAnnouncementQuery struct {
-	Page     int
-	PageSize int
-	Keyword  string
-	Status   string
+	Page     int    `json:"page,omitempty"`
+	PageSize int    `json:"page_size,omitempty"`
+	Keyword  string `json:"keyword,omitempty"`
+	Status   string `json:"status,omitempty"`
 }
 
 // AdminAnnouncementPage is one admin announcement page.
@@ -170,22 +180,27 @@ type AdminAnnouncementPage struct {
 
 // CreateAnnouncementInput is the administrator's publish payload.
 type CreateAnnouncementInput struct {
-	Title           string
-	Content         string
-	ImageResourceID string
-	Level           string
-	Pinned          bool
+	Title           string `json:"title"`
+	Content         string `json:"content"`
+	ImageResourceID string `json:"image_resource_id"`
+	Level           string `json:"level"`
+	Pinned          bool   `json:"pinned"`
 }
 
 // UpdateAnnouncementInput is the administrator's partial update. A nil string
 // or bool pointer leaves the field unchanged. ExpectedRevision must match the
 // stored revision; a stale value is rejected with ErrRevisionConflict.
 type UpdateAnnouncementInput struct {
-	Title            *string
-	Content          *string
-	ImageResourceID  *string
-	Level            *string
-	Pinned           *bool
+	Title            *string `json:"title"`
+	Content          *string `json:"content"`
+	ImageResourceID  *string `json:"image_resource_id"`
+	Level            *string `json:"level"`
+	Pinned           *bool   `json:"pinned"`
+	ExpectedRevision int64   `json:"expected_revision"`
+}
+
+// CloseAnnouncementInput is the administrator's close request payload.
+type CloseAnnouncementInput struct {
 	ExpectedRevision int64 `json:"expected_revision"`
 }
 
@@ -217,10 +232,10 @@ type BannerAnnouncement struct {
 
 // AdminBannerQuery pages and filters the admin banner listing.
 type AdminBannerQuery struct {
-	Page     int
-	PageSize int
-	Keyword  string
-	Status   string
+	Page     int    `json:"page,omitempty"`
+	PageSize int    `json:"page_size,omitempty"`
+	Keyword  string `json:"keyword,omitempty"`
+	Status   string `json:"status,omitempty"`
 }
 
 // AdminBannerPage is one admin banner page.
@@ -231,31 +246,41 @@ type AdminBannerPage struct {
 	PageSize int                  `json:"page_size"`
 }
 
+// ActiveBannerList is the public active banner list.
+type ActiveBannerList struct {
+	Items []BannerAnnouncement `json:"items"`
+}
+
 // CreateBannerInput is the administrator's banner creation payload.
 type CreateBannerInput struct {
-	Title      string
-	TitleRuns  []BannerTitleRun
-	NoticeType string
-	Link       string
-	Status     string
-	SortOrder  int
-	StartsAt   *time.Time
-	EndsAt     *time.Time
+	Title      string           `json:"title"`
+	TitleRuns  []BannerTitleRun `json:"title_runs"`
+	NoticeType string           `json:"notice_type"`
+	Link       string           `json:"link"`
+	Status     string           `json:"status"`
+	SortOrder  int              `json:"sort_order"`
+	StartsAt   *time.Time       `json:"starts_at"`
+	EndsAt     *time.Time       `json:"ends_at"`
 }
 
 // UpdateBannerInput is the administrator's partial banner update. A nil pointer
 // leaves the field unchanged. ExpectedRevision must match the stored revision;
 // a stale value is rejected with ErrRevisionConflict.
 type UpdateBannerInput struct {
-	Title            *string
-	TitleRuns        []BannerTitleRun
-	NoticeType       *string
-	Link             *string
-	Status           *string
-	SortOrder        *int
-	StartsAt         *time.Time
-	EndsAt           *time.Time
-	ExpectedRevision int64 `json:"expected_revision"`
+	Title            *string          `json:"title"`
+	TitleRuns        []BannerTitleRun `json:"title_runs"`
+	NoticeType       *string          `json:"notice_type"`
+	Link             *string          `json:"link"`
+	Status           *string          `json:"status"`
+	SortOrder        *int             `json:"sort_order"`
+	StartsAt         *time.Time       `json:"starts_at"`
+	EndsAt           *time.Time       `json:"ends_at"`
+	ExpectedRevision int64            `json:"expected_revision"`
+}
+
+// DeleteBannerResult is the banner deletion receipt: deleted is true on success.
+type DeleteBannerResult struct {
+	Deleted bool `json:"deleted"`
 }
 
 // AnnouncementAdmin is the administrator's announcement write axis.
