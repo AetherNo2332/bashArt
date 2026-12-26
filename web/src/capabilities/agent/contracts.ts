@@ -138,6 +138,8 @@ export interface AgentSessionMessageDTO {
   reasoning_level?: string
   run_id?: string
   run_status?: string
+  started_at?: string
+  completed_at?: string
   error?: AgentRunErrorDTO
   tool_calls?: AgentSessionMessageToolCallDTO[]
 }

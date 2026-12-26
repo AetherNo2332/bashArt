@@ -197,6 +197,7 @@ function toRunSummary(run: AgentRunDTO): AgentRunSummary {
       : {}),
     ...(run.approval ? { approval: toApprovalSnapshot(run.approval) } : {}),
     ...(run.created_at ? { createdAt: toTimestamp(run.created_at) } : {}),
+    ...(run.started_at ? { startedAt: toTimestamp(run.started_at) } : {}),
     ...(run.completed_at ? { completedAt: toTimestamp(run.completed_at) } : {}),
   }
 }
@@ -272,6 +273,8 @@ function toAgentMessages(dto: AgentSessionMessageDTO): AgentMessage[] {
   const toolCalls = mapToolCalls(dto.tool_calls)
   const runStatus = dto.run_status !== undefined ? toRunStatus(dto.run_status) : undefined
   if (dto.text.trim() !== '' || toolCalls.length > 0) {
+    const startedAt = dto.started_at ? toTimestamp(dto.started_at) : 0
+    const completedAt = dto.completed_at ? toTimestamp(dto.completed_at) : 0
     out.push({
       id: dto.id || `run:${dto.run_id ?? ''}`,
       kind: 'assistant',
@@ -281,6 +284,8 @@ function toAgentMessages(dto: AgentSessionMessageDTO): AgentMessage[] {
       toolCalls,
       attachments: [],
       createdAt,
+      ...(startedAt > 0 ? { startedAt } : {}),
+      ...(completedAt > 0 ? { completedAt } : {}),
       streaming: false,
       ...(runStatus !== undefined ? { status: runStatus } : {}),
     })

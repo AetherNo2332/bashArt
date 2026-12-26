@@ -534,7 +534,7 @@ export function useAgentConversation(args: {
     }
     const state = conversationStore.getState()
     const status = state.runStatus ?? 'failed'
-    setMessages(finalizeRunMessages(state.messages, targetRunId, status))
+    setMessages(finalizeRunMessages(state.messages, targetRunId, status, Date.now()))
     const diagnostic = error === undefined ? 'stream_closed' : errorDetail(error) || 'stream_error'
     showError(`run:${targetRunId}:stream-error`, tRef.current('agent.error.streamInterrupted'), {
       runId: targetRunId,
@@ -798,7 +798,7 @@ export function useAgentConversation(args: {
         setRunStatus(result.status)
         if (isTerminalRunStatus(result.status)) {
           const current = conversationStore.getState().messages
-          const next = finalizeRunMessages(current, targetRunId, result.status)
+          const next = finalizeRunMessages(current, targetRunId, result.status, Date.now())
           if (next !== current) setMessages(next)
         }
       })
@@ -827,6 +827,7 @@ export function useAgentConversation(args: {
     signal: AbortSignal,
     gen: number,
     activeAtSend: boolean,
+    optimisticId?: string,
   ): Promise<void> => {
     const transport = transportRef.current
     if (activeAtSend) expectMoreRunsRef.current = true
@@ -846,8 +847,20 @@ export function useAgentConversation(args: {
     if (!activeAtSend && !latestState.queuePaused && receipt.messageId && canTrackRun) {
       inFlightMessageIdRef.current = receipt.messageId
     }
+    let replacedOptimistic = false
     for (const message of receipt.messages) {
       const current = conversationStore.getState().messages
+      if (optimisticId && !replacedOptimistic && message.kind === 'user') {
+        const optIndex = current.findIndex((item) => item.id === optimisticId || item.clientKey === optimisticId)
+        if (optIndex >= 0) {
+          replacedOptimistic = true
+          const next = [...current]
+          // 原地替换并保留稳定 clientKey，避免气泡卸载重挂二次播放入场动画。
+          next[optIndex] = { ...message, clientKey: optimisticId }
+          setMessages(next)
+          continue
+        }
+      }
       if (!current.some((item) => item.id === message.id)) addMessage(message)
     }
     const sid = receipt.sessionId || state.sessionId
@@ -900,13 +913,44 @@ export function useAgentConversation(args: {
       // 上一次运行已终态：新提交开始前清掉旧运行态，避免头部继续显示旧状态。
       setRun(null, null)
     }
+    // 空闲会话立即乐观落入用户气泡，避免发送等待 HTTP 往返期间界面毫无反应；
+    // 首页首发复用 `page:pending:<idempotencyKey>` 作为稳定 clientKey，避免衔接时双闪。
+    let optimisticId: string | undefined
+    if (!activeAtSend) {
+      entrySeqRef.current += 1
+      optimisticId =
+        explicitIdempotencyKey !== undefined && explicitIdempotencyKey !== ''
+          ? `page:pending:${explicitIdempotencyKey}`
+          : `local:user:${Date.now()}-${entrySeqRef.current}`
+      const currentMessages = conversationStore.getState().messages
+      if (!currentMessages.some((item) => item.id === optimisticId || item.clientKey === optimisticId)) {
+        addMessage({
+          id: optimisticId,
+          clientKey: optimisticId,
+          kind: 'user',
+          author: 'user',
+          text: prompt,
+          reasoning: [],
+          toolCalls: [],
+          attachments: [],
+          createdAt: Date.now(),
+        })
+      }
+    }
 
     const runSend = async () => {
       const gen = sessionGenRef.current
       try {
-        await deliverRequest(state, request, controller.signal, gen, activeAtSend)
+        await deliverRequest(state, request, controller.signal, gen, activeAtSend, optimisticId)
       } catch (error) {
         if (controller.signal.aborted || isAbortLike(error) || !mountedRef.current || gen !== sessionGenRef.current) return
+        if (optimisticId) {
+          const currentMessages = conversationStore.getState().messages
+          const rolledBack = currentMessages.filter(
+            (item) => item.id !== optimisticId && item.clientKey !== optimisticId,
+          )
+          if (rolledBack.length !== currentMessages.length) setMessages(rolledBack)
+        }
         const detail = errorDetail(error)
         showError('send:error', tRef.current('agent.error.sendFailed'), {
           severity: 'error',

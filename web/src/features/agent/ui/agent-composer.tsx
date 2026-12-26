@@ -60,6 +60,8 @@ export interface AgentComposerProps {
   submitAccessory?: ReactNode
   /** 整页模式下约束输入卡片最大宽度。 */
   innerClassName?: string
+  /** 仅整页 /agent/* 开启共享元素 View Transition 名称，避免与首页输入框或浮窗冲突。 */
+  viewTransition?: boolean
   /** 挂载时自动聚焦输入框。 */
   autoFocus?: boolean
 }
@@ -162,7 +164,12 @@ export function AgentComposer(props: AgentComposerProps) {
     >
       {/* 有队列条时外壳托住托盘与双层倒角输入卡，形成一张整卡；无队列时外壳透明。 */}
       <div
-        className={cn('relative rounded-shell', hasTray && 'bg-sunken/60', props.innerClassName)}
+        className={cn(
+          'relative rounded-shell',
+          props.viewTransition && 'bc-vt-composer',
+          hasTray && 'bg-sunken/60',
+          props.innerClassName,
+        )}
         data-has-footer={hasTray ? '' : undefined}
       >
         {hasTray ? (
@@ -402,8 +409,9 @@ export function AgentComposer(props: AgentComposerProps) {
                 aria-busy={button.busy}
                 aria-label={t(button.labelKey as MessageKey)}
                 title={t(button.labelKey as MessageKey)}
+                data-sending={conversation.sending || undefined}
                 onClick={() => conversation.send(conversation.sendMode)}
-                className="grid size-8 shrink-0 place-items-center rounded-full border-0 bg-accent p-0 text-accent-fg shadow-button-primary outline-none transition-[background-color,color] duration-[var(--motion-dur-fast)] ease-out hover:bg-accent-hover active:bg-accent-active active:shadow-button-primary-active focus-visible:ring-2 focus-visible:ring-current/35 disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted disabled:shadow-none disabled:hover:bg-control-surface-disabled disabled:active:bg-control-surface-disabled"
+                className="bc-send-btn grid size-8 shrink-0 place-items-center rounded-full border-0 bg-accent p-0 text-accent-fg shadow-button-primary outline-none transition-[background-color,color,transform] duration-[var(--motion-dur-fast)] ease-out hover:bg-accent-hover active:scale-90 active:bg-accent-active active:shadow-button-primary-active focus-visible:ring-2 focus-visible:ring-current/35 disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted disabled:shadow-none disabled:hover:bg-control-surface-disabled disabled:active:scale-100 disabled:active:bg-control-surface-disabled"
               >
                 <ButtonIcon className={cn('size-4', button.busy && 'animate-spin')} aria-hidden="true" />
               </button>

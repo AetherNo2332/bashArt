@@ -138,6 +138,48 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
       ? [props.pendingStartMessage, ...conversation.messages]
       : conversation.messages
 
+  const conversationScrollRef = useRef<HTMLDivElement>(null)
+  const lastDisplayMessage = displayMessages[displayMessages.length - 1]
+  const lastMessageKey = lastDisplayMessage ? (lastDisplayMessage.clientKey ?? lastDisplayMessage.id) : ''
+  const lastMessageKind = lastDisplayMessage?.kind ?? ''
+  const lastMessageTextLen = lastDisplayMessage?.text.length ?? 0
+  const lastMessageToolCount = lastDisplayMessage?.toolCalls.length ?? 0
+  const lastMessageStreaming = lastDisplayMessage?.streaming === true
+  const prevScrollAnchorRef = useRef('')
+
+  // 新用户消息发出时平滑滚到底；流式输出时仅当用户接近底部才跟随，避免抢滚动条。
+  useEffect(() => {
+    const el = conversationScrollRef.current
+    if (!el || displayMessages.length === 0) {
+      prevScrollAnchorRef.current = ''
+      return
+    }
+    const isNewMessage = lastMessageKey !== '' && lastMessageKey !== prevScrollAnchorRef.current
+    const wasEmpty = prevScrollAnchorRef.current === ''
+    prevScrollAnchorRef.current = lastMessageKey
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    const nearBottom = distanceFromBottom < 180
+
+    if (isNewMessage && !wasEmpty && lastMessageKind === 'user') {
+      if (typeof el.scrollTo === 'function') {
+        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+      } else {
+        el.scrollTop = el.scrollHeight
+      }
+      return
+    }
+    if ((isNewMessage || lastMessageStreaming) && nearBottom) {
+      el.scrollTop = el.scrollHeight
+    }
+  }, [
+    displayMessages.length,
+    lastMessageKey,
+    lastMessageKind,
+    lastMessageTextLen,
+    lastMessageToolCount,
+    lastMessageStreaming,
+  ])
+
   const showLoadErrorCard =
     dataError !== null &&
     sessionId === '' &&
@@ -170,7 +212,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
             'flex min-h-0 shrink-0 flex-col overflow-hidden bg-surface',
             renderPageInlineSidebar
               ? cn(
-                  'rounded-2xl border transition-[width,opacity,margin-right,border-color,visibility] duration-[var(--motion-dur-slow)] ease-out-soft motion-reduce:transition-none',
+                  'bc-agent-sidebar-enter rounded-2xl border transition-[width,opacity,margin-right,border-color,visibility] duration-[var(--motion-dur-slow)] ease-out-soft motion-reduce:transition-none',
                   inlineOpen
                     ? 'visible mr-0 w-72 border-line-subtle opacity-100'
                     : 'pointer-events-none invisible -mr-3 w-0 border-transparent opacity-0',
@@ -192,7 +234,10 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
       >
         <div
           key={conversation.activeView === 'history' ? 'chat' : conversation.activeView}
-          className="bc-pane-enter flex min-h-0 flex-1 flex-col"
+          className={cn(
+            'flex min-h-0 flex-1 flex-col',
+            !isPage && 'bc-pane-enter',
+          )}
         >
           {conversation.activeView === 'settings' ? (
           <AgentPanelSettings
@@ -236,8 +281,12 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
               // 会话区是内容列里唯一可伸缩的滚动容器：欢迎区（min-h-full）与消息列都必须在它内部，
               // 否则欢迎区会撑满内容列高度，把 shrink-0 的输入器挤出 overflow-hidden 的底边。
               <div
+                ref={conversationScrollRef}
                 data-agent-conversation
-                className="thin-scrollbar flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
+                className={cn(
+                  'thin-scrollbar flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto',
+                  isPage && 'bc-agent-stage-enter',
+                )}
               >
                 {showLoadErrorCard ? (
                   <div
@@ -272,8 +321,6 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
                   <div className={cn(isPage && 'w-full')}>
                     <AgentMessageList
                       messages={displayMessages}
-                      expandedReasoning={conversation.expandedReasoning}
-                      onToggleReasoning={conversation.toggleReasoning}
                       onRetryMessage={(message) => {
                         const retry = message.error?.retryText
                         if (retry !== undefined) {
@@ -307,6 +354,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
               models={models}
               skills={skills}
               autoFocus={props.autoFocusComposer}
+              viewTransition={isPage}
               innerClassName={isPage ? 'mx-auto w-full max-w-[960px]' : undefined}
               controls={
                 <AgentControls

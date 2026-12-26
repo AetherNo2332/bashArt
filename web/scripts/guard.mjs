@@ -911,6 +911,7 @@ const IO_PATTERNS = [
  */
 const POLLING_TIMER_ROSTER = new Map([
   ['app/auth-scene/hooks/use-verification-countdown.ts', '验证码倒计时：纯本地 UI 时钟，无任何 IO 与状态拉取'],
+  ['features/agent/hooks/use-elapsed-ms.ts', 'Agent 进行态已工作时长显示：纯本地 UI 秒表，仅 live 期间启停，无任何 IO 与状态拉取'],
 ])
 const SET_INTERVAL_RE = /\b(?:window\.|globalThis\.)?setInterval\s*\(/
 const REFETCH_INTERVAL_RE = /\brefetchInterval(?:InBackground)?\s*:/

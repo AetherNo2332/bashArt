@@ -232,8 +232,42 @@ describe('applyRunEvent', () => {
 
   test('finalizeRunMessages 只调整已有助手消息的流态，不凭空创建消息', () => {
     const started = reduce([], { seq: 1, kind: 'text_delta', runId: 'r1', text: 'hello' })
-    const stopped = finalizeRunMessages(started.messages, 'r1', 'cancelled')
-    expect(stopped[0]).toMatchObject({ streaming: false, status: 'cancelled', text: 'hello' })
+    const stopped = finalizeRunMessages(started.messages, 'r1', 'cancelled', NOW + 4_000)
+    expect(stopped[0]).toMatchObject({
+      streaming: false,
+      status: 'cancelled',
+      text: 'hello',
+      startedAt: NOW,
+      completedAt: NOW + 4_000,
+    })
     expect(finalizeRunMessages([], 'missing', 'cancelled')).toEqual([])
+  })
+
+  test('snapshot 写入 startedAt，后续增量不覆盖；terminal 定格 completedAt', () => {
+    const snapshot = reduce([], {
+      seq: 0,
+      kind: 'snapshot',
+      run: runSummary({ startedAt: NOW - 3_000 }),
+    })
+    const delta = reduce(
+      snapshot.messages,
+      { seq: 1, kind: 'text_delta', runId: 'r1', text: 'Hi' },
+      { now: NOW + 2_000 },
+    )
+    expect(delta.messages[0]?.startedAt).toBe(NOW - 3_000)
+
+    const done = reduce(
+      delta.messages,
+      {
+        seq: 2,
+        kind: 'terminal',
+        runId: 'r1',
+        status: 'succeeded',
+        run: runSummary({ status: 'completed', startedAt: NOW - 3_000, completedAt: NOW + 17_000 }),
+      },
+      { now: NOW + 19_000 },
+    )
+    expect(done.messages[0]?.startedAt).toBe(NOW - 3_000)
+    expect(done.messages[0]?.completedAt).toBe(NOW + 17_000)
   })
 })

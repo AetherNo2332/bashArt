@@ -260,6 +260,8 @@ export type AgentRunStatus =
 /** 会话消息（本域唯一消息形状；不做整份文档快照）。 */
 export interface AgentMessage {
   id: string
+  /** 稳定的客户端渲染键：乐观占位 / 首发过渡气泡升级为服务端回执时保持同一 React key，不二次播入场动画。 */
+  clientKey?: string
   kind: AgentMessageKind
   author: string
   text: string
@@ -268,6 +270,10 @@ export interface AgentMessage {
   attachments: readonly MediaAttachment[]
   error?: MessageError
   createdAt: number
+  /** 运行开始时间（毫秒 epoch；缺省时不伪造计时）。 */
+  startedAt?: number
+  /** 运行结束时间（毫秒 epoch；与 startedAt 同时存在时展示总耗时）。 */
+  completedAt?: number
   /** 助手消息流式进行中。 */
   streaming?: boolean
   /** 弱字段尾注。 */
@@ -345,6 +351,7 @@ export interface AgentRunSummary {
   error?: MessageError
   approval?: AgentApprovalSnapshot
   createdAt?: number
+  startedAt?: number
   completedAt?: number
 }
 

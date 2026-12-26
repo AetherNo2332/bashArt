@@ -184,6 +184,9 @@ export interface SessionMessageDTO {
   /** Assistant messages: owning run id and raw run status. */
   run_id?: string;
   run_status?: string;
+  /** Assistant messages: persisted run start/completion times when available. */
+  started_at?: string;
+  completed_at?: string;
   error?: RunErrorDTO;
   tool_calls?: SessionMessageToolCallDTO[];
 }

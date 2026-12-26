@@ -72,7 +72,7 @@ export function AppTopNav({
 
   return (
     <>
-      <header className="studio-navigation w-full" data-scrolled={scrolled}>
+      <header className="studio-navigation bc-vt-top-nav w-full" data-scrolled={scrolled}>
         <div className="studio-navigation-inner flex h-full w-full items-center gap-5 px-6 py-3">
           <Link to="/" className="studio-navigation-brand" onMouseEnter={() => undefined}>
             <span className="studio-navigation-logo" aria-hidden="true">

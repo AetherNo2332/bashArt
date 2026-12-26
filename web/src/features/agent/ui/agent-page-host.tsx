@@ -172,8 +172,10 @@ export function AgentPageHost(props: AgentPageHostProps) {
 
   const pendingStartMessage = useMemo<AgentMessage | null>(() => {
     if (!props.start || targetSessionId !== '') return null
+    const pendingKey = `page:pending:${props.start.idempotencyKey}`
     return {
-      id: `page:pending:${props.start.idempotencyKey}`,
+      id: pendingKey,
+      clientKey: pendingKey,
       kind: 'user',
       author: 'user',
       text: props.start.prompt,

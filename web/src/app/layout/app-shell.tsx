@@ -48,7 +48,7 @@ export function AppShell() {
     return (
       <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-app text-fg">
         <AppTopNav scrolled={false} />
-        <main className="bc-page-fade relative flex min-h-0 w-full flex-1 overflow-hidden">
+        <main className="relative flex min-h-0 w-full flex-1 overflow-hidden">
           <Outlet />
         </main>
       </div>

@@ -392,6 +392,8 @@ test('session transcript/context/trace: real messages, pagination, owner isolati
     created_at: '2026-12-17T12:10:00Z',
     run_id: 'run-read-1',
     run_status: 'succeeded',
+    started_at: '2026-12-17T12:10:00Z',
+    completed_at: '2026-12-17T12:10:06Z',
     tool_calls: [
       {
         id: 'call-1',
@@ -410,6 +412,8 @@ test('session transcript/context/trace: real messages, pagination, owner isolati
     created_at: '2026-12-17T12:11:00Z',
     run_id: 'run-read-2',
     run_status: 'succeeded',
+    started_at: '2026-12-17T12:11:00Z',
+    completed_at: '2026-12-17T12:11:02Z',
   });
   assert.equal(full.json.messages[4].status, 'queued');
   assert.equal(full.json.messages[4].text, 'queued third');
@@ -654,6 +658,8 @@ test('session reads: multi-step run without checkpoint stays unmeasured; failed 
     created_at: '2026-12-17T12:21:00Z',
     run_id: 'run-failed',
     run_status: 'failed',
+    started_at: '2026-12-17T12:21:00Z',
+    completed_at: '2026-12-17T12:21:00Z',
     error: { code: 'provider_error', message: 'upstream failed', retryable: true },
   });
 

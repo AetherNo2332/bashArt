@@ -65,7 +65,13 @@ export interface RunEventResult {
   needsApprovalRefresh: boolean
 }
 
-export function createAssistantMessage(runId: string, now: number, status?: AgentRunStatus): AgentMessage {
+export function createAssistantMessage(
+  runId: string,
+  now: number,
+  status?: AgentRunStatus,
+  startedAt?: number,
+): AgentMessage {
+  const effectiveStart = typeof startedAt === 'number' && Number.isFinite(startedAt) && startedAt > 0 ? startedAt : now
   return {
     id: runAssistantMessageId(runId),
     kind: 'assistant',
@@ -75,6 +81,9 @@ export function createAssistantMessage(runId: string, now: number, status?: Agen
     toolCalls: [],
     attachments: [],
     createdAt: now,
+    ...(typeof effectiveStart === 'number' && Number.isFinite(effectiveStart) && effectiveStart > 0
+      ? { startedAt: effectiveStart }
+      : {}),
     streaming: true,
     ...(status ? { status } : {}),
   }
@@ -222,11 +231,18 @@ export function applyRunEvent(
         messages,
         event.run.runId,
         ctx.now,
-        (message) => ({
-          ...message,
-          status: event.run.status,
-          streaming: true,
-        }),
+        (message) => {
+          const startedAt =
+            typeof event.run.startedAt === 'number' && Number.isFinite(event.run.startedAt) && event.run.startedAt > 0
+              ? event.run.startedAt
+              : message.startedAt ?? ctx.now
+          return {
+            ...message,
+            status: event.run.status,
+            startedAt,
+            streaming: true,
+          }
+        },
         event.run.status,
       )
       return {
@@ -329,16 +345,30 @@ export function applyRunEvent(
 
     case 'terminal': {
       const finalStatus = normalizeRunStatus(event.status) ?? event.run?.status ?? 'failed'
+      const completedAt =
+        typeof event.run?.completedAt === 'number' && Number.isFinite(event.run.completedAt) && event.run.completedAt > 0
+          ? event.run.completedAt
+          : typeof event.at === 'number' && Number.isFinite(event.at) && event.at > 0
+            ? event.at
+            : ctx.now
       let next = patchAssistant(
         messages,
         event.runId,
         ctx.now,
         (message) => {
+          const startedAt =
+            typeof event.run?.startedAt === 'number' && Number.isFinite(event.run.startedAt) && event.run.startedAt > 0
+              ? event.run.startedAt
+              : message.startedAt
           return {
             ...message,
             text: message.text.trim() === '' && event.text && event.text.trim() !== '' ? event.text : message.text,
             streaming: false,
             status: finalStatus,
+            ...(startedAt !== undefined ? { startedAt } : {}),
+            ...(typeof completedAt === 'number' && Number.isFinite(completedAt) && completedAt > 0
+              ? { completedAt }
+              : {}),
           }
         },
         finalStatus,
@@ -376,11 +406,21 @@ export function finalizeRunMessages(
   messages: readonly AgentMessage[],
   runId: string,
   status: AgentRunStatus,
+  completedAt?: number,
 ): AgentMessage[] {
   const id = runAssistantMessageId(runId)
   if (!messages.some((message) => message.id === id)) return messages as AgentMessage[]
   const next = messages.map((message) =>
-    message.id === id ? { ...message, streaming: false, status } : message,
+    message.id === id
+      ? {
+          ...message,
+          streaming: false,
+          status,
+          ...(typeof completedAt === 'number' && Number.isFinite(completedAt) && completedAt > 0
+            ? { completedAt }
+            : {}),
+        }
+      : message,
   )
   return removeEmptyAssistant(next, runId)
 }

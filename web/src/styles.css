@@ -857,28 +857,96 @@ body {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+  }
+  .animate-agent-sheen {
+    background-image: none;
+    color: var(--bc-fg-muted);
+    -webkit-text-fill-color: currentColor;
+  }
 }
 
 /* ---------- agent 对话面板动效（对齐老 agent-panel.css 的节奏与名字语义） ---------- */
 @keyframes agent-chat-rise {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translate3d(0, 12px, 0);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes agent-chat-slide-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.975);
+  }
+  65% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes bc-send-btn-pop {
+  0% {
+    transform: scale(0.86);
+  }
+  55% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes bc-agent-sidebar-enter {
   from {
     opacity: 0;
-    transform: translateX(8px);
+    transform: translate3d(-14px, 0, 0);
   }
   to {
     opacity: 1;
-    transform: translateX(0);
+    transform: none;
+  }
+}
+
+@keyframes bc-agent-stage-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes bc-vt-root-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.992);
+  }
+}
+
+@keyframes bc-vt-root-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }
 
@@ -944,12 +1012,55 @@ body {
 }
 
 @utility animate-agent-rise {
-  animation: agent-chat-rise var(--motion-dur-base) var(--motion-ease-out) both;
+  animation: agent-chat-rise 280ms var(--motion-ease-out) both;
 }
 
 @utility animate-agent-slide-in {
-  animation: agent-chat-slide-in var(--motion-dur-base) var(--motion-ease-out)
-    both;
+  animation: agent-chat-slide-in 320ms var(--motion-ease-out) both;
+}
+
+.bc-send-btn[data-sending="true"] {
+  animation: bc-send-btn-pop 280ms var(--motion-ease-out);
+}
+
+.bc-agent-sidebar-enter {
+  animation: bc-agent-sidebar-enter 320ms var(--motion-ease-out) backwards;
+}
+
+.bc-agent-stage-enter {
+  animation: bc-agent-stage-enter 300ms var(--motion-ease-out) 40ms backwards;
+}
+
+.bc-vt-top-nav {
+  view-transition-name: bc-top-nav;
+}
+
+.bc-vt-composer {
+  view-transition-name: bc-agent-composer;
+}
+
+::view-transition-group(bc-top-nav) {
+  animation-duration: 0ms;
+}
+
+::view-transition-group(bc-agent-composer) {
+  animation-duration: 380ms;
+  animation-timing-function: var(--motion-ease-out);
+}
+
+::view-transition-old(bc-agent-composer),
+::view-transition-new(bc-agent-composer) {
+  height: 100%;
+  overflow: clip;
+  border-radius: var(--radius-shell);
+}
+
+::view-transition-old(root) {
+  animation: bc-vt-root-out 180ms var(--motion-ease-out) both;
+}
+
+::view-transition-new(root) {
+  animation: bc-vt-root-in 260ms var(--motion-ease-out) 60ms both;
 }
 
 @utility animate-agent-panel-in {
@@ -970,13 +1081,16 @@ body {
   background-image: linear-gradient(
     90deg,
     var(--bc-fg-muted) 0%,
+    var(--bc-fg-muted) 34%,
     var(--bc-fg) 50%,
+    var(--bc-fg-muted) 66%,
     var(--bc-fg-muted) 100%
   );
-  background-size: 220% 100%;
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: agent-operation-sheen 3.6s linear infinite;
+  animation: agent-operation-sheen 1.9s linear infinite;
 }
 
 @utility animate-agent-progress {

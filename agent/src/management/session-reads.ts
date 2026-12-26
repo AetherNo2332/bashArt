@@ -269,6 +269,8 @@ export function buildSessionTranscript(
       run_id: run.id,
       run_status: run.status,
     };
+    if (run.startedAt !== null && run.startedAt !== '') dto.started_at = rfc3339Nano(run.startedAt);
+    if (run.completedAt !== null && run.completedAt !== '') dto.completed_at = rfc3339Nano(run.completedAt);
     if (error !== undefined) dto.error = error;
     if (parts.toolCalls.length > 0) dto.tool_calls = parts.toolCalls;
     const origin = userById.get(run.messageId);

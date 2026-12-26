@@ -83,7 +83,7 @@ export function LandingHero({
         <p className="text-body text-muted">{t('creation.home.subtitle')}</p>
       </div>
 
-      <SpotlightSurface className="w-full rounded-shell">
+      <SpotlightSurface className="bc-vt-composer w-full rounded-shell">
         <InputBezel>
           <PromptInput
             value={entry.draft}
@@ -152,7 +152,7 @@ export function LandingHero({
                   disabled={!entry.canSend}
                   aria-label={t('creation.home.send')}
                   title={t('creation.home.send')}
-                  className="size-8 shrink-0 rounded-full"
+                  className="size-8 shrink-0 rounded-full transition-transform duration-[var(--motion-dur-fast)] ease-out active:scale-90"
                   onClick={() => {
                     void entry.submit()
                   }}

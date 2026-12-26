@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { win } from './test-dom.test'
 
 /**
@@ -32,28 +32,108 @@ async function mount(element: ReactNode) {
   return { host, cleanup }
 }
 
-describe('AgentReasoningGroup 折叠', () => {
-  test('点击折叠行切换 aria-expanded 并显示正文', async () => {
-    const { AgentReasoningGroup } = await import('./agent-reasoning-group')
-    function Harness() {
-      const [expanded, setExpanded] = useState(false)
-      return (
-        <AgentReasoningGroup
-          entry={{ id: 'r1', text: '推理结论' }}
-          expanded={expanded}
-          onToggle={() => setExpanded((value) => !value)}
-        />
-      )
-    }
-    const part = await mount(<Harness />)
+describe('AgentActivityGroup 统一过程折叠与动效状态', () => {
+  test('进行态默认带 Shimmer 扫光且有详情时自动展开；用户可手动收起', async () => {
+    const { AgentActivityGroup } = await import('./agent-activity-group')
+    const now = Date.now()
+    const part = await mount(
+      <AgentActivityGroup
+        reasoning={[{ id: 'r1', text: '正在规划镜头', streaming: true }]}
+        tools={[{ id: 't1', toolName: 'read_canvas', status: 'running', summary: '读取画布节点' }]}
+        live
+        startedAt={now - 12_500}
+      />,
+    )
     try {
       const button = part.host.querySelector('button')
-      expect(button?.getAttribute('aria-expanded')).toBe('false')
-      await actClick(button)
       expect(button?.getAttribute('aria-expanded')).toBe('true')
-      expect(part.host.textContent).toContain('推理结论')
+      expect(button?.textContent).toContain('已工作')
+      expect(button?.textContent).toContain('读取画布节点')
+      expect(part.host.querySelector('.animate-agent-sheen')).not.toBeNull()
+      expect(part.host.textContent).toContain('正在规划镜头')
+
+      await actClick(button)
+      expect(button?.getAttribute('aria-expanded')).toBe('false')
     } finally {
       await part.cleanup()
+    }
+  })
+
+  test('live 切换为完成态时停止扫光、定格总耗时并自动折叠，二次展开后保持展开', async () => {
+    const { AgentActivityGroup } = await import('./agent-activity-group')
+    const { act } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { DeviceProvider } = await import('@/shared/device/device-context')
+    const { createFakeDevicePorts } = await import('@/foundation/device')
+    const host = win.document.createElement('div')
+    win.document.body.appendChild(host)
+    const root = createRoot(host as unknown as Parameters<typeof createRoot>[0])
+    const startedAt = 1_700_000_000_000
+    const completedAt = startedAt + 20_000
+    const render = async (live: boolean) => {
+      await act(async () => {
+        root.render(
+          <DeviceProvider ports={createFakeDevicePorts()}>
+            <AgentActivityGroup
+              reasoning={[{ id: 'r1', text: '推理结论' }]}
+              tools={[{ id: 't1', toolName: 'list_nodes', status: live ? 'running' : 'done', summary: '读取列表' }]}
+              live={live}
+              startedAt={startedAt}
+              completedAt={live ? undefined : completedAt}
+            />
+          </DeviceProvider>,
+        )
+      })
+    }
+
+    try {
+      await render(true)
+      expect(host.querySelector('button')?.getAttribute('aria-expanded')).toBe('true')
+      expect(host.querySelector('.animate-agent-sheen')).not.toBeNull()
+
+      await render(false)
+      const button = host.querySelector('button')
+      expect(button?.getAttribute('aria-expanded')).toBe('false')
+      expect(host.querySelector('.animate-agent-sheen')).toBeNull()
+      expect(button?.textContent).toContain('已工作 20s')
+      expect(button?.textContent).toContain('读取清单')
+
+      await actClick(button)
+      expect(button?.getAttribute('aria-expanded')).toBe('true')
+      expect(host.textContent).toContain('推理结论')
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+
+  test('无详情且无耗时时：进行态显示思考中扫光行，历史无时间戳不渲染伪造秒数', async () => {
+    const { AgentActivityGroup } = await import('./agent-activity-group')
+    const waiting = await mount(
+      <AgentActivityGroup reasoning={[]} tools={[]} live />,
+    )
+    try {
+      expect(waiting.host.querySelector('button')).toBeNull()
+      expect(waiting.host.textContent).toContain('思考中…')
+      expect(waiting.host.querySelector('.animate-agent-sheen')).not.toBeNull()
+    } finally {
+      await waiting.cleanup()
+    }
+
+    const noTimestamps = await mount(
+      <AgentActivityGroup
+        reasoning={[]}
+        tools={[{ id: 't1', toolName: 'list_nodes', status: 'done', summary: '读取列表' }]}
+        live={false}
+      />,
+    )
+    try {
+      expect(noTimestamps.host.textContent).not.toContain('已工作')
+      expect(noTimestamps.host.textContent).toContain('已完成步骤')
+      expect(noTimestamps.host.textContent).toContain('读取清单')
+      expect(noTimestamps.host.querySelector('button')?.getAttribute('aria-expanded')).toBe('false')
+    } finally {
+      await noTimestamps.cleanup()
     }
   })
 })

@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useMemo } from 'react'
+import { Suspense, useCallback, useEffect, useMemo } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useCanvasPorts } from '@/features/canvas'
 import type { HomeAgentStartOptions, InspirationPorts } from '@/features/creation'
@@ -15,6 +15,7 @@ import { RouteLoadingFallback } from '../layout/route-loading-fallback'
 import { useIdentitySession, useIdentitySessionGate } from '../providers/identity-session'
 import { usePublicAppearance } from '../providers/public-settings-provider'
 import { createAgentStart } from './agent-start-state'
+import { isFeatureLoaded, loadFeature, preloadFeatureModule } from './route-loaders'
 import { RequireFeature } from './route-guards'
 import {
   CreationHomePage,
@@ -83,11 +84,27 @@ export function CreationHomeRoute() {
     [toast, t],
   )
 
+  // 首页空闲即预热 agent 域与文案，避免提交跳转 /agent/new 时闪现 Suspense fallback。
+  useEffect(() => {
+    preloadFeatureModule('agent')
+  }, [])
+
   const onStartAgentConversation = useCallback(
     (prompt: string, options?: HomeAgentStartOptions) => {
-      navigate('/agent/new', {
-        state: createAgentStart(prompt, accountScope, undefined, options),
-      })
+      const state = createAgentStart(prompt, accountScope, undefined, options)
+      const supportsVt =
+        typeof document !== 'undefined' &&
+        typeof (document as Document & { startViewTransition?: unknown }).startViewTransition === 'function'
+      if (!supportsVt || isFeatureLoaded('agent')) {
+        navigate('/agent/new', { state, viewTransition: supportsVt })
+        return
+      }
+      // 尚未预热完成时先等待 agent 模块落位，让 View Transition 直接捕获真实会话页而非加载占位。
+      void loadFeature('agent')
+        .catch(() => undefined)
+        .finally(() => {
+          navigate('/agent/new', { state, viewTransition: true })
+        })
     },
     [navigate, accountScope],
   )

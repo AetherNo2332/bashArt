@@ -2,17 +2,17 @@ import type { ReactNode } from 'react'
 import { Check, Copy, CircleDot } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { useCopyText } from '../hooks/use-copy-text'
+import { shouldShowActivityBlock } from '../model/activity-summary'
 import type { AgentMessage, ReplyOption } from '../model/types'
+import { AgentActivityGroup } from './agent-activity-group'
 import { AgentCompactionNotice } from './agent-compaction-notice'
 import { AgentErrorCard } from './agent-error-card'
 import { AgentMarkdown } from './agent-markdown'
 import { AgentMediaBatchBar } from './agent-media-batch-bar'
 import { AgentMemoryCard } from './agent-memory-card'
 import { AgentMessageAttachments } from './agent-message-attachments'
-import { AgentOperationFeed } from './agent-operation-feed'
 import { AgentPlanBar } from './agent-plan-bar'
 import { AgentQuestionBar } from './agent-question-bar'
-import { AgentReasoningGroup } from './agent-reasoning-group'
 
 /**
  * 消息列表（全应用唯一一份）：用户 / 助手 / 工具 / 错误 / 系统各气泡分型渲染。
@@ -62,15 +62,13 @@ function CopyButton({ text }: { text: string }) {
 
 interface MessageBubbleProps {
   message: AgentMessage
-  expanded: boolean
-  onToggleReasoning: () => void
   onRetry: () => void
   canRetry: boolean
   onFocusNode?: (nodeId: string) => void
   onPickOption?: (text: string) => void
 }
 
-function MessageBubble({ message, expanded, onToggleReasoning, onRetry, canRetry, onFocusNode, onPickOption }: MessageBubbleProps) {
+function MessageBubble({ message, onRetry, canRetry, onFocusNode, onPickOption }: MessageBubbleProps) {
   if (message.kind === 'user') {
     return (
       <div className="group/message flex flex-col items-end gap-1 animate-agent-slide-in" data-agent-enter="user">
@@ -118,22 +116,22 @@ function MessageBubble({ message, expanded, onToggleReasoning, onRetry, canRetry
     >
       {message.interjection ? <InterjectionTag status={message.interjection} /> : null}
 
-      {message.reasoning.map((entry) => (
-        <AgentReasoningGroup
-          key={entry.id}
-          entry={entry}
-          expanded={expanded}
-          onToggle={onToggleReasoning}
-          count={message.reasoning.length}
+      {shouldShowActivityBlock(message) ? (
+        <AgentActivityGroup
+          reasoning={message.reasoning}
+          tools={message.toolCalls}
+          live={message.streaming === true}
+          startedAt={message.startedAt}
+          completedAt={message.completedAt}
+          createdAt={message.createdAt}
+          onFocusNode={onFocusNode}
         />
-      ))}
+      ) : null}
 
       {message.text ? <AgentMarkdown source={message.text} streaming={message.streaming} /> : null}
       {message.streaming && message.text ? (
         <span aria-hidden className="animate-agent-caret ml-0.5 inline-block w-[0.42em] h-[1.05em] align-[-0.12em] bg-current opacity-55" />
       ) : null}
-
-      <AgentOperationFeed tools={message.toolCalls} live={message.streaming === true} onFocusNode={onFocusNode} />
 
       <AgentMessageAttachments attachments={message.attachments} />
 
@@ -161,8 +159,6 @@ function MessageBubble({ message, expanded, onToggleReasoning, onRetry, canRetry
 
 export interface AgentMessageListProps {
   messages: readonly AgentMessage[]
-  expandedReasoning: readonly string[]
-  onToggleReasoning: (id: string) => void
   onRetryMessage: (message: AgentMessage) => void
   connected: boolean
   onFocusNode?: (nodeId: string) => void
@@ -190,10 +186,8 @@ export function AgentMessageList(props: AgentMessageListProps) {
       <div className="mx-auto flex w-full min-w-0 max-w-[960px] flex-col gap-5">
         {props.messages.map((message) => (
           <MessageBubble
-            key={message.id}
+            key={message.clientKey ?? message.id}
             message={message}
-            expanded={props.expandedReasoning.includes(message.id)}
-            onToggleReasoning={() => props.onToggleReasoning(message.id)}
             onRetry={() => props.onRetryMessage(message)}
             canRetry={props.connected}
             onFocusNode={props.onFocusNode}
