@@ -80,10 +80,13 @@ const (
 	adminResourceByLocationSQL = `SELECT storage_location, COUNT(*), COALESCE(SUM(stored_bytes), 0)
 	FROM resources GROUP BY storage_location`
 
-	// adminUserStorageUsageSQL aggregates active resource count and persisted
-	// bytes per owner for the overview read model. Only active (not trashed or
-	// sealed) rows count; the owner IN placeholders are bound in the store layer.
-	adminUserStorageUsagePrefix = `SELECT user_id, COUNT(*), COALESCE(SUM(stored_bytes), 0)
+	// adminUserStorageUsageSQL aggregates active resource count and persisted /
+	// logical bytes per owner for the overview read model. Only active (not
+	// trashed or sealed) rows count; the owner IN placeholders are bound in the
+	// store layer. LogicalBytes mirrors adminResourceTotalsSQL: size_bytes > 0 ?
+	// size_bytes : stored_bytes.
+	adminUserStorageUsagePrefix = `SELECT user_id, COUNT(*), COALESCE(SUM(stored_bytes), 0),
+	COALESCE(SUM(CASE WHEN size_bytes > 0 THEN size_bytes ELSE stored_bytes END), 0)
 	FROM resources
 	WHERE delete_sealed_at = '' AND user_id IN (`
 	adminPendingOffloadSQL = `SELECT COUNT(*) FROM resource_offload_jobs

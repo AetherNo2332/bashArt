@@ -19,12 +19,14 @@ func TestAdminUsage_ByUserIDsActiveAggregation(t *testing.T) {
 	at := sqliteBaseTime()
 
 	// u1 owns two active resources; u2 owns one active resource and one sealed
-	// resource that must not count toward the overview.
+	// resource that must not count toward the overview. r1/r3 declare no size
+	// (size_bytes = 0) so their logical size degrades to StoredBytes; r2 declares
+	// a size larger than its persisted bytes.
 	seeds := []api.Resource{
 		{ID: "r1", UserID: "u1", Kind: "video", ObjectKey: "o1", StoredBytes: 100, UploadKey: "k1", CreatedAt: at},
-		{ID: "r2", UserID: "u1", Kind: "image", ObjectKey: "o2", StoredBytes: 200, UploadKey: "k2", CreatedAt: at.Add(time.Minute)},
+		{ID: "r2", UserID: "u1", Kind: "image", ObjectKey: "o2", StoredBytes: 200, SizeBytes: 300, UploadKey: "k2", CreatedAt: at.Add(time.Minute)},
 		{ID: "r3", UserID: "u2", Kind: "image", ObjectKey: "o3", StoredBytes: 50, UploadKey: "k3", CreatedAt: at},
-		{ID: "r4", UserID: "u2", Kind: "video", ObjectKey: "o4", StoredBytes: 999, UploadKey: "k4", CreatedAt: at},
+		{ID: "r4", UserID: "u2", Kind: "video", ObjectKey: "o4", StoredBytes: 999, SizeBytes: 500, UploadKey: "k4", CreatedAt: at},
 	}
 	for _, r := range seeds {
 		if err := s.InsertResource(ctx, r); err != nil {
@@ -42,11 +44,11 @@ func TestAdminUsage_ByUserIDsActiveAggregation(t *testing.T) {
 		t.Fatalf("usage: %v", err)
 	}
 
-	if got := usage["u1"]; got.ResourceCount != 2 || got.StoredBytes != 300 {
-		t.Fatalf("u1 usage = %+v, want 2 resources / 300 bytes", got)
+	if got := usage["u1"]; got.ResourceCount != 2 || got.StoredBytes != 300 || got.LogicalBytes != 400 {
+		t.Fatalf("u1 usage = %+v, want 2 resources / 300 stored / 400 logical", got)
 	}
-	if got := usage["u2"]; got.ResourceCount != 1 || got.StoredBytes != 50 {
-		t.Fatalf("u2 usage = %+v, want 1 resource / 50 bytes (sealed r4 excluded)", got)
+	if got := usage["u2"]; got.ResourceCount != 1 || got.StoredBytes != 50 || got.LogicalBytes != 50 {
+		t.Fatalf("u2 usage = %+v, want 1 resource / 50 stored / 50 logical (sealed r4 excluded)", got)
 	}
 	if _, ok := usage["u3"]; ok {
 		t.Fatal("u3 has no active resource and must contribute no entry")

@@ -1556,8 +1556,9 @@ func (f *Fake) AdminStorageStats(_ context.Context) (api.AdminStorageStats, erro
 }
 
 // AdminStorageUsageByUserIDs mirrors the store aggregation in memory: active
-// (not trashed/sealed) rows are counted and their persisted bytes summed per
-// owner; ids without an active resource are omitted.
+// (not trashed/sealed) rows are counted and their persisted / logical bytes
+// summed per owner; ids without an active resource are omitted. LogicalBytes
+// mirrors the store: size_bytes > 0 ? size_bytes : stored_bytes.
 func (f *Fake) AdminStorageUsageByUserIDs(_ context.Context, userIDs []string) (map[string]api.AdminUserStorageUsage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1579,6 +1580,11 @@ func (f *Fake) AdminStorageUsageByUserIDs(_ context.Context, userIDs []string) (
 		usage := out[r.UserID]
 		usage.ResourceCount++
 		usage.StoredBytes += r.StoredBytes
+		if r.SizeBytes > 0 {
+			usage.LogicalBytes += r.SizeBytes
+		} else {
+			usage.LogicalBytes += r.StoredBytes
+		}
 		out[r.UserID] = usage
 	}
 	return out, nil

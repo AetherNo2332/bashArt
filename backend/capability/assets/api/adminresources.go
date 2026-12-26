@@ -203,6 +203,10 @@ type AdminUserStorageUsage struct {
 	ResourceCount int64
 	// StoredBytes sums persisted bytes (stored_bytes) of those active resources.
 	StoredBytes int64
+	// LogicalBytes sums the declared visible size of those active resources, the
+	// same caliber as AdminStorageStats.LogicalBytes: size_bytes > 0 ? size_bytes
+	// : stored_bytes. An unknown size (size_bytes = 0) degrades to StoredBytes.
+	LogicalBytes int64
 }
 
 // AdminStorageUsageReader is the H-CHANNEL-18 overview read axis over the
@@ -212,8 +216,8 @@ type AdminUserStorageUsage struct {
 // interface from AdminResources so the frozen admin read shape stays untouched.
 type AdminStorageUsageReader interface {
 	// AdminStorageUsageByUserIDs returns the active resource count and persisted
-	// bytes for each trimmed, deduplicated, non-empty user id. Requested ids
-	// without an active resource are omitted; an empty input returns an empty map.
+	// / logical bytes for each trimmed, deduplicated, non-empty user id. Requested
+	// ids without an active resource are omitted; an empty input returns an empty map.
 	AdminStorageUsageByUserIDs(ctx context.Context, userIDs []string) (map[string]AdminUserStorageUsage, error)
 }
 

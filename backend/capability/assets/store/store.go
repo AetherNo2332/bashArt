@@ -418,8 +418,8 @@ func (s *S) AdminStorageStats(ctx context.Context) (api.AdminStorageStats, error
 	return stats, nil
 }
 
-// AdminStorageUsageByUserIDs aggregates the active resource count and persisted
-// bytes per owner for the overview read model. Empty or duplicate ids are
+// AdminStorageUsageByUserIDs aggregates the active resource count and persisted /
+// logical bytes per owner for the overview read model. Empty or duplicate ids are
 // trimmed; ids without an active resource contribute no entry.
 func (s *S) AdminStorageUsageByUserIDs(ctx context.Context, userIDs []string) (map[string]api.AdminUserStorageUsage, error) {
 	ids := make([]string, 0, len(userIDs))
@@ -448,7 +448,7 @@ func (s *S) AdminStorageUsageByUserIDs(ctx context.Context, userIDs []string) (m
 	for rows.Next() {
 		var userID string
 		var usage api.AdminUserStorageUsage
-		if err := rows.Scan(&userID, &usage.ResourceCount, &usage.StoredBytes); err != nil {
+		if err := rows.Scan(&userID, &usage.ResourceCount, &usage.StoredBytes, &usage.LogicalBytes); err != nil {
 			return nil, err
 		}
 		out[userID] = usage

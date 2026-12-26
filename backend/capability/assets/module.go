@@ -642,9 +642,9 @@ func (m *Module) StorageStats(ctx context.Context) (api.AdminStorageStats, error
 	return stats, nil
 }
 
-// AdminStorageUsageByUserIDs returns the active resource count and persisted
-// bytes per owner for the overview read model. The account identity itself is
-// resolved by the injected directory port, not here.
+// AdminStorageUsageByUserIDs returns the active resource count and persisted /
+// logical bytes per owner for the overview read model. The account identity
+// itself is resolved by the injected directory port, not here.
 func (m *Module) AdminStorageUsageByUserIDs(ctx context.Context, userIDs []string) (map[string]api.AdminUserStorageUsage, error) {
 	usage, err := m.store.AdminStorageUsageByUserIDs(ctx, userIDs)
 	if err != nil {
