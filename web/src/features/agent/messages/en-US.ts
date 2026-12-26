@@ -439,7 +439,7 @@ const messages = {
   'agent.skills.defaultNote': 'Global default · active for this session, no install needed',
   'agent.skills.categoryOther': 'Other',
   'agent.skills.category.all': 'All categories',
-  'agent.skills.authorFallback': 'ArrowFX creator',
+  'agent.skills.authorFallback': 'Unknown author',
   'agent.skills.manage': 'Manage in /skills',
   'agent.skills.budget.summary': '{n} active · {chars} / {limit} chars · ~{tokens} tokens',
   'agent.skills.budget.total': '{chars} / {limit} chars · ~{tokens} tokens',

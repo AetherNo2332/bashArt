@@ -189,6 +189,7 @@ export class ManagementService {
     let modelId = input.modelId;
     let reasoningLevel = input.reasoningLevel ?? "";
     let skillIds = input.skillIds;
+    let skillVersions: Record<string, string> = {};
     let budgetMicrocredits = input.budgetMicrocredits;
     let maxQueuePerSession: number | undefined;
     let maxQueuePerUser: number | undefined;
@@ -213,6 +214,7 @@ export class ManagementService {
         modelId = resolved.model_id;
         reasoningLevel = resolved.reasoning_level;
         skillIds = resolved.skill_ids;
+        skillVersions = resolved.skill_versions;
         budgetMicrocredits = resolved.budget_microcredits;
       } catch (error) {
         if (isAgentCoreError(error)) {
@@ -238,6 +240,7 @@ export class ManagementService {
       modelId,
       reasoningLevel,
       skillIdsJson: JSON.stringify(skillIds),
+      skillVersionsJson: JSON.stringify(skillVersions),
       budgetMicrocredits,
       mode: input.queueMode === '' ? 'queue' : input.queueMode,
       ...(maxQueuePerSession !== undefined ? { maxQueuePerSession } : {}),

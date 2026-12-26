@@ -56,6 +56,7 @@ type remoteFetcher interface {
 
 type packageExtractor interface {
 	ExtractZIP(archive []byte, filename, subdir string) (api.RemoteSkillPackage, error)
+	ExtractZIPBundle(archive []byte, filename, subdir string) ([]api.ZipBundlePackage, error)
 }
 
 // authorDirectory resolves owner account ids to display names in one batch.
@@ -370,14 +371,213 @@ func (t *T) InstallZip(ctx context.Context, principal identity.Principal, in api
 	return t.createWithFiles(ctx, principal, api.SkillScopeUser, api.StatusDraft, slug, validName, validSummary, normTags, "", in.CategoryID, pkg.VersionLabel, pkg.Files, "skills.install.zip")
 }
 
-// InspectZipBundle discovers the skill roots of an uploaded ZIP archive.
-func (t *T) InspectZipBundle(_ context.Context, _ identity.Principal, _ api.InspectSkillZipBundleInput) (api.SkillZipBundlePreview, error) {
-	return api.SkillZipBundlePreview{}, fmt.Errorf("%w: zip bundle inspection is not implemented", api.ErrUnsupported)
+// InspectZipBundle discovers the skill roots of an uploaded ZIP archive and
+// reports one preview row per candidate root. Archive-level structural or
+// security failures reject the whole request; a per-skill limit or validation
+// failure only marks that candidate invalid so its siblings stay installable.
+func (t *T) InspectZipBundle(ctx context.Context, principal identity.Principal, in api.InspectSkillZipBundleInput) (api.SkillZipBundlePreview, error) {
+	if err := t.authorizeSelf(ctx, principal, identity.CapRead, ""); err != nil {
+		return api.SkillZipBundlePreview{}, err
+	}
+	pkgs, err := t.extractZipBundle(in.Archive, in.Filename, in.Path)
+	if err != nil {
+		return api.SkillZipBundlePreview{}, err
+	}
+	items := make([]api.SkillZipBundleItem, 0, len(pkgs))
+	for _, pkg := range pkgs {
+		items = append(items, bundlePreviewItem(pkg))
+	}
+	return api.SkillZipBundlePreview{Items: items}, nil
 }
 
-// InstallZipBundle installs the selected skill roots of an uploaded ZIP archive.
-func (t *T) InstallZipBundle(_ context.Context, _ identity.Principal, _ api.InstallSkillZipBundleInput) (api.InstallSkillZipBundleResult, error) {
-	return api.InstallSkillZipBundleResult{}, fmt.Errorf("%w: zip bundle install is not implemented", api.ErrUnsupported)
+// InstallZipBundle installs the selected skill roots of one uploaded ZIP
+// archive. Each selected root is created through its own atomic store
+// transaction; one root's failure is reported on its result item and never
+// rolls back another root that already succeeded.
+func (t *T) InstallZipBundle(ctx context.Context, principal identity.Principal, in api.InstallSkillZipBundleInput) (api.InstallSkillZipBundleResult, error) {
+	if err := t.authorizeSelf(ctx, principal, identity.CapWrite, ""); err != nil {
+		return api.InstallSkillZipBundleResult{}, err
+	}
+	selected := make([]string, 0, len(in.Paths))
+	hasPath := false
+	for _, raw := range in.Paths {
+		p := strings.TrimSpace(raw)
+		selected = append(selected, p)
+		if p != "" {
+			hasPath = true
+		}
+	}
+	if len(selected) == 0 || !hasPath {
+		return api.InstallSkillZipBundleResult{}, internal.Invalid("at least one skill path is required")
+	}
+	inputTags := in.Tags
+	if len(inputTags) > 0 {
+		normTags, err := internal.NormalizeTags(inputTags)
+		if err != nil {
+			return api.InstallSkillZipBundleResult{}, err
+		}
+		inputTags = normTags
+	}
+	pkgs, err := t.extractZipBundle(in.Archive, in.Filename, in.Path)
+	if err != nil {
+		return api.InstallSkillZipBundleResult{}, err
+	}
+	byPath := make(map[string]api.ZipBundlePackage, len(pkgs))
+	for _, pkg := range pkgs {
+		byPath[pkg.Path] = pkg
+	}
+	categoryID := strings.TrimSpace(in.CategoryID)
+	result := api.InstallSkillZipBundleResult{Items: make([]api.SkillZipBundleInstallItem, 0, len(selected))}
+	seen := make(map[string]bool, len(selected))
+	for _, rawPath := range selected {
+		item := api.SkillZipBundleInstallItem{SkillZipBundleItem: api.SkillZipBundleItem{Path: rawPath}}
+		switch {
+		case rawPath == "":
+			item.Error = "skill path is required"
+		case !validBundleRootPath(rawPath):
+			item.Error = fmt.Sprintf("invalid skill path %q", rawPath)
+		case seen[rawPath]:
+			if pkg, ok := byPath[rawPath]; ok {
+				item.SkillZipBundleItem = bundlePreviewItem(pkg)
+			}
+			item.Error = fmt.Sprintf("duplicate selected path %q", rawPath)
+		default:
+			seen[rawPath] = true
+			pkg, ok := byPath[rawPath]
+			if !ok {
+				item.Error = fmt.Sprintf("unknown skill path %q", rawPath)
+				break
+			}
+			item.SkillZipBundleItem = bundlePreviewItem(pkg)
+			if !item.Valid {
+				if item.Error == "" {
+					item.Error = "skill root is invalid"
+				}
+				break
+			}
+			tags := inputTags
+			if len(in.Tags) == 0 {
+				tags = pkg.Package.Tags
+			}
+			detail, installErr := t.createWithFiles(
+				ctx, principal, api.SkillScopeUser, api.StatusDraft,
+				pkg.Package.Slug, item.Name, item.Summary, tags,
+				"", categoryID, pkg.Package.VersionLabel, pkg.Package.Files,
+				"skills.install.zip.bundle",
+			)
+			if installErr != nil {
+				item.Error = installErr.Error()
+				break
+			}
+			item.Success = true
+			item.SkillID = detail.ID
+		}
+		if item.Success {
+			result.Succeeded++
+		} else {
+			result.Failed++
+		}
+		result.Items = append(result.Items, item)
+	}
+	return result, nil
+}
+
+// extractZipBundle runs the shared upload gates and package extraction for
+// both bundle preview and bundle install. The extractor reports per-root
+// problems inside each ZipBundlePackage.Error; only archive-level failures
+// come back as an error here.
+func (t *T) extractZipBundle(archive []byte, filename, subdir string) ([]api.ZipBundlePackage, error) {
+	if t.extractor == nil {
+		return nil, fmt.Errorf("%w: zip bundle install requires a configured PackageExtractor", api.ErrUnsupported)
+	}
+	if len(archive) == 0 {
+		return nil, internal.Invalid("zip archive is required")
+	}
+	if int64(len(archive)) > api.MaxUploadedZipBytes {
+		return nil, internal.Invalid("zip archive exceeds %d bytes", api.MaxUploadedZipBytes)
+	}
+	pkgs, err := t.extractor.ExtractZIPBundle(archive, strings.TrimSpace(filename), strings.TrimSpace(subdir))
+	if err != nil {
+		if errors.Is(err, api.ErrUnsupported) || errors.Is(err, api.ErrInvalidRequest) || errors.Is(err, api.ErrNotFound) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: zip extract failed: %v", api.ErrInvalidRequest, err)
+	}
+	if len(pkgs) == 0 {
+		return nil, internal.Invalid("zip archive contains no skill roots")
+	}
+	return pkgs, nil
+}
+
+// bundlePreviewItem projects one parsed skill root onto its preview row. A
+// root is valid only when the extractor reported no package-level problem and
+// the package passes the same metadata, slug and file rules used by create.
+func bundlePreviewItem(pkg api.ZipBundlePackage) api.SkillZipBundleItem {
+	item := api.SkillZipBundleItem{
+		Path:       pkg.Path,
+		Name:       pkg.Package.Name,
+		Slug:       strings.TrimSpace(pkg.Package.Slug),
+		Summary:    pkg.Package.Summary,
+		FileCount:  len(pkg.Package.Files),
+		TotalBytes: filesTotalBytes(pkg.Package.Files),
+	}
+	if pkg.Error != "" {
+		item.Error = pkg.Error
+		return item
+	}
+	name, summary, err := validateBundlePackage(pkg.Package)
+	if err != nil {
+		item.Error = err.Error()
+		return item
+	}
+	item.Name = name
+	item.Summary = summary
+	item.Valid = true
+	return item
+}
+
+// validateBundlePackage applies the single-skill create rules to one bundle
+// root so the preview's Valid flag matches what install would accept.
+func validateBundlePackage(pkg api.RemoteSkillPackage) (string, string, error) {
+	name, err := internal.ValidateName(pkg.Name)
+	if err != nil {
+		return "", "", err
+	}
+	summary, err := internal.ValidateSummary(pkg.Summary)
+	if err != nil {
+		return "", "", err
+	}
+	if _, err := internal.NormalizeTags(pkg.Tags); err != nil {
+		return "", "", err
+	}
+	if _, err := internal.NormalizeSlug(pkg.Slug, name, "bundle"); err != nil {
+		return "", "", err
+	}
+	if _, _, err := internal.ValidateFiles(pkg.Files); err != nil {
+		return "", "", err
+	}
+	return name, summary, nil
+}
+
+func filesTotalBytes(files []api.SkillFileInput) int64 {
+	var total int64
+	for _, f := range files {
+		total += int64(len(f.Content))
+	}
+	return total
+}
+
+// validBundleRootPath accepts "." (the archive root) or a clean relative POSIX
+// directory path. Anything else is a failed selection item, not an install.
+func validBundleRootPath(p string) bool {
+	if p == "." {
+		return true
+	}
+	if len(p) >= 2 && p[1] == ':' {
+		return false
+	}
+	clean, err := internal.SanitizeFilePath(p)
+	return err == nil && clean == p
 }
 
 // Update updates metadata for a skill owned by principal.
@@ -722,6 +922,7 @@ func (t *T) Resolve(ctx context.Context, principal identity.Principal, scope str
 			VersionLabel:    summary.VersionLabel,
 			EntryPath:       entryPath,
 			Instructions:    instructions,
+			Files:           internal.ReadableTextFilePaths(files),
 			Bytes:           nBytes,
 			EstimatedTokens: tokens,
 			SortOrder:       cand.sortOrder,

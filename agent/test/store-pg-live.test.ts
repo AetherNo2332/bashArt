@@ -104,12 +104,12 @@ test('PG live: migrations, concurrency, FOR UPDATE takeover fencing, events, cle
     const migrationDb = createPgDb({ connectionString: DSN, schema });
     try {
       const first = await applyMigrations(migrationDb);
-      assert.deepEqual(first.applied, ['0001', '0002', '0003']);
+      assert.deepEqual(first.applied, ['0001', '0002', '0003', '0004']);
       const second = await applyMigrations(migrationDb);
       assert.deepEqual(second.applied, []);
-      assert.deepEqual(second.skipped, ['0001', '0002', '0003']);
+      assert.deepEqual(second.skipped, ['0001', '0002', '0003', '0004']);
       const status = await schemaStatus(migrationDb);
-      assert.equal(status.currentVersion, '0003');
+      assert.equal(status.currentVersion, '0004');
       assert.deepEqual(status.pending, []);
       assert.deepEqual(status.checksumMismatches, []);
       const tables = await migrationDb.query<{ table_name: string }>(
@@ -126,6 +126,7 @@ test('PG live: migrations, concurrency, FOR UPDATE takeover fencing, events, cle
       assert.equal(columnNames.includes('control_fence'), true);
       assert.equal(columnNames.includes('write_expires_at'), true);
       assert.equal(columnNames.includes('control_release_state'), true);
+      assert.equal(columnNames.includes('skill_versions_json'), true);
     } finally {
       await migrationDb.close();
     }

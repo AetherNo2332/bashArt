@@ -94,6 +94,36 @@ export interface SkillInstallDraft {
   githubSubdir: string
 }
 
+/** 本地 ZIP 归档内的一个候选技能根（多技能包检查清单行）。 */
+export interface SkillZipBundleCandidate {
+  path: string
+  name: string
+  slug: string
+  summary: string
+  fileCount: number
+  totalBytes: number
+  valid: boolean
+  error: string
+}
+
+/** ZIP 归档检查预览：候选技能根清单。 */
+export interface SkillZipBundlePreview {
+  items: SkillZipBundleCandidate[]
+}
+
+/** 多技能包安装时单个候选技能的真实结果。 */
+export interface SkillZipBundleInstallItem extends SkillZipBundleCandidate {
+  skillId: string
+  success: boolean
+}
+
+/** 多技能包安装逐项结果汇总（允许部分成功 / 部分失败）。 */
+export interface SkillZipBundleInstallResult {
+  items: SkillZipBundleInstallItem[]
+  succeeded: number
+  failed: number
+}
+
 /** 技能编辑抽屉草稿（仅元数据；指令正文归技能包文件，经工作台 IDE 保存）。 */
 export interface SkillEditorDraft {
   name: string

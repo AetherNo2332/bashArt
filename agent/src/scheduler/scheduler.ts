@@ -34,6 +34,8 @@ import {
   isAgentCoreError,
   normalizeProfile,
   parseSkillIdsJson,
+  parseSkillVersionsJson,
+  selectFrozenSkillVersions,
 } from "../agentcore/index.js";
 import {
   executeClaimedRun,
@@ -100,6 +102,12 @@ const MAX_RUN_RUNTIME_POLICIES = 1024;
  *    list means NO skills and never re-expands the current defaults;
  *  - `maxToolCallsPerStep`: current policy ceiling, read even when the frozen
  *    skill list is empty so a recovered run never loses the limit.
+ *  - `maxReadCallsPerRun`: current per-run skill.file.read budget ceiling
+ *    (default 20), read even when the frozen skill list is empty;
+ *  - `skillVersions`: the persisted send-time pins narrowed to the frozen skill
+ *    list; the live profile's current `version_id` is never consulted. Missing
+ *    pins stay missing (skill.file.read then fails closed deterministically),
+ *    malformed persisted pins fail the resolution closed.
  *
  * Invariant: default skills are expanded and frozen into `skillIdsJson` at send
  * time (copied verbatim to `run.skillIdsJson`) by the send-time resolver. First
@@ -111,10 +119,12 @@ async function resolveFrozenRuntimePolicy(input: {
   ownerUserId: string;
   scope: { type: string; id: string };
   skillIdsJson: string;
+  skillVersionsJson: string;
   getDelegation: () => Promise<string>;
   signal?: AbortSignal;
 }): Promise<RunRuntimePolicy> {
   const frozenSkillIds = parseSkillIdsJson(input.skillIdsJson);
+  const frozenSkillVersions = selectFrozenSkillVersions(frozenSkillIds, parseSkillVersionsJson(input.skillVersionsJson));
   const delegation = await input.getDelegation();
   const profile = await input.platform.profile({
     ownerUserId: input.ownerUserId,
@@ -129,6 +139,8 @@ async function resolveFrozenRuntimePolicy(input: {
     ...(normalized.limits.maxToolCallsPerStep !== undefined
       ? { maxToolCallsPerStep: normalized.limits.maxToolCallsPerStep }
       : {}),
+    maxReadCallsPerRun: normalized.limits.maxReadCallsPerRun,
+    skillVersions: frozenSkillVersions,
   };
 }
 
@@ -486,6 +498,7 @@ export class NodeScheduler {
           ownerUserId: item.ownerUserId,
           scope: { type: built.snapshot.scope.type, id: built.snapshot.scope.id },
           skillIdsJson: message.skillIdsJson,
+          skillVersionsJson: message.skillVersionsJson,
           getDelegation: async () => delegation.delegation,
         });
       } catch (error) {
@@ -715,6 +728,7 @@ export class NodeScheduler {
   private launch(run: Run, claim: PlatformClaim, guard: LeaseGuard, writeExpiresAt: string): void {
     const stop = new AbortController();
     const stopSignal = AbortSignal.any([this.hardStop.signal, stop.signal]);
+    const cachedPolicy = this.runRuntimePolicies.get(run.id);
     const bridge = createRuntimeBridge({
       store: this.store,
       platform: this.platform,
@@ -728,6 +742,10 @@ export class NodeScheduler {
       ...(this.recoverySnapshot ? { snapshotProvider: this.recoverySnapshot } : {}),
       ...(this.modelStepEnricher ? { modelStepEnricher: this.modelStepEnricher } : {}),
       ...(this.toolRuntimeFactory ? { toolRuntimeFactory: this.toolRuntimeFactory } : {}),
+      ...(cachedPolicy?.maxReadCallsPerRun !== undefined
+        ? { maxReadCallsPerRun: cachedPolicy.maxReadCallsPerRun }
+        : {}),
+      ...(cachedPolicy?.skillVersions !== undefined ? { skillVersions: cachedPolicy.skillVersions } : {}),
       log: (line: string) => this.log(`run ${run.id} ${line}`),
       onStop: (reason: unknown) => {
         if (!stop.signal.aborted) stop.abort(reason);
@@ -739,7 +757,6 @@ export class NodeScheduler {
       fence: claim.fence,
       lease_expires_at: writeExpiresAt,
     };
-    const cachedPolicy = this.runRuntimePolicies.get(run.id);
     const resolveRuntimePolicy: ExecuteClaimedRunOptions["resolveRuntimePolicy"] =
       cachedPolicy !== undefined
         ? undefined
@@ -750,6 +767,7 @@ export class NodeScheduler {
                 ownerUserId: run.ownerUserId,
                 scope: { type: snapshot.scope.type, id: snapshot.scope.id },
                 skillIdsJson: run.skillIdsJson,
+                skillVersionsJson: run.skillVersionsJson,
                 getDelegation: async () => {
                   const delegation = await this.store.delegations.getValidSessionDelegation(run.ownerUserId, run.sessionId);
                   if (!delegation || delegation.delegation === "") {
@@ -786,6 +804,10 @@ export class NodeScheduler {
       ...(cachedPolicy?.maxToolCallsPerStep !== undefined
         ? { maxToolCallsPerStep: cachedPolicy.maxToolCallsPerStep }
         : {}),
+      ...(cachedPolicy?.maxReadCallsPerRun !== undefined
+        ? { maxReadCallsPerRun: cachedPolicy.maxReadCallsPerRun }
+        : {}),
+      ...(cachedPolicy?.skillVersions !== undefined ? { skillVersions: cachedPolicy.skillVersions } : {}),
       ...(resolveRuntimePolicy !== undefined ? { resolveRuntimePolicy } : {}),
       ...(this.leaseRenewMs !== undefined ? { renewEveryMs: this.leaseRenewMs } : {}),
       ...(this.createSession ? { createSession: this.createSession } : {}),

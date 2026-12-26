@@ -139,6 +139,17 @@ function wireScope(scope: AgentScope): AgentScopeRefDTO {
   return { type: scope.kind, id: scope.id }
 }
 
+/**
+ * 运行时 scope → skills 能力包默认技能 scope 词表。
+ *
+ * skills 能力包只拥有 global / canvas / drama / platform；分集会话（drama_episode）
+ * 与作品会话共用 drama 默认技能，与 Go profile 的既有 scope 映射一致。
+ * platform 绝不映射为 global；canvas / drama 原样透传。
+ */
+function skillsScopeFor(scope: AgentScope): string {
+  return scope.kind === 'drama_episode' ? 'drama' : scope.kind
+}
+
 function toSessionSummary(session: AgentSessionDTO): AgentSessionSummary {
   return {
     sessionId: session.id,
@@ -906,7 +917,7 @@ export function createAgentCapabilityPorts(
     listSkills: async (scope, signal) => {
       if (options.skills === undefined) return fallbackTransport.listSkills(scope, signal)
       const [snapshot, curation, categories] = await Promise.all([
-        options.skills.resolveSkills(scope.kind, signal),
+        options.skills.resolveSkills(skillsScopeFor(scope), signal),
         options.skills.getCuration ? options.skills.getCuration(signal).catch(() => null) : Promise.resolve(null),
         options.skills.listCategories ? options.skills.listCategories(signal).catch(() => null) : Promise.resolve(null),
       ])

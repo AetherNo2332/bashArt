@@ -1,8 +1,14 @@
 import { describe, expect, test } from 'bun:test'
 import { win } from './test-dom.test'
 import type { AgentPorts, AgentTransport } from '../api/ports'
+import type { AgentPanelAdapter } from '../model/run-request/contract'
 import type { AgentStoreApi } from '../model/store'
-import type { AgentRunRequest, SkillSummary } from '../model/types'
+import type {
+  AgentPanelDeclaration,
+  AgentRunRequest,
+  RefSelection,
+  SkillSummary,
+} from '../model/types'
 
 /**
  * 输入器 `/` 技能结构化选择与 chip 呈现：
@@ -31,7 +37,16 @@ interface Mounted {
   cleanup: () => Promise<void>
 }
 
-async function mountComposer(options: { initialSkillIds?: string[]; skills?: SkillSummary[] } = {}): Promise<Mounted> {
+async function mountComposer(
+  options: {
+    initialSkillIds?: string[]
+    skills?: SkillSummary[]
+    declaration?: AgentPanelDeclaration
+    adapter?: AgentPanelAdapter
+    scopeId?: string
+    selections?: readonly RefSelection[]
+  } = {},
+): Promise<Mounted> {
   const { act, createElement } = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { initI18n } = await import('@/i18n')
@@ -40,6 +55,8 @@ async function mountComposer(options: { initialSkillIds?: string[]; skills?: Ski
   const { AgentComposer } = await import('./agent-composer')
   const { platformAdapter } = await import('../model/run-request/platform')
   const { platformPanelDeclaration } = await import('../model/configs/platform')
+  const declaration = options.declaration ?? platformPanelDeclaration
+  const adapter = options.adapter ?? platformAdapter
 
   await initI18n()
   const skills = options.skills ?? SKILLS
@@ -89,8 +106,10 @@ async function mountComposer(options: { initialSkillIds?: string[]; skills?: Ski
   function Harness() {
     const conversation = useAgentConversation({
       ports,
-      adapter: platformAdapter,
-      declaration: platformPanelDeclaration,
+      adapter,
+      declaration,
+      ...(options.scopeId !== undefined ? { scopeId: options.scopeId } : {}),
+      ...(options.selections !== undefined ? { selections: options.selections } : {}),
       store,
     })
     return createElement(AgentComposer, {
@@ -328,6 +347,68 @@ describe('AgentComposer / 结构化技能进入发送请求', () => {
       const request = page.sends[0]!.request
       expect(request.prompt).toBe('只保留调色')
       expect(request.refs).toEqual([{ kind: 'skill', refId: 'sk-tone', label: '调色' }])
+    } finally {
+      await page.cleanup()
+    }
+  })
+})
+
+describe('AgentComposer / 业务 scope 的发送形状与技能选择', () => {
+  const CANVAS_DECLARATION: AgentPanelDeclaration = {
+    configId: 'canvas',
+    businessType: 'canvas',
+    definitionId: 'canvas.default',
+    scope: { kind: 'canvas', id: 'canvas-42' },
+    enabled: true,
+  }
+  const DRAMA_EPISODE_DECLARATION: AgentPanelDeclaration = {
+    configId: 'drama',
+    businessType: 'drama',
+    definitionId: 'drama.analysis',
+    scope: { kind: 'drama_episode', id: 'episode-9' },
+    enabled: true,
+  }
+  const WORK_LOCATOR: RefSelection = { kind: 'drama', refId: 'work-7', label: 'work-7' }
+
+  test('canvas 声明：scope 为 canvas/<id>，默认技能 chip 生效，选中技能进入 refs(skill)', async () => {
+    const { canvasAdapter } = await import('../model/run-request/canvas')
+    const page = await mountComposer({ declaration: CANVAS_DECLARATION, adapter: canvasAdapter })
+    try {
+      expect(page.chipIds()).toEqual(['sk-default', 'sk-locked'])
+      await page.typeDraft('/ali')
+      await page.click('[data-candidate-id="sk-align"]')
+      expect(page.chipIds()).toEqual(['sk-default', 'sk-locked', 'sk-align'])
+      await page.typeDraft('画布开场分镜')
+      await page.click('[data-agent-composer] button[aria-busy]')
+      await page.waitFor(() => page.sends.length === 1)
+      const request = page.sends[0]!.request
+      expect(request.scope).toEqual({ kind: 'canvas', id: 'canvas-42' })
+      expect(request.refs).toEqual([{ kind: 'skill', refId: 'sk-align', label: 'Align 对齐镜头' }])
+      expect(request.refs.some((ref) => ref.kind === 'skill' && ref.refId === 'sk-default')).toBe(false)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  test('drama 分集声明：scope 为 drama_episode/<剧集 id>，作品 locator 与技能 ref 同时上送', async () => {
+    const { dramaAdapter } = await import('../model/run-request/drama')
+    const page = await mountComposer({
+      declaration: DRAMA_EPISODE_DECLARATION,
+      adapter: dramaAdapter,
+      scopeId: 'episode-9',
+      selections: [WORK_LOCATOR],
+    })
+    try {
+      expect(page.chipIds()).toEqual(['sk-default', 'sk-locked'])
+      await page.typeDraft('/ali')
+      await page.click('[data-candidate-id="sk-align"]')
+      await page.typeDraft('分析这一集的镜头')
+      await page.click('[data-agent-composer] button[aria-busy]')
+      await page.waitFor(() => page.sends.length === 1)
+      const request = page.sends[0]!.request
+      expect(request.scope).toEqual({ kind: 'drama_episode', id: 'episode-9' })
+      expect(request.refs).toEqual([WORK_LOCATOR, { kind: 'skill', refId: 'sk-align', label: 'Align 对齐镜头' }])
+      expect(request.definitionId).toBe('drama.analysis')
     } finally {
       await page.cleanup()
     }

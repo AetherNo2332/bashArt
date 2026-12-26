@@ -38,6 +38,8 @@ export function createUnavailableSkillsPorts(): SkillsPorts {
     getSkillDetail: () => Promise.resolve(null),
     installSkill: (_draft: SkillInstallDraft) => rejectUnavailable('installSkill'),
     installSkillZip: () => rejectUnavailable('installSkillZip'),
+    inspectSkillZipBundle: () => rejectUnavailable('inspectSkillZipBundle'),
+    installSkillZipBundle: () => rejectUnavailable('installSkillZipBundle'),
     updateSkill: (_skillId: string, _draft: SkillEditorDraft) => rejectUnavailable('updateSkill'),
     updateSkillStatus: () => rejectUnavailable('updateSkillStatus'),
     deleteSkill: () => rejectUnavailable('deleteSkill'),

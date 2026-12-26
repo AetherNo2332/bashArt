@@ -374,6 +374,96 @@ describe('SkillCard 计数与收藏/加入交互', () => {
   })
 })
 
+describe('SkillCard 徽标单行布局', () => {
+  test('私有 + 我的 + 草稿 三枚徽标与标题同排，不换行挤压', async () => {
+    const { act, createElement } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { initI18n, changeLocale } = await import('@/i18n')
+    const { TooltipProvider } = await import('@/shared/ui/tooltip')
+    const { SkillCard } = await import('./skill-card')
+    const en = (await import('../messages/en-US')).default
+    await initI18n()
+    await changeLocale('en-US')
+    const host = win.document.createElement('div')
+    win.document.body.appendChild(host)
+    const root = createRoot(host as unknown as HTMLDivElement)
+    const noop = () => undefined
+
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            TooltipProvider,
+            null,
+            createElement(SkillCard, {
+              skill: {
+                id: 's-three-badges',
+                name: 'A Rather Long Skill Name That Must Truncate Before The Badges',
+                author: '',
+                category: '',
+                libraryCategoryId: '',
+                summary: '',
+                description: '',
+                kind: 'user',
+                status: 'draft' as const,
+                isPrivate: true,
+                isAdded: false,
+                isFavorite: false,
+                likeCount: 0,
+                addedCount: 0,
+                isOwner: true,
+                revision: 1,
+                versions: [],
+                createdAt: 0,
+                updatedAt: 0,
+                files: [],
+              },
+              available: true,
+              onDetail: noop,
+              onToggleAdded: noop,
+              onToggleFavorite: noop,
+              onEdit: noop,
+              onDelete: noop,
+              onOpenWorkbench: noop,
+            }),
+          ),
+        )
+      })
+
+      const card = host.querySelector('article')
+      expect(card).not.toBeNull()
+      const title = card?.querySelector('button') as HTMLButtonElement | null
+      expect(title?.textContent).toContain('A Rather Long Skill Name')
+      const row = title?.parentElement ?? null
+      expect(row).not.toBeNull()
+      // 徽标排与标题同一 flex 行：禁止换行，标题可截断收缩，徽标保持单行且不被压缩。
+      const rowClass = row?.className ?? ''
+      expect(rowClass).toContain('flex-nowrap')
+      expect(rowClass).not.toContain('flex-wrap')
+      expect(title?.className).toContain('truncate')
+      expect(title?.className).toContain('min-w-0')
+      const badges = Array.from(row?.querySelectorAll('span') ?? [])
+      expect(badges.map((badge) => badge.textContent?.trim())).toEqual([
+        en['skills.card.private'],
+        en['skills.card.owner'],
+        en['skills.status.draft'],
+      ])
+      for (const badge of badges) {
+        expect(badge.parentElement).toBe(row)
+        expect(badge.className).toContain('whitespace-nowrap')
+        expect(badge.className).toContain('shrink-0')
+      }
+      // 作者行仍在标题行下方，未被徽标改到同一容器。
+      expect(card?.querySelector('[data-skill-author]')?.parentElement).not.toBe(row)
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+    }
+  })
+})
+
 describe('SkillInstallModal ZIP 子目录提示', () => {
   test('ZIP 模式在子目录输入下显示正斜杠提示，中英文案同步', async () => {
     const { act, createElement } = await import('react')
@@ -395,10 +485,16 @@ describe('SkillInstallModal ZIP 子目录提示', () => {
       submitting: false,
       unavailable: false,
       error: null,
+      inspectError: null,
+      zipPhase: 'idle' as const,
+      zipCandidates: [],
+      selectedZipPaths: [],
+      bundleResult: null,
       openModal: noop,
       closeModal: noop,
       setMode: noop,
       patchDraft: noop,
+      toggleZipPath: noop,
       submit: async () => false,
     }
 

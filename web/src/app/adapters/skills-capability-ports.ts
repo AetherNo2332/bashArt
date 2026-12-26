@@ -23,6 +23,8 @@ import type {
 
 type SkillInstallDraft = Parameters<SkillsPorts['installSkill']>[0]
 type SkillEditorDraft = Parameters<SkillsPorts['updateSkill']>[1]
+type SkillBundlePreview = Awaited<ReturnType<SkillsPorts['inspectSkillZipBundle']>>
+type SkillBundleInstallResult = Awaited<ReturnType<SkillsPorts['installSkillZipBundle']>>
 
 export interface SkillsCapabilityPortsOptions {
   /** 当前登录账号 user_id；用于派生 `isOwner` 并随账号切换重建端口。 */
@@ -227,6 +229,46 @@ export function createSkillsCapabilityPorts(
         signal,
       )
       return { skillId: detail.id }
+    },
+
+    async inspectSkillZipBundle(
+      file: File,
+      options?: { path?: string },
+      signal?: AbortSignal,
+    ): Promise<SkillBundlePreview> {
+      const path = options?.path?.trim()
+      return adapter.inspectSkillZipBundle(
+        {
+          file,
+          filename: file.name,
+          ...(path ? { path } : {}),
+        },
+        signal,
+      )
+    },
+
+    async installSkillZipBundle(
+      file: File,
+      options: {
+        paths: readonly string[]
+        path?: string
+        categoryId?: string | null
+        tags?: readonly string[]
+      },
+      signal?: AbortSignal,
+    ): Promise<SkillBundleInstallResult> {
+      const path = options.path?.trim()
+      return adapter.installSkillZipBundle(
+        {
+          file,
+          filename: file.name,
+          paths: [...options.paths],
+          ...(path ? { path } : {}),
+          ...(options.categoryId ? { categoryId: options.categoryId } : {}),
+          ...(options.tags ? { tags: [...options.tags] } : {}),
+        },
+        signal,
+      )
     },
 
     async updateSkill(

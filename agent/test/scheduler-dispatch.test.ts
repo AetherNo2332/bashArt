@@ -985,3 +985,314 @@ test("rejected skill_not_allowed dispatch uses queueRevision CAS and never clobb
     await env.close();
   }
 });
+
+test("scheduler resolves maxReadCallsPerRun and frozen skill versions across first execute and recovery", async () => {
+  const env = await createTestEnv();
+  try {
+    const send = await env.store.sessions.sendFirst({
+      ownerUserId: "alice",
+      idempotencyKey: unique("send-pins"),
+      fingerprint: unique("fp-pins"),
+      text: "pinned skills",
+      scopeType: "asset",
+      scopeId: "asset-1",
+      definitionId: "platform.agent",
+      definitionVersion: 1,
+      skillIdsJson: JSON.stringify(["skill-a"]),
+      skillVersionsJson: JSON.stringify({ "skill-a": "ver-a-1" }),
+    });
+    await env.store.delegations.saveSessionDelegation({
+      sessionId: send.sessionId,
+      ownerUserId: "alice",
+      delegation: "deleg-pins-1",
+      expiresAt: new Date(env.clock.value.getTime() + 86_400_000),
+    });
+    let currentLimit = 7;
+    const servedWorkers = new Set<string>();
+    const fake = createFakePlatform({
+      async profile() {
+        return {
+          ...DEFAULT_PROFILE,
+          limits: { ...DEFAULT_PROFILE.limits, max_read_calls_per_run: currentLimit },
+          skills: [
+            {
+              id: "skill-a",
+              name: "Skill A",
+              version: "2",
+              version_id: "ver-a-2",
+              source: "user",
+              instructions: "LIVE_INSTRUCTIONS_V2",
+              files: ["SKILL.md"],
+            },
+          ],
+        };
+      },
+      async controlClaim(input) {
+        if (servedWorkers.has(input.workerId)) return { claim: null, retry_after_ms: 0 };
+        const fence = input.workerId === "worker-a" ? 1 : 2;
+        const claim = await claimFromRun(env, send.sessionId, { fence });
+        if (claim) servedWorkers.add(input.workerId);
+        return { claim, retry_after_ms: 0 };
+      },
+    });
+    const realBuilder = createAgentCoreSnapshotBuilder({ platform: fake.platform });
+    const first: ExecuteClaimedRunOptions[] = [];
+    const { scheduler: s1 } = makeScheduler(env, fake.platform, realBuilder, async (options) => {
+      first.push(options);
+      // Leave the run running so worker-b takes over after lease expiry.
+    });
+    await s1.maintenance.firstSweep.catch(() => undefined);
+    await s1.tick();
+    await s1.whenIdle();
+    await s1.stop();
+
+    assert.equal(first.length, 1);
+    assert.equal(first[0]?.maxReadCallsPerRun, 7);
+    assert.deepEqual(first[0]?.skillVersions, { "skill-a": "ver-a-1" });
+    assert.ok(first[0]?.systemPrompt?.includes("LIVE_INSTRUCTIONS_V2"));
+    const run = (await env.store.runs.listSessionRuns("alice", send.sessionId, 10))[0]!;
+    assert.equal(run.skillVersionsJson, JSON.stringify({ "skill-a": "ver-a-1" }));
+    const rawSnapshot = await env.store.runs.getRunSnapshot("alice", run.id);
+    assert.equal(rawSnapshot.includes("ver-a-1"), false);
+    assert.equal(rawSnapshot.includes("LIVE_INSTRUCTIONS_V2"), false);
+    assert.equal(rawSnapshot.includes("maxReadCallsPerRun"), false);
+    assert.equal(rawSnapshot.includes("max_read_calls_per_run"), false);
+
+    // Recovery on another worker reads the current limit but the frozen run pins
+    // (never the live profile's newer ver-a-2).
+    currentLimit = 3;
+    env.clock.advance(121_000);
+    let recoveryPolicy: Awaited<ReturnType<NonNullable<ExecuteClaimedRunOptions["resolveRuntimePolicy"]>>> | undefined;
+    const recovery: ExecuteClaimedRunOptions[] = [];
+    const { scheduler: s2 } = makeScheduler(
+      env,
+      fake.platform,
+      realBuilder,
+      async (options) => {
+        recovery.push(options);
+        const snapshot = await options.bridge.snapshot({
+          run_id: options.claim.run_id,
+          lease_id: options.claim.lease_id,
+          fence: options.claim.fence,
+        });
+        recoveryPolicy = options.resolveRuntimePolicy
+          ? await options.resolveRuntimePolicy({
+              snapshot,
+              lease: { run_id: options.claim.run_id, lease_id: options.claim.lease_id, fence: options.claim.fence },
+            })
+          : undefined;
+        await options.bridge.terminal(
+          { run_id: options.claim.run_id, lease_id: options.claim.lease_id, fence: options.claim.fence },
+          { status: "succeeded", final_text: "ok" },
+        );
+      },
+      { workerId: "worker-b" },
+    );
+    await s2.maintenance.firstSweep.catch(() => undefined);
+    await s2.tick();
+    await s2.whenIdle();
+    await s2.stop();
+
+    assert.equal(recovery.length, 1);
+    assert.equal(recovery[0]?.maxReadCallsPerRun, undefined, "recovery resolves the policy through the resolver");
+    assert.equal(recovery[0]?.skillVersions, undefined);
+    assert.equal(recoveryPolicy?.maxReadCallsPerRun, 3);
+    assert.deepEqual(recoveryPolicy?.skillVersions, { "skill-a": "ver-a-1" });
+    assert.ok(recoveryPolicy?.systemPrompt?.includes("LIVE_INSTRUCTIONS_V2"));
+  } finally {
+    await env.close();
+  }
+
+  // Old runs without skill_versions_json never inherit the live profile version.
+  const env2 = await createTestEnv();
+  try {
+    const send = await env2.store.sessions.sendFirst({
+      ownerUserId: "alice",
+      idempotencyKey: unique("send-unpinned"),
+      fingerprint: unique("fp-unpinned"),
+      text: "old unpinned skill",
+      scopeType: "asset",
+      scopeId: "asset-1",
+      definitionId: "platform.agent",
+      definitionVersion: 1,
+      skillIdsJson: JSON.stringify(["skill-a"]),
+    });
+    await env2.store.delegations.saveSessionDelegation({
+      sessionId: send.sessionId,
+      ownerUserId: "alice",
+      delegation: "deleg-unpinned-1",
+      expiresAt: new Date(env2.clock.value.getTime() + 86_400_000),
+    });
+    let claimed = false;
+    const fake = createFakePlatform({
+      async profile() {
+        return {
+          ...DEFAULT_PROFILE,
+          skills: [
+            { id: "skill-a", name: "Skill A", version: "9", version_id: "live-ver-9", source: "user", instructions: "LIVE_ONLY" },
+          ],
+        };
+      },
+      async controlClaim() {
+        if (claimed) return { claim: null, retry_after_ms: 0 };
+        const claim = await claimFromRun(env2, send.sessionId, { fence: 5 });
+        if (claim) claimed = true;
+        return { claim, retry_after_ms: claim ? 0 : 1000 };
+      },
+    });
+    const builder = createAgentCoreSnapshotBuilder({ platform: fake.platform });
+    const executed: ExecuteClaimedRunOptions[] = [];
+    const { scheduler } = makeScheduler(env2, fake.platform, builder, async (options) => {
+      executed.push(options);
+      await options.bridge.terminal(
+        { run_id: options.claim.run_id, lease_id: options.claim.lease_id, fence: options.claim.fence },
+        { status: "succeeded", final_text: "ok" },
+      );
+    });
+    await scheduler.maintenance.firstSweep.catch(() => undefined);
+    await scheduler.tick();
+    await scheduler.whenIdle();
+    assert.equal(executed.length, 1);
+    assert.equal(executed[0]?.maxReadCallsPerRun, 20, "profile default limit is 20");
+    assert.deepEqual(executed[0]?.skillVersions, {}, "no fallback to the live profile's version_id");
+    const run = (await env2.store.runs.listSessionRuns("alice", send.sessionId, 10))[0]!;
+    assert.equal(run.skillVersionsJson, "{}");
+    await scheduler.stop();
+  } finally {
+    await env2.close();
+  }
+});
+
+test("scheduler end-to-end: skill.file.read pins, budget exhaustion and non-fatal tool error through executeClaimedRun", async () => {
+  const env = await createTestEnv();
+  try {
+    const seeded = await seedQueuedMessage(env, "alice", "read skill files", {
+      delegation: "deleg-e2e-skill",
+      skillIdsJson: JSON.stringify(["skill-a"]),
+      skillVersionsJson: JSON.stringify({ "skill-a": "ver-a-1" }),
+    });
+    let claimServed = false;
+    const skillTool = {
+      name: "skill.file.read",
+      version: 1,
+      description: "read a skill file",
+      input_schema: {
+        type: "object",
+        properties: { skill_id: { type: "string" }, path: { type: "string" } },
+        required: ["skill_id", "path"],
+      },
+      output_schema: null,
+      write: false,
+      approval: "none",
+      cost: {},
+      surfaces: ["agent"],
+      scopes: ["asset"],
+    };
+    let modelStepIndex = 0;
+    const fake = createFakePlatform({
+      async profile() {
+        return {
+          ...DEFAULT_PROFILE,
+          limits: { ...DEFAULT_PROFILE.limits, max_read_calls_per_run: 2 },
+          tools: [skillTool],
+          skills: [
+            {
+              id: "skill-a",
+              name: "Skill A",
+              version: "1",
+              version_id: "ver-a-1",
+              source: "user",
+              instructions: "READ_THE_FILES",
+              files: ["SKILL.md", "references/a.md"],
+            },
+          ],
+        };
+      },
+      async controlClaim() {
+        if (claimServed) return { claim: null, retry_after_ms: 0 };
+        const claim = await claimFromRun(env, seeded.sessionId, { fence: 14 });
+        if (claim) claimServed = true;
+        return { claim, retry_after_ms: claim ? 0 : 1000 };
+      },
+      async modelStep(input) {
+        modelStepIndex += 1;
+        const toolCalls =
+          modelStepIndex === 1
+            ? [
+                { call_id: "c1", name: "skill.file.read", args: { skill_id: "skill-a", path: "SKILL.md" } },
+                { call_id: "c2", name: "skill.file.read", args: { skill_id: "skill-a", path: "references/a.md" } },
+                { call_id: "c3", name: "skill.file.read", args: { skill_id: "skill-a", path: "references/b.md" } },
+              ]
+            : [];
+        return {
+          step_id: input.stepId,
+          status: "completed" as const,
+          message: { text: "", tool_calls: toolCalls },
+          usage: { input_tokens: 3, output_tokens: 2 },
+          stop_reason: toolCalls.length > 0 ? ("tool_use" as const) : ("stop" as const),
+          cost_microcredits: 1,
+        };
+      },
+      async toolsInvoke(input) {
+        return {
+          status: "ok" as const,
+          content: [{ kind: "text", text: `CONTENT:${String(input.args["path"])}` }],
+        };
+      },
+    });
+    const toolTexts: string[] = [];
+    const provider: LoopProvider = {
+      id: "skill-file-read-e2e",
+      capabilities: {
+        tool_ordering: "sequential",
+        durable_session: "none",
+        resume_from_transcript: true,
+        compaction: "external",
+        parallel_tool_calls: false,
+      },
+      async run(_input, host) {
+        const turn = await host.modelTurn({
+          messages: [{ role: "user", parts: [{ type: "text", text: "read the files" }] }],
+          tools: [],
+        });
+        for (const call of turn.tool_calls) {
+          const result = await host.executeTool(
+            { call_id: call.call_id, name: call.name, args: call.args },
+            undefined,
+          );
+          toolTexts.push(JSON.stringify(result));
+        }
+        return { status: "succeeded", final_text: "done" };
+      },
+    };
+    const builder = createAgentCoreSnapshotBuilder({ platform: fake.platform });
+    const { scheduler } = makeScheduler(env, fake.platform, builder, executeClaimedRun, { loopProvider: provider });
+    await scheduler.maintenance.firstSweep.catch(() => undefined);
+    await scheduler.tick();
+    await scheduler.whenIdle();
+
+    const runs = await env.store.runs.listSessionRuns("alice", seeded.sessionId, 10);
+    assert.equal(runs.length, 1);
+    const run = runs[0]!;
+    assert.equal(run.status, "succeeded");
+    assert.equal(run.skillVersionsJson, JSON.stringify({ "skill-a": "ver-a-1" }));
+    assert.equal(fake.calls.toolsInvoke.length, 2, "only the first two reads reach Go; the third is over budget");
+    for (const invoke of fake.calls.toolsInvoke) {
+      assert.equal(invoke.skillVersionId, "ver-a-1");
+      assert.equal("skill_version_id" in invoke.args, false);
+    }
+    assert.equal(toolTexts[0]?.includes("CONTENT:SKILL.md"), true);
+    assert.equal(toolTexts[1]?.includes("CONTENT:references/a.md"), true);
+    assert.equal(toolTexts[2]?.includes("read_calls_used=2"), true);
+    assert.equal(toolTexts[2]?.includes("limit=2"), true);
+    assert.equal(toolTexts[2]?.includes("remaining=0"), true);
+    assert.equal(fake.calls.modelStep[0]?.request.system?.includes("Readable files (use skill.file.read): SKILL.md, references/a.md"), true);
+    const rawSnapshot = await env.store.runs.getRunSnapshot("alice", run.id);
+    assert.equal(rawSnapshot.includes("READ_THE_FILES"), false);
+    assert.equal(rawSnapshot.includes("SKILL.md"), false);
+    assert.equal(rawSnapshot.includes("ver-a-1"), false);
+    await scheduler.stop();
+  } finally {
+    await env.close();
+  }
+});

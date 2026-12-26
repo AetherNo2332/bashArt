@@ -84,6 +84,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.userInstall(w, r)
 	case p == "/skills/install/zip":
 		h.userInstallZip(w, r)
+	case p == "/skills/install/zip/bundle/inspect":
+		h.userInspectZipBundle(w, r)
+	case p == "/skills/install/zip/bundle/install":
+		h.userInstallZipBundle(w, r)
 	case p == "/skills/resolved":
 		h.userResolved(w, r)
 	case strings.HasPrefix(p, "/skills/"):
@@ -233,40 +237,10 @@ func (h *Handler) userInstallZip(w http.ResponseWriter, r *http.Request) {
 		methodNotAllowed(w, "POST")
 		return
 	}
-	// Bound total multipart envelope slightly above the archive limit to leave room for form metadata.
-	r.Body = http.MaxBytesReader(w, r.Body, api.MaxUploadedZipBytes+(1<<20))
-	if err := r.ParseMultipartForm(api.MaxUploadedZipBytes + (1 << 20)); err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
-			httpx.WriteError(w, http.StatusRequestEntityTooLarge, "skills.too_large", "zip upload exceeds maximum size")
-			return
-		}
-		httpx.WriteError(w, http.StatusBadRequest, "skills.body", "invalid multipart zip upload")
+	archive, filename, ok := readZipUpload(w, r)
+	defer cleanupMultipart(r)
+	if !ok {
 		return
-	}
-	defer func() {
-		if r.MultipartForm != nil {
-			_ = r.MultipartForm.RemoveAll()
-		}
-	}()
-	file, header, err := r.FormFile("file")
-	if err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, "skills.invalid", "zip file field is required")
-		return
-	}
-	defer file.Close()
-	archive, err := io.ReadAll(io.LimitReader(file, api.MaxUploadedZipBytes+1))
-	if err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, "skills.body", "failed to read zip upload")
-		return
-	}
-	if int64(len(archive)) > api.MaxUploadedZipBytes {
-		httpx.WriteError(w, http.StatusRequestEntityTooLarge, "skills.too_large", "zip archive exceeds maximum size")
-		return
-	}
-	filename := ""
-	if header != nil {
-		filename = header.Filename
 	}
 	detail, err := h.catalog.InstallSkillZip(r.Context(), principal, api.InstallSkillZipInput{
 		Archive:    archive,
@@ -282,6 +256,124 @@ func (h *Handler) userInstallZip(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, detail)
+}
+
+// userInspectZipBundle previews the skill roots of one multipart ZIP upload.
+func (h *Handler) userInspectZipBundle(w http.ResponseWriter, r *http.Request) {
+	principal, ok := h.requireUser(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, "POST")
+		return
+	}
+	archive, filename, ok := readZipUpload(w, r)
+	defer cleanupMultipart(r)
+	if !ok {
+		return
+	}
+	preview, err := h.catalog.InspectSkillZipBundle(r.Context(), principal, api.InspectSkillZipBundleInput{
+		Archive:  archive,
+		Filename: filename,
+		Path:     strings.TrimSpace(r.FormValue("path")),
+	})
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, preview)
+}
+
+// userInstallZipBundle installs the selected skill roots of one multipart ZIP
+// upload. Repeated "paths" fields select roots from the bundle preview;
+// repeated "tags" fields and category_id apply to every selected root.
+func (h *Handler) userInstallZipBundle(w http.ResponseWriter, r *http.Request) {
+	principal, ok := h.requireUser(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, "POST")
+		return
+	}
+	archive, filename, ok := readZipUpload(w, r)
+	defer cleanupMultipart(r)
+	if !ok {
+		return
+	}
+	result, err := h.catalog.InstallSkillZipBundle(r.Context(), principal, api.InstallSkillZipBundleInput{
+		Archive:    archive,
+		Filename:   filename,
+		Path:       strings.TrimSpace(r.FormValue("path")),
+		Paths:      multipartValues(r, "paths"),
+		Tags:       multipartValues(r, "tags"),
+		CategoryID: strings.TrimSpace(r.FormValue("category_id")),
+	})
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, result)
+}
+
+// readZipUpload parses the multipart envelope shared by the local ZIP upload
+// routes and returns the bounded archive bytes plus the uploaded filename. The
+// caller owns cleanup of r.MultipartForm after this returns.
+func readZipUpload(w http.ResponseWriter, r *http.Request) ([]byte, string, bool) {
+	// Bound total multipart envelope slightly above the archive limit to leave room for form metadata.
+	r.Body = http.MaxBytesReader(w, r.Body, api.MaxUploadedZipBytes+(1<<20))
+	if err := r.ParseMultipartForm(api.MaxUploadedZipBytes + (1 << 20)); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			httpx.WriteError(w, http.StatusRequestEntityTooLarge, "skills.too_large", "zip upload exceeds maximum size")
+			return nil, "", false
+		}
+		httpx.WriteError(w, http.StatusBadRequest, "skills.body", "invalid multipart zip upload")
+		return nil, "", false
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "skills.invalid", "zip file field is required")
+		return nil, "", false
+	}
+	defer file.Close()
+	archive, err := io.ReadAll(io.LimitReader(file, api.MaxUploadedZipBytes+1))
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "skills.body", "failed to read zip upload")
+		return nil, "", false
+	}
+	if int64(len(archive)) > api.MaxUploadedZipBytes {
+		httpx.WriteError(w, http.StatusRequestEntityTooLarge, "skills.too_large", "zip archive exceeds maximum size")
+		return nil, "", false
+	}
+	filename := ""
+	if header != nil {
+		filename = header.Filename
+	}
+	return archive, filename, true
+}
+
+func cleanupMultipart(r *http.Request) {
+	if r.MultipartForm != nil {
+		_ = r.MultipartForm.RemoveAll()
+	}
+}
+
+// multipartValues returns one repeated multipart form field in submit order.
+func multipartValues(r *http.Request, key string) []string {
+	if r.MultipartForm == nil {
+		return nil
+	}
+	raw := r.MultipartForm.Value[key]
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, v := range raw {
+		out = append(out, strings.TrimSpace(v))
+	}
+	return out
 }
 
 func (h *Handler) userResolved(w http.ResponseWriter, r *http.Request) {

@@ -23,21 +23,23 @@ import (
 
 const (
 	remoteFetchTimeout        = 15 * time.Second
-	maxRemoteCompressedBytes  = 10 << 20 // 10 MiB compressed download cap
 	maxRemoteRedirects        = 3
 	maxRemoteArchiveEntries   = 2000
-	maxRemoteFiles            = 100     // stricter than skills/skill/internal.MaxFilesPerSave (128)
-	maxRemoteFileBytes        = 1 << 20 // 1 MiB, matches skills/skill/internal.MaxFileBytes
-	maxRemoteTotalBytes       = 8 << 20 // 8 MiB, matches skills/skill/internal.MaxTotalPkgBytes
-	maxRemoteNameRunes        = 120     // matches skills/skill/internal.MaxNameLength
-	maxRemoteSummaryRunes     = 1000    // matches skills/skill/internal.MaxSummaryLength
-	maxRemoteBodySummaryRunes = 240     // matches skills/skill/internal body summary extraction
+	maxRemoteNameRunes        = 120  // matches skills/skill/internal.MaxNameLength
+	maxRemoteSummaryRunes     = 1000 // matches skills/skill/internal.MaxSummaryLength
+	maxRemoteBodySummaryRunes = 240  // matches skills/skill/internal body summary extraction
 	maxGitHubSegmentLen       = 100
 	maxGitHubRefLen           = 128
 	defaultRemoteVersionLabel = "1.0.0"
 	githubWebHost             = "github.com"
 	githubCodeloadOrigin      = "https://codeload.github.com"
 	primarySkillEntryFile     = "SKILL.md"
+
+	// maxRemoteArchiveUncompressedBytes is a structural zip-bomb ceiling for
+	// reading one archive. Per-skill package limits come from skillsapi
+	// (MaxFilesPerSkill / MaxFileBytes / MaxTotalPackageBytes); exceeding one
+	// of those marks only that skill root invalid in a bundle.
+	maxRemoteArchiveUncompressedBytes = 64 << 20
 )
 
 // skillsRemoteFetcher implements skillsapi.RemoteFetcher with strict HTTPS-only,
@@ -58,7 +60,7 @@ func strictRemotePolicy() outbound.Policy {
 	return outbound.Policy{
 		AllowPrivate:  false,
 		AllowInsecure: false,
-		MaxBodyBytes:  maxRemoteCompressedBytes,
+		MaxBodyBytes:  skillsapi.MaxUploadedZipBytes,
 		MaxRedirects:  0, // redirect hops are enforced explicitly in downloadZIP
 		Timeout:       remoteFetchTimeout,
 	}
@@ -180,9 +182,59 @@ func (f *skillsRemoteFetcher) ExtractZIP(archive []byte, filename, subdir string
 	return buildRemoteSkillPackage(files, entryContent, fallbackName, defaultRemoteVersionLabel), nil
 }
 
-// ExtractZIPBundle discovers the skill roots of an uploaded local ZIP archive.
-func (f *skillsRemoteFetcher) ExtractZIPBundle(_ []byte, _, _ string) ([]skillsapi.ZipBundlePackage, error) {
-	return nil, invalidRemote("zip bundle extraction is not implemented")
+// ExtractZIPBundle discovers every skill root of an uploaded local ZIP archive
+// and parses each root into a normalized package. A root is any directory
+// (including the archive root, reported as ".") that directly contains
+// SKILL.md; a common top-level wrapper directory is stripped first while the
+// canonical "skills/" bundle container itself is kept. Archive-level security
+// and structural failures reject the whole archive; per-root file-count,
+// per-file or total-package limit violations are reported on that root's
+// ZipBundlePackage.Error while sibling roots remain valid and installable.
+func (f *skillsRemoteFetcher) ExtractZIPBundle(archive []byte, filename, subdir string) ([]skillsapi.ZipBundlePackage, error) {
+	cleanSubdir, err := sanitizeRemoteSubdir(strings.TrimSpace(subdir))
+	if err != nil {
+		return nil, err
+	}
+	candidates, err := readZipCandidates(archive)
+	if err != nil {
+		return nil, err
+	}
+	// A common top-level directory is normally an archive wrapper (for
+	// example the "repo-main/" folder GitHub ZIPs add). Strip it so roots are
+	// reported as "skills/<name>". The canonical "skills/" bundle container is
+	// itself kept: a bundle that already starts at skills/ reports
+	// "skills/<name>", never a bare "<name>". An explicit subdir that addresses
+	// the wrapper-inclusive path keeps the archive-relative view instead.
+	if shouldStripBundleWrapper(candidates) && (cleanSubdir == "" || !hasPathPrefix(candidates, cleanSubdir+"/")) {
+		stripFirstPathSegment(candidates)
+	}
+	if cleanSubdir != "" {
+		prefix := cleanSubdir + "/"
+		filtered := make([]zipCandidate, 0, len(candidates))
+		for _, c := range candidates {
+			if strings.HasPrefix(c.path, prefix) {
+				filtered = append(filtered, c)
+			}
+		}
+		candidates = filtered
+		if len(candidates) == 0 {
+			return nil, invalidRemote("no files found under path %q", cleanSubdir)
+		}
+	}
+	roots := skillRoots(candidates)
+	if len(roots) == 0 {
+		return nil, invalidRemote("zip archive contains no %s skill root", primarySkillEntryFile)
+	}
+	entries, err := readBundleEntries(candidates)
+	if err != nil {
+		return nil, err
+	}
+	packages := make([]skillsapi.ZipBundlePackage, 0, len(roots))
+	for _, root := range roots {
+		packages = append(packages, buildBundlePackage(root, entries, filename))
+	}
+	sort.Slice(packages, func(i, j int) bool { return packages[i].Path < packages[j].Path })
+	return packages, nil
 }
 
 func buildRemoteSkillPackage(files []skillsapi.SkillFileInput, entryContent, fallbackName, versionLabel string) skillsapi.RemoteSkillPackage {
@@ -461,26 +513,32 @@ type zipCandidate struct {
 	path string
 }
 
-func extractSkillZIP(data []byte, subdir string, alwaysStripRoot bool) ([]skillsapi.SkillFileInput, string, error) {
+// readZipCandidates enforces every archive-level gate shared by the
+// single-skill and bundle extraction paths: compressed size, valid ZIP
+// container, entry ceiling, and the structural entry checks in inspectZipEntry
+// (zip-slip, symlink, backslash, NUL/control characters, drive letters,
+// non-regular entries). Dot-prefixed and __MACOSX entries are skipped; usable
+// regular files keep their cleaned archive-relative path.
+func readZipCandidates(data []byte) ([]zipCandidate, error) {
 	if len(data) == 0 {
-		return nil, "", invalidRemote("zip archive is empty")
+		return nil, invalidRemote("zip archive is empty")
 	}
-	if int64(len(data)) > maxRemoteCompressedBytes {
-		return nil, "", invalidRemote("zip archive exceeds %d bytes", maxRemoteCompressedBytes)
+	if int64(len(data)) > skillsapi.MaxUploadedZipBytes {
+		return nil, invalidRemote("zip archive exceeds %d bytes", skillsapi.MaxUploadedZipBytes)
 	}
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		return nil, "", invalidRemote("invalid zip archive: %v", err)
+		return nil, invalidRemote("invalid zip archive: %v", err)
 	}
 	if len(zr.File) > maxRemoteArchiveEntries {
-		return nil, "", invalidRemote("zip archive contains too many entries (max %d)", maxRemoteArchiveEntries)
+		return nil, invalidRemote("zip archive contains too many entries (max %d)", maxRemoteArchiveEntries)
 	}
 
 	candidates := make([]zipCandidate, 0, len(zr.File))
 	for _, zf := range zr.File {
 		cleanPath, isDir, skip, err := inspectZipEntry(zf)
 		if err != nil {
-			return nil, "", err
+			return nil, err
 		}
 		if isDir || skip {
 			continue
@@ -488,15 +546,83 @@ func extractSkillZIP(data []byte, subdir string, alwaysStripRoot bool) ([]skills
 		candidates = append(candidates, zipCandidate{zf: zf, path: cleanPath})
 	}
 	if len(candidates) == 0 {
-		return nil, "", invalidRemote("zip archive contains no usable files")
+		return nil, invalidRemote("zip archive contains no usable files")
+	}
+	seen := make(map[string]bool, len(candidates))
+	for _, c := range candidates {
+		if seen[c.path] {
+			return nil, invalidRemote("duplicate file path %q in zip archive", c.path)
+		}
+		seen[c.path] = true
+	}
+	return candidates, nil
+}
+
+func stripFirstPathSegment(candidates []zipCandidate) {
+	for i := range candidates {
+		if idx := strings.IndexByte(candidates[i].path, '/'); idx >= 0 {
+			candidates[i].path = candidates[i].path[idx+1:]
+		}
+	}
+}
+
+// skillRoots returns the sorted unique directories that directly contain a
+// SKILL.md entry. The archive root is reported as ".".
+func skillRoots(candidates []zipCandidate) []string {
+	seen := make(map[string]bool)
+	roots := make([]string, 0)
+	for _, c := range candidates {
+		if !strings.EqualFold(path.Base(c.path), primarySkillEntryFile) {
+			continue
+		}
+		dir := path.Dir(c.path)
+		if dir == "" || dir == "." {
+			dir = "."
+		}
+		if seen[dir] {
+			continue
+		}
+		seen[dir] = true
+		roots = append(roots, dir)
+	}
+	sort.Strings(roots)
+	return roots
+}
+
+func hasRootEntry(candidates []zipCandidate) bool {
+	for _, c := range candidates {
+		if strings.EqualFold(c.path, primarySkillEntryFile) {
+			return true
+		}
+	}
+	return false
+}
+
+// narrowToRoot strips one root directory prefix from every candidate under it.
+func narrowToRoot(candidates []zipCandidate, root string) []zipCandidate {
+	prefix := root + "/"
+	out := make([]zipCandidate, 0, len(candidates))
+	for _, c := range candidates {
+		if !strings.HasPrefix(c.path, prefix) {
+			continue
+		}
+		c.path = strings.TrimPrefix(c.path, prefix)
+		if c.path == "" {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func extractSkillZIP(data []byte, subdir string, alwaysStripRoot bool) ([]skillsapi.SkillFileInput, string, error) {
+	candidates, err := readZipCandidates(data)
+	if err != nil {
+		return nil, "", err
 	}
 
 	if shouldStripCommonRoot(candidates, subdir, alwaysStripRoot) {
-		for i := range candidates {
-			if idx := strings.IndexByte(candidates[i].path, '/'); idx >= 0 {
-				candidates[i].path = candidates[i].path[idx+1:]
-			}
-		}
+		stripFirstPathSegment(candidates)
 	}
 
 	if subdir != "" {
@@ -519,8 +645,27 @@ func extractSkillZIP(data []byte, subdir string, alwaysStripRoot bool) ([]skills
 		}
 	}
 
-	seen := make(map[string]bool, len(candidates))
-	files := make([]skillsapi.SkillFileInput, 0, min(len(candidates), maxRemoteFiles))
+	// A single-skill archive may keep its SKILL.md in one nested directory
+	// (for example "skills/director/SKILL.md"). When no root-level entry exists
+	// but exactly one SKILL.md root does, narrow to that root; multiple roots
+	// are a bundle and must be installed through the per-root bundle endpoint.
+	if !hasRootEntry(candidates) {
+		roots := skillRoots(candidates)
+		if len(roots) == 0 {
+			return nil, "", invalidRemote("zip archive is missing %s", primarySkillEntryFile)
+		}
+		if len(roots) > 1 {
+			return nil, "", invalidRemote("zip archive contains %d %s skill roots; select a root path or use the bundle endpoint", len(roots), primarySkillEntryFile)
+		}
+		if roots[0] != "." {
+			candidates = narrowToRoot(candidates, roots[0])
+		}
+		if len(candidates) == 0 {
+			return nil, "", invalidRemote("zip archive is missing %s", primarySkillEntryFile)
+		}
+	}
+
+	files := make([]skillsapi.SkillFileInput, 0, min(len(candidates), skillsapi.MaxFilesPerSkill))
 	var (
 		totalBytes   int64
 		scannedBytes int64
@@ -529,33 +674,28 @@ func extractSkillZIP(data []byte, subdir string, alwaysStripRoot bool) ([]skills
 	)
 
 	for _, c := range candidates {
-		if seen[c.path] {
-			return nil, "", invalidRemote("duplicate file path %q in zip archive", c.path)
+		if c.zf.UncompressedSize64 > skillsapi.MaxFileBytes {
+			return nil, "", invalidRemote("file %q exceeds %d bytes", c.path, skillsapi.MaxFileBytes)
 		}
-		seen[c.path] = true
-
-		if c.zf.UncompressedSize64 > maxRemoteFileBytes {
-			return nil, "", invalidRemote("file %q exceeds %d bytes", c.path, maxRemoteFileBytes)
-		}
-		content, err := readZipEntryBounded(c.zf, maxRemoteFileBytes)
+		content, err := readZipEntryBounded(c.zf, skillsapi.MaxFileBytes)
 		if err != nil {
 			return nil, "", err
 		}
 		scannedBytes += int64(len(content))
-		if scannedBytes > maxRemoteTotalBytes {
-			return nil, "", invalidRemote("zip archive uncompressed size exceeds %d bytes", maxRemoteTotalBytes)
+		if scannedBytes > skillsapi.MaxTotalPackageBytes {
+			return nil, "", invalidRemote("zip archive uncompressed size exceeds %d bytes", skillsapi.MaxTotalPackageBytes)
 		}
 
 		// Skip binary or invalid UTF-8 files cleanly.
 		if !utf8.Valid(content) || bytes.IndexByte(content, 0) >= 0 {
 			continue
 		}
-		if len(files) >= maxRemoteFiles {
-			return nil, "", invalidRemote("zip archive exceeds maximum of %d files", maxRemoteFiles)
+		if len(files) >= skillsapi.MaxFilesPerSkill {
+			return nil, "", invalidRemote("zip archive exceeds maximum of %d files", skillsapi.MaxFilesPerSkill)
 		}
 		totalBytes += int64(len(content))
-		if totalBytes > maxRemoteTotalBytes {
-			return nil, "", invalidRemote("skill package exceeds %d bytes", maxRemoteTotalBytes)
+		if totalBytes > skillsapi.MaxTotalPackageBytes {
+			return nil, "", invalidRemote("skill package exceeds %d bytes", skillsapi.MaxTotalPackageBytes)
 		}
 
 		text := string(content)
@@ -579,6 +719,143 @@ func extractSkillZIP(data []byte, subdir string, alwaysStripRoot bool) ([]skills
 		return files[i].Path < files[j].Path
 	})
 	return files, entryContent, nil
+}
+
+// bundleEntry is one usable archive entry read once for bundle extraction.
+// Oversized entries keep only their metadata; their content is never retained.
+type bundleEntry struct {
+	path      string
+	content   []byte
+	size      int64
+	text      bool
+	oversized bool
+}
+
+// readZipEntryPrefix reads at most maxBytes+1 bytes of one entry so callers
+// can distinguish an over-limit entry without trusting the ZIP header. The
+// exceeded flag reports that the entry is larger than maxBytes.
+func readZipEntryPrefix(zf *zip.File, maxBytes int64) (data []byte, exceeded bool, err error) {
+	rc, err := zf.Open()
+	if err != nil {
+		return nil, false, invalidRemote("failed to open zip entry %q: %v", zf.Name, err)
+	}
+	defer rc.Close()
+	data, err = io.ReadAll(io.LimitReader(rc, maxBytes+1))
+	if err != nil {
+		return nil, false, invalidRemote("failed to read zip entry %q: %v", zf.Name, err)
+	}
+	if int64(len(data)) > maxBytes {
+		return data, true, nil
+	}
+	return data, false, nil
+}
+
+// readBundleEntries reads each candidate once, bounded per entry and in total
+// by the structural archive ceiling, then classifies it as text or binary.
+// Corrupt or unreadable entries and zip-bomb expansion reject the whole
+// archive; per-file and per-root limits are left to buildBundlePackage.
+func readBundleEntries(candidates []zipCandidate) ([]bundleEntry, error) {
+	entries := make([]bundleEntry, 0, len(candidates))
+	var scanned int64
+	for _, c := range candidates {
+		data, exceeded, err := readZipEntryPrefix(c.zf, skillsapi.MaxFileBytes)
+		if err != nil {
+			return nil, err
+		}
+		scanned += int64(len(data))
+		if scanned > maxRemoteArchiveUncompressedBytes {
+			return nil, invalidRemote("zip archive uncompressed size exceeds %d bytes", maxRemoteArchiveUncompressedBytes)
+		}
+		e := bundleEntry{path: c.path, size: int64(len(data))}
+		if c.zf.UncompressedSize64 > uint64(skillsapi.MaxFileBytes) {
+			exceeded = true
+		}
+		if exceeded {
+			e.oversized = true
+			if declared := c.zf.UncompressedSize64; declared > uint64(e.size) && declared <= uint64(maxRemoteArchiveUncompressedBytes) {
+				e.size = int64(declared)
+			}
+		}
+		if utf8.Valid(data) && bytes.IndexByte(data, 0) < 0 {
+			e.text = true
+			if !exceeded {
+				e.content = data
+			}
+		}
+		entries = append(entries, e)
+	}
+	return entries, nil
+}
+
+// buildBundlePackage assembles one skill root from the scanned entries. Files
+// keep paths relative to the root (SKILL.md at the top). Per-skill limit
+// violations are recorded in Error instead of failing the archive; FileCount
+// and TotalBytes in the preview describe every text file the root contains.
+func buildBundlePackage(root string, entries []bundleEntry, filename string) skillsapi.ZipBundlePackage {
+	out := skillsapi.ZipBundlePackage{Path: root}
+	prefix := ""
+	if root != "." {
+		prefix = root + "/"
+	}
+	files := make([]skillsapi.SkillFileInput, 0)
+	var (
+		totalBytes    int64
+		fileCount     int
+		entryContent  string
+		exactEntry    bool
+		firstOversize string
+	)
+	for _, e := range entries {
+		rel := e.path
+		if prefix != "" {
+			if !strings.HasPrefix(e.path, prefix) {
+				continue
+			}
+			rel = strings.TrimPrefix(e.path, prefix)
+			if rel == "" {
+				continue
+			}
+		}
+		if !e.text {
+			if e.oversized && firstOversize == "" {
+				firstOversize = rel
+			}
+			continue
+		}
+		fileCount++
+		totalBytes += e.size
+		if e.oversized {
+			if firstOversize == "" {
+				firstOversize = rel
+			}
+			continue
+		}
+		text := string(e.content)
+		if strings.EqualFold(rel, primarySkillEntryFile) {
+			if !exactEntry || rel == primarySkillEntryFile {
+				entryContent = text
+				exactEntry = rel == primarySkillEntryFile
+			}
+		}
+		files = append(files, skillsapi.SkillFileInput{Path: rel, Content: text})
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	fallbackName := ""
+	if root == "." {
+		fallbackName = zipBaseName(strings.TrimSpace(filename))
+	} else {
+		fallbackName = path.Base(root)
+	}
+	out.Package = buildRemoteSkillPackage(files, entryContent, fallbackName, defaultRemoteVersionLabel)
+	switch {
+	case fileCount > skillsapi.MaxFilesPerSkill:
+		out.Error = fmt.Sprintf("zip archive exceeds maximum of %d files", skillsapi.MaxFilesPerSkill)
+	case firstOversize != "":
+		out.Error = fmt.Sprintf("file %q exceeds %d bytes", firstOversize, skillsapi.MaxFileBytes)
+	case totalBytes > skillsapi.MaxTotalPackageBytes:
+		out.Error = fmt.Sprintf("skill package exceeds %d bytes", skillsapi.MaxTotalPackageBytes)
+	}
+	return out
 }
 
 func inspectZipEntry(zf *zip.File) (cleanPath string, isDir bool, skip bool, err error) {
@@ -638,35 +915,55 @@ func inspectZipEntry(zf *zip.File) (cleanPath string, isDir bool, skip bool, err
 }
 
 func shouldStripCommonRoot(candidates []zipCandidate, subdir string, alwaysStripRoot bool) bool {
-	if len(candidates) == 0 {
-		return false
-	}
-	common := ""
-	for _, c := range candidates {
-		idx := strings.IndexByte(c.path, '/')
-		if idx <= 0 {
-			return false
-		}
-		root := c.path[:idx]
-		if common == "" {
-			common = root
-		} else if common != root {
-			return false
-		}
-	}
-	if common == "" {
+	if _, ok := commonTopSegment(candidates); !ok {
 		return false
 	}
 	if alwaysStripRoot || subdir == "" {
 		return true
 	}
 	prefix := subdir + "/"
+	return !hasPathPrefix(candidates, prefix)
+}
+
+// commonTopSegment reports the single top-level directory shared by every
+// candidate path, or ok=false when candidates differ or one sits at the root.
+func commonTopSegment(candidates []zipCandidate) (string, bool) {
+	if len(candidates) == 0 {
+		return "", false
+	}
+	common := ""
 	for _, c := range candidates {
-		if strings.HasPrefix(c.path, prefix) {
-			return false
+		idx := strings.IndexByte(c.path, '/')
+		if idx <= 0 {
+			return "", false
+		}
+		root := c.path[:idx]
+		if common == "" {
+			common = root
+		} else if common != root {
+			return "", false
 		}
 	}
-	return true
+	if common == "" {
+		return "", false
+	}
+	return common, true
+}
+
+// shouldStripBundleWrapper reports whether one common top-level directory is a
+// wrapper around the bundle rather than the canonical "skills" container.
+func shouldStripBundleWrapper(candidates []zipCandidate) bool {
+	common, ok := commonTopSegment(candidates)
+	return ok && common != "skills"
+}
+
+func hasPathPrefix(candidates []zipCandidate, prefix string) bool {
+	for _, c := range candidates {
+		if strings.HasPrefix(c.path, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func readZipEntryBounded(zf *zip.File, maxBytes int64) ([]byte, error) {

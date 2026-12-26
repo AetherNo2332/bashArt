@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { BridgeError } from "../src/bridge.js";
+import { sha256Hex } from "../src/canonical-json.js";
 import { PlatformError, type PlatformClaim } from "../src/platform/index.js";
 import {
   approvalIdFor,
@@ -45,6 +46,20 @@ const POLICY_TOOL: ToolSpec = {
   approval: "by_policy",
 };
 
+const SKILL_READ_TOOL: ToolSpec = {
+  name: "skill.file.read",
+  version: 1,
+  description: "Read one file of a pinned skill version",
+  input_schema: {
+    type: "object",
+    properties: { skill_id: { type: "string" }, path: { type: "string" } },
+    required: ["skill_id", "path"],
+  },
+  output_schema: null,
+  write: false,
+  approval: "none",
+};
+
 interface ToolSetup {
   runId: string;
   sessionId: string;
@@ -57,10 +72,14 @@ interface ToolSetup {
 async function setupToolRun(
   env: TestEnv,
   tools: ToolSpec[] = [TEXT_TOOL, WRITE_TOOL],
-  options: { delegation?: string } = {},
+  options: { delegation?: string; skillIdsJson?: string; skillVersionsJson?: string } = {},
 ): Promise<ToolSetup> {
   const runId = unique("run");
-  const seeded = await seedQueuedMessage(env, "alice", "use a tool", { delegation: options.delegation ?? "deleg-tools-1" });
+  const seeded = await seedQueuedMessage(env, "alice", "use a tool", {
+    delegation: options.delegation ?? "deleg-tools-1",
+    ...(options.skillIdsJson !== undefined ? { skillIdsJson: options.skillIdsJson } : {}),
+    ...(options.skillVersionsJson !== undefined ? { skillVersionsJson: options.skillVersionsJson } : {}),
+  });
   await env.store.sessions.claimQueuedMessage("alice", seeded.sessionId, seeded.messageId, seeded.revision);
   const snapshot = makeSnapshot(runId, seeded.sessionId, "alice", "use a tool", { tools });
   await env.store.runs.startRunForMessage({
@@ -103,7 +122,11 @@ function bridgeFor(
   env: TestEnv,
   setup: ToolSetup,
   platform: ReturnType<typeof createFakePlatform>["platform"],
-  options: { approvalTtlMs?: number } = {},
+  options: {
+    approvalTtlMs?: number;
+    maxReadCallsPerRun?: number;
+    skillVersions?: Readonly<Record<string, string>>;
+  } = {},
 ): { bridge: ReturnType<typeof createRuntimeBridge>; stops: unknown[]; runId: string } {
   const stops: unknown[] = [];
   const bridge = createRuntimeBridge({
@@ -116,6 +139,8 @@ function bridgeFor(
     writeExpiresAt: setup.run.control.writeExpiresAt ?? new Date(env.clock.value.getTime() + 115_000).toISOString(),
     now: () => env.clock.value.getTime(),
     ...(options.approvalTtlMs !== undefined ? { approvalTtlMs: options.approvalTtlMs } : {}),
+    ...(options.maxReadCallsPerRun !== undefined ? { maxReadCallsPerRun: options.maxReadCallsPerRun } : {}),
+    ...(options.skillVersions !== undefined ? { skillVersions: options.skillVersions } : {}),
     onStop: (reason: unknown) => stops.push(reason),
   });
   return { bridge, stops, runId: setup.runId };
@@ -790,6 +815,331 @@ test("by_policy tools also require an approval row; an expired delegation stops 
     assert.equal(platform.calls.toolsInvoke.length, 0, "expired delegation never invokes the tool");
     const run = await env.store.runs.getRun("alice", setup.runId);
     assert.equal(run.status, "running", "the run stays recoverable for a later claim");
+  } finally {
+    await env.close();
+  }
+});
+
+test("skill.file.read: frozen version pin is sent as a top-level envelope, stays out of args, and pins receipt identity", async () => {
+  const env = await createTestEnv();
+  try {
+    const fake = createFakePlatform({
+      async toolsInvoke() {
+        return toolOk("file body");
+      },
+    });
+    const setup = await setupToolRun(env, [SKILL_READ_TOOL], {
+      delegation: "deleg-skill-1",
+      skillIdsJson: JSON.stringify(["skill-a"]),
+      skillVersionsJson: JSON.stringify({ "skill-a": "ver-a-1" }),
+    });
+    const { bridge } = bridgeFor(env, setup, fake.platform);
+    await bridge.snapshot(setup.lease);
+    const calls: ToolCall[] = [
+      { call_id: "r1", name: "skill.file.read", args: { skill_id: "skill-a", path: "references/a.md" } },
+    ];
+    await bridge.toolBatch(setup.lease, "tb_skill", "ms_skill", calls);
+    const advance = await bridge.toolAdvance(setup.lease, "tb_skill", 0);
+    assert.equal(advance.status, "complete");
+    assert.equal(advance.results[0]?.status, "ok");
+    assert.equal(advance.results[0]?.content?.[0]?.text, "file body");
+
+    const invoke = fake.calls.toolsInvoke[0]!;
+    assert.equal(invoke.toolName, "skill.file.read");
+    assert.equal(invoke.skillVersionId, "ver-a-1");
+    assert.deepEqual(invoke.args, { skill_id: "skill-a", path: "references/a.md" });
+    assert.equal("skill_version_id" in invoke.args, false);
+    assert.equal("skillVersionId" in invoke.args, false);
+
+    const key = operationKeyFor(setup.runId, "tb_skill:0");
+    const receipt = await env.store.receipts.getReceipt("alice", key);
+    assert.equal(receipt.status, "succeeded");
+    assert.equal(
+      receipt.requestDigest,
+      sha256Hex(
+        canonicalJson({
+          run_id: setup.runId,
+          operation_id: "tb_skill:0",
+          tool_name: "skill.file.read",
+          tool_version: 1,
+          args: calls[0]!.args,
+          scope: { type: "asset", id: "asset-1" },
+          skill_version_id: "ver-a-1",
+        }),
+      ),
+    );
+    assert.ok(receipt.intentJson.includes('"skill_version_id":"ver-a-1"'));
+    const storedBatch = await env.store.runs.getToolBatch("alice", setup.runId, "tb_skill");
+    assert.equal(storedBatch?.includes("skill_version_id"), false, "persisted batch args are never rewritten with the pin");
+  } finally {
+    await env.close();
+  }
+});
+
+test("skill.file.read: missing frozen pin returns a deterministic tool error without dispatch, receipt, or budget charge", async () => {
+  const env = await createTestEnv();
+  try {
+    const fake = createFakePlatform({
+      async toolsInvoke() {
+        throw new Error("must not dispatch without a pinned version");
+      },
+    });
+    // Old/unpinned run: skill selected but no frozen skill_versions pin.
+    const unpinned = await setupToolRun(env, [SKILL_READ_TOOL], {
+      delegation: "deleg-skill-none",
+      skillIdsJson: JSON.stringify(["skill-a"]),
+      skillVersionsJson: "{}",
+    });
+    const { bridge } = bridgeFor(env, unpinned, fake.platform, { maxReadCallsPerRun: 1 });
+    await bridge.snapshot(unpinned.lease);
+    await bridge.toolBatch(unpinned.lease, "tb_unpinned", "ms_unpinned", [
+      { call_id: "r1", name: "skill.file.read", args: { skill_id: "skill-a", path: "SKILL.md" } },
+    ]);
+    const advance = await bridge.toolAdvance(unpinned.lease, "tb_unpinned", 0);
+    assert.equal(advance.status, "complete");
+    assert.equal(advance.results[0]?.status, "error");
+    assert.equal(advance.results[0]?.error?.class, "invalid");
+    assert.match(advance.results[0]?.error?.message ?? "", /^skill version is not available for this run/);
+    assert.equal(fake.calls.toolsInvoke.length, 0);
+    assert.equal(await receiptOrNull(env, operationKeyFor(unpinned.runId, "tb_unpinned:0")), null);
+    assert.equal((await env.store.runs.getRun("alice", unpinned.runId)).status, "running");
+
+    // A pin exists for skill-a, but the model asks for a non-selected skill-b:
+    // the frozen map is narrowed to selected skills, so this is also refused.
+    const pinned = await setupToolRun(env, [SKILL_READ_TOOL], {
+      delegation: "deleg-skill-other",
+      skillIdsJson: JSON.stringify(["skill-a"]),
+      skillVersionsJson: JSON.stringify({ "skill-a": "ver-a-1" }),
+    });
+    const second = bridgeFor(env, pinned, fake.platform, { maxReadCallsPerRun: 1 }).bridge;
+    await second.snapshot(pinned.lease);
+    await second.toolBatch(pinned.lease, "tb_other_skill", "ms_other", [
+      { call_id: "r2", name: "skill.file.read", args: { skill_id: "skill-b", path: "SKILL.md" } },
+    ]);
+    const refused = await second.toolAdvance(pinned.lease, "tb_other_skill", 0);
+    assert.equal(refused.results[0]?.status, "error");
+    assert.match(refused.results[0]?.error?.message ?? "", /skill version is not available for this run/);
+    assert.equal(fake.calls.toolsInvoke.length, 0);
+    assert.equal(await receiptOrNull(env, operationKeyFor(pinned.runId, "tb_other_skill:0")), null);
+  } finally {
+    await env.close();
+  }
+});
+
+test("skill.file.read budget: used/limit/remaining, non-fatal exhaustion, replay and restart preserve usage", async () => {
+  const env = await createTestEnv();
+  try {
+    const fake = createFakePlatform({
+      async toolsInvoke(input) {
+        return toolOk(`body:${String(input.args["path"])}`);
+      },
+    });
+    const setup = await setupToolRun(env, [SKILL_READ_TOOL], {
+      delegation: "deleg-skill-budget",
+      skillIdsJson: JSON.stringify(["skill-a"]),
+      skillVersionsJson: JSON.stringify({ "skill-a": "ver-a-1" }),
+    });
+    const { bridge } = bridgeFor(env, setup, fake.platform, { maxReadCallsPerRun: 2 });
+    await bridge.snapshot(setup.lease);
+
+    const read = async (target: typeof bridge, batchId: string, callId: string, path: string) => {
+      await target.toolBatch(setup.lease, batchId, `step_${batchId}`, [
+        { call_id: callId, name: "skill.file.read", args: { skill_id: "skill-a", path } },
+      ]);
+      return target.toolAdvance(setup.lease, batchId, 0);
+    };
+
+    const first = await read(bridge, "tb_b1", "c1", "a.md");
+    const second = await read(bridge, "tb_b2", "c2", "b.md");
+    assert.equal(first.results[0]?.status, "ok");
+    assert.equal(second.results[0]?.status, "ok");
+    assert.equal(fake.calls.toolsInvoke.length, 2);
+
+    // Third new read is over budget: a model-correctable tool error (not a crash),
+    // with used/limit/remaining in the message; Go is never invoked.
+    const third = await read(bridge, "tb_b3", "c3", "c.md");
+    assert.equal(third.status, "complete", "the batch finishes; the run is not aborted");
+    assert.equal(third.results[0]?.status, "error");
+    assert.equal(third.results[0]?.error?.class, "invalid");
+    assert.match(third.results[0]?.error?.message ?? "", /read_calls_used=2/);
+    assert.match(third.results[0]?.error?.message ?? "", /limit=2/);
+    assert.match(third.results[0]?.error?.message ?? "", /remaining=0/);
+    assert.equal(fake.calls.toolsInvoke.length, 2);
+    assert.equal((await env.store.runs.getRun("alice", setup.runId)).status, "running");
+
+    // Replaying an earlier settled read is not a second charge.
+    const replay = await bridge.toolAdvance(setup.lease, "tb_b1", 0);
+    assert.equal(replay.results[0]?.status, "ok");
+    assert.equal(fake.calls.toolsInvoke.length, 2);
+    const stillBlocked = await read(bridge, "tb_b4", "c4", "d.md");
+    assert.match(stillBlocked.results[0]?.error?.message ?? "", /read_calls_used=2 limit=2 remaining=0/);
+    assert.equal(fake.calls.toolsInvoke.length, 2);
+
+    // A restarted bridge reads the same durable budget from the store.
+    const restarted = bridgeFor(env, setup, fake.platform, { maxReadCallsPerRun: 2 }).bridge;
+    await restarted.snapshot(setup.lease);
+    const replayAfterRestart = await restarted.toolAdvance(setup.lease, "tb_b2", 0);
+    assert.equal(replayAfterRestart.results[0]?.status, "ok");
+    assert.equal(fake.calls.toolsInvoke.length, 2);
+    await restarted.toolBatch(setup.lease, "tb_b5", "step_b5", [
+      { call_id: "c5", name: "skill.file.read", args: { skill_id: "skill-a", path: "e.md" } },
+    ]);
+    const blockedAfterRestart = await restarted.toolAdvance(setup.lease, "tb_b5", 0);
+    assert.equal(blockedAfterRestart.results[0]?.status, "error");
+    assert.match(blockedAfterRestart.results[0]?.error?.message ?? "", /read_calls_used=2 limit=2 remaining=0/);
+    assert.equal(fake.calls.toolsInvoke.length, 2);
+    assert.equal((await env.store.runs.getRun("alice", setup.runId)).status, "running");
+  } finally {
+    await env.close();
+  }
+});
+
+test("skill.file.read budget counts only durable non-failed receipts: failed reads do not charge, unknown intents do", async () => {
+  const env = await createTestEnv();
+  try {
+    const setup = await setupToolRun(env, [SKILL_READ_TOOL], {
+      delegation: "deleg-skill-unknown",
+      skillIdsJson: JSON.stringify(["skill-a"]),
+      skillVersionsJson: JSON.stringify({ "skill-a": "ver-a-1" }),
+    });
+    // Seed a failed read receipt (e.g. provider error/denial) from an earlier operation.
+    const failedKey = operationKeyFor(setup.runId, "tb_old:0");
+    await env.store.receipts.beginReceipt(setup.guard, {
+      operationKey: failedKey,
+      ownerUserId: "alice",
+      runId: setup.runId,
+      callId: "old-call",
+      toolName: "skill.file.read",
+      toolVersion: 1,
+      requestDigest: "old-digest",
+    });
+    await env.store.receipts.failReceipt(
+      setup.guard,
+      "alice",
+      failedKey,
+      JSON.stringify({ call_id: "old-call", status: "error", error: { class: "invalid", message: "failed read" } }),
+    );
+
+    const fake = createFakePlatform({
+      async toolsInvoke() {
+        throw new PlatformError("unavailable", "connection reset after request", { retryable: true, httpStatus: 0 });
+      },
+      async toolsResult() {
+        return { found: true, status: "intent" as const };
+      },
+    });
+    const { bridge } = bridgeFor(env, setup, fake.platform, { maxReadCallsPerRun: 1 });
+    await bridge.snapshot(setup.lease);
+
+    // The failed receipt did not consume budget: the first live read is allowed.
+    await bridge.toolBatch(setup.lease, "tb_u1", "ms_u1", [
+      { call_id: "u1", name: "skill.file.read", args: { skill_id: "skill-a", path: "SKILL.md" } },
+    ]);
+    const first = await bridge.toolAdvance(setup.lease, "tb_u1", 0);
+    assert.equal(first.status, "partial");
+    assert.equal(fake.calls.toolsInvoke.length, 1);
+    assert.equal((await env.store.receipts.getReceipt("alice", operationKeyFor(setup.runId, "tb_u1:0"))).status, "intent");
+
+    // Retrying/reconciling the same operation does not add a second unit.
+    const again = await bridge.toolAdvance(setup.lease, "tb_u1", 0);
+    assert.equal(again.status, "partial");
+    assert.equal(fake.calls.toolsInvoke.length, 1);
+
+    // The unknown intent counts: a new read is over budget.
+    await bridge.toolBatch(setup.lease, "tb_u2", "ms_u2", [
+      { call_id: "u2", name: "skill.file.read", args: { skill_id: "skill-a", path: "other.md" } },
+    ]);
+    const blocked = await bridge.toolAdvance(setup.lease, "tb_u2", 0);
+    assert.equal(blocked.status, "complete");
+    assert.equal(blocked.results[0]?.status, "error");
+    assert.match(blocked.results[0]?.error?.message ?? "", /read_calls_used=1 limit=1 remaining=0/);
+    assert.equal(fake.calls.toolsInvoke.length, 1);
+    assert.equal((await env.store.runs.getRun("alice", setup.runId)).status, "running");
+  } finally {
+    await env.close();
+  }
+});
+
+test("skill.file.read retry with a changed frozen pin conflicts instead of replaying the old receipt", async () => {
+  const env = await createTestEnv();
+  try {
+    const fake = createFakePlatform({
+      async toolsInvoke() {
+        return toolOk("v1 body");
+      },
+    });
+    const setup = await setupToolRun(env, [SKILL_READ_TOOL], {
+      delegation: "deleg-skill-pin",
+      skillIdsJson: JSON.stringify(["skill-a"]),
+      skillVersionsJson: JSON.stringify({ "skill-a": "ver-a-1" }),
+    });
+    const { bridge } = bridgeFor(env, setup, fake.platform);
+    await bridge.snapshot(setup.lease);
+    await bridge.toolBatch(setup.lease, "tb_pin", "ms_pin", [
+      { call_id: "r1", name: "skill.file.read", args: { skill_id: "skill-a", path: "SKILL.md" } },
+    ]);
+    const first = await bridge.toolAdvance(setup.lease, "tb_pin", 0);
+    assert.equal(first.results[0]?.status, "ok");
+    assert.equal(fake.calls.toolsInvoke.length, 1);
+    const before = await env.store.receipts.getReceipt("alice", operationKeyFor(setup.runId, "tb_pin:0"));
+
+    const changed = bridgeFor(env, setup, fake.platform, { skillVersions: { "skill-a": "ver-a-2" } }).bridge;
+    await changed.snapshot(setup.lease);
+    const replay = await changed.toolAdvance(setup.lease, "tb_pin", 0);
+    assert.equal(replay.status, "complete");
+    assert.equal(replay.results[0]?.status, "error");
+    assert.equal(replay.results[0]?.error?.class, "invalid");
+    assert.match(replay.results[0]?.error?.message ?? "", /conflict/i);
+    assert.equal(fake.calls.toolsInvoke.length, 1, "a changed pin never replays or re-dispatches the old operation");
+    const after = await env.store.receipts.getReceipt("alice", operationKeyFor(setup.runId, "tb_pin:0"));
+    assert.equal(after.requestDigest, before.requestDigest);
+  } finally {
+    await env.close();
+  }
+});
+
+test("skill.file.read denied provider outcome does not consume the per-run budget", async () => {
+  const env = await createTestEnv();
+  try {
+    let denyFirst = true;
+    const fake = createFakePlatform({
+      async toolsInvoke() {
+        if (denyFirst) {
+          denyFirst = false;
+          return {
+            status: "denied" as const,
+            content: [],
+            error: { class: "denied", message: "not allowed", retryable: false },
+          };
+        }
+        return toolOk("allowed body");
+      },
+    });
+    const setup = await setupToolRun(env, [SKILL_READ_TOOL], {
+      delegation: "deleg-skill-denied",
+      skillIdsJson: JSON.stringify(["skill-a"]),
+      skillVersionsJson: JSON.stringify({ "skill-a": "ver-a-1" }),
+    });
+    const { bridge } = bridgeFor(env, setup, fake.platform, { maxReadCallsPerRun: 1 });
+    await bridge.snapshot(setup.lease);
+    await bridge.toolBatch(setup.lease, "tb_denied_read", "ms_d1", [
+      { call_id: "d1", name: "skill.file.read", args: { skill_id: "skill-a", path: "a.md" } },
+    ]);
+    const denied = await bridge.toolAdvance(setup.lease, "tb_denied_read", 0);
+    assert.equal(denied.results[0]?.status, "denied");
+    const deniedReceipt = await env.store.receipts.getReceipt("alice", operationKeyFor(setup.runId, "tb_denied_read:0"));
+    assert.equal(deniedReceipt.status, "failed");
+
+    // The denied read was recorded as a failed receipt, so the single budget
+    // unit is still available for the next new read.
+    await bridge.toolBatch(setup.lease, "tb_allowed_read", "ms_d2", [
+      { call_id: "d2", name: "skill.file.read", args: { skill_id: "skill-a", path: "b.md" } },
+    ]);
+    const allowed = await bridge.toolAdvance(setup.lease, "tb_allowed_read", 0);
+    assert.equal(allowed.results[0]?.status, "ok");
+    assert.equal(allowed.results[0]?.content?.[0]?.text, "allowed body");
+    assert.equal(fake.calls.toolsInvoke.length, 2);
+    assert.equal((await env.store.runs.getRun("alice", setup.runId)).status, "running");
   } finally {
     await env.close();
   }

@@ -16,11 +16,44 @@ export interface SkillInstallModalProps {
   categories: SkillLibraryCategory[]
 }
 
+function installErrorText(t: ReturnType<typeof useT>, error: string): string {
+  switch (error) {
+    case 'zip_required':
+      return t('skills.install.error.zipRequired')
+    case 'name_required':
+      return t('skills.install.error.nameRequired')
+    case 'markdown_required':
+      return t('skills.install.error.markdownRequired')
+    case 'github_url_required':
+      return t('skills.install.error.githubUrlRequired')
+    case 'inspect_required':
+      return t('skills.install.error.inspectRequired')
+    case 'bundle_selection_required':
+      return t('skills.install.error.selectionRequired')
+    case 'bundle_empty':
+      return t('skills.install.error.bundleEmpty')
+    case 'bundle_item_invalid':
+      return t('skills.install.error.bundleItemInvalid')
+    default:
+      return t('skills.install.error.failed', { reason: error })
+  }
+}
+
 /** 安装技能弹窗：Markdown / 从空白创建 / 本地 ZIP 上传 / GitHub 四来源。 */
 export function SkillInstallModal(props: SkillInstallModalProps) {
   const t = useT()
   const { install, categories } = props
-  const { draft, unavailable, submitting, error } = install
+  const {
+    draft,
+    unavailable,
+    submitting,
+    error,
+    inspectError,
+    zipPhase,
+    zipCandidates,
+    selectedZipPaths,
+    bundleResult,
+  } = install
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [dragOver, setDragOver] = useState(false)
 
@@ -34,6 +67,22 @@ export function SkillInstallModal(props: SkillInstallModalProps) {
   ]
 
   const categoryOptions = categories.map((category) => ({ value: category.id, label: category.name }))
+  const busy = unavailable || submitting
+  const singleCandidate = zipPhase === 'single' ? (zipCandidates[0] ?? null) : null
+  const selectedValidCount = zipCandidates.filter(
+    (item) => item.valid && selectedZipPaths.includes(item.path),
+  ).length
+  const zipReady =
+    draft.mode !== 'zip' ||
+    (draft.zipFile !== null &&
+      ((zipPhase === 'single' && singleCandidate?.valid === true) ||
+        (zipPhase === 'bundle' && selectedValidCount > 0)))
+  const submitDisabled = busy || !zipReady
+  const alertText = error
+    ? installErrorText(t, error)
+    : inspectError === null || inspectError === 'inspect_failed'
+      ? t('skills.install.error.inspectFailed')
+      : t('skills.install.error.inspectFailedReason', { reason: inspectError })
 
   const pickFile = (fileList: FileList | null) => {
     const file = fileList?.[0] ?? null
@@ -44,7 +93,7 @@ export function SkillInstallModal(props: SkillInstallModalProps) {
     <Dialog.Root open={install.open} onOpenChange={(next) => (next ? undefined : install.closeModal())}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-overlay bg-overlay" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-modal w-[min(var(--modal-width-standard),calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-line bg-elevated shadow-xl">
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-modal max-h-[calc(100vh-2rem)] w-[min(var(--modal-width-standard),calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-line bg-elevated shadow-xl">
           <Dialog.Title className="px-4 pt-3 text-heading font-semibold text-fg">
             {t('skills.install.title')}
           </Dialog.Title>
@@ -100,19 +149,19 @@ export function SkillInstallModal(props: SkillInstallModalProps) {
                   tabIndex={0}
                   onDragOver={(event) => {
                     event.preventDefault()
-                    if (!unavailable) setDragOver(true)
+                    if (!busy) setDragOver(true)
                   }}
                   onDragLeave={() => setDragOver(false)}
                   onDrop={(event) => {
                     event.preventDefault()
                     setDragOver(false)
-                    if (!unavailable) pickFile(event.dataTransfer.files)
+                    if (!busy) pickFile(event.dataTransfer.files)
                   }}
                   onClick={() => {
-                    if (!unavailable) fileInputRef.current?.click()
+                    if (!busy) fileInputRef.current?.click()
                   }}
                   onKeyDown={(event) => {
-                    if ((event.key === 'Enter' || event.key === ' ') && !unavailable) {
+                    if ((event.key === 'Enter' || event.key === ' ') && !busy) {
                       event.preventDefault()
                       fileInputRef.current?.click()
                     }
@@ -120,7 +169,7 @@ export function SkillInstallModal(props: SkillInstallModalProps) {
                   className={cn(
                     'flex cursor-pointer flex-col items-center gap-2 rounded-lg border border-dashed border-line-strong bg-sunken px-4 py-8 transition-colors',
                     dragOver && 'border-accent bg-accent-soft',
-                    unavailable && 'cursor-not-allowed opacity-60',
+                    busy && 'cursor-not-allowed opacity-60',
                   )}
                 >
                   <input
@@ -128,7 +177,7 @@ export function SkillInstallModal(props: SkillInstallModalProps) {
                     type="file"
                     accept=".zip,application/zip"
                     className="hidden"
-                    disabled={unavailable}
+                    disabled={busy}
                     onChange={(event) => {
                       pickFile(event.target.files)
                       event.target.value = ''
@@ -138,15 +187,116 @@ export function SkillInstallModal(props: SkillInstallModalProps) {
                   <p className="text-caption text-muted">
                     {draft.zipFile ? draft.zipFile.name : t('skills.install.zipHint')}
                   </p>
-                  <Button variant="outline" size="sm" type="button" disabled={unavailable}>
+                  <Button variant="outline" size="sm" type="button" disabled={busy}>
                     {draft.zipFile ? t('skills.install.zipChange') : t('skills.install.zipPick')}
                   </Button>
                 </div>
+
+                {draft.zipFile !== null && zipPhase === 'inspecting' ? (
+                  <p
+                    role="status"
+                    data-skill-install-inspect="inspecting"
+                    className="text-caption text-muted"
+                  >
+                    {t('skills.install.inspect.inspecting')}
+                  </p>
+                ) : null}
+
+                {singleCandidate !== null ? (
+                  <div
+                    data-skill-install-inspect="single"
+                    className="flex flex-col gap-1 rounded-md border border-line bg-sunken px-3 py-2"
+                  >
+                    <p className="text-label text-fg">
+                      {t('skills.install.bundle.singleFound', {
+                        name: singleCandidate.name || singleCandidate.path,
+                      })}
+                    </p>
+                    <p className="text-caption text-muted">
+                      {t('skills.install.bundle.meta', {
+                        files: singleCandidate.fileCount,
+                        bytes: singleCandidate.totalBytes,
+                      })}
+                    </p>
+                    {singleCandidate.valid ? null : (
+                      <p role="alert" className="text-caption text-danger">
+                        {singleCandidate.error
+                          ? t('skills.install.bundle.invalidReason', {
+                              reason: singleCandidate.error,
+                            })
+                          : t('skills.install.bundle.invalid')}
+                      </p>
+                    )}
+                  </div>
+                ) : null}
+
+                {zipPhase === 'bundle' ? (
+                  <fieldset
+                    data-skill-install-inspect="bundle"
+                    className="flex min-w-0 flex-col gap-2 rounded-md border border-line bg-sunken px-3 py-2"
+                  >
+                    <legend className="px-1 text-label text-muted">
+                      {t('skills.install.bundle.checklistTitle', { count: zipCandidates.length })}
+                    </legend>
+                    <ul className="flex max-h-56 flex-col gap-1.5 overflow-y-auto">
+                      {zipCandidates.map((item, index) => (
+                        <li
+                          key={`${item.path}-${index}`}
+                          data-skill-bundle-item={item.path}
+                          data-skill-bundle-valid={item.valid ? 'true' : 'false'}
+                          className={cn(
+                            'rounded-md border border-line px-2.5 py-1.5',
+                            !item.valid && 'bg-sunken opacity-80',
+                          )}
+                        >
+                          <label className="flex items-start gap-2">
+                            <input
+                              type="checkbox"
+                              className="mt-0.5 size-4 shrink-0 accent-[var(--color-accent)]"
+                              checked={item.valid && selectedZipPaths.includes(item.path)}
+                              disabled={busy || !item.valid || bundleResult !== null}
+                              aria-label={item.name || item.path}
+                              onChange={() => install.toggleZipPath(item.path)}
+                            />
+                            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                              <span className="truncate text-label font-medium text-fg">
+                                {item.name || item.path}
+                              </span>
+                              <span className="truncate text-caption text-faint">{item.path}</span>
+                              <span className="text-caption text-muted">
+                                {t('skills.install.bundle.meta', {
+                                  files: item.fileCount,
+                                  bytes: item.totalBytes,
+                                })}
+                              </span>
+                              {item.valid ? null : (
+                                <span className="text-caption text-danger">
+                                  {item.error
+                                    ? t('skills.install.bundle.invalidReason', {
+                                        reason: item.error,
+                                      })
+                                    : t('skills.install.bundle.invalid')}
+                                </span>
+                              )}
+                            </span>
+                          </label>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="text-caption text-muted">
+                      {t('skills.install.bundle.selectedSummary', {
+                        selected: selectedValidCount,
+                        total: zipCandidates.length,
+                      })}
+                    </p>
+                  </fieldset>
+                ) : null}
+
                 <div className="flex flex-col gap-1.5">
                   <label className="flex flex-col gap-1.5">
                     <span className="text-label text-muted">{t('skills.install.githubSubdir')}</span>
                     <Input
-                      disabled={unavailable}
+                      disabled={busy}
                       placeholder="skills/example"
                       aria-describedby="skill-install-zip-subdir-hint"
                       value={draft.zipSubdir}
@@ -208,17 +358,52 @@ export function SkillInstallModal(props: SkillInstallModalProps) {
               </label>
             ) : null}
 
-            {error ? (
+            {bundleResult !== null ? (
+              <section
+                data-skill-install-results
+                className="flex flex-col gap-1.5 rounded-md border border-line bg-sunken px-3 py-2"
+              >
+                <h3 className="text-label font-medium text-fg">{t('skills.install.result.title')}</h3>
+                <p role="status" className="text-caption text-muted">
+                  {t('skills.install.result.summary', {
+                    succeeded: bundleResult.succeeded,
+                    failed: bundleResult.failed,
+                  })}
+                </p>
+                <ul className="flex flex-col gap-1">
+                  {bundleResult.items.map((item, index) => (
+                    <li
+                      key={`${item.path}-${index}`}
+                      data-skill-bundle-result={item.success ? 'success' : 'failure'}
+                      className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5"
+                    >
+                      <span className="truncate text-label text-fg">
+                        {item.name || item.path}
+                      </span>
+                      <span
+                        className={cn(
+                          'text-caption',
+                          item.success ? 'text-success' : 'text-danger',
+                        )}
+                      >
+                        {item.success
+                          ? t('skills.install.result.success')
+                          : t('skills.install.result.failure')}
+                      </span>
+                      {!item.success && item.error ? (
+                        <span className="w-full text-caption text-danger">
+                          {t('skills.install.result.reason', { reason: item.error })}
+                        </span>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
+
+            {error || inspectError ? (
               <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-caption text-danger">
-                {error === 'zip_required'
-                  ? t('skills.install.error.zipRequired')
-                  : error === 'name_required'
-                    ? t('skills.install.error.nameRequired')
-                    : error === 'markdown_required'
-                      ? t('skills.install.error.markdownRequired')
-                      : error === 'github_url_required'
-                        ? t('skills.install.error.githubUrlRequired')
-                        : t('skills.install.error.failed', { reason: error })}
+                {alertText}
               </p>
             ) : null}
 
@@ -230,17 +415,30 @@ export function SkillInstallModal(props: SkillInstallModalProps) {
           </div>
 
           <div className="flex justify-end gap-2 px-4 pb-3">
-            <Button variant="ghost" size="sm" onClick={install.closeModal}>
-              {t('skills.install.cancel')}
-            </Button>
-            <Button
-              variant="default"
-              size="sm"
-              disabled={unavailable || submitting}
-              onClick={() => void install.submit()}
-            >
-              {t('skills.install.submit')}
-            </Button>
+            {bundleResult !== null ? (
+              <Button variant="default" size="sm" onClick={install.closeModal}>
+                {t('skills.install.done')}
+              </Button>
+            ) : (
+              <>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={submitting}
+                  onClick={install.closeModal}
+                >
+                  {t('skills.install.cancel')}
+                </Button>
+                <Button
+                  variant="default"
+                  size="sm"
+                  disabled={submitDisabled}
+                  onClick={() => void install.submit()}
+                >
+                  {t('skills.install.submit')}
+                </Button>
+              </>
+            )}
           </div>
         </Dialog.Content>
       </Dialog.Portal>

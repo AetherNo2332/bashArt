@@ -73,6 +73,8 @@ export interface Message {
   modelId: string;
   reasoningLevel: string;
   skillIdsJson: string;
+  /** Send-time frozen skill version pins (`skillId -> versionId` JSON object). */
+  skillVersionsJson: string;
   budgetMicrocredits: number;
   status: string;
   mode: string;
@@ -102,6 +104,7 @@ export interface SendInput {
   modelId?: string;
   reasoningLevel?: string;
   skillIdsJson?: string;
+  skillVersionsJson?: string;
   budgetMicrocredits?: number;
   mode?: string;
   /** Optional per-session queued+claimed message cap enforced inside the send transaction. */
@@ -210,6 +213,8 @@ export interface Run {
   status: RunStatus;
   model: string;
   skillIdsJson: string;
+  /** Send-time frozen skill version pins copied from the message; never re-resolved. */
+  skillVersionsJson: string;
   budgetMicrocredits: number;
   definitionId: string;
   definitionVersion: number;
@@ -237,6 +242,7 @@ export interface CreateRunInput {
   status?: RunStatus;
   model?: string;
   skillIdsJson?: string;
+  skillVersionsJson?: string;
   budgetMicrocredits?: number;
   definitionId: string;
   definitionVersion: number;
@@ -254,6 +260,7 @@ export interface StartRunForMessageInput {
   runId?: string;
   model?: string;
   skillIdsJson?: string;
+  skillVersionsJson?: string;
   budgetMicrocredits?: number;
   snapshotJson?: string;
   ownerActive?: boolean;

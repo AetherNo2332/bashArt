@@ -440,7 +440,7 @@ const messages = {
   'agent.skills.defaultNote': '全局默认 · 本会话自动生效，无需安装',
   'agent.skills.categoryOther': '其他',
   'agent.skills.category.all': '全部分类',
-  'agent.skills.authorFallback': 'ArrowFX 创作者',
+  'agent.skills.authorFallback': '匿名作者',
   'agent.skills.manage': '去 /skills 管理',
   'agent.skills.budget.summary': '已生效 {n} 个 · 合计 {chars} / {limit} 字符 · 约 {tokens} tokens',
   'agent.skills.budget.total': '合计 {chars} / {limit} 字符 · 约 {tokens} tokens',

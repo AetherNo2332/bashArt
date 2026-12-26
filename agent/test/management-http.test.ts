@@ -21,6 +21,7 @@ import {
   type ManagementHandler,
 } from '../src/management/index.js';
 import { createTestEnv, seedRunningRun, type TestEnv } from './store-helpers.js';
+import { DEFAULT_PROFILE, createFakePlatform } from './scheduler-helpers.js';
 import {
   TEST_DELEGATION_KEY,
   TEST_NOW,
@@ -40,7 +41,13 @@ interface Harness {
   handler: ManagementHandler;
 }
 
-async function createHarness(t: TestContext, options: { ssePollIntervalMs?: number } = {}): Promise<Harness> {
+async function createHarness(
+  t: TestContext,
+  options: {
+    ssePollIntervalMs?: number;
+    platform?: ReturnType<typeof createFakePlatform>['platform'];
+  } = {},
+): Promise<Harness> {
   const env = await createTestEnv();
   const handler = createManagementHandler({
     store: env.store,
@@ -50,6 +57,7 @@ async function createHarness(t: TestContext, options: { ssePollIntervalMs?: numb
       now: () => env.clock.value,
       ssePollIntervalMs: options.ssePollIntervalMs ?? 10,
     },
+    ...(options.platform ? { platform: options.platform } : {}),
   });
   const server = handler.createServer();
   const port = await listen(server);
@@ -1701,4 +1709,74 @@ test('Sessions.List/Get/History/Rename: scope filter, cursor pages, owner isolat
     assert.equal(wrongMethod.res.status, 405);
     assert.deepEqual(wrongMethod.json, { error: 'method_not_allowed' });
   }
+});
+
+test('send freezes skill_versions from the resolved profile defaults and explicit selection; replay preserves them', async (t) => {
+  const fake = createFakePlatform({
+    async profile() {
+      return {
+        ...DEFAULT_PROFILE,
+        limits: { ...DEFAULT_PROFILE.limits, max_read_calls_per_run: 6 },
+        skills: [
+          {
+            id: 'skill-a',
+            name: 'Skill A',
+            version: '1.0',
+            version_id: 'ver-a-1',
+            source: 'default',
+            instructions: 'A',
+            files: ['SKILL.md'],
+          },
+          {
+            id: 'skill-b',
+            name: 'Skill B',
+            version: '2.0',
+            version_id: 'ver-b-2',
+            source: 'user',
+            instructions: 'B',
+            files: ['SKILL.md', 'references/b.md'],
+          },
+        ],
+      };
+    },
+  });
+  const h = await createHarness(t, { platform: fake.platform });
+  const firstBody = {
+    scope: { type: 'drama', id: 'work_1' },
+    idempotency_key: 'send-freeze-1',
+    text: 'use defaults',
+    selections: [],
+    model_id: '',
+    reasoning_level: '',
+    skill_ids: [],
+    budget_microcredits: 0,
+    queue_mode: '',
+  };
+  const first = await request(h, 'POST', '/agent/conversations/messages', alice(), firstBody);
+  assert.equal(first.res.status, 200, first.res.body);
+  const sid: string = first.json.session_id;
+  const firstMessage = await h.env.store.sessions.getMessage('alice', first.json.message_id);
+  assert.deepEqual(JSON.parse(firstMessage.skillIdsJson), ['skill-a']);
+  assert.deepEqual(JSON.parse(firstMessage.skillVersionsJson), { 'skill-a': 'ver-a-1' });
+  assert.equal(firstMessage.skillVersionsJson, '{"skill-a":"ver-a-1"}');
+
+  const second = await request(h, 'POST', '/agent/conversations/messages', alice(), {
+    ...firstBody,
+    session_id: sid,
+    idempotency_key: 'send-freeze-2',
+    text: 'add user skill',
+    skill_ids: ['skill-b'],
+  });
+  assert.equal(second.res.status, 200, second.res.body);
+  const secondMessage = await h.env.store.sessions.getMessage('alice', second.json.message_id);
+  assert.deepEqual(JSON.parse(secondMessage.skillIdsJson), ['skill-a', 'skill-b']);
+  assert.deepEqual(JSON.parse(secondMessage.skillVersionsJson), { 'skill-a': 'ver-a-1', 'skill-b': 'ver-b-2' });
+
+  // Exact replay returns the original receipt and never re-resolves against a
+  // changed profile (frozen skill ids and version pins stay intact).
+  const replay = await request(h, 'POST', '/agent/conversations/messages', alice(), firstBody);
+  assert.equal(replay.res.status, 200, replay.res.body);
+  assert.deepEqual(replay.json, { session_id: sid, message_id: first.json.message_id, revision: 1, replayed: true });
+  const firstAfterReplay = await h.env.store.sessions.getMessage('alice', first.json.message_id);
+  assert.equal(firstAfterReplay.skillVersionsJson, '{"skill-a":"ver-a-1"}');
 });

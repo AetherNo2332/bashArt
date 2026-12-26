@@ -61,18 +61,29 @@ export function SkillCard(props: SkillCardProps) {
           <Sparkles className="size-4" />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex min-w-0 flex-nowrap items-center gap-1.5">
             <button
               type="button"
-              className="min-w-0 truncate text-ui font-medium text-fg"
+              className="min-w-0 flex-1 truncate text-left text-ui font-medium text-fg"
               onClick={() => props.onDetail(skill)}
             >
               {skill.name}
             </button>
-            {skill.isPrivate ? <Tag tone="warning">{t('skills.card.private')}</Tag> : null}
-            {skill.isOwner ? <Tag tone="info">{t('skills.card.owner')}</Tag> : null}
+            {skill.isPrivate ? (
+              <Tag tone="warning" className="shrink-0">
+                {t('skills.card.private')}
+              </Tag>
+            ) : null}
+            {skill.isOwner ? (
+              <Tag tone="info" className="shrink-0">
+                {t('skills.card.owner')}
+              </Tag>
+            ) : null}
             {skill.status !== 'published' ? (
-              <Tag tone={skill.status === 'disabled' ? 'danger' : 'default'}>
+              <Tag
+                tone={skill.status === 'disabled' ? 'danger' : 'default'}
+                className="shrink-0"
+              >
                 {t(STATUS_LABEL_KEY[skill.status])}
               </Tag>
             ) : null}

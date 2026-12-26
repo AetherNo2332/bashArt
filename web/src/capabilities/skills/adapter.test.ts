@@ -426,4 +426,211 @@ describe('capabilities/skills adapter', () => {
       message: 'offline',
     })
   })
+
+  test('ZIP 多技能包 inspect / install：multipart 字段、重复字段与 wire→DTO 映射', async () => {
+    const { fetchImpl, calls } = fakeFetch((input, init) => {
+      if (input === '/api/skills/install/zip/bundle/inspect') {
+        const form = init.body as FormData
+        if (form.get('path') === 'empty') return jsonResponse(200, { items: null })
+        return jsonResponse(200, {
+          items: [
+            {
+              path: 'skills/alpha',
+              name: 'Alpha Skill',
+              slug: 'alpha-skill',
+              summary: 'Alpha summary',
+              file_count: 3,
+              total_bytes: 2048,
+              valid: true,
+            },
+            {
+              path: 'skills/beta',
+              name: 'Beta Skill',
+              slug: 'beta-skill',
+              summary: 'Beta summary',
+              file_count: 1,
+              total_bytes: 64,
+              valid: false,
+              error: 'skill root exceeds the per-skill file limit',
+            },
+          ],
+        })
+      }
+      if (input === '/api/skills/install/zip/bundle/install') {
+        return jsonResponse(200, {
+          items: [
+            {
+              path: 'skills/alpha',
+              name: 'Alpha Skill',
+              slug: 'alpha-skill',
+              summary: 'Alpha summary',
+              file_count: 3,
+              total_bytes: 2048,
+              valid: true,
+              skill_id: 'sk-alpha',
+              success: true,
+            },
+            {
+              path: 'skills/beta',
+              name: 'Beta Skill',
+              slug: 'beta-skill',
+              summary: 'Beta summary',
+              file_count: 1,
+              total_bytes: 64,
+              valid: false,
+              error: 'skill root exceeds the per-skill file limit',
+              success: false,
+            },
+          ],
+          succeeded: 1,
+          failed: 1,
+        })
+      }
+      return jsonResponse(404, { code: 'skills.not_found', message: 'missing' })
+    })
+    const adapter = makeAdapter(fetchImpl)
+    const archive = new File(['PKzip-bytes'], 'bundle.zip', { type: 'application/zip' })
+
+    const preview = await adapter.inspectSkillZipBundle({
+      file: archive,
+      filename: 'skills-bundle.zip',
+      path: 'skills',
+    })
+    const inspectCall = calls[0]!
+    expect(inspectCall.input).toBe('/api/skills/install/zip/bundle/inspect')
+    expect(inspectCall.init.method).toBe('POST')
+    expect(inspectCall.init.credentials).toBe('include')
+    const inspectForm = inspectCall.init.body as FormData
+    expect((inspectForm.get('file') as File).name).toBe('skills-bundle.zip')
+    expect((inspectForm.get('file') as File).size).toBe(archive.size)
+    expect(inspectForm.get('path')).toBe('skills')
+    expect(inspectForm.getAll('paths')).toEqual([])
+    expect(preview).toEqual({
+      items: [
+        {
+          path: 'skills/alpha',
+          name: 'Alpha Skill',
+          slug: 'alpha-skill',
+          summary: 'Alpha summary',
+          fileCount: 3,
+          totalBytes: 2048,
+          valid: true,
+          error: '',
+        },
+        {
+          path: 'skills/beta',
+          name: 'Beta Skill',
+          slug: 'beta-skill',
+          summary: 'Beta summary',
+          fileCount: 1,
+          totalBytes: 64,
+          valid: false,
+          error: 'skill root exceeds the per-skill file limit',
+        },
+      ],
+    })
+
+    const empty = await adapter.inspectSkillZipBundle({ file: archive, path: 'empty' })
+    const emptyForm = calls[1]!.init.body as FormData
+    expect((emptyForm.get('file') as File).name).toBe('skill.zip')
+    expect(emptyForm.get('path')).toBe('empty')
+    expect(empty).toEqual({ items: [] })
+
+    const controller = new AbortController()
+    const result = await adapter.installSkillZipBundle(
+      {
+        file: archive,
+        filename: 'skills-bundle.zip',
+        path: 'skills',
+        paths: ['skills/alpha', 'skills/beta'],
+        tags: ['drama', 'storyboard'],
+        categoryId: 'cat-1',
+      },
+      controller.signal,
+    )
+    const installCall = calls[2]!
+    expect(installCall.input).toBe('/api/skills/install/zip/bundle/install')
+    expect(installCall.init.method).toBe('POST')
+    expect(installCall.init.credentials).toBe('include')
+    expect(installCall.init.signal).toBe(controller.signal)
+    const installForm = installCall.init.body as FormData
+    expect((installForm.get('file') as File).name).toBe('skills-bundle.zip')
+    expect(installForm.getAll('paths')).toEqual(['skills/alpha', 'skills/beta'])
+    expect(installForm.get('path')).toBe('skills')
+    expect(installForm.get('category_id')).toBe('cat-1')
+    expect(installForm.getAll('tags')).toEqual(['drama', 'storyboard'])
+    expect(result).toEqual({
+      items: [
+        {
+          path: 'skills/alpha',
+          name: 'Alpha Skill',
+          slug: 'alpha-skill',
+          summary: 'Alpha summary',
+          fileCount: 3,
+          totalBytes: 2048,
+          valid: true,
+          error: '',
+          skillId: 'sk-alpha',
+          success: true,
+        },
+        {
+          path: 'skills/beta',
+          name: 'Beta Skill',
+          slug: 'beta-skill',
+          summary: 'Beta summary',
+          fileCount: 1,
+          totalBytes: 64,
+          valid: false,
+          error: 'skill root exceeds the per-skill file limit',
+          skillId: '',
+          success: false,
+        },
+      ],
+      succeeded: 1,
+      failed: 1,
+    })
+
+    await adapter.installSkillZipBundle({ file: archive, paths: ['skills/alpha'] })
+    const minimalForm = calls[3]!.init.body as FormData
+    expect((minimalForm.get('file') as File).name).toBe('skill.zip')
+    expect(minimalForm.getAll('paths')).toEqual(['skills/alpha'])
+    expect(minimalForm.get('path')).toBeNull()
+    expect(minimalForm.get('category_id')).toBeNull()
+    expect(minimalForm.getAll('tags')).toEqual([])
+  })
+
+  test('ZIP 多技能包请求错误归一：HTTP 分类、null 数组与 network', async () => {
+    const invalid = makeAdapter(
+      fakeFetch(() => jsonResponse(400, { code: 'skills.invalid', message: 'bad zip' })).fetchImpl,
+    )
+    await expect(
+      invalid.inspectSkillZipBundle({ file: new File(['x'], 'a.zip') }),
+    ).rejects.toMatchObject({
+      kind: 'invalid',
+      status: 400,
+      code: 'skills.invalid',
+      message: 'bad zip',
+    })
+
+    const conflict = makeAdapter(
+      fakeFetch(() => jsonResponse(409, { code: 'skills.conflict', message: 'conflict' })).fetchImpl,
+    )
+    await expect(
+      conflict.installSkillZipBundle({ file: new File(['x'], 'a.zip'), paths: ['skills/a'] }),
+    ).rejects.toMatchObject({ kind: 'conflict', status: 409, code: 'skills.conflict' })
+
+    const emptyResult = makeAdapter(
+      fakeFetch(() => jsonResponse(200, { items: null, succeeded: 0, failed: 0 })).fetchImpl,
+    )
+    expect(
+      await emptyResult.installSkillZipBundle({ file: new File(['x'], 'a.zip'), paths: [] }),
+    ).toEqual({ items: [], succeeded: 0, failed: 0 })
+
+    const network = makeAdapter((async () => {
+      throw new Error('offline')
+    }) as unknown as FetchLike)
+    await expect(
+      network.installSkillZipBundle({ file: new File(['x'], 'a.zip'), paths: ['skills/a'] }),
+    ).rejects.toMatchObject({ kind: 'network', status: 0, message: 'offline' })
+  })
 })

@@ -28,7 +28,11 @@ import type {
   CurationRootWire,
   CurationSnapshotDTO,
   CurationSnapshotWire,
+  InspectSkillZipBundleRequest,
   InstallSkillRequest,
+  InstallSkillZipBundleRequest,
+  InstallSkillZipBundleResultDTO,
+  InstallSkillZipBundleResultWire,
   InstallSkillZipRequest,
   ListAdminSkillsQuery,
   ListSkillsQuery,
@@ -60,6 +64,12 @@ import type {
   SkillSummaryWire,
   SkillVersionDTO,
   SkillVersionWire,
+  SkillZipBundleInstallItemDTO,
+  SkillZipBundleInstallItemWire,
+  SkillZipBundleItemDTO,
+  SkillZipBundleItemWire,
+  SkillZipBundlePreviewDTO,
+  SkillZipBundlePreviewWire,
   UpdateAgentSkillDefaultsRequest,
   UpdateCurationRequest,
   UpdateSkillRequest,
@@ -310,6 +320,43 @@ function resolvedSnapshotFromWire(wire: ResolvedSkillsSnapshotWire): ResolvedSki
     items: (wire.items ?? []).map(resolvedFromWire),
     totalBytes: wire.total_bytes,
     estimatedTokens: wire.estimated_tokens,
+  }
+}
+
+function zipBundleItemFromWire(wire: SkillZipBundleItemWire): SkillZipBundleItemDTO {
+  return {
+    path: wire.path,
+    name: wire.name,
+    slug: wire.slug,
+    summary: wire.summary,
+    fileCount: wire.file_count,
+    totalBytes: wire.total_bytes,
+    valid: wire.valid === true,
+    error: wire.error ?? '',
+  }
+}
+
+function zipBundlePreviewFromWire(wire: SkillZipBundlePreviewWire): SkillZipBundlePreviewDTO {
+  return { items: (wire.items ?? []).map(zipBundleItemFromWire) }
+}
+
+function zipBundleInstallItemFromWire(
+  wire: SkillZipBundleInstallItemWire,
+): SkillZipBundleInstallItemDTO {
+  return {
+    ...zipBundleItemFromWire(wire),
+    skillId: wire.skill_id ?? '',
+    success: wire.success === true,
+  }
+}
+
+function zipBundleInstallResultFromWire(
+  wire: InstallSkillZipBundleResultWire,
+): InstallSkillZipBundleResultDTO {
+  return {
+    items: (wire.items ?? []).map(zipBundleInstallItemFromWire),
+    succeeded: wire.succeeded,
+    failed: wire.failed,
   }
 }
 
@@ -619,6 +666,43 @@ export function createSkillsAdapter(deps: SkillsAdapterDeps): SkillsAdapter {
           fetchImpl,
         )
         return detailFromWire(wire)
+      })
+    },
+
+    inspectSkillZipBundle(
+      input: InspectSkillZipBundleRequest,
+      signal?: AbortSignal,
+    ): Promise<SkillZipBundlePreviewDTO> {
+      return run(async () => {
+        const form = new FormData()
+        form.append('file', input.file, input.filename ?? 'skill.zip')
+        if (input.path) form.append('path', input.path)
+        const wire = await requestJson<SkillZipBundlePreviewWire>(
+          joinUrl(baseUrl, '/skills/install/zip/bundle/inspect'),
+          { method: 'POST', credentials: 'include', body: form, signal },
+          fetchImpl,
+        )
+        return zipBundlePreviewFromWire(wire)
+      })
+    },
+
+    installSkillZipBundle(
+      input: InstallSkillZipBundleRequest,
+      signal?: AbortSignal,
+    ): Promise<InstallSkillZipBundleResultDTO> {
+      return run(async () => {
+        const form = new FormData()
+        form.append('file', input.file, input.filename ?? 'skill.zip')
+        for (const path of input.paths) form.append('paths', path)
+        if (input.path) form.append('path', input.path)
+        if (input.categoryId) form.append('category_id', input.categoryId)
+        for (const tag of input.tags ?? []) form.append('tags', tag)
+        const wire = await requestJson<InstallSkillZipBundleResultWire>(
+          joinUrl(baseUrl, '/skills/install/zip/bundle/install'),
+          { method: 'POST', credentials: 'include', body: form, signal },
+          fetchImpl,
+        )
+        return zipBundleInstallResultFromWire(wire)
       })
     },
 

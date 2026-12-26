@@ -15,6 +15,12 @@ import type { RunOutcome, RunSession } from "./run-types.js";
 
 export interface RunBridge extends RunnerBridge {
   cancel(lease: Lease, reason: string, signal?: AbortSignal): Promise<import("../frames.js").CancelResult>;
+  /**
+   * Optional runtime-only policy sink: the runner hands the resolved policy to
+   * the bridge so the tool runtime can enforce the per-run read budget and use
+   * the frozen skill version pins. Never persisted in the snapshot.
+   */
+  setRuntimePolicy?(policy: RunRuntimePolicy): void;
 }
 
 /**
@@ -27,6 +33,10 @@ export interface RunRuntimePolicy {
   systemPrompt?: string;
   /** Current policy per-step tool-call ceiling; never part of the frozen snapshot. */
   maxToolCallsPerStep?: number;
+  /** Frozen per-run skill.file.read call budget; never part of the frozen snapshot. */
+  maxReadCallsPerRun?: number;
+  /** Frozen send-time skill version pins (`skillId -> versionId`); never re-resolved. */
+  skillVersions?: Readonly<Record<string, string>>;
 }
 
 export interface RunSessionFactoryInput extends RunRuntimePolicy {
@@ -48,6 +58,10 @@ export interface ExecuteClaimedRunOptions {
   systemPrompt?: string;
   /** Optional pre-resolved current-policy tool-call ceiling; never part of the frozen snapshot. */
   maxToolCallsPerStep?: number;
+  /** Optional pre-resolved per-run skill.file.read budget; never part of the frozen snapshot. */
+  maxReadCallsPerRun?: number;
+  /** Optional pre-resolved frozen skill version pins; never part of the frozen snapshot. */
+  skillVersions?: Readonly<Record<string, string>>;
   /**
    * Async runtime-policy resolver, used when no pre-resolved policy was passed
    * (e.g. worker restart / takeover / cache eviction). It reads the current
@@ -158,12 +172,15 @@ export async function executeClaimedRun(options: ExecuteClaimedRunOptions): Prom
     let runtimePolicy: RunRuntimePolicy = {
       ...(options.systemPrompt !== undefined ? { systemPrompt: options.systemPrompt } : {}),
       ...(options.maxToolCallsPerStep !== undefined ? { maxToolCallsPerStep: options.maxToolCallsPerStep } : {}),
+      ...(options.maxReadCallsPerRun !== undefined ? { maxReadCallsPerRun: options.maxReadCallsPerRun } : {}),
+      ...(options.skillVersions !== undefined ? { skillVersions: options.skillVersions } : {}),
     };
     if (options.resolveRuntimePolicy) {
       const resolved = await options.resolveRuntimePolicy({ snapshot, lease, signal: requestSignal });
       if (stopKind() !== undefined) return;
       if (resolved !== undefined) runtimePolicy = { ...runtimePolicy, ...resolved };
     }
+    bridge.setRuntimePolicy?.(runtimePolicy);
 
     const factory =
       options.createSession ??
@@ -177,6 +194,10 @@ export async function executeClaimedRun(options: ExecuteClaimedRunOptions): Prom
       ...(runtimePolicy.maxToolCallsPerStep !== undefined
         ? { maxToolCallsPerStep: runtimePolicy.maxToolCallsPerStep }
         : {}),
+      ...(runtimePolicy.maxReadCallsPerRun !== undefined
+        ? { maxReadCallsPerRun: runtimePolicy.maxReadCallsPerRun }
+        : {}),
+      ...(runtimePolicy.skillVersions !== undefined ? { skillVersions: runtimePolicy.skillVersions } : {}),
     });
     outcome = await session.execute(requestSignal);
   } catch (error) {

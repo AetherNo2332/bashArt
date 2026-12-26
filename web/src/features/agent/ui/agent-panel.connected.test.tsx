@@ -36,6 +36,14 @@ const CANVAS_DECLARATION: AgentPanelDeclaration = {
   enabled: true,
 }
 
+const DRAMA_EPISODE_DECLARATION: AgentPanelDeclaration = {
+  configId: 'drama',
+  businessType: 'drama',
+  definitionId: 'drama.analysis',
+  scope: { kind: 'drama_episode', id: 'episode-9' },
+  enabled: true,
+}
+
 const MODEL_A: ModelOption = {
   id: 'text-a',
   label: 'Text A',
@@ -461,6 +469,33 @@ describe('AgentPanel 真实端口接线', () => {
       await waitFor(() => page.fake.calls.send.length === 1)
       expect(page.fake.calls.send[0]?.request.scope).toEqual({ kind: 'canvas', id: 'binding-9' })
       expect(page.fake.calls.send[0]?.request.modelId).toBe('text-a')
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  test('短剧分集面板：发送 scope=drama_episode，bindings.selections 作品 locator 随 refs 上送', async () => {
+    const { useAgentStore } = await import('../model/store')
+    const page = await mountPanel(
+      { models: [MODEL_A] },
+      {
+        declaration: DRAMA_EPISODE_DECLARATION,
+        bindings: {
+          scopeId: 'episode-9',
+          selections: [{ kind: 'drama', refId: 'work-7', label: 'work-7' }],
+          extensions: [],
+        },
+      },
+    )
+    try {
+      await waitFor(() => useAgentStore.getState().models.length === 1)
+      await typeDraft(page.panel, '分析这一集的镜头')
+      await click(page.panel.querySelector('[data-agent-composer] button[aria-busy]'))
+      await waitFor(() => page.fake.calls.send.length === 1)
+      const request = page.fake.calls.send[0]?.request
+      expect(request?.definitionId).toBe('drama.analysis')
+      expect(request?.scope).toEqual({ kind: 'drama_episode', id: 'episode-9' })
+      expect(request?.refs).toEqual([{ kind: 'drama', refId: 'work-7', label: 'work-7' }])
     } finally {
       await page.cleanup()
     }

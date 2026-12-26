@@ -47,6 +47,7 @@ export function AgentPanel(props: AgentPanelProps) {
     declaration: props.declaration,
     // 声明本身已带业务 scope（画布路由 = canvasId）；bindings.scopeId 作为业务页覆盖。
     scopeId: props.bindings.scopeId ?? props.declaration?.scope.id,
+    selections: props.bindings.selections,
     store: panelStore,
   })
   const layout = useAgentPanelLayout({ docking: props.config?.docking ?? 'floating', store: panelStore })

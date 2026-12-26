@@ -1655,6 +1655,8 @@ const messages = {
   'admin.field.agent.maxQueuePerSession.hint': 'Maximum messages queued in one session; range 1–100, default 10.',
   'admin.field.agent.maxQueuePerUser': 'Max queue per user',
   'admin.field.agent.maxQueuePerUser.hint': 'Maximum messages queued per user across sessions; range 1–200, default 20.',
+  'admin.field.agent.maxReadCallsPerRun': 'Max read calls per run',
+  'admin.field.agent.maxReadCallsPerRun.hint': 'skill.file.read file read calls allowed in one agent run; range 1–200, default 20. Leave blank to omit the key and fall back to the backend default of 20.',
   'admin.field.agent.maxStepsPerTurn': 'Max steps per turn',
   'admin.field.agent.maxStepsPerTurn.hint': 'Maximum steps the agent may take in one turn; range 1–100, default 12.',
   'admin.field.agent.maxTokensPerStep': 'Max output tokens per step',

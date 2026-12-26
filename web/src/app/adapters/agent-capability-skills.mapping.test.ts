@@ -22,6 +22,7 @@ describe('createAgentCapabilityPorts listSkills 技能目录映射', () => {
           versionId: 'ver-1',
           versionLabel: 'v1',
           entryPath: 'SKILL.md',
+          files: [],
           instructions: '# Default\nUse always.',
           bytes: 22,
           estimatedTokens: 11,
@@ -38,6 +39,7 @@ describe('createAgentCapabilityPorts listSkills 技能目录映射', () => {
           versionId: 'ver-2',
           versionLabel: 'v2',
           entryPath: 'SKILL.md',
+          files: [],
           instructions: '# User\nCustom.',
           bytes: 14,
           estimatedTokens: 7,
@@ -109,6 +111,7 @@ describe('createAgentCapabilityPorts listSkills 技能目录映射', () => {
               versionId: 'v1',
               versionLabel: 'v1',
               entryPath: 'SKILL.md',
+              files: [],
               instructions: 'a',
               bytes: 1,
               estimatedTokens: 1,
@@ -125,6 +128,7 @@ describe('createAgentCapabilityPorts listSkills 技能目录映射', () => {
               versionId: 'v1',
               versionLabel: 'v1',
               entryPath: 'SKILL.md',
+              files: [],
               instructions: 'b',
               bytes: 1,
               estimatedTokens: 1,
@@ -141,6 +145,7 @@ describe('createAgentCapabilityPorts listSkills 技能目录映射', () => {
               versionId: 'v1',
               versionLabel: 'v1',
               entryPath: 'SKILL.md',
+              files: [],
               instructions: 'c',
               bytes: 1,
               estimatedTokens: 1,
@@ -173,5 +178,23 @@ describe('createAgentCapabilityPorts listSkills 技能目录映射', () => {
   test('未注入 skills 端口时沿用 fallback 空目录，不伪造技能正文', async () => {
     const ports = createAgentCapabilityPorts({} as AgentManagementPort, { accountScope: 'u1' })
     expect(await ports.transport.listSkills({ kind: 'platform', id: 'self' })).toEqual([])
+  })
+
+  test('listSkills 按运行时 scope 解析：platform/canvas/drama 原样透传，drama_episode 复用 drama 默认技能', async () => {
+    const scopes: Array<string | undefined> = []
+    const skills: Pick<SkillsCatalogPort, 'resolveSkills'> = {
+      async resolveSkills(scope) {
+        scopes.push(scope)
+        return { scope: scope ?? 'global', items: [], totalBytes: 0, estimatedTokens: 0 }
+      },
+    }
+    const ports = createAgentCapabilityPorts({} as AgentManagementPort, { accountScope: 'u1', skills })
+    await ports.transport.listSkills({ kind: 'platform', id: 'self' })
+    await ports.transport.listSkills({ kind: 'canvas', id: 'canvas-1' })
+    await ports.transport.listSkills({ kind: 'drama', id: 'work-1' })
+    await ports.transport.listSkills({ kind: 'drama_episode', id: 'episode-1' })
+
+    expect(scopes).toEqual(['platform', 'canvas', 'drama', 'drama'])
+    expect(scopes).not.toContain('global')
   })
 })

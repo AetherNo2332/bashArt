@@ -37,6 +37,12 @@ import { PROTOCOL } from "../protocol.js";
 import { PlatformError } from "../platform/index.js";
 import type { PlatformClaim, PlatformPort } from "../platform/index.js";
 import {
+  DEFAULT_MAX_READ_CALLS_PER_RUN,
+  parseSkillIdsJson,
+  parseSkillVersionsJson,
+  selectFrozenSkillVersions,
+} from "../agentcore/index.js";
+import {
   isAgentStoreError,
   isTerminalRunStatus,
   type AgentStore,
@@ -47,7 +53,7 @@ import {
   type TerminalRunStatus,
   type WorkerEvent,
 } from "../store/index.js";
-import type { RunBridge } from "../worker/run.js";
+import type { RunBridge, RunRuntimePolicy } from "../worker/run.js";
 import { bridgeErrorFromPlatform, bridgeErrorFromStore, isStopBridgeError } from "./error-mapping.js";
 import { LocalToolRuntime, type ToolRuntime, type ToolRuntimeFactory } from "./tool-runtime.js";
 import type { ModelStepEnricher, RecoverySnapshotProvider } from "./types.js";
@@ -74,6 +80,10 @@ export interface RuntimeBridgeInput {
   modelStepEnricher?: ModelStepEnricher;
   /** Optional custom tool runtime; defaults to LocalToolRuntime (store receipts/approvals + Go tools). */
   toolRuntimeFactory?: ToolRuntimeFactory;
+  /** Optional pre-resolved per-run skill.file.read budget (runtime-only). */
+  maxReadCallsPerRun?: number;
+  /** Optional pre-resolved frozen skill version pins (runtime-only). */
+  skillVersions?: Readonly<Record<string, string>>;
   approvalTtlMs?: number;
   log?: (line: string) => void;
   /** Abort the run-local work without writing a terminal outcome. */
@@ -152,6 +162,7 @@ export class LocalRuntimeBridge implements RunBridge {
   private localWriteDeadline: number;
   private loadedSnapshot: Snapshot | undefined;
   private toolRuntime: ToolRuntime | undefined;
+  private runtimePolicy: RunRuntimePolicy;
 
   constructor(input: RuntimeBridgeInput) {
     this.input = input;
@@ -165,6 +176,10 @@ export class LocalRuntimeBridge implements RunBridge {
     this.claim = input.claim;
     this.now = input.now ?? Date.now;
     this.log = input.log ?? (() => {});
+    this.runtimePolicy = {
+      ...(input.maxReadCallsPerRun !== undefined ? { maxReadCallsPerRun: input.maxReadCallsPerRun } : {}),
+      ...(input.skillVersions !== undefined ? { skillVersions: input.skillVersions } : {}),
+    };
     const deadline = Date.parse(input.writeExpiresAt);
     if (!Number.isFinite(deadline)) throw new Error("runtime bridge requires a valid writeExpiresAt");
     this.localWriteDeadline = deadline;
@@ -264,6 +279,8 @@ export class LocalRuntimeBridge implements RunBridge {
   private async getToolRuntime(): Promise<ToolRuntime> {
     const snapshot = this.requireSnapshot();
     if (!this.toolRuntime) {
+      const skillVersions = this.runtimePolicy.skillVersions ?? this.frozenRunSkillVersions();
+      const maxReadCallsPerRun = this.runtimePolicy.maxReadCallsPerRun ?? DEFAULT_MAX_READ_CALLS_PER_RUN;
       const context = {
         store: this.store,
         platform: this.platform,
@@ -278,6 +295,8 @@ export class LocalRuntimeBridge implements RunBridge {
         onStop: (reason: unknown) => this.stopWithoutTerminal(reason),
         now: () => this.now(),
         approvalTtlMs: this.input.approvalTtlMs ?? 1_800_000,
+        skillVersions,
+        maxReadCallsPerRun,
         ...(this.input.log ? { log: this.input.log } : {}),
       };
       this.toolRuntime = this.input.toolRuntimeFactory
@@ -285,6 +304,28 @@ export class LocalRuntimeBridge implements RunBridge {
         : new LocalToolRuntime(context);
     }
     return this.toolRuntime;
+  }
+
+  /** Runtime-only policy resolved by the runner (never persisted in the snapshot). */
+  setRuntimePolicy(policy: RunRuntimePolicy): void {
+    this.runtimePolicy = { ...this.runtimePolicy, ...policy };
+    // The local tool runtime is stateless and caches its context; rebuild it so
+    // a late-resolved limit/pin applies to the next tool call.
+    this.toolRuntime = undefined;
+  }
+
+  /**
+   * Fallback pins for direct bridge use (tests / custom callers that did not go
+   * through the runner): the run row's persisted frozen pins, narrowed to the
+   * frozen skill list. Malformed persisted values yield no pins (fail closed).
+   */
+  private frozenRunSkillVersions(): Readonly<Record<string, string>> {
+    try {
+      const frozenSkillIds = parseSkillIdsJson(this.input.run.skillIdsJson);
+      return selectFrozenSkillVersions(frozenSkillIds, parseSkillVersionsJson(this.input.run.skillVersionsJson));
+    } catch {
+      return {};
+    }
   }
 
   // -- renewal ---------------------------------------------------------------

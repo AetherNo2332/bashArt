@@ -84,3 +84,72 @@ test("selectProfileModel: effective ceilings apply model fallbacks and strict po
     (error: unknown) => error instanceof AgentCoreError && error.code === "model_not_allowed",
   );
 });
+
+test("normalizeProfile: max_read_calls_per_run defaults to 20 and is bounded to [1, 200]", () => {
+  const base = makeProfile();
+  assert.equal(normalizeProfile(base).limits.maxReadCallsPerRun, 20);
+  assert.equal(
+    normalizeProfile(makeProfile({ limits: { ...base.limits, max_read_calls_per_run: 1 } })).limits.maxReadCallsPerRun,
+    1,
+  );
+  assert.equal(
+    normalizeProfile(makeProfile({ limits: { ...base.limits, max_read_calls_per_run: 200 } })).limits.maxReadCallsPerRun,
+    200,
+  );
+  for (const bad of [0, -1, 201, 1.5, "20", true, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(
+      () => normalizeProfile(makeProfile({ limits: { ...base.limits, max_read_calls_per_run: bad as never } })),
+      (error: unknown) => error instanceof AgentCoreError && error.code === "invalid_profile",
+      JSON.stringify(bad),
+    );
+  }
+});
+
+test("normalizeProfile: skill version_id/files normalize fail-closed and sort unique relative paths", () => {
+  const normalized = normalizeProfile(
+    makeProfile({
+      skills: [
+        {
+          id: "s1",
+          name: "Skill One",
+          version: "1.0",
+          version_id: "ver_s1",
+          source: "default",
+          instructions: "A",
+          files: ["z.md", "a/b.md", "z.md", " a/b.md "],
+        },
+        { id: "s2", name: "Skill Two", source: "user", instructions: "B" },
+      ],
+    }),
+  );
+  assert.deepEqual(normalized.skills[0], {
+    id: "s1",
+    name: "Skill One",
+    version: "1.0",
+    versionId: "ver_s1",
+    files: ["a/b.md", "z.md"],
+    source: "default",
+    instructions: "A",
+  });
+  assert.equal(normalized.skills[1]?.versionId, undefined);
+  assert.deepEqual(normalized.skills[1]?.files, []);
+
+  const invalid: Array<Record<string, unknown>> = [
+    { id: "s", name: "S", instructions: "x", version_id: "" },
+    { id: "s", name: "S", instructions: "x", version_id: 7 },
+    { id: "s", name: "S", instructions: "x", files: "a.md" },
+    { id: "s", name: "S", instructions: "x", files: ["/etc/passwd"] },
+    { id: "s", name: "S", instructions: "x", files: ["..\\secret"] },
+    { id: "s", name: "S", instructions: "x", files: ["a/../../b"] },
+    { id: "s", name: "S", instructions: "x", files: ["C:\\x"] },
+    { id: "s", name: "S", instructions: "x", files: [""] },
+    { id: "s", name: "S", instructions: "x", files: [7] },
+  ];
+  for (const skill of invalid) {
+    assert.throws(
+      () => normalizeProfile(makeProfile({ skills: [skill as never] })),
+      (error: unknown) => error instanceof AgentCoreError && error.code === "invalid_profile",
+      JSON.stringify(skill),
+    );
+  }
+});

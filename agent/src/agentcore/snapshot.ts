@@ -20,6 +20,7 @@ import {
   mergeProfileSkills,
   normalizeProfile,
   parseSkillIdsJson,
+  parseSkillVersionsJson,
   resolveBudgetMicrocredits,
   resolveReasoningLevel,
   resolveSelectedSkills,
@@ -196,6 +197,10 @@ export async function buildInitialSnapshot(
   const budget = resolveBudgetMicrocredits(normalized, input.message.budgetMicrocredits);
   const selections = parseSelectionsJson(input.message.selectionsJson);
   const requestedSkills = parseSkillIdsJson(input.message.skillIdsJson);
+  // The message's frozen skill version pins are validated fail-closed here but
+  // never synthesized from the live profile: an old message with no pins is
+  // valid (reads then fail closed), malformed persisted pins do not dispatch.
+  parseSkillVersionsJson(input.message.skillVersionsJson);
   // `message.skillIdsJson` is already the send-time frozen selection (defaults
   // ∪ explicitly requested skills). Snapshot build / execution / recovery
   // validate it as an exact list: an empty list stays empty and never

@@ -167,7 +167,7 @@ describe('admin 配置对象注册表', () => {
     expect(disabled).toEqual(['ark-private-assets:save'])
   })
 
-  test('agent 表单接 agent.policy：7 个 wire 字段、服务端边界与可保存动作', () => {
+  test('agent 表单接 agent.policy：8 个 wire 字段、服务端边界与可保存动作', () => {
     const config = configById('agent')
     expect(config).toBeDefined()
     expect(config?.group).toBe('F')
@@ -187,6 +187,7 @@ describe('admin 配置对象注册表', () => {
       'max_tokens_per_step',
       'max_cost_microcredits',
       'context_window',
+      'max_read_calls_per_run',
     ])
     expect(fields.map((field) => ({ key: field.key, kind: field.kind }))).toEqual([
       { key: 'max_steps_per_turn', kind: 'number' },
@@ -196,6 +197,7 @@ describe('admin 配置对象注册表', () => {
       { key: 'max_tokens_per_step', kind: 'number' },
       { key: 'max_cost_microcredits', kind: 'number' },
       { key: 'context_window', kind: 'number' },
+      { key: 'max_read_calls_per_run', kind: 'number' },
     ])
     // 上下界镜像 backend/capability/agentgateway/api/policy.go 的 agentgatewayapi.* 常量。
     expect(fields.map((field) => ({ key: field.key, min: field.min, max: field.max }))).toEqual([
@@ -206,7 +208,19 @@ describe('admin 配置对象注册表', () => {
       { key: 'max_tokens_per_step', min: 1, max: 131072 },
       { key: 'max_cost_microcredits', min: 1, max: 1000000000 },
       { key: 'context_window', min: 1, max: 4194304 },
+      { key: 'max_read_calls_per_run', min: 1, max: 200 },
     ])
+    // 单次运行读取调用预算：第 8 个 wire 字段排在 context_window 之后，文案 / 提示成对声明，
+    // allowEmpty 让旧 7 字段行缺省留空、保存不下发 0，由后端回落默认 20。
+    expect(fields[7]).toEqual({
+      key: 'max_read_calls_per_run',
+      labelKey: 'admin.field.agent.maxReadCallsPerRun',
+      kind: 'number',
+      min: 1,
+      max: 200,
+      hintKey: 'admin.field.agent.maxReadCallsPerRun.hint',
+      allowEmpty: true,
+    })
     for (const field of fields) {
       expect(field.hintKey?.startsWith('admin.field.agent.')).toBe(true)
       // 旧 4 字段行缺的新字段留空可保存：留空不下发该键，由后端回落内置默认。
@@ -251,6 +265,9 @@ describe('admin 配置对象注册表', () => {
     )
     expect(fields.find((field) => field.key === 'context_window')?.hintKey).toBe(
       'admin.field.agent.contextWindow.hint',
+    )
+    expect(fields.find((field) => field.key === 'max_read_calls_per_run')?.hintKey).toBe(
+      'admin.field.agent.maxReadCallsPerRun.hint',
     )
   })
 

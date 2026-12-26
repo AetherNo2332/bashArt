@@ -13,10 +13,12 @@ import {
   contextErrorToBridge,
   createSnapshotBuilder,
   formatSkillsPromptSection,
+  parseSkillVersionsJson,
   resolveSelectedSkills,
   resolveSendDefaults,
   resolveSendWireDefaults,
   resolveStaticProfile,
+  selectFrozenSkillVersions,
   type AgentCoreErrorCode,
   type ResolvedSkill,
 } from "../src/agentcore/index.js";
@@ -519,4 +521,148 @@ test("skills (recovery): revoked skill fails closed cleanly inside executeClaime
     status: "failed",
     error: { code: "invalid_value", message: 'skill "revoked" is not admitted', retryable: false },
   });
+});
+
+const SKILL_PINNED: ResolvedSkill = {
+  id: "pinned",
+  name: "Pinned Skill",
+  version: "2.1.0",
+  versionId: "ver_pinned_2",
+  files: ["references/b.md", "SKILL.md"],
+  source: "user",
+  instructions: "Use the pinned references.",
+};
+
+test("skills: send defaults freeze selected skill versions from profile version_id and static versionId", () => {
+  const profile = makeProfile({
+    skills: [
+      {
+        id: "def",
+        name: "Default",
+        version: "1.0",
+        version_id: "ver_def_1",
+        source: "default",
+        instructions: "D.",
+        files: ["z.md", "a.md"],
+      },
+      {
+        id: "user-s",
+        name: "User",
+        version: "3",
+        version_id: "ver_user_3",
+        source: "user",
+        instructions: "U.",
+        files: ["SKILL.md"],
+      },
+    ],
+  });
+  const defaults = resolveSendWireDefaults(profile, { skill_ids: [] });
+  assert.deepEqual(defaults.skill_ids, ["def"]);
+  assert.deepEqual(defaults.skill_versions, { def: "ver_def_1" });
+  const explicit = resolveSendWireDefaults(profile, { skill_ids: ["user-s"] });
+  assert.deepEqual(explicit.skill_ids, ["def", "user-s"]);
+  assert.deepEqual(explicit.skill_versions, { def: "ver_def_1", "user-s": "ver_user_3" });
+
+  // Static ResolvedSkill uses camelCase versionId/files; only selected skills are pinned.
+  const send = resolveSendDefaults(
+    makeProfile(),
+    { skillIds: ["pinned"] },
+    { staticProfile: { resolvedSkills: [SKILL_ALPHA, SKILL_PINNED] } },
+  );
+  assert.deepEqual(send.skillIds, ["pinned"]);
+  assert.deepEqual(send.skillVersions, { pinned: "ver_pinned_2" });
+
+  const normalized = resolveStaticProfile({ resolvedSkills: [SKILL_PINNED] }).resolvedSkills?.[0];
+  assert.equal(normalized?.versionId, "ver_pinned_2");
+  assert.deepEqual(normalized?.files, ["SKILL.md", "references/b.md"]);
+  const sorted = resolveStaticProfile({
+    resolvedSkills: [{ ...SKILL_PINNED, files: ["z.md", "a.md", "z.md"] }],
+  }).resolvedSkills?.[0];
+  assert.deepEqual(sorted?.files, ["a.md", "z.md"]);
+
+  // A selected skill with no version_id contributes no pin: execution then
+  // fails closed for skill.file.read instead of consulting the live profile.
+  const profileWithUnpinned = makeProfile({
+    skills: [{ id: "user-s", name: "User", source: "user", instructions: "U." }],
+  });
+  const unpinned = resolveSendDefaults(profileWithUnpinned, { skillIds: ["user-s"] });
+  assert.deepEqual(unpinned.skillIds, ["user-s"]);
+  assert.deepEqual(unpinned.skillVersions, {});
+});
+
+test("skills: parseSkillVersionsJson fails closed on malformed pins and selectFrozenSkillVersions narrows to selected", () => {
+  assert.deepEqual(parseSkillVersionsJson(undefined), {});
+  assert.deepEqual(parseSkillVersionsJson(""), {});
+  assert.deepEqual(parseSkillVersionsJson("{}"), {});
+  assert.deepEqual(parseSkillVersionsJson('{"a":"v1","b":"v2"}'), { a: "v1", b: "v2" });
+  for (const bad of ["not-json", "[]", '"x"', '{"a":""}', '{"a":1}', '{"a":null}', '{"": "v1"}']) {
+    assert.throws(
+      () => parseSkillVersionsJson(bad),
+      (error: unknown) => error instanceof AgentCoreError && error.code === "invalid_message",
+      bad,
+    );
+  }
+  assert.deepEqual(selectFrozenSkillVersions(["b", "a", "a"], { a: "v1", b: "v2", c: "v3" }), { a: "v1", b: "v2" });
+  assert.deepEqual(selectFrozenSkillVersions(["a"], {}), {});
+});
+
+test("skills: prompt lists readable files (paths only, sorted, bounded); snapshotJson never carries instructions/files/pins", async () => {
+  const section = formatSkillsPromptSection([
+    {
+      id: "docs",
+      name: "Docs",
+      version: "1",
+      versionId: "ver_docs",
+      files: ["z/notes.md", "SKILL.md", "references/a.md", "SKILL.md"],
+      instructions: "READ_THE_DOCS_RULE",
+    },
+  ]);
+  const hintLine = section.split("\n").find((line) => line.includes("skill.file.read"));
+  assert.equal(
+    hintLine,
+    "Readable files (use skill.file.read): SKILL.md, references/a.md, z/notes.md",
+  );
+  assert.ok(section.includes("READ_THE_DOCS_RULE"));
+  assert.equal(section.match(/SKILL\.md/g)?.length, 1);
+
+  // Skills without files keep the old prompt shape: no hint line at all.
+  const absent = formatSkillsPromptSection([SKILL_ALPHA]);
+  assert.equal(absent.includes("skill.file.read"), false);
+  assert.equal(absent.includes("Readable files"), false);
+
+  // A huge file list stays bounded and leaves the instructions intact.
+  const many = Array.from({ length: 500 }, (_, index) => `files/${String(index).padStart(4, "0")}.md`);
+  const bounded = formatSkillsPromptSection([{ ...SKILL_PINNED, files: many }], 16_000);
+  assert.ok(bounded.length <= 16_000);
+  assert.ok(bounded.includes("files/0000.md"));
+  assert.ok(bounded.includes("more)"));
+  assert.ok(bounded.includes(SKILL_PINNED.instructions));
+
+  const fake = makePlatform(
+    makeProfile({
+      skills: [
+        {
+          id: "docs",
+          name: "Docs",
+          version: "1",
+          version_id: "ver_docs",
+          source: "user",
+          instructions: "READ_THE_DOCS_RULE",
+          files: ["SKILL.md", "references/a.md"],
+        },
+      ],
+    }),
+  );
+  const built = await buildInitialSnapshot(buildInput(fake.platform, { message: { skillIdsJson: '["docs"]' } }));
+  assert.ok(built.systemPrompt?.includes("Readable files (use skill.file.read): SKILL.md, references/a.md"));
+  assert.ok(built.systemPrompt?.includes("READ_THE_DOCS_RULE"));
+  assert.equal(built.snapshotJson.includes("READ_THE_DOCS_RULE"), false);
+  assert.equal(built.snapshotJson.includes("references/a.md"), false);
+  assert.equal(built.snapshotJson.includes("ver_docs"), false);
+
+  // Malformed persisted version pins make snapshot build fail closed.
+  await expectCodeAsync(
+    () => buildInitialSnapshot(buildInput(fake.platform, { message: { skillVersionsJson: "not-json" } })),
+    "invalid_message",
+  );
 });

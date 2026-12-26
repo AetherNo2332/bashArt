@@ -1655,6 +1655,8 @@ const messages = {
   'admin.field.agent.maxQueuePerSession.hint': '单个会话最多排队的消息数，范围 1–100，默认 10。',
   'admin.field.agent.maxQueuePerUser': '单用户排队上限',
   'admin.field.agent.maxQueuePerUser.hint': '单个用户跨会话最多排队的消息数，范围 1–200，默认 20。',
+  'admin.field.agent.maxReadCallsPerRun': '单次运行最大读取调用数',
+  'admin.field.agent.maxReadCallsPerRun.hint': '单次 Agent 运行内允许的 skill.file.read 文件读取调用次数；范围 1–200，默认 20。留空时不写入该键，由后端回落默认 20。',
   'admin.field.agent.maxStepsPerTurn': '单轮最大步数',
   'admin.field.agent.maxStepsPerTurn.hint': '单轮内 Agent 最多执行的步数，范围 1–100，默认 12。',
   'admin.field.agent.maxTokensPerStep': '每步最大输出 Token',

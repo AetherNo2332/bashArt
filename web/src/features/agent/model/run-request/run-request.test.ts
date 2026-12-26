@@ -18,6 +18,7 @@ const selection: AgentSelection = {
   refs: [],
   prompt: 'draw a cat',
   scopeId: 'canvas-1',
+  scopeKind: 'canvas',
   modelId: 'model-a',
   reasoningLevel: 'balanced',
 }
@@ -32,10 +33,23 @@ describe('平台适配器', () => {
 })
 
 describe('短剧适配器', () => {
-  test('scope=drama/<scopeId>，不补默认对象', () => {
-    const request = dramaAdapter.buildRequest(selection, idleCapabilities)
-    expect(request.scope).toEqual({ kind: 'drama', id: 'canvas-1' })
+  test('作品声明 scopeKind=drama → scope=drama/<作品 id>，不补默认对象', () => {
+    const request = dramaAdapter.buildRequest(
+      { ...selection, scopeId: 'work-1', scopeKind: 'drama' },
+      idleCapabilities,
+    )
+    expect(request.scope).toEqual({ kind: 'drama', id: 'work-1' })
     expect(request.budget).toBe(20)
+  })
+
+  test('分集声明 scopeKind=drama_episode → scope=drama_episode/<剧集 id>，作品定位项随 refs 透传', () => {
+    const refs = [{ kind: 'drama' as const, refId: 'work-1', label: 'work-1' }]
+    const request = dramaAdapter.buildRequest(
+      { ...selection, scopeId: 'episode-1', scopeKind: 'drama_episode', refs },
+      idleCapabilities,
+    )
+    expect(request.scope).toEqual({ kind: 'drama_episode', id: 'episode-1' })
+    expect(request.refs).toEqual(refs)
   })
 })
 

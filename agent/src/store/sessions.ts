@@ -266,11 +266,15 @@ export class SessionsStore {
         const messageId = await ctx.newId();
         const selections = input.selectionsJson && input.selectionsJson.trim() !== '' ? input.selectionsJson : '[]';
         const skillIds = input.skillIdsJson && input.skillIdsJson.trim() !== '' ? input.skillIdsJson : '[]';
+        const skillVersions =
+          input.skillVersionsJson && input.skillVersionsJson.trim() !== ''
+            ? validateJsonText(input.skillVersionsJson, 'skillVersionsJson')
+            : '{}';
         await tx.run(
           `INSERT INTO agent_messages
-           (id, session_id, user_id, text, selections_json, model_id, reasoning_level, skill_ids_json, budget_microcredits,
+           (id, session_id, user_id, text, selections_json, model_id, reasoning_level, skill_ids_json, skill_versions_json, budget_microcredits,
             status, mode, revision, promoted, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           [
             messageId,
             sessionId,
@@ -280,6 +284,7 @@ export class SessionsStore {
             input.modelId ?? '',
             input.reasoningLevel ?? '',
             skillIds,
+            skillVersions,
             input.budgetMicrocredits ?? 0,
             'queued',
             input.mode ?? '',

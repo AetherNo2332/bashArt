@@ -80,6 +80,9 @@ type AgentWorkerLimits struct {
 	MaxToolCallsPerStep int   `json:"max_tool_calls_per_step,omitempty"`
 	MaxQueuePerSession  int   `json:"max_queue_per_session,omitempty"`
 	MaxQueuePerUser     int   `json:"max_queue_per_user,omitempty"`
+	// MaxReadCallsPerRun bounds the skill.file.read calls one agent run may
+	// spend. It is always serialized (default 20, policy range 1..200).
+	MaxReadCallsPerRun int `json:"max_read_calls_per_run"`
 }
 
 // AgentWorkerPlatformDeps is the closed dependency statement of the v1
@@ -191,6 +194,9 @@ func NewAgentWorkerPlatform(deps AgentWorkerPlatformDeps) (*AgentWorkerPlatform,
 	}
 	if limits.MaxQueuePerUser <= 0 {
 		limits.MaxQueuePerUser = agentgatewayapi.DefaultMaxQueuePerUser
+	}
+	if limits.MaxReadCallsPerRun <= 0 {
+		limits.MaxReadCallsPerRun = agentgatewayapi.DefaultMaxReadCallsPerRun
 	}
 	definitionID := strings.TrimSpace(deps.DefinitionID)
 	if definitionID == "" {
@@ -312,11 +318,13 @@ type agentWorkerToolView struct {
 // agentWorkerSkillView projects one resolved skill into the internal platform
 // profile response consumed by the Node worker.
 type agentWorkerSkillView struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	Version      string `json:"version,omitempty"`
-	Source       string `json:"source"`
-	Instructions string `json:"instructions"`
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Version      string   `json:"version,omitempty"`
+	VersionID    string   `json:"version_id"`
+	Files        []string `json:"files"`
+	Source       string   `json:"source"`
+	Instructions string   `json:"instructions"`
 }
 
 type agentWorkerProfileResponse struct {
@@ -348,44 +356,69 @@ type agentWorkerProfileRequest struct {
 	Scope       *agentWorkerScopeRef `json:"scope"`
 }
 
-// agentWorkerScopeEnabled is the closed list of scope types with a live
-// business tool/context provider on this platform.
+// agentWorkerScopeEnabled is the closed list of scope types the platform
+// serves. It is the only gate for profile scope resolution and invoke scope
+// admission; declared tool scopes still decide which tools each scope sees.
 func agentWorkerScopeEnabled(scopeType string) bool {
 	switch scopeType {
-	case "asset", "drama", "drama_episode":
+	case "platform", "asset", "canvas", "drama", "drama_episode":
 		return true
 	}
 	return false
 }
 
-// agentWorkerToolScopeMatches preserves the old authorized catalog rule: a
-// tool with no declared scope is a cross-scope capability; a drama work-scoped
-// tool also applies to drama_episode runs.
+// agentWorkerScopeUsable reports whether one requested scope names a live
+// platform scope. The platform scope is the owner's own platform workspace and
+// only "self" is valid; every other enabled scope needs an id.
+func agentWorkerScopeUsable(scope agentWorkerScopeRef) bool {
+	if !agentWorkerScopeEnabled(scope.Type) {
+		return false
+	}
+	if scope.Type == "platform" {
+		return scope.ID == "self"
+	}
+	return strings.TrimSpace(scope.ID) != ""
+}
+
+// agentWorkerToolScopeMatches reports whether a tool explicitly declares the
+// requested scope. Empty declared scopes are never a wildcard and a drama
+// work-scoped tool is not implicitly exposed to drama_episode runs.
 func agentWorkerToolScopeMatches(toolScopes []string, scopeType string) bool {
-	if len(toolScopes) == 0 {
-		return true
+	scopeType = strings.TrimSpace(scopeType)
+	if scopeType == "" {
+		return false
 	}
 	for _, scope := range toolScopes {
-		if scope == scopeType || (scopeType == "drama_episode" && scope == "drama") {
+		if strings.TrimSpace(scope) == scopeType {
 			return true
 		}
 	}
 	return false
 }
 
-// agentWorkerEffectiveScopes reports the scope types a tool is allowed under
-// for this profile response. A cross-scope tool (no declared scopes) is
-// reported as scoped to the requested effective scope; a drama work-scoped
-// tool also reports drama_episode because the old rule lets it run in episode
-// runs. The returned list always contains the requested scope type, so Node can
-// check membership without re-deriving the old inheritance rule, and the set
-// of tools disclosed is unchanged.
-func agentWorkerEffectiveScopes(declared []string, scopeType string) []string {
-	if len(declared) == 0 {
-		return []string{scopeType}
+// agentWorkerToolAllowedInScope applies the explicit scope declaration plus
+// the platform read-only rule: under the platform scope only tools that do not
+// write are exposed.
+func agentWorkerToolAllowedInScope(spec toolapi.Spec, scopeType string) bool {
+	scopeType = strings.TrimSpace(scopeType)
+	if !agentWorkerScopeEnabled(scopeType) {
+		return false
 	}
+	if !agentWorkerToolScopeMatches(spec.Scopes, scopeType) {
+		return false
+	}
+	if scopeType == "platform" && spec.Write {
+		return false
+	}
+	return true
+}
+
+// agentWorkerEffectiveScopes normalizes the scopes a tool explicitly declares.
+// It never synthesizes an undeclared scope and never treats an empty list as
+// a wildcard; an empty declaration stays empty.
+func agentWorkerEffectiveScopes(declared []string, _ string) []string {
 	seen := map[string]bool{}
-	out := make([]string, 0, len(declared)+1)
+	out := make([]string, 0, len(declared))
 	for _, scope := range declared {
 		scope = strings.TrimSpace(scope)
 		if scope == "" || seen[scope] {
@@ -393,10 +426,23 @@ func agentWorkerEffectiveScopes(declared []string, scopeType string) []string {
 		}
 		seen[scope] = true
 		out = append(out, scope)
-		if scope == "drama" && !seen["drama_episode"] {
-			seen["drama_episode"] = true
-			out = append(out, "drama_episode")
+	}
+	sort.Strings(out)
+	return out
+}
+
+// agentWorkerSkillFiles normalizes the resolved readable-file list for one
+// skill view: trimmed, unique, sorted and always a JSON array.
+func agentWorkerSkillFiles(files []string) []string {
+	seen := make(map[string]bool, len(files))
+	out := make([]string, 0, len(files))
+	for _, file := range files {
+		file = strings.TrimSpace(file)
+		if file == "" || seen[file] {
+			continue
 		}
+		seen[file] = true
+		out = append(out, file)
 	}
 	sort.Strings(out)
 	return out
@@ -524,9 +570,9 @@ func (h *AgentWorkerPlatform) serveAgentWorkerProfile(w http.ResponseWriter, r *
 		scopeEnabled = agentWorkerScopeEnabled(scope.Type)
 	}
 	tools := make([]agentWorkerToolView, 0)
-	if scopeEnabled && scope.Type != "platform" && h.catalog != nil {
+	if scopeEnabled && h.catalog != nil {
 		for _, spec := range h.catalog.Catalog() {
-			if !agentWorkerToolScopeMatches(spec.Scopes, scope.Type) {
+			if !agentWorkerToolAllowedInScope(spec, scope.Type) {
 				continue
 			}
 			tools = append(tools, agentWorkerToolViewFromSpec(spec, scope.Type))
@@ -562,6 +608,8 @@ func (h *AgentWorkerPlatform) serveAgentWorkerProfile(w http.ResponseWriter, r *
 				ID:           id,
 				Name:         name,
 				Version:      strings.TrimSpace(item.VersionLabel),
+				VersionID:    strings.TrimSpace(item.VersionID),
+				Files:        agentWorkerSkillFiles(item.Files),
 				Source:       strings.TrimSpace(item.Source),
 				Instructions: item.Instructions,
 			})
@@ -600,6 +648,9 @@ func (h *AgentWorkerPlatform) effectiveLimits(ctx context.Context) AgentWorkerLi
 	}
 	if pol.ContextWindow >= agentgatewayapi.MinContextWindow && pol.ContextWindow <= agentgatewayapi.MaxContextWindow {
 		limits.ContextWindow = pol.ContextWindow
+	}
+	if pol.MaxReadCallsPerRun >= agentgatewayapi.MinMaxReadCallsPerRun && pol.MaxReadCallsPerRun <= agentgatewayapi.MaxMaxReadCallsPerRun {
+		limits.MaxReadCallsPerRun = pol.MaxReadCallsPerRun
 	}
 	return limits
 }

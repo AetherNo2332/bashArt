@@ -7,6 +7,8 @@ import type {
   SkillPackageFile,
   SkillScope,
   SkillStatus,
+  SkillZipBundleInstallResult,
+  SkillZipBundlePreview,
 } from './types'
 
 export interface SkillListQuery {
@@ -59,6 +61,29 @@ export interface SkillsPorts {
     options?: { categoryId?: string | null; path?: string; name?: string; summary?: string },
     signal?: AbortSignal,
   ): Promise<{ skillId: string } | null>
+  /**
+   * 检查本地 ZIP 归档内的候选技能根（先 inspect 再安装，不做盲目单次上传）。
+   * 返回候选路径 / 名称 / 文件数 / 字节数 / 有效性 / 无效原因。
+   */
+  inspectSkillZipBundle(
+    file: File,
+    options?: { path?: string },
+    signal?: AbortSignal,
+  ): Promise<SkillZipBundlePreview>
+  /**
+   * 安装本地 ZIP 归档中选中的候选技能根（paths 取自 inspect 返回的候选 path）。
+   * 每个候选独立成功 / 失败，结果逐项返回，不因单项失败回滚其他项。
+   */
+  installSkillZipBundle(
+    file: File,
+    options: {
+      paths: readonly string[]
+      path?: string
+      categoryId?: string | null
+      tags?: readonly string[]
+    },
+    signal?: AbortSignal,
+  ): Promise<SkillZipBundleInstallResult>
   /** 编辑已有技能的元数据（名称 / 简介 / 分类）；未接入返回 false。 */
   updateSkill(
     skillId: string,

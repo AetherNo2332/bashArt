@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
-	"path/filepath"
 	"reflect"
 	"sort"
 	"testing"
@@ -20,7 +18,6 @@ import (
 	route "bashart/backend/foundation/toolcatalog"
 	agentcontextapi "bashart/backend/foundation/turncontext"
 	dramaapi "bashart/backend/modules/drama/api"
-	dramaagent "bashart/backend/modules/drama/surface/agent"
 )
 
 type agentWorkerFakeDramaReader struct{}
@@ -35,15 +32,16 @@ func (agentWorkerFakeDramaReader) EpisodeContext(context.Context, dramaapi.Calle
 	return dramaapi.EpisodeContext{}, nil
 }
 
-// agentWorkerRealCatalog builds the 4-tool catalog from the real Drama agent
-// provider, independent of the offline export helper.
+// agentWorkerRealCatalog builds the live 5-tool catalog from the real Drama
+// and skills agent providers, independent of the offline export helper.
 func agentWorkerRealCatalog(t *testing.T) *route.T {
 	t.Helper()
-	dramaProvider, err := dramaagent.New(dramaagent.Deps{Reader: agentWorkerFakeDramaReader{}})
+	providers, err := newAgentToolProviders(agentWorkerFakeDramaReader{},
+		withAgentSkillsProvider(&agentWorkerFakeSkills{}, newAgentWorkerTestOwners()))
 	if err != nil {
-		t.Fatalf("drama agent provider: %v", err)
+		t.Fatalf("agent tool providers: %v", err)
 	}
-	catalog, err := route.New(route.Deps{Providers: []toolapi.Provider{dramaProvider}})
+	catalog, err := route.New(route.Deps{Providers: providers})
 	if err != nil {
 		t.Fatalf("route.New: %v", err)
 	}
@@ -136,9 +134,9 @@ func normalizeAgentWorkerJSON(t *testing.T, raw json.RawMessage) any {
 }
 
 func TestAgentWorkerProfile_ToolCatalogParityWithOfflineSchema(t *testing.T) {
-	offlineBody, err := os.ReadFile(filepath.Join("..", "..", "agent", "harness", "TOOL_SCHEMA.json"))
+	offlineBody, offlineCount, err := ExportAgentToolSchema()
 	if err != nil {
-		t.Fatalf("read offline TOOL_SCHEMA.json: %v", err)
+		t.Fatalf("ExportAgentToolSchema: %v", err)
 	}
 	var offline struct {
 		Tools []struct {
@@ -154,8 +152,8 @@ func TestAgentWorkerProfile_ToolCatalogParityWithOfflineSchema(t *testing.T) {
 	if err := json.Unmarshal(offlineBody, &offline); err != nil {
 		t.Fatalf("decode offline schema: %v", err)
 	}
-	if len(offline.Tools) != 4 {
-		t.Fatalf("offline schema tools = %d, want 4", len(offline.Tools))
+	if offlineCount != 5 || len(offline.Tools) != 5 {
+		t.Fatalf("offline schema tools = %d/%d, want 5", offlineCount, len(offline.Tools))
 	}
 	offlineByName := map[string]int{}
 	for i, tool := range offline.Tools {
@@ -166,14 +164,18 @@ func TestAgentWorkerProfile_ToolCatalogParityWithOfflineSchema(t *testing.T) {
 	}
 
 	catalog := agentWorkerRealCatalog(t)
-	if got := len(catalog.Catalog()); got != 4 {
-		t.Fatalf("live catalog size = %d, want 4", got)
+	if got := len(catalog.Catalog()); got != 5 {
+		t.Fatalf("live catalog size = %d, want 5", got)
 	}
 	env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{catalog: catalog})
 
 	checkTools := func(t *testing.T, scope string, wantNames []string) *agentWorkerProfileWire {
 		t.Helper()
-		wire := env.profile(agentWorkerTestOwner, scope, "target-1")
+		scopeID := "target-1"
+		if scope == "platform" {
+			scopeID = "self"
+		}
+		wire := env.profile(agentWorkerTestOwner, scope, scopeID)
 		if !wire.OwnerActive || !wire.ScopeEnabled {
 			t.Fatalf("scope %s: owner_active=%v scope_enabled=%v", scope, wire.OwnerActive, wire.ScopeEnabled)
 		}
@@ -221,33 +223,41 @@ func TestAgentWorkerProfile_ToolCatalogParityWithOfflineSchema(t *testing.T) {
 			if !scopeAllowed {
 				t.Fatalf("tool %s scopes %v do not include requested scope %q", tool.Name, tool.Scopes, scope)
 			}
+			if tool.Name == "skill.file.read" {
+				if !reflect.DeepEqual(tool.Scopes, []string{"canvas", "drama", "drama_episode", "platform"}) {
+					t.Fatalf("skill.file.read scopes = %v, want explicit [canvas drama drama_episode platform]", tool.Scopes)
+				}
+			} else if !reflect.DeepEqual(tool.Scopes, []string{"drama", "drama_episode"}) {
+				t.Fatalf("drama tool %s scopes = %v, want [drama drama_episode]", tool.Name, tool.Scopes)
+			}
 		}
 		return wire
 	}
 
 	dramaNames := []string{"drama.episode.list", "drama.episode.read", "drama.shot.list", "drama.work.list"}
+	dramaScopeNames := append(append([]string(nil), dramaNames...), "skill.file.read")
 	sort.Strings(dramaNames)
+	sort.Strings(dramaScopeNames)
 
 	t.Run("asset_scope_discloses_no_drama_tools", func(t *testing.T) {
 		checkTools(t, "asset", nil)
 	})
-	t.Run("drama_scope_is_exactly_all_four_tools", func(t *testing.T) {
-		wire := checkTools(t, "drama", dramaNames)
-		for _, tool := range wire.Tools {
-			if !reflect.DeepEqual(tool.Scopes, []string{"drama", "drama_episode"}) {
-				t.Fatalf("drama tool %s scopes = %v", tool.Name, tool.Scopes)
-			}
+	t.Run("canvas_scope_discloses_only_skill_file_read", func(t *testing.T) {
+		checkTools(t, "canvas", []string{"skill.file.read"})
+	})
+	t.Run("platform_self_discloses_only_read_only_skill_file_read", func(t *testing.T) {
+		wire := checkTools(t, "platform", []string{"skill.file.read"})
+		if wire.Tools[0].Write {
+			t.Fatalf("platform disclosed a write tool: %+v", wire.Tools[0])
 		}
+	})
+	t.Run("drama_scope_is_exactly_all_four_tools", func(t *testing.T) {
+		checkTools(t, "drama", dramaScopeNames)
 	})
 	t.Run("drama_episode_scope_is_exactly_all_four_tools", func(t *testing.T) {
-		wire := checkTools(t, "drama_episode", dramaNames)
-		for _, tool := range wire.Tools {
-			if !reflect.DeepEqual(tool.Scopes, []string{"drama", "drama_episode"}) {
-				t.Fatalf("drama tool %s scopes = %v", tool.Name, tool.Scopes)
-			}
-		}
+		checkTools(t, "drama_episode", dramaScopeNames)
 	})
-	t.Run("profile_is_deterministic_and_has_only_the_four_registered_tools", func(t *testing.T) {
+	t.Run("profile_is_deterministic_and_has_only_the_five_registered_tools", func(t *testing.T) {
 		firstBody := env.do(agentgateway.PlatformBasePath+"/profile", env.headers(agentWorkerTestOwner),
 			map[string]any{"owner_user_id": agentWorkerTestOwner, "scope": map[string]any{"type": "drama", "id": "work-1"}})
 		secondBody := env.do(agentgateway.PlatformBasePath+"/profile", env.headers(agentWorkerTestOwner),
@@ -266,7 +276,7 @@ func TestAgentWorkerProfile_ModelsLimitsAndOwnerState(t *testing.T) {
 		if !wire.OwnerActive || !wire.ScopeEnabled {
 			t.Fatalf("owner_active=%v scope_enabled=%v", wire.OwnerActive, wire.ScopeEnabled)
 		}
-		if want := (AgentWorkerLimits{MaxSteps: 12, MaxTokensPerStep: 4096, MaxCostMicrocredits: 50000, ContextWindow: 131072, MaxToolCallsPerStep: 8, MaxQueuePerSession: 10, MaxQueuePerUser: 20}); wire.Limits != want {
+		if want := (AgentWorkerLimits{MaxSteps: 12, MaxTokensPerStep: 4096, MaxCostMicrocredits: 50000, ContextWindow: 131072, MaxToolCallsPerStep: 8, MaxQueuePerSession: 10, MaxQueuePerUser: 20, MaxReadCallsPerRun: 20}); wire.Limits != want {
 			t.Fatalf("default limits = %+v, want %+v", wire.Limits, want)
 		}
 		if len(wire.Models) != 2 || wire.Models[0].ID != "model-a" || wire.Models[1].ID != "model-b" {
@@ -283,7 +293,7 @@ func TestAgentWorkerProfile_ModelsLimitsAndOwnerState(t *testing.T) {
 			MaxSteps: 5, MaxTokensPerStep: 512, MaxCostMicrocredits: 999, ContextWindow: 8192,
 		}})
 		wire := env.profile(agentWorkerTestOwner, "drama", "work-1")
-		if want := (AgentWorkerLimits{MaxSteps: 5, MaxTokensPerStep: 512, MaxCostMicrocredits: 999, ContextWindow: 8192, MaxToolCallsPerStep: 8, MaxQueuePerSession: 10, MaxQueuePerUser: 20}); wire.Limits != want {
+		if want := (AgentWorkerLimits{MaxSteps: 5, MaxTokensPerStep: 512, MaxCostMicrocredits: 999, ContextWindow: 8192, MaxToolCallsPerStep: 8, MaxQueuePerSession: 10, MaxQueuePerUser: 20, MaxReadCallsPerRun: 20}); wire.Limits != want {
 			t.Fatalf("configured limits = %+v, want %+v", wire.Limits, want)
 		}
 		if wire.Models[0].ContextWindow != 0 || wire.Models[0].MaxOutputTokens != 0 {
@@ -302,12 +312,13 @@ func TestAgentWorkerProfile_ModelsLimitsAndOwnerState(t *testing.T) {
 				MaxTokensPerStep:    2048,
 				MaxCostMicrocredits: 123456,
 				ContextWindow:       262144,
+				MaxReadCallsPerRun:  37,
 			}
 		}
 		wire := env.profile(agentWorkerTestOwner, "asset", "asset-1")
 		want := AgentWorkerLimits{
 			MaxSteps: 20, MaxTokensPerStep: 2048, MaxCostMicrocredits: 123456, ContextWindow: 262144,
-			MaxToolCallsPerStep: 4, MaxQueuePerSession: 3, MaxQueuePerUser: 7,
+			MaxToolCallsPerStep: 4, MaxQueuePerSession: 3, MaxQueuePerUser: 7, MaxReadCallsPerRun: 37,
 		}
 		if wire.Limits != want {
 			t.Fatalf("policy-overridden limits = %+v, want %+v", wire.Limits, want)
@@ -322,7 +333,7 @@ func TestAgentWorkerProfile_ModelsLimitsAndOwnerState(t *testing.T) {
 		env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{})
 		baseWant := AgentWorkerLimits{
 			MaxSteps: 12, MaxTokensPerStep: 4096, MaxCostMicrocredits: 50000, ContextWindow: 131072,
-			MaxToolCallsPerStep: 8, MaxQueuePerSession: 10, MaxQueuePerUser: 20,
+			MaxToolCallsPerStep: 8, MaxQueuePerSession: 10, MaxQueuePerUser: 20, MaxReadCallsPerRun: 20,
 		}
 		cases := []struct {
 			name   string
@@ -333,17 +344,18 @@ func TestAgentWorkerProfile_ModelsLimitsAndOwnerState(t *testing.T) {
 			{"above_ceiling", agentgatewayapi.AgentPolicy{
 				MaxStepsPerTurn: 101, MaxToolCallsPerStep: 65, MaxQueuePerSession: 101, MaxQueuePerUser: 201,
 				MaxTokensPerStep: 131073, MaxCostMicrocredits: 1_000_000_001, ContextWindow: 4_194_305,
+				MaxReadCallsPerRun: 201,
 			}, baseWant},
 			{"below_floor", agentgatewayapi.AgentPolicy{
 				MaxStepsPerTurn: -1, MaxToolCallsPerStep: -1, MaxQueuePerSession: -1, MaxQueuePerUser: -1,
-				MaxTokensPerStep: -1, MaxCostMicrocredits: -1, ContextWindow: -1,
+				MaxTokensPerStep: -1, MaxCostMicrocredits: -1, ContextWindow: -1, MaxReadCallsPerRun: -1,
 			}, baseWant},
 			{"valid_mixed_with_ignored", agentgatewayapi.AgentPolicy{
 				MaxStepsPerTurn: 15, MaxToolCallsPerStep: 65, MaxTokensPerStep: 1000,
-				MaxCostMicrocredits: -1, ContextWindow: 32768,
+				MaxCostMicrocredits: -1, ContextWindow: 32768, MaxReadCallsPerRun: 55,
 			}, AgentWorkerLimits{
 				MaxSteps: 15, MaxTokensPerStep: 1000, MaxCostMicrocredits: 50000, ContextWindow: 32768,
-				MaxToolCallsPerStep: 8, MaxQueuePerSession: 10, MaxQueuePerUser: 20,
+				MaxToolCallsPerStep: 8, MaxQueuePerSession: 10, MaxQueuePerUser: 20, MaxReadCallsPerRun: 55,
 			}},
 		}
 		for _, tc := range cases {
@@ -356,9 +368,47 @@ func TestAgentWorkerProfile_ModelsLimitsAndOwnerState(t *testing.T) {
 			})
 		}
 	})
+	t.Run("read_call_limits_bounds_and_fallback", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			limits AgentWorkerLimits
+			policy agentgatewayapi.AgentPolicy
+			want   int
+		}{
+			{"default_zero_limits", AgentWorkerLimits{}, agentgatewayapi.AgentPolicy{}, 20},
+			{"negative_configured_defaults", AgentWorkerLimits{MaxReadCallsPerRun: -5}, agentgatewayapi.AgentPolicy{}, 20},
+			{"configured_override_without_policy", AgentWorkerLimits{MaxReadCallsPerRun: 45}, agentgatewayapi.AgentPolicy{}, 45},
+			{"configured_override_zero_policy_keeps", AgentWorkerLimits{MaxReadCallsPerRun: 45}, agentgatewayapi.AgentPolicy{MaxReadCallsPerRun: 0}, 45},
+			{"old_policy_row_missing_field_keeps_default", AgentWorkerLimits{}, agentgatewayapi.AgentPolicy{}, 20},
+			{"policy_lower_bound", AgentWorkerLimits{}, agentgatewayapi.AgentPolicy{MaxReadCallsPerRun: 1}, 1},
+			{"policy_upper_bound", AgentWorkerLimits{}, agentgatewayapi.AgentPolicy{MaxReadCallsPerRun: 200}, 200},
+			{"policy_above_range_ignored", AgentWorkerLimits{}, agentgatewayapi.AgentPolicy{MaxReadCallsPerRun: 201}, 20},
+			{"policy_negative_ignored", AgentWorkerLimits{}, agentgatewayapi.AgentPolicy{MaxReadCallsPerRun: -1}, 20},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{limits: tc.limits})
+				env.handler.policy = func(context.Context) agentgatewayapi.AgentPolicy { return tc.policy }
+				wire := env.profile(agentWorkerTestOwner, "asset", "asset-1")
+				if wire.Limits.MaxReadCallsPerRun != tc.want {
+					t.Fatalf("max_read_calls_per_run = %d, want %d", wire.Limits.MaxReadCallsPerRun, tc.want)
+				}
+				raw, err := json.Marshal(wire.Limits)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var decoded map[string]json.RawMessage
+				if err := json.Unmarshal(raw, &decoded); err != nil {
+					t.Fatal(err)
+				}
+				if _, ok := decoded["max_read_calls_per_run"]; !ok {
+					t.Fatalf("limits JSON omitted max_read_calls_per_run: %s", raw)
+				}
+			})
+		}
+	})
 	t.Run("unknown_scope_type_returns_scope_disabled_and_no_tools", func(t *testing.T) {
 		env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{})
-		wire := env.profile(agentWorkerTestOwner, "canvas", "canvas-1")
+		wire := env.profile(agentWorkerTestOwner, "workbench", "wb-1")
 		if !wire.OwnerActive || wire.ScopeEnabled {
 			t.Fatalf("owner_active=%v scope_enabled=%v, want true/false", wire.OwnerActive, wire.ScopeEnabled)
 		}
@@ -369,7 +419,7 @@ func TestAgentWorkerProfile_ModelsLimitsAndOwnerState(t *testing.T) {
 			t.Fatalf("disabled scope returned models = %+v", wire.Models)
 		}
 		rec := env.do(agentgateway.PlatformBasePath+"/profile", env.headers(agentWorkerTestOwner),
-			map[string]any{"owner_user_id": agentWorkerTestOwner, "scope": map[string]any{"type": "canvas", "id": "canvas-1"}})
+			map[string]any{"owner_user_id": agentWorkerTestOwner, "scope": map[string]any{"type": "workbench", "id": "wb-1"}})
 		var raw map[string]json.RawMessage
 		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
 			t.Fatal(err)
@@ -418,14 +468,20 @@ func TestAgentWorkerProfile_ModelsLimitsAndOwnerState(t *testing.T) {
 		requireAgentWorkerError(t, env.do(path, headers, map[string]any{"owner_user_id": agentWorkerTestOwner, "scope": map[string]any{"type": "asset", "id": "asset-1"}}), http.StatusUpgradeRequired, "contract_version_unsupported")
 	})
 	t.Run("profile_reads_only_the_live_catalog", func(t *testing.T) {
-		// A catalog with one registered read tool must disclose exactly that
-		// tool; the profile never injects a hardcoded catalog of its own.
-		onlyRead := []toolapi.Spec{{Name: "test.tool.read", Version: 1, Surfaces: []string{"agent"}, InputSchema: agentWorkerTestInputSchema(),
+		// A catalog with one registered read tool explicitly scoped to drama
+		// must disclose exactly that tool; the profile never injects a
+		// hardcoded catalog of its own.
+		onlyRead := []toolapi.Spec{{Name: "test.tool.read", Version: 1, Surfaces: []string{"agent"}, Scopes: []string{"drama"}, InputSchema: agentWorkerTestInputSchema(),
 			Write: false, Approval: toolapi.ApprovalNone, Cost: toolapi.CostHint{Unit: "none"}}}
 		env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{toolSpecs: onlyRead})
 		wire := env.profile(agentWorkerTestOwner, "drama", "work-1")
 		if len(wire.Tools) != 1 || wire.Tools[0].Name != "test.tool.read" {
 			t.Fatalf("profile tools = %+v, want only the live test.tool.read", wire.Tools)
+		}
+		// The same no-longer-declared tool is not exposed to another scope.
+		other := env.profile(agentWorkerTestOwner, "canvas", "canvas-1")
+		if len(other.Tools) != 0 {
+			t.Fatalf("explicit drama tool leaked into canvas profile: %+v", other.Tools)
 		}
 	})
 }
@@ -464,7 +520,7 @@ func TestNewAgentWorkerPlatform_ValidatesDeps(t *testing.T) {
 	if err != nil || handler == nil {
 		t.Fatalf("NewAgentWorkerPlatform valid: handler=%v err=%v", handler, err)
 	}
-	if handler.limits != (AgentWorkerLimits{MaxSteps: 12, MaxTokensPerStep: 4096, MaxCostMicrocredits: 50000, ContextWindow: 131072, MaxToolCallsPerStep: 8, MaxQueuePerSession: 10, MaxQueuePerUser: 20}) {
+	if handler.limits != (AgentWorkerLimits{MaxSteps: 12, MaxTokensPerStep: 4096, MaxCostMicrocredits: 50000, ContextWindow: 131072, MaxToolCallsPerStep: 8, MaxQueuePerSession: 10, MaxQueuePerUser: 20, MaxReadCallsPerRun: 20}) {
 		t.Fatalf("default limits = %+v", handler.limits)
 	}
 	if handler.definitionID != "platform.agent" || handler.definitionVersion != 1 {
@@ -477,38 +533,42 @@ func TestNewAgentWorkerPlatform_ValidatesDeps(t *testing.T) {
 	var _ = operations.StatusIntent
 }
 
-func TestAgentWorkerProfile_PlatformSelfHasNoBusinessTools(t *testing.T) {
-	crossScope := toolapi.Spec{
-		Name: "test.tool.cross", Version: 1, Surfaces: []string{"agent"},
-		InputSchema: agentWorkerTestInputSchema(), Write: false,
-		Approval: toolapi.ApprovalNone, Cost: toolapi.CostHint{Unit: "none"},
+func TestAgentWorkerProfile_PlatformSelfExposesOnlyExplicitReadOnlyTools(t *testing.T) {
+	specs := []toolapi.Spec{
+		{Name: "test.platform.read", Version: 1, Surfaces: []string{"agent"}, Scopes: []string{"platform"},
+			InputSchema: agentWorkerTestInputSchema(), Write: false, Approval: toolapi.ApprovalNone, Cost: toolapi.CostHint{Unit: "none"}},
+		{Name: "test.platform.write", Version: 1, Surfaces: []string{"agent"}, Scopes: []string{"platform"},
+			InputSchema: agentWorkerTestInputSchema(), Write: true, Approval: toolapi.ApprovalAlways, Cost: toolapi.CostHint{Unit: "none"}},
+		{Name: "test.tool.cross", Version: 1, Surfaces: []string{"agent"},
+			InputSchema: agentWorkerTestInputSchema(), Write: false, Approval: toolapi.ApprovalNone, Cost: toolapi.CostHint{Unit: "none"}},
+		{Name: "test.canvas.only", Version: 1, Surfaces: []string{"agent"}, Scopes: []string{"canvas"},
+			InputSchema: agentWorkerTestInputSchema(), Write: false, Approval: toolapi.ApprovalNone, Cost: toolapi.CostHint{Unit: "none"}},
 	}
-	env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{toolSpecs: []toolapi.Spec{crossScope}})
+	env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{toolSpecs: specs})
 
 	wire := env.profile(agentWorkerTestOwner, "platform", "self")
 	if !wire.OwnerActive || !wire.ScopeEnabled {
 		t.Fatalf("platform/self owner_active=%v scope_enabled=%v, want true/true", wire.OwnerActive, wire.ScopeEnabled)
 	}
-	if len(wire.Tools) != 0 {
-		t.Fatalf("platform/self returned business tools: %+v", wire.Tools)
+	if len(wire.Tools) != 1 || wire.Tools[0].Name != "test.platform.read" {
+		t.Fatalf("platform/self tools = %+v, want only explicit read-only test.platform.read", wire.Tools)
+	}
+	if wire.Tools[0].Write || !reflect.DeepEqual(wire.Tools[0].Scopes, []string{"platform"}) {
+		t.Fatalf("platform/self tool view = %+v", wire.Tools[0])
 	}
 	if len(wire.Models) != 2 {
 		t.Fatalf("platform/self models = %+v, want 2 text models", wire.Models)
 	}
 
-	rec := env.do(agentgateway.PlatformBasePath+"/profile", env.headers(agentWorkerTestOwner),
-		map[string]any{"owner_user_id": agentWorkerTestOwner, "scope": map[string]any{"type": "platform", "id": "self"}})
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
-		t.Fatal(err)
-	}
-	if string(raw["tools"]) != "[]" {
-		t.Fatalf("platform/self tools JSON = %s, want []", raw["tools"])
-	}
-
 	wrong := env.profile(agentWorkerTestOwner, "platform", "other")
 	if !wrong.OwnerActive || wrong.ScopeEnabled || len(wrong.Tools) != 0 {
 		t.Fatalf("platform/other owner_active=%v scope_enabled=%v tools=%d, want true/false/0", wrong.OwnerActive, wrong.ScopeEnabled, len(wrong.Tools))
+	}
+
+	// Explicit canvas tools appear under canvas, never under platform.
+	canvasWire := env.profile(agentWorkerTestOwner, "canvas", "canvas-1")
+	if !canvasWire.ScopeEnabled || len(canvasWire.Tools) != 1 || canvasWire.Tools[0].Name != "test.canvas.only" {
+		t.Fatalf("canvas tools = %+v, want only test.canvas.only", canvasWire.Tools)
 	}
 }
 
@@ -622,6 +682,7 @@ func TestAgentPolicySettingSpec_DefaultAndRangeValidation(t *testing.T) {
 			MaxTokensPerStep:    agentgatewayapi.DefaultMaxTokensPerStep,
 			MaxCostMicrocredits: agentgatewayapi.DefaultMaxCostMicrocredits,
 			ContextWindow:       agentgatewayapi.DefaultContextWindow,
+			MaxReadCallsPerRun:  agentgatewayapi.DefaultMaxReadCallsPerRun,
 		}
 		var decoded agentgatewayapi.AgentPolicy
 		if err := json.Unmarshal(spec.Default, &decoded); err != nil {
@@ -645,6 +706,7 @@ func TestAgentPolicySettingSpec_DefaultAndRangeValidation(t *testing.T) {
 			{"max_tokens_per_step", agentgatewayapi.MinMaxTokensPerStep, agentgatewayapi.MaxMaxTokensPerStep},
 			{"max_cost_microcredits", agentgatewayapi.MinMaxCostMicrocredits, agentgatewayapi.MaxMaxCostMicrocredits},
 			{"context_window", agentgatewayapi.MinContextWindow, agentgatewayapi.MaxContextWindow},
+			{"max_read_calls_per_run", agentgatewayapi.MinMaxReadCallsPerRun, agentgatewayapi.MaxMaxReadCallsPerRun},
 		}
 		for _, field := range fields {
 			for _, valid := range []int64{field.min, field.max} {
@@ -683,6 +745,10 @@ func TestAgentPolicySettingSpec_DefaultAndRangeValidation(t *testing.T) {
 			`{"max_tokens_per_step":4096.5}`,
 			`{"max_cost_microcredits":50000.5}`,
 			`{"max_cost_microcredits":"50000"}`,
+			`{"max_read_calls_per_run":"20"}`,
+			`{"max_read_calls_per_run":20.5}`,
+			`{"max_read_calls_per_run":-1}`,
+			`{"max_read_calls_per_run":201}`,
 			`{"max_steps_per_turn":12`,
 		} {
 			if err := spec.Validate(json.RawMessage(raw)); err == nil {

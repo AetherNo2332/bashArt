@@ -19,7 +19,8 @@ func wirePlatformAgentProviders(p *Platform) error {
 	if p == nil || p.Drama == nil {
 		return fmt.Errorf("assembly: platform Drama is required for Agent providers")
 	}
-	providers, err := newAgentToolProviders(p.Drama)
+	providers, err := newAgentToolProviders(p.Drama,
+		withAgentSkillsProvider(p.Workbench.Slice1.Skills, p.Workbench.Slice1.Identity))
 	if err != nil {
 		return fmt.Errorf("assembly: %w", err)
 	}

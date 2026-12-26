@@ -188,6 +188,8 @@ export function useAgentConversation(args: {
   declaration: AgentPanelDeclaration | null
   /** 业务域目标对象 id；缺省时回落到声明的 scope.id（例如画布路由的 canvasId）。 */
   scopeId?: string
+  /** 页面级固定定位选择项（bindings.selections）：随每次发送并入 refs。 */
+  selections?: readonly RefSelection[]
   /** 注入独立 store（整页工作区）；缺省沿用全局单例（悬浮面板）。 */
   store?: AgentStoreApi
   /** 删除或归档当前激活会话成功后的可选回调（整页壳用于回跳 /agent/new）。 */
@@ -875,9 +877,10 @@ export function useAgentConversation(args: {
     if (!adapter) return
     const selection: AgentSelection = {
       mode,
-      refs: buildSkillRefs(state.skillIds, state.skills),
+      refs: [...(args.selections ?? []), ...buildSkillRefs(state.skillIds, state.skills)],
       prompt,
       scopeId: args.scopeId ?? declarationRef.current?.scope.id,
+      scopeKind: declarationRef.current?.scope.kind,
       modelId: state.modelId,
       reasoningLevel: state.reasoningLevel,
     }
@@ -1142,9 +1145,10 @@ export function useAgentConversation(args: {
     const state = conversationStore.getState()
     const selection: AgentSelection = {
       mode: 'interject',
-      refs: buildSkillRefs(state.skillIds, state.skills),
+      refs: [...(args.selections ?? []), ...buildSkillRefs(state.skillIds, state.skills)],
       prompt: reasonText,
       scopeId: args.scopeId ?? declarationRef.current?.scope.id,
+      scopeKind: declarationRef.current?.scope.kind,
       modelId: state.modelId,
       reasoningLevel: state.reasoningLevel,
     }

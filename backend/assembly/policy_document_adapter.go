@@ -37,7 +37,7 @@ func capabilityPolicySettingSpecs() []policysettingsapi.KeySpec {
 			Key:     agentgatewayapi.KeyAgentPolicy,
 			Kind:    "json",
 			Owner:   "agentgateway",
-			Default: json.RawMessage(`{"max_steps_per_turn":12,"max_tool_calls_per_step":8,"max_queue_per_session":10,"max_queue_per_user":20,"max_tokens_per_step":4096,"max_cost_microcredits":50000,"context_window":131072}`),
+			Default: json.RawMessage(`{"max_steps_per_turn":12,"max_tool_calls_per_step":8,"max_queue_per_session":10,"max_queue_per_user":20,"max_tokens_per_step":4096,"max_cost_microcredits":50000,"context_window":131072,"max_read_calls_per_run":20}`),
 			Validate: func(raw json.RawMessage) error {
 				trimmed := bytes.TrimSpace(raw)
 				if len(trimmed) == 0 || trimmed[0] != '{' {
@@ -58,6 +58,7 @@ func capabilityPolicySettingSpecs() []policysettingsapi.KeySpec {
 					{"max_tokens_per_step", int64(doc.MaxTokensPerStep), int64(agentgatewayapi.MinMaxTokensPerStep), int64(agentgatewayapi.MaxMaxTokensPerStep)},
 					{"max_cost_microcredits", doc.MaxCostMicrocredits, agentgatewayapi.MinMaxCostMicrocredits, agentgatewayapi.MaxMaxCostMicrocredits},
 					{"context_window", int64(doc.ContextWindow), int64(agentgatewayapi.MinContextWindow), int64(agentgatewayapi.MaxContextWindow)},
+					{"max_read_calls_per_run", int64(doc.MaxReadCallsPerRun), int64(agentgatewayapi.MinMaxReadCallsPerRun), int64(agentgatewayapi.MaxMaxReadCallsPerRun)},
 				}
 				for _, c := range checks {
 					if c.val != 0 && (c.val < c.min || c.val > c.max) {

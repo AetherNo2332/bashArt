@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 
@@ -19,6 +20,13 @@ type agentWorkerFakeSkills struct {
 	lastScope string
 	snap      skillsapi.ResolvedSkillsSnapshot
 	err       error
+
+	fileCalls     int
+	lastPrincipal identityapi.Principal
+	lastSkillID   string
+	lastVersionID string
+	files         skillsapi.SaveSkillFilesResult
+	filesErr      error
 }
 
 func (f *agentWorkerFakeSkills) ResolveSkills(_ context.Context, _ identityapi.Principal, scope string) (skillsapi.ResolvedSkillsSnapshot, error) {
@@ -27,6 +35,19 @@ func (f *agentWorkerFakeSkills) ResolveSkills(_ context.Context, _ identityapi.P
 		return skillsapi.ResolvedSkillsSnapshot{}, f.err
 	}
 	return f.snap, nil
+}
+
+// ReadSkillVersionFiles makes the fake satisfy the skills-owned skill.file.read
+// reader seam as well, so the same fake can drive /profile and /tools/invoke.
+func (f *agentWorkerFakeSkills) ReadSkillVersionFiles(_ context.Context, principal identityapi.Principal, skillID, versionID string) (skillsapi.SaveSkillFilesResult, error) {
+	f.fileCalls++
+	f.lastPrincipal = principal
+	f.lastSkillID = skillID
+	f.lastVersionID = versionID
+	if f.filesErr != nil {
+		return skillsapi.SaveSkillFilesResult{}, f.filesErr
+	}
+	return f.files, nil
 }
 
 func TestAgentWorkerProfile_ProjectsSkillsByExactScope(t *testing.T) {
@@ -39,12 +60,15 @@ func TestAgentWorkerProfile_ProjectsSkillsByExactScope(t *testing.T) {
 					SkillID:      "sk-def",
 					Name:         "Default Skill",
 					VersionLabel: "v2",
+					VersionID:    "ver-def",
+					Files:        []string{"refs/b.md", "SKILL.md", "refs/a.md", "SKILL.md"},
 					Source:       skillsapi.ResolvedSourceDefault,
 					Instructions: "Always be concise.",
 				},
 				{
 					SkillID:      "sk-user",
 					Name:         "User Skill",
+					VersionID:    "ver-user",
 					Source:       skillsapi.ResolvedSourceUser,
 					Instructions: "Prefer storyboard shots.",
 				},
@@ -84,11 +108,13 @@ func TestAgentWorkerProfile_ProjectsSkillsByExactScope(t *testing.T) {
 	var got struct {
 		ScopeEnabled bool `json:"scope_enabled"`
 		Skills       []struct {
-			ID           string `json:"id"`
-			Name         string `json:"name"`
-			Version      string `json:"version"`
-			Source       string `json:"source"`
-			Instructions string `json:"instructions"`
+			ID           string   `json:"id"`
+			Name         string   `json:"name"`
+			Version      string   `json:"version"`
+			VersionID    string   `json:"version_id"`
+			Files        []string `json:"files"`
+			Source       string   `json:"source"`
+			Instructions string   `json:"instructions"`
 		} `json:"skills"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
@@ -97,11 +123,33 @@ func TestAgentWorkerProfile_ProjectsSkillsByExactScope(t *testing.T) {
 	if !got.ScopeEnabled || len(got.Skills) != 2 {
 		t.Fatalf("got = %+v", got)
 	}
-	if got.Skills[0].ID != "sk-def" || got.Skills[0].Source != "default" || got.Skills[0].Version != "v2" || got.Skills[0].Instructions != "Always be concise." {
+	if got.Skills[0].ID != "sk-def" || got.Skills[0].Source != "default" || got.Skills[0].Version != "v2" ||
+		got.Skills[0].VersionID != "ver-def" || got.Skills[0].Instructions != "Always be concise." {
 		t.Fatalf("skill[0] = %+v", got.Skills[0])
 	}
-	if got.Skills[1].ID != "sk-user" || got.Skills[1].Source != "user" {
+	if want := []string{"SKILL.md", "refs/a.md", "refs/b.md"}; !reflect.DeepEqual(got.Skills[0].Files, want) {
+		t.Fatalf("skill[0] files = %v, want sorted unique %v", got.Skills[0].Files, want)
+	}
+	if got.Skills[1].ID != "sk-user" || got.Skills[1].Source != "user" || got.Skills[1].VersionID != "ver-user" {
 		t.Fatalf("skill[1] = %+v", got.Skills[1])
+	}
+	if got.Skills[1].Files == nil || len(got.Skills[1].Files) != 0 {
+		t.Fatalf("skill[1] files = %#v, want empty non-nil array", got.Skills[1].Files)
+	}
+	var raw struct {
+		Skills []map[string]json.RawMessage `json:"skills"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if string(raw.Skills[1]["files"]) != "[]" {
+		t.Fatalf("skill[1] files JSON = %s, want []", raw.Skills[1]["files"])
+	}
+	if _, ok := raw.Skills[0]["version_id"]; !ok {
+		t.Fatalf("skill[0] response is missing version_id: %s", rec.Body.String())
+	}
+	if _, ok := raw.Skills[1]["instructions"]; !ok {
+		t.Fatalf("skill[1] response is missing runtime instructions: %s", rec.Body.String())
 	}
 
 	// Resolver error fails closed with 503 unavailable.
@@ -109,5 +157,64 @@ func TestAgentWorkerProfile_ProjectsSkillsByExactScope(t *testing.T) {
 	errRec := doProfile()
 	if errRec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("resolver failure status=%d body=%s, want 503", errRec.Code, errRec.Body.String())
+	}
+}
+
+func TestAgentWorkerProfile_SkillsResolvePerRequestedScope(t *testing.T) {
+	cases := []struct {
+		name      string
+		scopeType string
+		scopeID   string
+		wantScope string
+		enabled   bool
+	}{
+		{"platform_self", "platform", "self", skillsapi.DefaultScopePlatform, true},
+		{"canvas", "canvas", "canvas-1", skillsapi.DefaultScopeCanvas, true},
+		{"drama", "drama", "work-1", skillsapi.DefaultScopeDrama, true},
+		{"drama_episode", "drama_episode", "episode-1", skillsapi.DefaultScopeDrama, true},
+		{"asset", "asset", "asset-1", skillsapi.DefaultScopeGlobal, true},
+		{"unknown_scope", "workbench", "wb-1", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{})
+			fake := &agentWorkerFakeSkills{snap: skillsapi.ResolvedSkillsSnapshot{Scope: tc.wantScope}}
+			handler, err := NewAgentWorkerPlatform(AgentWorkerPlatformDeps{
+				ServiceToken: agentWorkerTestServiceToken, DelegationKey: agentWorkerTestDelegationKey, ApprovalKey: agentWorkerTestApprovalKey,
+				Now: func() time.Time { return *env.clock }, ClockSkew: agentgateway.DefaultClockSkew,
+				Catalog: env.catalog, Models: env.models, Owners: env.owners, Skills: fake,
+				Journal:       env.journal,
+				VerifyControl: func(context.Context, string, string, AgentWorkerControlRef) error { return nil },
+			})
+			if err != nil {
+				t.Fatalf("NewAgentWorkerPlatform: %v", err)
+			}
+			payload, _ := json.Marshal(map[string]any{"owner_user_id": agentWorkerTestOwner, "scope": map[string]any{"type": tc.scopeType, "id": tc.scopeID}})
+			req := httptest.NewRequest(http.MethodPost, agentgateway.PlatformBasePath+"/profile", bytes.NewReader(payload))
+			for k, v := range env.headers(agentWorkerTestOwner) {
+				req.Header.Set(k, v)
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			var got struct {
+				ScopeEnabled bool `json:"scope_enabled"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.ScopeEnabled != tc.enabled {
+				t.Fatalf("scope_enabled = %v, want %v", got.ScopeEnabled, tc.enabled)
+			}
+			if tc.enabled {
+				if fake.lastScope != tc.wantScope {
+					t.Fatalf("resolved skills scope = %q, want %q", fake.lastScope, tc.wantScope)
+				}
+			} else if fake.lastScope != "" {
+				t.Fatalf("disabled scope resolved skills with %q", fake.lastScope)
+			}
+		})
 	}
 }

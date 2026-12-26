@@ -1425,4 +1425,48 @@ describe('createAgentCapabilityPorts', () => {
       selections: [],
     })
   })
+
+  test('short drama episode: send scope=drama_episode, work locator becomes wire selection, skills stay in skill_ids', async () => {
+    const sent: unknown[] = []
+    const picked = { kind: 'drama' as const, refId: 'work-1', label: 'work-1' }
+    const ports = createAgentCapabilityPorts(
+      makeManagement({
+        sendMessage: async (body) => {
+          sent.push(body)
+          return { session_id: 's-ep', message_id: 'm-1', revision: 1, replayed: false }
+        },
+      }),
+      { accountScope: 'u1', newId: () => 'key-ep' },
+    )
+    await ports.transport.sendMessage('', {
+      definitionId: 'drama.analysis',
+      scope: { kind: 'drama_episode', id: 'episode-1' },
+      mode: 'queue',
+      prompt: 'analyze this episode',
+      refs: [picked, { kind: 'skill', refId: 'sk-drama', label: 'Drama Skill' }],
+      budget: 20,
+      requirements: { text: true },
+    })
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({
+      scope: { type: 'drama_episode', id: 'episode-1' },
+      selections: [{ id: 'drama:work-1', kind: 'drama', ref: 'work-1' }],
+      skill_ids: ['sk-drama'],
+    })
+  })
+
+  test('short drama episode: listSessions uses the same drama_episode scope as the session', async () => {
+    const queries: Array<{ scope_type?: string; scope_id?: string; limit?: number } | undefined> = []
+    const ports = createAgentCapabilityPorts(
+      makeManagement({
+        listSessions: async (query) => {
+          queries.push(query)
+          return { sessions: [] }
+        },
+      }),
+      { accountScope: 'u1' },
+    )
+    await ports.transport.listSessions({ kind: 'drama_episode', id: 'episode-1' })
+    expect(queries).toEqual([{ scope_type: 'drama_episode', scope_id: 'episode-1', limit: 100 }])
+  })
 })

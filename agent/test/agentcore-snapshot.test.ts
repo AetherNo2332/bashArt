@@ -426,7 +426,35 @@ test("snapshot: scope and static allowlist narrow the frozen tools", async () =>
     makeProfile({
       scope_enabled: true,
       tools: [
-        ...makeProfile().tools,
+        // drama tools explicitly declare both scopes; there is no implicit
+        // drama -> drama_episode inheritance on the Node side either.
+        ...makeProfile().tools.map((tool) =>
+          tool.name === "drama.episode.read" ? { ...tool, scopes: ["drama", "drama_episode"] } : tool,
+        ),
+        {
+          name: "drama.only.read",
+          version: 1,
+          description: "",
+          input_schema: { type: "object" },
+          output_schema: null,
+          write: false,
+          approval: "none",
+          cost: {},
+          surfaces: ["agent"],
+          scopes: ["drama"],
+        },
+        {
+          name: "unscoped.tool",
+          version: 1,
+          description: "",
+          input_schema: { type: "object" },
+          output_schema: null,
+          write: false,
+          approval: "none",
+          cost: {},
+          surfaces: ["agent"],
+          scopes: [],
+        },
         {
           name: "critique.episode.read",
           version: 1,
@@ -455,8 +483,11 @@ test("snapshot: scope and static allowlist narrow the frozen tools", async () =>
     }),
   );
   const dramaEpisode = await buildInitialSnapshot(buildInput(fake.platform, { session: { scopeType: "drama_episode", scopeId: "ep_1" } }));
-  // Scopes: drama_episode admits drama + drama_episode, not asset; user-only surface excluded.
+  // Scopes are explicit only: a tool must list drama_episode itself; a tool
+  // scoped only to drama is NOT inherited; asset and user-only tools excluded.
   assert.deepEqual(dramaEpisode.snapshot.tools.map((tool) => tool.name), ["critique.episode.read", "drama.episode.read"]);
+  const drama = await buildInitialSnapshot(buildInput(fake.platform, { session: { scopeType: "drama", scopeId: "work_1" } }));
+  assert.deepEqual(drama.snapshot.tools.map((tool) => tool.name), ["drama.episode.read", "drama.only.read"]);
 
   const narrowed = await buildInitialSnapshot(buildInput(fake.platform), {
     staticProfile: { allowedToolNames: ["critique.report.read"] },
@@ -492,28 +523,31 @@ test("resolveSendDefaults: fills model/budget/skills without raising the profile
     modelId: "agent-text",
     budgetMicrocredits: 50000,
     skillIds: [],
+    skillVersions: {},
     reasoningLevel: "off",
   });
   assert.deepEqual(resolveSendDefaults(profile, { modelId: "agent-alt", budgetMicrocredits: 10, skillIds: [] }), {
     modelId: "agent-alt",
     budgetMicrocredits: 10,
     skillIds: [],
+    skillVersions: {},
     reasoningLevel: "off",
   });
   assert.deepEqual(
     resolveSendDefaults(profile, { skillIds: ["s2"] }, { staticProfile: { skills: ["s1", "s2"] } }),
-    { modelId: "agent-text", budgetMicrocredits: 50000, skillIds: ["s2"], reasoningLevel: "off" },
+    { modelId: "agent-text", budgetMicrocredits: 50000, skillIds: ["s2"], skillVersions: {}, reasoningLevel: "off" },
   );
   // Empty skill request means the full admitted set.
   assert.deepEqual(resolveSendWireDefaults(profile, { model_id: "", budget_microcredits: 0, skill_ids: [] }), {
     model_id: "agent-text",
     budget_microcredits: 50000,
     skill_ids: [],
+    skill_versions: {},
     reasoning_level: "off",
   });
   assert.deepEqual(
     resolveSendWireDefaults(profile, { model_id: "agent-alt", budget_microcredits: 25 }, { staticProfile: { skills: ["s1"] } }),
-    { model_id: "agent-alt", budget_microcredits: 25, skill_ids: ["s1"], reasoning_level: "off" },
+    { model_id: "agent-alt", budget_microcredits: 25, skill_ids: ["s1"], skill_versions: {}, reasoning_level: "off" },
   );
   expectCode(() => resolveSendDefaults(profile, { modelId: "nope" }), "model_not_allowed");
   expectCode(() => resolveSendDefaults(profile, { budgetMicrocredits: 50001 }), "budget_exceeded");

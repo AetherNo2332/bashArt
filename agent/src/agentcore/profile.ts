@@ -29,6 +29,17 @@ export const CONTEXT_TOKEN_BUDGET = 8192;
 /** Default upper bound (characters) for formatted skill instructions injected into prompts. */
 export const DEFAULT_SKILLS_PROMPT_MAX_CHARS = 16_000;
 
+/** Maximum characters one skill's readable-file hint may occupy in the prompt. */
+export const MAX_SKILL_FILES_HINT_CHARS = 1_200;
+
+/** Tool that reads one file of an immutable, send-time pinned skill version. */
+export const SKILL_FILE_READ_TOOL = "skill.file.read";
+
+/** Default and hard bounds for the per-run skill.file.read call budget. */
+export const DEFAULT_MAX_READ_CALLS_PER_RUN = 20;
+export const MIN_MAX_READ_CALLS_PER_RUN = 1;
+export const MAX_MAX_READ_CALLS_PER_RUN = 200;
+
 export const SKILLS_BLOCK_OPEN = "[bashart-skills]";
 export const SKILLS_BLOCK_CLOSE = "[/bashart-skills]";
 
@@ -37,6 +48,18 @@ export interface ResolvedSkill {
   id: string;
   name: string;
   version?: string;
+  /**
+   * Immutable skill version id frozen at send time for skill.file.read
+   * (`version_id` on the wire). Never taken from the live profile at execute
+   * time.
+   */
+  versionId?: string;
+  /**
+   * Readable text files of this resolved version (relative paths, sorted and
+   * deduplicated). A prompt hint only: file content is read through
+   * skill.file.read with a send-time version pin.
+   */
+  files?: string[];
   source?: "default" | "user";
   instructions: string;
 }
@@ -94,6 +117,38 @@ function normalizeSkillList(value: unknown, field: string): string[] {
   return out;
 }
 
+function normalizeVersionId(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string" || value.trim() === "") {
+    throw invalidProfile(`${field} must be a non-empty string`);
+  }
+  return value.trim();
+}
+
+/**
+ * Normalize one skill's readable file paths: trimmed, relative, sorted and
+ * deduplicated lexicographically. Missing values default to `[]`; malformed
+ * paths fail closed as `invalid_profile`.
+ */
+export function normalizeSkillFiles(value: unknown, field: string): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw invalidProfile(`${field} must be an array`);
+  const unique = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== "string") throw invalidProfile(`${field} must contain strings`);
+    const path = item.trim();
+    if (path === "" || path.includes("\u0000")) throw invalidProfile(`${field} contains an invalid path`);
+    if (path.startsWith("/") || path.startsWith("\\") || /^[A-Za-z]:/.test(path)) {
+      throw invalidProfile(`${field} must contain relative paths`);
+    }
+    if (path.split(/[\\/]+/).some((segment) => segment === "..")) {
+      throw invalidProfile(`${field} must not contain parent-directory segments`);
+    }
+    unique.add(path);
+  }
+  return [...unique].sort(compareLex);
+}
+
 function normalizeResolvedSkills(value: unknown): ResolvedSkill[] | undefined {
   if (value === undefined) return undefined;
   if (!Array.isArray(value)) throw invalidProfile("resolvedSkills must be an array");
@@ -112,6 +167,9 @@ function normalizeResolvedSkills(value: unknown): ResolvedSkill[] | undefined {
       throw invalidProfile(`resolvedSkills[${index}].version must be a string`);
     }
     const version = typeof rawVersion === "string" ? rawVersion.trim() : "";
+    const rawVersionId = raw["versionId"] !== undefined ? raw["versionId"] : raw["version_id"];
+    const versionId = normalizeVersionId(rawVersionId, `resolvedSkills[${index}].versionId`);
+    const files = normalizeSkillFiles(raw["files"], `resolvedSkills[${index}].files`);
     const rawSource = raw["source"];
     let source: "default" | "user" | undefined;
     if (rawSource !== undefined && rawSource !== null && rawSource !== "") {
@@ -129,6 +187,8 @@ function normalizeResolvedSkills(value: unknown): ResolvedSkill[] | undefined {
       id,
       name,
       ...(version !== "" ? { version } : {}),
+      ...(versionId !== undefined ? { versionId } : {}),
+      files,
       ...(source !== undefined ? { source } : {}),
       instructions,
     });
@@ -208,6 +268,8 @@ export interface NormalizedProfileLimits {
   maxToolCallsPerStep?: number;
   maxQueuePerSession?: number;
   maxQueuePerUser?: number;
+  /** Per-run skill.file.read call budget; defaults to 20, bounded to [1, 200]. */
+  maxReadCallsPerRun: number;
 }
 
 export interface NormalizedProfileTool {
@@ -226,6 +288,8 @@ export interface NormalizedProfile {
   models: NormalizedProfileModel[];
   limits: NormalizedProfileLimits;
   tools: NormalizedProfileTool[];
+  /** Validated resolved skills (version pins and readable file hints). */
+  skills: ResolvedSkill[];
 }
 
 function requireInt(value: unknown, field: string, min: number): number {
@@ -345,11 +409,27 @@ export function normalizeProfile(profile: PlatformProfileResponse): NormalizedPr
   const maxToolCallsPerStep = optionalPositiveInt(rawLimits.max_tool_calls_per_step, "limits.max_tool_calls_per_step");
   const maxQueuePerSession = optionalPositiveInt(rawLimits.max_queue_per_session, "limits.max_queue_per_session");
   const maxQueuePerUser = optionalPositiveInt(rawLimits.max_queue_per_user, "limits.max_queue_per_user");
+  const rawMaxReadCalls = rawLimits.max_read_calls_per_run;
+  let maxReadCallsPerRun = DEFAULT_MAX_READ_CALLS_PER_RUN;
+  if (rawMaxReadCalls !== undefined && rawMaxReadCalls !== null) {
+    if (
+      typeof rawMaxReadCalls !== "number" ||
+      !Number.isSafeInteger(rawMaxReadCalls) ||
+      rawMaxReadCalls < MIN_MAX_READ_CALLS_PER_RUN ||
+      rawMaxReadCalls > MAX_MAX_READ_CALLS_PER_RUN
+    ) {
+      throw invalidProfile(
+        `limits.max_read_calls_per_run must be an integer in [${MIN_MAX_READ_CALLS_PER_RUN}, ${MAX_MAX_READ_CALLS_PER_RUN}]`,
+      );
+    }
+    maxReadCallsPerRun = rawMaxReadCalls;
+  }
   const limits: NormalizedProfileLimits = {
     maxSteps: requireInt(rawLimits.max_steps, "limits.max_steps", 1),
     maxTokensPerStep: requireInt(rawLimits.max_tokens_per_step, "limits.max_tokens_per_step", 1),
     maxCostMicrocredits: requireInt(rawLimits.max_cost_microcredits, "limits.max_cost_microcredits", 0),
     contextWindow: requireInt(rawLimits.context_window, "limits.context_window", 1),
+    maxReadCallsPerRun,
     ...(maxToolCallsPerStep !== undefined ? { maxToolCallsPerStep } : {}),
     ...(maxQueuePerSession !== undefined ? { maxQueuePerSession } : {}),
     ...(maxQueuePerUser !== undefined ? { maxQueuePerUser } : {}),
@@ -391,7 +471,13 @@ export function normalizeProfile(profile: PlatformProfileResponse): NormalizedPr
     tools.push(tool);
   }
 
-  return { models, limits, tools };
+  let skills: ResolvedSkill[] = [];
+  if (profile.skills !== undefined && profile.skills !== null) {
+    if (!Array.isArray(profile.skills)) throw invalidProfile("skills must be an array");
+    skills = normalizeResolvedSkills(profile.skills) ?? [];
+  }
+
+  return { models, limits, tools, skills };
 }
 
 export interface SelectedModel {
@@ -498,6 +584,61 @@ export function parseSkillIdsJson(json: string | undefined): string[] {
       throw new AgentCoreError("skill_not_allowed", "message requests an invalid skill id");
     }
     out.push(item.trim());
+  }
+  return out;
+}
+
+/**
+ * Parse the frozen `skill_versions_json` value into a skillId -> versionId
+ * map. A missing/empty value is the empty map (an old run has no pins: reads
+ * then fail closed instead of falling back to the current profile). Malformed
+ * JSON or malformed entries fail closed as `invalid_message`.
+ */
+export function parseSkillVersionsJson(json: string | undefined): Record<string, string> {
+  const raw = typeof json === "string" ? json.trim() : "";
+  if (raw === "" || raw === "null") return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new AgentCoreError("invalid_message", "message skill versions must be valid JSON");
+  }
+  if (!isPlainObject(parsed)) {
+    throw new AgentCoreError("invalid_message", "message skill versions must be a JSON object");
+  }
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(parsed)) {
+    const skillId = key.trim();
+    if (skillId === "" || typeof value !== "string" || value.trim() === "") {
+      throw new AgentCoreError("invalid_message", "message skill versions must map skill ids to non-empty version ids");
+    }
+    out[skillId] = value.trim();
+  }
+  return out;
+}
+
+/**
+ * Narrow a persisted skill-version map to the exact frozen skill list. Extra
+ * entries are ignored: a model may only read files of skills selected for this
+ * run, and only at the version pinned at send time.
+ */
+export function selectFrozenSkillVersions(
+  frozenSkillIds: readonly string[],
+  skillVersions: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const selected: string[] = [];
+  const seen = new Set<string>();
+  for (const skill of frozenSkillIds) {
+    const id = trimmed(skill);
+    if (id === "" || seen.has(id)) continue;
+    seen.add(id);
+    selected.push(id);
+  }
+  selected.sort(compareLex);
+  const out: Record<string, string> = {};
+  for (const id of selected) {
+    const pin = skillVersions[id];
+    if (typeof pin === "string" && pin !== "") out[id] = pin;
   }
   return out;
 }
@@ -692,8 +833,12 @@ export function formatSkillsPromptSection(
     const version = skill.version ? trimmed(skill.version) : "";
     const versionSuffix = version !== "" ? ` (v${version})` : "";
     const heading = `## ${name}${versionSuffix} [${id}]`;
+    const filesHint = formatSkillFilesHint(skill.files, MAX_SKILL_FILES_HINT_CHARS);
     const body = skill.instructions.trim();
-    sections.push(body !== "" ? `${heading}\n${body}` : heading);
+    let section = heading;
+    if (filesHint !== "") section += `\n${filesHint}`;
+    if (body !== "") section += `\n${body}`;
+    sections.push(section);
   }
 
   const content = `${header}\n\n${sections.join("\n\n")}`;
@@ -716,18 +861,39 @@ export function formatSkillsPromptSection(
   return `${cut}${notice}${close}`;
 }
 
+/**
+ * Compact, bounded hint listing one skill's readable files (paths only). The
+ * model uses these paths with `skill.file.read`; content is never embedded.
+ */
+function formatSkillFilesHint(files: readonly string[] | undefined, maxChars: number): string {
+  if (files === undefined || files.length === 0 || maxChars <= 0) return "";
+  const sorted = [...new Set(files.map((file) => trimmed(file)).filter((file) => file !== ""))].sort(compareLex);
+  if (sorted.length === 0) return "";
+  const prefix = "Readable files (use skill.file.read): ";
+  let out = prefix;
+  let listed = 0;
+  for (let index = 0; index < sorted.length; index++) {
+    const remaining = sorted.length - index - 1;
+    const suffix = remaining > 0 ? `, ... (+${remaining} more)` : "";
+    const piece = `${listed === 0 ? "" : ", "}${sorted[index]!}`;
+    if (listed > 0 && out.length + piece.length + suffix.length > maxChars) {
+      return `${out}, ... (+${sorted.length - listed} more)`;
+    }
+    out += piece;
+    listed += 1;
+  }
+  return out;
+}
+
 export interface SelectToolsOptions {
   scopeType: string;
   staticProfile: StaticAgentProfile;
 }
 
 function toolScopeMatches(scopes: readonly string[], scopeType: string): boolean {
-  if (scopes.length === 0) return true;
-  for (const scope of scopes) {
-    if (scope === scopeType) return true;
-    if (scopeType === "drama_episode" && scope === "drama") return true;
-  }
-  return false;
+  // Explicit scopes only: no implicit drama -> drama_episode inheritance and
+  // no empty-scope wildcard (an undeclared scope matches no run).
+  return scopes.includes(scopeType);
 }
 
 /**
@@ -778,6 +944,8 @@ export interface ResolvedSendDefaults {
   modelId: string;
   budgetMicrocredits: number;
   skillIds: string[];
+  /** Send-time frozen skill version pins (`skillId -> versionId`), sorted by skill id. */
+  skillVersions: Record<string, string>;
   reasoningLevel: string;
 }
 
@@ -792,6 +960,7 @@ export interface ResolvedSendWireDefaults {
   model_id: string;
   budget_microcredits: number;
   skill_ids: string[];
+  skill_versions: Record<string, string>;
   reasoning_level: string;
 }
 
@@ -835,8 +1004,9 @@ export function resolveSendDefaults(
   const budgetMicrocredits = resolveBudgetMicrocredits(normalized, input.budgetMicrocredits);
   const requestedSkills = checkSkillInput(input.skillIds);
   const skillIds = resolveSkills(staticProfile, requestedSkills);
+  const skillVersions = collectSkillVersions(staticProfile, skillIds);
   const reasoningLevel = resolveReasoningLevel(model.reasoning, input.reasoningLevel);
-  return { modelId: model.id, budgetMicrocredits, skillIds, reasoningLevel };
+  return { modelId: model.id, budgetMicrocredits, skillIds, skillVersions, reasoningLevel };
 }
 
 /** Snake-case wire variant for B07's send body (`model_id`, `budget_microcredits`, `skill_ids`). */
@@ -859,6 +1029,40 @@ export function resolveSendWireDefaults(
     model_id: resolved.modelId,
     budget_microcredits: resolved.budgetMicrocredits,
     skill_ids: resolved.skillIds,
+    skill_versions: resolved.skillVersions,
     reasoning_level: resolved.reasoningLevel,
   };
+}
+
+/**
+ * Capture the send-time version pin for every selected skill that carries one.
+ * A skill without a `version_id` yields no entry: execution then fails closed
+ * for skill.file.read instead of consulting the profile's current version.
+ */
+function collectSkillVersions(staticProfile: StaticAgentProfile, selectedSkillIds: readonly string[]): Record<string, string> {
+  const resolved = staticProfile.resolvedSkills;
+  if (resolved === undefined || resolved.length === 0 || selectedSkillIds.length === 0) return {};
+  const byId = new Map<string, string>();
+  for (const skill of resolved) {
+    const id = trimmed(skill.id);
+    if (id === "" || byId.has(id)) continue;
+    const pin = typeof skill.versionId === "string" ? trimmed(skill.versionId) : "";
+    if (pin !== "") byId.set(id, pin);
+  }
+  if (byId.size === 0) return {};
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const skill of selectedSkillIds) {
+    const id = trimmed(skill);
+    if (id === "" || seen.has(id)) continue;
+    seen.add(id);
+    ids.push(id);
+  }
+  ids.sort(compareLex);
+  const versions: Record<string, string> = {};
+  for (const id of ids) {
+    const pin = byId.get(id);
+    if (pin !== undefined) versions[id] = pin;
+  }
+  return versions;
 }

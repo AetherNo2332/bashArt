@@ -878,3 +878,415 @@ func TestHTTP_AuthorNamesProjectedThroughAuthorDirectory(t *testing.T) {
 		t.Fatalf("admin status directory calls = %d, want 7", dir.calls)
 	}
 }
+
+// bundleHTTPExtractor records the extractor seam inputs for the bundle HTTP
+// routes and returns a canned preview.
+type bundleHTTPExtractor struct {
+	bundle []api.ZipBundlePackage
+	err    error
+
+	calls       int
+	gotArchive  []byte
+	gotFilename string
+	gotSubdir   string
+}
+
+func (e *bundleHTTPExtractor) ExtractZIP(_ []byte, _, _ string) (api.RemoteSkillPackage, error) {
+	return api.RemoteSkillPackage{}, errors.New("unused in bundle HTTP tests")
+}
+
+func (e *bundleHTTPExtractor) ExtractZIPBundle(archive []byte, filename, subdir string) ([]api.ZipBundlePackage, error) {
+	e.calls++
+	e.gotArchive = append([]byte(nil), archive...)
+	e.gotFilename = filename
+	e.gotSubdir = subdir
+	return e.bundle, e.err
+}
+
+func bundleHTTPFixture() []api.ZipBundlePackage {
+	return []api.ZipBundlePackage{
+		{
+			Path: "skills/alpha",
+			Package: api.RemoteSkillPackage{
+				Name: "Alpha Skill", Summary: "alpha summary", Slug: "alpha-skill", Tags: []string{"pkg-tag"},
+				Files: []api.SkillFileInput{
+					{Path: "SKILL.md", Content: "# Alpha\n"},
+					{Path: "ref.md", Content: "alpha ref"},
+				},
+			},
+		},
+		{
+			Path: "skills/beta",
+			Package: api.RemoteSkillPackage{
+				Name: "Beta Skill", Summary: "beta summary", Slug: "beta-skill",
+				Files: []api.SkillFileInput{{Path: "SKILL.md", Content: "# Beta\n"}},
+			},
+		},
+		{
+			Path: "skills/broken",
+			Package: api.RemoteSkillPackage{
+				Name: "Broken Skill", Summary: "over limit", Slug: "broken-skill",
+				Files: []api.SkillFileInput{{Path: "SKILL.md", Content: "# Broken\n"}},
+			},
+			Error: "zip archive exceeds maximum of 256 files",
+		},
+	}
+}
+
+func newBundleTestHandler(t *testing.T, configure func(*contracttest.Deps)) (*Handler, *skills.Module) {
+	t.Helper()
+	deps := contracttest.Deps{
+		Store:      contracttest.NewMemoryStore(),
+		Clock:      fixedClock{now: time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)},
+		IDGen:      &seqID{},
+		Authorizer: simpleAuthz{},
+	}
+	if configure != nil {
+		configure(&deps)
+	}
+	mod, err := skills.New(deps)
+	if err != nil {
+		t.Fatalf("new module: %v", err)
+	}
+	h, err := New(Deps{
+		Catalog:  mod,
+		Admin:    mod,
+		Curation: mod,
+		Defaults: mod,
+		User: func(r *http.Request) (identity.Principal, bool) {
+			uid := r.Header.Get("X-User-ID")
+			if uid == "" {
+				return identity.Principal{}, false
+			}
+			role := r.Header.Get("X-Role")
+			if role == "" {
+				role = "user"
+			}
+			return identity.Principal{UserID: uid, Role: role, Status: "active"}, true
+		},
+		AdminUser: func(_ *http.Request) (identity.Principal, error) {
+			return identity.Principal{}, errclass.NewError(errclass.ClassDenied, "test.denied", "forbidden")
+		},
+	})
+	if err != nil {
+		t.Fatalf("new handler: %v", err)
+	}
+	return h, mod
+}
+
+// multipartZipRequest builds a POST multipart request with one "file" part
+// (when file != nil) and repeated form fields in submit order.
+func multipartZipRequest(t *testing.T, target string, file []byte, filename string, fields [][2]string) *http.Request {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	if file != nil {
+		fw, err := mw.CreateFormFile("file", filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fw.Write(file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range fields {
+		if err := mw.WriteField(f[0], f[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, target, &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	return req
+}
+
+func TestHTTP_ZipBundleInspectAndInstallRoutes(t *testing.T) {
+	ext := &bundleHTTPExtractor{bundle: bundleHTTPFixture()}
+	h, mod := newBundleTestHandler(t, func(deps *contracttest.Deps) {
+		deps.PackageExtractor = ext
+	})
+
+	// Both routes require an authenticated user.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, multipartZipRequest(t, "/skills/install/zip/bundle/inspect", []byte("PK-bundle"), "bundle.zip", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth inspect = %d body=%s, want 401", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, multipartZipRequest(t, "/skills/install/zip/bundle/install", []byte("PK-bundle"), "bundle.zip", [][2]string{{"paths", "skills/alpha"}}))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth install = %d body=%s, want 401", rec.Code, rec.Body.String())
+	}
+	if ext.calls != 0 {
+		t.Fatalf("unauthenticated requests reached the extractor: calls=%d", ext.calls)
+	}
+
+	// GET is not allowed on either POST-only route.
+	for _, route := range []string{"/skills/install/zip/bundle/inspect", "/skills/install/zip/bundle/install"} {
+		if rec := doReq(h, http.MethodGet, route, "u1", "user", ""); rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("GET %s = %d, want 405", route, rec.Code)
+		}
+	}
+
+	// A missing "file" part is an invalid multipart payload.
+	rec = httptest.NewRecorder()
+	req := multipartZipRequest(t, "/skills/install/zip/bundle/inspect", nil, "bundle.zip", [][2]string{{"path", "skills"}})
+	req.Header.Set("X-User-ID", "u1")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || errorCode(t, rec) != "skills.invalid" {
+		t.Fatalf("inspect without file = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if ext.calls != 0 {
+		t.Fatalf("missing-file request reached the extractor: calls=%d", ext.calls)
+	}
+
+	// Inspect returns 200 with the frozen preview JSON shape.
+	rec = httptest.NewRecorder()
+	req = multipartZipRequest(t, "/skills/install/zip/bundle/inspect", []byte("PK-bundle"), "my-bundle.zip", [][2]string{{"path", "skills"}})
+	req.Header.Set("X-User-ID", "u1")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("inspect = %d body=%s, want 200", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		t.Fatalf("inspect content-type = %q, want JSON", ct)
+	}
+	var preview api.SkillZipBundlePreview
+	if err := json.Unmarshal(rec.Body.Bytes(), &preview); err != nil {
+		t.Fatalf("decode preview: %v body=%s", err, rec.Body.String())
+	}
+	if len(preview.Items) != 3 {
+		t.Fatalf("preview items = %d, want 3: %+v", len(preview.Items), preview.Items)
+	}
+	alpha := preview.Items[0]
+	if alpha.Path != "skills/alpha" || alpha.Name != "Alpha Skill" || alpha.Slug != "alpha-skill" || alpha.Summary != "alpha summary" ||
+		alpha.FileCount != 2 || alpha.TotalBytes != int64(len("# Alpha\n")+len("alpha ref")) || !alpha.Valid || alpha.Error != "" {
+		t.Fatalf("alpha preview item = %+v", alpha)
+	}
+	if broken := preview.Items[2]; broken.Valid || broken.Error != "zip archive exceeds maximum of 256 files" || broken.FileCount != 1 {
+		t.Fatalf("broken preview item = %+v", broken)
+	}
+	if ext.calls != 1 || ext.gotFilename != "my-bundle.zip" || ext.gotSubdir != "skills" || string(ext.gotArchive) != "PK-bundle" {
+		t.Fatalf("inspect extractor inputs = calls:%d file:%q subdir:%q archive:%q", ext.calls, ext.gotFilename, ext.gotSubdir, ext.gotArchive)
+	}
+
+	// Install returns 200 with per-item real outcomes; repeated paths/tags
+	// arrive in submit order and the preview path values are the selectors.
+	rec = httptest.NewRecorder()
+	req = multipartZipRequest(t, "/skills/install/zip/bundle/install", []byte("PK-bundle"), "my-bundle.zip", [][2]string{
+		{"paths", "skills/alpha"},
+		{"paths", "skills/broken"},
+		{"paths", "skills/beta"},
+		{"paths", "skills/unknown"},
+		{"paths", "skills/alpha"},
+		{"tags", "tag-a"},
+		{"tags", "tag-b"},
+		{"path", "skills"},
+		{"category_id", "cat-7"},
+	})
+	req.Header.Set("X-User-ID", "u1")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bundle install = %d body=%s, want 200", rec.Code, rec.Body.String())
+	}
+	var result api.InstallSkillZipBundleResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+		t.Fatalf("decode result: %v body=%s", err, rec.Body.String())
+	}
+	if len(result.Items) != 5 || result.Succeeded != 2 || result.Failed != 3 {
+		t.Fatalf("result = %d items, succeeded %d, failed %d; want 5/2/3: %s", len(result.Items), result.Succeeded, result.Failed, rec.Body.String())
+	}
+	wantPaths := []string{"skills/alpha", "skills/broken", "skills/beta", "skills/unknown", "skills/alpha"}
+	for i, want := range wantPaths {
+		if result.Items[i].Path != want {
+			t.Errorf("result item %d path = %q, want %q", i, result.Items[i].Path, want)
+		}
+	}
+	if !result.Items[0].Success || result.Items[0].SkillID == "" || !result.Items[2].Success || result.Items[2].SkillID == "" {
+		t.Fatalf("alpha/beta outcomes = %+v / %+v", result.Items[0], result.Items[2])
+	}
+	if result.Items[1].Success || result.Items[1].SkillID != "" || result.Items[1].Error == "" {
+		t.Fatalf("invalid root item = %+v, want failure with error", result.Items[1])
+	}
+	for _, idx := range []int{3, 4} {
+		if result.Items[idx].Success || result.Items[idx].SkillID != "" || result.Items[idx].Error == "" {
+			t.Errorf("failed item %d = %+v, want failure with error", idx, result.Items[idx])
+		}
+	}
+	if !strings.Contains(result.Items[3].Error, "unknown") {
+		t.Errorf("unknown path error = %q", result.Items[3].Error)
+	}
+	if !strings.Contains(result.Items[4].Error, "duplicate") {
+		t.Errorf("duplicate path error = %q", result.Items[4].Error)
+	}
+	if ext.calls != 2 || ext.gotSubdir != "skills" || ext.gotFilename != "my-bundle.zip" || string(ext.gotArchive) != "PK-bundle" {
+		t.Fatalf("install extractor inputs = calls:%d file:%q subdir:%q archive:%q", ext.calls, ext.gotFilename, ext.gotSubdir, ext.gotArchive)
+	}
+
+	// The succeeded roots were persisted with the multipart category/tags.
+	ctx := context.Background()
+	principal := identity.Principal{UserID: "u1", Role: "user", Status: "active"}
+	installed, err := mod.GetSkill(ctx, principal, result.Items[0].SkillID)
+	if err != nil {
+		t.Fatalf("GetSkill(alpha): %v", err)
+	}
+	if installed.Name != "Alpha Skill" || installed.Slug != "alpha-skill" || installed.CategoryID != "cat-7" ||
+		len(installed.Tags) != 2 || installed.Tags[0] != "tag-a" || installed.Tags[1] != "tag-b" || len(installed.Files) != 2 {
+		t.Fatalf("installed alpha = %+v", installed)
+	}
+	beta, err := mod.GetSkill(ctx, principal, result.Items[2].SkillID)
+	if err != nil {
+		t.Fatalf("GetSkill(beta): %v", err)
+	}
+	if beta.Slug != "beta-skill" || beta.CategoryID != "cat-7" {
+		t.Fatalf("installed beta = %+v", beta)
+	}
+
+	// Empty "paths" is invalid input (400), not a zero-item success.
+	rec = httptest.NewRecorder()
+	req = multipartZipRequest(t, "/skills/install/zip/bundle/install", []byte("PK-bundle"), "my-bundle.zip", [][2]string{{"path", "skills"}})
+	req.Header.Set("X-User-ID", "u1")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || errorCode(t, rec) != "skills.invalid" {
+		t.Fatalf("bundle install without paths = %d body=%s, want 400 skills.invalid", rec.Code, rec.Body.String())
+	}
+
+	// The 10 MiB upload cap is enforced on the new routes (413 skills.too_large).
+	oversized := bytes.Repeat([]byte("z"), api.MaxUploadedZipBytes+1)
+	for _, route := range []string{"/skills/install/zip/bundle/inspect", "/skills/install/zip/bundle/install"} {
+		rec = httptest.NewRecorder()
+		req = multipartZipRequest(t, route, oversized, "huge.zip", [][2]string{{"paths", "skills/alpha"}})
+		req.Header.Set("X-User-ID", "u1")
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusRequestEntityTooLarge || errorCode(t, rec) != "skills.too_large" {
+			t.Fatalf("%s over 10 MiB = %d body=%s, want 413 skills.too_large", route, rec.Code, rec.Body.String())
+		}
+	}
+	// The multipart envelope beyond 10 MiB + 1 MiB is also rejected.
+	envelope := bytes.Repeat([]byte("z"), api.MaxUploadedZipBytes+(1<<20)+64)
+	rec = httptest.NewRecorder()
+	req = multipartZipRequest(t, "/skills/install/zip/bundle/inspect", envelope, "huge.zip", nil)
+	req.Header.Set("X-User-ID", "u1")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge || errorCode(t, rec) != "skills.too_large" {
+		t.Fatalf("inspect oversized envelope = %d body=%s, want 413 skills.too_large", rec.Code, rec.Body.String())
+	}
+	// The single-skill route keeps the same upload cap.
+	rec = httptest.NewRecorder()
+	req = multipartZipRequest(t, "/skills/install/zip", oversized, "huge.zip", nil)
+	req.Header.Set("X-User-ID", "u1")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge || errorCode(t, rec) != "skills.too_large" {
+		t.Fatalf("single zip over 10 MiB = %d body=%s, want 413 skills.too_large", rec.Code, rec.Body.String())
+	}
+}
+
+func TestHTTP_ZipBundleRouteErrorClassification(t *testing.T) {
+	t.Run("unsupported when no extractor is wired", func(t *testing.T) {
+		h := newTestHandler(t)
+		for _, tc := range []struct {
+			route  string
+			fields [][2]string
+		}{
+			{route: "/skills/install/zip/bundle/inspect"},
+			{route: "/skills/install/zip/bundle/install", fields: [][2]string{{"paths", "skills/alpha"}}},
+		} {
+			rec := httptest.NewRecorder()
+			req := multipartZipRequest(t, tc.route, []byte("PK-bundle"), "bundle.zip", tc.fields)
+			req.Header.Set("X-User-ID", "u1")
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusNotImplemented || errorCode(t, rec) != "skills.unsupported" {
+				t.Fatalf("%s without extractor = %d body=%s, want 501 skills.unsupported", tc.route, rec.Code, rec.Body.String())
+			}
+		}
+	})
+
+	t.Run("invalid archive is 400 skills.invalid", func(t *testing.T) {
+		ext := &bundleHTTPExtractor{err: fmt.Errorf("%w: zip archive is empty", api.ErrInvalidRequest)}
+		h, _ := newBundleTestHandler(t, func(deps *contracttest.Deps) { deps.PackageExtractor = ext })
+		for _, tc := range []struct {
+			route  string
+			fields [][2]string
+		}{
+			{route: "/skills/install/zip/bundle/inspect"},
+			{route: "/skills/install/zip/bundle/install", fields: [][2]string{{"paths", "skills/alpha"}}},
+		} {
+			rec := httptest.NewRecorder()
+			req := multipartZipRequest(t, tc.route, []byte("not-a-zip"), "bad.zip", tc.fields)
+			req.Header.Set("X-User-ID", "u1")
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusBadRequest || errorCode(t, rec) != "skills.invalid" {
+				t.Fatalf("%s bad archive = %d body=%s, want 400 skills.invalid", tc.route, rec.Code, rec.Body.String())
+			}
+		}
+	})
+
+	t.Run("unclassified extractor failure is classified invalid", func(t *testing.T) {
+		ext := &bundleHTTPExtractor{err: errors.New("boom")}
+		h, _ := newBundleTestHandler(t, func(deps *contracttest.Deps) { deps.PackageExtractor = ext })
+		rec := httptest.NewRecorder()
+		req := multipartZipRequest(t, "/skills/install/zip/bundle/inspect", []byte("PK-bundle"), "bundle.zip", nil)
+		req.Header.Set("X-User-ID", "u1")
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest || errorCode(t, rec) != "skills.invalid" {
+			t.Fatalf("unclassified error = %d body=%s, want 400 skills.invalid", rec.Code, rec.Body.String())
+		}
+	})
+}
+
+// readOnlyAuthz grants only identity.CapRead; bundle install needs CapWrite.
+type readOnlyAuthz struct{}
+
+func (readOnlyAuthz) Authorize(_ context.Context, p identity.Principal, req identity.AccessRequest) error {
+	if p.UserID == "" {
+		return errors.New("unauthenticated")
+	}
+	if req.Capability != identity.CapRead {
+		return errors.New("write denied")
+	}
+	for _, owner := range req.Owners {
+		if owner != p.UserID {
+			return errors.New("cross-owner denied")
+		}
+	}
+	return nil
+}
+
+func TestHTTP_ZipBundleInspectNeedsReadInstallNeedsWrite(t *testing.T) {
+	ext := &bundleHTTPExtractor{bundle: bundleHTTPFixture()}
+	h, _ := newBundleTestHandler(t, func(deps *contracttest.Deps) {
+		deps.Authorizer = readOnlyAuthz{}
+		deps.PackageExtractor = ext
+	})
+
+	// Inspect is authorized on the read axis.
+	rec := httptest.NewRecorder()
+	req := multipartZipRequest(t, "/skills/install/zip/bundle/inspect", []byte("PK-bundle"), "bundle.zip", nil)
+	req.Header.Set("X-User-ID", "reader")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("read-only user inspect = %d body=%s, want 200", rec.Code, rec.Body.String())
+	}
+
+	// Install is authorized on the write axis and fails closed before extraction.
+	rec = httptest.NewRecorder()
+	req = multipartZipRequest(t, "/skills/install/zip/bundle/install", []byte("PK-bundle"), "bundle.zip", [][2]string{{"paths", "skills/alpha"}})
+	req.Header.Set("X-User-ID", "reader")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || errorCode(t, rec) != "skills.forbidden" {
+		t.Fatalf("read-only user bundle install = %d body=%s, want 403 skills.forbidden", rec.Code, rec.Body.String())
+	}
+	if ext.calls != 1 {
+		t.Fatalf("forbidden install must not reach the extractor: calls=%d", ext.calls)
+	}
+	if rec := doReq(h, http.MethodGet, "/skills?scope=created", "reader", "user", ""); rec.Code != http.StatusOK {
+		t.Fatalf("list after forbidden install = %d", rec.Code)
+	} else {
+		var page api.SkillListPage
+		if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || page.Total != 0 {
+			t.Fatalf("library after forbidden install = total %d err=%v, want 0", page.Total, err)
+		}
+	}
+}

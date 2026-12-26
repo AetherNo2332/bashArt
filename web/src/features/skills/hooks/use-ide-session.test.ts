@@ -134,6 +134,8 @@ function buildPorts(setup: PortsSetup = {}) {
     },
     installSkill: async () => null,
     installSkillZip: async () => null,
+    inspectSkillZipBundle: async () => ({ items: [] }),
+    installSkillZipBundle: async () => ({ items: [], succeeded: 0, failed: 0 }),
     updateSkill: async () => false,
     updateSkillStatus: async () => ({ status: 'draft', revision: 1 }),
     deleteSkill: async () => undefined,

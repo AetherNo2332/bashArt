@@ -221,4 +221,84 @@ describe('useAgentData', () => {
       host.remove()
     }
   })
+
+  test('业务 scope 声明（canvas / drama / drama_episode）按声明自身 scope 拉取技能目录与模型', async () => {
+    const { act, createElement } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { createAgentStore } = await import('../model/store')
+    const { useAgentData } = await import('./use-agent-data')
+    const declarations: AgentPanelDeclaration[] = [
+      {
+        configId: 'canvas',
+        businessType: 'canvas',
+        definitionId: 'canvas.default',
+        scope: { kind: 'canvas', id: 'canvas-1' },
+        enabled: true,
+      },
+      {
+        configId: 'drama',
+        businessType: 'drama',
+        definitionId: 'drama.analysis',
+        scope: { kind: 'drama', id: 'work-1' },
+        enabled: true,
+      },
+      {
+        configId: 'drama',
+        businessType: 'drama',
+        definitionId: 'drama.analysis',
+        scope: { kind: 'drama_episode', id: 'episode-1' },
+        enabled: true,
+      },
+    ]
+
+    for (const declaration of declarations) {
+      const skillScopes: string[] = []
+      const modelScopes: string[] = []
+      const transport: AgentTransport = {
+        async openSession() {
+          return makeSnapshot(`s-${declaration.scope.id}`)
+        },
+        async sendMessage() {
+          throw new Error('unused')
+        },
+        async *subscribeEvents() {},
+        async decideApproval() {},
+        async listModels(scope) {
+          modelScopes.push(scope.kind)
+          return [MODEL_A]
+        },
+        async listSkills(scope) {
+          skillScopes.push(scope.kind)
+          return [{ id: 'sk-1', label: 'Scoped Skill', description: '', locked: false }]
+        },
+        async listSessions() {
+          return []
+        },
+      }
+      const store = createAgentStore()
+      const ports: AgentPorts = { transport, accountScope: 'u-1' }
+
+      function Harness() {
+        useAgentData({ ports, declaration, store })
+        return null
+      }
+      const host = win.document.createElement('div')
+      win.document.body.appendChild(host)
+      const root = createRoot(host as unknown as HTMLDivElement)
+      try {
+        await act(async () => {
+          root.render(createElement(Harness))
+        })
+        await waitFor(() => store.getState().skills.length === 1 && store.getState().models.length === 1)
+        expect(skillScopes).toEqual([declaration.scope.kind])
+        expect(modelScopes).toEqual([declaration.scope.kind])
+        expect(store.getState().skills.map((skill) => skill.id)).toEqual(['sk-1'])
+      } finally {
+        await act(async () => {
+          root.unmount()
+        })
+        host.remove()
+      }
+    }
+  })
 })

@@ -46,7 +46,7 @@ func agentWorkerTestEmptySchema() json.RawMessage {
 
 func agentWorkerTestDefaultSpecs() []toolapi.Spec {
 	return []toolapi.Spec{
-		{Name: "test.tool.read", Version: 1, Surfaces: []string{"agent"}, InputSchema: agentWorkerTestInputSchema(),
+		{Name: "test.tool.read", Version: 1, Surfaces: []string{"agent"}, Scopes: []string{"asset", "canvas", "drama", "drama_episode", "platform"}, InputSchema: agentWorkerTestInputSchema(),
 			Write: false, Approval: toolapi.ApprovalNone, Cost: toolapi.CostHint{Unit: "none", PerCall: 0}},
 		{Name: "test.tool.write", Version: 1, Surfaces: []string{"agent"}, Scopes: []string{"asset"}, InputSchema: agentWorkerTestInputSchema(),
 			Write: true, Approval: toolapi.ApprovalAlways, Cost: toolapi.CostHint{Unit: "task", PerCall: 0, Note: "charged by task"}},
@@ -197,6 +197,7 @@ type agentWorkerTestConfig struct {
 	modelsErr        error
 	contextProviders []agentcontextapi.Provider
 	limits           AgentWorkerLimits
+	skills           AgentWorkerSkillResolver
 	definitionID     string
 	definitionVer    int
 	clock            *time.Time
@@ -273,6 +274,7 @@ func newAgentWorkerTestEnv(t *testing.T, cfg agentWorkerTestConfig) *agentWorker
 		ServiceToken: agentWorkerTestServiceToken, DelegationKey: agentWorkerTestDelegationKey, ApprovalKey: agentWorkerTestApprovalKey,
 		Now: func() time.Time { return *clock }, ClockSkew: agentgateway.DefaultClockSkew,
 		Catalog: catalog, Models: models, Owners: owners, ContextProviders: cfg.contextProviders,
+		Skills:  cfg.skills,
 		Journal: journal,
 		VerifyControl: func(ctx context.Context, owner, runID string, control AgentWorkerControlRef) error {
 			return env.verifyControl(ctx, owner, runID, control)
@@ -845,12 +847,33 @@ func TestAgentWorkerTools_ControlOwnerScopeAndArgGates(t *testing.T) {
 		expectNoCall(t, "wrong_version", func(b map[string]any) { b["tool_version"] = 2 }, http.StatusBadRequest, "invalid")
 	})
 	t.Run("unknown_scope_type", func(t *testing.T) {
-		expectNoCall(t, "unknown_scope", func(b map[string]any) { b["scope"] = map[string]any{"type": "canvas", "id": "c-1"} }, http.StatusForbidden, "scope_not_enabled")
+		expectNoCall(t, "unknown_scope", func(b map[string]any) { b["scope"] = map[string]any{"type": "workbench", "id": "wb-1"} }, http.StatusForbidden, "scope_not_enabled")
 	})
-	t.Run("platform_scope_never_enabled", func(t *testing.T) {
-		expectNoCall(t, "platform_scope", func(b map[string]any) {
-			b["scope"] = map[string]any{"type": "platform", "id": "self"}
+	t.Run("platform_scope_requires_self_and_explicit_read_only_tool", func(t *testing.T) {
+		platformEnv := newAgentWorkerTestEnv(t, agentWorkerTestConfig{})
+		body := agentWorkerInvokeBody(agentWorkerTestOwner, "op_gate_platform_read", "test.tool.read")
+		body["scope"] = map[string]any{"type": "platform", "id": "self"}
+		rec := platformEnv.invoke(body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("platform/self read status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		result := decodeAgentWorkerResult(t, rec)
+		if result.Status != "ok" || platformEnv.provider.callCount() != 1 {
+			t.Fatalf("platform/self read result=%+v calls=%d", result, platformEnv.provider.callCount())
+		}
+		calls := platformEnv.owners.authorizedCalls()
+		last := calls[len(calls)-1]
+		if last.Kind != "user" || last.Capability != "read" || len(last.Owners) != 1 || last.Owners[0] != agentWorkerTestOwner {
+			t.Fatalf("platform authorize request = %+v, want user/read/self owner", last)
+		}
+		// Platform scope only accepts the owner's own workspace id.
+		expectNoCall(t, "platform_other", func(b map[string]any) {
+			b["scope"] = map[string]any{"type": "platform", "id": "other"}
 		}, http.StatusForbidden, "scope_not_enabled")
+		// The asset-scoped write tool is not declared for platform.
+		writeBody := agentWorkerInvokeBody(agentWorkerTestOwner, "op_gate_platform_write", "test.tool.write")
+		writeBody["scope"] = map[string]any{"type": "platform", "id": "self"}
+		requireAgentWorkerError(t, env.invoke(writeBody), http.StatusForbidden, "scope_not_enabled")
 	})
 	t.Run("tool_not_allowed_in_scope", func(t *testing.T) {
 		body := agentWorkerInvokeBody(agentWorkerTestOwner, "op_gate_scope_mismatch", "test.tool.write")

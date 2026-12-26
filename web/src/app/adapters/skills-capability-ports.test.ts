@@ -90,6 +90,8 @@ function makeAdapter(overrides: Partial<SkillsAdapter> = {}): SkillsAdapter {
     deleteSkill: unused,
     installSkill: unused,
     installSkillZip: unused,
+    inspectSkillZipBundle: unused,
+    installSkillZipBundle: unused,
     readSkillFiles: unused,
     readSkillVersionFiles: unused,
     saveSkillFiles: unused,
@@ -352,6 +354,112 @@ describe('createSkillsCapabilityPorts', () => {
     expect(zipCalls).toEqual([
       { filename: 'bundle.zip', path: 'skills/sub', categoryId: 'cat-3' },
     ])
+  })
+
+  test('inspectSkillZipBundle / installSkillZipBundle 透传本地文件、路径与逐项结果', async () => {
+    const inspectCalls: Array<{ file: string; filename?: string; path?: string }> = []
+    const installCalls: Array<{
+      file: string
+      filename?: string
+      path?: string
+      paths: readonly string[]
+      tags?: readonly string[]
+      categoryId?: string
+    }> = []
+    const preview = {
+      items: [
+        {
+          path: 'skills/alpha',
+          name: 'Alpha',
+          slug: 'alpha',
+          summary: 'A',
+          fileCount: 2,
+          totalBytes: 128,
+          valid: true,
+          error: '',
+        },
+        {
+          path: 'skills/beta',
+          name: 'Beta',
+          slug: 'beta',
+          summary: 'B',
+          fileCount: 1,
+          totalBytes: 64,
+          valid: false,
+          error: 'too large',
+        },
+      ],
+    }
+    const result = {
+      items: [
+        { ...preview.items[0]!, skillId: 'sk-alpha', success: true },
+        { ...preview.items[1]!, skillId: '', success: false },
+      ],
+      succeeded: 1,
+      failed: 1,
+    }
+    const adapter = makeAdapter({
+      async inspectSkillZipBundle(input) {
+        inspectCalls.push({
+          file: input.file instanceof File ? input.file.name : 'not-a-file',
+          filename: input.filename,
+          path: input.path,
+        })
+        return preview
+      },
+      async installSkillZipBundle(input) {
+        installCalls.push({
+          file: input.file instanceof File ? input.file.name : 'not-a-file',
+          filename: input.filename,
+          path: input.path,
+          paths: [...input.paths],
+          tags: input.tags ? [...input.tags] : undefined,
+          categoryId: input.categoryId,
+        })
+        return result
+      },
+    })
+    const ports = createSkillsCapabilityPorts(adapter, { accountScope: 'user-1' })
+    const archive = new File(['PK'], 'bundle.zip', { type: 'application/zip' })
+    const paths = ['skills/alpha', 'skills/beta']
+    const tags = ['drama', 'storyboard']
+
+    expect(await ports.inspectSkillZipBundle(archive, { path: '  skills/sub  ' })).toEqual(preview)
+    expect(await ports.inspectSkillZipBundle(archive)).toEqual(preview)
+    expect(
+      await ports.installSkillZipBundle(archive, {
+        paths,
+        path: '  skills/sub  ',
+        categoryId: 'cat-1',
+        tags,
+      }),
+    ).toEqual(result)
+    expect(await ports.installSkillZipBundle(archive, { paths, categoryId: null })).toEqual(result)
+
+    expect(inspectCalls).toEqual([
+      { file: 'bundle.zip', filename: 'bundle.zip', path: 'skills/sub' },
+      { file: 'bundle.zip', filename: 'bundle.zip', path: undefined },
+    ])
+    expect(installCalls).toEqual([
+      {
+        file: 'bundle.zip',
+        filename: 'bundle.zip',
+        path: 'skills/sub',
+        paths: ['skills/alpha', 'skills/beta'],
+        tags: ['drama', 'storyboard'],
+        categoryId: 'cat-1',
+      },
+      {
+        file: 'bundle.zip',
+        filename: 'bundle.zip',
+        path: undefined,
+        paths: ['skills/alpha', 'skills/beta'],
+        tags: undefined,
+        categoryId: undefined,
+      },
+    ])
+    expect(installCalls[0]?.paths).not.toBe(paths)
+    expect(installCalls[0]?.tags).not.toBe(tags)
   })
 
   test('updateSkill / toggleFavorite / toggleAdded 真实转发并返回服务端状态', async () => {
