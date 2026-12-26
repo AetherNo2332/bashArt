@@ -15,10 +15,10 @@ import (
 
 const dateLayout = "2006-01-02"
 
-// RunStatusDone is the only stored reconciliation run status. RecordReconciliation
-// writes a run header as done inside one transaction; the item export keeps the
-// defensive refusal of any other status.
-const RunStatusDone = "done"
+// RunStatusDone is the terminal status a run must hold before its item rows are
+// exported. A running or failed run keeps its rows unreadable through the
+// item export, which returns IllegalTransition.
+const RunStatusDone = api.ReconciliationStatusDone
 
 // NormalizeOrderQuery validates the order list query and fills its defaults:
 // page 1, default page size, time_field "created". Every invalid combination
@@ -100,6 +100,9 @@ func NormalizeReconciliationExport(query api.ReconciliationQuery) (api.Reconcili
 // shared by the paged list and the export.
 func normalizeReconciliationFilters(query api.ReconciliationQuery) (api.ReconciliationQuery, error) {
 	query.Status = strings.TrimSpace(query.Status)
+	if query.Status != "" && !knownReconciliationStatus(query.Status) {
+		return api.ReconciliationQuery{}, Invalid("payment: status must be running, done or failed")
+	}
 	query.Provider = strings.TrimSpace(query.Provider)
 	from, to, err := normalizeRange(query.From, query.To)
 	if err != nil {
@@ -107,6 +110,43 @@ func normalizeReconciliationFilters(query api.ReconciliationQuery) (api.Reconcil
 	}
 	query.From, query.To = from, to
 	return query, nil
+}
+
+// knownReconciliationStatus reports whether v is one of the persisted run
+// statuses. The empty string is unknown: an empty filter means every status at
+// the query layer, but an empty status is not a vocabulary entry. The api
+// constants stay the single source of truth; this membership check is read-side
+// validation that lives with the records facade.
+func knownReconciliationStatus(v string) bool {
+	for _, status := range []string{
+		api.ReconciliationStatusRunning, api.ReconciliationStatusDone, api.ReconciliationStatusFailed,
+	} {
+		if status == v {
+			return true
+		}
+	}
+	return false
+}
+
+// knownResultKind reports whether v is one of the persisted reconciliation
+// kinds. The empty string is unknown: an empty filter means all kinds at the
+// query layer, but an empty item kind is not a vocabulary entry.
+func knownResultKind(v string) bool {
+	for _, kind := range []api.ResultKind{
+		api.ResultKindMatched,
+		api.ResultKindMissingOrder,
+		api.ResultKindMissingLocal,
+		api.ResultKindMissingCredit,
+		api.ResultKindAmountMismatch,
+		api.ResultKindCurrencyMismatch,
+		api.ResultKindTradeNoMismatch,
+		api.ResultKindStatusMismatch,
+	} {
+		if string(kind) == v {
+			return true
+		}
+	}
+	return false
 }
 
 // NormalizeReconciliationItemQuery validates the item list query: run_id is
@@ -143,7 +183,11 @@ func normalizeItemFilters(query api.ReconciliationItemQuery) (api.Reconciliation
 	if query.RunID == "" {
 		return api.ReconciliationItemQuery{}, Invalid("payment: run_id is required")
 	}
-	query.Result = strings.TrimSpace(query.Result)
+	result := strings.TrimSpace(query.Result)
+	if result != "" && !knownResultKind(result) {
+		return api.ReconciliationItemQuery{}, Invalid("payment: result must be a known reconciliation kind")
+	}
+	query.Result = result
 	return query, nil
 }
 

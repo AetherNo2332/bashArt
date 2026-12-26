@@ -8,8 +8,9 @@
  *   - `GET /payment/admin/orders`：管理员分页订单列表；
  *   - `GET /payment/admin/reconciliations`：对账批次列表；
  *   - `GET /payment/admin/reconciliations/{run_id}/items`：单批次对账明细行；
- *   - `GET /payment/admin/reconciliations/export?day=YYYY-MM-DD`：admin 鉴权的 T+1 对账
- *     CSV 导出，响应体为 `text/csv; charset=utf-8` 字节流，不是 JSON。
+ *   - `GET /payment/admin/reconciliations/export.csv`、
+ *     `GET /payment/admin/reconciliations/{run_id}/items/export.csv`：已存批次 / 明细 CSV
+ *     导出，响应体为 `text/csv; charset=utf-8` 字节流，不是 JSON。
  *   - `POST /payment/admin/reconciliations`：admin 手动执行某业务日对账，body
  *     `{"day":"YYYY-MM-DD"}`（未知字段 / 多余值 / 空 day 判 400 `payment.body`），
  *     回执为 `ReconcileReport`；

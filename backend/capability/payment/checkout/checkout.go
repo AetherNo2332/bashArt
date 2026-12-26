@@ -49,13 +49,16 @@ type gateway interface {
 	Parse(ctx context.Context, notification api.Notification) (api.Notification, error)
 	Settlements(ctx context.Context, day string) ([]api.PaymentOrder, error)
 	Query(ctx context.Context, order api.PaymentOrder) (api.PaymentOrder, error)
+	Close(ctx context.Context, order api.PaymentOrder) error
 }
 
-// patrol answers the per-user in-flight count and records the reconciliation.
+// patrol answers the per-user in-flight count and owns the reconciliation run
+// claim/lease/finish/fail state machine.
 type patrol interface {
 	ActivePayments(ctx context.Context, userID string) (int64, error)
-	RecordReconciliation(ctx context.Context, report api.ReconcileReport) error
-	RecordReconciliationThen(ctx context.Context, report api.ReconcileReport, then func(tx.Tx) error) error
+	ClaimReconciliation(ctx context.Context, day, provider, runID string) (api.ReconciliationClaim, error)
+	FinishReconciliation(ctx context.Context, claim api.ReconciliationClaim, report api.ReconcileReport, then func(tx.Tx) error) error
+	FailReconciliation(ctx context.Context, claim api.ReconciliationClaim, failureCode, failureSummary string) error
 }
 
 // creditor is the idempotent ledger landing point owned by billing.
@@ -298,31 +301,64 @@ func (t *T) handleNotify(ctx context.Context, notification api.Notification) (ap
 }
 
 // Reconcile compares one day of provider settlements with the stored orders.
+// It takes the day's claim, compares, and closes the claim through the shared
+// finish/fail state machine; a concurrent live run refuses up front instead of
+// computing a competing batch.
 func (t *T) Reconcile(ctx context.Context, day string) (api.ReconcileReport, error) {
-	report, err := t.compare(ctx, day, t.provider)
+	claim, err := t.claimReconciliation(ctx, day, "")
 	if err != nil {
 		return api.ReconcileReport{}, err
 	}
-	if err := t.patrol.RecordReconciliation(ctx, report); err != nil {
+	report, err := t.compare(ctx, claim.Day, claim.Provider, claim.RunID)
+	if err != nil {
+		t.failReconciliation(ctx, claim, err)
+		return api.ReconcileReport{}, err
+	}
+	if err := t.patrol.FinishReconciliation(ctx, claim, report, nil); err != nil {
 		return api.ReconcileReport{}, internal.StoreError(err)
 	}
 	return report, nil
 }
 
-// compare is the classification half of a reconciliation: validate the day,
-// pull the provider settlements, classify them against the local orders and
-// mint the run identity. It writes nothing, so the scheduled Reconcile and the
-// audited administrator run share exactly one set of rules. provider selects
-// which channel's settlements are pulled; the stored report carries it on the
-// run header.
-func (t *T) compare(ctx context.Context, day, provider string) (api.ReconcileReport, error) {
+// claimReconciliation validates the day, resolves the provider, mints the run
+// identity and atomically takes the day's single run slot. The returned claim
+// is what the finish/fail terminal writes must present.
+func (t *T) claimReconciliation(ctx context.Context, day, provider string) (api.ReconciliationClaim, error) {
 	day = strings.TrimSpace(day)
+	if err := internal.ValidateDay(day); err != nil {
+		return api.ReconciliationClaim{}, err
+	}
 	provider = strings.TrimSpace(provider)
 	if provider == "" {
 		provider = t.provider
 	}
-	if err := internal.ValidateDay(day); err != nil {
-		return api.ReconcileReport{}, err
+	runID, err := t.newID()
+	if err != nil {
+		return api.ReconciliationClaim{}, err
+	}
+	return t.patrol.ClaimReconciliation(ctx, day, provider, runID)
+}
+
+// failReconciliation best-effort records the held claim as failed. If the
+// failure-state write itself fails, the original classified cause stays the
+// reported error: the lease lapses on its own and a later claim may retake the
+// day, and the caller must not be shown a second masking error.
+func (t *T) failReconciliation(ctx context.Context, claim api.ReconciliationClaim, cause error) {
+	code, summary := internal.ReconciliationFailureClass(cause)
+	_ = t.patrol.FailReconciliation(ctx, claim, code, summary)
+}
+
+// compare is the classification half of a reconciliation: pull the provider
+// settlements, classify them against the local orders and attach the claim's
+// run identity. It writes nothing, so the scheduled Reconcile and the audited
+// administrator run share exactly one set of rules. provider selects which
+// channel's settlements are pulled; the stored report carries it on the run
+// header.
+func (t *T) compare(ctx context.Context, day, provider, runID string) (api.ReconcileReport, error) {
+	day = strings.TrimSpace(day)
+	provider = strings.TrimSpace(provider)
+	if provider == "" {
+		provider = t.provider
 	}
 	settlements, err := t.gateway.Settlements(ctx, day)
 	if err != nil {
@@ -330,10 +366,6 @@ func (t *T) compare(ctx context.Context, day, provider string) (api.ReconcileRep
 	}
 	if len(settlements) > api.MaxExportRows {
 		return api.ReconcileReport{}, internal.LimitExceeded("payment: %d provider settlements exceed the %d-row cap; narrow the day window", len(settlements), api.MaxExportRows)
-	}
-	runID, err := t.newID()
-	if err != nil {
-		return api.ReconcileReport{}, err
 	}
 	report := api.ReconcileReport{
 		Day:      day,
@@ -379,18 +411,24 @@ func (t *T) compare(ctx context.Context, day, provider string) (api.ReconcileRep
 }
 
 // AdminRunReconciliation is the audited administrator reconciliation of one
-// day. It reuses the scheduled comparison unchanged and records the run header,
-// its items and the governance entry in one transaction: an audit append
-// failure rolls the whole run back, and a re-run of the same day replaces the
-// day's stored run (there is no second batch and therefore no second audit of
-// the same day beyond the run that replaced the first).
+// day. It takes the same claim as the scheduled run, reuses the comparison
+// unchanged, and records the run header, its items and the governance entry in
+// one transaction: an audit append failure rolls the whole run back. A rerun of
+// the same day starts a new attempt on the day's single row (latest attempt per
+// day), so there is no second batch and no second audit beyond the attempt that
+// replaced the first.
 func (t *T) AdminRunReconciliation(ctx context.Context, actorUserID, day, provider string) (api.ReconcileReport, error) {
 	actor, err := internal.ValidateActor(actorUserID)
 	if err != nil {
 		return api.ReconcileReport{}, err
 	}
-	report, err := t.compare(ctx, day, provider)
+	claim, err := t.claimReconciliation(ctx, day, provider)
 	if err != nil {
+		return api.ReconcileReport{}, err
+	}
+	report, err := t.compare(ctx, claim.Day, claim.Provider, claim.RunID)
+	if err != nil {
+		t.failReconciliation(ctx, claim, err)
 		return api.ReconcileReport{}, err
 	}
 	entry, err := internal.AuditEntry(actor, internal.ActionAdminReconciliationRun,
@@ -403,9 +441,10 @@ func (t *T) AdminRunReconciliation(ctx context.Context, actorUserID, day, provid
 			"provider":   report.Provider,
 		}, t.now(), t.newID)
 	if err != nil {
+		t.failReconciliation(ctx, claim, err)
 		return api.ReconcileReport{}, err
 	}
-	if err := t.patrol.RecordReconciliationThen(ctx, report, t.auditThen(ctx, entry)); err != nil {
+	if err := t.patrol.FinishReconciliation(ctx, claim, report, t.auditThen(ctx, entry)); err != nil {
 		return api.ReconcileReport{}, internal.StoreError(err)
 	}
 	return report, nil
@@ -474,14 +513,34 @@ func (t *T) AdminCloseOrder(ctx context.Context, actorUserID, orderID string) (a
 			t.orderAuditThen(ctx, actor, internal.ActionAdminOrderClose, order, internal.StatusPaid, settled.TradeNo))
 	default:
 		// Either the channel closed/failed the order or it explicitly does not
-		// know it: both are "no payment was collected", so the local close and its
-		// stock release are safe, and the audit row rides the same transaction as
-		// the status change. A still-pending channel answer lands here too: the
-		// locally closed order can no longer be credited by a later callback,
-		// which is exactly what the operator asked for.
+		// know it: both are "no payment was collected". Cancel the provider-side
+		// checkout before the local close releases the reserved stock. A channel
+		// that has no cancel endpoint (ErrUnsupportedOperation) is treated as
+		// "cannot cancel upstream" and the local close proceeds; any other Close
+		// failure fails closed so an order the channel may have collected stays
+		// pending with its stock reserved.
+		if err := t.closeUpstream(ctx, order); err != nil {
+			return api.PaymentOrder{}, err
+		}
+		// A still-pending channel answer lands here too: the locally closed order
+		// can no longer be credited by a later callback, which is exactly what
+		// the operator asked for.
 		return t.close(ctx, order,
 			t.orderAuditThen(ctx, actor, internal.ActionAdminOrderClose, order, internal.StatusClosed, ""))
 	}
+}
+
+// closeUpstream cancels the provider-side checkout before the local close. A
+// channel that does not offer a cancel endpoint reports ErrUnsupportedOperation,
+// which the local close proceeds past; a transport/upstream failure fails closed.
+func (t *T) closeUpstream(ctx context.Context, order api.PaymentOrder) error {
+	if err := t.gateway.Close(ctx, order); err != nil {
+		if errors.Is(err, api.ErrUnsupportedOperation) {
+			return nil
+		}
+		return internal.GatewayUnavailable(err)
+	}
+	return nil
 }
 
 // adminOrder resolves the actor and the target order of an administrator write.

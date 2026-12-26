@@ -45,6 +45,10 @@ type Memory struct {
 	reports  map[string]api.ReconcileReport
 	runs     map[string]api.ReconciliationRun
 	runItems map[string][]api.ReconciliationItem
+	// claimSnapshot holds the day's pre-claim run, its items and its report so a
+	// failed finish can restore the previously stored batch the same way a real
+	// transaction compensates a committed reservation.
+	claimSnapshot map[string]claimSnapshot
 
 	// Channel management plane state.
 	configs  map[string]api.ChannelConfigRecord
@@ -67,6 +71,17 @@ type inboxRow struct {
 	exhausted     bool
 }
 
+// claimSnapshot is the pre-claim state of one reconciliation day, captured when
+// the running claim takes the slot and restored if the terminal finish fails
+// its audit callback. hadRun marks whether any prior batch existed at all.
+type claimSnapshot struct {
+	hadRun    bool
+	run       api.ReconciliationRun
+	items     []api.ReconciliationItem
+	hadReport bool
+	report    api.ReconcileReport
+}
+
 // fakeGateway scripts the provider ABI seam: every call can be failed, and the
 // parsed callback can be scripted or echoed as-is. queryOrder is the scripted
 // answer of Query: nil means "the provider does not know this order", which is
@@ -79,9 +94,11 @@ type fakeGateway struct {
 	settlements []api.PaymentOrder
 	queryOrder  *api.PaymentOrder
 	queryErr    error
+	closeErr    error
 	openCalls   int
 	parseCalls  int
 	queryCalls  int
+	closeCalls  int
 }
 
 // fakeAudit is the governance sink of the in-memory bundle. It records the
@@ -179,9 +196,10 @@ func newMemory() *Memory {
 		credits:  map[string]api.TopupCredit{},
 		grants:   map[string]api.StorageGrantRequest{},
 		reclaims: map[string]api.StorageGrantReclaimRequest{},
-		reports:  map[string]api.ReconcileReport{},
-		runs:     map[string]api.ReconciliationRun{},
-		runItems: map[string][]api.ReconciliationItem{},
+		reports:      map[string]api.ReconcileReport{},
+		runs:         map[string]api.ReconciliationRun{},
+		runItems:     map[string][]api.ReconciliationItem{},
+		claimSnapshot: map[string]claimSnapshot{},
 		configs:  map[string]api.ChannelConfigRecord{},
 		gateway:  &fakeGateway{},
 		audit:    &fakeAudit{},
@@ -898,54 +916,134 @@ func (m *Memory) ActivePayments(_ context.Context, userID string) (int64, error)
 	return count, nil
 }
 
-func (m *Memory) RecordReconciliation(_ context.Context, report api.ReconcileReport) error {
-	return m.RecordReconciliationThen(context.Background(), report, nil)
+// reconciliationMemoryLease mirrors the store's 5-minute claim lease.
+const reconciliationMemoryLease = 5 * time.Minute
+
+// ClaimReconciliation takes the day's single run slot, mirroring the store: a
+// fresh day inserts a running attempt, a done/failed day starts a new attempt,
+// a live running lease refuses with ErrReconciliationRunning.
+func (m *Memory) ClaimReconciliation(_ context.Context, day, provider, runID string) (api.ReconciliationClaim, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	existing, ok := m.runs[day]
+	if ok && existing.Status == api.ReconciliationStatusRunning && !leaseExpiredMemory(existing.LeaseExpiresAt, m.now) {
+		return api.ReconciliationClaim{}, api.ErrReconciliationRunning
+	}
+	// Capture the pre-claim batch before it is overwritten: a finish whose audit
+	// callback fails must restore this prior state instead of leaving the claim.
+	snap := claimSnapshot{}
+	attempt := int64(1)
+	if ok {
+		attempt = existing.AttemptCount + 1
+		snap.hadRun = true
+		snap.run = existing
+		snap.items = m.runItems[existing.ID]
+		if report, had := m.reports[day]; had {
+			snap.hadReport = true
+			snap.report = report
+		}
+		delete(m.runItems, existing.ID)
+	}
+	run := api.ReconciliationRun{
+		ID:             runID,
+		Day:            day,
+		Provider:       provider,
+		Status:         api.ReconciliationStatusRunning,
+		AttemptCount:   attempt,
+		StartedAt:      m.now,
+		LeaseExpiresAt: m.now.Add(reconciliationMemoryLease),
+	}
+	m.runs[day] = run
+	delete(m.reports, day)
+	m.claimSnapshot[day] = snap
+	return api.ReconciliationClaim{RunID: runID, Day: day, Provider: provider, AttemptCount: attempt}, nil
 }
 
-// RecordReconciliationThen stores the run and then runs the governance
-// callback; a callback failure restores the previously stored run, its items
-// and the day report, so a failed audit append leaves no run behind.
-func (m *Memory) RecordReconciliationThen(_ context.Context, report api.ReconcileReport, then func(tx.Tx) error) error {
+// FinishReconciliation closes a held claim as done. It verifies the claim
+// still owns the running row; a mismatched claim returns ErrReconciliationFenced.
+// The governance callback rides the same in-memory unit: a callback failure
+// restores the previously stored run, its items and the day report.
+func (m *Memory) FinishReconciliation(_ context.Context, claim api.ReconciliationClaim, report api.ReconcileReport, then func(tx.Tx) error) error {
 	m.mu.Lock()
-	previousReport, hadReport := m.reports[report.Day]
-	previousRun, hadRun := m.runs[report.Day]
-	previousItems := m.runItems[previousRun.ID]
-	m.storeReconciliation(report)
+	existing, ok := m.runs[claim.Day]
+	if !ok || existing.ID != claim.RunID || existing.AttemptCount != claim.AttemptCount || existing.Status != api.ReconciliationStatusRunning {
+		m.mu.Unlock()
+		return api.ErrReconciliationFenced
+	}
+	snap := m.claimSnapshot[claim.Day]
+	m.storeReconciliation(report, api.ReconciliationStatusDone)
 	m.mu.Unlock()
 
 	if then == nil {
+		m.mu.Lock()
+		delete(m.claimSnapshot, claim.Day)
+		m.mu.Unlock()
 		return nil
 	}
 	if err := then(memoryTx{}); err != nil {
 		m.mu.Lock()
 		delete(m.runItems, report.RunID)
-		if hadReport {
-			m.reports[report.Day] = previousReport
+		if snap.hadReport {
+			m.reports[claim.Day] = snap.report
 		} else {
-			delete(m.reports, report.Day)
+			delete(m.reports, claim.Day)
 		}
-		if hadRun {
-			m.runs[report.Day] = previousRun
-			m.runItems[previousRun.ID] = previousItems
+		if snap.hadRun {
+			m.runs[claim.Day] = snap.run
+			m.runItems[snap.run.ID] = snap.items
 		} else {
-			delete(m.runs, report.Day)
+			delete(m.runs, claim.Day)
 		}
+		delete(m.claimSnapshot, claim.Day)
 		m.mu.Unlock()
 		return err
 	}
+	m.mu.Lock()
+	delete(m.claimSnapshot, claim.Day)
+	m.mu.Unlock()
 	return nil
 }
 
-// storeReconciliation applies one run to the in-memory maps. The caller holds
-// the lock.
-func (m *Memory) storeReconciliation(report api.ReconcileReport) {
+// FailReconciliation records a held claim as failed, after the same claim
+// verification; a mismatched claim returns ErrReconciliationFenced.
+func (m *Memory) FailReconciliation(_ context.Context, claim api.ReconciliationClaim, failureCode, failureSummary string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	existing, ok := m.runs[claim.Day]
+	if !ok || existing.ID != claim.RunID || existing.AttemptCount != claim.AttemptCount || existing.Status != api.ReconciliationStatusRunning {
+		return api.ErrReconciliationFenced
+	}
+	existing.Status = api.ReconciliationStatusFailed
+	existing.FinishedAt = m.now
+	existing.LeaseExpiresAt = time.Time{}
+	existing.FailureCode = failureCode
+	existing.FailureSummary = failureSummary
+	m.runs[claim.Day] = existing
+	delete(m.claimSnapshot, claim.Day)
+	return nil
+}
+
+// storeReconciliation applies one finished run to the in-memory maps. The caller
+// holds the lock. The terminal write keeps the attempt count and the attempt's
+// start time, clears the lease and failure record, and stamps finished_at, the
+// same lifecycle the store's conditional UPDATE applies on a successful finish.
+func (m *Memory) storeReconciliation(report api.ReconcileReport, status string) {
 	m.reports[report.Day] = report
-	if previous, ok := m.runs[report.Day]; ok {
+	previous, hadPrevious := m.runs[report.Day]
+	if hadPrevious {
 		delete(m.runItems, previous.ID)
 	}
 	run := api.ReconciliationRun{
-		ID: report.RunID, Day: report.Day, Provider: report.Provider, Status: "done",
-		Checked: report.Checked, Mismatched: report.Mismatched, CreatedAt: m.now,
+		ID:             report.RunID,
+		Day:            report.Day,
+		Provider:       report.Provider,
+		Status:         status,
+		Checked:        report.Checked,
+		Mismatched:    report.Mismatched,
+		CreatedAt:      m.now,
+		AttemptCount:  previous.AttemptCount,
+		StartedAt:     previous.StartedAt,
+		FinishedAt:    m.now,
 	}
 	m.runs[report.Day] = run
 	items := make([]api.ReconciliationItem, 0, len(report.Items))
@@ -960,6 +1058,12 @@ func (m *Memory) storeReconciliation(report api.ReconcileReport) {
 		})
 	}
 	m.runItems[report.RunID] = items
+}
+
+// leaseExpiredMemory mirrors the store's lease lapse rule: an empty lease is
+// already expired.
+func leaseExpiredMemory(leaseExpiresAt, now time.Time) bool {
+	return leaseExpiresAt.IsZero() || !now.Before(leaseExpiresAt)
 }
 
 // ---- api.Gateway ----
@@ -1001,6 +1105,11 @@ func (g *fakeGateway) Query(_ context.Context, order api.PaymentOrder) (api.Paym
 		settled.Provider = order.Provider
 	}
 	return settled, nil
+}
+
+func (g *fakeGateway) Close(_ context.Context, _ api.PaymentOrder) error {
+	g.closeCalls++
+	return g.closeErr
 }
 
 // ---- api.Creditor ----
@@ -1402,7 +1511,7 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 		}
 	})
 
-	t.Run("reconcile_records_matched_and_missing_order_and_csv_is_sanitized", func(t *testing.T) {
+	t.Run("reconcile_records_matched_and_missing_order", func(t *testing.T) {
 		b := setup(t)
 		b.fake.seedProduct("credits-100", 10, true, 1000000)
 		order := b.fake.seedOrder("order-1", "u1", "credits-100", "pending", b.fake.now)
@@ -1432,21 +1541,6 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 		joined := strings.Join(report.Items, "\n")
 		if !strings.Contains(joined, "matched|order-1|") || !strings.Contains(joined, "missing_order|") {
 			t.Fatalf("items = %q", joined)
-		}
-
-		// The CSV export carries the UTF-8 BOM, the header and the classified
-		// rows with CRLF line endings; no formula leading character survives the
-		// CSV field sanitizer.
-		csv, err := b.pay.ExportCSV(ctx, "2026-12-17")
-		if err != nil {
-			t.Fatalf("export csv: %v", err)
-		}
-		text := string(csv)
-		if !strings.HasPrefix(text, "\ufeffday,kind,payment_order_id,detail\r\n") {
-			t.Fatalf("csv header = %q", text)
-		}
-		if strings.Contains(text, "=HYPERLINK") {
-			t.Fatalf("csv carried an unsanitized formula: %q", text)
 		}
 	})
 

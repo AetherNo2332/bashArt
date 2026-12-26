@@ -180,22 +180,42 @@ type Gateway interface {
 	// "paid" and must never report a different provider order than the one it
 	// was asked about.
 	Query(ctx context.Context, order PaymentOrder) (PaymentOrder, error)
+	// Close cancels the provider-side checkout for one order before the local
+	// close releases its reserved stock. A channel that has no cancel endpoint
+	// returns ErrUnsupported: the caller then proceeds with the local close, as
+	// the order was never collected. A transport or upstream failure returns an
+	// error; the caller maps it onto ErrGatewayUnavailable and keeps the order
+	// pending rather than dropping a payment that may have been collected.
+	Close(ctx context.Context, order PaymentOrder) error
 }
 
-// Patrol answers the per-user in-flight count and records the reconciliation.
+// Patrol answers the per-user in-flight count and owns the reconciliation run
+// claim/lease/finish/fail state machine.
 type Patrol interface {
 	// ActivePayments counts the user's in-flight top-up orders.
 	ActivePayments(ctx context.Context, userID string) (int64, error)
-	// RecordReconciliation stores one reconciliation run and its item rows.
-	// The day is the run key: a second run of the same day replaces the stored
-	// header and its items in one transaction instead of colliding with the
-	// unique day index.
-	RecordReconciliation(ctx context.Context, report ReconcileReport) error
-	// RecordReconciliationThen is RecordReconciliation plus a callback run
-	// inside the same transaction, after the run header and its item rows. A
-	// non-nil error from the callback rolls the whole run back. The governance
-	// audit append of a manually triggered reconciliation rides here.
-	RecordReconciliationThen(ctx context.Context, report ReconcileReport, then func(tx.Tx) error) error
+	// ClaimReconciliation atomically takes the day's single run slot. A fresh
+	// day inserts a running attempt (attempt_count 1); a done/failed day starts
+	// a new attempt on the same row; a running row whose lease has expired is
+	// taken over. A running row whose lease is still live refuses with
+	// ErrReconciliationRunning. The returned claim carries the run identity and
+	// attempt count the terminal writes must match.
+	ClaimReconciliation(ctx context.Context, day, provider, runID string) (ReconciliationClaim, error)
+	// FinishReconciliation closes a held claim as a successful run in one
+	// transaction: it re-verifies the claim still owns the running lease, writes
+	// the done header, checked/mismatched counts, finished_at, clears the lease
+	// and failure record, stores the item rows, and runs the optional then
+	// callback (the administrator audit append) on the same transaction. A
+	// callback error rolls the whole run back. A claim that no longer matches
+	// the row returns ErrReconciliationFenced and must not overwrite a newer
+	// attempt.
+	FinishReconciliation(ctx context.Context, claim ReconciliationClaim, report ReconcileReport, then func(tx.Tx) error) error
+	// FailReconciliation records a held claim as failed, after the same claim
+	// verification as FinishReconciliation: status failed, finished_at, lease
+	// cleared, the closed-vocabulary failure_code and a truncated safe
+	// failure_summary; attempt_count is kept. A mismatched claim returns
+	// ErrReconciliationFenced.
+	FailReconciliation(ctx context.Context, claim ReconciliationClaim, failureCode, failureSummary string) error
 }
 
 // Creditor is the idempotent ledger landing point owned by billing. Payment

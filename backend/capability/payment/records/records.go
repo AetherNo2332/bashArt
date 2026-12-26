@@ -184,12 +184,6 @@ func (t *T) ExportReconciliationItemsCSV(ctx context.Context, query api.Reconcil
 	return internal.ReconciliationItemsCSV(items), nil
 }
 
-// RenderReportCSV renders the rows of one reconciliation report as CSV through
-// the same CSV builder the three administrator exports use. It performs no IO.
-func (t *T) RenderReportCSV(report api.ReconcileReport) []byte {
-	return internal.ReportCSV(report)
-}
-
 // OrderPrincipalByUserIDs aggregates the collected principal of paid orders,
 // grouped by buyer. The batch size is capped by the Payments seam; an empty
 // batch returns an empty map.

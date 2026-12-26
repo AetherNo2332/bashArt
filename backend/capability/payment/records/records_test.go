@@ -494,37 +494,3 @@ func TestExports_StoreErrorsAreClassified(t *testing.T) {
 	}
 }
 
-// TestRenderReportCSV_SanitizesFormulaAndPaddingFields pins the formula-injection
-// defense and the BOM+CRLF framing of the daily reconciliation report CSV: the
-// same single CSV builder the three administrator exports use.
-func TestRenderReportCSV_SanitizesFormulaAndPaddingFields(t *testing.T) {
-	records := newRecords(t, &fakeQueries{})
-	report := api.ReconcileReport{
-		Day: "2026-12-17",
-		Items: []string{
-			"matched|=HYPERLINK(\"http://x\")|plain",
-			"matched|+1|@mail",
-			"matched|-1|a\tb",
-			"matched| \ufeff=hidden|plain\rfield",
-		},
-	}
-	text := string(records.RenderReportCSV(report))
-	if !strings.HasPrefix(text, "\ufeffday,kind,payment_order_id,detail\r\n") {
-		t.Fatalf("report csv header = %q", text)
-	}
-	for _, want := range []string{
-		"'=HYPERLINK", "'+1", "'@mail", "'-1",
-		"'a\tb", "' \ufeff=hidden", "'plain\rfield",
-	} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("sanitized field %q missing in report csv: %q", want, text)
-		}
-	}
-	if strings.Contains(strings.ReplaceAll(text, "\r\n", ""), "\n") {
-		t.Fatalf("report csv carries a bare LF: %q", text)
-	}
-	empty := string(records.RenderReportCSV(api.ReconcileReport{Day: "2026-12-17"}))
-	if empty != "\ufeffday,kind,payment_order_id,detail\r\n" {
-		t.Fatalf("empty report csv = %q", empty)
-	}
-}

@@ -50,4 +50,14 @@ var (
 	// ErrVersionConflict is a configuration write that lost a concurrent race
 	// on the channel's current version.
 	ErrVersionConflict = errclass.NewError(errclass.ClassConflict, "payment.version_conflict", "configuration version conflict")
+	// ErrReconciliationRunning is returned by a claim while another live lease
+	// still holds the day's run: a concurrent reconciliation must not compute a
+	// second batch or overwrite the in-flight run. It conflicts with the current
+	// run state, so it carries ClassConflict (HTTP 409).
+	ErrReconciliationRunning = errclass.NewError(errclass.ClassConflict, "payment.reconciliation_running", "reconciliation run already in progress")
+	// ErrReconciliationFenced is returned when a finish/fail write presents a
+	// claim whose run id or attempt count no longer matches the row: an earlier
+	// claim lost the lease to a takeover, and its terminal write must not cover
+	// the newer attempt. It is a state conflict (HTTP 409).
+	ErrReconciliationFenced = errclass.NewError(errclass.ClassConflict, "payment.reconciliation_fenced", "reconciliation claim lost the run lease")
 )

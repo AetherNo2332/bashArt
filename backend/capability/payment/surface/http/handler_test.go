@@ -14,14 +14,12 @@ import (
 )
 
 // fakePay is the narrow Pay seam the handler projects onto HTTP. It records
-// the callback it received and returns the scripted order/report/CSV.
+// the callback it received and returns the scripted order/report.
 type fakePay struct {
 	order     api.PaymentOrder
 	report    api.ReconcileReport
-	csv       []byte
 	notify    api.Notification
 	notifyErr error
-	exportErr error
 }
 
 func (f *fakePay) CreateOrder(_ context.Context, _, _, _ string) (api.PaymentOrder, error) {
@@ -35,10 +33,6 @@ func (f *fakePay) HandleNotify(_ context.Context, notification api.Notification)
 
 func (f *fakePay) Reconcile(_ context.Context, _ string) (api.ReconcileReport, error) {
 	return f.report, nil
-}
-
-func (f *fakePay) ExportCSV(_ context.Context, _ string) ([]byte, error) {
-	return f.csv, f.exportErr
 }
 
 // fakeAdmin is the narrow AdminRead seam the admin list routes project onto.
@@ -255,41 +249,6 @@ func TestHTTP_NotifyMapsClassifiedErrors(t *testing.T) {
 	}
 }
 
-func TestHTTP_ExportRequiresAdminAndStreamsCSV(t *testing.T) {
-	pay := &fakePay{csv: []byte("day,kind,payment_order_id,detail\n2026-12-17,matched,order-1,100 cents\n")}
-	anonymous := newHandler(t, pay, &fakeAdmin{}, func(*http.Request) (string, error) { return "", errors.New("forbidden") })
-	if rec := serve(anonymous, httptest.NewRequest(http.MethodGet, "/payment/admin/reconciliations/export?day=2026-12-17", nil)); rec.Code != http.StatusForbidden {
-		t.Fatalf("anonymous status = %d, want 403", rec.Code)
-	}
-
-	admin := newHandler(t, pay, &fakeAdmin{}, adminAllowed)
-	if rec := serve(admin, httptest.NewRequest(http.MethodPost, "/payment/admin/reconciliations/export?day=2026-12-17", nil)); rec.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("POST status = %d, want 405", rec.Code)
-	}
-	if rec := serve(admin, httptest.NewRequest(http.MethodGet, "/payment/admin/reconciliations/export", nil)); rec.Code != http.StatusBadRequest {
-		t.Fatalf("missing day status = %d, want 400", rec.Code)
-	}
-
-	rec := serve(admin, httptest.NewRequest(http.MethodGet, "/payment/admin/reconciliations/export?day=2026-12-17", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("admin status = %d, body=%s", rec.Code, rec.Body.String())
-	}
-	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/csv") {
-		t.Fatalf("content type = %q", ct)
-	}
-	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
-		t.Fatalf("Cache-Control = %q, want no-store", got)
-	}
-	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
-		t.Fatalf("X-Content-Type-Options = %q, want nosniff", got)
-	}
-	if got := rec.Header().Get("Content-Disposition"); got != `attachment; filename="reconciliation-2026-12-17.csv"` {
-		t.Fatalf("Content-Disposition = %q", got)
-	}
-	if !strings.Contains(rec.Body.String(), "matched,order-1") {
-		t.Fatalf("body = %s", rec.Body.String())
-	}
-}
 
 func TestHTTP_AdminOrdersListPassesFiltersAndPaging(t *testing.T) {
 	admin := &fakeAdmin{orderPage: api.OrderPage{
@@ -591,10 +550,10 @@ func TestHTTP_AdminExportsRequireAdminAndStreamCSVHeaders(t *testing.T) {
 		t.Fatalf("item export query = %+v", gotItem)
 	}
 
-	// The stored-run export path and the legacy day export path stay distinct.
-	rec = serve(handler, httptest.NewRequest(http.MethodGet, "/payment/admin/reconciliations/export?day=2026-12-17", nil))
-	if rec.Code != http.StatusOK || export.recon.Status != "done" {
-		t.Fatalf("legacy day export status = %d query=%+v", rec.Code, export.recon)
+	// The removed legacy day-recompute export route is no longer mounted: it is
+	// 404, not a stored-run export.
+	if rec := serve(handler, httptest.NewRequest(http.MethodGet, "/payment/admin/reconciliations/export?day=2026-12-17", nil)); rec.Code != http.StatusNotFound {
+		t.Fatalf("legacy day export status = %d, want 404", rec.Code)
 	}
 }
 

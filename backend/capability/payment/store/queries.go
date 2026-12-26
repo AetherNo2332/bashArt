@@ -498,7 +498,8 @@ func (s *S) OrderPrincipalByIDs(ctx context.Context, orderIDs []string) (map[str
 }
 
 const (
-	selectReconciliationRunSQL = `SELECT id, day, provider, status, checked, mismatched, created_at
+	selectReconciliationRunSQL = `SELECT id, day, provider, status, checked, mismatched, attempt_count,
+	started_at, lease_expires_at, finished_at, failure_code, failure_summary, created_at
 	FROM payment_reconciliation_runs`
 
 	selectReconciliationItemSQL = `SELECT id, run_id, payment_order_id, kind, detail, created_at
@@ -507,17 +508,27 @@ const (
 
 func scanReconciliationRunRow(rows Rows) (api.ReconciliationRun, error) {
 	var (
-		run             api.ReconciliationRun
-		createdAtString string
+		run                       api.ReconciliationRun
+		startedAt, leaseExpiresAt string
+		finishedAt, createdAt     string
 	)
-	if err := rows.Scan(&run.ID, &run.Day, &run.Provider, &run.Status, &run.Checked, &run.Mismatched, &createdAtString); err != nil {
+	if err := rows.Scan(&run.ID, &run.Day, &run.Provider, &run.Status, &run.Checked, &run.Mismatched,
+		&run.AttemptCount, &startedAt, &leaseExpiresAt, &finishedAt, &run.FailureCode, &run.FailureSummary, &createdAt); err != nil {
 		return api.ReconciliationRun{}, err
 	}
-	createdAt, err := sqldb.ParseTimeText(createdAtString)
-	if err != nil {
+	var err error
+	if run.StartedAt, err = sqldb.ParseTimeText(startedAt); err != nil {
 		return api.ReconciliationRun{}, err
 	}
-	run.CreatedAt = createdAt
+	if run.LeaseExpiresAt, err = sqldb.ParseTimeText(leaseExpiresAt); err != nil {
+		return api.ReconciliationRun{}, err
+	}
+	if run.FinishedAt, err = sqldb.ParseTimeText(finishedAt); err != nil {
+		return api.ReconciliationRun{}, err
+	}
+	if run.CreatedAt, err = sqldb.ParseTimeText(createdAt); err != nil {
+		return api.ReconciliationRun{}, err
+	}
 	return run, nil
 }
 

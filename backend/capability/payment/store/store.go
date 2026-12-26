@@ -394,59 +394,181 @@ func (s *S) ActivePayments(ctx context.Context, userID string) (int64, error) {
 	return s.count(ctx, s.sql("SELECT COUNT(*) FROM payment_orders WHERE user_id = ? AND status = ?"), []any{userID, "pending"})
 }
 
-// RecordReconciliation stores one run and its item rows. The day is the run
-// key: a repeated reconciliation of the same day deletes that day's old item
-// rows and upserts the run header in one transaction, so the unique day index
-// is never a collision and the stored report is always the latest one.
-func (s *S) RecordReconciliation(ctx context.Context, report api.ReconcileReport) error {
-	return s.RecordReconciliationThen(ctx, report, nil)
+// reconciliationLease is how long a running claim holds the day's single slot
+// before a later claimant may take it over. A crashed worker therefore cannot
+// keep a day locked forever; a takeover starts a fresh attempt on the same row
+// and fences the earlier claim's terminal writes.
+const reconciliationLease = 5 * time.Minute
+
+// ClaimReconciliation atomically takes the day's single run slot and returns the
+// claim the terminal writes must match. A fresh day inserts a running attempt;
+// a done/failed day starts a new attempt on the same row; a running row whose
+// lease expired is taken over. A live running lease refuses with
+// ErrReconciliationRunning instead of computing a second batch.
+func (s *S) ClaimReconciliation(ctx context.Context, day, provider, runID string) (api.ReconciliationClaim, error) {
+	var claim api.ReconciliationClaim
+	err := s.db.Atomic(ctx, func(tx tx.Tx) error {
+		c, err := s.claimReconciliationTx(ctx, tx, day, provider, runID)
+		if err != nil {
+			return err
+		}
+		claim = c
+		return nil
+	})
+	return claim, err
 }
 
-// RecordReconciliationThen is RecordReconciliation with a callback run last
-// inside the same transaction, after the run header and its item rows. A
-// callback error rolls the header, the items and the callback's own rows back
-// together, so a failed audit append never leaves a stored run behind.
-func (s *S) RecordReconciliationThen(ctx context.Context, report api.ReconcileReport, then func(tx.Tx) error) error {
+// FinishReconciliation closes a held claim as a successful run in one
+// transaction: it re-verifies the claim still owns the running lease, writes the
+// done header and counts, stores the item rows, then runs the optional callback
+// (the administrator audit append) on the same transaction. A callback failure
+// rolls the header, the items and the callback rows back together. A claim that
+// no longer matches the row returns ErrReconciliationFenced and must not
+// overwrite a newer attempt.
+func (s *S) FinishReconciliation(ctx context.Context, claim api.ReconciliationClaim, report api.ReconcileReport, then func(tx.Tx) error) error {
 	at := s.stamp()
 	return s.db.Atomic(ctx, func(tx tx.Tx) error {
-		return s.recordReconciliationTx(ctx, tx, report, at, then)
+		if err := s.lockReconciliationDay(ctx, tx, claim.Day); err != nil {
+			return err
+		}
+		res, err := tx.Exec(ctx, s.sql(finishReconciliationRunSQL),
+			report.Checked, report.Mismatched, at, claim.Day, claim.RunID, claim.AttemptCount)
+		if err != nil {
+			return err
+		}
+		if res != 1 {
+			return api.ErrReconciliationFenced
+		}
+		if _, err := tx.Exec(ctx, s.sql(deleteReconciliationItemsSQL), claim.Day); err != nil {
+			return err
+		}
+		for i, item := range report.Items {
+			parts := strings.SplitN(item, "|", 3)
+			for len(parts) < 3 {
+				parts = append(parts, "")
+			}
+			// The row id is the run id plus its position: two mismatches of the
+			// same kind and the same (empty) order id must not collide.
+			rowID := fmt.Sprintf("%s-%d", report.RunID, i)
+			if _, err := tx.Exec(ctx, s.sql(insertReconciliationItemSQL),
+				rowID, report.RunID, parts[1], parts[0], parts[2], at); err != nil {
+				return err
+			}
+		}
+		if then != nil {
+			return then(tx)
+		}
+		return nil
 	})
 }
 
-// recordReconciliationTx is the one run-writing body: the day lock, the old
-// item rows of the day, the upserted header and the new item rows, then the
-// caller's callback on the same transaction.
-func (s *S) recordReconciliationTx(ctx context.Context, tx tx.Tx, report api.ReconcileReport, at string, then func(tx.Tx) error) error {
-	if err := s.lockReconciliationDay(ctx, tx, report.Day); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, s.sql(deleteReconciliationItemsSQL), report.Day); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, s.sql(upsertReconciliationRunSQL),
-		report.RunID, report.Day, report.Provider, "done", report.Checked, report.Mismatched, at); err != nil {
-		return err
-	}
-	for i, item := range report.Items {
-		parts := strings.SplitN(item, "|", 3)
-		for len(parts) < 3 {
-			parts = append(parts, "")
-		}
-		// The row id is the run id plus its position: two mismatches of the
-		// same kind and the same (empty) order id must not collide.
-		rowID := fmt.Sprintf("%s-%d", report.RunID, i)
-		if _, err := tx.Exec(ctx, s.sql(insertReconciliationItemSQL),
-			rowID, report.RunID, parts[1], parts[0], parts[2], at); err != nil {
+// FailReconciliation records a held claim as failed after the same claim
+// verification as FinishReconciliation: status failed, finished_at, lease
+// cleared, the closed-vocabulary failure code and a truncated safe summary;
+// attempt_count is kept. A mismatched claim returns ErrReconciliationFenced.
+func (s *S) FailReconciliation(ctx context.Context, claim api.ReconciliationClaim, failureCode, failureSummary string) error {
+	at := s.stamp()
+	return s.db.Atomic(ctx, func(tx tx.Tx) error {
+		if err := s.lockReconciliationDay(ctx, tx, claim.Day); err != nil {
 			return err
 		}
-	}
-	if then != nil {
-		return then(tx)
-	}
-	return nil
+		res, err := tx.Exec(ctx, s.sql(failReconciliationRunSQL),
+			at, failureCode, failureSummary, claim.Day, claim.RunID, claim.AttemptCount)
+		if err != nil {
+			return err
+		}
+		if res != 1 {
+			return api.ErrReconciliationFenced
+		}
+		return nil
+	})
 }
 
-// lockReconciliationDay serializes concurrent same-day RecordReconciliation
+// claimReconciliationTx is the claim body inside one transaction: the day lock,
+// the existing row read, then either the fresh insert or the takeover/rerun
+// update plus the day's old detail rows.
+func (s *S) claimReconciliationTx(ctx context.Context, tx tx.Tx, day, provider, runID string) (api.ReconciliationClaim, error) {
+	if err := s.lockReconciliationDay(ctx, tx, day); err != nil {
+		return api.ReconciliationClaim{}, err
+	}
+	existing, err := s.scanClaimRun(ctx, tx, day)
+	if err != nil {
+		return api.ReconciliationClaim{}, err
+	}
+	now := s.now().UTC()
+	startedAt := sqldb.TimeText(now)
+	leaseExpiresAt := sqldb.TimeText(now.Add(reconciliationLease))
+
+	if existing.ID == "" {
+		if _, err := tx.Exec(ctx, s.sql(insertReconciliationRunSQL),
+			runID, day, provider, startedAt, leaseExpiresAt, sqldb.TimeText(now)); err != nil {
+			return api.ReconciliationClaim{}, err
+		}
+		return api.ReconciliationClaim{RunID: runID, Day: day, Provider: provider, AttemptCount: 1}, nil
+	}
+
+	// A live lease still holds the day: refuse rather than overwrite the
+	// in-flight run or compute a competing batch.
+	if existing.Status == api.ReconciliationStatusRunning && !leaseExpired(existing.LeaseExpiresAt, now) {
+		return api.ReconciliationClaim{}, api.ErrReconciliationRunning
+	}
+
+	attempt := existing.AttemptCount + 1
+	if _, err := tx.Exec(ctx, s.sql(takeoverReconciliationRunSQL),
+		runID, provider, startedAt, leaseExpiresAt, day); err != nil {
+		return api.ReconciliationClaim{}, err
+	}
+	// A takeover or a rerun replaces the day's old detail: the stored report is
+	// always the latest attempt (latest-attempt-per-day).
+	if _, err := tx.Exec(ctx, s.sql(deleteReconciliationItemsSQL), day); err != nil {
+		return api.ReconciliationClaim{}, err
+	}
+	return api.ReconciliationClaim{RunID: runID, Day: day, Provider: provider, AttemptCount: attempt}, nil
+}
+
+// claimRun is the existing-row projection the claim read needs.
+type claimRun struct {
+	ID              string
+	Status          string
+	AttemptCount    int64
+	LeaseExpiresAt  string
+}
+
+// scanClaimRun reads the existing run row for one day, returning the zero value
+// when no row exists yet.
+func (s *S) scanClaimRun(ctx context.Context, tx tx.Tx, day string) (claimRun, error) {
+	rows, err := tx.Query(ctx, s.sql(selectReconciliationClaimRunSQL), day)
+	if err != nil {
+		return claimRun{}, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return claimRun{}, rows.Err()
+	}
+	var out claimRun
+	var lease string
+	if err := rows.Scan(&out.ID, &out.Status, &out.AttemptCount, &lease); err != nil {
+		return claimRun{}, err
+	}
+	out.LeaseExpiresAt = lease
+	return out, rows.Err()
+}
+
+// leaseExpired reports whether the lease held at now has lapsed. An empty or
+// unparseable lease is treated as expired: a corrupt lease row must not be
+// able to block the day forever.
+func leaseExpired(leaseText string, now time.Time) bool {
+	if strings.TrimSpace(leaseText) == "" {
+		return true
+	}
+	lease, err := sqldb.ParseTimeText(leaseText)
+	if err != nil {
+		return true
+	}
+	return !now.Before(lease)
+}
+
+// lockReconciliationDay serializes concurrent same-day claim/finish/fail
 // transactions on PostgreSQL with a transaction-scoped advisory lock. SQLite
 // has a single writer per database, which already serializes these
 // transactions.
@@ -509,10 +631,28 @@ const (
 	deleteReconciliationItemsSQL = `DELETE FROM payment_reconciliation_items
 	WHERE run_id IN (SELECT id FROM payment_reconciliation_runs WHERE day = ?)`
 
-	upsertReconciliationRunSQL = `INSERT INTO payment_reconciliation_runs (id, day, provider, status, checked, mismatched, created_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?)
-	ON CONFLICT (day) DO UPDATE SET id = excluded.id, provider = excluded.provider, status = excluded.status,
-	checked = excluded.checked, mismatched = excluded.mismatched, created_at = excluded.created_at`
+	selectReconciliationClaimRunSQL = `SELECT id, status, attempt_count, lease_expires_at
+	FROM payment_reconciliation_runs WHERE day = ?`
+
+	insertReconciliationRunSQL = `INSERT INTO payment_reconciliation_runs
+	(id, day, provider, status, checked, mismatched, attempt_count, started_at, lease_expires_at, finished_at, failure_code, failure_summary, created_at)
+	VALUES (?, ?, ?, 'running', 0, 0, 1, ?, ?, '', '', '', ?)`
+
+	takeoverReconciliationRunSQL = `UPDATE payment_reconciliation_runs
+	SET id = ?, provider = ?, status = 'running', checked = 0, mismatched = 0,
+	    attempt_count = attempt_count + 1, started_at = ?, lease_expires_at = ?,
+	    finished_at = '', failure_code = '', failure_summary = ''
+	WHERE day = ?`
+
+	finishReconciliationRunSQL = `UPDATE payment_reconciliation_runs
+	SET status = 'done', checked = ?, mismatched = ?, finished_at = ?,
+	    lease_expires_at = '', failure_code = '', failure_summary = ''
+	WHERE day = ? AND id = ? AND attempt_count = ? AND status = 'running'`
+
+	failReconciliationRunSQL = `UPDATE payment_reconciliation_runs
+	SET status = 'failed', finished_at = ?, lease_expires_at = '',
+	    failure_code = ?, failure_summary = ?
+	WHERE day = ? AND id = ? AND attempt_count = ? AND status = 'running'`
 
 	insertReconciliationItemSQL = `INSERT INTO payment_reconciliation_items (id, run_id, payment_order_id, kind, detail, created_at)
 	VALUES (?, ?, ?, ?, ?, ?)`

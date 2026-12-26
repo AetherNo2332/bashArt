@@ -128,26 +128,13 @@ describe('capabilities/payment adapter', () => {
     expect(calls[0]?.input).toBe('/payment/admin/reconciliations/run-1/items?result=matched&page=1&page_size=5')
   })
 
-  test('exportCsv 以 GET /payment/admin/reconciliations/export?day= 拉取 CSV，credentials include，回包封成 text/csv Blob', async () => {
-    const { fetchImpl, calls } = fakeFetch(() => csvResponse('day,order,status\n2026-12-18,o1,paid\n'))
-    const adapter = makeAdapter(fetchImpl)
-
-    const blob = await adapter.exportCsv('2026-12-18')
-    expect(blob.type).toBe('text/csv; charset=utf-8')
-    expect(await blob.text()).toBe('day,order,status\n2026-12-18,o1,paid\n')
-
-    expect(calls[0]?.input).toBe('/payment/admin/reconciliations/export?day=2026-12-18')
-    expect(calls[0]?.init.method).toBe('GET')
-    expect(calls[0]?.init.credentials).toBe('include')
-  })
-
   test('AbortSignal 透传；baseUrl 拼接端点', async () => {
     const { fetchImpl, calls } = fakeFetch(() => csvResponse('a,b\n'))
     const adapter = makeAdapter(fetchImpl, '/api')
     const controller = new AbortController()
 
-    await adapter.exportCsv('2026-12-18', controller.signal)
-    expect(calls[0]?.input).toBe('/api/payment/admin/reconciliations/export?day=2026-12-18')
+    await adapter.exportOrdersCsv({}, controller.signal)
+    expect(calls[0]?.input).toBe('/api/payment/admin/orders/export.csv')
     expect(calls[0]?.init.signal).toBe(controller.signal)
   })
 
@@ -216,7 +203,7 @@ describe('capabilities/payment adapter', () => {
       throw new DOMException('aborted', 'AbortError')
     })
     const abortedAdapter = makeAdapter(aborted.fetchImpl)
-    await expect(abortedAdapter.exportCsv('2026-12-18')).rejects.toMatchObject({
+    await expect(abortedAdapter.listOrders()).rejects.toMatchObject({
       kind: 'aborted',
       status: 0,
       code: '',
@@ -226,7 +213,7 @@ describe('capabilities/payment adapter', () => {
       throw new Error('network down')
     })
     const offlineAdapter = makeAdapter(offline.fetchImpl)
-    await expect(offlineAdapter.exportCsv('2026-12-18')).rejects.toMatchObject({
+    await expect(offlineAdapter.listOrders()).rejects.toMatchObject({
       kind: 'network',
       status: 0,
       code: '',

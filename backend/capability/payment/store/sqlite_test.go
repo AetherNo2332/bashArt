@@ -375,25 +375,28 @@ func TestSQLite_PaidOnReturnsOnlyThePaidOrdersOfTheDay(t *testing.T) {
 	}
 }
 
-// TestSQLite_RecordReconciliationReplacesTheDayRun proves a repeated run of the
-// same day upserts the header and replaces the item rows instead of colliding
-// on the unique day index.
-func TestSQLite_RecordReconciliationReplacesTheDayRun(t *testing.T) {
+// TestSQLite_RerunReplacesTheDayRun proves a repeated run of the same day starts
+// a new attempt on the single row, replaces the item rows and bumps the attempt
+// count instead of colliding on the unique day index.
+func TestSQLite_RerunReplacesTheDayRun(t *testing.T) {
 	s, db := openSQLite(t)
 	ctx := context.Background()
 
 	first := api.ReconcileReport{Day: "2026-12-17", RunID: "run-1", Checked: 2, Mismatched: 1,
 		Items: []string{"matched|order-1|100 cents", "missing_order||prov-x has no local order"}}
-	if err := s.RecordReconciliation(ctx, first); err != nil {
+	if err := recordReport(ctx, s, first); err != nil {
 		t.Fatalf("record first: %v", err)
 	}
 	if rows := countItems(t, db, "2026-12-17"); rows != 2 {
 		t.Fatalf("first items = %d, want 2", rows)
 	}
+	if run := runRow(t, db, "2026-12-17"); run.AttemptCount != 1 || run.Status != "done" {
+		t.Fatalf("first run = %+v, want attempt 1 done", run)
+	}
 
 	second := api.ReconcileReport{Day: "2026-12-17", RunID: "run-2", Checked: 1, Mismatched: 0,
 		Items: []string{"matched|order-1|100 cents"}}
-	if err := s.RecordReconciliation(ctx, second); err != nil {
+	if err := recordReport(ctx, s, second); err != nil {
 		t.Fatalf("record second: %v", err)
 	}
 	if rows := countItems(t, db, "2026-12-17"); rows != 1 {
@@ -401,6 +404,10 @@ func TestSQLite_RecordReconciliationReplacesTheDayRun(t *testing.T) {
 	}
 	if runs := countRuns(t, db, "2026-12-17"); runs != 1 {
 		t.Fatalf("runs = %d, want 1", runs)
+	}
+	run := runRow(t, db, "2026-12-17")
+	if run.ID != "run-2" || run.AttemptCount != 2 || run.Status != "done" {
+		t.Fatalf("rerun row = %+v, want run-2 attempt 2 done", run)
 	}
 }
 
@@ -734,7 +741,7 @@ func TestSQLite_ListReconciliationsAndItemsFiltersPaginates(t *testing.T) {
 	second := api.ReconcileReport{Day: "2026-12-17", RunID: "run-17", Checked: 3, Mismatched: 2,
 		Items: []string{"matched|order-2|100 cents", "missing_order||prov-y has no local order", "amount_mismatch|order-3|local 100, provider 200"}}
 	for _, report := range []api.ReconcileReport{first, second} {
-		if err := s.RecordReconciliation(ctx, report); err != nil {
+		if err := recordReport(ctx, s, report); err != nil {
 			t.Fatalf("record %s: %v", report.Day, err)
 		}
 	}
@@ -840,13 +847,13 @@ func TestSQLite_ExportMethodsReuseFiltersAndStayBounded(t *testing.T) {
 	pay(old, "t-1", "prov-1", fixedClock.Add(-48*time.Hour))
 	pay(fresh, "t-2", "prov-2", fixedClock)
 
-	if err := s.RecordReconciliation(ctx, api.ReconcileReport{
+	if err := recordReport(ctx, s, api.ReconcileReport{
 		Day: fixedClock.AddDate(0, 0, -1).Format("2006-01-02"), RunID: "run-old",
 		Checked: 1, Mismatched: 0, Items: []string{"matched|order-1|100 cents"},
 	}); err != nil {
 		t.Fatalf("record old run: %v", err)
 	}
-	if err := s.RecordReconciliation(ctx, api.ReconcileReport{
+	if err := recordReport(ctx, s, api.ReconcileReport{
 		Day: fixedClock.Format("2006-01-02"), RunID: "run-today",
 		Checked: 1, Mismatched: 1,
 		Items: []string{"missing_order||prov-x has no local order"},
@@ -1112,10 +1119,10 @@ func TestSQLite_ReconciliationRunProviderRoundTrips(t *testing.T) {
 		Day: "2026-12-18", RunID: "run-2", Provider: "otherpay",
 		Checked: 1, Mismatched: 0, Items: []string{"matched|order-2|100 cents"},
 	}
-	if err := s.RecordReconciliation(ctx, first); err != nil {
+	if err := recordReport(ctx, s, first); err != nil {
 		t.Fatalf("record first: %v", err)
 	}
-	if err := s.RecordReconciliation(ctx, second); err != nil {
+	if err := recordReport(ctx, s, second); err != nil {
 		t.Fatalf("record second: %v", err)
 	}
 
@@ -1203,4 +1210,43 @@ func countRuns(t *testing.T, db *sql.DB, day string) int64 {
 		t.Fatalf("count runs: %v", err)
 	}
 	return total
+}
+
+// recordReport drives the claim/finish state machine for a successful run, so
+// tests that only need a stored run do not repeat the claim boilerplate.
+func recordReport(ctx context.Context, s *S, report api.ReconcileReport) error {
+	claim, err := s.ClaimReconciliation(ctx, report.Day, report.Provider, report.RunID)
+	if err != nil {
+		return err
+	}
+	return s.FinishReconciliation(ctx, claim, report, nil)
+}
+
+// runRow reads the stored header for one day straight from SQL, so the
+// state-machine tests can assert the lifecycle columns the store writes.
+func runRow(t *testing.T, db *sql.DB, day string) api.ReconciliationRun {
+	t.Helper()
+	var run api.ReconciliationRun
+	var startedAt, leaseExpiresAt, finishedAt, createdAt string
+	if err := db.QueryRowContext(context.Background(),
+		`SELECT id, day, provider, status, checked, mismatched, attempt_count, started_at, lease_expires_at, finished_at, failure_code, failure_summary, created_at
+		 FROM payment_reconciliation_runs WHERE day = ?`, day).
+		Scan(&run.ID, &run.Day, &run.Provider, &run.Status, &run.Checked, &run.Mismatched,
+			&run.AttemptCount, &startedAt, &leaseExpiresAt, &finishedAt, &run.FailureCode, &run.FailureSummary, &createdAt); err != nil {
+		t.Fatalf("read run row %s: %v", day, err)
+	}
+	var err error
+	if run.StartedAt, err = sqldb.ParseTimeText(startedAt); err != nil {
+		t.Fatalf("parse started_at: %v", err)
+	}
+	if run.LeaseExpiresAt, err = sqldb.ParseTimeText(leaseExpiresAt); err != nil {
+		t.Fatalf("parse lease_expires_at: %v", err)
+	}
+	if run.FinishedAt, err = sqldb.ParseTimeText(finishedAt); err != nil {
+		t.Fatalf("parse finished_at: %v", err)
+	}
+	if run.CreatedAt, err = sqldb.ParseTimeText(createdAt); err != nil {
+		t.Fatalf("parse created_at: %v", err)
+	}
+	return run
 }

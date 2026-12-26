@@ -3,7 +3,6 @@ package internal
 import (
 	"bytes"
 	"strconv"
-	"strings"
 	"time"
 
 	"bashart/backend/capability/payment/api"
@@ -11,7 +10,7 @@ import (
 )
 
 // This file is the single CSV builder of capability/payment: the column sets
-// of the three administrator exports and of the daily reconciliation report.
+// of the three administrator exports.
 // Formula-injection sanitization is not reimplemented here: every document is
 // rendered through foundation/httpx.RenderCSV, the one sanitizer shared by the
 // backend surfaces, and then framed as a UTF-8 BOM + CRLF document so a
@@ -78,22 +77,6 @@ func ReconciliationItemsCSV(items []api.ReconciliationItem) []byte {
 		rows = append(rows, []string{
 			item.ID, item.RunID, item.PaymentOrderID, item.Kind, item.Detail, formatCSVTime(item.CreatedAt),
 		})
-	}
-	return encodeCSV(rows)
-}
-
-// ReportCSV renders the rows of one daily reconciliation report: each stored
-// item is "kind|payment_order_id|detail".
-func ReportCSV(report api.ReconcileReport) []byte {
-	rows := make([][]string, 0, len(report.Items)+1)
-	rows = append(rows, []string{"day", "kind", "payment_order_id", "detail"})
-	for _, item := range report.Items {
-		parts := strings.SplitN(item, "|", 3)
-		row := []string{report.Day, "", "", ""}
-		for i := 0; i < len(parts) && i < 3; i++ {
-			row[i+1] = parts[i]
-		}
-		rows = append(rows, row)
 	}
 	return encodeCSV(rows)
 }

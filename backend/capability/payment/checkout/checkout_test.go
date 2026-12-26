@@ -259,14 +259,17 @@ func (s *fakeShop) Product(_ context.Context, productID string) (api.Product, er
 type fakeGateway struct {
 	mu          sync.Mutex
 	scripted    *api.Notification
-	settlements []api.PaymentOrder
+	settlements  []api.PaymentOrder
+	settlementsErr error
 	queryOrder  *api.PaymentOrder
 	queryErr    error
 	openErr     error
 	parseErr    error
+	closeErr    error
 	afterQuery  func()
 	openCalls   int
 	queryCalls  int
+	closeCalls  int
 	calls       *callLog
 }
 
@@ -290,6 +293,9 @@ func (g *fakeGateway) Parse(_ context.Context, notification api.Notification) (a
 }
 
 func (g *fakeGateway) Settlements(_ context.Context, _ string) ([]api.PaymentOrder, error) {
+	if g.settlementsErr != nil {
+		return nil, g.settlementsErr
+	}
 	return g.settlements, nil
 }
 
@@ -317,6 +323,14 @@ func (g *fakeGateway) Query(_ context.Context, order api.PaymentOrder) (api.Paym
 		g.afterQuery()
 	}
 	return answer, nil
+}
+
+func (g *fakeGateway) Close(_ context.Context, _ api.PaymentOrder) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.closeCalls++
+	g.calls.add("gateway.close")
+	return g.closeErr
 }
 
 // fakeAudit records the governance entries appended inside a write and can fail
@@ -355,26 +369,66 @@ func (a *fakeAudit) last() auditmodel.Entry {
 type fakePatrol struct {
 	payments *fakePayments
 	reports  []api.ReconcileReport
+	claims   map[string]api.ReconciliationClaim
+	fails    []fakeReconcileFailure
+	// claimErr, when set, is returned by ClaimReconciliation to model a live
+	// lease conflict or a store failure.
+	claimErr error
+	// failClaim, when set, is the claim a Finish/Fail mismatches against, to
+	// prove the facade surfaces a fencing conflict rather than overwriting.
+	failClaim api.ReconciliationClaim
+}
+
+type fakeReconcileFailure struct {
+	claim  api.ReconciliationClaim
+	code   string
+	summary string
 }
 
 func (p *fakePatrol) ActivePayments(_ context.Context, userID string) (int64, error) {
 	return p.payments.ActivePayments(context.Background(), userID)
 }
 
-func (p *fakePatrol) RecordReconciliation(ctx context.Context, report api.ReconcileReport) error {
-	return p.RecordReconciliationThen(ctx, report, nil)
+func (p *fakePatrol) ClaimReconciliation(_ context.Context, day, provider, runID string) (api.ReconciliationClaim, error) {
+	if p.claimErr != nil {
+		return api.ReconciliationClaim{}, p.claimErr
+	}
+	if p.claims == nil {
+		p.claims = map[string]api.ReconciliationClaim{}
+	}
+	if _, ok := p.claims[day]; ok {
+		return api.ReconciliationClaim{}, api.ErrReconciliationRunning
+	}
+	claim := api.ReconciliationClaim{RunID: runID, Day: day, Provider: provider, AttemptCount: 1}
+	p.claims[day] = claim
+	return claim, nil
 }
 
-// RecordReconciliationThen stores the report and then runs the governance
-// callback; a callback failure stores nothing, mirroring the store's single
-// transaction.
-func (p *fakePatrol) RecordReconciliationThen(_ context.Context, report api.ReconcileReport, then func(tx.Tx) error) error {
+// FinishReconciliation stores the report and runs the governance callback; a
+// callback failure stores nothing, mirroring the store's single transaction.
+// A claim that does not match the held claim returns the fencing conflict.
+func (p *fakePatrol) FinishReconciliation(_ context.Context, claim api.ReconciliationClaim, report api.ReconcileReport, then func(tx.Tx) error) error {
+	if p.failClaim.RunID != "" && claim.RunID != p.failClaim.RunID {
+		return api.ErrReconciliationFenced
+	}
 	if then != nil {
 		if err := then(inertTx{}); err != nil {
 			return err
 		}
 	}
+	delete(p.claims, claim.Day)
 	p.reports = append(p.reports, report)
+	return nil
+}
+
+// FailReconciliation records the failure against the held claim; a mismatched
+// claim returns the fencing conflict.
+func (p *fakePatrol) FailReconciliation(_ context.Context, claim api.ReconciliationClaim, code, summary string) error {
+	if p.failClaim.RunID != "" && claim.RunID != p.failClaim.RunID {
+		return api.ErrReconciliationFenced
+	}
+	p.fails = append(p.fails, fakeReconcileFailure{claim: claim, code: code, summary: summary})
+	delete(p.claims, claim.Day)
 	return nil
 }
 
@@ -1024,6 +1078,86 @@ func TestReconcile_MatchedAndMissing(t *testing.T) {
 	}
 }
 
+// TestReconcile_ConflictWhenClaimLive proves a held lease refuses the scheduled
+// run up front: no report is stored and no failure is recorded for the
+// in-flight attempt.
+func TestReconcile_ConflictWhenClaimLive(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.patrol.claimErr = api.ErrReconciliationRunning
+
+	if _, err := h.t.Reconcile(ctx, "2026-12-17"); !errors.Is(err, api.ErrReconciliationRunning) {
+		t.Fatalf("reconcile err = %v, want ErrReconciliationRunning", err)
+	}
+	if len(h.patrol.reports) != 0 || len(h.patrol.fails) != 0 {
+		t.Fatalf("reports=%d fails=%d, want none", len(h.patrol.reports), len(h.patrol.fails))
+	}
+}
+
+// TestReconcile_FailureRecordsClassifiedFailure proves a provider-unavailable
+// comparison ends the held claim in the failed state with the closed
+// provider_unavailable code, and stores no successful report or audit.
+func TestReconcile_FailureRecordsClassifiedFailure(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.gateway.settlementsErr = api.ErrGatewayUnavailable
+
+	if _, err := h.t.Reconcile(ctx, "2026-12-17"); !errors.Is(err, api.ErrGatewayUnavailable) {
+		t.Fatalf("reconcile err = %v, want ErrGatewayUnavailable", err)
+	}
+	if len(h.patrol.fails) != 1 {
+		t.Fatalf("fails = %d, want 1", len(h.patrol.fails))
+	}
+	fail := h.patrol.fails[0]
+	if fail.code != string(api.ReconciliationFailureProviderUnavailable) {
+		t.Fatalf("failure code = %q, want provider_unavailable", fail.code)
+	}
+	if fail.summary == "" {
+		t.Fatal("failure summary is empty")
+	}
+	if len(h.patrol.reports) != 0 || h.audit.count() != 0 {
+		t.Fatalf("reports=%d audit=%d, want none", len(h.patrol.reports), h.audit.count())
+	}
+}
+
+// TestAdminRunReconciliation_FailureRecordsAndSkipsAudit proves the audited path
+// records the failed attempt and writes neither a report nor a governance entry
+// when the comparison fails.
+func TestAdminRunReconciliation_FailureRecordsAndSkipsAudit(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.gateway.settlementsErr = api.ErrGatewayUnavailable
+
+	if _, err := h.t.AdminRunReconciliation(ctx, "admin-1", "2026-12-17", "testpay"); !errors.Is(err, api.ErrGatewayUnavailable) {
+		t.Fatalf("admin reconcile err = %v, want ErrGatewayUnavailable", err)
+	}
+	if len(h.patrol.fails) != 1 || h.patrol.fails[0].code != string(api.ReconciliationFailureProviderUnavailable) {
+		t.Fatalf("fails = %+v, want one provider_unavailable", h.patrol.fails)
+	}
+	if h.audit.count() != 0 || len(h.patrol.reports) != 0 {
+		t.Fatalf("audit=%d reports=%d, want none", h.audit.count(), len(h.patrol.reports))
+	}
+}
+
+// TestAdminRunReconciliation_FencingConflictSurvives proves a finish that loses
+// the lease surfaces the fencing conflict instead of being masked as a store
+// failure.
+func TestAdminRunReconciliation_FencingConflictSurvives(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.gateway.settlements = []api.PaymentOrder{
+		{Provider: "testpay", ProviderOrderID: "prov-unknown", AmountCents: 100, Currency: "CNY", Status: "paid"},
+	}
+	h.patrol.failClaim = api.ReconciliationClaim{RunID: "stale", Day: "2026-12-17"}
+
+	if _, err := h.t.AdminRunReconciliation(ctx, "admin-1", "2026-12-17", "testpay"); !errors.Is(err, api.ErrReconciliationFenced) {
+		t.Fatalf("admin reconcile err = %v, want ErrReconciliationFenced", err)
+	}
+	if h.audit.count() != 0 || len(h.patrol.reports) != 0 {
+		t.Fatalf("audit=%d reports=%d, want none after fencing", h.audit.count(), len(h.patrol.reports))
+	}
+}
+
 func TestTwoStageCompensation_RetriesWithoutDoubleCredit(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
@@ -1220,6 +1354,9 @@ func TestAdminCloseOrder_PaidEvidenceCreditsInsteadOfClosing(t *testing.T) {
 	if h.creditor.calls != 1 {
 		t.Fatalf("creditor calls = %d, want 1", h.creditor.calls)
 	}
+	if h.gateway.closeCalls != 0 {
+		t.Fatalf("upstream close calls = %d, want 0 on the paid branch", h.gateway.closeCalls)
+	}
 	if got := h.calls.snapshot(); !reflect.DeepEqual(got, []string{"gateway.query", "payments.advance"}) {
 		t.Fatalf("close call order = %v, want gateway.query before payments.advance", got)
 	}
@@ -1258,8 +1395,8 @@ func TestAdminCloseOrder_ClosesUnpaidOrderAndReleasesStock(t *testing.T) {
 	if h.creditor.calls != 0 {
 		t.Fatalf("creditor calls = %d, want 0", h.creditor.calls)
 	}
-	if got := h.calls.snapshot(); !reflect.DeepEqual(got, []string{"gateway.query", "payments.advance"}) {
-		t.Fatalf("close call order = %v, want gateway.query before payments.advance", got)
+	if got := h.calls.snapshot(); !reflect.DeepEqual(got, []string{"gateway.query", "gateway.close", "payments.advance"}) {
+		t.Fatalf("close call order = %v, want query, upstream close, local advance", got)
 	}
 
 	// A repeated close of the now terminal order changes nothing and audits
@@ -1301,20 +1438,78 @@ func TestAdminCloseOrder_FailsClosedWhenProviderUnavailable(t *testing.T) {
 	}
 }
 
-// TestGatewayPort_HasNoUpstreamCloseOrder pins the design decision that the
-// close action never calls an upstream CloseOrder: the provider ABI is query
-// only (Open, Parse, Settlements, Query), so no code path in checkout can close
-// a channel-side order. The local close after a "not paid / unknown" answer is
-// the whole close action.
-func TestGatewayPort_HasNoUpstreamCloseOrder(t *testing.T) {
+// TestAdminCloseOrder_CloseTransportFailureFailsClosed proves a failing upstream
+// cancel keeps the order pending with its stock: the capability must not drop a
+// payment the channel may still collect just because the cancel call errored.
+func TestAdminCloseOrder_CloseTransportFailureFailsClosed(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.seedProduct(t, "credits-100", 10, true)
+	order := h.seedOrder(t, "order-1", "u1", "credits-100", "pending", h.now)
+	h.gateway.closeErr = api.ErrGatewayUnavailable
+	h.calls.reset()
+
+	if _, err := h.t.AdminCloseOrder(ctx, "admin-1", order.ID); !errors.Is(err, api.ErrGatewayUnavailable) {
+		t.Fatalf("close err = %v, want ErrGatewayUnavailable", err)
+	}
+	current := h.payments.orders[order.ID]
+	if current.Status != "pending" || !current.StockReserved {
+		t.Fatalf("order = %+v, want pending with stock reserved", current)
+	}
+	if active, _ := h.payments.ActivePayments(ctx, "u1"); active != 1 {
+		t.Fatalf("active = %d, want 1", active)
+	}
+	if h.audit.count() != 0 {
+		t.Fatalf("audit count = %d, want 0", h.audit.count())
+	}
+	if got := h.calls.snapshot(); !reflect.DeepEqual(got, []string{"gateway.query", "gateway.close"}) {
+		t.Fatalf("fail-closed call order = %v, want query then close", got)
+	}
+}
+
+// TestAdminCloseOrder_UnsupportedCancelProceedsToLocalClose proves a channel
+// that has no cancel endpoint (ErrUnsupportedOperation) does not block the local
+// close: the order was never collected, so the reserved stock still returns.
+func TestAdminCloseOrder_UnsupportedCancelProceedsToLocalClose(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.seedProduct(t, "credits-100", 10, true)
+	order := h.seedOrder(t, "order-1", "u1", "credits-100", "pending", h.now)
+	h.gateway.closeErr = api.ErrUnsupportedOperation
+	h.calls.reset()
+
+	closed, err := h.t.AdminCloseOrder(ctx, "admin-1", order.ID)
+	if err != nil {
+		t.Fatalf("admin close: %v", err)
+	}
+	if closed.Status != "closed" || closed.StockReserved {
+		t.Fatalf("closed = %+v, want closed with stock released", closed)
+	}
+	if active, _ := h.payments.ActivePayments(ctx, "u1"); active != 0 {
+		t.Fatalf("active = %d, want 0", active)
+	}
+	if h.audit.count() != 1 {
+		t.Fatalf("audit count = %d, want 1", h.audit.count())
+	}
+	if got := h.calls.snapshot(); !reflect.DeepEqual(got, []string{"gateway.query", "gateway.close", "payments.advance"}) {
+		t.Fatalf("close call order = %v, want query, cancel, local advance", got)
+	}
+}
+
+// TestGatewayPort_PinsUpstreamSeam pins the provider ABI shape: the seam exposes
+// Open, Parse, Settlements, Query and the unpaid-branch cancel Close. There is
+// no separate CloseOrder/Release/Refund method on the seam: a paid order is
+// credited through the creditor, and the upstream cancel runs only on the
+// local-close branch of the admin close action.
+func TestGatewayPort_PinsUpstreamSeam(t *testing.T) {
 	typ := reflect.TypeOf((*gateway)(nil)).Elem()
 	names := make([]string, 0, typ.NumMethod())
 	for i := 0; i < typ.NumMethod(); i++ {
 		names = append(names, typ.Method(i).Name)
 	}
-	want := []string{"Open", "Parse", "Query", "Settlements"}
+	want := []string{"Close", "Open", "Parse", "Query", "Settlements"}
 	if !reflect.DeepEqual(names, want) {
-		t.Fatalf("gateway port methods = %v, want %v (no CloseOrder)", names, want)
+		t.Fatalf("gateway port methods = %v, want %v", names, want)
 	}
 }
 
@@ -1375,6 +1570,9 @@ func TestAdminQueryOrder_ClosedEvidenceClosesAndAudits(t *testing.T) {
 	}
 	if h.creditor.calls != 0 {
 		t.Fatalf("creditor calls = %d, want 0", h.creditor.calls)
+	}
+	if h.gateway.closeCalls != 0 {
+		t.Fatalf("upstream close calls = %d, want 0 on the query action", h.gateway.closeCalls)
 	}
 	entry := h.audit.last()
 	if h.audit.count() != 1 || entry.Action != "payment.admin_order_query" ||

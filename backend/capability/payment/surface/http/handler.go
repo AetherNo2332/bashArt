@@ -1,11 +1,11 @@
 // Package http is the HTTP surface of the payment capability: the provider
 // callback, the administrator read routes (orders, reconciliation runs, items
 // and the product catalogue), the administrator export routes (orders,
-// reconciliation runs, reconciliation items and the legacy daily reconciliation
-// export), the administrator write routes (manual reconciliation, order query,
-// order close), the channel configuration management routes (catalog, masked
-// config, enable, probe), the singleton settings routes, the product write
-// routes and their error mapping. It owns no business rule of its own.
+// reconciliation runs, reconciliation items), the administrator write routes
+// (manual reconciliation, order query, order close), the channel configuration
+// management routes (catalog, masked config, enable, probe), the singleton
+// settings routes, the product write routes and their error mapping. It owns
+// no business rule of its own.
 //
 // Canonical routes:
 //
@@ -19,7 +19,6 @@
 //	GET  /payment/admin/reconciliations/{run_id}/items
 //	GET  /payment/admin/reconciliations/{run_id}/items/export.csv
 //	GET  /payment/admin/reconciliations/export.csv
-//	GET  /payment/admin/reconciliations/export?day=YYYY-MM-DD
 //	GET  /payment/admin/channels/catalog
 //	GET  /payment/admin/channels
 //	GET  /payment/admin/channels/{id}
@@ -152,9 +151,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/payment/admin/reconciliations/export.csv":
 		h.exportReconciliations(w, r)
-		return
-	case "/payment/admin/reconciliations/export":
-		h.export(w, r)
 		return
 	case "/payment/admin/channels/catalog":
 		h.listChannelCatalog(w, r)
@@ -566,29 +562,6 @@ func queryInt(w http.ResponseWriter, raw, name string) (int, bool) {
 	return value, true
 }
 
-// export streams the reconciliation CSV of one day. It is an administrator
-// read: both an anonymous request and a signed-in non-admin are refused.
-func (h *Handler) export(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.requireAdmin(w, r); !ok {
-		return
-	}
-	if r.Method != http.MethodGet {
-		methodNotAllowed(w, "GET")
-		return
-	}
-	day := strings.TrimSpace(r.URL.Query().Get("day"))
-	if day == "" {
-		writeError(w, http.StatusBadRequest, "payment.day", "day is required")
-		return
-	}
-	body, err := h.pay.ExportCSV(r.Context(), day)
-	if err != nil {
-		writeClassified(w, err)
-		return
-	}
-	writeCSV(w, "reconciliation-"+day+".csv", body)
-}
-
 // exportOrders streams the matching payment orders as CSV. Filters mirror the
 // paged order list; page/page_size are ignored and the row bound is the
 // capability's MaxExportRows.
@@ -616,9 +589,7 @@ func (h *Handler) exportOrders(w http.ResponseWriter, r *http.Request) {
 	writeCSV(w, "payment-orders.csv", body)
 }
 
-// exportReconciliations streams the matching reconciliation runs as CSV. The
-// dedicated .csv path keeps the legacy /reconciliations/export?day= route
-// (which recomputes one day) distinct from the stored-run export.
+// exportReconciliations streams the matching stored reconciliation runs as CSV.
 func (h *Handler) exportReconciliations(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.requireAdmin(w, r); !ok {
 		return

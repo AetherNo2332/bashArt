@@ -192,17 +192,21 @@ func TestSQLite_AdvanceThenRunsNoCallbackOnAnIllegalTransition(t *testing.T) {
 	}
 }
 
-// TestSQLite_RecordReconciliationThenRollsBackOnCallbackFailure proves a failed
+// TestSQLite_FinishReconciliationThenRollsBackOnCallbackFailure proves a failed
 // audit append leaves neither the run header nor its item rows behind.
-func TestSQLite_RecordReconciliationThenRollsBackOnCallbackFailure(t *testing.T) {
+func TestSQLite_FinishReconciliationThenRollsBackOnCallbackFailure(t *testing.T) {
 	s, db := openSQLite(t)
 	ctx := context.Background()
 	seedMarkerTable(t, db)
 	report := api.ReconcileReport{Day: "2026-12-17", RunID: "run-1", Checked: 1, Mismatched: 0,
 		Items: []string{"matched|order-1|100 cents"}}
 
-	if err := s.RecordReconciliationThen(ctx, report, marker(ctx)); err != nil {
-		t.Fatalf("record then: %v", err)
+	firstClaim, err := s.ClaimReconciliation(ctx, report.Day, "testpay", report.RunID)
+	if err != nil {
+		t.Fatalf("claim first: %v", err)
+	}
+	if err := s.FinishReconciliation(ctx, firstClaim, report, marker(ctx)); err != nil {
+		t.Fatalf("finish then: %v", err)
 	}
 	if runs := countRuns(t, db, "2026-12-17"); runs != 1 {
 		t.Fatalf("runs = %d, want 1", runs)
@@ -215,22 +219,36 @@ func TestSQLite_RecordReconciliationThenRollsBackOnCallbackFailure(t *testing.T)
 	}
 
 	// The failed append rolls the run back: the day keeps no run at all because
-	// the previous committed run is replaced inside the transaction that also
-	// rolled back.
+	// the header and items are written inside the transaction that also rolled
+	// back.
 	injected := errors.New("audit append failed")
 	second := api.ReconcileReport{Day: "2026-12-18", RunID: "run-2", Checked: 1, Mismatched: 1,
 		Items: []string{"missing_order||prov-x has no local order"}}
-	err := s.RecordReconciliationThen(ctx, second, func(tx.Tx) error {
+	secondClaim, err := s.ClaimReconciliation(ctx, second.Day, "testpay", second.RunID)
+	if err != nil {
+		t.Fatalf("claim second: %v", err)
+	}
+	err = s.FinishReconciliation(ctx, secondClaim, second, func(tx.Tx) error {
 		return injected
 	})
 	if !errors.Is(err, injected) {
 		t.Fatalf("err = %v, want the injected failure", err)
 	}
-	if runs := countRuns(t, db, "2026-12-18"); runs != 0 {
-		t.Fatalf("runs of the rolled-back day = %d, want 0", runs)
+	// The claim row committed when the slot was taken; the failed finish rolls
+	// back only the done header and its items, leaving the day's claim running
+	// with no detail rows and no audit marker.
+	if runs := countRuns(t, db, "2026-12-18"); runs != 1 {
+		t.Fatalf("runs of the rolled-back day = %d, want the running claim kept", runs)
+	}
+	rolledBack := runRow(t, db, "2026-12-18")
+	if rolledBack.Status != api.ReconciliationStatusRunning {
+		t.Fatalf("rolled-back day status = %q, want running", rolledBack.Status)
 	}
 	if items := countItems(t, db, "2026-12-18"); items != 0 {
 		t.Fatalf("items of the rolled-back day = %d, want 0", items)
+	}
+	if markers := countMarkers(t, db); markers != 1 {
+		t.Fatalf("marker rows = %d, want only the first commit's marker", markers)
 	}
 	if runs := countRuns(t, db, "2026-12-17"); runs != 1 {
 		t.Fatalf("previous day runs = %d, want 1 (untouched)", runs)

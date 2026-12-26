@@ -85,13 +85,17 @@ func TestNormalizeReconciliationExport_IgnoresPagination(t *testing.T) {
 		t.Fatalf("run export query = %+v", query)
 	}
 	for name, bad := range map[string]api.ReconciliationQuery{
-		"bad from": {From: "2026-13-01"},
-		"bad to":   {To: "2026-1-1"},
-		"reversed": {From: "2026-12-18", To: "2026-12-01"},
+		"bad from":   {From: "2026-13-01"},
+		"bad to":     {To: "2026-1-1"},
+		"reversed":   {From: "2026-12-18", To: "2026-12-01"},
+		"bad status": {Status: "archived"},
 	} {
 		if _, err := NormalizeReconciliationExport(bad); !errors.Is(err, api.ErrInvalidRequest) {
 			t.Fatalf("%s err = %v, want ErrInvalidRequest", name, err)
 		}
+	}
+	if _, err := NormalizeReconciliationQuery(api.ReconciliationQuery{Status: "archived"}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("list bad status err = %v, want ErrInvalidRequest", err)
 	}
 	if _, err := NormalizeReconciliationQuery(api.ReconciliationQuery{PageSize: api.MaxPageSize + 1}); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("list oversize page err = %v, want ErrInvalidRequest", err)
@@ -111,10 +115,9 @@ func TestNormalizeReconciliationItemExport_RequiresRunAndIgnoresPagination(t *te
 	if query.RunID != "run-1" || query.Result != "missing_order" || query.Page != 0 || query.PageSize != 0 {
 		t.Fatalf("item export query = %+v", query)
 	}
-	// result is passed through exactly: an unknown value is not rejected here
-	// (there is no second kind vocabulary in records).
-	if pass, err := NormalizeReconciliationItemExport(api.ReconciliationItemQuery{RunID: "run-1", Result: "vendor_custom_kind"}); err != nil || pass.Result != "vendor_custom_kind" {
-		t.Fatalf("passthrough result = %+v err=%v", pass, err)
+	// result is a closed vocabulary: an unknown kind is rejected as invalid.
+	if _, err := NormalizeReconciliationItemExport(api.ReconciliationItemQuery{RunID: "run-1", Result: "vendor_custom_kind"}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("unknown kind err = %v, want ErrInvalidRequest", err)
 	}
 	if _, err := NormalizeReconciliationItemExport(api.ReconciliationItemQuery{RunID: "  "}); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("missing run id err = %v, want ErrInvalidRequest", err)

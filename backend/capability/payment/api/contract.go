@@ -46,9 +46,6 @@ type Pay interface {
 	HandleNotify(ctx context.Context, notification Notification) (PaymentOrder, error)
 	// Reconcile compares one day of provider settlements with the ledger.
 	Reconcile(ctx context.Context, day string) (ReconcileReport, error)
-	// ExportCSV renders the reconciliation rows as CSV: formula-injection safe
-	// and bounded by MaxExportRows.
-	ExportCSV(ctx context.Context, day string) ([]byte, error)
 }
 
 // AdminRead is the administrator read model of the payment capability: the
@@ -217,15 +214,23 @@ type ReconciliationQuery struct {
 	PageSize int
 }
 
-// ReconciliationRun is one stored reconciliation run header.
+// ReconciliationRun is one stored reconciliation run header. The day owns at
+// most one row; AttemptCount counts how many claims that row has absorbed, and
+// the lease/terminal/failure fields describe the current attempt.
 type ReconciliationRun struct {
-	ID         string
-	Day        string
-	Provider   string
-	Status     string
-	Checked    int64
-	Mismatched int64
-	CreatedAt  time.Time
+	ID             string
+	Day            string
+	Provider       string
+	Status         string
+	Checked        int64
+	Mismatched     int64
+	AttemptCount   int64
+	StartedAt      time.Time
+	LeaseExpiresAt time.Time
+	FinishedAt     time.Time
+	FailureCode    string
+	FailureSummary string
+	CreatedAt      time.Time
 }
 
 // ReconciliationPage is one page of reconciliation runs.
@@ -236,7 +241,8 @@ type ReconciliationPage struct {
 	PageSize int
 }
 
-// ReconciliationItem is one stored reconciliation item row.
+// ReconciliationItem is one stored reconciliation item row. Kind is one of
+// the api.ResultKind closed vocabulary.
 type ReconciliationItem struct {
 	ID             string
 	RunID          string
@@ -247,7 +253,7 @@ type ReconciliationItem struct {
 }
 
 // ReconciliationItemQuery filters the item rows of one run. RunID is required;
-// Result is an exact kind filter (empty means every kind).
+// Result is an exact kind filter (empty means every kind), one of api.ResultKind.
 type ReconciliationItemQuery struct {
 	RunID    string
 	Result   string

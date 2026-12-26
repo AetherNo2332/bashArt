@@ -44,7 +44,6 @@ import type {
   PaymentChannelWritePort,
   PaymentProductAdminPort,
   PaymentProductWritePort,
-  PaymentReconciliationPort,
   PaymentSettingsPort,
 } from './ports'
 
@@ -54,10 +53,9 @@ export interface PaymentAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合对账 / 管理员读写 / CSV 导出与管理面配置轴；app 可按需取任一轴注入。 */
+/** 适配器聚合管理员读写 / CSV 导出与管理面配置轴；app 可按需取任一轴注入。 */
 export interface PaymentAdapter
-  extends PaymentReconciliationPort,
-    PaymentAdminExportPort,
+  extends PaymentAdminExportPort,
     PaymentAdminReadPort,
     PaymentAdminWritePort,
     PaymentChannelCatalogPort,
@@ -220,10 +218,6 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
     }
     const bytes = await response.arrayBuffer()
     return new Blob([bytes], { type: 'text/csv; charset=utf-8' })
-  }
-
-  async function exportCsv(day: string, signal?: AbortSignal): Promise<Blob> {
-    return readCsv(`/payment/admin/reconciliations/export?day=${encodeURIComponent(day)}`, signal)
   }
 
   async function listOrders(query: OrderQuery = {}, signal?: AbortSignal): Promise<OrderPage> {
@@ -469,7 +463,6 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
     })
 
   return {
-    exportCsv: (day, signal) => run(() => exportCsv(day, signal)),
     exportOrdersCsv: (query, signal) => run(() => exportOrdersCsv(query, signal)),
     exportReconciliationsCsv: (query, signal) => run(() => exportReconciliationsCsv(query, signal)),
     exportItemsCsv: (runId, query, signal) => run(() => exportItemsCsv(runId, query, signal)),
