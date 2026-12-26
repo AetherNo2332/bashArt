@@ -241,7 +241,7 @@ describe('CreationHomeRoute 首页入口跳 /agent/new', () => {
     const page = await mountRoute(profile('u-1'))
     try {
       await waitFor(() => {
-        const trigger = page.host.querySelector('[aria-label="对话模型"]') as HTMLButtonElement | null
+        const trigger = page.host.querySelector('[aria-label="对话模型 / 推理强度"]') as HTMLButtonElement | null
         return trigger !== null && trigger.disabled === false
       })
       await page.typePrompt('  hello agent  ')

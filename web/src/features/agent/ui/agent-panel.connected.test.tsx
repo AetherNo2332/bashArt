@@ -620,7 +620,7 @@ describe('AgentPanel 真实端口接线', () => {
       await waitFor(() => useAgentStore.getState().dataLoading === false)
       expect(useAgentStore.getState().models).toEqual([])
       expect(useAgentStore.getState().modelId).toBeUndefined()
-      const modelTrigger = emptyPage.panel.querySelector('[aria-label="对话模型"]') as HTMLButtonElement | null
+      const modelTrigger = emptyPage.panel.querySelector('[aria-label="对话模型 / 推理强度"]') as HTMLButtonElement | null
       expect(modelTrigger).not.toBeNull()
       expect(modelTrigger?.disabled).toBe(true)
       expect(modelTrigger?.textContent).toContain('模型目录未就绪')
@@ -632,7 +632,7 @@ describe('AgentPanel 真实端口接线', () => {
     try {
       await waitFor(() => useAgentStore.getState().models.length === 2)
       expect(useAgentStore.getState().modelId).toBe('text-a')
-      const modelTrigger = page.panel.querySelector('[aria-label="对话模型"]') as HTMLButtonElement | null
+      const modelTrigger = page.panel.querySelector('[aria-label="对话模型 / 推理强度"]') as HTMLButtonElement | null
       expect(modelTrigger?.disabled).toBe(false)
       expect(modelTrigger?.textContent).toContain('Text A')
     } finally {

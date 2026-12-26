@@ -351,10 +351,9 @@ describe('AgentPageHost 整页工作区', () => {
         reasoningLevel: 'high',
       })
       await waitFor(() => (page.host.textContent ?? '').includes('Text C'))
-      const modelTrigger = page.host.querySelector('[aria-label="对话模型"]') as HTMLButtonElement | null
+      const modelTrigger = page.host.querySelector('[aria-label="对话模型 / 推理强度"]') as HTMLButtonElement | null
       expect(modelTrigger?.textContent).toContain('Text C')
-      const reasoningTrigger = page.host.querySelector('[aria-label="推理强度"]') as HTMLButtonElement | null
-      expect(reasoningTrigger?.textContent).toContain('深入')
+      expect(modelTrigger?.textContent).toContain('深入')
     } finally {
       await page.cleanup()
     }
@@ -473,7 +472,7 @@ describe('AgentPageHost 整页工作区', () => {
       const sendModeBtn = page.host.querySelector('[aria-label^="发送方式"]')
       await click(sendModeBtn)
       expect(sendModeBtn?.getAttribute('aria-label')).toContain(zh['agent.composer.interject'])
-      const reasoningTrigger = page.host.querySelector('[aria-label="推理强度"]')
+      const reasoningTrigger = page.host.querySelector('[aria-label="对话模型 / 推理强度"]')
       expect(reasoningTrigger).not.toBeNull()
       const textarea = page.host.querySelector('[data-agent-composer] textarea') as HTMLTextAreaElement
       const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, 'value')!.set!
