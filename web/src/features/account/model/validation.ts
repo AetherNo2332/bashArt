@@ -72,6 +72,26 @@ export function clampInt(value: number, min: number, max: number): number {
 /** 反馈分类词表（对齐后端 `api.Kind*` 常量，非授权判定）。 */
 export const FEEDBACK_KINDS = ['bug', 'feature', 'improvement', 'other'] as const
 
+/** 反馈附件允许的素材类型（对齐后端 `api.AttachmentKind*` 门禁；前端先拦一道，后端为准）。 */
+export const FEEDBACK_ATTACHMENT_KINDS = ['image', 'video'] as const
+export type FeedbackAttachmentKind = (typeof FEEDBACK_ATTACHMENT_KINDS)[number]
+
+/** 单条反馈附件个数上限（对齐后端 `maxAttachmentCount`）。 */
+export const FEEDBACK_ATTACHMENT_MAX = 9
+
+const IMAGE_EXTENSION = /\.(png|jpe?g|webp|gif|bmp|avif)$/i
+const VIDEO_EXTENSION = /\.(mp4|webm|mov|avi|mkv|m4v)$/i
+
+/** 由 MIME / 扩展名判定反馈附件类型；不在允许集返回 null。 */
+export function feedbackAttachmentKind(file: File): FeedbackAttachmentKind | null {
+  const type = file.type.toLowerCase()
+  if (type.startsWith('image/')) return 'image'
+  if (type.startsWith('video/')) return 'video'
+  if (IMAGE_EXTENSION.test(file.name)) return 'image'
+  if (VIDEO_EXTENSION.test(file.name)) return 'video'
+  return null
+}
+
 const FEEDBACK_TITLE_MAX = 200
 const FEEDBACK_CONTENT_MAX = 20_000
 const FEEDBACK_CONTACT_MAX = 200

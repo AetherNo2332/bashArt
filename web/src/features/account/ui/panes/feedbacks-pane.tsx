@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState, type ChangeEvent } from 'react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n/index'
 import { Button } from '@/shared/ui/button'
@@ -10,7 +10,13 @@ import { Tag, type TagTone } from '@/shared/ui/tag'
 import { Textarea } from '@/shared/ui/textarea'
 import { EmptyState } from '@/shared/ui/empty-state'
 import { formatRecordTime } from '../../model/format'
-import { FEEDBACK_KINDS, validateFeedbackDraft, type FeedbackDraftErrors } from '../../model/validation'
+import {
+  FEEDBACK_ATTACHMENT_MAX,
+  FEEDBACK_KINDS,
+  feedbackAttachmentKind,
+  validateFeedbackDraft,
+  type FeedbackDraftErrors,
+} from '../../model/validation'
 import type { FeedbackItem, FeedbackStatus } from '../../model/types'
 import { SettingsCard } from '../controls/settings-card'
 import type { PaneProps } from './shared'
@@ -63,8 +69,8 @@ interface FeedbackForm {
 const EMPTY_FORM: FeedbackForm = { title: '', kind: FEEDBACK_KINDS[0], content: '', contact: '' }
 
 /**
- * 反馈面板：提交表单（标题 / 类型 / 描述 / 联系方式 / 附件入口占位）+ 本人反馈列表。
- * 附件本期只存资源 id，上传端点未接通；不采集环境信息，不复制素材元数据。
+ * 反馈面板：提交表单（标题 / 类型 / 描述 / 联系方式 / 附件上传）+ 本人反馈列表。
+ * 附件只存资源 id；上传经 assets 摄入链路，类型白名单与存在性 / 归属以后端门禁为准。
  */
 export function FeedbacksPane({ ports, data }: PaneProps) {
   const t = useT()
@@ -72,8 +78,10 @@ export function FeedbacksPane({ ports, data }: PaneProps) {
     value: kind,
     label: t(KIND_KEY[kind]),
   }))
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const [form, setForm] = useState<FeedbackForm>(EMPTY_FORM)
-  const [attachmentIds, setAttachmentIds] = useState('')
+  const [attachmentIds, setAttachmentIds] = useState<string[]>([])
+  const [attachmentBusy, setAttachmentBusy] = useState(false)
   const [errors, setErrors] = useState<FeedbackDraftErrors>({})
   const [submitting, setSubmitting] = useState(false)
   const [notice, setNotice] = useState<{ tone: 'info' | 'danger'; text: string } | null>(null)
@@ -93,16 +101,43 @@ export function FeedbacksPane({ ports, data }: PaneProps) {
     }
   }
 
+  const addAttachment = async (file: File) => {
+    if (attachmentIds.length >= FEEDBACK_ATTACHMENT_MAX) {
+      setNotice({ tone: 'danger', text: t('account.feedback.error.attachments.tooMany', { max: FEEDBACK_ATTACHMENT_MAX }) })
+      return
+    }
+    if (!feedbackAttachmentKind(file)) {
+      setNotice({ tone: 'danger', text: t('account.feedback.form.attachmentTypeInvalid') })
+      return
+    }
+    setAttachmentBusy(true)
+    const result = await ports.uploadFeedbackAttachment(file)
+    setAttachmentBusy(false)
+    if (result.ok) {
+      setAttachmentIds((prev) => [...prev, result.resourceId])
+      setNotice(null)
+    } else {
+      setNotice({ tone: 'danger', text: result.message || t('account.feedback.form.attachmentUploadFailed') })
+    }
+  }
+
+  const onPickFiles = (event: ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(event.target.files ?? [])
+    event.target.value = ''
+    for (const file of picked) void addAttachment(file)
+  }
+
+  const removeAttachment = (id: string) => {
+    setAttachmentIds((prev) => prev.filter((item) => item !== id))
+  }
+
   const submit = async () => {
     const draft = {
       title: form.title,
       kind: form.kind,
       content: form.content,
       contact: form.contact,
-      attachmentIds: attachmentIds
-        .split(',')
-        .map((id) => id.trim())
-        .filter(Boolean),
+      attachmentIds,
     }
     const nextErrors = validateFeedbackDraft(draft)
     setErrors(nextErrors)
@@ -114,11 +149,11 @@ export function FeedbacksPane({ ports, data }: PaneProps) {
     setSubmitting(false)
     if (result.ok) {
       setForm(EMPTY_FORM)
-      setAttachmentIds('')
+      setAttachmentIds([])
       setNotice({ tone: 'info', text: t('account.feedback.submitSuccess') })
       void refresh()
     } else {
-      setNotice({ tone: 'danger', text: t('account.feedback.submitFailed') })
+      setNotice({ tone: 'danger', text: result.message || t('account.feedback.submitFailed') })
     }
   }
 
@@ -179,20 +214,48 @@ export function FeedbacksPane({ ports, data }: PaneProps) {
 
         <FieldRow
           label={t('account.feedback.form.attachments')}
-          hint={t('account.feedback.form.attachmentsHint')}
+          hint={t('account.feedback.form.attachmentsHint', { max: FEEDBACK_ATTACHMENT_MAX })}
           htmlFor="feedback-attachments"
         >
-          <div className="flex items-center gap-2">
-            <Input
-              id="feedback-attachments"
-              value={attachmentIds}
-              onChange={(event) => setAttachmentIds(event.target.value)}
-              placeholder={t('account.feedback.form.attachmentIdPlaceholder')}
-              aria-label={t('account.feedback.form.attachments')}
-            />
-            <Button variant="subtle" size="sm" disabled>
-              {t('account.feedback.form.uploadAttachment')}
-            </Button>
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center gap-2">
+              <input
+                ref={fileInputRef}
+                id="feedback-attachments"
+                type="file"
+                accept="image/*,video/*"
+                multiple
+                className="hidden"
+                onChange={onPickFiles}
+              />
+              <Button
+                variant="subtle"
+                size="sm"
+                disabled={attachmentBusy || attachmentIds.length >= FEEDBACK_ATTACHMENT_MAX}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                {t('account.feedback.form.uploadAttachment')}
+              </Button>
+              {attachmentBusy ? (
+                <span className="text-caption text-muted">{t('account.feedback.form.attachmentUploading')}</span>
+              ) : null}
+            </div>
+            {attachmentIds.length > 0 ? (
+              <ul className="flex flex-wrap gap-1.5">
+                {attachmentIds.map((id) => (
+                  <li key={id}>
+                    <Tag
+                      tone="default"
+                      closable
+                      closeLabel={t('account.feedback.form.attachmentRemove')}
+                      onClose={() => removeAttachment(id)}
+                    >
+                      {id}
+                    </Tag>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </div>
         </FieldRow>
 

@@ -48,22 +48,46 @@ func (f *fakeSubjects) Subject(_ context.Context, _ string) (api.SubjectSnapshot
 	return f.snapshot, f.err
 }
 
-func newTestIntake(t *testing.T, store *fakeStore) *T {
-	t.Helper()
-	return newTestIntakeWithSubjects(t, store, nil)
+type fakeAttachments struct {
+	metas    map[string]api.AttachmentMeta
+	err      error
+	calls    int
+	lastUser string
+	lastIDs  []string
 }
 
-func newTestIntakeWithSubjects(t *testing.T, store *fakeStore, subjects *fakeSubjects) *T {
+func (f *fakeAttachments) ByIDs(_ context.Context, userID string, ids []string) (map[string]api.AttachmentMeta, error) {
+	f.calls++
+	f.lastUser = userID
+	f.lastIDs = append([]string(nil), ids...)
+	return f.metas, f.err
+}
+
+func meta(id, kind string) api.AttachmentMeta {
+	return api.AttachmentMeta{ResourceID: id, Kind: kind, SizeBytes: 1024}
+}
+
+func newTestIntake(t *testing.T, store *fakeStore) *T {
+	t.Helper()
+	return newTestIntakeWithSubjects(t, store, nil, nil)
+}
+
+func newTestIntakeWithSubjects(t *testing.T, store *fakeStore, subjects *fakeSubjects, lookup *fakeAttachments) *T {
 	t.Helper()
 	var subjectPort subjectReader
 	if subjects != nil {
 		subjectPort = subjects
 	}
+	var attachmentPort attachments
+	if lookup != nil {
+		attachmentPort = lookup
+	}
 	axis, err := New(Deps{
-		Store:    store,
-		Subjects: subjectPort,
-		Now:      fixedClock,
-		NewID:    func() (string, error) { return "fb-new", nil },
+		Store:       store,
+		Subjects:    subjectPort,
+		Attachments: attachmentPort,
+		Now:         fixedClock,
+		NewID:       func() (string, error) { return "fb-new", nil },
 	})
 	if err != nil {
 		t.Fatalf("new intake: %v", err)
@@ -73,7 +97,11 @@ func newTestIntakeWithSubjects(t *testing.T, store *fakeStore, subjects *fakeSub
 
 func TestSubmit_StampsPendingOwnerKindAndAttachments(t *testing.T) {
 	store := &fakeStore{}
-	axis := newTestIntake(t, store)
+	lookup := &fakeAttachments{metas: map[string]api.AttachmentMeta{
+		"res-1": meta("res-1", api.AttachmentKindImage),
+		"res-2": meta("res-2", api.AttachmentKindVideo),
+	}}
+	axis := newTestIntakeWithSubjects(t, store, nil, lookup)
 
 	created, err := axis.Submit(context.Background(), "u1", api.SubmitFeedbackInput{
 		Title:                 "  导出失败  ",
@@ -96,6 +124,12 @@ func TestSubmit_StampsPendingOwnerKindAndAttachments(t *testing.T) {
 	if len(created.AttachmentResourceIDs) != 2 ||
 		created.AttachmentResourceIDs[0] != "res-1" || created.AttachmentResourceIDs[1] != "res-2" {
 		t.Fatalf("attachments = %v, want deduplicated [res-1 res-2]", created.AttachmentResourceIDs)
+	}
+	if lookup.calls != 1 || lookup.lastUser != "u1" {
+		t.Fatalf("lookup = calls %d user %q, want 1/u1", lookup.calls, lookup.lastUser)
+	}
+	if !equalStrings(lookup.lastIDs, []string{"res-1", "res-2"}) {
+		t.Fatalf("lookup ids = %v, want [res-1 res-2]", lookup.lastIDs)
 	}
 	if !created.CreatedAt.Equal(fixedClock()) || !created.UpdatedAt.Equal(fixedClock()) {
 		t.Fatalf("timestamps = %v/%v, want the injected clock", created.CreatedAt, created.UpdatedAt)
@@ -120,7 +154,7 @@ func TestSubmit_FreezesTheResolvedSessionSnapshot(t *testing.T) {
 	subjects := &fakeSubjects{snapshot: api.SubjectSnapshot{
 		UserID: "u1", UserName: "alice", UserEmail: "alice@example.com",
 	}}
-	axis := newTestIntakeWithSubjects(t, store, subjects)
+	axis := newTestIntakeWithSubjects(t, store, subjects, nil)
 
 	created, err := axis.Submit(context.Background(), "u1", api.SubmitFeedbackInput{Title: "随便说说"})
 	if err != nil {
@@ -152,7 +186,7 @@ func TestSubmit_ContactFallsBackToSnapshotFacts(t *testing.T) {
 	for _, tc := range cases {
 		store := &fakeStore{}
 		subjects := &fakeSubjects{snapshot: tc.snapshot}
-		axis := newTestIntakeWithSubjects(t, store, subjects)
+		axis := newTestIntakeWithSubjects(t, store, subjects, nil)
 		created, err := axis.Submit(context.Background(), "u1", api.SubmitFeedbackInput{
 			Title: "标题", Contact: tc.contact,
 		})
@@ -182,7 +216,7 @@ func TestSubmit_RejectsAnOverlongContact(t *testing.T) {
 func TestSubmit_ClassifiesASnapshotReadFailure(t *testing.T) {
 	store := &fakeStore{}
 	subjects := &fakeSubjects{err: errors.New("directory unavailable")}
-	axis := newTestIntakeWithSubjects(t, store, subjects)
+	axis := newTestIntakeWithSubjects(t, store, subjects, nil)
 
 	if _, err := axis.Submit(context.Background(), "u1", api.SubmitFeedbackInput{Title: "标题"}); !errors.Is(err, api.ErrStoreUnavailable) {
 		t.Fatalf("snapshot failure err = %v, want ErrStoreUnavailable", err)
@@ -248,4 +282,111 @@ func TestMine_ClassifiesAStoreFailureAsUnavailable(t *testing.T) {
 	if _, err := axis.Mine(context.Background(), "u1", api.MyFeedbackQuery{Page: 1, PageSize: 20}); !errors.Is(err, api.ErrStoreUnavailable) {
 		t.Fatalf("err = %v, want ErrStoreUnavailable", err)
 	}
+}
+
+func TestSubmit_FailsClosedWhenTheAttachmentLookupIsNotWired(t *testing.T) {
+	store := &fakeStore{}
+	axis := newTestIntake(t, store)
+
+	if _, err := axis.Submit(context.Background(), "u1", api.SubmitFeedbackInput{
+		Title: "标题", AttachmentResourceIDs: []string{"res-1"},
+	}); !errors.Is(err, api.ErrStoreUnavailable) {
+		t.Fatalf("err = %v, want ErrStoreUnavailable", err)
+	}
+	if store.createCalls != 0 {
+		t.Fatalf("createCalls = %d, want 0", store.createCalls)
+	}
+}
+
+func TestSubmit_RejectsAnAttachmentMissingFromTheLookup(t *testing.T) {
+	store := &fakeStore{}
+	lookup := &fakeAttachments{metas: map[string]api.AttachmentMeta{
+		"res-1": meta("res-1", api.AttachmentKindImage),
+	}}
+	axis := newTestIntakeWithSubjects(t, store, nil, lookup)
+
+	if _, err := axis.Submit(context.Background(), "u1", api.SubmitFeedbackInput{
+		Title: "标题", AttachmentResourceIDs: []string{"res-1", "res-missing"},
+	}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("err = %v, want ErrInvalidRequest", err)
+	}
+	if store.createCalls != 0 {
+		t.Fatalf("createCalls = %d, want 0", store.createCalls)
+	}
+}
+
+func TestSubmit_RejectsANonAdmittedAttachmentKind(t *testing.T) {
+	store := &fakeStore{}
+	lookup := &fakeAttachments{metas: map[string]api.AttachmentMeta{
+		"res-1": meta("res-1", "model"),
+	}}
+	axis := newTestIntakeWithSubjects(t, store, nil, lookup)
+
+	if _, err := axis.Submit(context.Background(), "u1", api.SubmitFeedbackInput{
+		Title: "标题", AttachmentResourceIDs: []string{"res-1"},
+	}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("err = %v, want ErrInvalidRequest", err)
+	}
+	if store.createCalls != 0 {
+		t.Fatalf("createCalls = %d, want 0", store.createCalls)
+	}
+}
+
+func TestSubmit_ClassifiesALookupNotFoundAsInvalidRequest(t *testing.T) {
+	store := &fakeStore{}
+	lookup := &fakeAttachments{err: api.ErrNotFound}
+	axis := newTestIntakeWithSubjects(t, store, nil, lookup)
+
+	if _, err := axis.Submit(context.Background(), "u1", api.SubmitFeedbackInput{
+		Title: "标题", AttachmentResourceIDs: []string{"res-1"},
+	}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("err = %v, want ErrInvalidRequest", err)
+	}
+	if store.createCalls != 0 {
+		t.Fatalf("createCalls = %d, want 0", store.createCalls)
+	}
+}
+
+func TestSubmit_ClassifiesALookupReadFailureAsUnavailable(t *testing.T) {
+	store := &fakeStore{}
+	lookup := &fakeAttachments{err: errors.New("connection reset")}
+	axis := newTestIntakeWithSubjects(t, store, nil, lookup)
+
+	if _, err := axis.Submit(context.Background(), "u1", api.SubmitFeedbackInput{
+		Title: "标题", AttachmentResourceIDs: []string{"res-1"},
+	}); !errors.Is(err, api.ErrStoreUnavailable) {
+		t.Fatalf("err = %v, want ErrStoreUnavailable", err)
+	}
+	if store.createCalls != 0 {
+		t.Fatalf("createCalls = %d, want 0", store.createCalls)
+	}
+}
+
+func TestSubmit_EmptyAttachmentListDoesNotTouchTheLookup(t *testing.T) {
+	store := &fakeStore{}
+	lookup := &fakeAttachments{metas: map[string]api.AttachmentMeta{}}
+	axis := newTestIntakeWithSubjects(t, store, nil, lookup)
+
+	created, err := axis.Submit(context.Background(), "u1", api.SubmitFeedbackInput{Title: "标题"})
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if lookup.calls != 0 {
+		t.Fatalf("lookup calls = %d, want 0", lookup.calls)
+	}
+	if len(created.AttachmentResourceIDs) != 0 {
+		t.Fatalf("attachments = %v, want empty", created.AttachmentResourceIDs)
+	}
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }

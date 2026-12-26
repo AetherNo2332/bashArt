@@ -78,6 +78,13 @@ export interface AccountPorts extends StorageUsagePort, StorageGrantsPort, UserO
   getFeedbacks(): Promise<FeedbackItem[]>
   /** 提交一条反馈；失败返回分类化 kind 与后端 message，不伪造成功回执。 */
   submitFeedback(draft: AccountFeedbackDraft): Promise<AccountWriteResult>
+  /**
+   * 上传一个反馈附件；成功返回资源 id；失败返回分类化 kind 与 message，
+   * 不伪造成功回执。未接入链路返回不可用回执。
+   */
+  uploadFeedbackAttachment(file: File): Promise<
+    { ok: true; resourceId: string } | { ok: false; kind: string; message: string }
+  >
   /** 钱包余额；未接入返回 null。 */
   getWalletBalance(): Promise<WalletBalance | null>
   /** 钱包流水（按 limit/offset 分页）；未接入返回空数组。 */

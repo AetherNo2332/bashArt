@@ -37,6 +37,14 @@ const (
 	MaxPageSize     = 100
 )
 
+// Feedback attachment kinds admitted by the submission gate. A feedback
+// attachment is a screenshot or a short clip: arbitrary file / model / entity
+// resources are refused at submit time even when they exist in assets.
+const (
+	AttachmentKindImage = "image"
+	AttachmentKindVideo = "video"
+)
+
 // Feedback is one user feedback row. AttachmentResourceIDs holds stored asset
 // resource ids only: the capability never stores a payload, a URL or a file
 // name, so an attachment whose resource is gone is detectable by the owner.
@@ -147,8 +155,9 @@ type SubjectSnapshot struct {
 }
 
 // AttachmentMeta is the read projection of one stored attachment resource
-// owned by capability/assets. Reserved seam: this capability stores only the
-// opaque resource id and never copies name / kind / size / URL onto its row.
+// owned by capability/assets. This capability stores only the opaque resource
+// id and never copies name / kind / size / URL onto its row; the metadata is
+// read at submit time only to prove existence, ownership and an admitted kind.
 type AttachmentMeta struct {
 	ResourceID string
 	Name       string

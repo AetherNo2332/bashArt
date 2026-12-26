@@ -88,6 +88,18 @@ func NormalizeKind(kind string) (string, error) {
 	return "", invalid("kind must be one of bug, feature, improvement, other")
 }
 
+// AttachmentKindAllowed reports whether the assets resource kind may be
+// attached to a feedback submission. The admitted kinds are the feedback
+// screenshot / short-clip set; the existence and ownership proof stays with the
+// injected assets lookup port.
+func AttachmentKindAllowed(kind string) bool {
+	switch kind {
+	case api.AttachmentKindImage, api.AttachmentKindVideo:
+		return true
+	}
+	return false
+}
+
 // NormalizeAttachments trims the attachment ids, drops blanks and duplicates,
 // and keeps the submitted order. It never mints, resolves or validates that a
 // resource exists: the ids are opaque and existence stays with capability/assets.

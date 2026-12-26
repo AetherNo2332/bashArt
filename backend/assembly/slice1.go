@@ -396,7 +396,9 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	// feedback owns user_feedback and the caller's submission axis; the
 	// delete-arbitration projection is attached to the assets reference checker
 	// below, so an attachment's bytes survive while a feedback row still names it.
-	feedbackModule, feedbackHandler, err := wireFeedback(handle, now, newID, identityModule)
+	// The attachment lookup resolves the assets module late: feedback is wired
+	// before assets, so the closure breaks the construction cycle.
+	feedbackModule, feedbackHandler, err := wireFeedback(handle, now, newID, identityModule, func() *assets.Module { return assetsModule })
 	if err != nil {
 		return nil, err
 	}

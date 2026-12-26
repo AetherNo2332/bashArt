@@ -51,6 +51,9 @@ export function createUnavailableAccountPorts(): AccountPorts {
       async submitFeedback() {
         return { ok: false, kind: 'unavailable', message: '' }
       },
+      async uploadFeedbackAttachment() {
+        return { ok: false, kind: 'unavailable', message: '' }
+      },
       async getWalletBalance() {
         return null
       },

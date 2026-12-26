@@ -15,6 +15,7 @@ import (
 
 	"bashart/backend/capability/feedback/api"
 	"bashart/backend/capability/feedback/intake/internal"
+	"bashart/backend/foundation/errclass"
 )
 
 // store is the submission subpackage's own narrow persistence port.
@@ -30,24 +31,34 @@ type subjectReader interface {
 	Subject(ctx context.Context, userID string) (api.SubjectSnapshot, error)
 }
 
+// attachments is the submission subpackage's own narrow asset-read port. It
+// resolves the caller-owned resource rows behind the submitted attachment ids.
+type attachments interface {
+	ByIDs(ctx context.Context, userID string, ids []string) (map[string]api.AttachmentMeta, error)
+}
+
 // Deps is the submission invariant's dependency statement.
 type Deps struct {
-	Store    store
-	Subjects subjectReader
-	Now      func() time.Time
-	NewID    func() (string, error)
+	Store       store
+	Subjects    subjectReader
+	Attachments attachments
+	Now         func() time.Time
+	NewID       func() (string, error)
 }
 
 // T is the submission facade. All fields are immutable references, so every
 // method is safe for concurrent use.
 type T struct {
-	store    store
-	subjects subjectReader
-	now      func() time.Time
-	newID    func() (string, error)
+	store       store
+	subjects    subjectReader
+	attachments attachments
+	now         func() time.Time
+	newID       func() (string, error)
 }
 
-// New validates the ports and freezes them.
+// New validates the ports and freezes them. The attachment lookup may be nil:
+// an empty attachment list still submits, but any id against a nil lookup
+// fails closed at submit time.
 func New(deps Deps) (*T, error) {
 	switch {
 	case deps.Store == nil:
@@ -55,7 +66,10 @@ func New(deps Deps) (*T, error) {
 	case deps.Now == nil || deps.NewID == nil:
 		return nil, internal.Invalid("feedback/intake: Deps.Now and Deps.NewID are required")
 	}
-	return &T{store: deps.Store, subjects: deps.Subjects, now: deps.Now, newID: deps.NewID}, nil
+	return &T{
+		store: deps.Store, subjects: deps.Subjects, attachments: deps.Attachments,
+		now: deps.Now, newID: deps.NewID,
+	}, nil
 }
 
 // Submit records one feedback item for the resolved owner. The owner is the
@@ -74,6 +88,9 @@ func (t *T) Submit(ctx context.Context, userID string, in api.SubmitFeedbackInpu
 	}
 	attachments, err := internal.NormalizeAttachments(in.AttachmentResourceIDs)
 	if err != nil {
+		return api.Feedback{}, err
+	}
+	if err := t.resolveAttachments(ctx, userID, attachments); err != nil {
 		return api.Feedback{}, err
 	}
 	snapshot, err := t.resolveSnapshot(ctx, userID)
@@ -123,6 +140,48 @@ func (t *T) resolveSnapshot(ctx context.Context, userID string) (api.SubjectSnap
 	}
 	snapshot.UserID = userID
 	return snapshot, nil
+}
+
+// resolveAttachments proves every submitted attachment id exists, belongs to
+// the caller and carries an admitted kind. A nil lookup port fails closed on
+// a non-empty list; a missing or foreign id and a non-admitted kind are
+// caller-side invalid references, every other lookup failure is a persistence
+// failure.
+func (t *T) resolveAttachments(ctx context.Context, userID string, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if t.attachments == nil {
+		return fmt.Errorf("%w: assets attachment lookup is not wired", api.ErrStoreUnavailable)
+	}
+	metas, err := t.attachments.ByIDs(ctx, userID, ids)
+	if err != nil {
+		return classifyAttachmentErr(err)
+	}
+	for _, id := range ids {
+		meta, ok := metas[id]
+		if !ok {
+			return fmt.Errorf("%w: attachment %s does not exist or is not owned by you", api.ErrInvalidRequest, id)
+		}
+		if !internal.AttachmentKindAllowed(meta.Kind) {
+			return fmt.Errorf("%w: attachment %s is not an admitted feedback kind", api.ErrInvalidRequest, id)
+		}
+	}
+	return nil
+}
+
+// classifyAttachmentErr maps a lookup-port failure onto the capability's own
+// classified sentinels: a missing / foreign row and an invalid reference are
+// caller mistakes, every other failure wraps as store unavailable.
+func classifyAttachmentErr(err error) error {
+	switch {
+	case errors.Is(err, api.ErrNotFound), errclass.ClassOf(err) == errclass.ClassNotFound:
+		return fmt.Errorf("%w: attachment lookup: %v", api.ErrInvalidRequest, err)
+	case errors.Is(err, api.ErrInvalidRequest), errclass.ClassOf(err) == errclass.ClassInvalid:
+		return fmt.Errorf("%w: attachment lookup: %v", api.ErrInvalidRequest, err)
+	default:
+		return fmt.Errorf("%w: attachment lookup: %v", api.ErrStoreUnavailable, err)
+	}
 }
 
 // Mine pages the resolved caller's own submissions, newest first. The store is

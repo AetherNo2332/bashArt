@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   clampInt,
+  feedbackAttachmentKind,
   validateChannelDraft,
   validateEmail,
   validateFeedbackDraft,
@@ -60,6 +61,17 @@ describe('资料与渠道校验', () => {
     expect(clampInt(20, 1, 9)).toBe(9)
     expect(clampInt(4.6, 1, 9)).toBe(5)
     expect(clampInt(Number.NaN, 1, 9)).toBe(1)
+  })
+
+  test('反馈附件类型：仅图片 / 视频放行，其余拒绝', () => {
+    expect(feedbackAttachmentKind(new File(['x'], 'a.png', { type: 'image/png' }))).toBe('image')
+    expect(feedbackAttachmentKind(new File(['x'], 'a.jpg', { type: 'image/jpeg' }))).toBe('image')
+    expect(feedbackAttachmentKind(new File(['x'], 'a.mp4', { type: 'video/mp4' }))).toBe('video')
+    expect(feedbackAttachmentKind(new File(['x'], 'a.webm', { type: 'video/webm' }))).toBe('video')
+    // 缺 MIME 时按扩展名兜底。
+    expect(feedbackAttachmentKind(new File(['x'], 'clip.mov', { type: '' }))).toBe('video')
+    expect(feedbackAttachmentKind(new File(['x'], 'note.txt', { type: 'text/plain' }))).toBeNull()
+    expect(feedbackAttachmentKind(new File(['x'], 'model.bin', { type: 'application/octet-stream' }))).toBeNull()
   })
 
   test('反馈草稿：标题必填、类型须在词表、长度上限', () => {

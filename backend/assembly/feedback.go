@@ -2,9 +2,12 @@ package assembly
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
+	"bashart/backend/capability/assets"
+	assetsapi "bashart/backend/capability/assets/api"
 	"bashart/backend/capability/feedback"
 	feedbackapi "bashart/backend/capability/feedback/api"
 	feedbackstore "bashart/backend/capability/feedback/store"
@@ -36,6 +39,39 @@ func (s feedbackSubjects) Subject(ctx context.Context, userID string) (feedbacka
 	}, nil
 }
 
+// feedbackAttachments adapts the assets resource read onto the feedback
+// AttachmentLookup port. The closure resolves the live assets module at call
+// time: feedback is wired before assets, so there is no construction cycle.
+// assets.Module.Resource already enforces existence and ownership; a missing
+// or foreign resource surfaces as an absent entry so the capability never
+// confirms that another account's resource exists.
+type feedbackAttachments struct {
+	assets func() *assets.Module
+}
+
+func (a feedbackAttachments) ByIDs(ctx context.Context, userID string, ids []string) (map[string]feedbackapi.AttachmentMeta, error) {
+	module := a.assets()
+	if module == nil {
+		return nil, errclassInternal("assembly.feedback.attachments", "assets attachment lookup is not wired")
+	}
+	metas := make(map[string]feedbackapi.AttachmentMeta, len(ids))
+	for _, id := range ids {
+		resource, err := module.Resource(ctx, userID, id)
+		if err != nil {
+			if errors.Is(err, assetsapi.ErrNotFound) {
+				continue
+			}
+			return nil, err
+		}
+		metas[id] = feedbackapi.AttachmentMeta{
+			ResourceID: resource.ID,
+			Kind:       resource.Kind,
+			SizeBytes:  resource.StoredBytes,
+		}
+	}
+	return metas, nil
+}
+
 // Compile-time contract bindings between capability/feedback and the
 // composition root's adapters.
 var (
@@ -43,27 +79,32 @@ var (
 	_ feedbackapi.FeedbackReader         = (*feedback.Module)(nil)
 	_ feedbackapi.FeedbackAdmin          = (*feedback.Module)(nil)
 	_ feedbackapi.ResourceReferenceCheck = (*feedback.Module)(nil)
+	_ feedbackapi.AttachmentLookup       = feedbackAttachments{}
 )
 
 // wireFeedback builds the feedback store, module and HTTP surface. The
 // capability owns user_feedback and stores attachment resource ids only; the
 // delete-arbitration projection is attached to the assets reference checker by
-// BuildSlice1 so a stored attachment keeps its bytes alive.
+// BuildSlice1 so a stored attachment keeps its bytes alive. attachments
+// resolves the live assets module through a late-bound closure to avoid the
+// wiring cycle (feedback is wired before assets).
 func wireFeedback(
 	handle *sqldb.DB,
 	now func() time.Time,
 	newID func() (string, error),
 	auth *identity.Module,
+	attachments func() *assets.Module,
 ) (*feedback.Module, http.Handler, error) {
 	store, err := feedbackstore.New(feedbackstore.Deps{DB: handle})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.feedback.store", "feedback store wiring failed", err)
 	}
 	module, err := feedback.New(feedback.Deps{
-		Feedbacks: store,
-		Subjects:  feedbackSubjects{identity: auth},
-		Now:       now,
-		NewID:     newID,
+		Feedbacks:   store,
+		Subjects:    feedbackSubjects{identity: auth},
+		Attachments: feedbackAttachments{assets: attachments},
+		Now:         now,
+		NewID:       newID,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.feedback", "feedback module wiring failed", err)

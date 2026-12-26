@@ -1,5 +1,6 @@
 import type { BillingSelfReadPort } from '@/capabilities/billing'
 import type {
+  AssetIngestPort,
   SaveUserOSSRequest,
   UserOSSConfig,
   UserOSSSettingsPort,
@@ -23,6 +24,7 @@ import { toFiniteNumber } from '@/foundation/normalize'
 import {
   microcreditsToCredits,
   resolveStorageGrantStatus,
+  feedbackAttachmentKind,
   type AccountFeatureFlags,
   type AccountFeedbackDraft,
   type AccountPorts,
@@ -74,11 +76,15 @@ export type AccountLogicalModelCapability = Pick<LogicalModelCatalogPort, 'listC
   Pick<LogicalModelDefaultsPort, 'getDefault' | 'setDefault'>
 /** 存储配额用户读轴：本人用量读模型 + 本人账本；只读，不携带管理写面。 */
 export type AccountStorageQuotaCapability = Pick<StorageQuotaUserReadPort, 'status' | 'listMyGrants'>
-/** 本人自带 OSS 设置轴：masked 读、追加修订保存、已保存配置自检；不回显 secret。
+/** 本人自带 OSS 设置轴 + 反馈附件摄入轴：masked 读 / 修订保存 / 自检；附件走 reserve → 分片 → complete。
  * 装配入参按可选能力轴收窄：未接通的方法落空态 / 不可用回执，不造假成功。 */
 export type AccountOssCapability = Partial<
-  Pick<UserOSSSettingsPort, 'getSettings' | 'saveSettings' | 'testConnection'>
+  Pick<UserOSSSettingsPort, 'getSettings' | 'saveSettings' | 'testConnection'> &
+    Pick<AssetIngestPort, 'reserve' | 'uploadChunk' | 'complete'>
 >
+
+/** 分片大小对齐后端 assets 分片会话（8 MiB）；反馈附件通常单分片。 */
+const FEEDBACK_ATTACHMENT_CHUNK_SIZE = 8 << 20
 
 /** 反馈用户轴：提交一条 + 本人列表；未接通时落空态 / 不可用回执。 */
 export type AccountFeedbackCapability = Partial<
@@ -442,6 +448,35 @@ export function createAccountCapabilityPorts(
           attachment_resource_ids: draft.attachmentIds,
         })
         return { ok: true }
+      } catch (err) {
+        return failure(err)
+      }
+    },
+
+    async uploadFeedbackAttachment(file: File) {
+      const kind = feedbackAttachmentKind(file)
+      if (!kind) {
+        return { ok: false, kind: 'validation', message: '' }
+      }
+      if (!assets.reserve || !assets.uploadChunk || !assets.complete) {
+        return { ok: false, kind: 'unavailable', message: '' }
+      }
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer())
+        const totalSize = bytes.length
+        const uploadKey = `fb-att-${crypto.randomUUID()}`
+        await assets.reserve({ upload_key: uploadKey, total_size: totalSize })
+        for (let index = 0; index * FEEDBACK_ATTACHMENT_CHUNK_SIZE < totalSize; index += 1) {
+          const start = index * FEEDBACK_ATTACHMENT_CHUNK_SIZE
+          const end = Math.min(totalSize, start + FEEDBACK_ATTACHMENT_CHUNK_SIZE)
+          await assets.uploadChunk({ uploadKey, totalSize }, index, bytes.subarray(start, end))
+        }
+        const resource = await assets.complete({
+          upload_key: uploadKey,
+          total_size: totalSize,
+          kind,
+        })
+        return { ok: true, resourceId: resource.id }
       } catch (err) {
         return failure(err)
       }

@@ -37,12 +37,12 @@ type SubjectReader interface {
 	Subject(ctx context.Context, userID string) (SubjectSnapshot, error)
 }
 
-// AttachmentLookup projects stored attachment metadata by resource id. Reserved
-// for a later read-projection batch: the current surface lists the attachment
-// count and opaque ids only. The future batch will inject this port; until
-// then no Deps field carries it.
+// AttachmentLookup projects stored attachment metadata for resources owned by
+// the resolved caller. The assembly adapter resolves the injected assets
+// capability; missing and foreign rows both read as absent so the capability
+// never confirms that another account's resource exists.
 type AttachmentLookup interface {
-	ByIDs(ctx context.Context, ids []string) (map[string]AttachmentMeta, error)
+	ByIDs(ctx context.Context, userID string, ids []string) (map[string]AttachmentMeta, error)
 }
 
 // Deps is the complete dependency statement of the capability. There is no
@@ -52,6 +52,10 @@ type Deps struct {
 	// Subjects supplies the submitter's identity snapshot. It may be nil until
 	// the assembly adapter over identity is wired.
 	Subjects SubjectReader
+	// Attachments proves an attachment id exists, belongs to the caller and is
+	// an admitted kind. It must be wired before a submission may carry any
+	// attachment; a nil port fails closed on a non-empty list.
+	Attachments AttachmentLookup
 	// Now is injected so timestamps are deterministic in tests.
 	Now func() time.Time
 	// NewID mints the feedback identity (UUIDv7 in production).
