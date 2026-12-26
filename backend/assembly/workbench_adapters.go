@@ -48,6 +48,16 @@ func (s auditSink) Record(ctx context.Context, actor, action, targetType, target
 	})
 }
 
+func (s auditSink) RecordTx(ctx context.Context, txn tx.Tx, actor, action, targetType, targetID, summary string, metadata map[string]string) error {
+	if s.recorder == nil {
+		return errclassInternal("assembly.audit", "audit recorder is not wired")
+	}
+	return s.recorder.AppendTx(ctx, txn, auditapi.Entry{
+		ActorUserID: actor, Action: action, TargetType: targetType, TargetID: targetID,
+		Summary: summary, Metadata: metadata,
+	})
+}
+
 // taskFactSource supplies billing's refund scan with the task evidence and
 // combines it with any application-provided facts.
 type taskFactSource struct {

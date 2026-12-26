@@ -58,8 +58,8 @@ func New(deps api.Deps) (*Module, error) {
 		defaultsSvc, err := defaultmodels.New(defaultmodels.Deps{
 			Store:         deps.DefaultStore,
 			ValidateModel: deps.ValidateModel,
-			Audit: func(ctx context.Context, _ tx.Tx, actor, action, targetType, targetID, summary string, metadata map[string]string) error {
-				return m.record(ctx, actor, action, targetType, targetID, summary, metadata)
+			Audit: func(ctx context.Context, txn tx.Tx, actor, action, targetType, targetID, summary string, metadata map[string]string) error {
+				return m.recordTx(ctx, txn, actor, action, targetType, targetID, summary, metadata)
 			},
 			Now: deps.Now,
 		})
@@ -114,6 +114,16 @@ func (m *Module) record(ctx context.Context, actor, action, targetType, targetID
 		return fmt.Errorf("%w: actor is required", api.ErrInvalid)
 	}
 	if err := m.audit.Record(ctx, actor, action, targetType, targetID, summary, metadata); err != nil {
+		return fmt.Errorf("logicalmodel: audit: %w", err)
+	}
+	return nil
+}
+
+func (m *Module) recordTx(ctx context.Context, txn tx.Tx, actor, action, targetType, targetID, summary string, metadata map[string]string) error {
+	if strings.TrimSpace(actor) == "" {
+		return fmt.Errorf("%w: actor is required", api.ErrInvalid)
+	}
+	if err := m.audit.RecordTx(ctx, txn, actor, action, targetType, targetID, summary, metadata); err != nil {
 		return fmt.Errorf("logicalmodel: audit: %w", err)
 	}
 	return nil

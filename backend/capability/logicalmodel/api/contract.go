@@ -7,6 +7,8 @@ package api
 import (
 	"context"
 	"time"
+
+	"bashart/backend/foundation/tx"
 )
 
 const (
@@ -327,6 +329,9 @@ type Defaults interface {
 }
 
 // Audit is the narrow audit sink adapted by assembly to audit.Recorder.
+// RecordTx runs inside the caller's database transaction so value writes and
+// audit entries commit or roll back atomically (and avoid SQLite self-locks).
 type Audit interface {
 	Record(ctx context.Context, actor, action, targetType, targetID, summary string, metadata map[string]string) error
+	RecordTx(ctx context.Context, txn tx.Tx, actor, action, targetType, targetID, summary string, metadata map[string]string) error
 }

@@ -116,6 +116,11 @@ func (m *Memory) Audits() int {
 
 // Record implements api.Audit.
 func (m *Memory) Record(_ context.Context, actor, action, targetType, targetID, summary string, metadata map[string]string) error {
+	return m.RecordTx(context.Background(), nil, actor, action, targetType, targetID, summary, metadata)
+}
+
+// RecordTx implements api.Audit for transactional writes.
+func (m *Memory) RecordTx(_ context.Context, _ tx.Tx, actor, action, targetType, targetID, summary string, metadata map[string]string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if actor == "" || action == "" || targetType == "" {
