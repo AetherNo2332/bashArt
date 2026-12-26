@@ -14,6 +14,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"bashart/backend/capability/assets/access/internal"
@@ -193,6 +194,16 @@ func (t *T) sign(ctx context.Context, ttl time.Duration, userID, resourceID, mod
 	backend, err := t.resolver.Resolve(ctx, resource)
 	if err != nil {
 		return api.ResolvedURL{}, err
+	}
+	// Legacy direct-link fallback: an unbound legacy resource keeps the permanent
+	// public URL recorded on its frozen facts row when one exists, mirroring the
+	// old site's `publicUrl || signed/proxied URL` order. A bound backend always
+	// wins; an empty recorded URL falls through to the StorageSetting -> System
+	// default below. The returned link is a stored permanent address, so it
+	// carries no signing expiry (ExpiresAt stays the zero time).
+	publicURL := strings.TrimSpace(resource.PublicURL)
+	if backend.Objects == nil && publicURL != "" {
+		return api.ResolvedURL{URL: publicURL}, nil
 	}
 	setting, err := t.settingFor(ctx, backend)
 	if err != nil {

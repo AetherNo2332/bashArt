@@ -51,7 +51,9 @@ export interface AssetsResource {
   DeletionPending: boolean
   DeletionError: string
 
-  // migration 00075/00076 事实列；未知事实保持空串 / 0，前端不推断。
+  // 事实列（00075/00076）。admin 读面的 Provider / Bucket 由绑定的
+  // storage_locations 快照派生；未绑定旧资源回退记录事实列，前端不推断、不补空。
+  // PublicURL 是冻结事实直链，读面原样保留。
   MimeType: string
   SizeBytes: number
   Provider: string
@@ -290,7 +292,7 @@ export interface AdminResourceFilter extends AssetsResourceFilter {
   user_id?: string
   /** 结构化 ownership 过滤；与直接 scope 字段冲突时抛分类化 invalid。 */
   scopes?: AssetsResourceScope[]
-  /** migration 00075 事实列过滤：供应商 / 桶 / 就绪状态；空串表示不筛选。 */
+  /** 派生事实过滤：供应商 / 桶（匹配快照派生值，未绑定回退事实列）；空串表示不筛选。 */
   provider?: string
   bucket?: string
   /** `ready` / `uploading` / `blocked`；空串表示不筛选。 */
@@ -333,7 +335,7 @@ export interface AdminStorageStats {
   TotalStoredBytes: number
   ByKind: AdminResourceStat[]
   ByLocation: AdminResourceStat[]
-  /** 按存储位置推导的供应商口径（无 provider 列时为 local / remote）。 */
+  /** 按快照派生（未绑定回退事实列）的供应商口径；空 provider 归 local / remote。 */
   ByProvider: AdminResourceStat[]
   ReadyResources: number
   UploadingResources: number

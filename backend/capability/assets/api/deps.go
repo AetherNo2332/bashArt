@@ -111,6 +111,10 @@ type Store interface {
 	// per-location breakdowns, plus the pending/failed offload count and the
 	// failed deletion count.
 	AdminStorageStats(ctx context.Context) (AdminStorageStats, error)
+	// AdminStorageUsageByUserIDs aggregates the active resource count and
+	// persisted bytes per user for the overview read model. Ids without an
+	// active resource are omitted; an empty input returns an empty map.
+	AdminStorageUsageByUserIDs(ctx context.Context, userIDs []string) (map[string]AdminUserStorageUsage, error)
 	// DeleteResourceRow removes one resource row. The used-counter reclaim and
 	// grace-clock clear belong to the injected storagequota capability; this
 	// row port only owns the resources table. A missing row is a no-op.

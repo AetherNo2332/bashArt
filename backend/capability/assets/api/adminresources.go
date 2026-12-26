@@ -194,6 +194,29 @@ type AdminResourceStat struct {
 	StoredBytes int64
 }
 
+// AdminUserStorageUsage is the read-only per-user storage usage the admin
+// overview aggregates. Both figures are aggregated on read from the resources
+// rows assets owns; there is no persisted usage or analytics table. A user with
+// no active resource contributes no entry rather than a fabricated zero row.
+type AdminUserStorageUsage struct {
+	// ResourceCount counts the active (not trashed/sealed) resources of the user.
+	ResourceCount int64
+	// StoredBytes sums persisted bytes (stored_bytes) of those active resources.
+	StoredBytes int64
+}
+
+// AdminStorageUsageReader is the H-CHANNEL-18 overview read axis over the
+// storage facts assets owns. It reads only resources rows; it never joins another
+// capability's table, writes no second ledger, and does not resolve account
+// identity (that stays in the identity directory port). It is a separate narrow
+// interface from AdminResources so the frozen admin read shape stays untouched.
+type AdminStorageUsageReader interface {
+	// AdminStorageUsageByUserIDs returns the active resource count and persisted
+	// bytes for each trimmed, deduplicated, non-empty user id. Requested ids
+	// without an active resource are omitted; an empty input returns an empty map.
+	AdminStorageUsageByUserIDs(ctx context.Context, userIDs []string) (map[string]AdminUserStorageUsage, error)
+}
+
 // JobFilter narrows an outbox admin listing. Status "" matches every job; the
 // other values are the outbox row statuses (pending/failed/done/removed). Page
 // defaults to 1 and PageSize to 20, clamped to 1..100.

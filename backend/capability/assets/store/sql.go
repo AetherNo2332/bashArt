@@ -15,6 +15,35 @@ const (
 	 WHERE j.resource_id = resources.id AND j.status = 'failed'
 	 ORDER BY j.updated_at DESC, j.id DESC LIMIT 1), '') AS deletion_error`
 
+	// adminProviderExpr / adminBucketExpr derive the physical placement fact the
+	// admin management surface shows: the bound storage_locations snapshot wins,
+	// the frozen legacy facts columns are the fallback for unbound old resources.
+	// An unbound row therefore still shows its recorded facts; the read model
+	// never invents a provider or bucket from an empty snapshot.
+	adminProviderExpr = `COALESCE(NULLIF(l.provider, ''), NULLIF(r.provider, ''), '')`
+	adminBucketExpr   = `COALESCE(NULLIF(l.bucket, ''), NULLIF(r.bucket, ''), '')`
+
+	// adminResourceColumns mirrors resourceColumns for the admin read model. Every
+	// base column is prefixed with r to disambiguate against the LEFT JOINed
+	// storage_locations row; provider/bucket are derived from the bound snapshot
+	// with the legacy facts as fallback. The column order matches scanResource.
+	adminResourceColumns = `r.id, r.user_id, r.kind, r.object_key, r.stored_bytes, r.ingest_mode,
+	r.playback_status, r.playback_object_key, r.thumbnail_status, r.upload_key, r.created_at,
+	r.storage_location, r.mime_type, r.size_bytes, ` + adminProviderExpr + `, ` + adminBucketExpr + `, r.public_url, r.status,
+	r.storage_location_id,
+	r.container, r.video_codec, r.audio_codec, r.width, r.height, r.duration_ms,
+	r.fast_start, r.needs_transcode, r.probed_at, r.probe_error, r.delete_sealed_at,
+	(SELECT COUNT(*) FROM resource_deletion_jobs j
+	 WHERE j.resource_id = r.id AND j.status IN ('pending', 'failed')) AS deletion_pending,
+	COALESCE((SELECT j.last_error FROM resource_deletion_jobs j
+	 WHERE j.resource_id = r.id AND j.status = 'failed'
+	 ORDER BY j.updated_at DESC, j.id DESC LIMIT 1), '') AS deletion_error`
+
+	// adminResourceFrom joins the frozen facts row to its bound snapshot. The
+	// snapshot is the source of truth once bound; facts remain the legacy fallback.
+	adminResourceFrom = `FROM resources r
+	LEFT JOIN storage_locations l ON l.id = r.storage_location_id`
+
 	insertResourceSQL = `INSERT INTO resources
 	(id, user_id, kind, object_key, stored_bytes, ingest_mode, playback_status, playback_object_key, thumbnail_status, upload_key, created_at, updated_at, storage_location,
 	 mime_type, size_bytes, provider, bucket, public_url, status, storage_location_id)
@@ -34,12 +63,12 @@ const (
 	// Admin listing/statistics base statements. The WHERE clause is assembled
 	// from the non-empty filter fields (see adminResourceWhere) and appended to
 	// these portable statements; placeholders are `?` and rebound per dialect.
-	adminResourceCountSQL       = `SELECT COUNT(*) FROM resources`
-	adminResourceListSQL        = `SELECT ` + resourceColumns + ` FROM resources`
-	resourceOrderCreatedDescSQL = `ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
-	resourceOrderCreatedAscSQL  = `ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?`
-	resourceOrderBytesDescSQL   = `ORDER BY stored_bytes DESC, id DESC LIMIT ? OFFSET ?`
-	resourceOrderBytesAscSQL    = `ORDER BY stored_bytes ASC, id ASC LIMIT ? OFFSET ?`
+	adminResourceCountSQL       = `SELECT COUNT(*) ` + adminResourceFrom
+	adminResourceListSQL        = `SELECT ` + adminResourceColumns + ` ` + adminResourceFrom
+	resourceOrderCreatedDescSQL = `ORDER BY r.created_at DESC, r.id DESC LIMIT ? OFFSET ?`
+	resourceOrderCreatedAscSQL  = `ORDER BY r.created_at ASC, r.id ASC LIMIT ? OFFSET ?`
+	resourceOrderBytesDescSQL   = `ORDER BY r.stored_bytes DESC, r.id DESC LIMIT ? OFFSET ?`
+	resourceOrderBytesAscSQL    = `ORDER BY r.stored_bytes ASC, r.id ASC LIMIT ? OFFSET ?`
 	adminResourceTotalsSQL      = `SELECT COUNT(*),
 		COALESCE(SUM(stored_bytes), 0),
 		COALESCE(SUM(CASE WHEN size_bytes > 0 THEN size_bytes ELSE stored_bytes END), 0),
@@ -50,19 +79,27 @@ const (
 	FROM resources GROUP BY kind`
 	adminResourceByLocationSQL = `SELECT storage_location, COUNT(*), COALESCE(SUM(stored_bytes), 0)
 	FROM resources GROUP BY storage_location`
+
+	// adminUserStorageUsageSQL aggregates active resource count and persisted
+	// bytes per owner for the overview read model. Only active (not trashed or
+	// sealed) rows count; the owner IN placeholders are bound in the store layer.
+	adminUserStorageUsagePrefix = `SELECT user_id, COUNT(*), COALESCE(SUM(stored_bytes), 0)
+	FROM resources
+	WHERE delete_sealed_at = '' AND user_id IN (`
 	adminPendingOffloadSQL = `SELECT COUNT(*) FROM resource_offload_jobs
 	WHERE status IN ('pending', 'failed')`
 	adminFailedDeletionSQL = `SELECT COUNT(*) FROM resource_deletion_jobs WHERE status = 'failed'`
 
-	// adminResourceByProviderSQL groups by the facts column provider. An empty
-	// provider degrades to "local" when the location is local and "remote"
-	// otherwise: a missing fact is not fabricated into a concrete provider name.
+	// adminResourceByProviderSQL groups by the provider fact derived from the
+	// bound snapshot, falling back to the legacy facts column. An empty provider
+	// degrades to "local" when the location is local and "remote" otherwise: a
+	// missing fact is not fabricated into a concrete provider name.
 	adminResourceByProviderSQL = `SELECT
-	CASE WHEN NULLIF(provider, '') <> '' THEN provider
-     WHEN storage_location = 'local' THEN 'local'
-     ELSE 'remote' END,
-	COUNT(*), COALESCE(SUM(stored_bytes), 0)
-	FROM resources GROUP BY 1`
+	CASE WHEN NULLIF(` + adminProviderExpr + `, '') <> '' THEN ` + adminProviderExpr + `
+	     WHEN r.storage_location = 'local' THEN 'local'
+	     ELSE 'remote' END,
+	COUNT(*), COALESCE(SUM(r.stored_bytes), 0)
+	` + adminResourceFrom + ` GROUP BY 1`
 
 	// adminResourceStatusSQL derives the ready/blocked/uploading counters from
 	// existing columns: a sealed, probe-failed or deletion-owned row is blocked;
@@ -447,13 +484,15 @@ ORDER BY av.created_at ASC, av.id ASC LIMIT 1`
 
 	// locationColumns lists the storage_locations columns. value_json is the
 	// opaque placement snapshot (sealed credential copy included); the read path
-	// never scans it into a public DTO.
-	locationColumns = `id, scope, owner_id, provider, location_digest, value_json,
+	// never scans it into a public DTO. bucket is the typed placement fact
+	// promoted out of value_json by migration 00096; an empty column degrades to
+	// the value_json document for legacy rows.
+	locationColumns = `id, scope, owner_id, provider, bucket, location_digest, value_json,
 		tested_digest, tested_at, active, created_at, updated_at`
 
 	insertLocationSQL = `INSERT INTO storage_locations
-		(id, scope, owner_id, provider, location_digest, value_json, tested_digest, tested_at, active, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		(id, scope, owner_id, provider, bucket, location_digest, value_json, tested_digest, tested_at, active, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 	selectLocationByIDSQL = `SELECT ` + locationColumns + ` FROM storage_locations WHERE id = ?`
 
@@ -473,9 +512,10 @@ ORDER BY av.created_at ASC, av.id ASC LIMIT 1`
 
 	// refreshLocationSnapshotSQL updates the stored snapshot of an existing row in
 	// place: credential rotation refreshes value_json on the same row ID and
-	// never opens a second location for the placement.
+	// never opens a second location for the placement. bucket is re-persisted
+	// from the request so a rotated placement keeps its typed fact in sync.
 	refreshLocationSnapshotSQL = `UPDATE storage_locations
-		SET value_json = ?, updated_at = ?
+		SET value_json = ?, bucket = ?, updated_at = ?
 		WHERE id = ?`
 
 	recordLocationTestSQL = `UPDATE storage_locations

@@ -519,6 +519,106 @@ func TestSign_BoundBackendSignsWithItsOwnPlacement(t *testing.T) {
 	}
 }
 
+// A legacy unbound resource that keeps a permanent public URL recorded on its
+// facts row returns that stored direct link for both audiences, mirroring the
+// old site's `publicUrl || signed/proxied URL` order. The link carries no
+// signing token and no expiry (ExpiresAt stays zero).
+func TestSign_LegacyPublicURLIsTheDirectLinkFallback(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	res := &fakeResources{rows: map[string]api.Resource{
+		"r1": {ID: "r1", UserID: "u1", ObjectKey: "objects/u1/r1", PublicURL: "https://cdn.example.com/permanent/r1"},
+	}}
+	// The system default is configured but must not be consulted for the direct
+	// link: the stored public URL wins over the current-default signed proxy.
+	set := &fakeSettings{system: level{bucket: "b", endpoint: "https://oss.example.com", ok: true}}
+	inner := newAccess(t, res, set, now)
+	ctx := context.Background()
+
+	browser, err := inner.Sign(ctx, "u1", "r1", "file")
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	if browser.URL != "https://cdn.example.com/permanent/r1" {
+		t.Fatalf("browser URL = %q, want the stored public link", browser.URL)
+	}
+	if strings.Contains(browser.URL, "?d=") {
+		t.Fatalf("direct link must not carry a signing token: %s", browser.URL)
+	}
+	if !browser.ExpiresAt.IsZero() {
+		t.Fatalf("direct link expiry = %v, want zero (permanent)", browser.ExpiresAt)
+	}
+
+	provider, err := inner.SignForProvider(ctx, "u1", "r1", "file")
+	if err != nil {
+		t.Fatalf("sign for provider: %v", err)
+	}
+	if provider.URL != "https://cdn.example.com/permanent/r1" {
+		t.Fatalf("provider URL = %q, want the stored public link", provider.URL)
+	}
+}
+
+// A bound backend always wins over the recorded public URL: its own placement
+// facts produce the signed URL, and the frozen facts direct link is not leaked.
+func TestSign_BoundBackendIgnoresRecordedPublicURL(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	res := &fakeResources{rows: map[string]api.Resource{
+		"r1": {ID: "r1", UserID: "u1", ObjectKey: "objects/u1/r1", StorageLocID: "loc-a",
+			PublicURL: "https://cdn.example.com/legacy/r1"},
+	}}
+	inner, err := New(Deps{
+		Resources: res,
+		Resolver: &fakeResolver{backend: api.LocationBackend{
+			Objects:     boundObjects{},
+			Bucket:      "media-a",
+			Endpoint:    "https://oss-a.example.com",
+			CDNBaseURL:  "https://cdn-a.example.com",
+			CDNAuthMode: "public",
+		}},
+		StorageSetting: func(context.Context, string) (string, string, string, bool, error) {
+			return "", "", "", false, nil
+		},
+		System: func(context.Context) (string, string, string, bool, error) {
+			return "", "", "", false, nil
+		},
+		Now:     func() time.Time { return now },
+		SealKey: sealKey(),
+		TTL:     fixedTTL(time.Hour),
+		Divisor: 4,
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	got, err := inner.Sign(context.Background(), "u1", "r1", "file")
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	if strings.Contains(got.URL, "legacy/r1") {
+		t.Fatalf("bound signed URL leaked the recorded public link: %s", got.URL)
+	}
+	if !strings.HasPrefix(got.URL, "https://cdn-a.example.com/objects/u1/r1?d=") {
+		t.Fatalf("url = %s, want the bound placement with its CDN", got.URL)
+	}
+}
+
+// A legacy resource with no recorded public URL keeps the existing Storage
+// Setting -> System fallback; an empty facts URL must not short-circuit to a
+// fabricated link.
+func TestSign_LegacyWithoutPublicURLKeepsSystemFallback(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	res := &fakeResources{rows: map[string]api.Resource{
+		"r1": {ID: "r1", UserID: "u1", ObjectKey: "objects/u1/r1"},
+	}}
+	set := &fakeSettings{system: level{bucket: "b", endpoint: "https://oss.example.com", ok: true}}
+	inner := newAccess(t, res, set, now)
+	got, err := inner.Sign(context.Background(), "u1", "r1", "file")
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	if !strings.HasPrefix(got.URL, "https://oss.example.com/b/objects/u1/r1?d=") {
+		t.Fatalf("url = %s, want the system fallback", got.URL)
+	}
+}
+
 // A location that cannot be resolved fails the sign call with the classified
 // error; it never silently falls back to the current provider's coordinates.
 func TestSign_FailsClosedWhenLocationResolutionFails(t *testing.T) {

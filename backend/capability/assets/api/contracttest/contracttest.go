@@ -37,6 +37,7 @@ type Domain interface {
 	api.MediaProber
 	api.AdminResources
 	api.LocationAdmin
+	api.AdminStorageUsageReader
 }
 
 // SettingLevel is one of the two object-storage setting levels: the
@@ -1552,6 +1553,35 @@ func (f *Fake) AdminStorageStats(_ context.Context) (api.AdminStorageStats, erro
 		}
 	}
 	return stats, nil
+}
+
+// AdminStorageUsageByUserIDs mirrors the store aggregation in memory: active
+// (not trashed/sealed) rows are counted and their persisted bytes summed per
+// owner; ids without an active resource are omitted.
+func (f *Fake) AdminStorageUsageByUserIDs(_ context.Context, userIDs []string) (map[string]api.AdminUserStorageUsage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	want := make(map[string]struct{}, len(userIDs))
+	for _, raw := range userIDs {
+		if id := strings.TrimSpace(raw); id != "" {
+			want[id] = struct{}{}
+		}
+	}
+	out := make(map[string]api.AdminUserStorageUsage, len(want))
+	for _, r := range f.Resources {
+		r = f.enrichResource(r)
+		if !r.TrashedAt.IsZero() {
+			continue
+		}
+		if _, ok := want[r.UserID]; !ok {
+			continue
+		}
+		usage := out[r.UserID]
+		usage.ResourceCount++
+		usage.StoredBytes += r.StoredBytes
+		out[r.UserID] = usage
+	}
+	return out, nil
 }
 
 // CatalogReferenced reports whether an asset version or representation still

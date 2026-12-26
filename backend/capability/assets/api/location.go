@@ -23,6 +23,10 @@ type StorageLocation struct {
 	OwnerID        string
 	Provider       string
 	LocationDigest string
+	// Bucket is the typed placement fact promoted out of value_json (migration
+	// 00096). An empty value degrades to the value_json snapshot on read; a
+	// missing bucket is never fabricated.
+	Bucket         string
 	TestedDigest   string
 	TestedAt       time.Time
 	Active         bool

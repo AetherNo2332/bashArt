@@ -73,6 +73,8 @@ type Module struct {
 
 // Compile-time contract assertion for the assets runtime policy read/write face.
 var _ api.PolicyAdmin = (*Module)(nil)
+// Compile-time contract assertion for the H-CHANNEL-18 overview read axis.
+var _ api.AdminStorageUsageReader = (*Module)(nil)
 
 // New is the only constructor of the assets capability. It validates every port
 // and builds the subpackages; a wiring mistake fails here, not at first use.
@@ -638,6 +640,17 @@ func (m *Module) StorageStats(ctx context.Context) (api.AdminStorageStats, error
 		return api.AdminStorageStats{}, storeError(err)
 	}
 	return stats, nil
+}
+
+// AdminStorageUsageByUserIDs returns the active resource count and persisted
+// bytes per owner for the overview read model. The account identity itself is
+// resolved by the injected directory port, not here.
+func (m *Module) AdminStorageUsageByUserIDs(ctx context.Context, userIDs []string) (map[string]api.AdminUserStorageUsage, error) {
+	usage, err := m.store.AdminStorageUsageByUserIDs(ctx, userIDs)
+	if err != nil {
+		return nil, storeError(err)
+	}
+	return usage, nil
 }
 
 // ListOffloadJobs returns one ordered page of offload outbox jobs for the admin
