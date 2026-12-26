@@ -21,6 +21,8 @@
 - 前端能力 adapter 模板重复：约 19 个能力各写 `classify` / `normalize` / `readErrorBody`；identity 已声明驱动，assets policy 有 `ASSETS_POLICY_FIELDS` 但 adapter 仍手写映射；storage-quota 无声明。
 - codegraph 只能用于圈候选面：索引未与工作区同步，calls 解析率 Go 32.4% / TS 39.5%，动态 import 调用方会漏；消费方清单以 `rg` + 编译器 / 类型检查 + 窄测试为准。
 
+> **2026-12-26 状态注记**：H-CHANNEL-20（`ab848e55c`）与 H-CHANNEL-21（`963063b41`）已落地——`logicalmodel` 13 处与 `channeladmin` 17 处 `*JSON string` 清零、单套 snake_case；迁移 `00092_logicalmodel.sql` 已把 `logical_models` 四价格列改名 `*_token_price_microcredits`。第 2 节其余扫描项与行号基线保留为 2026-12-25 实读记录。
+
 ## 3. 判据（已写入 AGENTS.md）
 
 - **§1.4**：对齐老项目只对齐可观察行为与能力，不复刻老仓表结构 / wire 命名 / 字段搬运；缺口以契约裁决进入，不预建无消费字段。
@@ -110,7 +112,7 @@
 
 ### 7.3 JSON 字符串列边界
 
-- **现状**：后端 `api/` 多个字段是 `*JSON string`（DB JSON 列的字符串原样透传到 DTO）：`channeladmin`（`models_json` / `retired_models_json` / `headers_json` / `tags_json` / `capability_config_json` / `selector_json` / `token_price_rules_json` 等）、`logicalmodel`（`legacy_model_ids_json` / `capability_spec_json` / `default_options_json` / `selector_json` / `model_overrides_json` 等）、`task`（`input_json` / `plan_json` / `capabilities_json` / `result_json`）、`generation`（`spec_json`）、`assets`（`location.go` 的 `ValueJSON`）。`policysettings` 已用 `json.RawMessage`（是对象不是字符串），是现成范式。前端 admin 表单按文本框暴露 `_json` 字符串（约 13 处）。
+- **现状**：后端 `api/` 多个字段是 `*JSON string`（DB JSON 列的字符串原样透传到 DTO）：`channeladmin`（`models_json` / `retired_models_json` / `headers_json` / `tags_json` / `capability_config_json` / `selector_json` / `token_price_rules_json` 等）、`logicalmodel`（`legacy_model_ids_json` / `capability_spec_json` / `default_options_json` / `selector_json` / `model_overrides_json` 等）、`task`（`input_json` / `plan_json` / `capabilities_json` / `result_json`）、`generation`（`spec_json`）、`assets`（`location.go` 的 `ValueJSON`）。`policysettings` 已用 `json.RawMessage`（是对象不是字符串），是现成范式。前端 admin 表单按文本框暴露 `_json` 字符串（约 13 处）。**2026-12-26 状态注记**：`channeladmin`（17 处）与 `logicalmodel`（13 处）已清零并提交（H-CHANNEL-21 `963063b41` / H-CHANNEL-20 `ab848e55c`）；`task` / `generation` / `assets` 仍按本节原口径待对齐。
 - **选项**：
   - **A（推荐）对外 HTTP DTO 不出 `*JSON string`**，分两类边界：
     1. **本域解释的 JSON**（`capability_spec` / `default_options` / `selector` / `model_overrides` / `input` / `plan` / `result` / `tags` 等）：在 `api/` 边界解析成强类型 DTO（或至少 `json.RawMessage`，wire 是 JSON 对象/数组）；DB 列名 `*_json` 保留（store 内部命名，不进 DTO 字段名）。
@@ -164,7 +166,7 @@
 
 ### 7.5 logicalmodel 价格列命名
 
-- **现状**：同一概念四套命名：`logical_models`（`00016:19-23`）用 `unit_price_microcredits` / `input_price_microcredits` / `output_price_microcredits` / `cached_price_microcredits` / `cache_write_price_microcredits`；`logical_model_price_skus`（`00016:74-77`）用 `unit_price_microcredits` / `input_token_price_microcredits` / `output_token_price_microcredits` / `cached_token_price_microcredits`；`channel_models`（`00015:44-48`）与 `billing_orders`（`00006:24-28`）用 `*_token_price_microcredits` 五件套；`logicalmodel/api/contract.go` 两套 DTO 并存（`:93-96` 短名 vs `:160-163` `*TokenPriceMicrocredits`）；前端同一份 admin adapter 里「输入价」两处两个名字（`:1309` `input_price_microcredits` vs `:1350` `input_token_price_microcredits`）。
+- **现状**：同一概念四套命名：`logical_models`（`00016:19-23`）用 `unit_price_microcredits` / `input_price_microcredits` / `output_price_microcredits` / `cached_price_microcredits` / `cache_write_price_microcredits`；`logical_model_price_skus`（`00016:74-77`）用 `unit_price_microcredits` / `input_token_price_microcredits` / `output_token_price_microcredits` / `cached_token_price_microcredits`；`channel_models`（`00015:44-48`）与 `billing_orders`（`00006:24-28`）用 `*_token_price_microcredits` 五件套；`logicalmodel/api/contract.go` 两套 DTO 并存（`:93-96` 短名 vs `:160-163` `*TokenPriceMicrocredits`）；前端同一份 admin adapter 里「输入价」两处两个名字（`:1309` `input_price_microcredits` vs `:1350` `input_token_price_microcredits`）。**2026-12-26 状态注记**：迁移 `00092_logicalmodel.sql`（`ab848e55c`）已把 `logical_models` 四价格列改名为 `input/output/cached/cache_write_token_price_microcredits`（`unit_price_microcredits` 不变）；`logical_model_price_skus`、`channel_models`、`billing_orders` 口径不动。
 - **选项**：
   - **A（推荐）统一 `*_token_price_microcredits`**：`logical_models` 四列改名为 `input_token_price_microcredits` / `output_token_price_microcredits` / `cached_token_price_microcredits` / `cache_write_token_price_microcredits`（`unit_price_microcredits` 不变）；`api` DTO 对应改 `InputTokenPriceMicrocredits` 等；前端同步。
   - **B 统一短名 `*_price_microcredits`**：把 skus / channel_models / billing_orders 全部去 `_token_`。改动面更大，且 `unit_price` 与 token 价靠 `token` 词区分，失去语义。
@@ -265,6 +267,8 @@
 | generation `CachedProfile.SpecJSON`（`spec_json`） | 本域 profile 快照 | 保留 | 本仓 `generation/api/contract.go:122`。按 §7.3 A 强类型 / `RawMessage`；无凭证字段。 | — |
 | assets location `UpsertLocationRequest.ValueJSON` | 上游凭证原样快照 | 保留 | 本仓 `assets/api/location.go:55`。属 §7.3 A 第 2 类：`json.RawMessage` 透传；凭证类不进公开读模型。 | — |
 
+> **2026-12-26 状态注记（§8.4）**：`channeladmin` `*JSON string` 17 处已清零（H-CHANNEL-21，`963063b41`）；`logicalmodel` 13 处已清零（H-CHANNEL-20，`ab848e55c`）。上表第 1–2 行原「延后」判别保留为 2026-12-25 扫描基线；`task` / `generation` / `assets location` 三行仍待对齐批次 Stage 1/3 处理。
+
 ### 8.5 金额 `big.Int` → `int64`（对照 §7.2）
 
 | 项 | 形态 | 判别 | 理由与证据 | 预留 owner/里程碑 |
@@ -298,6 +302,8 @@
 | `runtime_policy` 遗留聚合键 | 已退场策略键 | 删除 | 生产代码零引用：后端 grep 仅余注释里的历史口径（如 `task/policy/internal/logic.go:17`、`assets/api/policy.go:15`、`provider/api/policy.go:8,14`、`identity/policy/internal/logic.go:13`）；`web/src` 零引用。键 / 类型 / 视图 / 默认 / 校验已退场（提交 `7ce653664`；守卫 G5-PS-RUNTIME-FREEZE 拦新增）。无字段 / DTO 保留。 | — |
 | R2 `appearance.logoFrameEnabled` | 老站 Logo 外框开关 | 删除 | 已裁定 B 不迁（`todo:91`；rulings A0，`admin-rulings-2026-12-24.md:141`）。本仓零字段、零渲染点（grep `web/src` / 后端无 `logoFrameEnabled` / `brand-logo-frame` / `data-logo-frame-enabled`）。老项目确有该开关（`web/test/appearance-bootstrap.test.ts:59,63,68,100,107`、`styles/globals.css:1885`、`admin-ui.css:127` 起），但对齐裁决已排除，不补字段。 | — |
 | R4 `providercatalog` 目录向导（浏览 / 刷新 / Key 校验 / 一键安装） | 后续能力（四端点 + 三步向导） | 延后 | 已裁定迁 B（`todo:50-56,93`；H-CHANNEL 组）。本仓已有骨架：`backend/capability/providercatalog/api/contract.go`、`assembly/providercatalog_adapters.go`、前端 `features/admin/ui/provider-catalog-wizard.tsx`（`channels-workspace.tsx:37,524`）。归 channel 专项里程碑；本批不扩字段、不预建无消费合同，新 DTO 按 §3.4 随专项出生。 | channel 专项会话 |
+
+> **2026-12-26 状态注记（§8.7 R4）**：H-CHANNEL-22 已落地（`3453fc265` providercatalog；`d3b32ad89` assembly；`aec1a4ae4` 前端）——四端点（目录浏览 / 刷新 / Key 校验 / 一键安装）+ 三步向导已挂载 `web/src/features/admin/ui/channels/channels-workspace.tsx:37,524`；成本腿缺口另立专项。
 
 ### 8.8 三项删列：已拍板延后冻结（2026-12-25）
 
@@ -511,10 +517,10 @@
 | 项（§8 行） | §8 判别 | 承接施工面 / 会话 | 待办 | 前置条件 | 退出条件 | handoff 条目 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `resources.provider` / `resources.bucket` / `resources.public_url`（§8.2 L246-248；§8.8 已拍板延后冻结） | 延后 | channel 专项（消费方切换）+ assets owner + 集成面 | 三列不删；三项前置：① 消费方切到 location 派生（legacy 反查 `assets/location/location.go:118-127`、ByProvider `assets/api/adminresources.go:161-172` / `assets/store/sql.go:60-65`、前端 `panel.tsx:530,624,669`、`contracts.ts:294`）；② `storage_locations` 补可读 `bucket` 列（`00076_assets.sql:45-57`）；③ 确认 access 层签发 URL 覆盖老站直链兜底（老项目 `file-storage.ts:97`、`image-storage.ts:54,76`） | 本批已冻结；前置任务逐项在 handoff 验收 | 三项前置全绿 + 用户二次确认删列（迁移 + SQLite / PG 双测） | `H-CHANNEL-23` |
-| `logical_models` 四价格列改名 `*_token_price_microcredits`（§8.3 L256） | 保留（改名待落地） | channel 专项（logicalmodel 写域） | `ALTER TABLE logical_models RENAME COLUMN` 4 列 + `logicalmodel/store/store.go` + `logicalmodel/api/contract.go:92-96` + 前端 contracts / adapter（`admin-capability-ports.ts:1309`）同批 | channel 专项会话启动；列名口径按 §7.5 A | 列 / DTO / 前端全为 `*_token_price_microcredits`，双 SQL 测试绿 | `H-CHANNEL-20` |
-| logicalmodel `*JSON string` 13 处（§8.4 L263） | 延后 | channel 专项（logicalmodel 写域） | 按 §7.3 A 改强类型 / `json.RawMessage`；`model_overrides_json` 已有 snake_case 键契约（`logicalmodel/api/contract.go:245-250`） | 与 H-CHANNEL-20 同批；合同先定 | DTO 无 `*JSON string`；前端不再文本框 `JSON.parse` | `H-CHANNEL-20` |
-| channeladmin `*JSON string` 17 处（§8.4 L262） | 延后 | channel 专项（channeladmin 写域） | 按 §7.3 A 改强类型 / `json.RawMessage`；同批收口同文件 snake_case / camelCase 两套 tag（`channeladmin/api/contract.go:28-29,55-57` 对 `:436,453,460,471`） | channel 专项会话 | DTO 无 `*JSON string`、单套 snake_case tag；`arch --quiet` 0 findings | `H-CHANNEL-21` |
-| R4 `providercatalog` 目录向导（§8.7 L300） | 延后 | channel 专项（providercatalog） | 四端点（目录浏览 / 刷新 / Key 校验 / 一键安装）+ 前端三步向导；骨架已在 `providercatalog/api/contract.go`、`assembly/providercatalog_adapters.go`、`features/admin/ui/provider-catalog-wizard.tsx`（`channels-workspace.tsx:37,524`）；新 DTO 按 §3.4 随专项出生 | 已裁定迁 B（`docs/build/2026-12-24-admin-remaining-todo.md:50-56,93`） | 四端点 + 三步向导落地，窄测试 + `arch --quiet` 0 findings | `H-CHANNEL-22` |
+| `logical_models` 四价格列改名 `*_token_price_microcredits`（§8.3 L256） | 保留（改名已落地：H-CHANNEL-20，2026-12-26） | channel 专项（logicalmodel 写域） | `ALTER TABLE logical_models RENAME COLUMN` 4 列 + `logicalmodel/store/store.go` + `logicalmodel/api/contract.go:92-96` + 前端 contracts / adapter（`admin-capability-ports.ts:1309`）同批 | channel 专项会话启动；列名口径按 §7.5 A | 列 / DTO / 前端全为 `*_token_price_microcredits`，双 SQL 测试绿 | `H-CHANNEL-20` |
+| logicalmodel `*JSON string` 13 处（§8.4 L263） | 延后 → 已落地（H-CHANNEL-20，2026-12-26） | channel 专项（logicalmodel 写域） | 按 §7.3 A 改强类型 / `json.RawMessage`；`model_overrides_json` 已有 snake_case 键契约（`logicalmodel/api/contract.go:245-250`） | 与 H-CHANNEL-20 同批；合同先定 | DTO 无 `*JSON string`；前端不再文本框 `JSON.parse` | `H-CHANNEL-20` |
+| channeladmin `*JSON string` 17 处（§8.4 L262） | 延后 → 已落地（H-CHANNEL-21，2026-12-26） | channel 专项（channeladmin 写域） | 按 §7.3 A 改强类型 / `json.RawMessage`；同批收口同文件 snake_case / camelCase 两套 tag（`channeladmin/api/contract.go:28-29,55-57` 对 `:436,453,460,471`） | channel 专项会话 | DTO 无 `*JSON string`、单套 snake_case tag；`arch --quiet` 0 findings | `H-CHANNEL-21` |
+| R4 `providercatalog` 目录向导（§8.7 L300） | 延后 → 已落地（H-CHANNEL-22，2026-12-26；成本腿缺口另立专项） | channel 专项（providercatalog） | 四端点（目录浏览 / 刷新 / Key 校验 / 一键安装）+ 前端三步向导；骨架已在 `providercatalog/api/contract.go`、`assembly/providercatalog_adapters.go`、`features/admin/ui/provider-catalog-wizard.tsx`（`channels-workspace.tsx:37,524`）；新 DTO 按 §3.4 随专项出生 | 已裁定迁 B（`docs/build/2026-12-24-admin-remaining-todo.md:50-56,93`） | 四端点 + 三步向导落地，窄测试 + `arch --quiet` 0 findings | `H-CHANNEL-22` |
 | `Principal` workbench 副本（§8.6 L282） | 延后 | workbench 重设计会话 | 重设计时收敛到 `foundation/identity/identity.go:36` 单源，删 `modules/workbench/api/contract.go:29` 副本 | workbench 重设计启动（H-EXCL-03） | 直接引用 `foundation/identity.Principal`，无同形副本 | `H-EXCL-09` |
 | feedback `AttachmentLookup.ByIDs`（§8.7 L297） | 延后 | feedback 后续批次（后端）+ account 前端接线（H-ACCOUNT-01） | 读投影端口挂 Deps + 存在性 / 归属 / 类型门禁 + 前端附件入口接线 | 设计裁决（rulings F5 / W1-feedback） | 门禁生效；用户侧附件上传入口可用 | `H-ACCOUNT-04` |
 | `runtime_policy` 遗留聚合键（§8.7 L298） | 删除 | 集成面（清理） | 清掉注释残留（如 `task/policy/internal/logic.go:17` 及 assembly 侧注释）；`G5-PS-RUNTIME-FREEZE` 维持 | —（生产零引用；已退场 `7ce653664`） | 仓内零引用（注释亦清），守卫保持绿 | `H-INTEG-07` |
@@ -525,4 +531,4 @@
 | task / generation / assets-location `*JSON string`（§8.4 L264-266） | 保留（改强类型 / `RawMessage`） | 对齐批次 Stage 1 / 3 | 按 §7.3 A：task `input/plan/capabilities/result` 等 8 处 + `deps.go:160`、generation `SpecJSON`、assets location `ValueJSON`（凭证快照 → `RawMessage`） | §7.3 已裁定 | 对外 DTO 无 `*JSON string` | —（本批 Stage 1 / 3） |
 | 跨能力同形 DTO：`Principal`（task / project）、`QuotaStatus`、assets↔storagequota `ReserveRequest`/`Reservation`、billing/task `ReserveRequest`、`SettleRequest`/`Order`、`StorageGrantRequest`、`CommissionRequest`、`PlatformStorage`（§8.6 L281,283-289） | 保留（收敛） | 对齐批次 Stage 1 / 3（能力包 DTO 留 `api/`，消费端口直引提供方 `api`；`Principal` 单源 `foundation/identity`） | 按 §3.3 消费端口直引提供方 `api` DTO；seam 形状（计费 `ReserveRequest`、`PlatformStorage` 接线侧投影）保留语义映射不并表 | §7.1 / §7.3 同批；生成链（§9）落 audit 试点后推广 | 非 seam 同形副本清零；`arch --quiet` 0 findings | —（本批 Stage 1 / 3） |
 
-**与 §4 / §9 的关系**：本表不改变 §4 的施工顺序（Stage 0 → Stage 1 后端两片 + 前端生成 → Stage 2 守卫 → Stage 3 实现重构）；§9 跨端 DTO 声明三件套（audit 试点）不被本表延后项阻塞。被 §8 判「延后 / 保留待承接」的行（`H-CHANNEL-20`~`23`、`H-EXCL-09`、`H-ACCOUNT-04`、`H-INTEG-07`）在本对齐批次内不排期、不占 Stage 1 / 3 的写域，待对应承接会话按 handoff 条目验收销项。
+**与 §4 / §9 的关系**：本表不改变 §4 的施工顺序（Stage 0 → Stage 1 后端两片 + 前端生成 → Stage 2 守卫 → Stage 3 实现重构）；§9 跨端 DTO 声明三件套（audit 试点）不被本表延后项阻塞。被 §8 判「延后 / 保留待承接」的行（`H-CHANNEL-20`~`23`、`H-EXCL-09`、`H-ACCOUNT-04`、`H-INTEG-07`）在本对齐批次内不排期、不占 Stage 1 / 3 的写域，待对应承接会话按 handoff 条目验收销项。**2026-12-26 状态注记**：H-CHANNEL-20/21/22 已由 channel 专项落地并提交，本表对应三行状态已更新为「已落地」；H-CHANNEL-23 仍按延后冻结。
