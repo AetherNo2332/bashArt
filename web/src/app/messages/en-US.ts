@@ -75,6 +75,10 @@ const messages = {
   'app.reasoning.high': 'High',
   'app.reasoning.xhigh': 'XHigh',
   'app.reasoning.max': 'Max',
+  'app.reasoning.higherUsageHint': 'Uses quota faster',
+  'app.reasoning.selectModel': 'Select model',
+  'app.reasoning.backToReasoning': 'Back to reasoning',
+  'app.reasoning.unsupported': 'This model only supports reasoning off',
 } as const;
 
 export default messages;

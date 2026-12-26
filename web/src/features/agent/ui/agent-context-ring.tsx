@@ -6,26 +6,27 @@ import { Popover } from '@/shared/ui/popover'
 import {
   CONTEXT_PHASE_KEYS,
   contextPhase,
-  contextRingDeg,
   formatTokenCount,
   ratioOf,
 } from '../model/context-usage'
 import type { AgentContextUsage, ContextPhase } from '../model/types'
 
 /**
- * 上下文预算环：conic-gradient 环 + 七档相位 + Popover 明细。
- * 未实测时显示占位；比例 → 角度 / 相位纯投影在 model/context-usage。
- * 外观对齐老 AgentContextRing：30px 胶囊触发器、26px 双孔环、348px 明细浮层。
+ * 上下文预算环：精简 SVG 进度圆环 + 七档相位 + Popover 明细。
+ * 默认态仅呈现干净圆环（无外圈胶囊底盘与内孔遮挡），hover/点击查看完整明细。
  */
 
-const RING_VAR: Record<ContextPhase, string> = {
-  idle: '--bc-accent',
-  unknown: '--bc-accent',
-  ok: '--bc-accent',
+const RING_RADIUS = 7.5
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS
+
+const RING_STROKE_VAR: Record<ContextPhase, string> = {
+  idle: '--bc-ring-fg',
+  unknown: '--bc-ring-fg',
+  ok: '--bc-ring-fg',
   watch: '--bc-warning',
   compress: '--bc-danger',
   compacting: '--bc-danger',
-  stale: '--bc-accent',
+  stale: '--bc-ring-fg',
 }
 
 const PHASE_TONE: Record<ContextPhase, 'warning' | 'danger' | 'default'> = {
@@ -53,8 +54,9 @@ export function AgentContextRing({ usage, onOpenTrace }: AgentContextRingProps) 
   const t = useT()
   const phase = contextPhase(usage)
   const ratio = ratioOf(usage)
-  const deg = contextRingDeg(ratio)
-  const ringVar = `var(${RING_VAR[phase]})`
+  const strokeVar = `var(${RING_STROKE_VAR[phase]})`
+  const clampedRatio = usage.measured ? Math.max(0, Math.min(1, ratio)) : 0
+  const dashOffset = RING_CIRCUMFERENCE * (1 - clampedRatio)
 
   const ariaLabel = usage.measured
     ? t('agent.ring.aria' as MessageKey, {
@@ -79,25 +81,41 @@ export function AgentContextRing({ usage, onOpenTrace }: AgentContextRingProps) 
           title={ariaLabel}
           data-phase={phase}
           data-agent-context-ring
-          className="inline-flex h-7 flex-none items-center gap-1.5 rounded-full border-0 bg-control-surface px-1.5 text-caption leading-none text-muted transition-colors duration-[160ms] ease-out hover:bg-control-surface-hover hover:text-fg data-[state=open]:bg-control-surface-hover data-[state=open]:text-fg @max-[400px]:gap-0! @max-[400px]:px-1!"
+          className="grid size-7 flex-none place-items-center rounded-full border-0 bg-transparent p-0 text-muted transition-colors duration-[var(--motion-dur-fast)] ease-out hover:bg-control-surface-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bc-focus)] data-[state=open]:bg-control-surface-hover data-[state=open]:text-fg"
         >
-          <span
+          <svg
+            width={18}
+            height={18}
+            viewBox="0 0 20 20"
+            aria-hidden="true"
             className={cn(
-              'relative block size-[18px] shrink-0 overflow-hidden rounded-full',
-              compacting ? 'animate-agent-ring-spin' : '',
-              dimmed ? 'opacity-[0.72]' : '',
+              'block -rotate-90',
+              compacting && 'animate-agent-ring-spin',
+              dimmed && 'opacity-70',
             )}
-            style={{
-              background: `conic-gradient(from -90deg, ${ringVar} ${deg}deg, color-mix(in srgb, var(--bc-fg) 14%, transparent) ${deg}deg)`,
-            }}
           >
-            <span className="absolute inset-[3px] rounded-full bg-raised" />
-          </span>
-          {percent !== null ? (
-            <span className="@max-[400px]:hidden whitespace-nowrap pr-0.5 text-label font-medium tabular-nums text-fg">
-              {percent}%
-            </span>
-          ) : null}
+            <circle
+              cx={10}
+              cy={10}
+              r={RING_RADIUS}
+              fill="none"
+              stroke="var(--bc-ring-track)"
+              strokeWidth={2.5}
+            />
+            {clampedRatio > 0 ? (
+              <circle
+                cx={10}
+                cy={10}
+                r={RING_RADIUS}
+                fill="none"
+                stroke={strokeVar}
+                strokeWidth={2.5}
+                strokeDasharray={RING_CIRCUMFERENCE}
+                strokeDashoffset={dashOffset}
+                className="transition-[stroke-dashoffset,stroke] duration-[280ms] ease-out"
+              />
+            ) : null}
+          </svg>
         </button>
       }
       className="max-w-[calc(100vw-32px)] p-[14px_15px_12px]"

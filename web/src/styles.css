@@ -293,6 +293,27 @@
   --bc-bezel-core-glow:
     inset 0 1px 0 rgb(255 255 255 / 1),
     inset 0 6px 14px -10px rgb(24 24 27 / 0.08);
+  /* 推理强度气泡选择器与精简上下文环（light） */
+  --bc-reasoning-surface: var(--bc-raised);
+  --bc-reasoning-border: var(--bc-line);
+  --bc-reasoning-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.92), 0 10px 28px rgb(24 24 27 / 0.12);
+  --bc-reasoning-track: rgb(24 24 27 / 0.08);
+  --bc-reasoning-dot: rgb(24 24 27 / 0.24);
+  --bc-reasoning-dot-active: rgb(255 255 255 / 0.68);
+  --bc-reasoning-fill: #0d82ff;
+  --bc-reasoning-label: #0c6ce4;
+  --bc-reasoning-max-start: #215cff;
+  --bc-reasoning-max-mid: #6e59ff;
+  --bc-reasoning-max-end: #b456ff;
+  --bc-reasoning-max-label-start: #2457f5;
+  --bc-reasoning-max-label-end: #923bfa;
+  --bc-reasoning-thumb: #ffffff;
+  --bc-reasoning-thumb-shadow:
+    0 1px 4px rgb(24 24 27 / 0.18), 0 0 0 1px rgb(24 24 27 / 0.06);
+  --bc-reasoning-sparkle: #ffffff;
+  --bc-ring-track: rgb(24 24 27 / 0.15);
+  --bc-ring-fg: rgb(24 24 27 / 0.56);
 
   /* ===== ③ 画布语义 · light ===== */
   --canvas-bg: #f0f0f0;
@@ -462,6 +483,27 @@
   --bc-bezel-core-glow:
     inset 0 1px 0 rgb(255 255 255 / 0.16),
     inset 0 10px 22px -12px rgb(255 255 255 / 0.1);
+  /* 推理强度气泡选择器与精简上下文环（dark） */
+  --bc-reasoning-surface: var(--bc-raised);
+  --bc-reasoning-border: var(--bc-line);
+  --bc-reasoning-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.08), 0 14px 34px rgb(0 0 0 / 0.56);
+  --bc-reasoning-track: rgb(255 255 255 / 0.09);
+  --bc-reasoning-dot: rgb(255 255 255 / 0.26);
+  --bc-reasoning-dot-active: rgb(255 255 255 / 0.62);
+  --bc-reasoning-fill: #0d82ff;
+  --bc-reasoning-label: #7cc4ff;
+  --bc-reasoning-max-start: #1258ff;
+  --bc-reasoning-max-mid: #6e59ff;
+  --bc-reasoning-max-end: #b75eff;
+  --bc-reasoning-max-label-start: #6aa2ff;
+  --bc-reasoning-max-label-end: #bd6bff;
+  --bc-reasoning-thumb: #ffffff;
+  --bc-reasoning-thumb-shadow:
+    0 1px 5px rgb(0 0 0 / 0.42), 0 0 0 1px rgb(255 255 255 / 0.16);
+  --bc-reasoning-sparkle: #ffffff;
+  --bc-ring-track: rgb(255 255 255 / 0.18);
+  --bc-ring-fg: rgb(255 255 255 / 0.56);
 
   /* ===== ③ 画布语义 · dark ===== */
   --canvas-bg: #000000;
@@ -943,6 +985,188 @@ body {
 
 @utility animate-agent-ring-spin {
   animation: agent-ring-spin 1.4s linear infinite;
+}
+
+/* Codex 风格模型 / 推理强度气泡选择器：流畅位移、流动蓝紫渐变与星尘闪烁。 */
+@keyframes bc-reasoning-label-pop {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes bc-reasoning-view-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes bc-reasoning-flow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes bc-reasoning-sparkle {
+  0%,
+  100% {
+    opacity: 0.28;
+    transform: translate3d(0, 0, 0) scale(0.75);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(0, -1px, 0) scale(1.18);
+  }
+}
+
+@keyframes bc-reasoning-hint-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -3px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@layer components {
+  .bc-reasoning-popover {
+    background: var(--bc-reasoning-surface);
+    border: 1px solid var(--bc-reasoning-border);
+    box-shadow: var(--bc-reasoning-shadow);
+    border-radius: 16px;
+  }
+
+  .bc-reasoning-popover[data-state="open"] {
+    animation: bc-popup-in 170ms var(--motion-ease-out);
+  }
+
+  .bc-reasoning-label-pop {
+    animation: bc-reasoning-label-pop 180ms var(--motion-ease-out) both;
+  }
+
+  .bc-reasoning-view-in {
+    animation: bc-reasoning-view-in 180ms var(--motion-ease-out) both;
+  }
+
+  .bc-reasoning-hint-in {
+    animation: bc-reasoning-hint-in 200ms var(--motion-ease-out) both;
+  }
+
+  .bc-reasoning-label-accent {
+    color: var(--bc-reasoning-label);
+  }
+
+  .bc-reasoning-label-max {
+    background-image: linear-gradient(
+      90deg,
+      var(--bc-reasoning-max-label-start),
+      var(--bc-reasoning-max-label-end),
+      var(--bc-reasoning-max-label-start)
+    );
+    background-size: 200% 100%;
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+    animation: bc-reasoning-flow 3.6s ease-in-out infinite;
+  }
+
+  .bc-reasoning-track {
+    background: var(--bc-reasoning-track);
+  }
+
+  .bc-reasoning-fill {
+    background: var(--bc-reasoning-fill);
+    transition:
+      width 240ms var(--motion-ease-out),
+      opacity 180ms var(--motion-ease-out);
+  }
+
+  .bc-reasoning-fill[data-dragging="true"] {
+    transition: opacity 160ms var(--motion-ease-out);
+  }
+
+  .bc-reasoning-fill-max {
+    background-image: linear-gradient(
+      90deg,
+      var(--bc-reasoning-max-start),
+      var(--bc-reasoning-max-mid),
+      var(--bc-reasoning-max-end),
+      var(--bc-reasoning-max-mid),
+      var(--bc-reasoning-max-start)
+    );
+    background-size: 240% 100%;
+    animation: bc-reasoning-flow 3.8s ease-in-out infinite;
+  }
+
+  .bc-reasoning-dot {
+    background: var(--bc-reasoning-dot);
+    transition:
+      background-color 200ms var(--motion-ease-out),
+      opacity 200ms var(--motion-ease-out),
+      transform 200ms var(--motion-ease-out);
+  }
+
+  .bc-reasoning-dot[data-active="true"] {
+    background: var(--bc-reasoning-dot-active);
+  }
+
+  .bc-reasoning-sparkle {
+    background: var(--bc-reasoning-sparkle);
+    box-shadow: 0 0 6px var(--bc-reasoning-sparkle);
+    animation: bc-reasoning-sparkle var(--sparkle-dur, 2.2s) ease-in-out infinite;
+    animation-delay: var(--sparkle-delay, 0s);
+  }
+
+  .bc-reasoning-thumb {
+    background: var(--bc-reasoning-thumb);
+    box-shadow: var(--bc-reasoning-thumb-shadow);
+    transition:
+      left 240ms var(--motion-ease-out),
+      scale 160ms var(--motion-ease-out),
+      box-shadow 180ms var(--motion-ease-out);
+  }
+
+  .bc-reasoning-thumb[data-dragging="true"] {
+    transition:
+      scale 120ms var(--motion-ease-out),
+      box-shadow 120ms var(--motion-ease-out);
+    scale: 1.08;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bc-reasoning-popover[data-state="open"],
+  .bc-reasoning-label-pop,
+  .bc-reasoning-view-in,
+  .bc-reasoning-hint-in,
+  .bc-reasoning-label-max,
+  .bc-reasoning-fill-max,
+  .bc-reasoning-sparkle {
+    animation: none;
+  }
+
+  .bc-reasoning-fill,
+  .bc-reasoning-thumb,
+  .bc-reasoning-dot {
+    transition: none;
+  }
 }
 
 /* 消息操作条：hover / focus-within 显现，触屏常显（对齐老 agent-message-actions）。 */

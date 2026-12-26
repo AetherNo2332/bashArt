@@ -79,6 +79,10 @@ const messages = {
   'app.reasoning.high': '深入',
   'app.reasoning.xhigh': '超高',
   'app.reasoning.max': '极限',
+  'app.reasoning.higherUsageHint': '使用额度消耗更快',
+  'app.reasoning.selectModel': '选择模型',
+  'app.reasoning.backToReasoning': '返回推理强度',
+  'app.reasoning.unsupported': '当前模型仅支持关闭推理',
 } as const;
 
 export default messages;

@@ -2,8 +2,8 @@ import { ArrowUp, FolderOpen, ImagePlus, Plus } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { Dropdown, DropdownItem } from '@/shared/ui/dropdown'
+import { ModelReasoningPicker } from '@/shared/ui/model-reasoning-picker'
 import { InputBezel, PromptInput, PromptInputActions, PromptInputTextarea } from '@/shared/ui/prompt-input'
-import { Select } from '@/shared/ui/select'
 import { SpotlightSurface } from '@/shared/ui/spotlight-surface'
 import type { HomeAgentEntry } from '../../hooks/use-home-agent-entry'
 
@@ -132,30 +132,16 @@ export function LandingHero({
                   </DropdownItem>
                 </Dropdown>
 
-                <Select
-                  value={entry.modelId}
-                  options={entry.models.map((model) => ({ value: model.id, label: model.label }))}
-                  disabled={entry.models.length === 0}
-                  placeholder={
-                    entry.models.length === 0
-                      ? t('creation.home.modelUnavailable')
-                      : t('creation.home.modelPlaceholder')
-                  }
-                  onValueChange={entry.setModelId}
-                  aria-label={t('creation.home.model')}
-                  className="h-7! w-auto! min-w-0! max-w-56! gap-1! rounded-full! border-0! bg-transparent! px-2! text-caption! font-medium! shadow-none! hover:bg-control-surface-hover! [&>svg]:size-3.5!"
-                />
-
-                <Select
-                  value={entry.reasoningLevel}
-                  options={entry.reasoningOptions.map((option) => ({
-                    value: option.value,
-                    label: t(option.labelKey),
-                  }))}
-                  disabled={entry.models.length === 0}
-                  onValueChange={entry.setReasoningLevel}
-                  aria-label={t('creation.home.reasoning')}
-                  className="h-7! w-auto! min-w-0! shrink-0! gap-1! whitespace-nowrap rounded-full! border-0! bg-control-surface! px-2.5! text-label! text-muted! shadow-none! hover:bg-control-surface-hover! hover:text-fg! [&>svg]:size-3!"
+                <ModelReasoningPicker
+                  models={entry.models}
+                  modelId={entry.modelId}
+                  reasoningLevel={entry.reasoningLevel}
+                  onModelChange={entry.setModelId}
+                  onReasoningChange={entry.setReasoningLevel}
+                  modelPlaceholder={t('creation.home.modelPlaceholder')}
+                  modelUnavailableLabel={t('creation.home.modelUnavailable')}
+                  modelAriaLabel={t('creation.home.model')}
+                  reasoningAriaLabel={t('creation.home.reasoning')}
                 />
               </div>
 
