@@ -111,16 +111,17 @@ type AdminConfigRequest struct {
 // are empty (match every row) or one of the Purpose* / Status* constants; an
 // unknown value is rejected as a bad request. From/To are zero when the caller
 // did not bound the window. Page is 1-based; PageSize is clamped by the store.
-// The filter arrives as URL query parameters, not a JSON body, so the fields
-// are marked "-".
+// The json tags are the URL query wire keys read by the handler's logQuery
+// (§9.10 #1) and also drive the generated TS contract; the filter never
+// arrives as a JSON body.
 type EmailLogQuery struct {
-	Keyword  string    `json:"-"`
-	Purpose  string    `json:"-"`
-	Status   string    `json:"-"`
-	From     time.Time `json:"-"`
-	To       time.Time `json:"-"`
-	Page     int       `json:"-"`
-	PageSize int       `json:"-"`
+	Keyword  string    `json:"keyword,omitempty"`
+	Purpose  string    `json:"purpose,omitempty"`
+	Status   string    `json:"status,omitempty"`
+	From     time.Time `json:"from,omitempty"`
+	To       time.Time `json:"to,omitempty"`
+	Page     int       `json:"page,omitempty"`
+	PageSize int       `json:"page_size,omitempty"`
 }
 
 // EmailLogPage is one page of the delivery log plus the last-24h status counts.

@@ -63,6 +63,7 @@ var declarationStaleChecks = []declarationStaleCheck{
 	{Name: "drama limit table", Pkg: "modules/drama/api", Test: "TestDramaLimitsArtifactCurrent"},
 	{Name: "audit capability DTO contracts", Pkg: "capability/audit/api", Test: "TestAuditContractsArtifactCurrent"},
 	{Name: "feedback capability DTO contracts", Pkg: "capability/feedback/api", Test: "TestFeedbackContractsArtifactCurrent"},
+	{Name: "mail capability DTO contracts", Pkg: "capability/mail/api", Test: "TestMailContractsArtifactCurrent"},
 	{Name: "protocol manifests", Pkg: "capability/protocol/manifests", Test: "TestGeneratedDocumentsMatchDiskDeclarations"},
 	{Name: "payment channel manifests", Pkg: "capability/payment/manifests", Test: "TestGeneratedDocumentsMatchDiskDeclarations"},
 	{Name: "provider contract mirror", Pkg: "capability/provider", Test: "TestProviderContractMirrorsProtocolAPI"},
