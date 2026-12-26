@@ -19,7 +19,7 @@
 | 外观与站点设置 | A0–A10 | 补 7 / 不迁 4（R1、R2、brandSlug、tldraw） | policysettings、observability | 无 | A2 维持 URL 模型（2026-12-24 用户确认） |
 | 访问 / 邮件 / 存储设置 | S1–S12 | 补 8 / 不补 4 | identity、policysettings、mail、assembly | 无 | 否（我方已裁定 5 项） |
 | 公告与存储资源 | N1–N9 | 补 9 | announcements、assets、identity、storagequota、assembly | 无 | 否 |
-| 概览与分析日志 | O1–O9 / B1–B11 | 整面移交 channel 专项会话；B11 恢复写面归 task（本轮） | task、billing、assets（恢复写面，本轮）；概览读扩口移交专项 | 00086（channeladmin 专项） | 否（B11 裁定做；活动台账维持不补，D-3 确认） |
+| 概览与分析日志 | O1–O9 / B1–B11 | 整面移交 channel 专项会话；B11 恢复写面归 task（本轮） | task、billing、assets（恢复写面，本轮）；概览读扩口移交专项 | 00086（channeladmin 专项） | 否（B11 裁定做；活动台账原维持不补，D-3 确认；**2026-12-26 补注**：登录活跃台账已由 A1 专项落地 `scope=login_active`，老仓业务事件活跃仍不补） |
 
 ---
 
@@ -71,11 +71,11 @@
 | U8 | 抽屉加「存储」tab 挂载 `UserStoragePanel(userId)`；概览补 可用/冻结余额、累计充值/消耗（依赖 U5）、计数（流水/任务/审计 total）、占用条；prev/next 基于列表行集合 | 前端壳；投影见 X7 |
 | U9 | `currency` 口径错误修正：USD/CNY 两值并列（取消 `pointsPerUsd>0?'USD':'CNY'` 二选一）；后端 logicalmodel（**专项会话**）`UserGroup` 投影补 `ChannelIDs/IsDefault/OverrideCount/UserCount`；前端列：名称徽章+默认标记 / 倍率小数换算 / 兑换积分双值 / 可用渠道 / 模型覆盖数 / 用户数 / 排序值 | logicalmodel 专项会话协调；前端待字段 |
 | U10 | 后端 DTO 单位不改（bps=10000、micro=1e6）；换算在前端表单 + 适配器展示层（录入小数 ×10000 / 积分 ×1e6，展示 ÷）；文案「倍率（小数，1 = 100%）」「每美元兑换积分」「每人民币兑换积分」 | 前端 + logicalmodel 专项会话注释 |
-| U11 | 前端改 `modelOverrides` 结构化行编辑（组装 `GroupOverride[]` 再序列化 JSON，空 `[]`）；wire 键名混合（camelCase vs snake_case）统一 snake_case 并注释钉死 → logicalmodel 专项会话协调 | 前端（待合同）；logicalmodel 专项会话 |
+| U11 | 前端改 `modelOverrides` 结构化行编辑（组装 `GroupOverride[]` 再序列化 JSON，空 `[]`）；wire 键名混合（camelCase vs snake_case）统一 snake_case 并注释钉死 → logicalmodel 专项会话协调。**2026-12-26 补注（H20 已落 `ab848e55c`）**：wire 直接 `model_overrides: GroupOverride[]`（`logicalmodel/api/contract.go:310`），键 snake_case，不再序列化 JSON 字符串；前端结构化行编辑待接线 | 后端已落（H20）；前端（待接线） |
 | U12 | 徽章样式改 `Select`（none/vip/svip）+ 预览（none 不渲染）；后端 logicalmodel（专项会话）补 badgeStyle 词表常量校验；新建分组补 allChannels Switch + 渠道多选，false 且未选提示「分组将无可用模型」 | 前端；logicalmodel 专项会话 |
 | U13 | **否决 code→id 外键化**（R6 不建跨域 FK）；identity 暴露 `CountUsersByGroupCode(ctx, code)` 读端口 + Create/Update 校验分组 code 存在；logicalmodel `api/deps.go` 声明 `GroupUserCounter` 端口，assembly 注入 identity 薄转发，`Delete` 计数 >0 → ErrConflict 同族 | identity 单包先行；logicalmodel 专项会话接端口 |
 
-**隐式项（B1–B12）**：B1 user_group 字符串码悬空（应用层端口校验，不建 FK）；B2 modelOverrides JSON 键名混用→统一 snake_case；B3 PATCH 语义钉死（nil=不改 / UserGroup 空串=清空 / Role/Status 非法拒绝）；B4 actorId 不可见（请求体不得命名 actor，测试钉死）；B5 target_type 词表（X3）；B6 分组 code 归一化 / 格式 / 唯一（`00016_logicalmodel.sql:132` 唯一索引，创建后不可改 code）；B7 倍率 / 积分单位注释；B8 logicalmodel↔identity 边界（G2）；B9 可填不生效字段（badgeStyle 校验、currency 双值、新建 false 渠道警告、badgeLabel ≤16 / description ≤500）；B10 default 不可删 / 不可改 code（补三条测试）；B11 summary 无 provider；B12 充值 / 消耗口径在 billing api 声明并测试。
+**隐式项（B1–B12）**：B1 user_group 字符串码悬空（应用层端口校验，不建 FK）；B2 modelOverrides JSON 键名混用→统一 snake_case（**2026-12-26 补注**：H20 已落 `model_overrides: GroupOverride[]`，字段键统一 snake_case，不再序列化 JSON 字符串）；B3 PATCH 语义钉死（nil=不改 / UserGroup 空串=清空 / Role/Status 非法拒绝）；B4 actorId 不可见（请求体不得命名 actor，测试钉死）；B5 target_type 词表（X3）；B6 分组 code 归一化 / 格式 / 唯一（`00016_logicalmodel.sql:132` 唯一索引，创建后不可改 code）；B7 倍率 / 积分单位注释；B8 logicalmodel↔identity 边界（G2）；B9 可填不生效字段（badgeStyle 校验、currency 双值、新建 false 渠道警告、badgeLabel ≤16 / description ≤500）；B10 default 不可删 / 不可改 code（补三条测试）；B11 summary 无 provider；B12 充值 / 消耗口径在 billing api 声明并测试。
 
 ### 2.3 支付与计费（P1–P13）
 
@@ -214,7 +214,7 @@
 | B10 | 外围：日期上限 366 天（后端 filter 校验分类化 BadRequest）；UTC 日桶，默认近 30 UTC 日；前端 UTC 渲染；关键词防抖；视图切换三套列集（排障 / 计费 / 全部）声明派生；页大小 20/50/100（后端 max 200）；URL 持久化 | 前端 + channeladmin（专项会话）小校验 |
 | B11 | **裁定（2026-12-24 用户）：做，对齐老项目，归 task-owned 恢复写面**。task 退款任务不变量由「不可重跑」改为「可重跑，但必须带 billing 决策（补扣 restore-charge / 免除 waive）且幂等」；admin 写面 `AdminRecoverMedia(ctx, actor, taskID, decision)`（task api + 内部 + `surface/http`，如 `POST /admin/tasks/{id}/recover`）+ 批量 `RecoverMediaBatch(...)`（上限 50、逐条回执、部分成功）；幂等键 task 生成并在 task 侧持久；fail-closed admin gate + authz；写审计。编排 owner = task（重入队 + 调 billing 决策 + 调 assets salvage + 审计），billing / assets 只供窄能力。api-logs 面板 / 恢复动作 UI / 日志详情抽屉动作 / Operation 词表移交 channel 专项会话；「重查上游任务（query-task）」移交 channel/上游专项；generation / provider / channel / logicalmodel / model-defaults 一律不动 | task + billing + assets（本轮写面）；channeladmin / 前端 api-logs（移交专项） |
 
-**隐式项（1–11）**：1 跨包只读经 api 端口（G2 覆盖 + 合同注释 + X1 不再立 analytics 包）；2 活跃口径写死为「调用活跃」，活动类 KPI 标无事实源 deferred，D-3 已确认维持不补，前端不渲染这些列；3 Operation 常量单一真源 + 三件套 + 老仓生命周期事件落库前不进前端选项；4 名称 / 媒体投影规则进 DTO 注释 + 测试「列表投影不触发跨包批量读」+ 名称不落列；5 tokens / 成本口径（订单快照不冗余；`usageAvailable=false`→null；成本快照不反查现价）；6 channeladmin 保持纯日志聚合，跨包事实归 owner 包；7 导出与列表口径分离（`exportCallLogsCsv` vs 概览导出）；8 筛选候选来源声明（用户 / 渠道来自目录端口，模型 / 能力来自日志聚合 distinct，前端候选从端口派生）；9 UTC 口径 + 366 天上限 + 测试；10 查询形状复用 `AnalyticsLogQuery`，不出现第二份等价查询清单；11 B11 已裁定做（D-1）：task 退款任务可重跑但必带 billing 决策（restore-charge / waive）且幂等；合同先于实现，测试固定重复决策 / 非幂等回放拒绝。
+**隐式项（1–11）**：1 跨包只读经 api 端口（G2 覆盖 + 合同注释 + X1 不再立 analytics 包）；2 活跃口径写死为「调用活跃」，活动类 KPI 标无事实源 deferred，D-3 已确认维持不补，前端不渲染这些列（**2026-12-26 补注**：A1 已落登录活跃台账 DAU/WAU/MAU 与登录次数，`scope=login_active`，概览已渲染「活跃用户」区块；老仓业务事件活跃口径仍 deferred，前端不渲染业务活跃列）；3 Operation 常量单一真源 + 三件套 + 老仓生命周期事件落库前不进前端选项；4 名称 / 媒体投影规则进 DTO 注释 + 测试「列表投影不触发跨包批量读」+ 名称不落列；5 tokens / 成本口径（订单快照不冗余；`usageAvailable=false`→null；成本快照不反查现价）；6 channeladmin 保持纯日志聚合，跨包事实归 owner 包；7 导出与列表口径分离（`exportCallLogsCsv` vs 概览导出）；8 筛选候选来源声明（用户 / 渠道来自目录端口，模型 / 能力来自日志聚合 distinct，前端候选从端口派生）；9 UTC 口径 + 366 天上限 + 测试；10 查询形状复用 `AnalyticsLogQuery`，不出现第二份等价查询清单；11 B11 已裁定做（D-1）：task 退款任务可重跑但必带 billing 决策（restore-charge / waive）且幂等；合同先于实现，测试固定重复决策 / 非幂等回放拒绝。
 
 ---
 
@@ -227,7 +227,7 @@
 | D-1 | **B11** 上线前是否必须带「管理员手动恢复 / 救援媒体」能力 | **裁定：做，对齐老项目（2026-12-24 用户）**。task 退款任务可重跑（必带 billing 决策 + 幂等）；task `AdminRecoverMedia` + 批量、billing `AdminRestoreCharge` / `AdminWaive`、assets `AdminSalvage`；task 为恢复写面 owner；api-logs 面板 / 动作 UI / 抽屉动作移交 channel 专项；迁移 `00088_task.sql` 已建，`00089` billing 无列未建 | **已裁定**；后端恢复写面已落盘·已提交（波次 1，见 §5 W1-task / W1-billing / W1-assets；assembly 接线随 `5f8a87513`）；api-logs 路由 / 投影 / 查询 / 恢复动作 UI / 抽屉动作 / Operation 词表移交 channel 专项；「重查上游任务」移交 channel / 上游专项 |
 | D-2 | **P10** 是否要「注册赠送 / 签到赠送」激励 | **裁定：做，归营销（2026-12-24 用户）**。营销域 = `capability/affiliate/**`（不新建第二个营销能力包），子包 `profile/` + `bonus/`；策略键 `affiliate.signup_bonus` / `affiliate.checkin_bonus`；`POST /affiliate/checkin`、`GET /affiliate/bonus`；identity `SignupHook` 注入；账本经 billing 端口；迁移 `00087_affiliate.sql`；旧倍率表不迁口径保留 | **已裁定**；affiliate/bonus 后端已落盘·已提交（波次 1，`00087` 已建；`SignupHook` 已接线 `assembly/slice1.go:744`）；前端波次 2 施工中（营销面 / 用户与分组面） |
 | D-5 | **推广本金展示**（用户「邀请充值金额」/后台「充值金额」列） | **裁定：做，归营销（2026-12-24 用户）**。本金事实归 payment/billing，payment 暴露只读按 referrer 聚合端口；affiliate 读时批量投影，不落本金账本列；无新迁移 | **已裁定**；payment 只读按 referrer 聚合端口 + affiliate 读时投影已落盘·已提交（波次 1）；无新迁移；前端波次 2 施工中（营销面） |
-| D-3 | **O2-2 / O5** 活动类 KPI（DAU/WAU/MAU、活跃天数、Agent 消息数、画布活跃天数）事实源归属 | **维持默认（2026-12-24 用户确认）**：本批不补，登记缺口；前端不渲染这些列 | 不阻断 |
+| D-3 | **O2-2 / O5** 活动类 KPI（DAU/WAU/MAU、活跃天数、Agent 消息数、画布活跃天数）事实源归属 | **维持默认（2026-12-24 用户确认）**：本批不补，登记缺口；前端不渲染这些列。**2026-12-26 补注**：A1 专项已落登录活跃台账（`00091_identity.sql`、`GET /identity/admin/activity?days=`、`scope=login_active`、概览「活跃用户」区块）；本裁定剩余范围为老仓业务事件「真实使用活跃」（Agent 消息数 / 画布活跃天数等）维持不补、留扩展 | 不阻断 |
 | D-4 | **A2** 外观品牌素材是否开放「本仓上传 + 匿名公开投递边」 | **维持默认（2026-12-24 用户确认）**：维持 URL 字符串模型（admin 填外部 / 已发布 URL）；不建匿名投递边 | 不阻断其他外观项 |
 | — | 以下分面自报「拍板」项由集成者已裁定，**不再上抛**：U1 保留裁剪；U2 放宽 + last-admin 保护；S3 回环豁免保留仅 redirect；S5 单一保存；S7 精确 + 父域后缀保留并显式声明；S8 tencent 不自动推导；S10 本期仅前端提示；N2⑤ 重发布清已读按老仓复刻；A7 外链行暂缓；A6 tldraw 不迁 | — | — |
 
@@ -325,7 +325,7 @@
    - logicalmodel：U9/U10/U11/U12/U13（见 §2.2）；`frontendModelsEnabled` 渠道 / 模型来源口径（A7）；
    - provider / model-defaults：providerStatus 经 task 快照带出（B5）；账单订单模型名解析（P8）；
    - 「重查上游任务（query-task）」移交该专项 / 上游会话。
-   - **channel 口径对齐（2026-12-24）**：U9–U12 后端合同 / 投影 / 校验归 channel 专项，前端分组管理列（currency 双值、渠道覆盖四列、`modelOverrides` 行编辑、badgeStyle 选择 / allChannels Switch）归我方波次 2 用户与分组面，等合同接线，我方不改 `logicalmodel` 后端；Operation 词表常量归 `channeladmin/api`，三件套落点归我方集成面；billing / task / assets / identity 只读端口由 channel 侧给合同清单后交 owner 包 / 集成面落，不建 `capability/analytics`，前端聚合留 `web/src/features/admin` model 层；A7 真源 = 目录 enabled 且 active revision 可用前台模型；P8 只存 model key、目录投影 code/name；不迁：生命周期事件 / 请求响应 body 不落库、活动 KPI 维持 D-3、旧仓 currency 二选一 bug / camelCase `modelOverrides` / 自由字符串 `badgeStyle` 不复制。
+   - **channel 口径对齐（2026-12-24）**：U9–U12 后端合同 / 投影 / 校验归 channel 专项，前端分组管理列（currency 双值、渠道覆盖四列、`modelOverrides` 行编辑、badgeStyle 选择 / allChannels Switch）归我方波次 2 用户与分组面，等合同接线，我方不改 `logicalmodel` 后端；Operation 词表常量归 `channeladmin/api`，三件套落点归我方集成面；billing / task / assets / identity 只读端口由 channel 侧给合同清单后交 owner 包 / 集成面落，不建 `capability/analytics`，前端聚合留 `web/src/features/admin` model 层；A7 真源 = 目录 enabled 且 active revision 可用前台模型；P8 只存 model key、目录投影 code/name；不迁：生命周期事件 / 请求响应 body 不落库、活动 KPI 原维持 D-3（**2026-12-26 补注**：登录活跃已由 A1 落地，老仓业务事件活跃仍不补）、旧仓 currency 二选一 bug / camelCase `modelOverrides` / 自由字符串 `badgeStyle` 不复制。
 2. **account 面**——**已派面控·account 面控施工中**（H-ACCOUNT-01~03）：feedback 提交表单（contact 采集 + 前端附件入口接线；environment 裁剪）；附件上传链已存在（assets 用户侧），存在性 / 归属 / 类型门禁属设计推迟项；dev 路由家族已按方案 A 收口（见 H-ACCOUNT-01）；`features/account/ui/panes/feedbacks-pane.tsx:18-30` archived 残留清理（F4）；account 侧营销入口（签到 / 奖励 / 佣金展示）；用户侧签到 / 奖励归 account 面，管理端营销面板归前端营销面。
 3. **集成者**——**波次 1 已收口（残余在办：守卫收口 H-INTEG-02 进行中、声明三件套 H-INTEG-03 挂中期债）**；波次 2 前端七面控施工中（面控）：assembly 全部接线点；`foundation/audit` 词表与快照字段；守卫；文档；OSS 匿名投递边（D-4 已维持默认，本批不做）。
 4. **gateway / 中间件**——**已关闭·已销**（H-GATEWAY-01；`DEBT-ADMIN-REQID-01`）：requestmeta 读取点收尾已落地——写线从 ctx 读 RequestID/TraceID，journal 旧兜底退役；pg_live harness 断言已按新口径更新（绑定固定 request/trace id 并比对落库值）。
@@ -343,7 +343,7 @@
 | DEBT-ADMIN-DECL-01 | 双端同形清单（audit 词表、公告枚举 / 长度、存储驱动枚举、策略三段、营销策略键）无 codegen 陈旧检查。**Owner**：专项集成 agent（守卫与声明面） | **退出**：按 `declaration-ledger.md` §1 三件套逐组建齐——① 唯一真源（后端能力包 `api/` + `policy` 子包）；② 字节稳定生成命令；③ 陈旧检查 + 禁手写守卫；或按各清单既有口径以静态守卫 + 集合绑定测试固定并在台账登记退出理由。台账同步 `declaration-ledger.md` §2 | **挂中期债（Owner：专项集成 agent）**：不现在手写；等前端消费方落地后统一补生成链（真源→生成→陈旧检查→禁手写守卫）；五组后端契约 / 常量已随波次 1 提交，前端镜像 + 生成命令 + 陈旧检查未建（详见 `declaration-ledger.md` §2） |
 | DEBT-ADMIN-LIMIT-01 | policysettings 存储探测 limiter 仅进程内；聚簇部署无共享计数器。**Owner**：policysettings 面 + 后续基础设施批次 | **退出**：共享 KV / Redis 计数器接入，进程内 limiter 被替换 | **保持待后续**：limiter 仍进程内；聚簇共享计数器未接 |
 | DEBT-ADMIN-SWEEP-01 | assets「上传后始终未挂引用」临时资源回收 sweep 是否覆盖待确认。**Owner**：assets 面 | **退出**：覆盖性测试复核通过（未挂引用临时资源被 sweep 回收；被引用资源受保护）；缺口径则补 assets 侧 sweep | **已落盘·已提交（波次 1）**：assets `ReclaimUnreferenced` sweep 已补；待覆盖性测试复核后退出 |
-| DEBT-ADMIN-ACTIVITY-01 | 无活动事件台账（DAU / WAU / MAU / 活跃天数 / Agent 消息数 / 画布活跃天数）。**Owner**：后续产品 / 数据立项 | D-3 已确认维持不补（2026-12-24）；**退出**：活动事件台账另立项建设后回填，前端再渲染对应列 | **维持默认**：本批不补、前端不渲染；活动台账另立项后回填 |
+| DEBT-ADMIN-ACTIVITY-01 | 无活动事件台账（DAU / WAU / MAU / 活跃天数 / Agent 消息数 / 画布活跃天数）。**Owner**：后续产品 / 数据立项 | D-3 已确认维持不补（2026-12-24）；**退出**：活动事件台账另立项建设后回填，前端再渲染对应列 | **维持默认**：本批不补、前端不渲染；活动台账另立项后回填。**2026-12-26 补注**：登录活跃台账已由 A1 落地（`00091_identity.sql`，`scope=login_active`）；本条剩余范围为老仓业务事件「真实使用活跃」（task / agent_message / canvas / asset / resource），继续 deferred |
 | DEBT-ADMIN-REFCOUNT-01 | 平台存储历史条数 / 引用资源计数不补。**Owner**：assets 面（后续波次） | **退出**：引用计数经 assets 窄端口暴露后另批接线；禁 policysettings 直查 assets 表 | **保持待后续**：引用计数走 assets 窄端口，另批处理 |
 
 > **台账口径（2026-12-24 确认）**：`technical-debt-ledger.md` 范围仅限 canvas 跨子包轴散居条目，**不收录本批管理员面债务**；`DEBT-ADMIN-*` 一律在本表登记，不在该台账开条目。

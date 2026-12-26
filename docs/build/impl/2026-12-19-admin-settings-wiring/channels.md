@@ -5,6 +5,8 @@
 - 范围：P0 写面闭环（渠道 / 模型 新建·编辑·删除）+ 持久化 `revision` + 真回执；读面、导出、向导类能力后置。
 - 上一轮缺口报告：`docs/build/impl/2026-12-19-admin-settings-gap/channels-models.md`
 
+> **2026-12-26 后置注记**：H-CHANNEL-21 已落（`963063b41` / `aec1a4ae4`）：渠道模型 wire 已去 `tags_json` / `capability_config_json` / `headers_json`，改为结构化字段（`tags: []ModelTag`、`capability_config` / `token_price_rules` 对象、`headers` map）；下文旧字段为 2026-12-19 当时记录（`*_json` 仅保留为 DB 存储列名）。
+
 ## 1. 状态
 
 **完成（P0）**。渠道与渠道模型在前端 registry 解除 `new` 禁用，补齐行内 edit/delete；后端写回执不再硬编码 `revision: 0`，版本号来自服务端返回实体或写后回读列表；迁移 `00068_channeladmin.sql` 落地双库兼容写法并配 SQLite 实库测试。

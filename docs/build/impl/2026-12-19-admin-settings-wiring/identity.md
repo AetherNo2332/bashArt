@@ -2,6 +2,8 @@
 
 > 基线：`439b85f17`；分支：`feat/admin-wire-identity`；worktree：`F:\Trae projects\bashArt-greenfield-wt-wire-identity`。
 > 范围：共同简报 `lanes-brief.md`、`recon-settings-policy.md` §3.6、`recon-actions.md` §1.2 / §2.A / §2.F-6。P0：access 多键保存真实生效 + 真回执 + 低成本启用 disabled；user-groups 写面前端闭环；access 回显核对与 `client_auth_method` 接入。
+>
+> **2026-12-26 后置注记**：H-CHANNEL-20 已落（`ab848e55c`）：`UserGroup.model_overrides` 为结构化 `[]GroupOverride`（snake_case 键；`model_overrides_json` 仅保留为 DB 列名），不再经 JSON 字符串序列化；下文旧字段为 2026-12-19 当时记录。
 
 ## 1. 状态与结论
 
