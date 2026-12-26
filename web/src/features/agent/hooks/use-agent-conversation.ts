@@ -515,6 +515,7 @@ export function useAgentConversation(args: {
       inFlightMessageIdRef.current = ''
       void refreshQueue(state.sessionId, undefined, sessionGenRef.current)
       refreshContext(state.sessionId, sessionGenRef.current)
+      refreshTrace()
     }
     if (expectMoreRunsRef.current || state.queue.length > 0) {
       expectMoreRunsRef.current = false

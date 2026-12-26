@@ -322,6 +322,8 @@ function toSessionTrace(dto: AgentSessionTraceDTO): { stats: AgentTraceStats; ro
     modelId: row.model_id,
     used: row.used,
     ...(row.cached_tokens !== undefined ? { cached: row.cached_tokens } : {}),
+    ...(row.output_tokens !== undefined ? { outputTokens: row.output_tokens } : {}),
+    ...(row.cache_write_tokens !== undefined ? { cacheWriteTokens: row.cache_write_tokens } : {}),
     at: toTimestamp(row.at),
     phase: row.phase,
     cacheHitRatio: row.cache_hit_ratio,

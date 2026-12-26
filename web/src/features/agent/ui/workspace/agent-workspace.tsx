@@ -5,13 +5,11 @@ import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
 import { cn } from '@/shared/ui/cn'
 import type { AgentConversationActions } from '../../hooks/use-agent-conversation'
-import { isTerminalRunStatus } from '../../model/run-status'
 import type { AgentStoreApi } from '../../model/store'
 import type {
   AgentMessage,
   AgentPanelBindings,
   AgentPanelConfig,
-  AgentRunStatus,
 } from '../../model/types'
 import { AgentApprovalCard } from '../agent-approval-card'
 import { AgentComposer } from '../agent-composer'
@@ -96,30 +94,11 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
       ? props.sidebarMode === 'drawer' && props.sidebarOpen === true
       : conversation.activeView === 'history' && props.sidebarMode === 'drawer'
 
-  const prevRunStatusRef = useRef<AgentRunStatus | null>(conversation.runStatus)
-  const completedTraceCountRef = useRef(0)
   const traceRefreshedKeyRef = useRef('')
 
   useEffect(() => {
-    const prev = prevRunStatusRef.current
-    prevRunStatusRef.current = conversation.runStatus
-    if (
-      conversation.runStatus !== null &&
-      isTerminalRunStatus(conversation.runStatus) &&
-      prev !== null &&
-      !isTerminalRunStatus(prev) &&
-      sessionId !== ''
-    ) {
-      completedTraceCountRef.current += 1
-      traceRefreshedKeyRef.current = `${sessionId}:${completedTraceCountRef.current}`
-      conversation.refreshTrace()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversation.runStatus, sessionId])
-
-  useEffect(() => {
     if (conversation.activeView !== 'trace' || sessionId === '') return
-    const key = `${sessionId}:${completedTraceCountRef.current}`
+    const key = `${sessionId}:${conversation.runId ?? ''}:${conversation.runStatus ?? ''}`
     if (traceRefreshedKeyRef.current === key) return
     traceRefreshedKeyRef.current = key
     conversation.refreshTrace()

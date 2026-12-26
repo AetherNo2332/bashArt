@@ -547,6 +547,8 @@ export interface AgentTraceRow {
   requestId?: string
   cacheHitRatio?: number | null
   inputTokens?: number
+  outputTokens?: number
+  cacheWriteTokens?: number
   delta?: number | null
   runId?: string
   systemTokens?: number
