@@ -229,6 +229,8 @@ func (p *capabilityTaskPreparer) prepareModelStep(ctx context.Context, request t
 	if err != nil || rate < 0 {
 		return taskapi.Prepared{}, fmt.Errorf("%w: quoted currency rate is invalid", taskapi.ErrInvalid)
 	}
+	// agent.model_step reserves no channel model id, so the billing cost
+	// snapshot stays unknown (all cost legs nil) rather than fabricated.
 	snapshot := taskapi.ReserveSnapshot{
 		Capability: "agent.model_step", BillingMode: quote.BillingMode, Microcredits: amount,
 		ChargeLimitSet: true, ChargeLimitMicrocredits: amount, MultiplierBPS: quote.MultiplierBPS,

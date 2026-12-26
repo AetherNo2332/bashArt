@@ -209,8 +209,10 @@ func (a *taskBillingAdapter) Reserve(ctx context.Context, request taskapi.Reserv
 		MultiplierBPS: request.MultiplierBPS, BillingMode: request.BillingMode,
 		ModelKey: request.Model, LogicalModelID: request.LogicalModelID,
 		ChannelID: request.ChannelID, ChannelModelID: request.ChannelModelID,
-		Quantity:    request.Quantity,
-		PriceTierID: request.PriceTierID, PriceTierVersion: request.PriceTierVersion, UserGroup: request.UserGroup,
+		Quantity:     request.Quantity,
+		Resolution:   request.Resolution,
+		VideoSeconds: request.VideoSeconds,
+		PriceTierID:  request.PriceTierID, PriceTierVersion: request.PriceTierVersion, UserGroup: request.UserGroup,
 		PriceCurrency: request.PriceCurrency, CurrencyRateMicrocredits: bigFromInt64(request.CurrencyRateMicrocredits),
 		VideoFormulaTokens:               request.VideoFormulaTokens,
 		ReferenceVideoDurationMillis:     request.ReferenceVideoDurationMillis,
@@ -277,6 +279,7 @@ func (a *taskBillingAdapter) Settle(ctx context.Context, orderID string, usage t
 		OrderID: orderID, InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens,
 		CachedTokens: usage.CachedTokens, CacheWriteTokens: usage.CacheWriteTokens,
 		ActualDurationMillis: usage.ActualDurationMillis,
+		Quantity:             usage.Quantity,
 	}); err != nil {
 		if errors.Is(err, billingapi.ErrInsufficientCredits) {
 			return fmt.Errorf("%w: %w", taskapi.ErrChargeLimitExceeded, err)

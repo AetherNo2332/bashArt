@@ -208,8 +208,12 @@ func (p *taskPreparer) Prepare(ctx context.Context, request taskapi.PrepareReque
 		MultiplierBPS: multiplier, PriceCurrency: currency,
 	}
 	durationMillis := int64(0)
+	videoSeconds := int64(0)
 	if capability == "video" && seconds > 0 {
 		durationMillis = int64(math.Round(seconds * 1000))
+	}
+	if seconds > 0 {
+		videoSeconds = int64(math.Round(seconds))
 	}
 	pixels := int64(0)
 	if frozen.Width > 0 && frozen.Height > 0 {
@@ -246,6 +250,8 @@ func (p *taskPreparer) Prepare(ctx context.Context, request taskapi.PrepareReque
 		LogicalModelID:          resolved.LogicalModel.ID,
 		ChannelID:               resolved.ChannelID,
 		ChannelModelID:          resolved.ChannelModelID,
+		Resolution:              frozen.Resolution,
+		VideoSeconds:            videoSeconds,
 		Quantity:                explicitImageCount,
 		Microcredits:            amount,
 		ChargeLimitSet:          true,

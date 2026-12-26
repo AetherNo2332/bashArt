@@ -220,6 +220,10 @@ type BillingDeps struct {
 	// a stable holder injected here because billing constructs before the
 	// logicalmodel catalog in BuildWorkbench; nil keeps the projections empty.
 	ModelNames billingapi.ModelNameReader
+	// CostSource freezes the upstream cost snapshot at reserve. The workbench
+	// graph injects a holder-backed source because billing constructs before
+	// channeladmin exists; nil leaves every order cost line unknown.
+	CostSource billingapi.CostSource
 }
 
 // Slice1 is the wired Day-0 graph. Every field is an aggregate whose own
@@ -1237,6 +1241,7 @@ func wireBilling(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID 
 		Thresholds: billingThresholds(policy, deps.Billing.Thresholds),
 		Facts:      facts,
 		ModelNames: deps.Billing.ModelNames,
+		CostSource: deps.Billing.CostSource,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.billing", "billing module wiring failed", err)

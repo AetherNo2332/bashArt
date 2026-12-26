@@ -135,15 +135,22 @@ func (a providerCatalogInstaller) Install(ctx context.Context, req providercatal
 		}
 		for _, tier := range model.PriceTiers {
 			_, err = a.admin.SavePriceTier(ctx, req.Actor, channeladminapi.PriceTier{
-				ChannelModelID:               saved.ID,
-				Selector:                     priceTierSelectorFromMap(tier.Selector),
-				BillingMode:                  tier.BillingMode,
-				UnitPriceMicrocredits:        tier.Sale.Unit,
-				InputTokenPriceMicrocredits:  tier.Sale.Input,
-				OutputTokenPriceMicrocredits: tier.Sale.Output,
-				CachedTokenPriceMicrocredits: tier.Sale.Cached,
-				PriceConfigured:              tier.PriceConfigured,
-				Enabled:                      tier.Enabled,
+				ChannelModelID:                       saved.ID,
+				Selector:                             priceTierSelectorFromMap(tier.Selector),
+				BillingMode:                          tier.BillingMode,
+				UnitPriceMicrocredits:                tier.Sale.Unit,
+				InputTokenPriceMicrocredits:          tier.Sale.Input,
+				OutputTokenPriceMicrocredits:         tier.Sale.Output,
+				CachedTokenPriceMicrocredits:         tier.Sale.Cached,
+				CacheWriteTokenPriceMicrocredits:     tier.Sale.CacheWrite,
+				CostUnitPriceMicrocredits:            tier.Cost.Unit,
+				CostInputTokenPriceMicrocredits:      tier.Cost.Input,
+				CostOutputTokenPriceMicrocredits:     tier.Cost.Output,
+				CostCachedTokenPriceMicrocredits:     tier.Cost.Cached,
+				CostCacheWriteTokenPriceMicrocredits: tier.Cost.CacheWrite,
+				CostConfigured:                       tier.PriceConfigured,
+				PriceConfigured:                      tier.PriceConfigured,
+				Enabled:                              tier.Enabled,
 			})
 			if err != nil {
 				return providercatalogapi.ChannelInstallResult{}, err

@@ -886,6 +886,11 @@ func (r *WorkerRuntime) completeResult(ctx context.Context, lease taskapi.Lease,
 	if len(outputs) == 0 {
 		return r.failAfterProviderSuccess(ctx, lease, "provider returned no media output", false)
 	}
+	// Image orders settle the actual delivered image count. Non-image outputs
+	// keep their usage untouched (Quantity stays whatever the caller supplied).
+	if strings.EqualFold(strings.TrimSpace(capability), "image") {
+		usage.Quantity = int64(len(outputs))
+	}
 	encoded, err := json.Marshal(struct {
 		Outputs   []protocolapi.MediaReference `json:"outputs"`
 		Resources []taskapi.Resource           `json:"resources"`

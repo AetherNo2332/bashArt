@@ -167,6 +167,11 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	// workbench graph assigns it below.
 	logicalNames := &logicalModelNameHolder{}
 	deps.Slice1.Billing.ModelNames = billingModelNames{holder: logicalNames}
+	// Billing constructs inside BuildSlice1 before channeladmin exists; the
+	// cost source resolves the channeladmin tier matcher at reserve time once
+	// the workbench graph fills the holder below.
+	channelHolder := &channelAdminHolder{}
+	deps.Slice1.Billing.CostSource = billingCostSource{holder: channelHolder}
 	slice1, err := BuildSlice1(deps.Slice1)
 	if err != nil {
 		return nil, err
@@ -222,6 +227,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		return nil, err
 	}
 	out.ChannelAdmin = channelModule
+	channelHolder.channel = channelModule
 
 	logicalStore, err := logicalmodelstore.New(logicalmodelstore.Deps{DB: handle})
 	if err != nil {

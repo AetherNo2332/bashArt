@@ -616,3 +616,352 @@ func TestWorkbench_RealHTTP_SQLite_EndToEnd(t *testing.T) {
 	}
 	_ = imageModel
 }
+
+// TestWorkbench_SQLite_CostSnapshotWiring pins the end-to-end cost chain over
+// the real graph: preflight freezes the selector facts, reserve freezes the
+// channeladmin cost snapshot, the image worker settles the delivered count, and
+// an unconfigured cost tier leaves every cost line unknown without blocking the
+// reserve.
+func TestWorkbench_SQLite_CostSnapshotWiring(t *testing.T) {
+	ctx := context.Background()
+	t0 := time.Now().UTC().Truncate(time.Second)
+	clock := &e2eClock{now: t0}
+	imageBody := []byte("\x89PNG\r\n\x1a\ncost-image-bytes")
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasPrefix(r.URL.Path, "/files/") {
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(imageBody)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer test-key" {
+			http.Error(w, `{"error":"bad credential"}`, http.StatusUnauthorized)
+			return
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/images/generations" {
+			_, _ = fmt.Fprintf(w, `{"data":[{"url":"http://%s/files/a.png"},{"url":"http://%s/files/b.png"}]}`, r.Host, r.Host)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer upstream.Close()
+
+	dbPath := filepath.Join(t.TempDir(), "cost-wiring.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+	if err := migrations.Apply(ctx, db); err != nil {
+		t.Fatalf("migrations.Apply: %v", err)
+	}
+	objects := newMemObjects()
+	outboundClient, err := outbound.New(outbound.Deps{Policy: outbound.Policy{
+		AllowPrivate: true, AllowInsecure: true, MaxBodyBytes: 64 << 20, Timeout: 5 * time.Minute,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph, err := assembly.BuildWorkbench(assembly.WorkbenchDeps{
+		Slice1: assembly.Slice1Deps{
+			DB: db, SQLDialect: "sqlite", KV: newMemKV(), Now: clock.Now, NewID: slice2ASeqIDs(),
+			Assets: assembly.AssetsDeps{Objects: objects, Local: objects, SealKey: bytes.Repeat([]byte("s"), 32)},
+			Identity: assembly.IdentityDeps{
+				Providers: []identityapi.Provider{{
+					Name: "test-oidc", AuthorizeURL: "https://id.example.com/authorize",
+					TokenURL: "https://id.example.com/token", UserInfoURL: "https://id.example.com/userinfo",
+					RedirectURL: "https://app.example.com/callback", ClientID: "cid", ClientSecret: "csecret", Scopes: "openid",
+				}},
+				Scopes:    []string{"user", "asset", "audit", "settings", "workbench"},
+				GrantKeys: [][]byte{bytes.Repeat([]byte("k"), 32)},
+				Outbound:  outboundClient,
+			},
+			Billing: assembly.BillingDeps{Provider: "test-provider"},
+		},
+		AllowInsecureChannelBaseURL: true,
+		WorkerID:                    "worker-cost",
+		WorkerLease:                 10 * time.Minute,
+		PollInterval:                time.Millisecond,
+		PollTimeout:                 30 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("BuildWorkbench: %v", err)
+	}
+	httpServer := httptest.NewServer(graph.Routes)
+	defer httpServer.Close()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apiClient := &e2eJSONClient{base: httpServer.URL, client: &http.Client{Jar: jar, Timeout: 20 * time.Second}}
+	apiClient.do(t, http.MethodPost, "/identity/register", map[string]any{
+		"username": "costadmin", "email": "costadmin@example.com", "password": "correct-horse",
+		"display_name": "Cost Admin", "accepted_terms": true,
+	}, http.StatusCreated)
+	apiClient.do(t, http.MethodPost, "/identity/login", map[string]any{
+		"login": "costadmin", "password": "correct-horse",
+	}, http.StatusOK)
+	profileBody := apiClient.do(t, http.MethodGet, "/identity/profile", nil, http.StatusOK)
+	var profile struct {
+		UserID string `json:"user_id"`
+	}
+	if err := json.Unmarshal(profileBody, &profile); err != nil || profile.UserID == "" {
+		t.Fatalf("profile response=%s err=%v", profileBody, err)
+	}
+	adminID := profile.UserID
+	enableSetting := func(key string) {
+		t.Helper()
+		setting, ok, err := graph.Slice1.Policy.Get(ctx, key)
+		if err != nil {
+			t.Fatalf("read setting %s: %v", key, err)
+		}
+		revision := int64(0)
+		if ok {
+			revision = setting.Revision
+		}
+		if _, err := graph.Slice1.Policy.Set(ctx, adminID, key, json.RawMessage("true"), revision); err != nil {
+			t.Fatalf("enable setting %s: %v", key, err)
+		}
+	}
+	enableSetting(policysettingsapi.KeyWorkbenchEnabled)
+	enableSetting(policysettingsapi.KeyWorkbenchImageEnabled)
+	enableSetting(policysettingsapi.KeyWorkbenchVideoEnabled)
+
+	channel, err := graph.ChannelAdmin.CreateChannel(ctx, adminID, channeladminapi.ChannelWrite{
+		Name: "Cost Upstream", BaseURL: strings.Replace(upstream.URL, "127.0.0.1", "localhost", 1),
+		APIKey: "test-key", Enabled: true, Models: []string{}, RetiredModels: []string{},
+	})
+	if err != nil {
+		t.Fatalf("create channel: %v", err)
+	}
+	saveChannelModel := func(modelKey, capability, protocol string) channeladminapi.ChannelModel {
+		t.Helper()
+		model, err := graph.ChannelAdmin.SaveChannelModel(ctx, adminID, channeladminapi.ChannelModel{
+			ChannelID: channel.ID, ModelKey: modelKey, ProviderModelKey: modelKey,
+			Capability: capability, Protocol: protocol, Enabled: true, PriceConfigured: true,
+		})
+		if err != nil {
+			t.Fatalf("save channel model %s: %v", modelKey, err)
+		}
+		return model
+	}
+	costImageCM := saveChannelModel("mock-image", "image", "image.openai")
+	noCostImageCM := saveChannelModel("mock-image-nocost", "image", "image.openai")
+	videoCM := saveChannelModel("mock-video", "video", "video.ark")
+	if _, err := graph.LogicalModel.Create(ctx, adminID, logicalmodelapi.UserGroup{
+		Code: "default", Name: "Default", RatioBasisPoints: 10000, PointsPerUSD: 7000000,
+		PointsPerCNY: 1000000, AllChannels: true, ModelOverrides: []logicalmodelapi.GroupOverride{},
+	}); err != nil {
+		t.Fatalf("create default group: %v", err)
+	}
+	imageSpec, _ := json.Marshal(map[string]any{
+		"version": 1, "capability": "image", "operations": []string{"text_to_image"},
+		"inputs":      map[string]any{"image": map[string]any{"min": 0, "max": 4}},
+		"options":     map[string]any{"count": map[string]any{"min": 1, "max": 20, "step": 1}},
+		"resolutions": []any{map[string]any{"name": "1024x1024", "width": 1024, "height": 1024}},
+	})
+	videoSpec, _ := json.Marshal(map[string]any{
+		"version": 1, "capability": "video", "operations": []string{"text_to_video", "image_to_video", "reference_to_video"},
+		"inputs":      map[string]any{"image": map[string]any{"min": 0, "max": 3}},
+		"options":     map[string]any{"videoSeconds": map[string]any{"min": 1, "max": 8, "step": 1}},
+		"resolutions": []any{map[string]any{"name": "720p", "width": 1280, "height": 720}},
+	})
+	createLogical := func(code, capability string, spec []byte, channelModelID, billingMode string, unit, outputToken int64) {
+		t.Helper()
+		model, err := graph.LogicalModel.CreateModel(ctx, adminID, logicalmodelapi.LogicalModel{
+			Code: code, Name: code, Capability: capability, Enabled: true,
+		})
+		if err != nil {
+			t.Fatalf("create logical model %s: %v", code, err)
+		}
+		revision, err := graph.LogicalModel.PublishRevision(ctx, adminID, model.ID, json.RawMessage(spec), json.RawMessage(`{}`))
+		if err != nil {
+			t.Fatalf("publish revision %s: %v", code, err)
+		}
+		if _, err := graph.LogicalModel.SavePriceSKU(ctx, adminID, logicalmodelapi.PriceSKU{
+			LogicalModelRevisionID: revision.ID, Code: code + "-default", Name: "default",
+			SelectorKey: "{}", Selector: json.RawMessage(`{}`), BillingMode: billingMode,
+			UnitPriceMicrocredits: unit, OutputTokenPriceMicrocredits: outputToken, Enabled: true,
+		}); err != nil {
+			t.Fatalf("save price sku %s: %v", code, err)
+		}
+		if _, err := graph.LogicalModel.SaveRoute(ctx, adminID, logicalmodelapi.Route{
+			LogicalModelRevisionID: revision.ID, ChannelModelID: channelModelID, Enabled: true, Priority: 10, Weight: 100,
+		}); err != nil {
+			t.Fatalf("save route %s: %v", code, err)
+		}
+	}
+	createLogical("image-cost-logical", "image", imageSpec, costImageCM.ID, "fixed", 1000, 0)
+	createLogical("image-nocost-logical", "image", imageSpec, noCostImageCM.ID, "fixed", 1000, 0)
+	createLogical("video-cost-logical", "video", videoSpec, videoCM.ID, "token", 0, 1)
+
+	if _, err := graph.ChannelAdmin.SavePriceTier(ctx, adminID, channeladminapi.PriceTier{
+		ChannelModelID: costImageCM.ID, BillingMode: "fixed",
+		Selector: channeladminapi.PriceTierSelector{
+			Resolution: "1024x1024", ProviderModelKey: "mock-image", BillingMode: "fixed",
+		},
+		UnitPriceMicrocredits: 1000, PriceConfigured: true, Enabled: true,
+		CostUnitPriceMicrocredits: 400, CostInputTokenPriceMicrocredits: 11,
+		CostOutputTokenPriceMicrocredits: 22, CostCachedTokenPriceMicrocredits: 33,
+		CostCacheWriteTokenPriceMicrocredits: 44, CostConfigured: true,
+	}); err != nil {
+		t.Fatalf("save configured image cost tier: %v", err)
+	}
+	if _, err := graph.ChannelAdmin.SavePriceTier(ctx, adminID, channeladminapi.PriceTier{
+		ChannelModelID: noCostImageCM.ID, BillingMode: "fixed",
+		Selector: channeladminapi.PriceTierSelector{
+			Resolution: "1024x1024", ProviderModelKey: "mock-image-nocost", BillingMode: "fixed",
+		},
+		UnitPriceMicrocredits: 1000, PriceConfigured: true, Enabled: true,
+		CostConfigured: false,
+	}); err != nil {
+		t.Fatalf("save unconfigured image cost tier: %v", err)
+	}
+	if _, err := graph.ChannelAdmin.SavePriceTier(ctx, adminID, channeladminapi.PriceTier{
+		ChannelModelID: videoCM.ID, BillingMode: "token",
+		Selector: channeladminapi.PriceTierSelector{
+			Resolution: "720p", VideoSeconds: 5, ProviderModelKey: "mock-video", BillingMode: "token",
+		},
+		InputTokenPriceMicrocredits: 1, OutputTokenPriceMicrocredits: 1, PriceConfigured: true, Enabled: true,
+		CostUnitPriceMicrocredits: 6, CostInputTokenPriceMicrocredits: 7,
+		CostOutputTokenPriceMicrocredits: 8, CostCachedTokenPriceMicrocredits: 9,
+		CostCacheWriteTokenPriceMicrocredits: 10, CostConfigured: true,
+	}); err != nil {
+		t.Fatalf("save configured video cost tier: %v", err)
+	}
+
+	saveTool := func(body map[string]any) workbenchapi.Tool {
+		t.Helper()
+		raw := apiClient.do(t, http.MethodPost, "/api/workbench/admin/tools", body, http.StatusCreated)
+		var tool workbenchapi.Tool
+		if err := json.Unmarshal(raw, &tool); err != nil || tool.ID == "" {
+			t.Fatalf("tool response=%s err=%v", raw, err)
+		}
+		return tool
+	}
+	imageTool := saveTool(map[string]any{
+		"kind": "image", "name": "Cost Image", "enabled": true,
+		"capability_json": `{"capability":"image","operation":"text_to_image","options":["count"],"reference_slots":[]}`,
+	})
+	videoTool := saveTool(map[string]any{
+		"kind": "video", "name": "Cost Video", "enabled": true,
+		"capability_json": `{"capability":"video","operation":"","options":["videoSeconds"],"reference_slots":[]}`,
+	})
+	batchRaw := apiClient.do(t, http.MethodPost, "/billing/admin/redeem-batches",
+		map[string]any{"microcredits": 2_000_000, "count": 1, "note": "cost wiring"}, http.StatusOK)
+	var redeemBatch struct {
+		Batch struct {
+			Codes []string `json:"Codes"`
+		} `json:"batch"`
+	}
+	if err := json.Unmarshal(batchRaw, &redeemBatch); err != nil || len(redeemBatch.Batch.Codes) != 1 {
+		t.Fatalf("redeem batch response=%s err=%v", batchRaw, err)
+	}
+	apiClient.do(t, http.MethodPost, "/billing/redeem", map[string]any{"code": redeemBatch.Batch.Codes[0]}, http.StatusOK)
+
+	submit := func(body map[string]any) workbenchapi.Result {
+		t.Helper()
+		raw := apiClient.do(t, http.MethodPost, "/api/workbench/tasks", body, http.StatusCreated)
+		var result workbenchapi.Result
+		if err := json.Unmarshal(raw, &result); err != nil || result.TaskID == "" {
+			t.Fatalf("submit response=%s err=%v", raw, err)
+		}
+		return result
+	}
+	costImageTask := submit(map[string]any{
+		"kind": "image", "tool_id": imageTool.ID, "prompt": "costed image", "model": "image-cost-logical",
+		"resolution": "1024x1024", "parameters": map[string]any{"count": 2}, "idempotency_key": "cost-image-1",
+	})
+	noCostImageTask := submit(map[string]any{
+		"kind": "image", "tool_id": imageTool.ID, "prompt": "unpriced cost image", "model": "image-nocost-logical",
+		"resolution": "1024x1024", "idempotency_key": "nocost-image-1",
+	})
+
+	processed := 0
+	for i := 0; i < 10; i++ {
+		ok, err := graph.Worker.RunOnce(ctx)
+		if err != nil {
+			t.Fatalf("worker RunOnce: %v", err)
+		}
+		if !ok {
+			break
+		}
+		processed++
+	}
+	if processed != 2 {
+		t.Fatalf("worker processed %d tasks, want 2", processed)
+	}
+
+	identityPrincipal, err := graph.Slice1.Identity.TaskPrincipal(ctx, adminID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskPrincipal := e2eTaskPrincipal(t, &identityPrincipal)
+	taskOrderID := func(taskID string) string {
+		t.Helper()
+		snapshot, err := graph.Task.Snapshot(ctx, taskPrincipal, taskID)
+		if err != nil {
+			t.Fatalf("task snapshot %s: %v", taskID, err)
+		}
+		if snapshot.Execution.Status != "succeeded" || snapshot.Billing.Status != "settled" {
+			t.Fatalf("task %s snapshot = execution %q billing %q, want succeeded/settled", taskID, snapshot.Execution.Status, snapshot.Billing.Status)
+		}
+		return snapshot.Billing.OrderID
+	}
+	costOrderID := taskOrderID(costImageTask.TaskID)
+	noCostOrderID := taskOrderID(noCostImageTask.TaskID)
+	costOrders, err := graph.Slice1.Billing.OrdersByIDs(ctx, []string{costOrderID})
+	if err != nil || len(costOrders) != 1 {
+		t.Fatalf("cost order read = %+v err=%v", costOrders, err)
+	}
+	costOrder := costOrders[0]
+	if costOrder.Quantity != 2 || costOrder.ActualQuantity != 2 {
+		t.Fatalf("cost order quantities = reserve %d actual %d, want 2/2", costOrder.Quantity, costOrder.ActualQuantity)
+	}
+	if costOrder.CostUnitPriceMicrocredits == nil || costOrder.CostUnitPriceMicrocredits.Int64() != 400 ||
+		costOrder.CostInputTokenPriceMicrocredits == nil || costOrder.CostInputTokenPriceMicrocredits.Int64() != 11 ||
+		costOrder.CostOutputTokenPriceMicrocredits == nil || costOrder.CostOutputTokenPriceMicrocredits.Int64() != 22 ||
+		costOrder.CostCachedTokenPriceMicrocredits == nil || costOrder.CostCachedTokenPriceMicrocredits.Int64() != 33 ||
+		costOrder.CostCacheWriteTokenPriceMicrocredits == nil || costOrder.CostCacheWriteTokenPriceMicrocredits.Int64() != 44 ||
+		costOrder.CostCurrency != "CNY" ||
+		costOrder.CostCurrencyRateMicrocredits == nil || costOrder.CostCurrencyRateMicrocredits.Int64() != 1_000_000 {
+		t.Fatalf("cost order snapshot = %+v", costOrder)
+	}
+	if costOrder.CostMicrocredits == nil || costOrder.CostMicrocredits.Int64() != 800 {
+		t.Fatalf("cost order projected cost = %v, want 800 (actual quantity 2 * unit cost 400)", costOrder.CostMicrocredits)
+	}
+
+	noCostOrders, err := graph.Slice1.Billing.OrdersByIDs(ctx, []string{noCostOrderID})
+	if err != nil || len(noCostOrders) != 1 {
+		t.Fatalf("no-cost order read = %+v err=%v", noCostOrders, err)
+	}
+	noCostOrder := noCostOrders[0]
+	if noCostOrder.CostUnitPriceMicrocredits != nil || noCostOrder.CostInputTokenPriceMicrocredits != nil ||
+		noCostOrder.CostOutputTokenPriceMicrocredits != nil || noCostOrder.CostCachedTokenPriceMicrocredits != nil ||
+		noCostOrder.CostCacheWriteTokenPriceMicrocredits != nil || noCostOrder.CostCurrency != "" ||
+		noCostOrder.CostCurrencyRateMicrocredits != nil || noCostOrder.CostMicrocredits != nil {
+		t.Fatalf("no-cost order must keep every cost line unknown: %+v", noCostOrder)
+	}
+
+	videoTask := submit(map[string]any{
+		"kind": "video", "tool_id": videoTool.ID, "prompt": "costed video", "model": "video-cost-logical",
+		"resolution": "720p", "parameters": map[string]any{"videoSeconds": 5}, "idempotency_key": "cost-video-1",
+	})
+	videoSnapshot, err := graph.Task.Snapshot(ctx, taskPrincipal, videoTask.TaskID)
+	if err != nil {
+		t.Fatalf("video snapshot: %v", err)
+	}
+	videoOrder, err := graph.Slice1.Billing.Order(ctx, videoSnapshot.Billing.OrderID)
+	if err != nil {
+		t.Fatalf("video order: %v", err)
+	}
+	if videoOrder.CostUnitPriceMicrocredits == nil || videoOrder.CostUnitPriceMicrocredits.Int64() != 6 ||
+		videoOrder.CostInputTokenPriceMicrocredits == nil || videoOrder.CostInputTokenPriceMicrocredits.Int64() != 7 ||
+		videoOrder.CostOutputTokenPriceMicrocredits == nil || videoOrder.CostOutputTokenPriceMicrocredits.Int64() != 8 ||
+		videoOrder.CostCachedTokenPriceMicrocredits == nil || videoOrder.CostCachedTokenPriceMicrocredits.Int64() != 9 ||
+		videoOrder.CostCacheWriteTokenPriceMicrocredits == nil || videoOrder.CostCacheWriteTokenPriceMicrocredits.Int64() != 10 ||
+		videoOrder.CostCurrency != "CNY" {
+		t.Fatalf("video order cost snapshot = %+v, want selector-matched cost legs", videoOrder)
+	}
+}
