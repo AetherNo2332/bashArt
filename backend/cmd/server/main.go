@@ -260,8 +260,10 @@ func run() error {
 		return fmt.Errorf("agent worker wiring: %w", err)
 	}
 
-	// Maintenance starts with the graph and stops before the DB/Redis defers
-	// run: Run cancels every job on ctx and waits for all job goroutines.
+	// Maintenance and workers start with the graph and stop before the DB/Redis
+	// defers run. The worker group is held as a handle so shutdown can bound
+	// its drain after HTTP and maintenance: HTTP drain → maintenance → workers
+	// → deferred DB/Redis closes.
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
 	stopMaintenance, err := startMaintenance(runCtx, graph.Slice1, assembly.MaintenanceDeps{
@@ -273,8 +275,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("maintenance wiring: %w", err)
 	}
-	go graph.Worker.Run(runCtx, time.Second)
-	go graph.RunAdditionalWorkers(runCtx, time.Second)
+	workers := graph.StartWorkers(runCtx, time.Second)
 
 	server := &http.Server{
 		Addr: cfg.HTTPAddr,
@@ -305,22 +306,33 @@ func run() error {
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
-	// Maintenance gets its own bounded wait: it must be stopped before main
-	// returns, because the deferred DB and Redis closes run right after it.
+	// Shutdown order: HTTP drain → maintenance stop → bounded worker wait →
+	// deferred DB/Redis closes (on return). Maintenance and workers each get
+	// their own bounded wait so a stuck loop cannot hold the process open.
 	maintenanceCtx, cancelMaintenance := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancelMaintenance()
+	var shutdownErr error
 	if listenErr == nil {
-		// HTTP drains first; the maintenance context was already cancelled with
-		// the signal, so its goroutines wind down while Shutdown waits.
+		// HTTP drains first; the run context was already cancelled with the
+		// signal, so maintenance and workers wind down while Shutdown waits.
 		if err := server.Shutdown(shutdownCtx); err != nil {
-			if stopErr := stopMaintenance(maintenanceCtx); stopErr != nil {
-				log.Printf("server: WARNING maintenance stop: %v", stopErr)
-			}
-			return fmt.Errorf("shutdown: %w", err)
+			shutdownErr = fmt.Errorf("shutdown: %w", err)
 		}
 	}
+	// Cancel the shared run context explicitly: on the listen-error path no
+	// signal arrived, yet maintenance and workers must still stop before the
+	// deferred DB/Redis closes run.
+	cancelRun()
 	if err := stopMaintenance(maintenanceCtx); err != nil {
 		log.Printf("server: WARNING maintenance did not stop before the shutdown timeout: %v", err)
+	}
+	workerCtx, cancelWorkers := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	defer cancelWorkers()
+	if err := workers.Wait(workerCtx); err != nil {
+		log.Printf("server: WARNING workers did not stop before the shutdown timeout: %v", err)
+	}
+	if shutdownErr != nil {
+		return shutdownErr
 	}
 	return listenErr
 }
