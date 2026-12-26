@@ -685,18 +685,21 @@ test("profile maps max_read_calls_per_run and skill version_id/files; malformed 
         name: "Skill",
         version: "1.0",
         version_id: "ver_1",
+        summary: "Short summary",
+        entry_path: "SKILL.md",
         source: "user",
-        instructions: "I",
         files: ["z.md", "a.md"],
       },
-      { id: "s2", name: "Skill 2", source: "user", instructions: "I2" },
+      { id: "s2", name: "Skill 2", source: "user" },
     ],
   };
   const replies: FakeReply[] = [
     { body: base },
-    { body: { ...base, skills: [{ id: "s", name: "S", version_id: "", instructions: "x" }] } },
-    { body: { ...base, skills: [{ id: "s", name: "S", instructions: "x", files: "a.md" }] } },
-    { body: { ...base, skills: [{ id: "s", name: "S", instructions: "x", files: [7] }] } },
+    { body: { ...base, skills: [{ id: "s", name: "S", version_id: "" }] } },
+    { body: { ...base, skills: [{ id: "s", name: "S", summary: 42 }] } },
+    { body: { ...base, skills: [{ id: "s", name: "S", entry_path: 42 }] } },
+    { body: { ...base, skills: [{ id: "s", name: "S", files: "a.md" }] } },
+    { body: { ...base, skills: [{ id: "s", name: "S", files: [7] }] } },
     { body: { ...base, limits: { ...base.limits, max_read_calls_per_run: 0 } } },
   ];
   const server = await startFakeServer((_req, index) => replies[index] ?? { status: 500, body: {} });
@@ -709,11 +712,14 @@ test("profile maps max_read_calls_per_run and skill version_id/files; malformed 
       name: "Skill",
       version: "1.0",
       version_id: "ver_1",
+      summary: "Short summary",
+      entry_path: "SKILL.md",
       source: "user",
-      instructions: "I",
       files: ["z.md", "a.md"],
     });
     assert.equal("version_id" in (profile.skills?.[1] ?? {}), false);
+    assert.equal("summary" in (profile.skills?.[1] ?? {}), false);
+    assert.equal("entry_path" in (profile.skills?.[1] ?? {}), false);
     assert.equal("files" in (profile.skills?.[1] ?? {}), false);
     for (let index = 1; index < replies.length; index++) {
       await assert.rejects(

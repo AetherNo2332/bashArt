@@ -121,10 +121,13 @@ export interface PlatformProfileSkill {
   version?: string;
   /** Immutable version id frozen at send time for skill.file.read. */
   version_id?: string;
-  /** Readable relative file paths of this skill version; a prompt/read hint only. */
+  /** Short skill description shown in the runtime skill index before SKILL.md is read. */
+  summary?: string;
+  /** Relative entry file path (e.g. SKILL.md) for on-demand reads via skill.file.read. */
+  entry_path?: string;
+  /** Readable relative file paths of this skill version; metadata hint only. */
   files?: string[];
   source?: "default" | "user";
-  instructions: string;
 }
 
 export interface PlatformProfileResponse {
@@ -645,18 +648,33 @@ export class PlatformClient implements PlatformPort {
             }
             source = rawSource;
           }
-          const instructions = s["instructions"];
-          if (typeof instructions !== "string") {
-            throw invalidResponse("skills[].instructions must be a string");
+          const rawSummary = s["summary"];
+          let summary: string | undefined;
+          if (rawSummary !== undefined && rawSummary !== null) {
+            if (typeof rawSummary !== "string") {
+              throw invalidResponse("skills[].summary must be a string");
+            }
+            const trimmedSummary = rawSummary.trim();
+            if (trimmedSummary !== "") summary = trimmedSummary;
+          }
+          const rawEntryPath = s["entry_path"];
+          let entryPath: string | undefined;
+          if (rawEntryPath !== undefined && rawEntryPath !== null) {
+            if (typeof rawEntryPath !== "string") {
+              throw invalidResponse("skills[].entry_path must be a string");
+            }
+            const trimmedEntryPath = rawEntryPath.trim();
+            if (trimmedEntryPath !== "") entryPath = trimmedEntryPath;
           }
           return {
             id: requireTrimmed(s, "id"),
             name: requireTrimmed(s, "name"),
             ...(version !== undefined ? { version } : {}),
             ...(versionId !== undefined ? { version_id: versionId } : {}),
+            ...(summary !== undefined ? { summary } : {}),
+            ...(entryPath !== undefined ? { entry_path: entryPath } : {}),
             ...(files !== undefined ? { files } : {}),
             ...(source !== undefined ? { source } : {}),
-            instructions,
           };
         });
     return {

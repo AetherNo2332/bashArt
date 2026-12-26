@@ -539,9 +539,13 @@ export class LocalToolRuntime implements ToolRuntime {
     const skillVersionId = isSkillFileRead ? this.frozenSkillVersion(args) : null;
     if (isSkillFileRead && skillVersionId === null) {
       // Model-correctable tool error: no crash, no dispatch, no budget charge.
+      const detail =
+        Object.keys(this.skillVersions).length === 0
+          ? "skill version is not available for this run; no skills are attached to this run, do not call skill.file.read again"
+          : "skill version is not available for this run; do not retry skill.file.read for this skill_id";
       return {
         kind: "result",
-        result: errorResult(call, "invalid", "skill version is not available for this run"),
+        result: errorResult(call, "invalid", detail),
       };
     }
     const requestDigest = this.requestDigest(operationId, call, spec, skillVersionId);

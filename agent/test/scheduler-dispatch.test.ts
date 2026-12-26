@@ -448,8 +448,8 @@ test("runtime-only systemPrompt flows from frozen skillIdsJson to executeRun wit
         return {
           ...DEFAULT_PROFILE,
           skills: [
-            { id: "concise", name: "Concise", source: "user", instructions: "Be concise." },
-            { id: "extra", name: "Extra Default", source: "default", instructions: "Must not leak." },
+            { id: "concise", name: "Concise", source: "user", summary: "Be concise.", entry_path: "SKILL.md" },
+            { id: "extra", name: "Extra Default", source: "default", summary: "Must not leak.", entry_path: "SKILL.md" },
           ],
         };
       },
@@ -506,7 +506,7 @@ test("runtime-only systemPrompt flows from frozen skillIdsJson to executeRun wit
         return {
           ...DEFAULT_PROFILE,
           limits: { ...DEFAULT_PROFILE.limits, max_tool_calls_per_step: 3 },
-          skills: [{ id: "def-added", name: "Added Later", source: "default", instructions: "Added after send." }],
+          skills: [{ id: "def-added", name: "Added Later", source: "default", summary: "Added after send." }],
         };
       },
       async controlClaim() {
@@ -564,7 +564,7 @@ test("frozen skillIdsJson keeps first execute and recovery identical with create
         return {
           ...DEFAULT_PROFILE,
           limits: { ...DEFAULT_PROFILE.limits, max_tool_calls_per_step: currentLimit },
-          skills: [{ id: "def-late", name: "Late Default", source: "default", instructions: "LATE_DEFAULT_ONLY" }],
+          skills: [{ id: "def-late", name: "Late Default", source: "default", summary: "LATE_DEFAULT_ONLY" }],
         };
       },
       async controlClaim(input) {
@@ -669,8 +669,8 @@ test("frozen skillIdsJson keeps first execute and recovery identical with create
         return {
           ...DEFAULT_PROFILE,
           skills: [
-            { id: "def-a", name: "Frozen A", source: "user", instructions: "FROZEN_RULE_A" },
-            { id: "def-b", name: "New Default B", source: "default", instructions: "NEW_DEFAULT_B" },
+            { id: "def-a", name: "Frozen A", source: "user", summary: "FROZEN_RULE_A" },
+            { id: "def-b", name: "New Default B", source: "default", summary: "NEW_DEFAULT_B" },
           ],
         };
       },
@@ -761,9 +761,9 @@ test("frozen user-only skill list stays exact on first execute and recovery whil
               id,
               name: id,
               source: "default" as const,
-              instructions: id === "old-default" ? "OLD_DEFAULT_RULE" : "NEW_DEFAULT_RULE",
+              summary: id === "old-default" ? "OLD_DEFAULT_RULE" : "NEW_DEFAULT_RULE",
             })),
-            { id: "user-only", name: "User Only", source: "user" as const, instructions: "USER_ONLY_RULE" },
+            { id: "user-only", name: "User Only", source: "user" as const, summary: "USER_ONLY_RULE" },
           ],
         };
       },
@@ -942,7 +942,7 @@ test("rejected skill_not_allowed dispatch uses queueRevision CAS and never clobb
       async profile() {
         return {
           ...DEFAULT_PROFILE,
-          skills: [{ id: "ok", name: "Ok", source: "user", instructions: "OK_RULE" }],
+          skills: [{ id: "ok", name: "Ok", source: "user", summary: "OK_RULE" }],
         };
       },
     });
@@ -1021,7 +1021,8 @@ test("scheduler resolves maxReadCallsPerRun and frozen skill versions across fir
               version: "2",
               version_id: "ver-a-2",
               source: "user",
-              instructions: "LIVE_INSTRUCTIONS_V2",
+              summary: "LIVE_SUMMARY_V2",
+              entry_path: "SKILL.md",
               files: ["SKILL.md"],
             },
           ],
@@ -1049,12 +1050,12 @@ test("scheduler resolves maxReadCallsPerRun and frozen skill versions across fir
     assert.equal(first.length, 1);
     assert.equal(first[0]?.maxReadCallsPerRun, 7);
     assert.deepEqual(first[0]?.skillVersions, { "skill-a": "ver-a-1" });
-    assert.ok(first[0]?.systemPrompt?.includes("LIVE_INSTRUCTIONS_V2"));
+    assert.ok(first[0]?.systemPrompt?.includes("LIVE_SUMMARY_V2"));
     const run = (await env.store.runs.listSessionRuns("alice", send.sessionId, 10))[0]!;
     assert.equal(run.skillVersionsJson, JSON.stringify({ "skill-a": "ver-a-1" }));
     const rawSnapshot = await env.store.runs.getRunSnapshot("alice", run.id);
     assert.equal(rawSnapshot.includes("ver-a-1"), false);
-    assert.equal(rawSnapshot.includes("LIVE_INSTRUCTIONS_V2"), false);
+    assert.equal(rawSnapshot.includes("LIVE_SUMMARY_V2"), false);
     assert.equal(rawSnapshot.includes("maxReadCallsPerRun"), false);
     assert.equal(rawSnapshot.includes("max_read_calls_per_run"), false);
 
@@ -1098,7 +1099,7 @@ test("scheduler resolves maxReadCallsPerRun and frozen skill versions across fir
     assert.equal(recovery[0]?.skillVersions, undefined);
     assert.equal(recoveryPolicy?.maxReadCallsPerRun, 3);
     assert.deepEqual(recoveryPolicy?.skillVersions, { "skill-a": "ver-a-1" });
-    assert.ok(recoveryPolicy?.systemPrompt?.includes("LIVE_INSTRUCTIONS_V2"));
+    assert.ok(recoveryPolicy?.systemPrompt?.includes("LIVE_SUMMARY_V2"));
   } finally {
     await env.close();
   }
@@ -1129,7 +1130,7 @@ test("scheduler resolves maxReadCallsPerRun and frozen skill versions across fir
         return {
           ...DEFAULT_PROFILE,
           skills: [
-            { id: "skill-a", name: "Skill A", version: "9", version_id: "live-ver-9", source: "user", instructions: "LIVE_ONLY" },
+            { id: "skill-a", name: "Skill A", version: "9", version_id: "live-ver-9", source: "user", summary: "LIVE_ONLY" },
           ],
         };
       },
@@ -1202,7 +1203,8 @@ test("scheduler end-to-end: skill.file.read pins, budget exhaustion and non-fata
               version: "1",
               version_id: "ver-a-1",
               source: "user",
-              instructions: "READ_THE_FILES",
+              summary: "READ_THE_FILES_SUMMARY",
+              entry_path: "SKILL.md",
               files: ["SKILL.md", "references/a.md"],
             },
           ],
@@ -1286,9 +1288,13 @@ test("scheduler end-to-end: skill.file.read pins, budget exhaustion and non-fata
     assert.equal(toolTexts[2]?.includes("read_calls_used=2"), true);
     assert.equal(toolTexts[2]?.includes("limit=2"), true);
     assert.equal(toolTexts[2]?.includes("remaining=0"), true);
-    assert.equal(fake.calls.modelStep[0]?.request.system?.includes("Readable files (use skill.file.read): SKILL.md, references/a.md"), true);
+    assert.equal(
+      fake.calls.modelStep[0]?.request.system?.includes("- Skill A (v1) [skill_id=skill-a, entry=SKILL.md]: READ_THE_FILES_SUMMARY"),
+      true,
+    );
+    assert.equal(fake.calls.modelStep[0]?.request.system?.includes("references/a.md"), false);
     const rawSnapshot = await env.store.runs.getRunSnapshot("alice", run.id);
-    assert.equal(rawSnapshot.includes("READ_THE_FILES"), false);
+    assert.equal(rawSnapshot.includes("READ_THE_FILES_SUMMARY"), false);
     assert.equal(rawSnapshot.includes("SKILL.md"), false);
     assert.equal(rawSnapshot.includes("ver-a-1"), false);
     await scheduler.stop();

@@ -105,7 +105,7 @@ test("normalizeProfile: max_read_calls_per_run defaults to 20 and is bounded to 
   }
 });
 
-test("normalizeProfile: skill version_id/files normalize fail-closed and sort unique relative paths", () => {
+test("normalizeProfile: skill version_id/summary/entry_path/files normalize fail-closed", () => {
   const normalized = normalizeProfile(
     makeProfile({
       skills: [
@@ -114,11 +114,12 @@ test("normalizeProfile: skill version_id/files normalize fail-closed and sort un
           name: "Skill One",
           version: "1.0",
           version_id: "ver_s1",
+          summary: "  Short guide  ",
+          entry_path: " SKILL.md ",
           source: "default",
-          instructions: "A",
           files: ["z.md", "a/b.md", "z.md", " a/b.md "],
         },
-        { id: "s2", name: "Skill Two", source: "user", instructions: "B" },
+        { id: "s2", name: "Skill Two", source: "user" },
       ],
     }),
   );
@@ -127,23 +128,31 @@ test("normalizeProfile: skill version_id/files normalize fail-closed and sort un
     name: "Skill One",
     version: "1.0",
     versionId: "ver_s1",
+    summary: "Short guide",
+    entryPath: "SKILL.md",
     files: ["a/b.md", "z.md"],
     source: "default",
-    instructions: "A",
   });
   assert.equal(normalized.skills[1]?.versionId, undefined);
+  assert.equal(normalized.skills[1]?.summary, undefined);
+  assert.equal(normalized.skills[1]?.entryPath, undefined);
   assert.deepEqual(normalized.skills[1]?.files, []);
 
   const invalid: Array<Record<string, unknown>> = [
-    { id: "s", name: "S", instructions: "x", version_id: "" },
-    { id: "s", name: "S", instructions: "x", version_id: 7 },
-    { id: "s", name: "S", instructions: "x", files: "a.md" },
-    { id: "s", name: "S", instructions: "x", files: ["/etc/passwd"] },
-    { id: "s", name: "S", instructions: "x", files: ["..\\secret"] },
-    { id: "s", name: "S", instructions: "x", files: ["a/../../b"] },
-    { id: "s", name: "S", instructions: "x", files: ["C:\\x"] },
-    { id: "s", name: "S", instructions: "x", files: [""] },
-    { id: "s", name: "S", instructions: "x", files: [7] },
+    { id: "s", name: "S", version_id: "" },
+    { id: "s", name: "S", version_id: 7 },
+    { id: "s", name: "S", summary: 7 },
+    { id: "s", name: "S", entry_path: 7 },
+    { id: "s", name: "S", entry_path: "/etc/passwd" },
+    { id: "s", name: "S", entry_path: "..\\secret" },
+    { id: "s", name: "S", entry_path: "a/../../b" },
+    { id: "s", name: "S", files: "a.md" },
+    { id: "s", name: "S", files: ["/etc/passwd"] },
+    { id: "s", name: "S", files: ["..\\secret"] },
+    { id: "s", name: "S", files: ["a/../../b"] },
+    { id: "s", name: "S", files: ["C:\\x"] },
+    { id: "s", name: "S", files: [""] },
+    { id: "s", name: "S", files: [7] },
   ];
   for (const skill of invalid) {
     assert.throws(

@@ -132,9 +132,10 @@ func TestAgentWorkerTools_SkillFileReadInvokePinAndReplay(t *testing.T) {
 		snap: skillsapi.ResolvedSkillsSnapshot{
 			Scope: skillsapi.DefaultScopePlatform,
 			Items: []skillsapi.ResolvedSkill{{
-				SkillID: "sk-1", Name: "Guide", VersionLabel: "v1", VersionID: "ver-1",
-				Files: []string{"refs/guide.md", "SKILL.md"}, Source: skillsapi.ResolvedSourceDefault,
-				Instructions: "Always be concise.",
+				SkillID: "sk-1", Name: "Guide", Summary: "Always be concise.", VersionLabel: "v1", VersionID: "ver-1",
+				EntryPath: "SKILL.md",
+				Files:     []string{"refs/guide.md", "SKILL.md"}, Source: skillsapi.ResolvedSourceDefault,
+				Instructions: "Full body must not be projected.",
 			}},
 		},
 		files: skillsapi.SaveSkillFilesResult{
@@ -157,12 +158,13 @@ func TestAgentWorkerTools_SkillFileReadInvokePinAndReplay(t *testing.T) {
 	}
 	var profileRaw struct {
 		Skills []struct {
-			ID           string   `json:"id"`
-			Version      string   `json:"version"`
-			VersionID    string   `json:"version_id"`
-			Files        []string `json:"files"`
-			Source       string   `json:"source"`
-			Instructions string   `json:"instructions"`
+			ID        string   `json:"id"`
+			Version   string   `json:"version"`
+			VersionID string   `json:"version_id"`
+			Summary   string   `json:"summary"`
+			EntryPath string   `json:"entry_path"`
+			Files     []string `json:"files"`
+			Source    string   `json:"source"`
 		} `json:"skills"`
 	}
 	profileRec := env.do(agentgateway.PlatformBasePath+"/profile", env.headers(agentWorkerTestOwner),
@@ -175,8 +177,9 @@ func TestAgentWorkerTools_SkillFileReadInvokePinAndReplay(t *testing.T) {
 	}
 	skillView := profileRaw.Skills[0]
 	if skillView.ID != "sk-1" || skillView.Version != "v1" || skillView.VersionID != "ver-1" ||
+		skillView.Summary != "Always be concise." || skillView.EntryPath != "SKILL.md" ||
 		!reflect.DeepEqual(skillView.Files, []string{"SKILL.md", "refs/guide.md"}) ||
-		skillView.Source != "default" || skillView.Instructions != "Always be concise." {
+		skillView.Source != "default" {
 		t.Fatalf("profile skill view = %+v", skillView)
 	}
 

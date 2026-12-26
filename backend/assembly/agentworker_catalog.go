@@ -318,13 +318,14 @@ type agentWorkerToolView struct {
 // agentWorkerSkillView projects one resolved skill into the internal platform
 // profile response consumed by the Node worker.
 type agentWorkerSkillView struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Version      string   `json:"version,omitempty"`
-	VersionID    string   `json:"version_id"`
-	Files        []string `json:"files"`
-	Source       string   `json:"source"`
-	Instructions string   `json:"instructions"`
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Version   string   `json:"version,omitempty"`
+	VersionID string   `json:"version_id"`
+	Summary   string   `json:"summary,omitempty"`
+	EntryPath string   `json:"entry_path,omitempty"`
+	Files     []string `json:"files"`
+	Source    string   `json:"source"`
 }
 
 type agentWorkerProfileResponse struct {
@@ -605,13 +606,14 @@ func (h *AgentWorkerPlatform) serveAgentWorkerProfile(w http.ResponseWriter, r *
 				name = id
 			}
 			skills = append(skills, agentWorkerSkillView{
-				ID:           id,
-				Name:         name,
-				Version:      strings.TrimSpace(item.VersionLabel),
-				VersionID:    strings.TrimSpace(item.VersionID),
-				Files:        agentWorkerSkillFiles(item.Files),
-				Source:       strings.TrimSpace(item.Source),
-				Instructions: item.Instructions,
+				ID:        id,
+				Name:      name,
+				Version:   strings.TrimSpace(item.VersionLabel),
+				VersionID: strings.TrimSpace(item.VersionID),
+				Summary:   strings.TrimSpace(item.Summary),
+				EntryPath: strings.TrimSpace(item.EntryPath),
+				Files:     agentWorkerSkillFiles(item.Files),
+				Source:    strings.TrimSpace(item.Source),
 			})
 		}
 	}
