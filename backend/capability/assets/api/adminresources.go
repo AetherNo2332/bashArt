@@ -117,8 +117,10 @@ type AdminResourceFilter struct {
 	Kind     string
 	Location string // "local" | "object_storage" | ""
 	State    string // "" | ResourceStateActive | ResourceStateTrashed
-	// Provider / Bucket / Status narrow by the migration 00075 fact columns.
-	// Empty matches everything. Status is one of the ResourceStatus* constants.
+	// Provider / Bucket narrow by the placement fact derived from the bound
+	// storage_locations snapshot; an unbound row keeps its frozen facts as a
+	// legacy fallback. Empty matches everything. Status is one of the
+	// ResourceStatus* constants.
 	Provider string
 	Bucket   string
 	Status   string
@@ -158,7 +160,8 @@ type AdminResourcePage struct {
 //   - PhysicalBytes: persisted bytes actually occupying backing storage
 //     (SUM(stored_bytes)); LocalBytes/RemoteBytes split PhysicalBytes by the
 //     recorded storage location.
-//   - ByProvider groups by the facts column provider; an empty provider degrades
+//   - ByProvider groups by the provider derived from the bound snapshot; an
+//     unbound row falls back to its frozen facts; an empty provider degrades
 //     to "local" when the location is local and "remote" otherwise, per the
 //     read-model derivation below.
 type AdminStorageStats struct {
@@ -166,8 +169,9 @@ type AdminStorageStats struct {
 	TotalStoredBytes int64
 	ByKind           []AdminResourceStat // Key = kind
 	ByLocation       []AdminResourceStat // Key = storage_location
-	// ByProvider groups by the facts column provider; an empty provider degrades
-	// to "local"/"remote" from the recorded location. It remains a read-model
+	// ByProvider groups by the snapshot-derived provider (facts are the legacy
+	// fallback for unbound rows); an empty provider degrades to
+	// "local"/"remote" from the recorded location. It remains a read-model
 	// derivation, not a provider registry.
 	ByProvider []AdminResourceStat
 	// ReadyCount mirrors ReadyResources (the ready-status head count).
