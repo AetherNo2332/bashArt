@@ -21,6 +21,7 @@ import (
 	textadapter "bashart/backend/capability/provider/text"
 	"bashart/backend/capability/task"
 	taskapi "bashart/backend/capability/task/api"
+	"bashart/backend/foundation/toolcatalog"
 )
 
 const (
@@ -60,6 +61,7 @@ type agentModelStepRunner struct {
 	channels    *channeladmin.Module
 	identity    *identity.Module
 	assets      *assets.Module
+	catalog     *toolcatalog.T
 	leaseTTL    time.Duration
 	execTimeout time.Duration
 	pollEvery   time.Duration
@@ -70,6 +72,10 @@ type agentModelStepRunner struct {
 }
 
 func newAgentModelStepRunner(w *Workbench) (*agentModelStepRunner, error) {
+	return newAgentModelStepRunnerWithCatalog(w, nil)
+}
+
+func newAgentModelStepRunnerWithCatalog(w *Workbench, catalog *toolcatalog.T) (*agentModelStepRunner, error) {
 	if w == nil || w.Task == nil || w.Provider == nil || w.Protocol == nil || w.ChannelAdmin == nil ||
 		w.Slice1 == nil || w.Slice1.Identity == nil || w.Slice1.Assets == nil {
 		return nil, errors.New("assembly: agent model-step runner requires Task, Identity, Assets, Provider, Protocol and ChannelAdmin")
@@ -77,8 +83,46 @@ func newAgentModelStepRunner(w *Workbench) (*agentModelStepRunner, error) {
 	return &agentModelStepRunner{
 		tasks: w.Task, provider: w.Provider, protocol: w.Protocol,
 		channels: w.ChannelAdmin, identity: w.Slice1.Identity, assets: w.Slice1.Assets,
+		catalog:  catalog,
 		leaseTTL: agentModelStepLeaseTTL, execTimeout: agentModelStepExecTimeout, pollEvery: agentModelStepPoll,
 	}, nil
+}
+
+// resolveModelStepTools projects frozen model-step tool names onto the live
+// tool catalog schemas expected by provider/text/internal/agent.go
+// (`resolved_tools`). Any requested tool missing from the catalog fails closed
+// so a model never receives a fabricated or truncated schema.
+func resolveModelStepTools(catalog *toolcatalog.T, names []string) ([]map[string]any, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	if catalog == nil {
+		return nil, errors.New("model-step tool catalog is not wired")
+	}
+	specs := catalog.Catalog()
+	byName := make(map[string]json.RawMessage, len(specs))
+	for _, spec := range specs {
+		byName[string(spec.Name)] = spec.InputSchema
+	}
+	out := make([]map[string]any, 0, len(names))
+	seen := make(map[string]bool, len(names))
+	for _, raw := range names {
+		name := strings.TrimSpace(raw)
+		if name == "" || seen[name] {
+			continue
+		}
+		schema, ok := byName[name]
+		if !ok {
+			return nil, errors.New("model-step requested unknown tool: " + name)
+		}
+		seen[name] = true
+		entry := map[string]any{"name": name}
+		if len(schema) > 0 {
+			entry["input_schema"] = json.RawMessage(schema)
+		}
+		out = append(out, entry)
+	}
+	return out, nil
 }
 
 // NewAgentModelStepRunner builds the real Go model-step port over an assembled
@@ -387,6 +431,15 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 		var requestMap map[string]any
 		if err := json.Unmarshal(input.Request, &requestMap); err != nil || requestMap == nil {
 			return r.failMalformedModelStep(ctx, lease, "frozen model-step request is malformed")
+		}
+		if len(request.Tools) > 0 {
+			resolvedTools, rerr := resolveModelStepTools(r.catalog, request.Tools)
+			if rerr != nil {
+				return r.failMalformedModelStep(ctx, lease, rerr.Error())
+			}
+			if len(resolvedTools) > 0 {
+				requestMap["resolved_tools"] = resolvedTools
+			}
 		}
 		agentContext := protocolapi.AgentRequestContext{
 			BaseURL: credentials.BaseURL, Model: plan.Model, Request: requestMap,

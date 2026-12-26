@@ -182,6 +182,7 @@ func AttachAgentWorker(p *Platform, deps PlatformDeps, cfg AgentWorkerWiringConf
 
 	execution, err := NewAgentWorkerExecutionHandler(AgentWorkerExecutionDeps{
 		Workbench: p.Workbench,
+		Catalog:   p.AgentToolCatalog(),
 		Config: AgentWorkerExecutionConfig{
 			PlatformToken:   cfg.PlatformToken,
 			DelegationKey:   cfg.DelegationKey,

@@ -10,6 +10,8 @@ import (
 
 	identityapi "bashart/backend/capability/identity/api"
 	taskapi "bashart/backend/capability/task/api"
+	"bashart/backend/foundation/toolapi"
+	"bashart/backend/foundation/toolcatalog"
 )
 
 // TestStoredModelStepResult_HasNoReasoningField pins the frozen B02 model-step
@@ -125,5 +127,45 @@ func TestResolveClaimOwnerPrincipal_CrossUser(t *testing.T) {
 	}
 	if _, err := resolveClaimOwnerPrincipal(context.Background(), caller, "", nil); err == nil {
 		t.Fatal("empty claimed user id unexpectedly succeeded")
+	}
+}
+
+type stubToolProvider struct {
+	specs []toolapi.Spec
+}
+
+func (s stubToolProvider) Tools() []toolapi.Spec { return s.specs }
+func (s stubToolProvider) Invoke(context.Context, toolapi.Call) (toolapi.Result, error) {
+	return toolapi.Result{}, nil
+}
+
+func TestResolveModelStepTools(t *testing.T) {
+	if got, err := resolveModelStepTools(nil, nil); err != nil || len(got) != 0 {
+		t.Fatalf("empty tools = (%v, %v), want empty nil error", got, err)
+	}
+	if _, err := resolveModelStepTools(nil, []string{"skill.file.read"}); err == nil {
+		t.Fatal("expected error when catalog is nil for non-empty tools")
+	}
+	cat, err := toolcatalog.New(toolcatalog.Deps{
+		Providers: []toolapi.Provider{
+			stubToolProvider{specs: []toolapi.Spec{{
+				Name:        "skill.file.read",
+				Version:     1,
+				InputSchema: json.RawMessage(`{"type":"object","required":["skill_id","path"]}`),
+			}}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("toolcatalog.New: %v", err)
+	}
+	resolved, err := resolveModelStepTools(cat, []string{"skill.file.read", "skill.file.read"})
+	if err != nil {
+		t.Fatalf("resolveModelStepTools: %v", err)
+	}
+	if len(resolved) != 1 || resolved[0]["name"] != "skill.file.read" {
+		t.Fatalf("resolved = %#v, want single skill.file.read", resolved)
+	}
+	if _, err := resolveModelStepTools(cat, []string{"missing.tool"}); err == nil {
+		t.Fatal("expected error for unknown tool")
 	}
 }
