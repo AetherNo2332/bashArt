@@ -249,7 +249,7 @@ func (t *T) grant(ctx context.Context, cmd api.WalletCommand) (Result, error) {
 	if cmd.Microcredits == 0 {
 		return Result{}, internal.Invalid("wallet: grant amount must not be zero")
 	}
-	if err := internal.ValidateSignedMicrocredits(cmd.Microcredits); err != nil {
+	if err := internal.ValidateGrantMicrocredits(cmd.Microcredits); err != nil {
 		return Result{}, internal.Invalid("wallet: grant amount: %v", err)
 	}
 	entryType := internal.EntryTypeAdminGrant

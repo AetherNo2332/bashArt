@@ -1311,6 +1311,34 @@ func TestAdminQueryOrder_FailsClosedWhenProviderUnavailable(t *testing.T) {
 	}
 }
 
+// TestAdminQueryOrder_UnknownToProviderLeavesOrderPending proves the provider's
+// empty "does not know this order" answer is a no-op: the pending order stays
+// pending with its stock, and no credit, close or audit entry is written.
+func TestAdminQueryOrder_UnknownToProviderLeavesOrderPending(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.seedProduct(t, "credits-100", 10, true)
+	order := h.seedOrder(t, "order-1", "u1", "credits-100", "pending", h.now)
+	h.calls.reset()
+
+	settled, err := h.t.AdminQueryOrder(ctx, "admin-1", order.ID)
+	if err != nil {
+		t.Fatalf("admin query: %v", err)
+	}
+	if settled.Status != "pending" || !settled.StockReserved {
+		t.Fatalf("settled = %+v, want pending with stock reserved", settled)
+	}
+	if current := h.payments.orders[order.ID]; current.Status != "pending" || !current.StockReserved {
+		t.Fatalf("order = %+v, want pending with stock reserved", current)
+	}
+	if h.audit.count() != 0 || h.creditor.calls != 0 || h.gateway.closeCalls != 0 {
+		t.Fatalf("audit=%d credits=%d close=%d, want none", h.audit.count(), h.creditor.calls, h.gateway.closeCalls)
+	}
+	if got := h.calls.snapshot(); !reflect.DeepEqual(got, []string{"gateway.query"}) {
+		t.Fatalf("call order = %v, want only gateway.query", got)
+	}
+}
+
 // TestAdminQueryOrder_UnknownOrderIsNotFound proves an unknown identity is
 // reported before the provider is asked.
 func TestAdminQueryOrder_UnknownOrderIsNotFound(t *testing.T) {

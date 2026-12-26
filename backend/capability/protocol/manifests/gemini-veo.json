@@ -1,0 +1,66 @@
+{
+  "apiVersion": "bashart.protocol/v1",
+  "id": "gemini-veo",
+  "version": "2.0.0",
+  "name": "Google Gemini Veo",
+  "vendor": "Google",
+  "description": "Gemini Veo 长运行视频生成 predictLongRunning 协议插件。",
+  "categories": ["video"],
+  "scopes": ["admin.system-channel", "user.custom-channel", "canvas", "creation", "agent"],
+  "enabled": true,
+  "capabilities": {
+    "video": {
+      "ratios": {
+        "control": "select",
+        "kind": "ratio",
+        "values": ["16:9", "9:16", "1:1", "4:3", "3:4"],
+        "default": "16:9"
+      },
+      "resolutions": {
+        "control": "select",
+        "kind": "resolution",
+        "values": ["720p", "1080p"],
+        "default": "720p"
+      },
+      "durations": {
+        "control": "number",
+        "kind": "duration",
+        "min": 1,
+        "max": 15,
+        "step": 1,
+        "default": 8
+      },
+      "references": {
+        "promptMaxChars": {"control": "number", "kind": "reference", "min": 0, "max": 8000, "step": 1, "default": 8000},
+        "maxImages": {"control": "number", "kind": "reference", "min": 0, "max": 1, "default": 1},
+        "maxImageBytes": {"control": "number", "kind": "reference", "min": 0, "max": 31457280, "default": 31457280},
+        "maxVideos": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxAudios": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0}
+      }
+    }
+  },
+  "create": {
+    "method": "POST",
+    "path": "/v1beta/models/{{model}}:predictLongRunning",
+    "body": {
+      "instances": [
+        {
+          "prompt": {"$ref": "request.prompt"},
+          "image": {"$omitEmpty": {"$map": {
+            "from": {"$sortByOrder": {"$ref": "request.images"}},
+            "as": "media",
+            "in": {"fileData": {"fileUri": {"$ref": "media.value"}}}
+          }}}
+        }
+      ]
+    }
+  },
+  "poll": {"method": "GET", "path": "/v1beta/{{task_id}}"},
+  "response": {
+    "taskIdPaths": ["name", "taskId", "id"],
+    "statusPaths": ["done"],
+    "statusMap": {"true": "succeeded", "false": "processing"},
+    "videosPaths": ["response.generateVideoResponse.generatedSamples", "response.generatedVideos", "response.videos", "response.video.url"],
+    "messagePaths": ["error.message", "message"]
+  }
+}

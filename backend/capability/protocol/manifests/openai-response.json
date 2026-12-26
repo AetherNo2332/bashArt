@@ -1,0 +1,49 @@
+{
+  "apiVersion": "bashart.protocol/v1",
+  "id": "openai-response",
+  "version": "2.0.0",
+  "name": "OpenAI Responses",
+  "vendor": "OpenAI",
+  "description": "OpenAI Responses 独立请求协议插件。",
+  "categories": ["text"],
+  "scopes": ["admin.system-channel", "user.custom-channel", "canvas", "creation", "agent"],
+  "enabled": true,
+  "capabilities": {
+    "text": {
+      "references": {
+        "promptMaxChars": {"control": "number", "kind": "reference", "min": 0, "max": 32000, "step": 1, "default": 32000},
+        "maxImages": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxImageBytes": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxVideos": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxVideoBytes": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0}
+      },
+      "parameters": {
+        "temperature": {"control": "number", "kind": "parameter"},
+        "top_p": {"control": "number", "kind": "parameter"},
+        "maxOutputTokens": {"control": "number", "kind": "parameter", "min": 1, "step": 1, "default": 16384},
+        "stream": {"control": "switch", "kind": "parameter", "default": false},
+        "tools": {"control": "switch", "kind": "parameter", "default": false}
+      }
+    }
+  },
+  "create": {
+    "method": "POST",
+    "path": "/responses",
+    "body": {
+      "model": {"$ref": "request.model"},
+      "instructions": {"$omitEmpty": {"$ref": "request.instructions"}},
+      "input": [
+        {"role": "system", "content": {"$ref": "request.instructions"}},
+        {"role": "user", "content": {"$ref": "request.prompt"}}
+      ],
+      "max_output_tokens": {"$omitEmpty": {"$coalesce": [{"$ref": "request.extra.max_output_tokens"}, {"$ref": "request.providerOptions.openai-response.max_output_tokens"}]}},
+      "stream": false
+    }
+  },
+  "poll": {"method": "POST", "path": "/responses"},
+  "response": {
+    "textPaths": ["output_text", "output.0.content.0.text"],
+    "usagePath": "usage",
+    "messagePaths": ["error.message", "message"]
+  }
+}

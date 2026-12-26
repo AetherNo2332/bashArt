@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/billing/api"
+	"bashart/backend/capability/billing/pricing"
 )
 
 // Entry types written by this capability. They are the vocabulary of the
@@ -275,31 +276,11 @@ func ValidateBonusCredit(req api.BonusCreditRequest) error {
 	return nil
 }
 
-// ValidateNonNegativeMicrocredits rejects a negative microcredit amount (redeem
-// batch amount, top-up): negative values and values above api.MaxMicrocredits
-// fail closed with a classified error instead of being silently truncated or
-// wrapped.
-func ValidateNonNegativeMicrocredits(amount int64) error {
-	switch {
-	case amount < 0:
-		return Invalid("wallet: microcredit amount must be >= 0")
-	case amount > api.MaxMicrocredits:
-		return Invalid("wallet: microcredit amount %d is above the %d ceiling", amount, api.MaxMicrocredits)
-	}
-	return nil
-}
-
-// ValidateSignedMicrocredits validates a signed grant / dock amount inside the
-// symmetric [-api.MaxMicrocredits, api.MaxMicrocredits] range. math.MinInt64 has
-// no symmetric positive counterpart and fails closed instead of wrapping.
-func ValidateSignedMicrocredits(amount int64) error {
-	switch {
-	case amount > api.MaxMicrocredits:
-		return Invalid("wallet: microcredit amount %d is above the %d ceiling", amount, api.MaxMicrocredits)
-	case amount < -api.MaxMicrocredits:
-		return Invalid("wallet: microcredit amount %d is below the -%d floor", amount, api.MaxMicrocredits)
-	}
-	return nil
+// ValidateGrantMicrocredits validates a signed grant / dock amount against the
+// pricing facade's shared symmetric bounds. The facade delegates here so it
+// never takes a sibling pricing import; internal may import pricing.
+func ValidateGrantMicrocredits(amount int64) error {
+	return pricing.CheckSignedMicrocredits(amount)
 }
 
 // ValidateBatch applies the redeem-batch bounds: 1..5000 codes, positive value.
@@ -313,7 +294,7 @@ func ValidateBatch(count int, amount int64) error {
 	if amount <= 0 {
 		return Invalid("wallet: batch amount must be positive")
 	}
-	if err := ValidateNonNegativeMicrocredits(amount); err != nil {
+	if err := pricing.CheckNonNegativeMicrocredits(amount); err != nil {
 		return Invalid("wallet: batch amount: %v", err)
 	}
 	return nil

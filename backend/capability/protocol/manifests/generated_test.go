@@ -16,8 +16,8 @@ func TestGeneratedDocumentsMatchDiskDeclarations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("glob declarations: %v", err)
 	}
-	if len(files) != 8 {
-		t.Fatalf("declaration files = %d, want 8", len(files))
+	if len(files) != 16 {
+		t.Fatalf("declaration files = %d, want 16", len(files))
 	}
 	sort.Strings(files)
 

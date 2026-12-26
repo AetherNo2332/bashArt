@@ -32,8 +32,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if len(files) != 8 {
-		return fmt.Errorf("gen: want 8 declaration files, found %d", len(files))
+	if len(files) != 16 {
+		return fmt.Errorf("gen: want 16 declaration files, found %d", len(files))
 	}
 	sort.Strings(files)
 

@@ -1,0 +1,87 @@
+{
+  "apiVersion": "bashart.protocol/v1",
+  "id": "volcengine-ark-video",
+  "version": "2.0.0",
+  "name": "Volcengine Ark Video",
+  "vendor": "Volcengine Ark",
+  "description": "火山引擎 Ark contents/generations 视频任务协议插件。",
+  "categories": ["video"],
+  "scopes": ["admin.system-channel", "user.custom-channel", "canvas", "creation", "agent"],
+  "enabled": true,
+  "capabilities": {
+    "video": {
+      "ratios": {
+        "control": "select",
+        "kind": "ratio",
+        "values": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "default": "16:9"
+      },
+      "resolutions": {
+        "control": "select",
+        "kind": "resolution",
+        "values": ["480p", "720p", "1080p"],
+        "default": "720p"
+      },
+      "durations": {
+        "control": "number",
+        "kind": "duration",
+        "min": 1,
+        "max": 15,
+        "step": 1,
+        "default": 5
+      },
+      "references": {
+        "promptMaxChars": {"control": "number", "kind": "reference", "min": 0, "max": 8000, "step": 1, "default": 8000},
+        "minImages": {"control": "number", "kind": "reference", "min": 0, "max": 9, "default": 0},
+        "maxImages": {"control": "number", "kind": "reference", "min": 0, "max": 9, "default": 9},
+        "maxVideos": {"control": "number", "kind": "reference", "min": 0, "max": 3, "default": 3},
+        "maxAudios": {"control": "number", "kind": "reference", "min": 0, "max": 3, "default": 3},
+        "maxImageBytes": {"control": "number", "kind": "reference", "min": 0, "max": 31457280, "default": 31457280}
+      },
+      "parameters": {
+        "generateAudio": {"control": "switch", "kind": "parameter", "default": false},
+        "watermark": {"control": "switch", "kind": "parameter", "default": false}
+      }
+    }
+  },
+  "create": {
+    "method": "POST",
+    "path": "/api/v3/contents/generations/tasks",
+    "body": {
+      "model": {"$ref": "request.model"},
+      "content": {"$concatArrays": [
+        [{"type": "text", "text": {"$ref": "request.prompt"}}],
+        {"$map": {
+          "from": {"$sortByOrder": {"$ref": "request.images"}},
+          "as": "media",
+          "in": {"type": "image_url", "image_url": {"url": {"$ref": "media.value"}}, "role": {"$coalesce": [{"$ref": "media.role"}, "reference_image"]}}
+        }},
+        {"$map": {
+          "from": {"$sortByOrder": {"$ref": "request.videos"}},
+          "as": "media",
+          "in": {"type": "video_url", "video_url": {"url": {"$ref": "media.value"}}, "role": {"$coalesce": [{"$ref": "media.role"}, "reference_video"]}}
+        }},
+        {"$map": {
+          "from": {"$sortByOrder": {"$ref": "request.audios"}},
+          "as": "media",
+          "in": {"type": "audio_url", "audio_url": {"url": {"$ref": "media.value"}}, "role": {"$coalesce": [{"$ref": "media.role"}, "reference_audio"]}}
+        }}
+      ]},
+      "ratio": {"$coalesce": [{"$ref": "request.aspectRatio"}, "16:9"]},
+      "resolution": {"$coalesce": [{"$ref": "request.resolution"}, "720p"]},
+      "duration": {"$if": {"condition": {"$gt": [{"$ref": "request.duration"}, 0]}, "then": {"$ref": "request.duration"}, "else": 5}},
+      "generate_audio": {"$ref": "request.generateAudio"},
+      "watermark": {"$ref": "request.watermark"}
+    }
+  },
+  "poll": {"method": "GET", "path": "/api/v3/contents/generations/tasks/{{task_id}}"},
+  "cancel": {"method": "DELETE", "path": "/api/v3/contents/generations/tasks/{{task_id}}"},
+  "response": {
+    "statusMap": {"queued": "pending", "running": "processing", "processing": "processing", "succeeded": "succeeded", "completed": "succeeded", "failed": "failed", "cancelled": "cancelled"},
+    "taskIdPaths": ["id", "task_id", "data.id", "data.task_id"],
+    "statusPaths": ["status", "data.status"],
+    "videosPaths": ["content.video_url", "video_url", "output.video_url", "data.video_url", "data.video", "video_url"],
+    "messagePaths": ["error.message", "message", "fail_reason", "data.fail_reason", "data.error.message"],
+    "usagePath": "usage"
+  }
+}
