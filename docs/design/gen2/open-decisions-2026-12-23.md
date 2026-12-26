@@ -722,6 +722,41 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 
 ---
 
+## OD-2026-12-23-19 · 波 1 施工回报：billing 金额边界校验 helper 的归属与去重（pricing / wallet 各一份；是否上移 `foundation/`）——待裁定
+
+- **事项**：A5-04 金额 `int64` 上限与边界校验的落点。§7.2 选项 A 字面写「金额语义（非负 + 上限）由 billing 能力包在 `api/` 收口」，但波 1 施工中 `G1` 禁 `api/` 导出函数、`G5 DAG` 仅登记 `order→pricing` 边（无 `wallet→pricing` 边），校验最终落在 `billing/pricing` 与 `billing/wallet/internal` 两处各一份。需裁定 helper 的唯一归属。
+- **现象 / 证据（逐条实读，2026-12-27）**：
+  - `backend/capability/billing/api/money.go:18` — `const MaxMicrocredits = math.MaxInt64`（上限常量落 `api/`，无导出函数，符合 G1）。
+  - `backend/capability/billing/pricing/pricing.go:98,103` — `CheckNonNegativeMicrocredits` / `CheckSignedMicrocredits` 门面转发，实现 `billing/pricing/internal/logic.go:118,132`。
+  - `backend/capability/billing/wallet/internal/logic.go:282,295` — 同名语义另一份 `ValidateNonNegativeMicrocredits` / `ValidateSignedMicrocredits`。
+  - 施工偏离来源：`adapter-contract-alignment-2026-12-25.md` §7.2（L95、L103）；提交 `f59bed513`（波 1 billing 槽回报）。
+- **候选口径（并列，不预设）**：
+  - A 维持两轴各一份：边界校验贴各自入口（pricing 计价结果 / wallet 入账），不改 DAG、不动 `api/`。
+  - B 上移 `foundation/` 纯值包（如 `foundation/money`）：单份 checked 算术 + 边界校验，billing 各轴共享；需新增 `foundation` 包并评审「纯值词汇可下沉」边界（§3.3 / §5）。
+  - C 登记 `billing wallet → pricing` 边（`backend/scripts/arch/dag.txt`），wallet 复用 `pricing` 已导出校验，删本包重复实现。
+- **倾向**：倾向 C（同包内已有公开校验，登记一条 DAG 边即可去重，不新增 `foundation` 包、不在 `api/` 导出函数）；须 billing owner 与集成面拍板人确认。
+- **当前阻塞了哪批施工**：无施工阻塞；仅重复实现 / 债务消项待口径。移交登记见 `admin-handoff-2026-12-24.md` H-FOLLOW-13。
+- **结项条件**：拍板后按口径收敛为单份实现，`go test ./capability/billing/... -count=1` 与 `go run ./scripts/arch --quiet` 绿；本条移入拍板文档。
+- **关联提交**：`f59bed513`（billing 契约 + 上限常量 + 边界校验）。
+
+## OD-2026-12-23-20 · 波 1 施工回报：`runtime_policy` 退场后策略键「只登记不执行」的残余口径（R-06）——待裁定
+
+- **事项**：OD-13 收口（`runtime_policy` 聚合键退场、`runtime-policy-allowlist.txt` 为空，`7ce653664`）之后，哪些策略键保留为正式策略并须有执行点、哪些属「只登记不执行」，尚无书面口径。销项核对记 R-06「待确认」。
+- **现象 / 证据（逐条实读，2026-12-27）**：
+  - `backend/capability/identity/rate_policy_test.go:117,189` — `email_code_per_hour` / `login_ip_per_ten_minutes` 已有执行点与专项测试（`identity/module.go:59,592,701` 引用）；已有消费与测试。
+  - `backend/capability/task/api/policy.go:50` — `ActiveTaskLimit int json:"active_task_limit"`（常量 `:24-26`）；执行点消费待复核。
+  - `backend/capability/assets/**` 内未搜到 policy reader / 策略消费引用（2026-12-27 实读；assets 运行时消费待核）。
+- **候选口径（并列，不预设）**：
+  - A 三处均保留为正式策略并确认 / 补齐执行点（identity 转「已收口」，task、assets 补执行点或补证）。
+  - B 只登记不执行者在策略目录 / 注释显式标注「只登记不执行」，不删除、不补执行点。
+  - C 逐键裁决：identity 两键按证据转已收口；task `active_task_limit` 与 assets 运行时消费先复核后分别定。
+- **倾向**：倾向 C（identity 两键已有执行点测试，不重复开施工；task / assets 待 owner 复核后裁定）；须用户 / 对应 owner 确认。
+- **当前阻塞了哪批施工**：无施工阻塞（R-06 为待确认清理项）。移交登记见 `admin-handoff-2026-12-24.md` H-FOLLOW-12。
+- **结项条件**：每个保留键有执行点或书面标注「只登记不执行」，或键被删除；OD-13 台账同步。
+- **关联提交**：`7ce653664`（`runtime-policy-allowlist.txt` 清空）；`open-decisions-2026-12-23.md` OD-13 已结项记录。
+
+---
+
 ## 附：本文与既有台账的关系
 
 - 本文**只收跨域未决项**；canvas 域内轴散居类债务在 `technical-debt-ledger.md`（DEBT-CANVAS-AX-01 ~ AX-05），跨端清单台账在 `declaration-ledger.md`，拍板范式在 `debt-rulings-2026-12-21.md`。**互不重叠、不复制。**
