@@ -103,6 +103,10 @@ type Command struct {
 	// Quantity is the persisted billable usage count (image count for fixed
 	// image); 0 means unknown and is not defaulted to 1.
 	Quantity int64
+	// Resolution and VideoSeconds are request-side selector facts carried to the
+	// cost source for tier matching only; they are not persisted on the order.
+	Resolution   string
+	VideoSeconds int64
 	// IdempotencyKey is the reserve key for Kind "reserve", the caller's
 	// whole-refund key for Kind "refund", and the recovery reference key for
 	// Kind "restore-charge" / "waive".
@@ -131,6 +135,10 @@ type Command struct {
 	CachedTokens         int64
 	CacheWriteTokens     int64
 	ActualDurationMillis int64
+	// ActualQuantity is the settled actual delivered billable quantity (image
+	// count for fixed image); 0 leaves the order's stored ActualQuantity
+	// unchanged. It only corrects the fixed image cost quantity.
+	ActualQuantity int64
 	// HasDeclaredActual marks the operator-declared AdminResolve settle path:
 	// the amount in DeclaredActual is used instead of computing from usage.
 	HasDeclaredActual bool
@@ -321,6 +329,8 @@ func (t *T) reserve(ctx context.Context, cmd Command) (api.Order, error) {
 			LogicalModelID:   cmd.LogicalModelID,
 			ChannelID:        cmd.ChannelID,
 			ChannelModelID:   cmd.ChannelModelID,
+			Resolution:       cmd.Resolution,
+			VideoSeconds:     cmd.VideoSeconds,
 		})
 		if err != nil {
 			return api.Order{}, internal.StoreError(err)
@@ -414,6 +424,7 @@ func (t *T) settle(ctx context.Context, cmd Command) (api.Order, error) {
 			CachedTokens:         cmd.CachedTokens,
 			CacheWriteTokens:     cmd.CacheWriteTokens,
 			ActualDurationMillis: cmd.ActualDurationMillis,
+			Quantity:             cmd.ActualQuantity,
 		})
 	}
 	if err != nil {
@@ -452,6 +463,12 @@ func (t *T) settle(ctx context.Context, cmd Command) (api.Order, error) {
 	updated.SettledAt = now
 	updated.UpdatedAt = now
 	updated.RefundedMicrocredits.Add(&current.RefundedMicrocredits, &plan.Refund)
+	// A positive reported actual quantity corrects the fixed image cost fact;
+	// 0 leaves the stored ActualQuantity (and the reserve-frozen Quantity)
+	// untouched.
+	if cmd.ActualQuantity > 0 {
+		updated.ActualQuantity = cmd.ActualQuantity
+	}
 	if cmd.HasDeclaredActual {
 		// An operator-declared amount is not backed by measured usage: mark the
 		// usage snapshot untrusted so no reader mistakes the zero usage columns

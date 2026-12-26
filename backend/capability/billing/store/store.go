@@ -383,7 +383,7 @@ func (s *S) insertOrder(ctx context.Context, db tx.Tx, order api.Order) (int64, 
 	}
 	return db.Exec(ctx, s.sql(insertOrderSQL),
 		order.ID, order.UserID, order.Capability, order.ModelKey, order.LogicalModelID,
-		order.ChannelID, order.ChannelModelID, order.Quantity, order.Status,
+		order.ChannelID, order.ChannelModelID, order.Quantity, order.ActualQuantity, order.Status,
 		order.BillingMode, sqldb.BoolArg(order.UsageAvailable, sqldb.DialectOf(s.db)),
 		order.MultiplierBPS,
 		sqldb.BoolArg(order.ChargeLimitSet, sqldb.DialectOf(s.db)), limit, reserved,
@@ -497,7 +497,7 @@ func (s *S) updateOrder(ctx context.Context, db tx.Tx, order api.Order, expected
 		return 0, err
 	}
 	return db.Exec(ctx, s.sql(updateOrderSQL),
-		order.Status, order.BillingMode, sqldb.BoolArg(order.UsageAvailable, sqldb.DialectOf(s.db)),
+		order.Status, order.ActualQuantity, order.BillingMode, sqldb.BoolArg(order.UsageAvailable, sqldb.DialectOf(s.db)),
 		actual, refunded,
 		order.InputTokens, order.OutputTokens, order.CachedTokens, order.CacheWriteTokens, order.ActualDurationMillis,
 		order.ProviderReqID, order.UncertainReason, order.RefundIdempotencyKey,
@@ -841,7 +841,7 @@ func scanOrderRow(rows Rows) (api.Order, error) {
 	)
 	if err := rows.Scan(
 		&order.ID, &order.UserID, &order.Capability, &order.ModelKey, &order.LogicalModelID,
-		&order.ChannelID, &order.ChannelModelID, &order.Quantity, &order.Status,
+		&order.ChannelID, &order.ChannelModelID, &order.Quantity, &order.ActualQuantity, &order.Status,
 		&order.BillingMode, &usageAvailable, &order.MultiplierBPS,
 		&chargeLimitSet, &limit, &reserved, &actual, &refunded,
 		&order.InputTokens, &order.OutputTokens, &order.CachedTokens, &order.CacheWriteTokens, &order.ActualDurationMillis,
@@ -931,7 +931,7 @@ const (
 	available_delta_microcredits, reserved_delta_microcredits FROM credit_ledger_entries`
 
 	insertOrderSQL = `INSERT INTO billing_orders
-	(id, user_id, capability, model_key, logical_model_id, channel_id, channel_model_id, quantity, status, billing_mode, usage_available, multiplier_basis_points,
+	(id, user_id, capability, model_key, logical_model_id, channel_id, channel_model_id, quantity, actual_quantity, status, billing_mode, usage_available, multiplier_basis_points,
 	 charge_limit_set, charge_limit_microcredits, reserved_microcredits,
 	 provider_req_id, idempotency_key, uncertain_reason, refund_idempotency_key,
 	 price_tier_id, price_tier_version, user_group, price_currency, currency_rate_microcredits,
@@ -942,10 +942,10 @@ const (
 	 cost_cache_write_token_price_microcredits, cost_unit_price_microcredits, cost_currency, cost_currency_rate_microcredits,
 	 input_tokens, output_tokens, cached_tokens, cache_write_tokens, actual_duration_ms,
 	 created_at, updated_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT (user_id, idempotency_key) WHERE idempotency_key <> '' DO NOTHING`
 
-	selectOrderSQL = `SELECT id, user_id, capability, model_key, logical_model_id, channel_id, channel_model_id, quantity, status, billing_mode, usage_available,
+	selectOrderSQL = `SELECT id, user_id, capability, model_key, logical_model_id, channel_id, channel_model_id, quantity, actual_quantity, status, billing_mode, usage_available,
 	multiplier_basis_points, charge_limit_set, charge_limit_microcredits, reserved_microcredits,
 	actual_microcredits, refunded_microcredits,
 	input_tokens, output_tokens, cached_tokens, cache_write_tokens, actual_duration_ms,
@@ -959,7 +959,7 @@ const (
 	COALESCE(started_at, ''), COALESCE(settled_at, ''), COALESCE(refunded_at, ''),
 	created_at, updated_at FROM billing_orders`
 
-	updateOrderSQL = `UPDATE billing_orders SET status = ?, billing_mode = ?, usage_available = ?,
+	updateOrderSQL = `UPDATE billing_orders SET status = ?, actual_quantity = ?, billing_mode = ?, usage_available = ?,
 	actual_microcredits = ?, refunded_microcredits = ?,
 	input_tokens = ?, output_tokens = ?, cached_tokens = ?, cache_write_tokens = ?, actual_duration_ms = ?,
 	provider_req_id = ?, uncertain_reason = ?, refund_idempotency_key = ?,

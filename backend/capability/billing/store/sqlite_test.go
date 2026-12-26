@@ -500,6 +500,84 @@ func TestSQLite_OrderModelRouteFactsRoundTrip(t *testing.T) {
 	}
 }
 
+// TestSQLite_OrderActualQuantityRoundTrip pins the settle-reported actual
+// quantity: it inserts, reads back, and updates through the store, and a legacy
+// row seeded without the column reads back the 0 default.
+func TestSQLite_OrderActualQuantityRoundTrip(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	order := api.Order{
+		ID:                   "aq1",
+		UserID:               "u1",
+		Capability:           "image",
+		Status:               "reserved",
+		BillingMode:          "fixed",
+		Quantity:             3,
+		ActualQuantity:       2,
+		ReservedMicrocredits: bigOf(300),
+		ActualMicrocredits:   bigOf(0),
+		IdempotencyKey:       "k1",
+		CreatedAt:            fixedAt,
+		UpdatedAt:            fixedAt,
+	}
+	stored, created, err := s.Insert(ctx, order)
+	if err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	if !created {
+		t.Fatal("insert was not created")
+	}
+	if stored.ActualQuantity != 2 {
+		t.Fatalf("inserted ActualQuantity = %d, want 2", stored.ActualQuantity)
+	}
+	loaded, err := s.Get(ctx, "aq1")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if loaded.Quantity != 3 || loaded.ActualQuantity != 2 {
+		t.Fatalf("loaded = quantity %d actual %d, want 3/2", loaded.Quantity, loaded.ActualQuantity)
+	}
+	if got := intValue(t, db, "SELECT actual_quantity FROM billing_orders WHERE id = ?", "aq1"); got != 2 {
+		t.Fatalf("raw actual_quantity = %d, want 2", got)
+	}
+
+	// The settle-path update rewrites the stored actual quantity.
+	settled := loaded
+	settled.Status = "settled"
+	settled.ActualMicrocredits = bigOf(600)
+	settled.ActualQuantity = 4
+	settled.SettledAt = fixedAt.Add(time.Minute)
+	settled.UpdatedAt = fixedAt.Add(time.Minute)
+	updated, err := s.Update(ctx, settled, "reserved")
+	if err != nil {
+		t.Fatalf("settle update: %v", err)
+	}
+	if updated.ActualQuantity != 4 {
+		t.Fatalf("updated ActualQuantity = %d, want 4", updated.ActualQuantity)
+	}
+	if got := intValue(t, db, "SELECT actual_quantity FROM billing_orders WHERE id = ?", "aq1"); got != 4 {
+		t.Fatalf("raw actual_quantity after update = %d, want 4", got)
+	}
+
+	// A legacy row seeded without the new column defaults to 0.
+	seed(t, db, `INSERT INTO billing_orders
+		(id, user_id, capability, status, multiplier_basis_points, charge_limit_set,
+		 charge_limit_microcredits, reserved_microcredits, actual_microcredits, refunded_microcredits,
+		 created_at, updated_at)
+		VALUES ('legacy-aq','u1','image','reserved',10000,FALSE,0,300,0,0,?,?)`,
+		queryTime(fixedAt), queryTime(fixedAt))
+	legacy, err := s.Get(ctx, "legacy-aq")
+	if err != nil {
+		t.Fatalf("get legacy: %v", err)
+	}
+	if legacy.ActualQuantity != 0 {
+		t.Fatalf("legacy ActualQuantity = %d, want 0 default", legacy.ActualQuantity)
+	}
+	if got := intValue(t, db, "SELECT actual_quantity FROM billing_orders WHERE id = ?", "legacy-aq"); got != 0 {
+		t.Fatalf("raw legacy actual_quantity = %d, want 0", got)
+	}
+}
+
 // TestSQLite_OrdersUpdateIsStatusGuarded is the conditional update: a stale
 // expectation is ErrIllegalTransition and leaves the row byte-identical.
 func TestSQLite_OrdersUpdateIsStatusGuarded(t *testing.T) {

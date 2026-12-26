@@ -204,6 +204,115 @@ func TestFixedCost_ImageKnownUsesQuantity(t *testing.T) {
 	}
 }
 
+// TestFixedCost_ImageActualQuantityTakesPriority pins that the settle-reported
+// ActualQuantity wins over the reserve-frozen Quantity when both are present.
+func TestFixedCost_ImageActualQuantityTakesPriority(t *testing.T) {
+	o := settledOrder()
+	o.Capability = "image"
+	o.BillingMode = "fixed"
+	o.Quantity = 3
+	o.ActualQuantity = 2
+	o.CostUnitPriceMicrocredits = bi(300)
+
+	cost, known := fixedCost(o)
+	if !known {
+		t.Fatalf("image fixed cost unknown, want known")
+	}
+	if cost.Cmp(bi(600)) != 0 {
+		t.Fatalf("image fixed cost = %s, want 600 (actual 2 x 300)", cost)
+	}
+}
+
+// TestFixedCost_ImageFallsBackToQuantity pins that an absent ActualQuantity
+// (0) falls back to the reserve-frozen Quantity rather than failing closed.
+func TestFixedCost_ImageFallsBackToQuantity(t *testing.T) {
+	o := settledOrder()
+	o.Capability = "image"
+	o.BillingMode = "fixed"
+	o.Quantity = 3
+	o.ActualQuantity = 0
+	o.CostUnitPriceMicrocredits = bi(300)
+
+	cost, known := fixedCost(o)
+	if !known {
+		t.Fatalf("image fixed cost unknown, want known")
+	}
+	if cost.Cmp(bi(900)) != 0 {
+		t.Fatalf("image fixed cost = %s, want 900 (fallback quantity 3 x 300)", cost)
+	}
+}
+
+// TestFixedCost_ImageBothZeroIsUnknown pins that an image fixed order with
+// neither quantity fact is unknown-cost: 0 must not stand in for one image.
+func TestFixedCost_ImageBothZeroIsUnknown(t *testing.T) {
+	o := settledOrder()
+	o.Capability = "image"
+	o.BillingMode = "fixed"
+	o.Quantity = 0
+	o.ActualQuantity = 0
+	o.CostUnitPriceMicrocredits = bi(300)
+
+	if cost, known := fixedCost(o); known || cost != nil {
+		t.Fatalf("image fixed cost = %v/%v, want unknown", cost, known)
+	}
+}
+
+// TestFixedCost_NonImageIgnoresActualQuantity pins that a non-image fixed order
+// still bills one request even when ActualQuantity > 0.
+func TestFixedCost_NonImageIgnoresActualQuantity(t *testing.T) {
+	o := settledOrder()
+	o.Capability = "text"
+	o.BillingMode = "fixed"
+	o.Quantity = 0
+	o.ActualQuantity = 5
+	o.CostUnitPriceMicrocredits = bi(300)
+
+	cost, known := fixedCost(o)
+	if !known {
+		t.Fatalf("text fixed cost unknown, want known")
+	}
+	if cost.Cmp(bi(300)) != 0 {
+		t.Fatalf("text fixed cost = %s, want 300 (one request)", cost)
+	}
+}
+
+// TestTokenCost_IgnoresActualQuantity pins that the ActualQuantity fact feeds
+// only the fixed image cost; a token order still bills from its token lines.
+func TestTokenCost_IgnoresActualQuantity(t *testing.T) {
+	o := settledOrder()
+	o.BillingMode = "token"
+	o.InputTokens, o.OutputTokens = 10, 10
+	o.CostInputTokenPriceMicrocredits = bi(1)
+	o.CostOutputTokenPriceMicrocredits = bi(1)
+	o.ActualQuantity = 5
+
+	cost, known := tokenCost(o)
+	if !known {
+		t.Fatalf("token cost unknown, want known")
+	}
+	if cost.Cmp(bi(20)) != 0 {
+		t.Fatalf("token cost = %s, want 20 (10 input + 10 output)", cost)
+	}
+}
+
+// TestPerSecondCost_IgnoresActualQuantity pins that the ActualQuantity fact does
+// not enter the per-second formula, which bills ceil(duration) x unit price.
+func TestPerSecondCost_IgnoresActualQuantity(t *testing.T) {
+	o := settledOrder()
+	o.BillingMode = "per_second"
+	o.ActualDurationMillis = 1500
+	o.CostUnitPriceMicrocredits = bi(100)
+	o.ActualQuantity = 5
+
+	cost, known := perSecondCost(o)
+	if !known {
+		t.Fatalf("per_second cost unknown, want known")
+	}
+	if cost.Cmp(bi(200)) != 0 {
+		t.Fatalf("per_second cost = %s, want 200 (2s x 100)", cost)
+	}
+}
+
 // TestCostFacts_RequiresCurrencyAndRate pins the per-order currency gate: a
 // known-cost order needs a non-empty currency and a positive non-nil rate.
 func TestCostFacts_RequiresCurrencyAndRate(t *testing.T) {

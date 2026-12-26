@@ -808,6 +808,11 @@ type CostSnapshotRequest struct {
 	LogicalModelID string
 	ChannelID      string
 	ChannelModelID string
+	// Resolution and VideoSeconds are request-side selector facts carried to the
+	// cost tier match only. They are not persisted on the order and billing
+	// never derives a price from them; empty / 0 means unknown.
+	Resolution   string
+	VideoSeconds int64
 }
 
 // CostSnapshot is the frozen upstream cost price answer for one reserve.
@@ -862,6 +867,12 @@ type Order struct {
 	// missing fact; per_second bills from ActualDurationMillis, token from the
 	// token lines, so Quantity is not their usage fact.
 	Quantity int64
+	// ActualQuantity is the billable quantity reported at settlement (delivered
+	// image count for a fixed image order). 0 means not provided / unknown; it
+	// must not overwrite the reserve-frozen Quantity, ReservedMicrocredits or any
+	// recorded price/charge. It only feeds the fixed image cost recomputation,
+	// which falls back to Quantity when ActualQuantity is 0.
+	ActualQuantity int64
 	// ModelCode and ModelName are read-time projections, NOT persisted. They
 	// are filled from the injected ModelNameReader on an admin read; both stay
 	// explicitly empty when the port is missing or the id has no projection.
@@ -957,6 +968,11 @@ type ReserveRequest struct {
 	// image). 0 means not provided / unknown; the reserve path must not default
 	// it to 1 to stand in for a missing fact.
 	Quantity int64
+	// Resolution and VideoSeconds are request-side selector facts passed through
+	// to the cost source for tier matching only. They are not persisted on the
+	// order and billing never derives a price from them; empty / 0 means unknown.
+	Resolution   string
+	VideoSeconds int64
 	// BillingMode is "token" (empty means token), "per_second" or "fixed".
 	BillingMode                      string
 	PriceTierID                      string
@@ -1006,6 +1022,11 @@ type SettleRequest struct {
 	CachedTokens         int64
 	CacheWriteTokens     int64
 	ActualDurationMillis int64
+	// Quantity is the actual delivered billable quantity (image count for a
+	// fixed image order). 0 means not provided; a negative value is refused as
+	// invalid. It only corrects the fixed image cost quantity; it does not
+	// recompute the sale price or the reserved amount.
+	Quantity int64 `json:"quantity,omitempty"`
 }
 
 // Account is one user's balance snapshot.

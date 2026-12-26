@@ -1481,3 +1481,129 @@ func TestReserve_PersistsModelRouteFactsAndSendsThemToCostSource(t *testing.T) {
 		t.Fatalf("replay lost facts: %+v", replay)
 	}
 }
+
+// TestSettle_RecordsActualQuantityOnPositiveReport pins that a settle with a
+// reported actual quantity stores it on the order without touching the reserve-
+// frozen Quantity or ReservedMicrocredits; the existing money rules are unchanged.
+func TestSettle_RecordsActualQuantityOnPositiveReport(t *testing.T) {
+	inner, f := newOrder(t, nil)
+	order := reserve(t, inner, "qty", 300)
+	settled, err := inner.Apply(context.Background(), Command{
+		Kind: "settle", OrderID: order.ID, OutputTokens: 200, ActualQuantity: 2,
+	})
+	if err != nil {
+		t.Fatalf("settle: %v", err)
+	}
+	if settled.ActualQuantity != 2 {
+		t.Fatalf("ActualQuantity = %d, want 2", settled.ActualQuantity)
+	}
+	if settled.Quantity != 0 {
+		t.Fatalf("Quantity = %d, want the reserve-frozen 0", settled.Quantity)
+	}
+	if settled.ReservedMicrocredits.Int64() != 300 {
+		t.Fatalf("ReservedMicrocredits = %s, want 300", settled.ReservedMicrocredits.String())
+	}
+	if settled.ActualMicrocredits.Int64() != 200 || settled.RefundedMicrocredits.Int64() != 100 {
+		t.Fatalf("settled = %+v, want actual 200 / refunded 100", settled)
+	}
+	current, _ := f.Get(context.Background(), order.ID)
+	if current.ActualQuantity != 2 {
+		t.Fatalf("stored ActualQuantity = %d, want 2", current.ActualQuantity)
+	}
+}
+
+// TestSettle_ZeroActualQuantityKeepsStored pins that a settle without a reported
+// actual quantity (0) leaves the order's stored ActualQuantity untouched.
+func TestSettle_ZeroActualQuantityKeepsStored(t *testing.T) {
+	inner, f := newOrder(t, nil)
+	order := reserve(t, inner, "qty-keep", 300)
+	// Plant an already-recorded actual quantity on the stored row; the ledger
+	// hold follows the normal reserve path, so the settle balances line up.
+	current, _ := f.Get(context.Background(), order.ID)
+	current.ActualQuantity = 5
+	f.put(current)
+
+	settled, err := inner.Apply(context.Background(), Command{
+		Kind: "settle", OrderID: order.ID, OutputTokens: 200, // ActualQuantity 0 omitted
+	})
+	if err != nil {
+		t.Fatalf("settle: %v", err)
+	}
+	if settled.ActualQuantity != 5 {
+		t.Fatalf("ActualQuantity = %d, want the stored 5 retained", settled.ActualQuantity)
+	}
+}
+
+// TestSettle_NegativeActualQuantityRefused pins that a negative reported actual
+// quantity is refused as invalid before any state or ledger write.
+func TestSettle_NegativeActualQuantityRefused(t *testing.T) {
+	inner, f := newOrder(t, nil)
+	order := reserve(t, inner, "qty-neg", 300)
+	rowsBefore := len(f.ledgerRows())
+	_, err := inner.Apply(context.Background(), Command{
+		Kind: "settle", OrderID: order.ID, OutputTokens: 200, ActualQuantity: -1,
+	})
+	if !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("negative ActualQuantity err = %v, want ErrInvalidRequest", err)
+	}
+	if got := len(f.ledgerRows()); got != rowsBefore {
+		t.Fatalf("a refused settle wrote %d ledger rows", got-rowsBefore)
+	}
+	current, _ := f.Get(context.Background(), order.ID)
+	if current.Status != "reserved" || current.ActualQuantity != 0 {
+		t.Fatalf("refused settle changed the order: %+v", current)
+	}
+}
+
+// TestSettle_ReplayKeepsActualQuantity pins that an idempotent settle replay does
+// not rewrite the recorded ActualQuantity and writes no extra ledger row.
+func TestSettle_ReplayKeepsActualQuantity(t *testing.T) {
+	inner, f := newOrder(t, nil)
+	order := reserve(t, inner, "qty-replay", 300)
+	cmd := Command{Kind: "settle", OrderID: order.ID, OutputTokens: 200, ActualQuantity: 2}
+	first, err := inner.Apply(context.Background(), cmd)
+	if err != nil {
+		t.Fatalf("first settle: %v", err)
+	}
+	rowsAfterFirst := len(f.ledgerRows())
+
+	second, err := inner.Apply(context.Background(), cmd)
+	if err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	if second.ActualQuantity != first.ActualQuantity || second.ActualQuantity != 2 {
+		t.Fatalf("replay ActualQuantity = %d/%d, want 2", second.ActualQuantity, first.ActualQuantity)
+	}
+	if got := len(f.ledgerRows()); got != rowsAfterFirst {
+		t.Fatalf("replay wrote %d extra ledger rows", got-rowsAfterFirst)
+	}
+}
+
+// TestReserve_PassesSelectorFactsToCostSource pins that the resolution and video
+// seconds selector facts are handed through to the cost snapshot request.
+func TestReserve_PassesSelectorFactsToCostSource(t *testing.T) {
+	ctx := context.Background()
+	cost := &costSpy{}
+	inner, _ := newOrderWithCost(t, nil, cost)
+	_, err := inner.Apply(ctx, Command{
+		Kind:                         "reserve",
+		UserID:                       "u1",
+		Capability:                   "text",
+		IdempotencyKey:               "k-selector",
+		Microcredits:                 bigOf(300),
+		OutputTokenPriceMicrocredits: bigOf(1),
+		Resolution:                   "1024x1024",
+		VideoSeconds:                 12,
+	})
+	if err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	if len(cost.reqs) != 1 {
+		t.Fatalf("cost requests = %d, want 1", len(cost.reqs))
+	}
+	req := cost.reqs[0]
+	if req.Resolution != "1024x1024" || req.VideoSeconds != 12 {
+		t.Fatalf("selector facts = resolution %q videoSeconds %d, want 1024x1024 / 12",
+			req.Resolution, req.VideoSeconds)
+	}
+}

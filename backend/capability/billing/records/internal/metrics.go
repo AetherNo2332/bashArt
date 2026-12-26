@@ -319,19 +319,25 @@ func perSecondCost(order api.Order) (*big.Int, bool) {
 
 // fixedCost recomputes the fixed upstream cost: unit price × billable quantity.
 // Every non-image capability bills one request (fixed quantity 1, matching the
-// legacy repository's SnapshotCost fixed default). Image fixed orders bill by the persisted
-// image count Quantity: the cost is unit price × Quantity, and the order is
-// unknown-cost when Quantity is 0 (not provided / unknown) — 0 must not stand
-// in for one image, and the cost must not be inferred from the sale amount.
+// legacy repository's SnapshotCost fixed default). Image fixed orders bill by
+// the delivered image count: the settle-reported ActualQuantity takes priority,
+// and when it is 0 (not provided) the cost falls back to the reserve-frozen
+// Quantity. The order is unknown-cost when both are 0 (not provided / unknown) —
+// 0 must not stand in for one image, and the cost must not be inferred from the
+// sale amount. Token and per_second costs do not read either quantity.
 func fixedCost(order api.Order) (*big.Int, bool) {
 	if order.CostUnitPriceMicrocredits == nil {
 		return nil, false
 	}
 	if order.Capability == "image" {
-		if order.Quantity <= 0 {
+		qty := order.ActualQuantity
+		if qty <= 0 {
+			qty = order.Quantity
+		}
+		if qty <= 0 {
 			return nil, false
 		}
-		return mulTokens(big.NewInt(order.Quantity), order.CostUnitPriceMicrocredits), true
+		return mulTokens(big.NewInt(qty), order.CostUnitPriceMicrocredits), true
 	}
 	return new(big.Int).Set(order.CostUnitPriceMicrocredits), true
 }

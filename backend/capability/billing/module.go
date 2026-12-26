@@ -195,6 +195,8 @@ func reserveCommand(req api.ReserveRequest) order.Command {
 		ChannelID:                    req.ChannelID,
 		ChannelModelID:               req.ChannelModelID,
 		Quantity:                     req.Quantity,
+		Resolution:                   req.Resolution,
+		VideoSeconds:                 req.VideoSeconds,
 		IdempotencyKey:               req.IdempotencyKey,
 		Microcredits:                 req.Microcredits,
 		ChargeLimitSet:               req.ChargeLimitSet,
@@ -360,6 +362,7 @@ func (m *Module) Settle(ctx context.Context, req api.SettleRequest) (api.Order, 
 		CachedTokens:         req.CachedTokens,
 		CacheWriteTokens:     req.CacheWriteTokens,
 		ActualDurationMillis: req.ActualDurationMillis,
+		ActualQuantity:       req.Quantity,
 	})
 }
 
@@ -407,6 +410,7 @@ func (m *Module) AdminSettle(ctx context.Context, actorUserID string, req api.Se
 		CachedTokens:         req.CachedTokens,
 		CacheWriteTokens:     req.CacheWriteTokens,
 		ActualDurationMillis: req.ActualDurationMillis,
+		ActualQuantity:       req.Quantity,
 		Then:                 m.auditThen(ctx, entry),
 	})
 }

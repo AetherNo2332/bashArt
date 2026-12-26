@@ -1510,6 +1510,58 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		}
 	})
 
+	t.Run("settle_records_actual_quantity_and_rejects_negative", func(t *testing.T) {
+		b := setup(t)
+		if _, err := b.wallet.AdminGrant(ctx, "admin", "u1", bigOf(1000), "seed"); err != nil {
+			t.Fatalf("grant: %v", err)
+		}
+		order, err := b.orders.Reserve(ctx, api.ReserveRequest{
+			UserID: "u1", Capability: "text", IdempotencyKey: "actual-qty", Microcredits: bigOf(300),
+			OutputTokenPriceMicrocredits: bigOf(1),
+		})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		settled, err := b.orders.Settle(ctx, api.SettleRequest{OrderID: order.ID, OutputTokens: 200, Quantity: 2})
+		if err != nil {
+			t.Fatalf("settle: %v", err)
+		}
+		if settled.ActualQuantity != 2 {
+			t.Fatalf("ActualQuantity = %d, want 2", settled.ActualQuantity)
+		}
+		if settled.Quantity != 0 {
+			t.Fatalf("Quantity = %d, want reserve-frozen 0", settled.Quantity)
+		}
+		read, err := b.orders.Order(ctx, order.ID)
+		if err != nil {
+			t.Fatalf("order read: %v", err)
+		}
+		if read.ActualQuantity != 2 {
+			t.Fatalf("read ActualQuantity = %d, want 2", read.ActualQuantity)
+		}
+
+		// Idempotent replay keeps the recorded actual quantity.
+		replay, err := b.orders.Settle(ctx, api.SettleRequest{OrderID: order.ID, OutputTokens: 200, Quantity: 2})
+		if err != nil {
+			t.Fatalf("replay settle: %v", err)
+		}
+		if replay.ActualQuantity != 2 {
+			t.Fatalf("replay ActualQuantity = %d, want 2", replay.ActualQuantity)
+		}
+
+		// A negative reported quantity is refused as invalid on a fresh order.
+		other, err := b.orders.Reserve(ctx, api.ReserveRequest{
+			UserID: "u1", Capability: "text", IdempotencyKey: "actual-qty-neg", Microcredits: bigOf(300),
+			OutputTokenPriceMicrocredits: bigOf(1),
+		})
+		if err != nil {
+			t.Fatalf("reserve other: %v", err)
+		}
+		if _, err := b.orders.Settle(ctx, api.SettleRequest{OrderID: other.ID, OutputTokens: 200, Quantity: -1}); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("negative quantity err = %v, want ErrInvalidRequest", err)
+		}
+	})
+
 	t.Run("order_read_returns_the_snapshot", func(t *testing.T) {
 		b := setup(t)
 		if _, err := b.wallet.AdminGrant(ctx, "admin", "u1", bigOf(10_000), "seed"); err != nil {

@@ -467,6 +467,7 @@ func TestSettleUsage_RejectsNegativeAndUnknownInputs(t *testing.T) {
 		{CachedTokens: -1},
 		{CacheWriteTokens: -1},
 		{ActualDurationMillis: -1},
+		{Quantity: -1},
 	}
 	for i, req := range badReqs {
 		if _, err := PlanSettle(order, req); !errors.Is(err, api.ErrInvalidRequest) {

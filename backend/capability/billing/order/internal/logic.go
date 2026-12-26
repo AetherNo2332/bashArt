@@ -270,6 +270,9 @@ func PlanSettle(order api.Order, req api.SettleRequest) (SettleMovement, error) 
 	if req.ActualDurationMillis < 0 {
 		return SettleMovement{}, Invalid("order: actual_duration_ms must be >= 0")
 	}
+	if req.Quantity < 0 {
+		return SettleMovement{}, Invalid("order: actual quantity must be >= 0")
+	}
 	if err := ValidateSnapshot(order); err != nil {
 		return SettleMovement{}, err
 	}

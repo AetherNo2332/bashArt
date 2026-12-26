@@ -320,7 +320,7 @@ func TestInsert_ReplayLoadsTheStoredOrder(t *testing.T) {
 	db.queryRes = []func() (Rows, error){
 		func() (Rows, error) {
 			return &fakeRows{data: [][]any{{
-				"o1", "u1", "text", "", "", "", "", int64(0), "reserved", "token", true, int64(10000), true, int64(0),
+				"o1", "u1", "text", "", "", "", "", int64(0), int64(0), "reserved", "token", true, int64(10000), true, int64(0),
 				int64(300), int64(0), int64(0),
 				int64(0), int64(0), int64(0), int64(0), int64(0),
 				"", "k1", "", "",
@@ -460,7 +460,7 @@ func TestCommitNew_ReplayAppliesNoLedgerEntry(t *testing.T) {
 	db.queryRes = []func() (Rows, error){
 		func() (Rows, error) {
 			return &fakeRows{data: [][]any{{
-				"o1", "u1", "text", "", "", "", "", int64(0), "reserved", "token", true, int64(10000), true, int64(0),
+				"o1", "u1", "text", "", "", "", "", int64(0), int64(0), "reserved", "token", true, int64(10000), true, int64(0),
 				int64(300), int64(0), int64(0),
 				int64(0), int64(0), int64(0), int64(0), int64(0),
 				"", "k1", "", "",
