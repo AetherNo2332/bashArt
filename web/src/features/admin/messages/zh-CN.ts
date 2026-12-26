@@ -526,6 +526,16 @@ const messages = {
   'admin.reconcile.notice.done': '手动对账完成（{day}）：核对 {checked} 笔，差异 {mismatched} 笔，明细 {items} 条。',
   'admin.reconcile.notice.failed': '手动对账失败，请稍后重试。',
 
+  // ── 对账明细结果词表（取值由生成物派生）──────────────────────────────────
+  'admin.reconciliation.result.matched': '一致',
+  'admin.reconciliation.result.missingOrder': '本地订单缺失',
+  'admin.reconciliation.result.missingLocal': '渠道记录缺失',
+  'admin.reconciliation.result.missingCredit': '入账缺失',
+  'admin.reconciliation.result.amountMismatch': '金额不一致',
+  'admin.reconciliation.result.currencyMismatch': '币种不一致',
+  'admin.reconciliation.result.tradeNoMismatch': '交易号不一致',
+  'admin.reconciliation.result.statusMismatch': '状态不一致',
+
   // ── 查单 / 关单二次确认弹窗 ──────────────────────────────────────────────
   'admin.payment.orderLabel': '订单号',
   'admin.payment.query.confirmTitle': '查询订单状态',

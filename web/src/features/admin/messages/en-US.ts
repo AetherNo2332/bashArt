@@ -526,6 +526,16 @@ const messages = {
   'admin.reconcile.notice.done': 'Manual reconciliation finished ({day}): {checked} checked, {mismatched} mismatched, {items} items.',
   'admin.reconcile.notice.failed': 'Manual reconciliation failed, please try again later.',
 
+  // ── Reconciliation item result vocabulary (values derived from generated) ──
+  'admin.reconciliation.result.matched': 'Matched',
+  'admin.reconciliation.result.missingOrder': 'Local order missing',
+  'admin.reconciliation.result.missingLocal': 'Provider record missing',
+  'admin.reconciliation.result.missingCredit': 'Credit missing',
+  'admin.reconciliation.result.amountMismatch': 'Amount mismatch',
+  'admin.reconciliation.result.currencyMismatch': 'Currency mismatch',
+  'admin.reconciliation.result.tradeNoMismatch': 'Trade number mismatch',
+  'admin.reconciliation.result.statusMismatch': 'Status mismatch',
+
   // ── Order query / close confirmation dialog ─────────────────────────────
   'admin.payment.orderLabel': 'Order ID',
   'admin.payment.query.confirmTitle': 'Query order status',

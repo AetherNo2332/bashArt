@@ -7,7 +7,9 @@ import { Input } from '@/shared/ui/input'
 import type { AdminActionController } from '../hooks/use-admin-action'
 import type { AdminPorts } from '../model/ports'
 import type { AdminConfig, AdminListPage, AdminRow } from '../model/types'
+import { reconciliationKindOption } from '../model/reconciliation-kind'
 import { EmptyState } from '@/shared/ui/empty-state'
+import { Tag } from '@/shared/ui/tag'
 import { StatusBadge } from './controls/status-badge'
 
 type SecondaryListPort = (id: string) => Promise<AdminListPage<AdminRow> | null>
@@ -79,6 +81,12 @@ export function DetailDrawer(props: {
 
   const confirmCode = (row: AdminRow) =>
     setConfirm({ kind: 'code', targetId: String(row.id ?? ''), note: '' })
+
+  /** 对账明细结果徽章：文案 / 色阶取自生成物派生词表；词表外取值原样展示。 */
+  const renderReconciliationKind = (raw: string) => {
+    const kind = reconciliationKindOption(raw)
+    return kind === null ? raw : <Tag tone={kind.tone}>{t(kind.labelKey)}</Tag>
+  }
 
   const handleConfirm = async () => {
     if (confirm === null) return
@@ -154,7 +162,11 @@ export function DetailDrawer(props: {
                         const text = value === null ? '' : String(value)
                         return (
                           <td key={column.key} className="max-w-64 truncate px-3 py-2 text-fg">
-                            {column.toneKey === 'badge' ? <StatusBadge status={text} /> : text}
+                            {isReconciliation && column.key === 'kind'
+                              ? renderReconciliationKind(text)
+                              : column.toneKey === 'badge'
+                                ? <StatusBadge status={text} />
+                                : text}
                           </td>
                         )
                       })}
