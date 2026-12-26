@@ -480,7 +480,7 @@ func TestSkillsRemoteZipValidationErrors(t *testing.T) {
 		archive := buildTestZIP(t, []testZipEntry{
 			{name: "SKILL.md", body: []byte("   ")},
 		})
-		pkg, err := fetcher.ExtractZIP(archive, "", "", false)
+		pkg, err := fetcher.ExtractZIP(archive, skillsapi.ZIPExtractOptions{})
 		if err != nil {
 			t.Fatalf("ExtractZIP: %v", err)
 		}
@@ -1025,7 +1025,7 @@ func TestSkillsRemoteZIPCollection(t *testing.T) {
 	}
 	extract := func() map[string]string {
 		t.Helper()
-		pkg, err := (&skillsRemoteFetcher{}).ExtractZIP(buildTestZIP(t, entries), "cinema.zip", "", true)
+		pkg, err := (&skillsRemoteFetcher{}).ExtractZIP(buildTestZIP(t, entries), skillsapi.ZIPExtractOptions{Filename: "cinema.zip", Collection: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1039,6 +1039,10 @@ func TestSkillsRemoteZIPCollection(t *testing.T) {
 	if len(got) != 5 || got["shared.md"] != "shared" || got["skills/a/ref/source.md"] != "notes" ||
 		!strings.Contains(got["SKILL.md"], "skills/a/SKILL.md") || !strings.Contains(got["SKILL.md"], "skills/b/SKILL.md") {
 		t.Fatalf("unexpected collection: %v", got)
+	}
+	entries[0], entries[1] = entries[1], entries[0]
+	if extract()["SKILL.md"] != got["SKILL.md"] {
+		t.Fatal("collection index depends on ZIP entry order")
 	}
 	entries = append(entries, testZipEntry{name: "pack/SKILL.md", body: []byte("original")})
 	if got := extract(); len(got) != 5 || got["SKILL.md"] != "original" {

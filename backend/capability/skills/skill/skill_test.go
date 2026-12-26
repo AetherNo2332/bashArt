@@ -231,7 +231,7 @@ type stubExtractor struct {
 	err error
 }
 
-func (e stubExtractor) ExtractZIP(_ []byte, _, _ string, _ bool) (api.RemoteSkillPackage, error) {
+func (e stubExtractor) ExtractZIP(_ []byte, _ api.ZIPExtractOptions) (api.RemoteSkillPackage, error) {
 	return e.pkg, e.err
 }
 

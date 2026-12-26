@@ -544,7 +544,12 @@ describe('SkillInstallModal 多技能包检查与安装', () => {
         'two candidates',
       )
 
-      expect(inspectCalls).toEqual([{ file: expect.any(File), path: 'skills/sub' }])
+      expect(inspectCalls).toEqual([{ file: expect.any(File) }])
+      await act(async () => {
+        harness.session().patchDraft({ zipSubdir: '  skills/sub  ' })
+      })
+      await waitFor(() => harness.session().zipPhase === 'bundle' && inspectCalls.length === 2, 'scoped preview')
+      expect(inspectCalls[1]?.path).toBe('skills/sub')
       expect(inspectCalls[0]?.file.name).toBe('roles.zip')
 
       const boxes = Array.from(
@@ -782,13 +787,14 @@ describe('SkillInstallModal 多技能包检查与安装', () => {
 
   test('多技能 ZIP 默认作为一个合集安装，只回调一个技能', async () => {
     const installed: string[] = []
+    const { act } = await import('react')
     const calls: boolean[] = []
     const harness = await mountInstall(makePorts({
       async inspectSkillZipBundle() {
         return { items: [candidate({ path: 'a' }), candidate({ path: 'b' })] }
       },
       async installSkillZip(_file, options) {
-        calls.push(options?.collection === true)
+        calls.push(options?.collection === true && options.path === undefined)
         return { skillId: 'pack' }
       },
     }), { onInstalled: (id) => installed.push(id) })
@@ -797,6 +803,14 @@ describe('SkillInstallModal 多技能包检查与安装', () => {
       await chooseZipMode()
       await chooseZipFile(new File(['PK'], 'pack.zip', { type: 'application/zip' }))
       await waitFor(() => doc.querySelector('[data-skill-split-zip]'), 'collection mode')
+      await click(doc.querySelector('[data-skill-split-zip]'))
+      await act(async () => {
+        harness.session().patchDraft({ zipSubdir: 'skills/sub' })
+      })
+      await waitFor(() => doc.querySelector('[data-skill-split-zip]'), 'scoped preview')
+      await click(doc.querySelector('[data-skill-split-zip]'))
+      await waitFor(() => doc.querySelector('[data-skill-split-zip]'), 'full preview')
+      expect(harness.session().draft.zipSubdir).toBe('')
       await click(findByText('button', en['skills.install.submit']))
       expect(calls).toEqual([true])
       expect(installed).toEqual(['pack'])

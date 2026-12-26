@@ -6,6 +6,7 @@ import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Segmented } from '@/shared/ui/segmented'
 import { Select } from '@/shared/ui/select'
+import { Switch } from '@/shared/ui/switch'
 import { Textarea } from '@/shared/ui/textarea'
 import { cn } from '@/shared/ui/cn'
 import type { SkillInstallSession } from '../hooks/use-skill-install'
@@ -86,7 +87,7 @@ export function SkillInstallModal(props: SkillInstallModalProps) {
 
   const pickFile = (fileList: FileList | null) => {
     const file = fileList?.[0] ?? null
-    if (file !== null) install.patchDraft({ zipFile: file, splitZip: false })
+    if (file !== null) install.patchDraft({ zipFile: file })
   }
 
   return (
@@ -239,12 +240,12 @@ export function SkillInstallModal(props: SkillInstallModalProps) {
                       {t(draft.splitZip ? 'skills.install.bundle.checklistTitle' : 'skills.install.bundle.collection', { count: zipCandidates.length })}
                     </legend>
                     <label className="flex items-center gap-2 text-label text-fg">
-                      <input
-                        type="checkbox"
+                      <Switch
+                        size="sm"
                         data-skill-split-zip=""
                         checked={!!draft.splitZip}
                         disabled={busy || bundleResult !== null}
-                        onChange={(event) => install.patchDraft({ splitZip: event.target.checked })}
+                        onCheckedChange={(splitZip) => install.patchDraft({ splitZip })}
                       />
                       {t('skills.install.bundle.split')}
                     </label>

@@ -230,6 +230,13 @@ type InstallSkillInput struct {
 	Files          []SkillFileInput `json:"files,omitempty"`
 }
 
+// ZIPExtractOptions controls extraction into one stored skill.
+type ZIPExtractOptions struct {
+	Filename   string
+	Subdir     string
+	Collection bool
+}
+
 // InstallSkillZipInput installs a skill from an uploaded local ZIP archive.
 type InstallSkillZipInput struct {
 	Collection bool

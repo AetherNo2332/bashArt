@@ -164,12 +164,12 @@ func (f *skillsRemoteFetcher) FetchSkill(ctx context.Context, req skillsapi.Remo
 
 // ExtractZIP parses an uploaded local ZIP archive using the same bounded,
 // zip-slip-safe extractor and frontmatter rules as remote ZIP installs.
-func (f *skillsRemoteFetcher) ExtractZIP(archive []byte, filename, subdir string, collection bool) (skillsapi.RemoteSkillPackage, error) {
-	cleanSubdir, err := sanitizeRemoteSubdir(strings.TrimSpace(subdir))
+func (f *skillsRemoteFetcher) ExtractZIP(archive []byte, opts skillsapi.ZIPExtractOptions) (skillsapi.RemoteSkillPackage, error) {
+	cleanSubdir, err := sanitizeRemoteSubdir(strings.TrimSpace(opts.Subdir))
 	if err != nil {
 		return skillsapi.RemoteSkillPackage{}, err
 	}
-	files, entryContent, err := extractUploadedZIP(archive, cleanSubdir, false, collection)
+	files, entryContent, err := extractUploadedZIP(archive, cleanSubdir, false, opts.Collection)
 	if err != nil {
 		return skillsapi.RemoteSkillPackage{}, err
 	}
@@ -177,7 +177,7 @@ func (f *skillsRemoteFetcher) ExtractZIP(archive []byte, filename, subdir string
 	if cleanSubdir != "" {
 		fallbackName = path.Base(cleanSubdir)
 	} else {
-		fallbackName = zipBaseName(strings.TrimSpace(filename))
+		fallbackName = zipBaseName(strings.TrimSpace(opts.Filename))
 	}
 	return buildRemoteSkillPackage(files, entryContent, fallbackName, defaultRemoteVersionLabel), nil
 }
@@ -732,15 +732,18 @@ func extractUploadedZIP(data []byte, subdir string, alwaysStripRoot, collection 
 	if collection && !foundEntry {
 		var index strings.Builder
 		index.WriteString("Read the relevant SKILL.md below before using a skill. Resolve its references relative to its own directory.\n")
-		count := 0
+		var entries []string
 		for _, file := range files {
 			if strings.EqualFold(path.Base(file.Path), primarySkillEntryFile) {
-				fmt.Fprintf(&index, "\n- %q", file.Path)
-				count++
+				entries = append(entries, file.Path)
 			}
 		}
-		if count == 0 {
+		if len(entries) == 0 {
 			return nil, "", invalidRemote("collection has no skill entries")
+		}
+		sort.Strings(entries)
+		for _, entry := range entries {
+			fmt.Fprintf(&index, "\n- %q", entry)
 		}
 		entryContent = index.String()
 		if len(files) >= skillsapi.MaxFilesPerSkill || index.Len() > skillsapi.MaxFileBytes || totalBytes+int64(index.Len()) > skillsapi.MaxTotalPackageBytes {

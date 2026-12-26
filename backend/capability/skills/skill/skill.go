@@ -55,7 +55,7 @@ type remoteFetcher interface {
 }
 
 type packageExtractor interface {
-	ExtractZIP(archive []byte, filename, subdir string, collection bool) (api.RemoteSkillPackage, error)
+	ExtractZIP(archive []byte, opts api.ZIPExtractOptions) (api.RemoteSkillPackage, error)
 	ExtractZIPBundle(archive []byte, filename, subdir string) ([]api.ZipBundlePackage, error)
 }
 
@@ -337,7 +337,11 @@ func (t *T) InstallZip(ctx context.Context, principal identity.Principal, in api
 	if int64(len(in.Archive)) > api.MaxUploadedZipBytes {
 		return api.SkillDetail{}, internal.Invalid("zip archive exceeds %d bytes", api.MaxUploadedZipBytes)
 	}
-	pkg, err := t.extractor.ExtractZIP(in.Archive, strings.TrimSpace(in.Filename), strings.TrimSpace(in.Path), in.Collection)
+	pkg, err := t.extractor.ExtractZIP(in.Archive, api.ZIPExtractOptions{
+		Filename:   strings.TrimSpace(in.Filename),
+		Subdir:     strings.TrimSpace(in.Path),
+		Collection: in.Collection,
+	})
 	if err != nil {
 		if errors.Is(err, api.ErrUnsupported) || errors.Is(err, api.ErrInvalidRequest) || errors.Is(err, api.ErrNotFound) {
 			return api.SkillDetail{}, err
