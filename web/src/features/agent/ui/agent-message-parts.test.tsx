@@ -32,6 +32,28 @@ async function mount(element: ReactNode) {
   return { host, cleanup }
 }
 
+test('无效媒体报价同时禁用单项允许和整体确认，保留跳过', async () => {
+  const { AgentApprovalCard } = await import('./agent-approval-card')
+  const part = await mount(
+    <AgentApprovalCard
+      connected
+      approval={{
+        approvalId: 'a', title: 'workbench.image.generate', generationRequired: true,
+        objects: [{ opId: 'op', label: 'image', decision: 'pending' }], reason: '', decided: false,
+      }}
+      onDecide={() => {}}
+    />,
+  )
+  try {
+    const buttons = Array.from(part.host.querySelectorAll('button'))
+    expect(buttons.find((b) => b.textContent === '允许此项')?.disabled).toBe(true)
+    expect(buttons.find((b) => b.textContent === '跳过此项')?.disabled).toBe(false)
+    expect(buttons.at(-1)?.disabled).toBe(true)
+  } finally {
+    await part.cleanup()
+  }
+})
+
 describe('AgentActivityGroup 统一过程折叠与动效状态', () => {
   test('进行态默认带 Shimmer 扫光且有详情时自动展开；用户可手动收起', async () => {
     const { AgentActivityGroup } = await import('./agent-activity-group')

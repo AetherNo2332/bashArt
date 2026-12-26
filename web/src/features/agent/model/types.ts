@@ -7,7 +7,7 @@
 
 /** 会话归属范围：平台 / 画布 / 短剧作品 / 短剧分集 / 电商 / 创作。 */
 export interface AgentScope {
-  kind: 'platform' | 'canvas' | 'drama' | 'drama_episode' | 'ecommerce' | 'creation'
+  kind: 'platform' | 'home' | 'canvas' | 'drama' | 'drama_episode' | 'ecommerce' | 'creation'
   id: string
 }
 
@@ -117,6 +117,19 @@ export interface AgentApprovalSnapshot {
   objects: readonly ApprovalObject[]
   reason: string
   decided: boolean
+  /** Home 图片 / 视频生成审批的可读摘要；从服务端 summary JSON 严格解析。 */
+  generation?: AgentGenerationRequest
+  /** 已识别为付费媒体生成审批；摘要不合法时必须 fail closed。 */
+  generationRequired?: boolean
+}
+
+export interface AgentGenerationRequest {
+  kind: 'image' | 'video'
+  model: string
+  prompt: string
+  resolution: string
+  durationSeconds?: number
+  amountMicrocredits: number
 }
 
 /** 消息附件（图片/媒体网格，预览由 UI 外壳占位）。 */
@@ -144,6 +157,12 @@ export type ToolCategory = 'vision' | 'read' | 'info' | 'create' | 'operate' | '
 
 export type ToolCallStatus = 'running' | 'done' | 'failed' | 'noop' | 'rejected' | 'pending'
 
+export interface AgentMediaTaskRef {
+  taskId: string
+  kind: 'image' | 'video'
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+}
+
 /** 工具结果里可定位的节点链接。 */
 export interface ToolNodeAction {
   nodeId: string
@@ -166,6 +185,7 @@ export interface ToolCallEntry {
   /** 失败时的完整错误文本（超长折叠）。 */
   error?: string
   taskId?: string
+  mediaTask?: AgentMediaTaskRef
   actions?: readonly ToolNodeAction[]
   retries?: readonly ToolRetryRecord[]
   /** 是否只读清单类工具（默认只露 1 个节点链接）。 */

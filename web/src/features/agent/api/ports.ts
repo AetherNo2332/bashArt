@@ -155,6 +155,18 @@ export interface AgentTransport {
 export interface AgentPorts {
   transport: AgentTransport
   accountScope: string
+  /** Home 生成结果读取与素材 URL 签发；其实现复用 task / assets 能力端口。 */
+  mediaTasks?: AgentMediaTaskPort
+}
+
+/** Home task/media capability projected from the existing tasks and assets ports. */
+export interface AgentMediaTaskPort {
+  get(taskId: string, signal?: AbortSignal): Promise<{
+    status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+    media: readonly { resourceId: string; kind: 'image' | 'video'; label: string }[]
+  }>
+  cancel(taskId: string, signal?: AbortSignal): Promise<void>
+  resolve(resourceId: string, signal?: AbortSignal): Promise<string>
 }
 
 /** 队列条目是前端本地态；这里仅保留类型引用，避免散落重复定义。 */

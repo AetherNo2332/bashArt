@@ -46,12 +46,14 @@ export interface AgentApprovalCardProps {
 function ObjectRow({
   object,
   disabled,
+  allowDisabled,
   onAllow,
   onSkip,
   onFocusNode,
 }: {
   object: ApprovalObject
   disabled: boolean
+  allowDisabled: boolean
   onAllow: () => void
   onSkip: () => void
   onFocusNode?: (nodeId: string) => void
@@ -118,7 +120,7 @@ function ObjectRow({
 
       {object.decision === 'pending' ? (
         <div className="flex items-center justify-end gap-1.5">
-          <Button variant="ghost" size="sm" disabled={disabled} onClick={onAllow}>
+          <Button variant="ghost" size="sm" disabled={disabled || allowDisabled} onClick={onAllow}>
             {t('agent.approval.allowItem')}
           </Button>
           <Button variant="ghost" size="sm" disabled={disabled} onClick={onSkip}>
@@ -157,7 +159,8 @@ export function AgentApprovalCard({
   const [reason, setReason] = useState('')
   const [reasonOpen, setReasonOpen] = useState(false)
   const decidedCount = approvalDecidedCount(approval.objects)
-  const canApprove = approvalCanApprove(approval.objects, connected, submitting)
+  const missingQuote = approval.generationRequired === true && !approval.generation
+  const canApprove = approvalCanApprove(approval.objects, connected, submitting) && !missingQuote
   const allowAllLabel = decidedCount > 0 ? t('agent.approval.allowAll') : t('agent.approval.confirm')
   const reasonText = reason.trim()
 
@@ -180,12 +183,29 @@ export function AgentApprovalCard({
 
       <p className="text-ui leading-5 text-muted">{t('agent.approval.description')}</p>
 
+      {approval.generation ? (
+        <div className="grid gap-2 rounded-lg border border-line-subtle bg-surface px-3 py-3 text-caption" data-agent-generation-confirmation>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-fg">
+            <span className="font-semibold">{t(approval.generation.kind === 'image' ? 'agent.approval.generation.image' : 'agent.approval.generation.video')}</span>
+            <span>{approval.generation.model}</span>
+            <span>{approval.generation.resolution}</span>
+            {approval.generation.durationSeconds !== undefined ? <span>{t('agent.approval.generation.seconds', { n: approval.generation.durationSeconds })}</span> : null}
+            <span>{t('agent.approval.generation.microcredits', { n: approval.generation.amountMicrocredits.toLocaleString() })}</span>
+          </div>
+          <p className="whitespace-pre-wrap leading-5 text-muted">{approval.generation.prompt}</p>
+        </div>
+      ) : null}
+      {approval.generationRequired && !approval.generation ? (
+        <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-caption text-danger">{t('agent.approval.generationSummaryInvalid')}</p>
+      ) : null}
+
       <div className="mt-1 flex max-h-[min(360px,42vh)] flex-col gap-2 overflow-y-auto pr-0.5">
         {approval.objects.map((object) => (
           <ObjectRow
             key={object.opId}
             object={object}
-            disabled={!connected}
+            disabled={!connected || submitting}
+            allowDisabled={missingQuote}
             onAllow={() => onDecide('allow', '')}
             onSkip={() => onDecide('skip', reasonText)}
             onFocusNode={onFocusNode}

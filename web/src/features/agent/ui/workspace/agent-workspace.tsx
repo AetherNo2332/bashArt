@@ -6,6 +6,7 @@ import { Button } from '@/shared/ui/button'
 import { cn } from '@/shared/ui/cn'
 import type { AgentConversationActions } from '../../hooks/use-agent-conversation'
 import type { AgentStoreApi } from '../../model/store'
+import type { AgentMediaTaskPort } from '../../api/ports'
 import type {
   AgentMessage,
   AgentPanelBindings,
@@ -54,6 +55,7 @@ export interface AgentWorkspaceProps {
   pendingStartMessage?: AgentMessage | null
   /** 挂载时自动聚焦输入器。 */
   autoFocusComposer?: boolean
+  mediaTasks?: AgentMediaTaskPort
 }
 
 function loadErrorKey(code: string): MessageKey {
@@ -313,6 +315,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
                         if (message.id.endsWith(':stream-error')) conversation.retryRun()
                       }}
                       connected={conversation.connected}
+                      mediaTasks={props.mediaTasks}
                       onPickOption={appendDraft}
                       footer={
                         conversation.approval ? (

@@ -4,6 +4,7 @@ import { useT } from '@/i18n/react'
 import { useCopyText } from '../hooks/use-copy-text'
 import { shouldShowActivityBlock } from '../model/activity-summary'
 import type { AgentMessage, ReplyOption } from '../model/types'
+import type { AgentMediaTaskPort } from '../api/ports'
 import { AgentActivityGroup } from './agent-activity-group'
 import { AgentCompactionNotice } from './agent-compaction-notice'
 import { AgentErrorCard } from './agent-error-card'
@@ -66,9 +67,10 @@ interface MessageBubbleProps {
   canRetry: boolean
   onFocusNode?: (nodeId: string) => void
   onPickOption?: (text: string) => void
+  mediaTasks?: AgentMediaTaskPort
 }
 
-function MessageBubble({ message, onRetry, canRetry, onFocusNode, onPickOption }: MessageBubbleProps) {
+function MessageBubble({ message, onRetry, canRetry, onFocusNode, onPickOption, mediaTasks }: MessageBubbleProps) {
   if (message.kind === 'user') {
     return (
       <div className="group/message flex flex-col items-end gap-1 animate-agent-slide-in" data-agent-enter="user">
@@ -125,6 +127,7 @@ function MessageBubble({ message, onRetry, canRetry, onFocusNode, onPickOption }
           completedAt={message.completedAt}
           createdAt={message.createdAt}
           onFocusNode={onFocusNode}
+          mediaTasks={mediaTasks}
         />
       ) : null}
 
@@ -160,6 +163,7 @@ export interface AgentMessageListProps {
   connected: boolean
   onFocusNode?: (nodeId: string) => void
   onPickOption?: (text: string) => void
+  mediaTasks?: AgentMediaTaskPort
   /** 消息列尾部的附加内容（如审批卡），随消息一起滚动，对齐老面板审批卡位于会话滚动区内。 */
   footer?: ReactNode
 }
@@ -189,6 +193,7 @@ export function AgentMessageList(props: AgentMessageListProps) {
             canRetry={props.connected}
             onFocusNode={props.onFocusNode}
             onPickOption={props.onPickOption}
+            mediaTasks={props.mediaTasks}
           />
         ))}
         {props.footer}

@@ -20,10 +20,12 @@ import {
   isTerminalRunStatus,
   mapToolResultStatus,
   normalizeRunStatus,
+  parseAgentMediaTaskResult,
   type AgentApprovalSnapshot,
   type AgentContextUsage,
   type AgentEvent,
   type AgentMessage,
+  type AgentMediaTaskPort,
   type AgentPorts,
   type AgentQueueEditResult,
   type AgentQueueEntry,
@@ -80,6 +82,7 @@ export interface AgentCapabilityPortsOptions {
   skills?: Pick<SkillsCatalogPort, 'resolveSkills'> &
     Partial<Pick<SkillsCatalogPort, 'getCuration'>> &
     Partial<Pick<SkillsLibraryPort, 'listCategories'>>
+  mediaTasks?: AgentMediaTaskPort
   /** 提交幂等键生成器；测试可注入稳定实现。 */
   newId?: () => string
   now?: () => number
@@ -163,19 +166,56 @@ function toSessionSummary(session: AgentSessionDTO): AgentSessionSummary {
   }
 }
 
+function parseGenerationApprovalSummary(raw: string | undefined, expectedKind: 'image' | 'video'): AgentApprovalSnapshot['generation'] {
+  if (!raw) return undefined
+  try {
+    const value: unknown = JSON.parse(raw)
+    if (typeof value !== 'object' || value === null) return undefined
+    const row = value as Record<string, unknown>
+    if (
+      row.kind !== expectedKind ||
+      typeof row.model !== 'string' || !row.model.trim() ||
+      typeof row.prompt !== 'string' || !row.prompt.trim() ||
+      typeof row.resolution !== 'string' || !row.resolution.trim() ||
+      typeof row.amount_microcredits !== 'number' ||
+      !Number.isSafeInteger(row.amount_microcredits) ||
+      row.amount_microcredits <= 0
+    ) return undefined
+    if (expectedKind === 'video') {
+      if (typeof row.duration_seconds !== 'number' || !Number.isSafeInteger(row.duration_seconds) || row.duration_seconds <= 0) return undefined
+    } else if (row.duration_seconds !== undefined) return undefined
+    return {
+      kind: expectedKind,
+      model: row.model,
+      prompt: row.prompt,
+      resolution: row.resolution,
+      amountMicrocredits: row.amount_microcredits,
+      ...(typeof row.duration_seconds === 'number' ? { durationSeconds: row.duration_seconds } : {}),
+    }
+  } catch {
+    return undefined
+  }
+}
+
 function toApprovalSnapshot(approval: AgentApprovalViewDTO): AgentApprovalSnapshot {
+  const generationRequired = approval.tool_name === 'workbench.image.generate' || approval.tool_name === 'workbench.video.generate'
+  const generation = generationRequired
+    ? parseGenerationApprovalSummary(approval.summary, approval.tool_name === 'workbench.image.generate' ? 'image' : 'video')
+    : undefined
   return {
     approvalId: approval.id,
     title: approval.tool_name,
     objects: [
       {
         opId: approval.call_id,
-        label: approval.summary || approval.tool_name,
+        label: generation ? `${generation.kind} generation` : approval.summary || approval.tool_name,
         decision: 'pending',
       },
     ],
     reason: approval.summary ?? '',
     decided: false,
+    ...(generation ? { generation } : {}),
+    ...(generationRequired ? { generationRequired: true } : {}),
   }
 }
 
@@ -236,6 +276,7 @@ function mapToolCalls(dtos: readonly AgentSessionMessageToolCallDTO[] | undefine
     const status = hasResult ? mapToolResultStatus(call.result_status) : 'running'
     const callText = (call.call_text ?? '').trim()
     const resultText = (call.result_text ?? '').trim()
+    const mediaTask = status === 'done' ? parseAgentMediaTaskResult(resultText, toolName) : undefined
     const callSummary = callText !== '' ? callText : toolName
     const summary = hasResult && callSummary === toolName ? resultText || toolName : callSummary
     return {
@@ -243,6 +284,7 @@ function mapToolCalls(dtos: readonly AgentSessionMessageToolCallDTO[] | undefine
       toolName,
       status,
       summary,
+      ...(mediaTask ? { taskId: mediaTask.taskId, mediaTask } : {}),
       ...(status === 'failed' || status === 'rejected' ? { error: resultText || toolName } : {}),
     } satisfies ToolCallEntry
   })
@@ -969,5 +1011,9 @@ export function createAgentCapabilityPorts(
     deleteSession,
   }
 
-  return { transport, accountScope: options.accountScope }
+  return {
+    transport,
+    accountScope: options.accountScope,
+    ...(options.mediaTasks ? { mediaTasks: options.mediaTasks } : {}),
+  }
 }

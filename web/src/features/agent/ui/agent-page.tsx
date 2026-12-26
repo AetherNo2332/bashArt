@@ -5,6 +5,7 @@ import { useDevice } from '@/shared/device/device-context'
 import type { AgentConversationActions } from '../hooks/use-agent-conversation'
 import { useAgentPanelStatus } from '../hooks/use-agent-panel-status'
 import type { AgentStoreApi } from '../model/store'
+import type { AgentMediaTaskPort } from '../api/ports'
 import type {
   AgentMessage,
   AgentPanelBindings,
@@ -21,6 +22,7 @@ export interface AgentPageProps {
   conversation: AgentConversationActions
   config: AgentPanelConfig | null
   bindings: AgentPanelBindings
+  mediaTasks?: AgentMediaTaskPort
   status: 'declared' | 'undeclared' | 'unknown'
   pendingStartMessage?: AgentMessage | null
   autoFocusComposer?: boolean
@@ -87,6 +89,7 @@ export function AgentPage(props: AgentPageProps) {
         conversation={props.conversation}
         config={props.config}
         bindings={props.bindings}
+        mediaTasks={props.mediaTasks}
         status={props.status}
         layout="page"
         sidebarMode={sidebarMode}

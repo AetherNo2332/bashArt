@@ -147,6 +147,32 @@ describe('createAgentCapabilityPorts', () => {
     expect(ports.accountScope).toBe('u1')
   })
 
+  test('Home 视频审批只接受正价、匹配类型和完整时长', async () => {
+    const valid = { kind: 'video', prompt: 'ocean', model: 'v1', resolution: '720p', duration_seconds: 5, amount_microcredits: 1000 }
+    const read = async (summary: object) => {
+      const management = makeManagement({
+        async getRun() {
+          return {
+            run: run({ scope: { type: 'home', id: 'self' } }),
+            approvals: [{
+              id: 'approval', run_id: 'r1', tool_name: 'workbench.video.generate',
+              call_id: 'call', status: 'pending', summary: JSON.stringify(summary),
+              requested_at: '2026-12-20T00:00:00Z',
+            }],
+          }
+        },
+      })
+      const { transport } = createAgentCapabilityPorts(management, { accountScope: 'u1' })
+      return (await transport.getRun!('r1')).approval
+    }
+    expect((await read(valid))?.generation).toMatchObject({ durationSeconds: 5, amountMicrocredits: 1000 })
+    for (const patch of [{ kind: 'image' }, { amount_microcredits: 0 }, { duration_seconds: undefined }, { prompt: ' ' }]) {
+      const approval = await read({ ...valid, ...patch })
+      expect(approval?.generationRequired).toBe(true)
+      expect(approval?.generation).toBeUndefined()
+    }
+  })
+
   test('openSession 不造消息；恢复服务端会话 id 与真实的 pending 审批', async () => {
     let historyQuery: unknown
     const management = makeManagement({

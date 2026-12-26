@@ -489,8 +489,8 @@ describe('AgentPageHost 整页工作区', () => {
         reasoningLevel: 'low',
       })
 
-      // 整页头部仍保持精简不露技能按钮；设置视图已接入真实 Skills 技能段，但仍隐藏假权限段。
-      expect(page.host.querySelector(`[aria-label="${zh['agent.header.skills']}"]`)).toBeNull()
+      // 整页头部提供技能库入口；设置视图已接入真实 Skills 技能段，但仍隐藏假权限段。
+      expect(page.host.querySelector(`[aria-label="${zh['agent.header.skills']}"]`)).not.toBeNull()
       await click(page.host.querySelector(`[aria-label="${zh['agent.header.settings']}"]`))
       await waitFor(() => (page.host.textContent ?? '').includes(zh['agent.settings.title']))
       expect(page.host.textContent).toContain(zh['agent.settings.openLibrary'])

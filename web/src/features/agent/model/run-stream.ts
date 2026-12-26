@@ -1,5 +1,6 @@
 import { isTerminalRunStatus, normalizeRunStatus } from './run-status'
 import type {
+  AgentMediaTaskRef,
   AgentApprovalSnapshot,
   AgentEvent,
   AgentMessage,
@@ -9,6 +10,27 @@ import type {
   ToolCallEntry,
   ToolCallStatus,
 } from './types'
+
+/** 解析 generation 工具返回的 JSON 文本；非媒体或无效结果保留普通工具呈现。 */
+export function parseAgentMediaTaskResult(raw: string | undefined, toolName: string | undefined): AgentMediaTaskRef | undefined {
+  if (toolName !== 'workbench.image.generate' && toolName !== 'workbench.video.generate') return undefined
+  if (!raw) return undefined
+  let value: unknown
+  try {
+    value = JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+  if (typeof value !== 'object' || value === null) return undefined
+  const record = value as Record<string, unknown>
+  const taskId = typeof record.task_id === 'string' ? record.task_id.trim() : ''
+  const kind = record.kind
+  const status = record.status
+  const expectedKind = toolName === 'workbench.image.generate' ? 'image' : 'video'
+  if (!taskId || kind !== expectedKind) return undefined
+  if (status !== 'queued' && status !== 'running' && status !== 'succeeded' && status !== 'failed' && status !== 'cancelled') return undefined
+  return { taskId, kind: expectedKind, status }
+}
 
 /**
  * run-level SSE 事件 → 消息流纯归约：只消费真实事件，不造回复。
@@ -143,6 +165,7 @@ function toolFromCall(seq: number, callId: string | undefined, name: string | un
 
 function applyToolResult(messages: readonly AgentMessage[], event: AgentToolResultEvent, now: number, status?: AgentRunStatus): AgentMessage[] {
   const resultStatus = mapToolResultStatus(event.status)
+  const mediaTask = resultStatus === 'done' ? parseAgentMediaTaskResult(event.text, event.name?.trim() ?? '') : undefined
   return patchAssistant(
     messages,
     event.runId,
@@ -162,6 +185,7 @@ function applyToolResult(messages: readonly AgentMessage[], event: AgentToolResu
           toolName: name !== '' ? name : 'tool',
           status: resultStatus,
           summary: event.text && event.text.trim() !== '' ? event.text : name || 'tool',
+          ...(mediaTask ? { taskId: mediaTask.taskId, mediaTask } : {}),
           ...(resultStatus === 'failed' || resultStatus === 'rejected'
             ? { error: event.text && event.text.trim() !== '' ? event.text : name || 'tool' }
             : {}),
@@ -170,6 +194,7 @@ function applyToolResult(messages: readonly AgentMessage[], event: AgentToolResu
           ...tool,
           status: resultStatus,
           summary: tool.summary && tool.summary !== tool.toolName ? tool.summary : event.text?.trim() || tool.toolName,
+          ...(mediaTask ? { taskId: mediaTask.taskId, mediaTask } : {}),
           ...(resultStatus === 'failed' || resultStatus === 'rejected'
             ? { error: event.text?.trim() || tool.error || tool.toolName }
             : {}),

@@ -414,17 +414,54 @@ async function loadAgentProductionDeps() {
   return { runtime, skillsRuntime, capabilityPorts }
 }
 
+async function loadHomeMediaDeps() {
+  const [taskCapability, taskPorts, assetsRuntime, capabilityRuntimeModule] = await Promise.all([
+    import('@/capabilities/task'),
+    import('../adapters/tasks-capability-ports'),
+    import('../adapters/assets-runtime'),
+    import('../adapters/capability-runtime'),
+  ])
+  return { taskCapability, taskPorts, assetsRuntime, capabilityRuntimeModule }
+}
+
 type AgentProductionDeps = Awaited<ReturnType<typeof loadAgentProductionDeps>>
 
-function useAgentProductionPorts(deps: AgentProductionDeps, accountScope: string): AgentPorts {
+function useAgentProductionPorts(deps: AgentProductionDeps, accountScope: string, media?: Awaited<ReturnType<typeof loadHomeMediaDeps>>): AgentPorts {
   const { runtime, skillsRuntime, capabilityPorts } = deps
   return useMemo(
-    () =>
-      capabilityPorts.createAgentCapabilityPorts(runtime.appAgentAdapter, {
-        accountScope,
-        skills: skillsRuntime.appSkillsAdapter,
-      }),
-    [accountScope, capabilityPorts, runtime.appAgentAdapter, skillsRuntime.appSkillsAdapter],
+    () => {
+      const options = { accountScope, skills: skillsRuntime.appSkillsAdapter }
+      if (!media) return capabilityPorts.createAgentCapabilityPorts(runtime.appAgentAdapter, options)
+      const { taskCapability, taskPorts, assetsRuntime, capabilityRuntimeModule } = media
+      const capabilityRuntime = capabilityRuntimeModule.createCapabilityRuntime()
+      const taskAdapter = taskCapability.createTaskAdapter(capabilityRuntime)
+      const tasks = taskPorts.createTasksCapabilityPorts(taskAdapter, { ...capabilityRuntime, accountScope })
+      const mediaTasks = {
+        async get(taskId: string, signal?: AbortSignal) {
+          const task = await tasks.catalog.get(taskId, signal)
+          return {
+            status: task.status,
+            media: task.media.filter((item) => item.kind === 'image' || item.kind === 'video').map((item) => ({
+              resourceId: item.mediaId,
+              kind: item.kind === 'video' ? 'video' as const : 'image' as const,
+              label: item.label,
+            })),
+          }
+        },
+        async cancel(taskId: string, signal?: AbortSignal) {
+          await tasks.actions.cancel(taskId, {}, signal)
+        },
+        async resolve(resourceId: string, signal?: AbortSignal) {
+          const resolved = await assetsRuntime.appAssetsAdapter.resolve(resourceId, 'file', signal)
+          return resolved.URL
+        },
+      }
+      return capabilityPorts.createAgentCapabilityPorts(runtime.appAgentAdapter, {
+        ...options,
+        mediaTasks,
+      })
+    },
+    [accountScope, capabilityPorts, runtime.appAgentAdapter, skillsRuntime.appSkillsAdapter, media],
   )
 }
 
@@ -450,11 +487,11 @@ export const AgentPanelHost = componentFrom<'agent', AgentPanelHostProps>('agent
 export const AgentPageHost = componentFrom<'agent', AgentPageHostRouteProps>(
   'agent',
   async (module) => {
-    const deps = await loadAgentProductionDeps()
+    const [deps, media] = await Promise.all([loadAgentProductionDeps(), loadHomeMediaDeps()])
     return function AgentPageHostWithPorts(props) {
       const { profile } = useIdentitySession()
       const accountScope = profile?.user_id ?? ''
-      const productionPorts = useAgentProductionPorts(deps, accountScope)
+      const productionPorts = useAgentProductionPorts(deps, accountScope, media)
       return createElement(module.AgentPageHost, {
         ...props,
         ports: props.ports ?? productionPorts,

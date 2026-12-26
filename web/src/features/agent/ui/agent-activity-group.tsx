@@ -13,6 +13,7 @@ import {
 import { reasoningPreview } from '../model/reasoning-preview'
 import { CATEGORY_KEY, toolCategory } from '../model/tool-presentation'
 import type { ReasoningEntry, ToolCallEntry } from '../model/types'
+import type { AgentMediaTaskPort } from '../api/ports'
 import { AgentToolCard, CATEGORY_ICON } from './agent-tool-card'
 
 /**
@@ -33,6 +34,7 @@ export interface AgentActivityGroupProps {
   completedAt?: number
   createdAt?: number
   onFocusNode?: (nodeId: string) => void
+  mediaTasks?: AgentMediaTaskPort
 }
 
 function formatDurationText(
@@ -57,6 +59,7 @@ export function AgentActivityGroup({
   completedAt,
   createdAt,
   onFocusNode,
+  mediaTasks,
 }: AgentActivityGroupProps) {
   const t = useT()
   const contentId = useId()
@@ -73,7 +76,8 @@ export function AgentActivityGroup({
 
   const elapsedMs = useElapsedMs({ live, startedAt, completedAt, createdAt })
   const hasDetails = reasoning.length > 0 || tools.length > 0
-  const expanded = resolveActivityExpanded(live, hasDetails, manualExpanded)
+  const hasMediaTask = tools.some((tool) => tool.mediaTask !== undefined)
+  const expanded = hasMediaTask ? (manualExpanded ?? true) : resolveActivityExpanded(live, hasDetails, manualExpanded)
   const failed = hasActivityFailure(tools)
   const sheen = live && !failed
 
@@ -230,7 +234,7 @@ export function AgentActivityGroup({
                   className="animate-agent-rise"
                   style={{ animationDelay: `${Math.min(index, 3) * 30}ms` }}
                 >
-                  <AgentToolCard call={tool} onFocusNode={onFocusNode} readOnly />
+                  <AgentToolCard call={tool} mediaTasks={mediaTasks} onFocusNode={onFocusNode} readOnly />
                 </div>
               ))}
             </div>

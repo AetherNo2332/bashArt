@@ -35,6 +35,7 @@ export type { AgentPanelAdapter } from './model/run-request/contract'
 // 端口声明
 export type {
   AgentPorts,
+  AgentMediaTaskPort,
   AgentTransport,
   ApprovalDecision,
   AgentSessionSnapshot,
@@ -58,6 +59,7 @@ export type {
   ContextPhase,
   ApprovalObject,
   AgentApprovalSnapshot,
+  AgentGenerationRequest,
   MediaAttachment,
   AgentMessageKind,
   ReasoningEntry,
@@ -130,4 +132,4 @@ export {
   isActiveRunStatus,
   isTerminalRunStatus,
 } from './model/run-status'
-export { mapToolResultStatus } from './model/run-stream'
+export { mapToolResultStatus, parseAgentMediaTaskResult } from './model/run-stream'
