@@ -284,7 +284,7 @@
   - 注册规则：`require_email_on_register`（bool）、`require_verification_on_register`（bool）、`login_mode`（enum `modal`/`page`）；
   - 服务协议：`agreement_title`（string）、`agreement_content`（text）；
   - Linux.do：`linuxdo_enabled`（bool）+ 提供商连接配置（client_id / 客户端认证方式 / 授权 / 令牌 / 用户信息 / 回调 URL / scopes / 字段映射 subject/username/displayName/email/avatar）。
-- 存储：复用 `system_settings` KV（`00002_policysettings.sql:5`）；Linux.do 连接配置作为一个 JSON 值行或分组键集，具体形状待合同评审；**不在 identity 内自存第二份配置**。
+- 存储：复用 `system_settings` KV（`00002_policysettings.sql:5`）；Linux.do 连接配置作为一个 JSON 值行或分组键集，具体形状待合同评审；**不在 identity 内自存第二份配置**。**2026-12-26 列口径**：允许结构化配置列，形状与归属待业务裁决；不建第二份审计表仍有效。
 - 读写面：复用 `GET/PUT /admin/settings/{key}`（`policysettings/surface/http/handler.go:69/91`）；旧仓 `/admin/settings/linuxdo`、`/admin/settings/registration` 两个专用端点在新架构收敛为 KV 键读写，是否保留专用形状待裁决。
 - identity 派生：`identity/module.go` `PublicSettings`（L972-1013）改从注入的策略源读取协议标题 / 正文、邮箱与验证码要求、登录模式、Linux.do 开关；取消 L993-998 的硬编码 `true` / 空串；`RegistrationGate` 之外补注册规则读端口（经 `Deps` 注入窄接口，R2）。
 - 安全约束：Linux.do `client_secret` 不进公开快照（对齐旧 `PublicLinuxDOSetting.HasClientSecret`，`linuxdo.go:48`）；管理面读回只返回「是否已配置」。

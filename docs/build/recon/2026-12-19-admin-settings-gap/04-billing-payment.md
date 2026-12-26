@@ -179,7 +179,7 @@
    - `api/`：`ProviderAdmin` 端口（`ListProviders / UpdateProviderConfig`，启停、关单时长、配置值、加密标记、版本）。
    - 新迁移：`payment_provider_configs`（版本号、加密配置、密钥是否已配置、更新人/时间）。
    - `store/`：配置读写 + 版本化；`Gateway` 端口（现 `slice1.go:809-817` 桩）注入真实配置解析；密钥加密复用现有 secret 端口，不落地文。
-3. **支付设置（货币 / 汇率）—— 优先走 policysettings，不建配置表**
+3. **支付设置（货币 / 汇率）—— 优先走 policysettings，不建配置表**。**2026-12-26 列口径**：旧默认 KV 路线；2026-12-26 列口径允许能力包内结构化配置列 / 索引，归属与策略形状待业务裁决。
    - 在 policysettings 目录注册 `payment.default_currency`（kind string）、`payment.usd_cny_rate`（kind string/decimal）；`payment` 经策略端口读取；管理写面复用通用 `PUT /admin/settings/{key}`。
    - 若需要独立校验域，可在 `payment/settings/` 放薄不变量子包，`api/` 加 `SettingsReader`。
 4. **对账 / 订单导出与明细读轴补齐**
@@ -192,7 +192,7 @@
 
 1. **积分策略子包 `policy/`（新子包）**
    - `api/`：`CreditPolicyReader / CreditPolicyAdmin`（注册赠送、签到赠送、默认倍率、按模型倍率）；`Ledger` 侧补 `GrantSignupBonus / GrantCheckinBonus` 或由发放规则在注册/签到链路调用。
-   - 策略键注册到 policysettings（如 `billing.credit_policy` JSON kind），经策略端口读写；不另建设置表。
+   - 策略键注册到 policysettings（如 `billing.credit_policy` JSON kind），经策略端口读写；不另建设置表。**2026-12-26 列口径**：旧默认 KV 路线；2026-12-26 列口径允许能力包内结构化配置列 / 索引，归属与策略形状待业务裁决。
    - `store/`：策略读取（若无专用表，直接走 policysettings store）；`surface/http/`：可复用通用 settings 路由，或在 `/billing/admin/settings/credits` 暴露薄包装。
 2. **兑换码停用写面（并入现有 `redeem/` 或 `wallet/` 子包）**
    - `api/`：`AdminDisableBatch / AdminDisableCode`；`store/`：状态置 `disabled` 的 SQL（保留 `disabledCount` 统计口径）；`surface/http/`：`POST /billing/admin/redeem-batches/:id/disable`、`POST /billing/admin/redeem-batches/:id/codes/:codeId/disable`。

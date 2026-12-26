@@ -701,7 +701,7 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
   - 用户侧：`POST /affiliate/checkin`（同日幂等，唯一约束 user_id+date）+ `GET /affiliate/bonus`。
   - 注册赠送经 identity 注册链路的 `SignupHook` 窄端口触发（assembly 注入 affiliate，失败不阻塞注册，幂等 reference_key `signup:<userId>`）。
   - 账本写入一律经 billing（affiliate 不算钱、不写账本表）；迁移 `00087_affiliate.sql`。
-  - 旧「全局默认倍率表 + 模型独立倍率表不迁」口径保留。
+  - 旧「全局默认倍率表 + 模型独立倍率表不迁」口径保留。**2026-12-26 列口径修订**：旧倍率表仍不迁，不因列许可复活。
 - **2026-12-24 状态回填（二次回填）**：**后端已落盘·已提交（波次 1）**——affiliate/bonus（`bonus/` 子包、两策略键、签到 / 注册赠送、迁移 `00087_affiliate.sql`）已落盘；`SignupHook` 与 billing 账本端口、bonus KeySpec 已随 assembly 接线收口（`5f8a87513`）；前端消费波次 2 施工中（营销面 / 用户与分组面；用户侧签到 / 奖励入口归 account 面，见 handoff H-ACCOUNT-03）。
 - **结项条件**：前端波次 2 落地并回归；专项会话收口 channeladmin 侧（本条不阻塞）。
 
@@ -710,7 +710,7 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 - **事项**：概览「邀请充值金额」卡片与后台佣金列表「充值金额」列是否要；当前 `rechargeAmount` 为硬编码 0 假值。
 - **现象 / 证据**：本金是 `payment` / `billing` 事实，`affiliate` 只持返佣事实（`affiliate/api/referral.go:14-15` 注释口径）；当前硬编码 0（`features/affiliate/model/types.ts:14`、`affiliate-feature-ports.ts:37-38`）。
 - **裁定（2026-12-24）**：**要做，归营销。**
-  - 本金事实仍归 payment/billing，affiliate 不落本金账本列。
+  - 本金事实仍归 payment/billing，affiliate 不落本金账本列。**2026-12-26 列口径修订**：本金 owner 仍归 payment/billing，只读端口 / 无第二写者边界不变；是否落时点快照列按 §11.3 与模块解耦口径裁决。
   - payment/billing 暴露只读按 referrer 聚合端口（如 `TotalsByReferrer(userID) (cents)` 与 `OrderPrincipalByIDs(orderIDs) map[orderID]cents`）；affiliate `api/deps.go` 声明窄端口、assembly 注入。
   - 组合投影到用户概览 stats（`recharge_amount_cents`）与后台佣金行（`recharge_cents`，读时批量，不落库）。
   - 到账积分 `order_credits_microcredits` 与比例 `rate_bps` 仍落 affiliate 行快照（`00082_affiliate.sql`）。
