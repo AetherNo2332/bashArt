@@ -232,6 +232,7 @@ type InstallSkillInput struct {
 
 // InstallSkillZipInput installs a skill from an uploaded local ZIP archive.
 type InstallSkillZipInput struct {
+	Collection bool
 	Archive    []byte
 	Filename   string
 	Name       string

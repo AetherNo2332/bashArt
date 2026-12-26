@@ -76,7 +76,7 @@ export function SkillInstallModal(props: SkillInstallModalProps) {
     draft.mode !== 'zip' ||
     (draft.zipFile !== null &&
       ((zipPhase === 'single' && singleCandidate?.valid === true) ||
-        (zipPhase === 'bundle' && selectedValidCount > 0)))
+        (zipPhase === 'bundle' && (draft.splitZip ? selectedValidCount > 0 : zipCandidates.every((item) => item.valid)))))
   const submitDisabled = busy || !zipReady
   const alertText = error
     ? installErrorText(t, error)
@@ -86,7 +86,7 @@ export function SkillInstallModal(props: SkillInstallModalProps) {
 
   const pickFile = (fileList: FileList | null) => {
     const file = fileList?.[0] ?? null
-    if (file !== null) install.patchDraft({ zipFile: file })
+    if (file !== null) install.patchDraft({ zipFile: file, splitZip: false })
   }
 
   return (
@@ -236,8 +236,18 @@ export function SkillInstallModal(props: SkillInstallModalProps) {
                     className="flex min-w-0 flex-col gap-2 rounded-md border border-line bg-sunken px-3 py-2"
                   >
                     <legend className="px-1 text-label text-muted">
-                      {t('skills.install.bundle.checklistTitle', { count: zipCandidates.length })}
+                      {t(draft.splitZip ? 'skills.install.bundle.checklistTitle' : 'skills.install.bundle.collection', { count: zipCandidates.length })}
                     </legend>
+                    <label className="flex items-center gap-2 text-label text-fg">
+                      <input
+                        type="checkbox"
+                        data-skill-split-zip=""
+                        checked={!!draft.splitZip}
+                        disabled={busy || bundleResult !== null}
+                        onChange={(event) => install.patchDraft({ splitZip: event.target.checked })}
+                      />
+                      {t('skills.install.bundle.split')}
+                    </label>
                     <ul className="flex max-h-56 flex-col gap-1.5 overflow-y-auto">
                       {zipCandidates.map((item, index) => (
                         <li
@@ -254,7 +264,8 @@ export function SkillInstallModal(props: SkillInstallModalProps) {
                               type="checkbox"
                               className="mt-0.5 size-4 shrink-0 accent-[var(--color-accent)]"
                               checked={item.valid && selectedZipPaths.includes(item.path)}
-                              disabled={busy || !item.valid || bundleResult !== null}
+                              hidden={!draft.splitZip}
+                              disabled={!draft.splitZip || busy || !item.valid || bundleResult !== null}
                               aria-label={item.name || item.path}
                               onChange={() => install.toggleZipPath(item.path)}
                             />
@@ -284,15 +295,15 @@ export function SkillInstallModal(props: SkillInstallModalProps) {
                       ))}
                     </ul>
                     <p className="text-caption text-muted">
-                      {t('skills.install.bundle.selectedSummary', {
+                      {draft.splitZip ? t('skills.install.bundle.selectedSummary', {
                         selected: selectedValidCount,
                         total: zipCandidates.length,
-                      })}
+                      }) : t('skills.install.bundle.hint')}
                     </p>
                   </fieldset>
                 ) : null}
 
-                {zipPhase !== 'bundle' ? (
+                {zipPhase !== 'bundle' || draft.splitZip ? (
                   <div className="flex flex-col gap-1.5">
                     <label className="flex flex-col gap-1.5">
                       <span className="text-label text-muted">{t('skills.install.githubSubdir')}</span>

@@ -180,9 +180,10 @@ export function useSkillInstall(
         if (error === null && inspectError === null) setError('inspect_required')
         return false
       }
-      if (zipPhase === 'single') {
-        const candidate = zipCandidates[0]
-        if (!candidate || !candidate.valid) {
+      const collection = zipPhase === 'bundle' && !draft.splitZip
+      if (zipPhase === 'single' || collection) {
+        const candidate = zipCandidates.find((item) => !item.valid)
+        if (candidate || !zipCandidates.length) {
           setError(candidate?.error || 'bundle_item_invalid')
           return false
         }
@@ -193,6 +194,7 @@ export function useSkillInstall(
           const result = await ports.installSkillZip(draft.zipFile, {
             categoryId: draft.categoryId,
             path: draft.zipSubdir,
+            ...(collection ? { collection: true } : {}),
             name: draft.name,
             summary: draft.summary,
           })

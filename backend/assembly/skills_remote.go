@@ -164,12 +164,12 @@ func (f *skillsRemoteFetcher) FetchSkill(ctx context.Context, req skillsapi.Remo
 
 // ExtractZIP parses an uploaded local ZIP archive using the same bounded,
 // zip-slip-safe extractor and frontmatter rules as remote ZIP installs.
-func (f *skillsRemoteFetcher) ExtractZIP(archive []byte, filename, subdir string) (skillsapi.RemoteSkillPackage, error) {
+func (f *skillsRemoteFetcher) ExtractZIP(archive []byte, filename, subdir string, collection bool) (skillsapi.RemoteSkillPackage, error) {
 	cleanSubdir, err := sanitizeRemoteSubdir(strings.TrimSpace(subdir))
 	if err != nil {
 		return skillsapi.RemoteSkillPackage{}, err
 	}
-	files, entryContent, err := extractSkillZIP(archive, cleanSubdir, false)
+	files, entryContent, err := extractUploadedZIP(archive, cleanSubdir, false, collection)
 	if err != nil {
 		return skillsapi.RemoteSkillPackage{}, err
 	}
@@ -624,12 +624,16 @@ func narrowToRoot(candidates []zipCandidate, root string) []zipCandidate {
 }
 
 func extractSkillZIP(data []byte, subdir string, alwaysStripRoot bool) ([]skillsapi.SkillFileInput, string, error) {
+	return extractUploadedZIP(data, subdir, alwaysStripRoot, false)
+}
+
+func extractUploadedZIP(data []byte, subdir string, alwaysStripRoot, collection bool) ([]skillsapi.SkillFileInput, string, error) {
 	candidates, err := readZipCandidates(data)
 	if err != nil {
 		return nil, "", err
 	}
 
-	if shouldStripCommonRoot(candidates, subdir, alwaysStripRoot) {
+	if shouldStripCommonRoot(candidates, subdir, alwaysStripRoot) && (!collection || shouldStripBundleWrapper(candidates)) {
 		stripFirstPathSegment(candidates)
 	}
 
@@ -657,7 +661,7 @@ func extractSkillZIP(data []byte, subdir string, alwaysStripRoot bool) ([]skills
 	// (for example "skills/director/SKILL.md"). When no root-level entry exists
 	// but exactly one SKILL.md root does, narrow to that root; multiple roots
 	// are a bundle and must be installed through the per-root bundle endpoint.
-	if !hasRootEntry(candidates) {
+	if !collection && !hasRootEntry(candidates) {
 		roots := skillRoots(candidates)
 		if len(roots) == 0 {
 			return nil, "", invalidRemote("zip archive is missing %s", primarySkillEntryFile)
@@ -694,6 +698,11 @@ func extractSkillZIP(data []byte, subdir string, alwaysStripRoot bool) ([]skills
 			return nil, "", invalidRemote("zip archive uncompressed size exceeds %d bytes", skillsapi.MaxTotalPackageBytes)
 		}
 
+		// Never silently lose an entry point from a collection.
+		if collection && strings.EqualFold(path.Base(c.path), primarySkillEntryFile) &&
+			(!utf8.Valid(content) || bytes.IndexByte(content, 0) >= 0 || len(bytes.TrimSpace(content)) == 0) {
+			return nil, "", invalidRemote("invalid skill entry %q", c.path)
+		}
 		// Skip binary or invalid UTF-8 files cleanly.
 		if !utf8.Valid(content) || bytes.IndexByte(content, 0) >= 0 {
 			continue
@@ -719,6 +728,26 @@ func extractSkillZIP(data []byte, subdir string, alwaysStripRoot bool) ([]skills
 
 	if len(files) == 0 {
 		return nil, "", invalidRemote("zip archive contains no valid UTF-8 text files")
+	}
+	if collection && !foundEntry {
+		var index strings.Builder
+		index.WriteString("Read the relevant SKILL.md below before using a skill. Resolve its references relative to its own directory.\n")
+		count := 0
+		for _, file := range files {
+			if strings.EqualFold(path.Base(file.Path), primarySkillEntryFile) {
+				fmt.Fprintf(&index, "\n- %q", file.Path)
+				count++
+			}
+		}
+		if count == 0 {
+			return nil, "", invalidRemote("collection has no skill entries")
+		}
+		entryContent = index.String()
+		if len(files) >= skillsapi.MaxFilesPerSkill || index.Len() > skillsapi.MaxFileBytes || totalBytes+int64(index.Len()) > skillsapi.MaxTotalPackageBytes {
+			return nil, "", invalidRemote("collection including SKILL.md exceeds package limits")
+		}
+		files = append(files, skillsapi.SkillFileInput{Path: primarySkillEntryFile, Content: entryContent})
+		foundEntry = true
 	}
 	if !foundEntry {
 		return nil, "", invalidRemote("zip archive is missing %s", primarySkillEntryFile)

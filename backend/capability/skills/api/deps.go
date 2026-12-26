@@ -81,7 +81,7 @@ type RemoteFetcher interface {
 // installed item by item. When nil, local ZIP uploads fail closed with
 // ErrUnsupported.
 type PackageExtractor interface {
-	ExtractZIP(archive []byte, filename, subdir string) (RemoteSkillPackage, error)
+	ExtractZIP(archive []byte, filename, subdir string, collection bool) (RemoteSkillPackage, error)
 	ExtractZIPBundle(archive []byte, filename, subdir string) ([]ZipBundlePackage, error)
 }
 

@@ -657,6 +657,7 @@ export function createSkillsAdapter(deps: SkillsAdapterDeps): SkillsAdapter {
         form.append('file', input.file, input.filename ?? 'skill.zip')
         if (input.name) form.append('name', input.name)
         if (input.summary) form.append('summary', input.summary)
+        if (input.collection) form.append('collection', 'true')
         if (input.slug) form.append('slug', input.slug)
         if (input.path) form.append('path', input.path)
         if (input.categoryId) form.append('category_id', input.categoryId)

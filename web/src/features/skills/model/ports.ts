@@ -58,7 +58,7 @@ export interface SkillsPorts {
   /** 上传本地 ZIP 压缩包安装技能；未接入返回 null。 */
   installSkillZip(
     file: File,
-    options?: { categoryId?: string | null; path?: string; name?: string; summary?: string },
+    options?: { categoryId?: string | null; path?: string; name?: string; summary?: string; collection?: boolean },
     signal?: AbortSignal,
   ): Promise<{ skillId: string } | null>
   /**

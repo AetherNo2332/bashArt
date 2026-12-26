@@ -27,7 +27,7 @@ type bundleStubExtractor struct {
 	gotSubdir   string
 }
 
-func (e *bundleStubExtractor) ExtractZIP(_ []byte, _, _ string) (api.RemoteSkillPackage, error) {
+func (e *bundleStubExtractor) ExtractZIP(_ []byte, _, _ string, _ bool) (api.RemoteSkillPackage, error) {
 	return api.RemoteSkillPackage{}, errors.New("unused in bundle tests")
 }
 

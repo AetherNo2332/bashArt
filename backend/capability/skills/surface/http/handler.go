@@ -243,6 +243,7 @@ func (h *Handler) userInstallZip(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	detail, err := h.catalog.InstallSkillZip(r.Context(), principal, api.InstallSkillZipInput{
+		Collection: r.FormValue("collection") == "true",
 		Archive:    archive,
 		Filename:   filename,
 		Name:       strings.TrimSpace(r.FormValue("name")),

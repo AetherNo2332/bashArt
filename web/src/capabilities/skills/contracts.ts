@@ -542,6 +542,7 @@ export interface InstallSkillRequest {
 }
 
 export interface InstallSkillZipRequest {
+  collection?: boolean
   file: Blob
   filename?: string
   name?: string

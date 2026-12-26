@@ -480,7 +480,7 @@ func TestSkillsRemoteZipValidationErrors(t *testing.T) {
 		archive := buildTestZIP(t, []testZipEntry{
 			{name: "SKILL.md", body: []byte("   ")},
 		})
-		pkg, err := fetcher.ExtractZIP(archive, "", "")
+		pkg, err := fetcher.ExtractZIP(archive, "", "", false)
 		if err != nil {
 			t.Fatalf("ExtractZIP: %v", err)
 		}
@@ -873,6 +873,23 @@ func TestWireSkillsInjectsRemoteFetcher(t *testing.T) {
 	if listed.Total != 7 {
 		t.Fatalf("created skills total after HTTP installs = %d, want 7", listed.Total)
 	}
+
+	httpRec = postSkillsMultipart(t, handler, sess.Token, "/skills/install/zip", httpArchive, [][2]string{{"collection", "true"}})
+	if httpRec.Code != http.StatusCreated {
+		t.Fatalf("HTTP collection install = %d body=%s", httpRec.Code, httpRec.Body.String())
+	}
+	var collection skillsapi.SkillDetail
+	if err := json.Unmarshal(httpRec.Body.Bytes(), &collection); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := module.GetSkill(ctx, principal, collection.ID)
+	if err != nil || !saved.IsAdded || saved.Name != "bundle" || len(saved.Files) != 4 {
+		t.Fatalf("collection name=%q added=%v files=%d err=%v", saved.Name, saved.IsAdded, len(saved.Files), err)
+	}
+	listed, err = module.ListSkills(ctx, principal, skillsapi.ListSkillsQuery{Scope: skillsapi.QueryScopeCreated, Page: 1, PageSize: 20})
+	if err != nil || listed.Total != 8 {
+		t.Fatalf("expected exactly one new skill, total=%d err=%v", listed.Total, err)
+	}
 }
 
 // postSkillsMultipart posts one multipart ZIP upload to the wired skills
@@ -997,6 +1014,36 @@ func buildSkillBundleArchive(t *testing.T, wrapper string) []byte {
 		t.Fatalf("bundle fixture shape = %d files / %d roots, want 250 / 11", total, len(roots))
 	}
 	return buildTestZIP(t, entries)
+}
+
+func TestSkillsRemoteZIPCollection(t *testing.T) {
+	entries := []testZipEntry{
+		{name: "pack/skills/a/SKILL.md", body: []byte("A")},
+		{name: "pack/skills/b/SKILL.md", body: []byte("B")},
+		{name: "pack/skills/a/ref/source.md", body: []byte("notes")},
+		{name: "pack/shared.md", body: []byte("shared")},
+	}
+	extract := func() map[string]string {
+		t.Helper()
+		pkg, err := (&skillsRemoteFetcher{}).ExtractZIP(buildTestZIP(t, entries), "cinema.zip", "", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, f := range pkg.Files {
+			got[f.Path] = f.Content
+		}
+		return got
+	}
+	got := extract()
+	if len(got) != 5 || got["shared.md"] != "shared" || got["skills/a/ref/source.md"] != "notes" ||
+		!strings.Contains(got["SKILL.md"], "skills/a/SKILL.md") || !strings.Contains(got["SKILL.md"], "skills/b/SKILL.md") {
+		t.Fatalf("unexpected collection: %v", got)
+	}
+	entries = append(entries, testZipEntry{name: "pack/SKILL.md", body: []byte("original")})
+	if got := extract(); len(got) != 5 || got["SKILL.md"] != "original" {
+		t.Fatalf("root overwritten: %v", got)
+	}
 }
 
 func TestSkillsRemoteExtractZIPBundleSampleShape(t *testing.T) {

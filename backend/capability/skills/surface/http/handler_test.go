@@ -365,7 +365,7 @@ type stubZipExtractor struct {
 	pkg api.RemoteSkillPackage
 }
 
-func (s stubZipExtractor) ExtractZIP(_ []byte, _, _ string) (api.RemoteSkillPackage, error) {
+func (s stubZipExtractor) ExtractZIP(_ []byte, _, _ string, _ bool) (api.RemoteSkillPackage, error) {
 	return s.pkg, nil
 }
 
@@ -891,7 +891,7 @@ type bundleHTTPExtractor struct {
 	gotSubdir   string
 }
 
-func (e *bundleHTTPExtractor) ExtractZIP(_ []byte, _, _ string) (api.RemoteSkillPackage, error) {
+func (e *bundleHTTPExtractor) ExtractZIP(_ []byte, _, _ string, _ bool) (api.RemoteSkillPackage, error) {
 	return api.RemoteSkillPackage{}, errors.New("unused in bundle HTTP tests")
 }
 

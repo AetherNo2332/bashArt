@@ -370,6 +370,7 @@ describe('SkillInstallModal 多技能包检查与安装', () => {
       const archive = new File(['PK-multi'], 'multi.zip', { type: 'application/zip' })
       await chooseZipFile(archive)
       await waitFor(() => doc.querySelector('[data-skill-install-inspect="bundle"]'), 'bundle checklist')
+      await click(doc.querySelector('[data-skill-split-zip]'))
       await waitFor(
         () => doc.querySelectorAll('[data-skill-bundle-item]').length === 3 ? true : null,
         'three candidates',
@@ -537,6 +538,7 @@ describe('SkillInstallModal 多技能包检查与安装', () => {
       await chooseZipMode()
       await chooseZipFile(new File(['PK-two'], 'roles.zip', { type: 'application/zip' }))
       await waitFor(() => doc.querySelector('[data-skill-install-inspect="bundle"]'), 'bundle checklist')
+      await click(doc.querySelector('[data-skill-split-zip]'))
       await waitFor(
         () => doc.querySelectorAll('[data-skill-bundle-item]').length === 2 ? true : null,
         'two candidates',
@@ -754,6 +756,7 @@ describe('SkillInstallModal 多技能包检查与安装', () => {
       await chooseZipMode()
       await chooseZipFile(new File(['PK-two'], 'multi.zip', { type: 'application/zip' }))
       await waitFor(() => doc.querySelector('[data-skill-install-inspect="bundle"]'), 'bundle checklist')
+      await click(doc.querySelector('[data-skill-split-zip]'))
       expect(inspectCalls).toEqual([{ file: 'multi.zip' }])
 
       const subdirInput = doc.querySelector(
@@ -772,6 +775,31 @@ describe('SkillInstallModal 多技能包检查与安装', () => {
         'Gamma Skill',
       )
       expect(harness.session().selectedZipPaths).toEqual([])
+    } finally {
+      await harness.unmount()
+    }
+  })
+
+  test('多技能 ZIP 默认作为一个合集安装，只回调一个技能', async () => {
+    const installed: string[] = []
+    const calls: boolean[] = []
+    const harness = await mountInstall(makePorts({
+      async inspectSkillZipBundle() {
+        return { items: [candidate({ path: 'a' }), candidate({ path: 'b' })] }
+      },
+      async installSkillZip(_file, options) {
+        calls.push(options?.collection === true)
+        return { skillId: 'pack' }
+      },
+    }), { onInstalled: (id) => installed.push(id) })
+    try {
+      await openInstallModal(harness)
+      await chooseZipMode()
+      await chooseZipFile(new File(['PK'], 'pack.zip', { type: 'application/zip' }))
+      await waitFor(() => doc.querySelector('[data-skill-split-zip]'), 'collection mode')
+      await click(findByText('button', en['skills.install.submit']))
+      expect(calls).toEqual([true])
+      expect(installed).toEqual(['pack'])
     } finally {
       await harness.unmount()
     }
@@ -815,6 +843,7 @@ describe('SkillInstallModal 多技能包检查与安装', () => {
       await chooseZipMode()
       await chooseZipFile(new File(['PK-fail'], 'fail.zip', { type: 'application/zip' }))
       await waitFor(() => doc.querySelector('[data-skill-install-inspect="bundle"]'), 'bundle checklist')
+      await click(doc.querySelector('[data-skill-split-zip]'))
       await click(findByText('button', en['skills.install.submit']))
       await waitFor(() => doc.querySelector('[data-skill-install-results]'), 'bundle results')
 

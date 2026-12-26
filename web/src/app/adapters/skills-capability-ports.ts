@@ -214,13 +214,14 @@ export function createSkillsCapabilityPorts(
 
     async installSkillZip(
       file: File,
-      zipOptions?: { categoryId?: string | null; path?: string; name?: string; summary?: string },
+      zipOptions?: { categoryId?: string | null; path?: string; name?: string; summary?: string; collection?: boolean },
       signal?: AbortSignal,
     ): Promise<{ skillId: string } | null> {
       const detail = await adapter.installSkillZip(
         {
           file,
           filename: file.name,
+          ...(zipOptions?.collection ? { collection: true } : {}),
           ...(zipOptions?.categoryId ? { categoryId: zipOptions.categoryId } : {}),
           ...(zipOptions?.path?.trim() ? { path: zipOptions.path.trim() } : {}),
           ...(zipOptions?.name?.trim() ? { name: zipOptions.name.trim() } : {}),
