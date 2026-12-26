@@ -455,13 +455,14 @@ func agentWorkerExecutionControlSnapshotValid(snapshot taskapi.TaskSnapshot, own
 // mapping; Fence is the Task execution epoch; ExpiresAt is Task's real lease
 // expiry in UTC RFC3339Nano format.
 type agentWorkerClaim struct {
-	TaskID          string `json:"task_id"`
-	LeaseID         string `json:"lease_id"`
-	Fence           int64  `json:"fence"`
-	RunID           string `json:"run_id"`
-	OwnerUserID     string `json:"owner_user_id"`
-	ExpiresAt       string `json:"expires_at"`
-	CancelRequested bool   `json:"cancel_requested"`
+	TaskID          string              `json:"task_id"`
+	LeaseID         string              `json:"lease_id"`
+	Fence           int64               `json:"fence"`
+	RunID           string              `json:"run_id"`
+	OwnerUserID     string              `json:"owner_user_id"`
+	Scope           agentWorkerScopeRef `json:"scope"`
+	ExpiresAt       string              `json:"expires_at"`
+	CancelRequested bool                `json:"cancel_requested"`
 }
 
 // agentWorkerClaimFromClaim validates a claimed Task lease and projects it to
@@ -483,9 +484,13 @@ func agentWorkerClaimFromClaim(claim taskapi.Claim, workerID string) (*agentWork
 		lease.ExpiresAt.IsZero() {
 		return nil, agentgatewayhttp.NewPlatformError(http.StatusInternalServerError, "internal", "claimed task is not a valid agent control lease", false)
 	}
+	scope, ok := agentWorkerControlScopeFromInput(task.InputJSON, task.BusinessRef)
+	if !ok {
+		return nil, agentWorkerExecutionLeaseLostError("control lease scope binding is invalid")
+	}
 	return &agentWorkerClaim{
 		TaskID: lease.TaskID, LeaseID: lease.TaskID, Fence: lease.Epoch, RunID: task.BusinessRef,
-		OwnerUserID: task.UserID, ExpiresAt: lease.ExpiresAt.UTC().Format(time.RFC3339Nano),
+		OwnerUserID: task.UserID, Scope: scope, ExpiresAt: lease.ExpiresAt.UTC().Format(time.RFC3339Nano),
 		CancelRequested: lease.CancelRequested,
 	}, nil
 }
@@ -502,4 +507,22 @@ func agentWorkerClaimFromRenewedLease(lease taskapi.Lease, workerID, owner, runI
 		OwnerUserID: owner, ExpiresAt: lease.ExpiresAt.UTC().Format(time.RFC3339Nano),
 		CancelRequested: lease.CancelRequested,
 	}, nil
+}
+
+func agentWorkerControlScopeFromInput(raw, runID string) (agentWorkerScopeRef, bool) {
+	var input struct {
+		RunID   string `json:"run_id"`
+		Options struct {
+			Scope *agentWorkerScopeRef `json:"scope"`
+		} `json:"options"`
+	}
+	if json.Unmarshal([]byte(raw), &input) != nil || input.RunID != runID || input.Options.Scope == nil || !agentWorkerScopeUsable(*input.Options.Scope) {
+		return agentWorkerScopeRef{}, false
+	}
+	return *input.Options.Scope, true
+}
+
+func agentWorkerControlScopeMatchesInput(raw, runID string, scope agentWorkerScopeRef) bool {
+	bound, ok := agentWorkerControlScopeFromInput(raw, runID)
+	return ok && bound == scope
 }

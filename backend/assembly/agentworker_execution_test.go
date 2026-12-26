@@ -702,7 +702,7 @@ func execTestExecutionTask(owner string) taskapi.ExecutionTask {
 		TaskID: execTestLeaseID, UserID: owner, OwnerKind: "user",
 		Capability: "agent.run", Operation: "run", TaskType: "agent_run",
 		ConsumerKind: "agent", TargetKind: "agent", TargetID: owner,
-		BusinessRef: execTestRunID, Unbilled: true,
+		BusinessRef: execTestRunID, InputJSON: `{"run_id":"run_1","options":{"scope":{"type":"home","id":"self"}}}`, Unbilled: true,
 		TaskEpoch: execTestFence, BindingEpoch: execTestFence, Status: "running",
 	}
 }
@@ -715,8 +715,8 @@ func execTestSnapshot(owner, runID string) taskapi.TaskSnapshot {
 	return taskapi.TaskSnapshot{
 		ID: execTestLeaseID, UserID: owner, Type: "agent_run",
 		ConsumerKind: "agent", TargetKind: "agent", TargetID: owner,
-		BusinessRef: runID,
-		Execution:   taskapi.Execution{Status: "running", Unbilled: true},
+		BusinessRef: runID, InputJSON: `{"run_id":"run_1","options":{"scope":{"type":"home","id":"self"}}}`,
+		Execution: taskapi.Execution{Status: "running", Unbilled: true},
 	}
 }
 
@@ -725,6 +725,7 @@ func execTestClaimResponse(owner string, expires time.Time, cancelRequested bool
 		"claim": map[string]any{
 			"task_id": execTestLeaseID, "lease_id": execTestLeaseID, "fence": execTestFence,
 			"run_id": execTestRunID, "owner_user_id": owner,
+			"scope":      map[string]any{"type": "home", "id": "self"},
 			"expires_at": expires.UTC().Format(time.RFC3339Nano), "cancel_requested": cancelRequested,
 		},
 		"retry_after_ms": 0,
@@ -737,6 +738,7 @@ func execSubmitBody() map[string]any {
 	return map[string]any{
 		"owner_user_id":   execTestOwner,
 		"run_id":          execTestRunID,
+		"scope":           map[string]any{"type": "home", "id": "self"},
 		"idempotency_key": "agent.run:" + execTestRunID,
 	}
 }
@@ -748,6 +750,7 @@ func execClaimBody() map[string]any {
 func execRenewBody() map[string]any {
 	return map[string]any{
 		"worker_id": execTestWorkerID, "run_id": execTestRunID,
+		"scope":    map[string]any{"type": "home", "id": "self"},
 		"lease_id": execTestLeaseID, "fence": execTestFence,
 	}
 }
@@ -755,6 +758,7 @@ func execRenewBody() map[string]any {
 func execReleaseBody(status, reason string) map[string]any {
 	return map[string]any{
 		"worker_id": execTestWorkerID, "run_id": execTestRunID,
+		"scope":    map[string]any{"type": "home", "id": "self"},
 		"lease_id": execTestLeaseID, "fence": execTestFence,
 		"status": status, "reason": reason,
 	}
@@ -1162,6 +1166,7 @@ func TestAgentWorkerExecutionSubmit(t *testing.T) {
 		rec := env.post(agentWorkerExecutionPathSubmit, env.signedHeaders(execTestOwner), execSubmitBody())
 		execRequireJSON(t, rec, map[string]any{
 			"task_id": "task-1", "run_id": execTestRunID, "owner_user_id": execTestOwner,
+			"scope": map[string]any{"type": "home", "id": "self"},
 		})
 
 		submits := env.tasks.submits()
@@ -1178,7 +1183,7 @@ func TestAgentWorkerExecutionSubmit(t *testing.T) {
 			BusinessRef:    execTestRunID,
 			IdempotencyKey: "agent.run:" + execTestRunID,
 			OperationID:    "run",
-			Intent:         taskapi.Intent{Capability: "agent.run", Operation: "run"},
+			Intent:         taskapi.Intent{Capability: "agent.run", Operation: "run", Options: map[string]any{"scope": map[string]any{"type": "home", "id": "self"}}},
 		}
 		if !reflect.DeepEqual(submits[0].submission, wantSubmission) {
 			t.Fatalf("submission = %+v, want %+v", submits[0].submission, wantSubmission)
@@ -1705,6 +1710,7 @@ func TestAgentWorkerExecutionRenew(t *testing.T) {
 				execRequireJSON(t, rec, map[string]any{
 					"task_id": execTestLeaseID, "lease_id": execTestLeaseID, "fence": execTestFence,
 					"run_id": execTestRunID, "owner_user_id": execTestOwner,
+					"scope":            map[string]any{"type": "home", "id": "self"},
 					"expires_at":       renewed.ExpiresAt.UTC().Format(time.RFC3339Nano),
 					"cancel_requested": cancel,
 				})
@@ -2060,6 +2066,18 @@ func TestAgentWorkerExecutionRenew(t *testing.T) {
 				}
 				execRequireTaskCalls(t, env, "fence", "snapshot", "renew")
 			})
+		}
+	})
+
+	t.Run("request_scope_must_match_frozen_task_input", func(t *testing.T) {
+		env := newExecTestEnv(t)
+		primeRenew(t, env, false)
+		body := execRenewBody()
+		body["scope"] = map[string]any{"type": "asset", "id": "asset-1"}
+		rec := env.post(agentWorkerExecutionPathRenew, env.serviceHeaders(), body)
+		execRequireError(t, rec, http.StatusForbidden, "forbidden", false)
+		if len(env.tasks.renews()) != 0 {
+			t.Fatal("renewed a lease with a caller-supplied scope that differs from the frozen task scope")
 		}
 	})
 

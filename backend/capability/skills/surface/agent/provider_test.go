@@ -127,7 +127,7 @@ func TestProvider_ToolsContract(t *testing.T) {
 	if listSpec.Version != 1 || listSpec.Write || listSpec.Approval != toolapi.ApprovalNone {
 		t.Fatalf("list spec version/write/approval = %d/%v/%v", listSpec.Version, listSpec.Write, listSpec.Approval)
 	}
-	if !reflect.DeepEqual(listSpec.Scopes, []string{"platform", "canvas", "drama", "drama_episode"}) {
+	if !reflect.DeepEqual(listSpec.Scopes, []string{"platform", "canvas", "drama", "drama_episode", "home"}) {
 		t.Fatalf("list scopes = %v", listSpec.Scopes)
 	}
 	if !json.Valid(listSpec.InputSchema) || !json.Valid(listSpec.OutputSchema) {
@@ -139,7 +139,7 @@ func TestProvider_ToolsContract(t *testing.T) {
 	if !reflect.DeepEqual(spec.Surfaces, []string{"agent"}) {
 		t.Fatalf("surfaces = %v, want [agent]", spec.Surfaces)
 	}
-	if !reflect.DeepEqual(spec.Scopes, []string{"platform", "canvas", "drama", "drama_episode"}) {
+	if !reflect.DeepEqual(spec.Scopes, []string{"platform", "canvas", "drama", "drama_episode", "home"}) {
 		t.Fatalf("scopes = %v", spec.Scopes)
 	}
 	if spec.Cost != (toolapi.CostHint{}) {

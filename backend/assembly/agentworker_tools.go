@@ -39,7 +39,7 @@ type AgentWorkerControlRef struct {
 // control is the current, unexpired lease holder for owner/run. Returning a
 // *agentgateway.PlatformError (for example lease_lost/owner_inactive)
 // preserves that classification; any other error is rejected as lease_lost.
-type AgentWorkerVerifyControl func(ctx context.Context, ownerUserID, runID string, control AgentWorkerControlRef) error
+type AgentWorkerVerifyControl func(ctx context.Context, ownerUserID, runID string, scope agentWorkerScopeRef, control AgentWorkerControlRef) error
 
 // NewAgentWorkerOperationJournal adapts a standard database/sql pool and the
 // configured driver name ("postgres"/"pgx" or "sqlite") into the journal port.
@@ -60,6 +60,7 @@ type agentWorkerApprovalInput struct {
 }
 
 type agentWorkerToolInvokeRequest struct {
+	PreviewOnly bool                   `json:"preview_only"`
 	OwnerUserID string                 `json:"owner_user_id"`
 	RunID       string                 `json:"run_id"`
 	OperationID string                 `json:"operation_id"`
@@ -266,7 +267,7 @@ func (h *AgentWorkerPlatform) serveAgentWorkerToolInvoke(w http.ResponseWriter, 
 	}
 
 	// The control triple is verified live on every invoke, including replays.
-	if verr := h.verifyControl(r.Context(), owner, runID, control); verr != nil {
+	if verr := h.verifyControl(r.Context(), owner, runID, scope, control); verr != nil {
 		if r.Context().Err() != nil {
 			return
 		}
@@ -337,6 +338,30 @@ func (h *AgentWorkerPlatform) serveAgentWorkerToolInvoke(w http.ResponseWriter, 
 		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "args are invalid", false))
 		return
 	}
+	call := toolapi.Call{
+		Name:   toolapi.Name(toolName),
+		Run:    toolapi.RunRef{RunID: runID, LeaseID: control.LeaseID, Surface: "agent", ScopeType: scope.Type, ScopeID: scope.ID},
+		Caller: toolapi.PrincipalView{UserID: owner},
+		Args:   args, IdemKey: idemKey, VersionPin: skillVersionID,
+	}
+	if err := toolapi.ValidateCall(call); err != nil {
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "tool call is invalid", false))
+		return
+	}
+
+	if req.PreviewOnly {
+		if !spec.Write && spec.Approval == toolapi.ApprovalNone {
+			agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "this tool does not require approval", false))
+			return
+		}
+		preview, err := previewAgentWorkerApproval(r.Context(), provider, call, argsDigest)
+		if err != nil {
+			writeAgentWorkerJSON(w, agentWorkerToolErrorResult(err))
+			return
+		}
+		writeAgentWorkerJSON(w, preview)
+		return
+	}
 	bindingDigest, bderr := agentWorkerOperationBindingDigest(agentWorkerOperationBinding{
 		OwnerUserID: owner, RunID: runID, OperationID: operationID, ToolName: toolName,
 		ToolVersion: req.ToolVersion, ArgsDigest: argsDigest, SkillVersionID: skillVersionID, Scope: scope,
@@ -370,19 +395,17 @@ func (h *AgentWorkerPlatform) serveAgentWorkerToolInvoke(w http.ResponseWriter, 
 	// Approval gate: any write tool or any approval!=none policy requires a
 	// valid Go-signed credential bound to this exact operation. There is no
 	// by_policy auto-allow and no fallback to Node's own approved flag.
+	if spec.Write && req.Approval != nil {
+		preview, err := previewAgentWorkerApproval(r.Context(), provider, call, argsDigest)
+		if err != nil {
+			writeAgentWorkerJSON(w, agentWorkerToolErrorResult(err))
+			return
+		}
+		argsDigest = preview.CallDigest
+		call.MaxChargeMicrocredits = preview.MaxChargeMicrocredits
+	}
 	if err := h.checkAgentWorkerToolApproval(&req, owner, scope, spec, argsDigest); err != nil {
 		agentgatewayhttp.WritePlatformError(w, err)
-		return
-	}
-
-	call := toolapi.Call{
-		Name:   toolapi.Name(toolName),
-		Run:    toolapi.RunRef{RunID: runID, LeaseID: control.LeaseID, Surface: "agent", ScopeID: scope.ID},
-		Caller: toolapi.PrincipalView{UserID: owner},
-		Args:   args, IdemKey: idemKey, VersionPin: skillVersionID,
-	}
-	if err := toolapi.ValidateCall(call); err != nil {
-		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "tool call is invalid", false))
 		return
 	}
 
@@ -564,6 +587,35 @@ func businessStatusToJournal(status string) string {
 	return operations.StatusFailed
 }
 
+type workerApprovalPreview struct {
+	CallDigest            string `json:"call_digest"`
+	Summary               string `json:"summary"`
+	MaxChargeMicrocredits int64  `json:"-"`
+}
+
+func previewAgentWorkerApproval(ctx context.Context, provider toolapi.Provider, call toolapi.Call, argsDigest string) (workerApprovalPreview, error) {
+	previewer, ok := provider.(toolapi.ApprovalPreviewer)
+	if !ok {
+		return workerApprovalPreview{CallDigest: argsDigest, Summary: string(call.Name)}, nil
+	}
+	quote, err := previewer.PreviewApproval(ctx, call)
+	if err != nil {
+		return workerApprovalPreview{}, err
+	}
+	if strings.TrimSpace(quote.Summary) == "" || quote.MaxChargeMicrocredits <= 0 {
+		return workerApprovalPreview{}, errors.New("invalid approval preview")
+	}
+	bound, err := json.Marshal(struct {
+		ArgsDigest string
+		Quote      toolapi.ApprovalPreview
+	}{argsDigest, quote})
+	if err != nil {
+		return workerApprovalPreview{}, err
+	}
+	sum := sha256.Sum256(bound)
+	return workerApprovalPreview{CallDigest: hex.EncodeToString(sum[:]), Summary: quote.Summary, MaxChargeMicrocredits: quote.MaxChargeMicrocredits}, nil
+}
+
 func (h *AgentWorkerPlatform) checkAgentWorkerToolApproval(req *agentWorkerToolInvokeRequest, owner string, scope agentWorkerScopeRef, spec toolapi.Spec, argsDigest string) error {
 	credential := ""
 	if req.Approval != nil {
@@ -651,7 +703,7 @@ func agentWorkerToolSurfaceMatches(surfaces []string) bool {
 // scope authorizes the owner's own user target, never a global alias.
 func agentWorkerIdentityTargetKind(scopeType string) string {
 	switch scopeType {
-	case "platform":
+	case "platform", "home":
 		return "user"
 	case "asset":
 		return "asset"

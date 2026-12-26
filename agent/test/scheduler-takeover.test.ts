@@ -55,6 +55,7 @@ async function claimFromRun(
   return claimFor({
     runId: run.id,
     ownerUserId: owner,
+    scope: { type: run.scopeType, id: run.scopeId },
     taskId: `task-${run.id}`,
     fence: options.fence ?? 7,
     expiresAt: new Date(env.clock.value.getTime() + 120_000).toISOString(),
@@ -327,6 +328,7 @@ test("a claim for an already-terminal run is released and recorded, never execut
     assert.deepEqual(fake.calls.controlRelease[0], {
       workerId: "worker-b",
       runId,
+      scope: { type: "asset", id: "asset-1" },
       leaseId: `task-${runId}`,
       fence: 4,
       status: "canceled",
@@ -384,6 +386,7 @@ test("a claim for a run that does not exist locally is released with failed/run_
     assert.deepEqual(fake.calls.controlRelease[0], {
       workerId: "worker-b",
       runId: "run-missing",
+      scope: { type: "asset", id: "asset-1" },
       leaseId: "task-missing",
       fence: 2,
       status: "failed",
@@ -629,6 +632,7 @@ test("startup maintenance sweep adopts a pending release left by a crashed worke
     assert.deepEqual(fake.calls.controlRelease[0], {
       workerId: "crashed-worker",
       runId,
+      scope: { type: "asset", id: "asset-1" },
       leaseId: `task-${runId}`,
       fence: 7,
       status: "failed",

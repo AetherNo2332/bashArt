@@ -18,8 +18,10 @@ import (
 	"bashart/backend/capability/billing"
 	billingapi "bashart/backend/capability/billing/api"
 	channeladminapi "bashart/backend/capability/channeladmin/api"
+	generationapi "bashart/backend/capability/generation/api"
 	identityapi "bashart/backend/capability/identity/api"
 	identitysession "bashart/backend/capability/identity/session"
+	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
 	policysettingsapi "bashart/backend/capability/policysettings/api"
 	providerapi "bashart/backend/capability/provider/api"
 	"bashart/backend/capability/task"
@@ -163,8 +165,8 @@ func (f channelUpstreamFetch) FetchModelList(ctx context.Context, creds channela
 // a neutral candidate. Unknown entries are skipped rather than guessed.
 func parseUpstreamModelCandidates(body []byte, protocol string) []channeladminapi.UpstreamModelCandidate {
 	var envelope struct {
-		Data    []map[string]any `json:"data"`
-		Models  []map[string]any `json:"models"`
+		Data   []map[string]any `json:"data"`
+		Models []map[string]any `json:"models"`
 	}
 	if err := json.Unmarshal(body, &envelope); err != nil {
 		return nil
@@ -319,9 +321,13 @@ func (a *workbenchTasksAdapter) Submit(ctx context.Context, principal workbencha
 	for _, ref := range request.References {
 		refs = append(refs, taskapi.Reference{ResourceID: ref.ResourceID, Kind: ref.Kind, Role: ref.Role, SlotKey: ref.SlotKey})
 	}
+	application := strings.TrimSpace(request.Application)
+	if application == "" {
+		application = "workbench"
+	}
 	handle, err := a.tasks.SubmitForPrincipal(ctx, taskPrincipalFromWorkbench(principal), taskapi.Submission{
 		Target:       taskapi.Target{Kind: "workbench", ID: principal.UserID},
-		ConsumerKind: "workbench", WorkbenchKind: request.Kind, Application: "workbench",
+		ConsumerKind: "workbench", WorkbenchKind: request.Kind, Application: application,
 		BusinessRef: request.Metadata["batch_id"], IdempotencyKey: request.IdempotencyKey,
 		ClientID: request.ClientID, OperationID: request.OperationID, Metadata: request.Metadata,
 		Intent: taskapi.Intent{Capability: request.Kind, Operation: request.Operation,
@@ -344,9 +350,63 @@ func (a *workbenchTasksAdapter) Snapshot(ctx context.Context, principal workbenc
 	if err != nil {
 		return workbenchapi.TaskView{}, fmt.Errorf("%w: snapshot encode failed", workbenchapi.ErrUnavailable)
 	}
-	return workbenchapi.TaskView{TaskID: snapshot.ID, Status: snapshot.Execution.Status,
+	return workbenchapi.TaskView{TaskID: snapshot.ID, UserID: snapshot.UserID, Application: snapshot.Application, Status: snapshot.Execution.Status,
 		Stage: snapshot.Execution.Stage, Progress: snapshot.Execution.Progress,
 		BillingStatus: snapshot.Billing.Status, Snapshot: encoded}, nil
+}
+
+func (a *workbenchTasksAdapter) Quote(ctx context.Context, principal workbenchapi.Principal, request workbenchapi.TaskRequest) (workbenchapi.AgentQuote, error) {
+	options := make(map[string]any, len(request.Parameters)+2)
+	for key, value := range request.Parameters {
+		options[key] = value
+	}
+	quote, err := a.tasks.QuoteTask(ctx, taskPrincipalFromWorkbench(principal),
+		taskapi.Target{Kind: "workbench", ID: principal.UserID}, taskapi.Intent{
+			Capability: request.Kind, Operation: request.Operation, Model: request.Model, Prompt: request.Prompt,
+			Width: request.Width, Height: request.Height, Resolution: request.Resolution, Options: options,
+		})
+	if err != nil {
+		return workbenchapi.AgentQuote{}, mapTaskToWorkbenchError(err)
+	}
+	return workbenchapi.AgentQuote{AmountMicrocredits: quote.AmountMicrocredits, MultiplierBPS: quote.MultiplierBPS, Lines: quote.Lines}, nil
+}
+
+type workbenchAgentModelDirectory struct{ logical logicalmodelapi.Directory }
+
+func (d workbenchAgentModelDirectory) Models(ctx context.Context, kind string) ([]workbenchapi.AgentModel, error) {
+	models, err := d.logical.Models(ctx, false)
+	if err != nil {
+		return nil, fmt.Errorf("%w: logical model list: %v", workbenchapi.ErrUnavailable, err)
+	}
+	result := make([]workbenchapi.AgentModel, 0, len(models))
+	for _, model := range models {
+		if !model.Enabled || model.Capability != kind || model.ActiveRevisionID == "" {
+			continue
+		}
+		revision, err := d.logical.Revision(ctx, model.ActiveRevisionID)
+		if err != nil {
+			return nil, fmt.Errorf("%w: active model profile unavailable", workbenchapi.ErrUnavailable)
+		}
+		var profile generationapi.CapabilitySpec
+		if err := json.Unmarshal([]byte(revision.CapabilitySpecJSON), &profile); err != nil || profile.Capability != kind {
+			continue
+		}
+		item := workbenchapi.AgentModel{ID: model.ID, Code: model.Code, Name: model.Name, Capability: profile.Capability,
+			Operations: append([]string(nil), profile.Operations...)}
+		for _, resolution := range profile.Resolutions {
+			item.Resolutions = append(item.Resolutions, resolution.Name)
+		}
+		if seconds, ok := profile.Options["videoSeconds"]; ok {
+			if seconds.Min != nil {
+				item.DurationSecondsMin = int(*seconds.Min)
+			}
+			if seconds.Max != nil {
+				item.DurationSecondsMax = int(*seconds.Max)
+			}
+		}
+		result = append(result, item)
+	}
+	return result, nil
 }
 
 func mapTaskToWorkbenchError(err error) error {

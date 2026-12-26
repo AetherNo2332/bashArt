@@ -145,6 +145,7 @@ export interface PlatformClaim {
   fence: number;
   run_id: string;
   owner_user_id: string;
+  scope: PlatformScope;
   expires_at: string;
   cancel_requested: boolean;
 }
@@ -159,6 +160,7 @@ export interface PlatformSubmitResponse {
   task_id: string;
   run_id: string;
   owner_user_id: string;
+  scope: PlatformScope;
 }
 
 export interface PlatformClaimResponse {
@@ -261,6 +263,7 @@ export interface PlatformControlSubmitInput {
   runId: string;
   /** Fixed to `agent.run:<runId>`; optional only to pass the explicit value. */
   idempotencyKey?: string;
+  scope: PlatformScope;
   delegation: string;
   signal?: AbortSignal;
 }
@@ -273,6 +276,7 @@ export interface PlatformControlClaimInput {
 export interface PlatformControlRenewInput {
   workerId: string;
   runId: string;
+  scope: PlatformScope;
   leaseId: string;
   fence: number;
   delegation?: string;
@@ -281,6 +285,7 @@ export interface PlatformControlRenewInput {
 export interface PlatformControlReleaseInput {
   workerId: string;
   runId: string;
+  scope: PlatformScope;
   leaseId: string;
   fence: number;
   status: PlatformTerminalStatus;
@@ -349,6 +354,7 @@ export interface PlatformPort {
   controlRenew(input: PlatformControlRenewInput): Promise<PlatformClaim>;
   controlRelease(input: PlatformControlReleaseInput): Promise<PlatformReleaseResponse>;
   modelStep(input: PlatformModelStepInput): Promise<PlatformModelStepResponse>;
+  toolsPreview?(input: PlatformToolsInvokeInput): Promise<{ callDigest: string; summary: string }>;
   toolsInvoke(input: PlatformToolsInvokeInput): Promise<PlatformToolResult>;
   toolsResult(input: PlatformToolsResultInput): Promise<PlatformToolsResultResponse>;
   contextFetch(input: PlatformContextFetchInput): Promise<PlatformContextResponse>;
@@ -419,6 +425,7 @@ function parseClaim(value: unknown, field: string, httpStatus = 0): PlatformClai
     fence: requireInt(obj, "fence", 1, httpStatus),
     run_id: requireTrimmed(obj, "run_id", httpStatus),
     owner_user_id: requireTrimmed(obj, "owner_user_id", httpStatus),
+    scope: parseScope(obj["scope"], `${field}.scope`, httpStatus),
     expires_at: requireTrimmed(obj, "expires_at", httpStatus),
     cancel_requested: requireBool(obj, "cancel_requested", httpStatus),
   };
@@ -696,15 +703,19 @@ export class PlatformClient implements PlatformPort {
     }
     const parsed = await this.post(
       "/control/submit",
-      { owner_user_id: owner, run_id: runId, idempotency_key: idempotencyKey },
+      { owner_user_id: owner, run_id: runId, scope: this.requireScope(input.scope), idempotency_key: idempotencyKey },
       { timeoutMs: this.controlTimeoutMs, delegation: input.delegation, requireDelegation: true, ...(input.signal ? { signal: input.signal } : {}) },
     );
     const obj = requireObject(parsed, "response");
     const taskId = requireTrimmed(obj, "task_id");
     const responseRun = requireTrimmed(obj, "run_id");
     const responseOwner = requireTrimmed(obj, "owner_user_id");
-    if (responseRun !== runId || responseOwner !== owner) throw invalidResponse("control submit response does not match the request");
-    return { task_id: taskId, run_id: responseRun, owner_user_id: responseOwner };
+    const responseScope = parseScope(obj["scope"], "response.scope");
+    const scope = this.requireScope(input.scope);
+    if (responseRun !== runId || responseOwner !== owner || responseScope.type !== scope.type || responseScope.id !== scope.id) {
+      throw invalidResponse("control submit response does not match the request");
+    }
+    return { task_id: taskId, run_id: responseRun, owner_user_id: responseOwner, scope: responseScope };
   }
 
   async controlClaim(input: PlatformControlClaimInput): Promise<PlatformClaimResponse> {
@@ -731,12 +742,14 @@ export class PlatformClient implements PlatformPort {
     this.requireFence(input.fence);
     const parsed = await this.post(
       "/control/renew",
-      { worker_id: workerId, run_id: runId, lease_id: leaseId, fence: input.fence },
+      { worker_id: workerId, run_id: runId, scope: this.requireScope(input.scope), lease_id: leaseId, fence: input.fence },
       { timeoutMs: this.controlTimeoutMs, ...(input.delegation ? { delegation: input.delegation } : {}), requireDelegation: false, ...(input.signal ? { signal: input.signal } : {}) },
     );
     // Go returns the claim object directly (not wrapped in {claim}).
     const claim = parseClaim(parsed, "claim");
-    if (claim.task_id !== leaseId || claim.lease_id !== leaseId || claim.run_id !== runId || claim.owner_user_id === "") {
+    const scope = this.requireScope(input.scope);
+    if (claim.task_id !== leaseId || claim.lease_id !== leaseId || claim.run_id !== runId || claim.owner_user_id === "" ||
+      claim.scope.type !== scope.type || claim.scope.id !== scope.id) {
       throw invalidResponse("renewed claim does not match the requested lease");
     }
     return claim;
@@ -753,7 +766,7 @@ export class PlatformClient implements PlatformPort {
     const reason = typeof input.reason === "string" && input.reason.trim() !== "" ? clip(input.reason, 300) : input.status;
     const parsed = await this.post(
       "/control/release",
-      { worker_id: workerId, run_id: runId, lease_id: leaseId, fence: input.fence, status: input.status, reason },
+      { worker_id: workerId, run_id: runId, scope: this.requireScope(input.scope), lease_id: leaseId, fence: input.fence, status: input.status, reason },
       { timeoutMs: this.controlTimeoutMs, ...(input.delegation ? { delegation: input.delegation } : {}), requireDelegation: false, ...(input.signal ? { signal: input.signal } : {}) },
     );
     const obj = requireObject(parsed, "response");
@@ -827,7 +840,17 @@ export class PlatformClient implements PlatformPort {
     };
   }
 
-  async toolsInvoke(input: PlatformToolsInvokeInput): Promise<PlatformToolResult> {
+  async toolsPreview(input: PlatformToolsInvokeInput): Promise<{ callDigest: string; summary: string }> {
+    const response = await this.toolRequest(input, true);
+    const failure = response["error"];
+    if (failure) {
+      const detail = requireObject(failure, "error");
+      throw new PlatformError("invalid", clip(requireString(detail, "message")), { retryable: false });
+    }
+    return { callDigest: requireTrimmed(response, "call_digest"), summary: requireTrimmed(response, "summary") };
+  }
+
+  private async toolRequest(input: PlatformToolsInvokeInput, preview: boolean): Promise<Record<string, unknown>> {
     const owner = this.requireText(input.ownerUserId, "ownerUserId");
     const runId = this.requireText(input.runId, "runId");
     const operationId = this.requireText(input.operationId, "operationId");
@@ -859,13 +882,18 @@ export class PlatformClient implements PlatformPort {
       const credential = this.requireText(input.approval.credential, "approval.credential");
       body["approval"] = { credential };
     }
+    if (preview) body["preview_only"] = true;
     const parsed = await this.post("/tools/invoke", body, {
       timeoutMs: this.controlTimeoutMs,
       delegation: input.delegation,
       requireDelegation: true,
       ...(input.signal ? { signal: input.signal } : {}),
     });
-    const obj = requireObject(parsed, "response");
+    return requireObject(parsed, "response");
+  }
+
+  async toolsInvoke(input: PlatformToolsInvokeInput): Promise<PlatformToolResult> {
+    const obj = await this.toolRequest(input, false);
     const status = obj["status"];
     if (status !== "ok" && status !== "denied" && status !== "error") throw invalidResponse("status");
     const content = Array.isArray(obj["content"])

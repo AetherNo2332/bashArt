@@ -570,11 +570,13 @@ export class NodeScheduler {
           ownerUserId: run.ownerUserId,
           runId: run.id,
           idempotencyKey: `agent.run:${run.id}`,
+          scope: { type: run.scopeType, id: run.scopeId },
           delegation: delegation.delegation,
         });
         if (
           response.run_id !== run.id ||
           response.owner_user_id !== run.ownerUserId ||
+          response.scope.type !== run.scopeType || response.scope.id !== run.scopeId ||
           typeof response.task_id !== "string" ||
           response.task_id.trim() === ""
         ) {
@@ -611,6 +613,11 @@ export class NodeScheduler {
       return "skip";
     }
 
+    if (claim.scope.type !== run.scopeType || claim.scope.id !== run.scopeId) {
+      this.logLimited(`claim scope does not match run ${run.id}`, `scope-mismatch:${run.id}`);
+      await this.releaseUnownedClaim(claim);
+      return "released";
+    }
     if (isTerminalRunStatus(run.status)) {
       // A claim for an already-terminal run is only released; it never executes.
       await this.releaseTerminalClaim(claim, run);
@@ -846,6 +853,7 @@ export class NodeScheduler {
       await this.platform.controlRelease({
         workerId: this.workerId,
         runId: claim.run_id,
+        scope: claim.scope,
         leaseId: claim.lease_id,
         fence: claim.fence,
         status: "failed",
@@ -872,6 +880,7 @@ export class NodeScheduler {
       const response = await this.platform.controlRelease({
         workerId: this.workerId,
         runId: claim.run_id,
+        scope: claim.scope,
         leaseId: claim.lease_id,
         fence: claim.fence,
         status,

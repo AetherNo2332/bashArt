@@ -16,15 +16,17 @@ import (
 // touches Billing or old Agent tables.
 
 type agentWorkerControlSubmitRequest struct {
-	OwnerUserID    string `json:"owner_user_id"`
-	RunID          string `json:"run_id"`
-	IdempotencyKey string `json:"idempotency_key"`
+	OwnerUserID    string               `json:"owner_user_id"`
+	RunID          string               `json:"run_id"`
+	Scope          *agentWorkerScopeRef `json:"scope"`
+	IdempotencyKey string               `json:"idempotency_key"`
 }
 
 type agentWorkerControlSubmitResponse struct {
-	TaskID      string `json:"task_id"`
-	RunID       string `json:"run_id"`
-	OwnerUserID string `json:"owner_user_id"`
+	TaskID      string              `json:"task_id"`
+	RunID       string              `json:"run_id"`
+	OwnerUserID string              `json:"owner_user_id"`
+	Scope       agentWorkerScopeRef `json:"scope"`
 }
 
 type agentWorkerControlClaimRequest struct {
@@ -38,19 +40,21 @@ type agentWorkerControlClaimResponse struct {
 }
 
 type agentWorkerControlRenewRequest struct {
-	WorkerID string `json:"worker_id"`
-	RunID    string `json:"run_id"`
-	LeaseID  string `json:"lease_id"`
-	Fence    int64  `json:"fence"`
+	WorkerID string              `json:"worker_id"`
+	RunID    string              `json:"run_id"`
+	Scope    agentWorkerScopeRef `json:"scope"`
+	LeaseID  string              `json:"lease_id"`
+	Fence    int64               `json:"fence"`
 }
 
 type agentWorkerControlReleaseRequest struct {
-	WorkerID string `json:"worker_id"`
-	RunID    string `json:"run_id"`
-	LeaseID  string `json:"lease_id"`
-	Fence    int64  `json:"fence"`
-	Status   string `json:"status"`
-	Reason   string `json:"reason"`
+	WorkerID string              `json:"worker_id"`
+	RunID    string              `json:"run_id"`
+	Scope    agentWorkerScopeRef `json:"scope"`
+	LeaseID  string              `json:"lease_id"`
+	Fence    int64               `json:"fence"`
+	Status   string              `json:"status"`
+	Reason   string              `json:"reason"`
 }
 
 type agentWorkerControlReleaseResponse struct {
@@ -64,6 +68,9 @@ func validateAgentWorkerControlSubmit(body *agentWorkerControlSubmitRequest) err
 	}
 	if err := requireAgentWorkerExecutionField("run_id", body.RunID); err != nil {
 		return err
+	}
+	if body.Scope == nil || !agentWorkerScopeUsable(*body.Scope) {
+		return agentWorkerExecutionInvalidError("scope.type and scope.id must name an enabled scope")
 	}
 	if body.IdempotencyKey != "agent.run:"+body.RunID {
 		return agentWorkerExecutionInvalidError("idempotency_key must equal agent.run:<run_id>")
@@ -94,6 +101,9 @@ func validateAgentWorkerControlRenew(body *agentWorkerControlRenewRequest) error
 	if err := requireAgentWorkerExecutionField("lease_id", body.LeaseID); err != nil {
 		return err
 	}
+	if !agentWorkerScopeUsable(body.Scope) {
+		return agentWorkerExecutionInvalidError("scope.type and scope.id must name an enabled scope")
+	}
 	if body.Fence <= 0 {
 		return agentWorkerExecutionInvalidError("fence must be a positive integer")
 	}
@@ -109,6 +119,9 @@ func validateAgentWorkerControlRelease(body *agentWorkerControlReleaseRequest) e
 	}
 	if err := requireAgentWorkerExecutionField("lease_id", body.LeaseID); err != nil {
 		return err
+	}
+	if !agentWorkerScopeUsable(body.Scope) {
+		return agentWorkerExecutionInvalidError("scope.type and scope.id must name an enabled scope")
 	}
 	if body.Fence <= 0 {
 		return agentWorkerExecutionInvalidError("fence must be a positive integer")
@@ -209,6 +222,7 @@ func (h *AgentWorkerExecutionHandler) handleControlSubmit(w http.ResponseWriter,
 		Intent: taskapi.Intent{
 			Capability: agentWorkerExecutionRunCapability,
 			Operation:  agentWorkerExecutionRunOperationID,
+			Options:    map[string]any{"scope": map[string]any{"type": body.Scope.Type, "id": body.Scope.ID}},
 		},
 	})
 	if err != nil {
@@ -220,7 +234,7 @@ func (h *AgentWorkerExecutionHandler) handleControlSubmit(w http.ResponseWriter,
 		return
 	}
 	agentgatewayhttp.WritePlatformJSON(w, http.StatusOK, agentWorkerControlSubmitResponse{
-		TaskID: handle.TaskID, RunID: body.RunID, OwnerUserID: body.OwnerUserID,
+		TaskID: handle.TaskID, RunID: body.RunID, OwnerUserID: body.OwnerUserID, Scope: *body.Scope,
 	})
 }
 
@@ -358,7 +372,7 @@ func (h *AgentWorkerExecutionHandler) handleControlRenew(w http.ResponseWriter, 
 		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionUnavailableError("control lease state is unavailable"))
 		return
 	}
-	if !agentWorkerExecutionControlSnapshotValid(snapshot, owner, body.RunID) {
+	if !agentWorkerExecutionControlSnapshotValid(snapshot, owner, body.RunID) || !agentWorkerControlScopeMatchesInput(snapshot.InputJSON, snapshot.BusinessRef, body.Scope) {
 		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionForbiddenError("control lease binding mismatch"))
 		return
 	}
@@ -384,6 +398,7 @@ func (h *AgentWorkerExecutionHandler) handleControlRenew(w http.ResponseWriter, 
 		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
+	wire.Scope = body.Scope
 	agentgatewayhttp.WritePlatformJSON(w, http.StatusOK, wire)
 }
 
@@ -435,7 +450,7 @@ func (h *AgentWorkerExecutionHandler) handleControlRelease(w http.ResponseWriter
 		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionUnavailableError("control lease state is unavailable"))
 		return
 	}
-	if !agentWorkerExecutionControlSnapshotValid(snapshot, owner, body.RunID) {
+	if !agentWorkerExecutionControlSnapshotValid(snapshot, owner, body.RunID) || !agentWorkerControlScopeMatchesInput(snapshot.InputJSON, snapshot.BusinessRef, body.Scope) {
 		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionForbiddenError("control lease binding mismatch"))
 		return
 	}

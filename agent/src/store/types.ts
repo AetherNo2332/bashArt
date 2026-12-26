@@ -459,6 +459,7 @@ export interface ControlReleasePort {
   release(input: {
     ownerUserId: string;
     runId: string;
+    scope: { type: string; id: string };
     taskId: string;
     leaseId: string;
     workerId: string;

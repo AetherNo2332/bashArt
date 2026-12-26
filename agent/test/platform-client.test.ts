@@ -110,12 +110,12 @@ function assertNoSecrets(error: unknown): void {
 
 test("controlSubmit sends v1 auth headers, delegation and the fixed idempotency key", async () => {
   const server = await startFakeServer(() => ({
-    body: { task_id: "task-1", run_id: "run-1", owner_user_id: "alice" },
+    body: { task_id: "task-1", run_id: "run-1", owner_user_id: "alice", scope: SCOPE },
   }));
   try {
     const client = clientFor(server);
-    const result = await client.controlSubmit({ ownerUserId: "alice", runId: "run-1", delegation: DELEGATION });
-    assert.deepEqual(result, { task_id: "task-1", run_id: "run-1", owner_user_id: "alice" });
+    const result = await client.controlSubmit({ ownerUserId: "alice", runId: "run-1", scope: SCOPE, delegation: DELEGATION });
+    assert.deepEqual(result, { task_id: "task-1", run_id: "run-1", owner_user_id: "alice", scope: SCOPE });
     assert.equal(server.requests.length, 1);
     const req = server.requests[0]!;
     assert.equal(req.method, "POST");
@@ -128,6 +128,7 @@ test("controlSubmit sends v1 auth headers, delegation and the fixed idempotency 
     assert.deepEqual(req.body, {
       owner_user_id: "alice",
       run_id: "run-1",
+      scope: SCOPE,
       idempotency_key: "agent.run:run-1",
     });
   } finally {
@@ -269,6 +270,7 @@ test("controlClaim parses null and claim results; controlRenew returns the direc
     fence: 7,
     run_id: "run-1",
     owner_user_id: "alice",
+    scope: SCOPE,
     expires_at: expires,
     cancel_requested: false,
   };
@@ -291,13 +293,14 @@ test("controlClaim parses null and claim results; controlRenew returns the direc
     const renewed = await client.controlRenew({
       workerId: "worker-1",
       runId: "run-1",
+      scope: SCOPE,
       leaseId: "task-1",
       fence: 7,
       delegation: DELEGATION,
     });
     assert.equal(renewed.expires_at, "2026-12-17T12:04:00.000000000Z");
     assert.equal(renewed.cancel_requested, true);
-    assert.deepEqual(server.requests[2]?.body, { worker_id: "worker-1", run_id: "run-1", lease_id: "task-1", fence: 7 });
+    assert.deepEqual(server.requests[2]?.body, { worker_id: "worker-1", run_id: "run-1", scope: SCOPE, lease_id: "task-1", fence: 7 });
     assert.equal(server.requests[2]?.headers["x-bashart-agent-delegation"], DELEGATION);
   } finally {
     await server.close();
@@ -311,6 +314,7 @@ test("controlRelease maps converged/already and validates status", async () => {
     const result = await client.controlRelease({
       workerId: "worker-1",
       runId: "run-1",
+      scope: SCOPE,
       leaseId: "task-1",
       fence: 7,
       status: "canceled",
@@ -320,6 +324,7 @@ test("controlRelease maps converged/already and validates status", async () => {
     assert.deepEqual(server.requests[0]?.body, {
       worker_id: "worker-1",
       run_id: "run-1",
+      scope: SCOPE,
       lease_id: "task-1",
       fence: 7,
       status: "canceled",
@@ -510,6 +515,7 @@ test("platform error envelopes map to typed PlatformError and never echo credent
     const input = {
       workerId: "worker-1",
       runId: "run-1",
+      scope: SCOPE,
       leaseId: "task-1",
       fence: 7,
       delegation: DELEGATION,
@@ -556,6 +562,7 @@ test("missing delegation fails before the network for user-scoped calls", async 
       fence: 1,
       run_id: "r",
       owner_user_id: "alice",
+      scope: SCOPE,
       expires_at: "2026-12-17T12:02:00.000000000Z",
       cancel_requested: false,
     },
@@ -563,7 +570,7 @@ test("missing delegation fails before the network for user-scoped calls", async 
   try {
     const client = clientFor(server);
     await assert.rejects(
-      client.controlSubmit({ ownerUserId: "alice", runId: "run-1", delegation: "" }),
+      client.controlSubmit({ ownerUserId: "alice", runId: "run-1", scope: SCOPE, delegation: "" }),
       (error: unknown) => error instanceof PlatformError && error.code === "unauthorized" && error.httpStatus === 0,
     );
     await assert.rejects(
@@ -576,7 +583,7 @@ test("missing delegation fails before the network for user-scoped calls", async 
     );
     // Renew with an explicit lease id may omit delegation (service token suffices):
     // the request is sent without the delegation header.
-    const renewed = await client.controlRenew({ workerId: "w", runId: "r", leaseId: "task-1", fence: 1 });
+    const renewed = await client.controlRenew({ workerId: "w", runId: "r", scope: SCOPE, leaseId: "task-1", fence: 1 });
     assert.equal(renewed.task_id, "task-1");
     assert.equal(server.requests.length, 1, "only the optional-delegation renew reached the network");
     assert.equal(server.requests[0]?.url, `${PLATFORM_BASE_PATH}/control/renew`);
@@ -592,7 +599,7 @@ test("timeouts and unreachable platforms are retryable PlatformError values with
   try {
     const client = clientFor(hanging, { controlTimeoutMs: 120, modelTimeoutMs: 120 });
     const started = Date.now();
-    const caught = await client.controlRenew({ workerId: "w", runId: "r", leaseId: "l", fence: 1 }).catch((error: unknown) => error);
+    const caught = await client.controlRenew({ workerId: "w", runId: "r", scope: SCOPE, leaseId: "l", fence: 1 }).catch((error: unknown) => error);
     assert.ok(caught instanceof PlatformError);
     assert.equal(caught.code, "timeout");
     assert.equal(caught.retryable, true);
@@ -610,7 +617,7 @@ test("timeouts and unreachable platforms are retryable PlatformError values with
       throw new TypeError("fetch failed");
     },
   });
-  const unavailable = await offline.controlRenew({ workerId: "w", runId: "r", leaseId: "l", fence: 1 }).catch((error: unknown) => error);
+  const unavailable = await offline.controlRenew({ workerId: "w", runId: "r", scope: SCOPE, leaseId: "l", fence: 1 }).catch((error: unknown) => error);
   assert.ok(unavailable instanceof PlatformError);
   assert.equal(unavailable.code, "unavailable");
   assert.equal(unavailable.retryable, true);
@@ -637,7 +644,7 @@ test("constructor and input validation fail closed without echoing the token", a
   }
   const client = new PlatformClient({ baseUrl: "http://127.0.0.1:1/", token: "secret-token-value" });
   await assert.rejects(
-    client.controlSubmit({ ownerUserId: "alice", runId: "run-1", idempotencyKey: "wrong-key", delegation: DELEGATION }),
+    client.controlSubmit({ ownerUserId: "alice", runId: "run-1", scope: SCOPE, idempotencyKey: "wrong-key", delegation: DELEGATION }),
     (error: unknown) => error instanceof PlatformError && error.code === "invalid",
   );
 });

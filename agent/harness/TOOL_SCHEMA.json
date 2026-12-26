@@ -319,6 +319,173 @@
         "unit": "",
         "per_call": 0
       }
+    },
+    {
+      "name": "workbench.generation.models",
+      "version": 1,
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ]
+          }
+        }
+      },
+      "write": false,
+      "approval": "none",
+      "cost": {
+        "unit": "none",
+        "per_call": 0
+      }
+    },
+    {
+      "name": "workbench.generation.quote",
+      "version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "duration_seconds": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "image",
+              "video"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "prompt": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "resolution": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "prompt",
+          "resolution",
+          "kind"
+        ],
+        "additionalProperties": false
+      },
+      "write": false,
+      "approval": "none",
+      "cost": {
+        "unit": "none",
+        "per_call": 0
+      }
+    },
+    {
+      "name": "workbench.generation.status",
+      "version": 1,
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task_id"
+        ],
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "write": false,
+      "approval": "none",
+      "cost": {
+        "unit": "none",
+        "per_call": 0
+      }
+    },
+    {
+      "name": "workbench.image.generate",
+      "version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "prompt": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "resolution": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "prompt",
+          "resolution"
+        ],
+        "additionalProperties": false
+      },
+      "write": true,
+      "approval": "always",
+      "cost": {
+        "unit": "task",
+        "per_call": 0,
+        "note": "price shown in approval preview"
+      }
+    },
+    {
+      "name": "workbench.video.generate",
+      "version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "duration_seconds": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "model": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "prompt": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "resolution": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "prompt",
+          "resolution",
+          "duration_seconds"
+        ],
+        "additionalProperties": false
+      },
+      "write": true,
+      "approval": "always",
+      "cost": {
+        "unit": "task",
+        "per_call": 0,
+        "note": "price shown in approval preview"
+      }
     }
   ]
 }

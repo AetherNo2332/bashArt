@@ -340,6 +340,7 @@ export class LocalRuntimeBridge implements RunBridge {
       renewed = await this.platform.controlRenew({
         workerId: this.workerId,
         runId: this.runId,
+        scope: this.claim.scope,
         leaseId: lease.lease_id,
         fence: lease.fence,
         ...(signal ? { signal } : {}),
@@ -352,7 +353,8 @@ export class LocalRuntimeBridge implements RunBridge {
       renewed.lease_id !== this.claim.lease_id ||
       renewed.fence !== this.claim.fence ||
       renewed.run_id !== this.runId ||
-      renewed.owner_user_id !== this.owner
+      renewed.owner_user_id !== this.owner ||
+      renewed.scope.type !== this.claim.scope.type || renewed.scope.id !== this.claim.scope.id
     ) {
       const error = new BridgeError("lease_lost", "renewed control lease does not match this run generation", false);
       this.stopWithoutTerminal(error);
@@ -753,6 +755,7 @@ export class LocalRuntimeBridge implements RunBridge {
       const response = await this.platform.controlRelease({
         workerId: this.workerId,
         runId: this.runId,
+        scope: { type: this.input.run.scopeType, id: this.input.run.scopeId },
         leaseId,
         fence: control.fence,
         status,
@@ -803,6 +806,7 @@ export function createControlReleasePort(platform: PlatformPort): ControlRelease
       const response = await platform.controlRelease({
         workerId: input.workerId,
         runId: input.runId,
+        scope: input.scope,
         leaseId: input.leaseId,
         fence: input.fence,
         status: input.status,

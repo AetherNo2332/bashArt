@@ -343,6 +343,8 @@ func agentWorkerSkillScope(scopeType string) string {
 	switch scopeType {
 	case "platform":
 		return skillsapi.DefaultScopePlatform
+	case "home":
+		return skillsapi.DefaultScopeHome
 	case "canvas":
 		return skillsapi.DefaultScopeCanvas
 	case "drama", "drama_episode":
@@ -362,7 +364,7 @@ type agentWorkerProfileRequest struct {
 // admission; declared tool scopes still decide which tools each scope sees.
 func agentWorkerScopeEnabled(scopeType string) bool {
 	switch scopeType {
-	case "platform", "asset", "canvas", "drama", "drama_episode":
+	case "platform", "home", "asset", "canvas", "drama", "drama_episode":
 		return true
 	}
 	return false
@@ -375,7 +377,7 @@ func agentWorkerScopeUsable(scope agentWorkerScopeRef) bool {
 	if !agentWorkerScopeEnabled(scope.Type) {
 		return false
 	}
-	if scope.Type == "platform" {
+	if scope.Type == "platform" || scope.Type == "home" {
 		return scope.ID == "self"
 	}
 	return strings.TrimSpace(scope.ID) != ""
@@ -565,7 +567,7 @@ func (h *AgentWorkerPlatform) serveAgentWorkerProfile(w http.ResponseWriter, r *
 
 	scopeEnabled := false
 	switch scope.Type {
-	case "platform":
+	case "platform", "home":
 		scopeEnabled = scope.ID == "self"
 	default:
 		scopeEnabled = agentWorkerScopeEnabled(scope.Type)

@@ -84,7 +84,7 @@ func TestAgentWorkerProfile_ProjectsSkillsByExactScope(t *testing.T) {
 		Now: func() time.Time { return *env.clock }, ClockSkew: agentgateway.DefaultClockSkew,
 		Catalog: env.catalog, Models: env.models, Owners: env.owners, Skills: fake,
 		Journal: env.journal,
-		VerifyControl: func(context.Context, string, string, AgentWorkerControlRef) error {
+		VerifyControl: func(context.Context, string, string, agentWorkerScopeRef, AgentWorkerControlRef) error {
 			return nil
 		},
 	})
@@ -196,7 +196,7 @@ func TestAgentWorkerProfile_SkillsResolvePerRequestedScope(t *testing.T) {
 				Now: func() time.Time { return *env.clock }, ClockSkew: agentgateway.DefaultClockSkew,
 				Catalog: env.catalog, Models: env.models, Owners: env.owners, Skills: fake,
 				Journal:       env.journal,
-				VerifyControl: func(context.Context, string, string, AgentWorkerControlRef) error { return nil },
+				VerifyControl: func(context.Context, string, string, agentWorkerScopeRef, AgentWorkerControlRef) error { return nil },
 			})
 			if err != nil {
 				t.Fatalf("NewAgentWorkerPlatform: %v", err)

@@ -59,6 +59,7 @@ async function claimFromRun(
   return claimFor({
     runId: run.id,
     ownerUserId: owner,
+    scope: { type: run.scopeType, id: run.scopeId },
     taskId: options.taskId ? options.taskId(run.id) : `task-${run.id}`,
     fence: options.fence ?? 7,
     expiresAt: new Date(env.clock.value.getTime() + 120_000).toISOString(),
@@ -160,6 +161,7 @@ test("queued message -> queued Run + snapshot -> control submit -> claim -> regi
     assert.deepEqual(fake.calls.controlSubmit[0], {
       ownerUserId: "alice",
       runId: run.id,
+      scope: { type: run.scopeType, id: run.scopeId },
       idempotencyKey: `agent.run:${run.id}`,
       delegation: "deleg-1",
     });
@@ -173,6 +175,7 @@ test("queued message -> queued Run + snapshot -> control submit -> claim -> regi
     assert.deepEqual(fake.calls.controlRelease[0], {
       workerId: "worker-a",
       runId: run.id,
+      scope: { type: run.scopeType, id: run.scopeId },
       leaseId: `task-${run.id}`,
       fence: 7,
       status: "succeeded",
@@ -224,7 +227,7 @@ test("a lost controlSubmit response is retried with the same idempotency key; on
           throw new PlatformError("unavailable", "connection reset before response", { retryable: true });
         }
         taskReady = true;
-        return { task_id: `task-${input.runId}`, run_id: input.runId, owner_user_id: input.ownerUserId };
+        return { task_id: `task-${input.runId}`, run_id: input.runId, owner_user_id: input.ownerUserId, scope: input.scope };
       },
       async controlClaim() {
         if (!taskReady || claimServed) return { claim: null, retry_after_ms: 0 };

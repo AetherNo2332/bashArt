@@ -178,7 +178,7 @@ func (p *Provider) Tools() []toolapi.Spec {
 			// Every scope that may use skill.file.read is declared explicitly.
 			// platform is intentionally included; there is no implicit
 			// cross-scope or platform -> global mapping.
-			Scopes:       []string{"platform", "canvas", "drama", "drama_episode"},
+			Scopes:       []string{"platform", "canvas", "drama", "drama_episode", "home"},
 			InputSchema:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["skill_id","path"],"properties":{"skill_id":{"type":"string","minLength":1},"path":{"type":"string","minLength":1,"maxLength":1000},"offset":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":12000,"default":12000}}}`),
 			OutputSchema: json.RawMessage(`{"type":"object","required":["skill_id","version_id","path","offset","limit","total_runes","has_more","content"],"properties":{"skill_id":{"type":"string"},"version_id":{"type":"string"},"path":{"type":"string"},"offset":{"type":"integer"},"limit":{"type":"integer"},"total_runes":{"type":"integer"},"has_more":{"type":"boolean"},"next_offset":{"type":"integer"},"content":{"type":"string"}}}`),
 			Write:        false,
@@ -188,7 +188,7 @@ func (p *Provider) Tools() []toolapi.Spec {
 			Name:         toolapi.Name(ToolFileList),
 			Version:      1,
 			Surfaces:     []string{"agent"},
-			Scopes:       []string{"platform", "canvas", "drama", "drama_episode"},
+			Scopes:       []string{"platform", "canvas", "drama", "drama_episode", "home"},
 			InputSchema:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["skill_id"],"properties":{"skill_id":{"type":"string","minLength":1},"prefix":{"type":"string","maxLength":1000},"offset":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":200,"default":100}}}`),
 			OutputSchema: json.RawMessage(`{"type":"object","required":["skill_id","version_id","total_files","offset","limit","has_more","files"],"properties":{"skill_id":{"type":"string"},"version_id":{"type":"string"},"prefix":{"type":"string"},"total_files":{"type":"integer"},"offset":{"type":"integer"},"limit":{"type":"integer"},"has_more":{"type":"boolean"},"next_offset":{"type":"integer"},"files":{"type":"array","items":{"type":"object","required":["path","runes"],"properties":{"path":{"type":"string"},"runes":{"type":"integer"}}}}}}`),
 			Write:        false,

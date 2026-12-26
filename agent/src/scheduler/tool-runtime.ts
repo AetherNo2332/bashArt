@@ -281,7 +281,7 @@ export class LocalToolRuntime implements ToolRuntime {
           next_index: persisted.next_index,
         };
       }
-      const decisions = await this.classify(calls, batchId);
+      const decisions = await this.classify(calls, batchId, signal);
       const nextIndex = decisions.findIndex((decision) => decision.status !== "execute");
       const persistedBatch: PersistedBatch = {
         batch_id: batchId,
@@ -309,7 +309,7 @@ export class LocalToolRuntime implements ToolRuntime {
     }
   }
 
-  private async classify(calls: ToolCall[], batchId: string): Promise<ToolDecision[]> {
+  private async classify(calls: ToolCall[], batchId: string, signal?: AbortSignal): Promise<ToolDecision[]> {
     const decisions: ToolDecision[] = [];
     for (let index = 0; index < calls.length; index++) {
       const call = calls[index]!;
@@ -331,6 +331,30 @@ export class LocalToolRuntime implements ToolRuntime {
         if (!(isAgentStoreError(error) && error.code === "not_found")) throw error;
       }
       if (!view) {
+        let callDigest = argsDigest(call.args);
+        let summary = clip(`${call.name}@${spec.version} on ${this.snapshot.scope.type}:${this.snapshot.scope.id}`, 200);
+        if (spec.write && this.platform.toolsPreview) {
+          const delegation = await this.ctx.readDelegation();
+          if (!delegation) this.stop(new BridgeError("forbidden", "user delegation is missing or expired", false));
+          try {
+            const preview = await this.platform.toolsPreview({
+              ownerUserId: this.owner, runId: this.runId, operationId,
+              idemKey: operationKeyFor(this.runId, operationId),
+              control: { worker_id: this.ctx.workerId, lease_id: this.ctx.lease.lease_id, fence: this.ctx.lease.fence },
+              toolName: call.name, toolVersion: spec.version, args: call.args,
+              scope: this.snapshot.scope, delegation, ...(signal ? { signal } : {}),
+            });
+            callDigest = preview.callDigest;
+            summary = preview.summary;
+          } catch (error) {
+            if (!(error instanceof PlatformError)) throw error;
+            const mapped = bridgeErrorFromPlatform(error, "tool preview");
+            if (mapped.stop) this.stop(mapped.error);
+            if (signal?.aborted) throw new BridgeError("canceled", "run stopped", false);
+            decisions.push({ call_id: call.call_id, status: "denied", reason: clip(error.message) });
+            continue;
+          }
+        }
         try {
           view = await this.store.approvals.createApproval(this.ctx.guard, {
             id: approvalId,
@@ -343,9 +367,9 @@ export class LocalToolRuntime implements ToolRuntime {
             definitionVersion: this.snapshot.definition_version,
             toolName: call.name,
             toolVersion: spec.version,
-            callDigest: argsDigest(call.args),
+            callDigest,
             bindingDigest: this.bindingDigest(operationId, call, spec),
-            summary: clip(`${call.name}@${spec.version} on ${this.snapshot.scope.type}:${this.snapshot.scope.id}`, 200),
+            summary,
             expiresAt: new Date(this.ctx.now() + this.ctx.approvalTtlMs),
           });
         } catch (error) {

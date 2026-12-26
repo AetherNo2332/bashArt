@@ -260,7 +260,7 @@ func AttachAgentWorker(p *Platform, deps PlatformDeps, cfg AgentWorkerWiringConf
 // and the live owner/target binding on every tool invocation. It never trusts
 // the Node-supplied control triple on its own.
 func newAgentWorkerVerifyControl(p *Platform) AgentWorkerVerifyControl {
-	return func(ctx context.Context, ownerUserID, runID string, control AgentWorkerControlRef) error {
+	return func(ctx context.Context, ownerUserID, runID string, scope agentWorkerScopeRef, control AgentWorkerControlRef) error {
 		if strings.TrimSpace(ownerUserID) == "" || strings.TrimSpace(runID) == "" ||
 			!agentWorkerExecutionValidID(control.WorkerID) || !agentWorkerExecutionValidID(control.LeaseID) || control.Fence <= 0 {
 			return agentWorkerExecutionLeaseLostError("control lease is no longer valid")
@@ -289,7 +289,7 @@ func newAgentWorkerVerifyControl(p *Platform) AgentWorkerVerifyControl {
 		if err != nil {
 			return agentWorkerExecutionLeaseError(err)
 		}
-		if !agentWorkerExecutionControlSnapshotValid(snapshot, ownerUserID, runID) {
+		if !agentWorkerExecutionControlSnapshotValid(snapshot, ownerUserID, runID) || !agentWorkerControlScopeMatchesInput(snapshot.InputJSON, snapshot.BusinessRef, scope) {
 			return agentWorkerExecutionLeaseLostError("control lease is no longer valid")
 		}
 		if err := p.Workbench.Slice1.Identity.Authorize(ctx, principal, identityapi.AccessRequest{

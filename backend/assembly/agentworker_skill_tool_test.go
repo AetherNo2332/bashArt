@@ -46,8 +46,8 @@ func agentWorkerSkillInvokeBody(owner, idemKey, scopeType, scopeID, skillID, pat
 
 func TestAgentToolProviders_OfflineSchemaIncludesSkillFileReadAndStubsFailClosed(t *testing.T) {
 	providers := AgentToolProviders()
-	if len(providers) != 2 {
-		t.Fatalf("AgentToolProviders() returned %d providers, want drama + skills", len(providers))
+	if len(providers) != 3 {
+		t.Fatalf("AgentToolProviders() returned %d providers, want drama + skills + workbench", len(providers))
 	}
 	catalog, err := route.New(route.Deps{Providers: providers})
 	if err != nil {
@@ -57,7 +57,7 @@ func TestAgentToolProviders_OfflineSchemaIncludesSkillFileReadAndStubsFailClosed
 	for _, spec := range catalog.Catalog() {
 		names = append(names, string(spec.Name))
 	}
-	wantNames := []string{"drama.episode.list", "drama.episode.read", "drama.shot.list", "drama.work.list", "skill.file.list", "skill.file.read"}
+	wantNames := []string{"drama.episode.list", "drama.episode.read", "drama.shot.list", "drama.work.list", "skill.file.list", "skill.file.read", "workbench.generation.models", "workbench.generation.quote", "workbench.generation.status", "workbench.image.generate", "workbench.video.generate"}
 	if !reflect.DeepEqual(names, wantNames) {
 		t.Fatalf("offline catalog names = %v, want %v", names, wantNames)
 	}
@@ -68,7 +68,7 @@ func TestAgentToolProviders_OfflineSchemaIncludesSkillFileReadAndStubsFailClosed
 	if spec.Write || spec.Approval != toolapi.ApprovalNone {
 		t.Fatalf("offline skill.file.read spec write/approval = %v/%v", spec.Write, spec.Approval)
 	}
-	if !reflect.DeepEqual(spec.Scopes, []string{"platform", "canvas", "drama", "drama_episode"}) {
+	if !reflect.DeepEqual(spec.Scopes, []string{"platform", "canvas", "drama", "drama_episode", "home"}) {
 		t.Fatalf("offline skill.file.read scopes = %v", spec.Scopes)
 	}
 
@@ -77,8 +77,8 @@ func TestAgentToolProviders_OfflineSchemaIncludesSkillFileReadAndStubsFailClosed
 	if err != nil {
 		t.Fatalf("ExportAgentToolSchema: %v", err)
 	}
-	if count != 6 {
-		t.Fatalf("offline schema tool count = %d, want 6", count)
+	if count != 11 {
+		t.Fatalf("offline schema tool count = %d, want 11", count)
 	}
 	var decoded struct {
 		Tools []struct {
@@ -334,7 +334,7 @@ func TestAgentWorkerTools_SkillFileReadRequiresPinAndHardErrors(t *testing.T) {
 	t.Run("lease_lost_stays_hard_error", func(t *testing.T) {
 		originalVerify := env.verifyControl
 		defer func() { env.verifyControl = originalVerify }()
-		env.verifyControl = func(context.Context, string, string, AgentWorkerControlRef) error {
+		env.verifyControl = func(context.Context, string, string, agentWorkerScopeRef, AgentWorkerControlRef) error {
 			return errors.New("stale control lease")
 		}
 		body := agentWorkerSkillInvokeBody(agentWorkerTestOwner, "op_skill_lease", "platform", "self", "sk-1", "SKILL.md", "ver-1")
@@ -343,7 +343,7 @@ func TestAgentWorkerTools_SkillFileReadRequiresPinAndHardErrors(t *testing.T) {
 		if fake.fileCalls != 0 || env.journalRowCount("op_skill_lease") != 0 {
 			t.Fatalf("lease failure reached reader/journal: calls=%d", fake.fileCalls)
 		}
-		env.verifyControl = func(context.Context, string, string, AgentWorkerControlRef) error {
+		env.verifyControl = func(context.Context, string, string, agentWorkerScopeRef, AgentWorkerControlRef) error {
 			return agentgatewayhttp.NewPlatformError(http.StatusForbidden, "owner_inactive", "owner is not active", false)
 		}
 		requireAgentWorkerError(t, env.invoke(body), http.StatusForbidden, "owner_inactive")

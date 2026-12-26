@@ -25,6 +25,25 @@ type Service interface {
 	ListTasks(ctx context.Context, principal Principal, limit, offset int) ([]TaskItem, int, error)
 }
 
+// AgentModel is the safe model-directory projection exposed to Home Agent.
+type AgentModel struct {
+	ID                 string   `json:"id"`
+	Code               string   `json:"code"`
+	Name               string   `json:"name"`
+	Capability         string   `json:"capability"`
+	Operations         []string `json:"operations,omitempty"`
+	Resolutions        []string `json:"resolutions,omitempty"`
+	DurationSecondsMin int      `json:"duration_seconds_min,omitempty"`
+	DurationSecondsMax int      `json:"duration_seconds_max,omitempty"`
+}
+
+// AgentQuote is the no-side-effect price projection used by Home Agent.
+type AgentQuote struct {
+	AmountMicrocredits int64    `json:"amount_microcredits"`
+	MultiplierBPS      int64    `json:"multiplier_bps"`
+	Lines              []string `json:"lines"`
+}
+
 // Principal mirrors the resolved identity subject at the domain boundary.
 type Principal struct {
 	UserID       string    `json:"user_id"`
@@ -154,6 +173,8 @@ type TaskHandle struct {
 // assembly adapter.
 type TaskView struct {
 	TaskID        string          `json:"task_id"`
+	UserID        string          `json:"user_id,omitempty"`
+	Application   string          `json:"application,omitempty"`
 	Status        string          `json:"status"`
 	Stage         string          `json:"stage"`
 	Progress      int             `json:"progress"`
@@ -180,4 +201,5 @@ type TaskSubmission struct {
 	OperationID           string
 	MaxChargeMicrocredits int64
 	Metadata              map[string]string
+	Application           string
 }

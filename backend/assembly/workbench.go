@@ -295,12 +295,13 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		return nil, err
 	}
 	workbenchModule, err := workbench.New(workbenchapi.Deps{
-		Store:     workbenchSQL,
-		Tasks:     &workbenchTasksAdapter{tasks: taskModule},
-		Access:    &workbenchAccessGate{identity: slice1.Identity, now: now},
-		Resources: &workbenchResourceGate{assets: slice1.Assets},
-		Features:  &workbenchFeatureGate{policy: slice1.Policy},
-		Audit:     auditSink, Now: now, NewID: newID,
+		Store:       workbenchSQL,
+		Tasks:       &workbenchTasksAdapter{tasks: taskModule},
+		AgentModels: workbenchAgentModelDirectory{logical: logicalModule},
+		Access:      &workbenchAccessGate{identity: slice1.Identity, now: now},
+		Resources:   &workbenchResourceGate{assets: slice1.Assets},
+		Features:    &workbenchFeatureGate{policy: slice1.Policy},
+		Audit:       auditSink, Now: now, NewID: newID,
 	})
 	if err != nil {
 		return nil, err

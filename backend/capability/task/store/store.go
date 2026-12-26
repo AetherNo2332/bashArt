@@ -194,7 +194,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 // ReadTask returns the durable task projection; the view facade joins billing.
 func (s *S) ReadTask(ctx context.Context, taskID string) (api.TaskSnapshot, error) {
 	rows, err := s.db.Query(ctx, `SELECT id, user_id, type, consumer_kind, target_kind, target_id,
- workbench_kind, application, business_ref, status, stage, progress, attempts, provider_request_id,
+ workbench_kind, application, business_ref, input_json, status, stage, progress, attempts, provider_request_id,
  error_text, result_json, billing_order_id, billing_kind, created_at, updated_at, COALESCE(completed_at, ''),
  COALESCE(cancel_requested_at, ''), cancel_reason, provider_cancel_status, delivery_state,
  delivery_attempts, delivery_last_error
@@ -217,7 +217,7 @@ FROM tasks WHERE id = ?`, taskID)
 		deliveryState, deliveryLastError                    string
 	)
 	if err := rows.Scan(&snap.ID, &snap.UserID, &snap.Type, &snap.ConsumerKind, &snap.TargetKind,
-		&snap.TargetID, &snap.WorkbenchKind, &snap.Application, &snap.BusinessRef,
+		&snap.TargetID, &snap.WorkbenchKind, &snap.Application, &snap.BusinessRef, &snap.InputJSON,
 		&snap.Execution.Status, &snap.Execution.Stage, &progress, &attempts, &providerRequestID,
 		&errText, &resultJSON, &snap.Billing.OrderID, &billingKind, &createdRaw, &updatedRaw, &completedRaw,
 		&cancelRaw, &snap.Execution.CancelReason, &snap.Execution.ProviderCancelStatus,

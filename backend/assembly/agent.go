@@ -15,6 +15,8 @@ import (
 	"bashart/backend/modules/drama"
 	dramaapi "bashart/backend/modules/drama/api"
 	dramaagent "bashart/backend/modules/drama/surface/agent"
+	workbenchapi "bashart/backend/modules/workbench/api"
+	workbenchagent "bashart/backend/modules/workbench/surface/agent"
 )
 
 // offlineDramaReader satisfies the provider constructor for the offline schema
@@ -64,6 +66,7 @@ type agentSkillsProviderDeps struct {
 type agentToolProviderOption func(*agentToolProviderOptions) error
 
 type agentToolProviderOptions struct {
+	workbench   toolapi.Provider
 	skillsAgent *agentSkillsProviderDeps
 }
 
@@ -96,6 +99,25 @@ func agentSeamNil(value any) bool {
 		return ref.IsNil()
 	}
 	return false
+}
+
+func withWorkbenchTools(w *Workbench) agentToolProviderOption {
+	return func(opts *agentToolProviderOptions) error {
+		if w == nil || w.Workbench == nil || w.Slice1 == nil || w.Slice1.Identity == nil {
+			return errors.New("workbench tools require live services")
+		}
+		provider, err := workbenchagent.New(workbenchagent.Deps{Workbench: w.Workbench, Resolve: func(ctx context.Context, owner string) (workbenchapi.Principal, error) {
+			principal, err := w.Slice1.Identity.TaskPrincipal(ctx, owner)
+			return workbenchPrincipalFromIdentity(principal), err
+		}})
+		opts.workbench = provider
+		return err
+	}
+}
+
+func withWorkbenchSchema(opts *agentToolProviderOptions) error {
+	opts.workbench = workbenchagent.SchemaProvider()
+	return nil
 }
 
 // newAgentToolProviders is the single tool registration path. Both the offline
@@ -132,6 +154,9 @@ func newAgentToolProviders(drama dramaagent.Reader, options ...agentToolProvider
 		}
 		providers = append(providers, skillsProvider)
 	}
+	if opts.workbench != nil {
+		providers = append(providers, opts.workbench)
+	}
 	return providers, nil
 }
 
@@ -156,7 +181,7 @@ func newAgentContextProviders(drama dramaagent.Reader) ([]turncontext.Provider, 
 // never calls this function: it builds its providers from live modules in
 // wirePlatformAgentProviders.
 func AgentToolProviders() []toolapi.Provider {
-	providers, err := newAgentToolProviders(offlineDramaReader{},
+	providers, err := newAgentToolProviders(offlineDramaReader{}, withWorkbenchSchema,
 		withAgentSkillsProvider(offlineSkillsReader{}, offlineSkillPrincipals{}))
 	if err != nil {
 		return nil

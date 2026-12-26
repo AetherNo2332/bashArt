@@ -200,6 +200,34 @@ async function receiptOrNull(env: TestEnv, key: string) {
   }
 }
 
+test("server preview is frozen before approval without executing the write", async () => {
+  const env = await createTestEnv();
+  try {
+    const fake = createFakePlatform();
+    const setup = await setupToolRun(env, [WRITE_TOOL]);
+    const summary = JSON.stringify({ amount_microcredits: 125, prompt: "sky" });
+    fake.platform.toolsPreview = async (input) => {
+      assert.equal(input.runId, setup.runId);
+      assert.equal(input.operationId, "tb_preview:0");
+      assert.deepEqual(input.args, { review_id: "x" });
+      return { callDigest: "e".repeat(64), summary };
+    };
+    const { bridge } = bridgeFor(env, setup, fake.platform);
+    await bridge.snapshot(setup.lease);
+    const batch = await bridge.toolBatch(setup.lease, "tb_preview", "ms_step", [
+      { call_id: "p1", name: WRITE_TOOL.name, args: { review_id: "x" } },
+    ]);
+    const decision = batch.decisions[0]!;
+    assert.equal(decision.status, "pending_approval");
+    const view = await env.store.approvals.getApprovalView("alice", decision.approval_id!);
+    assert.equal(view.summary, summary);
+    assert.equal(view.callDigest, "e".repeat(64));
+    assert.equal(fake.calls.toolsInvoke.length, 0);
+  } finally {
+    await env.close();
+  }
+});
+
 test("canonical JSON and args digest are deterministic and key-sorted", () => {
   const args = { b: 1, a: { d: [2, { z: 1, y: 2 }], c: "x" } };
   const canonical = '{"a":{"c":"x","d":[2,{"y":2,"z":1}]},"b":1}';

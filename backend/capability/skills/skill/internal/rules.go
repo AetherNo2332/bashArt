@@ -100,7 +100,7 @@ func NormalizeResolveScope(scope string) (string, error) {
 		return api.DefaultScopeGlobal, nil
 	}
 	switch s {
-	case api.DefaultScopeCanvas, api.DefaultScopeDrama, api.DefaultScopePlatform:
+	case api.DefaultScopeCanvas, api.DefaultScopeDrama, api.DefaultScopePlatform, api.DefaultScopeHome:
 		return s, nil
 	default:
 		return "", Invalid("unsupported resolve scope %q", scope)

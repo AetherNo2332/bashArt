@@ -43,6 +43,7 @@ const (
 	DefaultScopeCanvas   = "canvas"
 	DefaultScopeDrama    = "drama"
 	DefaultScopePlatform = "platform"
+	DefaultScopeHome     = "home"
 )
 
 // Install source vocabulary.

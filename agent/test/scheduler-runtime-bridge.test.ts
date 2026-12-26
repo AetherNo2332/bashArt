@@ -172,6 +172,7 @@ test("renew extends the local deadline only via renewControlClaim (new expires_a
     assert.deepEqual(fake.calls.controlRenew[0], {
       workerId: "worker-a",
       runId: setup.runId,
+      scope: setup.claim.scope,
       leaseId: setup.claim.lease_id,
       fence: setup.claim.fence,
     });
@@ -498,6 +499,7 @@ test("terminal writes the unique transition + pending release, then releases; fa
     assert.deepEqual(fake.calls.controlRelease[0], {
       workerId: "worker-a",
       runId: setup.runId,
+      scope: setup.claim.scope,
       leaseId: setup.claim.lease_id,
       fence: 7,
       status: "succeeded",
@@ -557,6 +559,7 @@ test("terminal failure includes error fields and releases with the failed status
     assert.deepEqual(fake.calls.controlRelease[0], {
       workerId: "worker-a",
       runId: setup.runId,
+      scope: setup.claim.scope,
       leaseId: setup.claim.lease_id,
       fence: 7,
       status: "failed",
