@@ -31,10 +31,11 @@ func MarkupBasisPoints(percent float64) (int64, error) {
 // microcredit so the realized markup is never below the requested percentage.
 func ApplyMarkup(cost api.CostMicrocredits, basisPoints int64) api.CostMicrocredits {
 	return api.CostMicrocredits{
-		Unit:   markupOne(cost.Unit, basisPoints),
-		Input:  markupOne(cost.Input, basisPoints),
-		Output: markupOne(cost.Output, basisPoints),
-		Cached: markupOne(cost.Cached, basisPoints),
+		Unit:       markupOne(cost.Unit, basisPoints),
+		Input:      markupOne(cost.Input, basisPoints),
+		Output:     markupOne(cost.Output, basisPoints),
+		Cached:     markupOne(cost.Cached, basisPoints),
+		CacheWrite: markupOne(cost.CacheWrite, basisPoints),
 	}
 }
 
@@ -60,6 +61,7 @@ func costFor(capability, billingMode string, tier rawPriceTier) api.CostMicrocre
 		if capability != "video" {
 			cost.Input = YuanToMicrocredits(tier.InputPerMillion)
 			cost.Cached = YuanToMicrocredits(tier.CachedPerMillion)
+			cost.CacheWrite = YuanToMicrocredits(tier.CacheWritePerMillion)
 		}
 		return cost
 	}

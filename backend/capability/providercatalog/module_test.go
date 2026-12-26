@@ -154,7 +154,7 @@ func TestInstall_StatusSalePricesAndErrorClassification(t *testing.T) {
 	override := 20.0
 	valid := api.InstallRequest{
 		Name: "My Alpha", APIKey: "sk-1", MarkupPercent: 10,
-		Models: []api.InstallModel{{ModelKey: "alpha/chat", MarkupPercent: &override}},
+		Models:  []api.InstallModel{{ModelKey: "alpha/chat", MarkupPercent: &override}},
 		Enabled: true,
 	}
 	res, err := mod.Install(ctx, "admin-1", "alpha", valid)
@@ -175,6 +175,13 @@ func TestInstall_StatusSalePricesAndErrorClassification(t *testing.T) {
 	}
 	if got := req.Models[0].PriceTiers[0].Cost.Output; got != 6_000_000 {
 		t.Fatalf("cost output = %d, want 6000000", got)
+	}
+	// 0.25 CNY cache-write = 250_000 microcredits; 20% markup => 300_000.
+	if got := req.Models[0].PriceTiers[0].Cost.CacheWrite; got != 250_000 {
+		t.Fatalf("cost cacheWrite = %d, want 250000", got)
+	}
+	if got := req.Models[0].PriceTiers[0].Sale.CacheWrite; got != 300_000 {
+		t.Fatalf("sale cacheWrite = %d, want 300000", got)
 	}
 	// Empty name falls back to the provider's display name.
 	fallback := valid
@@ -304,7 +311,7 @@ func TestInstall_CachedSaleLegAndNilProtocolPortFailClosed(t *testing.T) {
 	override := 20.0
 	req := api.InstallRequest{
 		Name: "My Alpha", APIKey: "sk-1", MarkupPercent: 10,
-		Models: []api.InstallModel{{ModelKey: "alpha/chat", MarkupPercent: &override}},
+		Models:  []api.InstallModel{{ModelKey: "alpha/chat", MarkupPercent: &override}},
 		Enabled: true,
 	}
 	out, err := mod.Install(context.Background(), "admin-1", "alpha", req)

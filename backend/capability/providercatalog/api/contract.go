@@ -102,21 +102,23 @@ type Model struct {
 
 // PriceTier is one declarative price tier with cost prices in microcredits.
 type PriceTier struct {
-	Selector               map[string]any `json:"selector"`
-	BillingMode            string         `json:"billing_mode"`
-	CostUnitMicrocredits   int64          `json:"cost_unit_microcredits"`
-	CostInputMicrocredits  int64          `json:"cost_input_microcredits"`
-	CostOutputMicrocredits int64          `json:"cost_output_microcredits"`
-	CostCachedMicrocredits int64          `json:"cost_cached_microcredits"`
+	Selector                   map[string]any `json:"selector"`
+	BillingMode                string         `json:"billing_mode"`
+	CostUnitMicrocredits       int64          `json:"cost_unit_microcredits"`
+	CostInputMicrocredits      int64          `json:"cost_input_microcredits"`
+	CostOutputMicrocredits     int64          `json:"cost_output_microcredits"`
+	CostCachedMicrocredits     int64          `json:"cost_cached_microcredits"`
+	CostCacheWriteMicrocredits int64          `json:"cost_cache_write_microcredits"`
 }
 
 // CostMicrocredits is a neutral tuple of microcredit prices for one tier.
 // It carries both cost and markup-adjusted sale prices for channel installation.
 type CostMicrocredits struct {
-	Unit   int64
-	Input  int64
-	Output int64
-	Cached int64
+	Unit       int64
+	Input      int64
+	Output     int64
+	Cached     int64
+	CacheWrite int64
 }
 
 // VerifyRequest is the body of POST /admin/provider-catalog/{id}/verify.
@@ -172,12 +174,12 @@ type CatalogResponse struct {
 // ChannelPriceTier is one price tier with both cost and marked-up sale prices,
 // handed to the channeladmin write port by the assembly adapter.
 type ChannelPriceTier struct {
-	Selector               map[string]any
-	BillingMode            string
-	Cost                   CostMicrocredits
-	Sale                   CostMicrocredits
-	PriceConfigured        bool
-	Enabled                bool
+	Selector        map[string]any
+	BillingMode     string
+	Cost            CostMicrocredits
+	Sale            CostMicrocredits
+	PriceConfigured bool
+	Enabled         bool
 }
 
 // ChannelInstallModel is one model to persist on the installed channel.
@@ -193,14 +195,14 @@ type ChannelInstallModel struct {
 // ChannelInstallRequest is the neutral write command translated by assembly
 // into channeladmin's api.Admin create-channel / save-model / save-tier calls.
 type ChannelInstallRequest struct {
-	Actor       string
-	ProviderID  string
-	Name        string
-	BaseURL     string
-	APIKey      string
-	APIFormat   string
-	Enabled     bool
-	Models      []ChannelInstallModel
+	Actor      string
+	ProviderID string
+	Name       string
+	BaseURL    string
+	APIKey     string
+	APIFormat  string
+	Enabled    bool
+	Models     []ChannelInstallModel
 }
 
 // ChannelInstallResult is the neutral outcome of a channel installation.

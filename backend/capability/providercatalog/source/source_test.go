@@ -38,7 +38,8 @@ func TestParse_ValidCatalogConvertsPricesAndResolvesLogo(t *testing.T) {
 	}
 	if alpha.Models[0].PriceTiers[0].CostInputMicrocredits != 2_000_000 ||
 		alpha.Models[0].PriceTiers[0].CostOutputMicrocredits != 6_000_000 ||
-		alpha.Models[0].PriceTiers[0].CostCachedMicrocredits != 500_000 {
+		alpha.Models[0].PriceTiers[0].CostCachedMicrocredits != 500_000 ||
+		alpha.Models[0].PriceTiers[0].CostCacheWriteMicrocredits != 250_000 {
 		t.Fatalf("token prices = %+v", alpha.Models[0].PriceTiers[0])
 	}
 	if alpha.Models[1].PriceTiers[0].CostUnitMicrocredits != 200_000 {
@@ -166,9 +167,17 @@ func TestMarkupBasisPoints_RejectsInvalidAndRoundsUpSale(t *testing.T) {
 	if err != nil || bp != 1250 {
 		t.Fatalf("MarkupBasisPoints(12.5) = %d, %v", bp, err)
 	}
-	sale := p.ApplyMarkup(api.CostMicrocredits{Unit: 101}, bp)
+	sale := p.ApplyMarkup(api.CostMicrocredits{Unit: 101, CacheWrite: 101}, bp)
 	if sale.Unit != 114 {
 		t.Fatalf("sale.Unit = %d, want 114", sale.Unit)
+	}
+	if sale.CacheWrite != 114 {
+		t.Fatalf("sale.CacheWrite = %d, want 114", sale.CacheWrite)
+	}
+	// Zero legs stay zero under any markup.
+	zero := p.ApplyMarkup(api.CostMicrocredits{CacheWrite: 0}, bp)
+	if zero.CacheWrite != 0 {
+		t.Fatalf("zero cacheWrite sale = %d, want 0", zero.CacheWrite)
 	}
 }
 
@@ -202,7 +211,7 @@ func TestParse_VideoTokenTierBillsOutputOnly(t *testing.T) {
 				"models": [
 					{
 						"modelKey": "vid/clip", "capability": "video", "protocol": "openai-chat",
-						"priceTiers": [{"billingMode": "token", "inputPerMillion": 2, "outputPerMillion": 6, "cachedPerMillion": 1}]
+						"priceTiers": [{"billingMode": "token", "inputPerMillion": 2, "outputPerMillion": 6, "cachedPerMillion": 1, "cacheWritePerMillion": 0.8}]
 					}
 				]
 			}
@@ -217,7 +226,82 @@ func TestParse_VideoTokenTierBillsOutputOnly(t *testing.T) {
 	if tier.CostOutputMicrocredits != 6_000_000 {
 		t.Fatalf("video output cost = %+v", tier)
 	}
-	if tier.CostInputMicrocredits != 0 || tier.CostCachedMicrocredits != 0 {
-		t.Fatalf("video token tier must not bill input/cached legs: %+v", tier)
+	if tier.CostInputMicrocredits != 0 || tier.CostCachedMicrocredits != 0 || tier.CostCacheWriteMicrocredits != 0 {
+		t.Fatalf("video token tier must not bill input/cached/cacheWrite legs: %+v", tier)
+	}
+}
+
+func TestParse_TokenCacheWriteLegMapsToCost(t *testing.T) {
+	raw := `{
+		"schemaVersion": 1,
+		"tags": [],
+		"providers": [
+			{
+				"id": "text", "name": "Text", "startsAt": "2026-01-01T00:00:00Z", "permanent": true,
+				"connection": {"baseUrl": "https://api.text.example.com/v1"},
+				"models": [
+					{
+						"modelKey": "text/chat", "capability": "text", "protocol": "openai-chat",
+						"priceTiers": [{"billingMode": "token", "inputPerMillion": 2, "outputPerMillion": 6, "cachedPerMillion": 0.5, "cacheWritePerMillion": 0.4}]
+					},
+					{
+						"modelKey": "text/fixed", "capability": "text", "protocol": "openai-chat",
+						"priceTiers": [{"billingMode": "fixed_request", "cost": 0.2, "cacheWritePerMillion": 0.4}]
+					}
+				]
+			}
+		]
+	}`
+	p := newParser(t)
+	snapshot, _, err := p.Parse([]byte(raw))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	tokenTier := snapshot.Providers[0].Models[0].PriceTiers[0]
+	if tokenTier.CostCacheWriteMicrocredits != 400_000 {
+		t.Fatalf("token cacheWrite cost = %+v", tokenTier)
+	}
+	fixedTier := snapshot.Providers[0].Models[1].PriceTiers[0]
+	if fixedTier.CostCacheWriteMicrocredits != 0 {
+		t.Fatalf("fixed tier cacheWrite must be 0: %+v", fixedTier)
+	}
+}
+
+func TestParse_RejectsInvalidCacheWritePrice(t *testing.T) {
+	cases := []struct {
+		name  string
+		price string
+	}{
+		{"negative", "-0.1"},
+		{"over cap", "2000000"},
+	}
+	for _, tc := range cases {
+		raw := `{
+			"schemaVersion": 1,
+			"tags": [],
+			"providers": [
+				{
+					"id": "bad", "name": "Bad", "startsAt": "2026-01-01T00:00:00Z", "permanent": true,
+					"connection": {"baseUrl": "https://api.bad.example.com/v1"},
+					"models": [
+						{
+							"modelKey": "bad/chat", "capability": "text", "protocol": "openai-chat",
+							"priceTiers": [{"billingMode": "token", "inputPerMillion": 1, "outputPerMillion": 1, "cacheWritePerMillion": ` + tc.price + `}]
+						}
+					]
+				}
+			]
+		}`
+		p := newParser(t)
+		snapshot, warnings, err := p.Parse([]byte(raw))
+		if err != nil {
+			t.Fatalf("%s: Parse returned error: %v", tc.name, err)
+		}
+		if len(snapshot.Providers) != 0 {
+			t.Fatalf("%s: invalid tier must drop the model/provider: %+v", tc.name, snapshot.Providers)
+		}
+		if len(warnings) == 0 {
+			t.Fatalf("%s: expected a warning for the rejected tier", tc.name)
+		}
 	}
 }

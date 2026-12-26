@@ -126,7 +126,7 @@ func TestSurface_MethodGateAndFourExactRoutes(t *testing.T) {
 		}
 	}
 	tier := model["price_tiers"].([]any)[0].(map[string]any)
-	for _, key := range []string{"selector", "billing_mode", "cost_unit_microcredits", "cost_input_microcredits", "cost_output_microcredits", "cost_cached_microcredits"} {
+	for _, key := range []string{"selector", "billing_mode", "cost_unit_microcredits", "cost_input_microcredits", "cost_output_microcredits", "cost_cached_microcredits", "cost_cache_write_microcredits"} {
 		if _, ok := tier[key]; !ok {
 			t.Errorf("price_tier missing snake_case key %q", key)
 		}

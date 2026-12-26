@@ -50,7 +50,7 @@ const SampleCatalog = `{
           "description": "通用对话模型",
           "icon": "chat",
           "priceTiers": [
-            {"selector": null, "billingMode": "token", "inputPerMillion": 2, "outputPerMillion": 6, "cachedPerMillion": 0.5}
+            {"selector": null, "billingMode": "token", "inputPerMillion": 2, "outputPerMillion": 6, "cachedPerMillion": 0.5, "cacheWritePerMillion": 0.25}
           ]
         },
         {

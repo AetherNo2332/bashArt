@@ -69,9 +69,10 @@ func (t *T) ApplyMarkup(cost api.CostMicrocredits, basisPoints int64) api.CostMi
 // CostOf extracts the cost microcredit tuple of one wire price tier.
 func (t *T) CostOf(tier api.PriceTier) api.CostMicrocredits {
 	return api.CostMicrocredits{
-		Unit:   tier.CostUnitMicrocredits,
-		Input:  tier.CostInputMicrocredits,
-		Output: tier.CostOutputMicrocredits,
-		Cached: tier.CostCachedMicrocredits,
+		Unit:       tier.CostUnitMicrocredits,
+		Input:      tier.CostInputMicrocredits,
+		Output:     tier.CostOutputMicrocredits,
+		Cached:     tier.CostCachedMicrocredits,
+		CacheWrite: tier.CostCacheWriteMicrocredits,
 	}
 }

@@ -102,23 +102,24 @@ type rawKeyGuide struct {
 }
 
 type rawModel struct {
-	ModelKey         string        `json:"modelKey"`
-	ProviderModelKey string        `json:"providerModelKey"`
-	DisplayName      string        `json:"displayName"`
-	Capability       string        `json:"capability"`
-	Protocol         string        `json:"protocol"`
-	Description      string        `json:"description"`
-	Icon             string        `json:"icon"`
+	ModelKey         string         `json:"modelKey"`
+	ProviderModelKey string         `json:"providerModelKey"`
+	DisplayName      string         `json:"displayName"`
+	Capability       string         `json:"capability"`
+	Protocol         string         `json:"protocol"`
+	Description      string         `json:"description"`
+	Icon             string         `json:"icon"`
 	PriceTiers       []rawPriceTier `json:"priceTiers"`
 }
 
 type rawPriceTier struct {
-	Selector         map[string]any `json:"selector"`
-	BillingMode      string         `json:"billingMode"`
-	Cost             float64        `json:"cost"`
-	InputPerMillion  float64        `json:"inputPerMillion"`
-	OutputPerMillion float64        `json:"outputPerMillion"`
-	CachedPerMillion float64        `json:"cachedPerMillion"`
+	Selector             map[string]any `json:"selector"`
+	BillingMode          string         `json:"billingMode"`
+	Cost                 float64        `json:"cost"`
+	InputPerMillion      float64        `json:"inputPerMillion"`
+	OutputPerMillion     float64        `json:"outputPerMillion"`
+	CachedPerMillion     float64        `json:"cachedPerMillion"`
+	CacheWritePerMillion float64        `json:"cacheWritePerMillion"`
 }
 
 // Parse decodes and validates a static catalog document. A malformed envelope
@@ -312,7 +313,7 @@ func normalizeModel(m rawModel) (api.Model, error) {
 		if !validBillingMode(mode) {
 			return result, errors.New("billingMode must be fixed_request, per_second or token")
 		}
-		prices := []float64{tier.Cost, tier.InputPerMillion, tier.OutputPerMillion, tier.CachedPerMillion}
+		prices := []float64{tier.Cost, tier.InputPerMillion, tier.OutputPerMillion, tier.CachedPerMillion, tier.CacheWritePerMillion}
 		for _, value := range prices {
 			if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > maxPriceYuan {
 				return result, errors.New("price must be finite and within 0..1000000 CNY")
@@ -324,12 +325,13 @@ func normalizeModel(m rawModel) (api.Model, error) {
 		}
 		cost := costFor(result.Capability, mode, tier)
 		result.PriceTiers = append(result.PriceTiers, api.PriceTier{
-			Selector:               selector,
-			BillingMode:            mode,
-			CostUnitMicrocredits:   cost.Unit,
-			CostInputMicrocredits:  cost.Input,
-			CostOutputMicrocredits: cost.Output,
-			CostCachedMicrocredits: cost.Cached,
+			Selector:                   selector,
+			BillingMode:                mode,
+			CostUnitMicrocredits:       cost.Unit,
+			CostInputMicrocredits:      cost.Input,
+			CostOutputMicrocredits:     cost.Output,
+			CostCachedMicrocredits:     cost.Cached,
+			CostCacheWriteMicrocredits: cost.CacheWrite,
 		})
 	}
 	return result, nil
