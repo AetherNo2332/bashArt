@@ -3,7 +3,6 @@ package records
 import (
 	"context"
 	"errors"
-	"math/big"
 	"strings"
 	"testing"
 	"time"
@@ -273,7 +272,7 @@ func TestExportOrdersCSV_SanitizesAndFramesBOMCRLF(t *testing.T) {
 		ProviderOrderID:      " \ufeff=hidden",
 		Status:               "plain",
 		CreatedAt:            time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC),
-		CreditedMicrocredits: *big.NewInt(1000000),
+		CreditedMicrocredits: 1000000,
 	}}}}
 	records := newRecords(t, fake)
 	out, err := records.ExportOrdersCSV(context.Background(), api.OrderQuery{Page: -7, PageSize: 99999})

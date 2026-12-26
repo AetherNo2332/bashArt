@@ -76,8 +76,8 @@ func TestSQLite_ProductReadsTheCatalogueRow(t *testing.T) {
 		!product.Active || product.Kind != "credits" {
 		t.Fatalf("product = %+v", product)
 	}
-	if product.Microcredits.Int64() != 1_000_000 {
-		t.Fatalf("microcredits = %d", product.Microcredits.Int64())
+	if product.Microcredits != 1_000_000 {
+		t.Fatalf("microcredits = %d", product.Microcredits)
 	}
 
 	missing, err := s.Product(ctx, "missing")

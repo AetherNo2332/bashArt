@@ -261,7 +261,7 @@ func TestReserveThen_CallbackFailureRollsBackOrderAndHold(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reserve after rollback: %v", err)
 	}
-	if recovered.Status != "reserved" || recovered.ReservedMicrocredits.Int64() != 500 {
+	if recovered.Status != "reserved" || recovered.ReservedMicrocredits != 500 {
 		t.Fatalf("recovered order = %+v, want reserved/500", recovered)
 	}
 	if got := countRows(t, db, `SELECT COUNT(*) FROM billing_orders WHERE id = ?`, recovered.ID); got != 1 {
@@ -334,7 +334,7 @@ func TestReserveThen_ReplaySkipsCallback(t *testing.T) {
 	if second.ID != first.ID {
 		t.Fatalf("replay returned order %q, want the stored %q", second.ID, first.ID)
 	}
-	if second.Status != "reserved" || second.ReservedMicrocredits.Int64() != 400 {
+	if second.Status != "reserved" || second.ReservedMicrocredits != 400 {
 		t.Fatalf("replayed order = %+v, want the stored reserved/400 order", second)
 	}
 
@@ -356,8 +356,8 @@ func TestReserveThen_ReplaySkipsCallback(t *testing.T) {
 	if otherCalls != 0 {
 		t.Fatalf("same-key callback calls = %d, want 0", otherCalls)
 	}
-	if other.ID != first.ID || other.ReservedMicrocredits.Int64() != 400 {
-		t.Fatalf("same-key order = %q/%d, want the stored %q/400", other.ID, other.ReservedMicrocredits.Int64(), first.ID)
+	if other.ID != first.ID || other.ReservedMicrocredits != 400 {
+		t.Fatalf("same-key order = %q/%d, want the stored %q/400", other.ID, other.ReservedMicrocredits, first.ID)
 	}
 
 	if got := countRows(t, db, `SELECT COUNT(*) FROM billing_orders`); got != 1 {

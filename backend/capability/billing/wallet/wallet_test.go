@@ -3,8 +3,7 @@ package wallet
 import (
 	"context"
 	"errors"
-	"math/big"
-	"strings"
+		"strings"
 	"sync"
 	"testing"
 	"time"
@@ -28,7 +27,7 @@ type fakeLedger struct {
 
 func newFakeLedger() *fakeLedger { return &fakeLedger{refs: map[string]bool{}} }
 
-func (f *fakeLedger) Apply(_ context.Context, entry api.LedgerEntry, availableDelta, reservedDelta big.Int) (api.Account, bool, error) {
+func (f *fakeLedger) Apply(_ context.Context, entry api.LedgerEntry, availableDelta, reservedDelta int64) (api.Account, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail != nil {
@@ -37,8 +36,8 @@ func (f *fakeLedger) Apply(_ context.Context, entry api.LedgerEntry, availableDe
 	if f.refs[entry.ReferenceKey] {
 		return f.snapshot(), false, nil
 	}
-	nextAvailable := f.available + availableDelta.Int64()
-	nextReserved := f.reserved + reservedDelta.Int64()
+	nextAvailable := f.available + availableDelta
+	nextReserved := f.reserved + reservedDelta
 	if nextAvailable < 0 || nextReserved < 0 {
 		return f.snapshot(), false, api.ErrInsufficientCredits
 	}
@@ -54,7 +53,7 @@ func (f *fakeLedger) Apply(_ context.Context, entry api.LedgerEntry, availableDe
 	return f.snapshot(), true, nil
 }
 
-func (f *fakeLedger) ApplyThen(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta big.Int, then func(tx.Tx) error) (api.Account, bool, error) {
+func (f *fakeLedger) ApplyThen(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta int64, then func(tx.Tx) error) (api.Account, bool, error) {
 	account, applied, err := f.Apply(ctx, entry, availableDelta, reservedDelta)
 	if err != nil {
 		return api.Account{}, false, err
@@ -135,7 +134,7 @@ func (f *fakeShop) PublishBatch(_ context.Context, batch api.RedeemBatch) error 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, code := range batch.Codes {
-		f.codes[code] = batch.Microcredits.Int64()
+		f.codes[code] = batch.Microcredits
 	}
 	return nil
 }
@@ -181,11 +180,7 @@ func newWallet(t *testing.T) (*T, *fakeLedger, *fakeShop) {
 	return inner, ledger, shop
 }
 
-func bigOf(value int64) big.Int {
-	var out big.Int
-	out.SetInt64(value)
-	return out
-}
+func bigOf(value int64) int64 { return value }
 
 func contains(values []string, value string) bool {
 	for _, candidate := range values {
@@ -221,7 +216,7 @@ func TestLedger_IncomeFilterReturnsTheSevenCreditTypes(t *testing.T) {
 		if _, _, err := ledger.Apply(ctx, api.LedgerEntry{
 			ID: "income-" + entryType, UserID: "u1", EntryType: entryType,
 			ReferenceKey: "seed:in:" + entryType, AmountMicrocredits: bigOf(int64(10 + i)),
-		}, bigOf(int64(10+i)), big.Int{}); err != nil {
+		}, bigOf(int64(10+i)), 0); err != nil {
 			t.Fatalf("seed %s: %v", entryType, err)
 		}
 	}
@@ -306,8 +301,8 @@ func TestAdminGrant_ClassifiesPositiveAndNegativeAdjustments(t *testing.T) {
 		t.Fatalf("entry types = %v", types)
 	}
 	account, _ := inner.Account(ctx, "u1")
-	if account.AvailableMicrocredits.Int64() != 300 {
-		t.Fatalf("balance = %s, want 300", account.AvailableMicrocredits.String())
+	if account.AvailableMicrocredits != 300 {
+		t.Fatalf("balance = %d, want 300", account.AvailableMicrocredits)
 	}
 }
 
@@ -449,8 +444,8 @@ func TestCreditBonus_AppliesOnceAndKeepsTheBonusEntryType(t *testing.T) {
 	if err != nil {
 		t.Fatalf("account: %v", err)
 	}
-	if account.AvailableMicrocredits.Int64() != 500 {
-		t.Fatalf("balance = %s, want 500", account.AvailableMicrocredits.String())
+	if account.AvailableMicrocredits != 500 {
+		t.Fatalf("balance = %d, want 500", account.AvailableMicrocredits)
 	}
 
 	// The check-in prefix selects the second bonus entry type and adds once.
@@ -465,8 +460,8 @@ func TestCreditBonus_AppliesOnceAndKeepsTheBonusEntryType(t *testing.T) {
 		t.Fatalf("checkin entry type = %q, want %q", got, api.EntryTypeCheckinBonus)
 	}
 	account, _ = inner.Account(ctx, "u1")
-	if account.AvailableMicrocredits.Int64() != 600 {
-		t.Fatalf("balance after checkin = %s, want 600", account.AvailableMicrocredits.String())
+	if account.AvailableMicrocredits != 600 {
+		t.Fatalf("balance after checkin = %d, want 600", account.AvailableMicrocredits)
 	}
 }
 
@@ -481,7 +476,7 @@ func TestCreditBonus_RejectsUnknownPrefixAndNonPositive(t *testing.T) {
 	}
 	zero := base
 	zero.ReferenceKey = "signup:u1"
-	zero.AmountMicrocredits = big.Int{}
+	zero.AmountMicrocredits = 0
 	if _, err := inner.CreditBonus(ctx, zero); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("zero amount accepted: %v", err)
 	}

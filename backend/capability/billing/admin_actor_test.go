@@ -3,7 +3,6 @@ package billing
 import (
 	"context"
 	"errors"
-	"math/big"
 	"testing"
 	"time"
 
@@ -11,11 +10,7 @@ import (
 	"bashart/backend/capability/billing/api/contracttest"
 )
 
-func adminAmount(value int64) big.Int {
-	var out big.Int
-	out.SetInt64(value)
-	return out
-}
+func adminAmount(value int64) int64 { return value }
 
 // newAdminModule wires the real Module over the zero-IO contract ports and
 // wraps NewID with a counter so a test can prove a refused admin call stops
@@ -99,8 +94,8 @@ func TestAdminWrites_RejectBlankActorBeforeSideEffects(t *testing.T) {
 	if err != nil {
 		t.Fatalf("account after: %v", err)
 	}
-	if accountAfter.AvailableMicrocredits.Cmp(&accountBefore.AvailableMicrocredits) != 0 ||
-		accountAfter.ReservedMicrocredits.Cmp(&accountBefore.ReservedMicrocredits) != 0 ||
+	if accountAfter.AvailableMicrocredits != accountBefore.AvailableMicrocredits ||
+		accountAfter.ReservedMicrocredits != accountBefore.ReservedMicrocredits ||
 		accountAfter.Version != accountBefore.Version {
 		t.Fatalf("account moved: before=%+v after=%+v", accountBefore, accountAfter)
 	}
@@ -108,9 +103,9 @@ func TestAdminWrites_RejectBlankActorBeforeSideEffects(t *testing.T) {
 	if err != nil {
 		t.Fatalf("order after: %v", err)
 	}
-	if orderAfter.Status != orderBefore.Status || orderAfter.ActualMicrocredits.Sign() != 0 ||
-		orderAfter.RefundedMicrocredits.Sign() != 0 ||
-		orderAfter.ReservedMicrocredits.Cmp(&orderBefore.ReservedMicrocredits) != 0 {
+	if orderAfter.Status != orderBefore.Status || orderAfter.ActualMicrocredits != 0 ||
+		orderAfter.RefundedMicrocredits != 0 ||
+		orderAfter.ReservedMicrocredits != orderBefore.ReservedMicrocredits {
 		t.Fatalf("order moved: before=%+v after=%+v", orderBefore, orderAfter)
 	}
 	_, ledgerAfter, err := module.Ledger(ctx, "user-1", "", 100, 0)
@@ -166,14 +161,14 @@ func TestAdminWrites_TrimActorAndRecordIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("refunded order: %v", err)
 	}
-	if refunded.Status != "refunded" || refunded.RefundedMicrocredits.Cmp(big.NewInt(100)) != 0 {
+	if refunded.Status != "refunded" || refunded.RefundedMicrocredits != 100 {
 		t.Fatalf("refunded order = %+v, want status refunded and 100 refunded", refunded)
 	}
 	settled, err := module.Order(ctx, settleOrder.ID)
 	if err != nil {
 		t.Fatalf("settled order: %v", err)
 	}
-	if settled.Status != "settled" || settled.ActualMicrocredits.Cmp(big.NewInt(50)) != 0 {
+	if settled.Status != "settled" || settled.ActualMicrocredits != 50 {
 		t.Fatalf("settled order = %+v, want status settled and actual 50", settled)
 	}
 

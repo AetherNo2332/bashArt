@@ -124,11 +124,13 @@ func (t *T) projectModelNames(ctx context.Context, orders []api.Order) error {
 // current catalog.
 func projectOrderCost(orders []api.Order) {
 	for i := range orders {
-		if cost, known := internal.OrderCost(orders[i]); known {
-			orders[i].CostMicrocredits = cost
-		} else {
+		cost, known := internal.OrderCost(orders[i])
+		if !known {
 			orders[i].CostMicrocredits = nil
+			continue
 		}
+		costMicrocredits := cost.Int64()
+		orders[i].CostMicrocredits = &costMicrocredits
 	}
 }
 

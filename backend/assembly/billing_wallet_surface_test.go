@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -24,12 +23,12 @@ import (
 func TestBilling_OrdersOwnerOrAdmin(t *testing.T) {
 	g := newAdminSurfaceGraph(t)
 	ctx := context.Background()
-	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(1_000_000), "seed"); err != nil {
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, 1_000_000, "seed"); err != nil {
 		t.Fatalf("seed credits: %v", err)
 	}
 	order, err := g.graph.Billing.Reserve(ctx, billingapi.ReserveRequest{
-		UserID: g.user.UserID, Capability: "text", IdempotencyKey: "k-order-read", Microcredits: *big.NewInt(100000),
-		InputTokenPriceMicrocredits: *big.NewInt(10), OutputTokenPriceMicrocredits: *big.NewInt(20),
+		UserID: g.user.UserID, Capability: "text", IdempotencyKey: "k-order-read", Microcredits: 100000,
+		InputTokenPriceMicrocredits: 10, OutputTokenPriceMicrocredits: 20,
 	})
 	if err != nil {
 		t.Fatalf("reserve: %v", err)
@@ -60,7 +59,7 @@ func TestBilling_OrdersOwnerOrAdmin(t *testing.T) {
 func TestBilling_UsageSettleWireDoesNotZeroTheCharge(t *testing.T) {
 	g := newAdminSurfaceGraph(t)
 	ctx := context.Background()
-	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(1_200_000), "seed"); err != nil {
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, 1_200_000, "seed"); err != nil {
 		t.Fatalf("seed credits: %v", err)
 	}
 
@@ -85,7 +84,7 @@ func TestBilling_UsageSettleWireDoesNotZeroTheCharge(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &reserved); err != nil {
 		t.Fatalf("decode reserved order: %v", err)
 	}
-	if reserved.Status != "reserved" || reserved.OutputTokenPriceMicrocredits.Int64() != 20 {
+	if reserved.Status != "reserved" || reserved.OutputTokenPriceMicrocredits != 20 {
 		t.Fatalf("reserved order = %+v, price snapshot missing", reserved)
 	}
 
@@ -107,9 +106,9 @@ func TestBilling_UsageSettleWireDoesNotZeroTheCharge(t *testing.T) {
 	}
 	// 1000 input * 10 + 100 output * 20 = 12000 microcredits; the hold difference
 	// 88000 is refunded and the usage snapshot is trusted.
-	if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 12000 || settled.RefundedMicrocredits.Int64() != 88000 {
-		t.Fatalf("settled order = actual %s refunded %s status %s, want 12000/88000/settled",
-			settled.ActualMicrocredits.String(), settled.RefundedMicrocredits.String(), settled.Status)
+	if settled.Status != "settled" || settled.ActualMicrocredits != 12000 || settled.RefundedMicrocredits != 88000 {
+		t.Fatalf("settled order = actual %d refunded %d status %s, want 12000/88000/settled",
+			settled.ActualMicrocredits, settled.RefundedMicrocredits, settled.Status)
 	}
 	var actual, refunded, usageAvailable, inputTokens, outputTokens int64
 	if err := g.db.QueryRow(`SELECT actual_microcredits, refunded_microcredits, usage_available, input_tokens, output_tokens FROM billing_orders WHERE id = ?`, reserved.ID).
@@ -123,22 +122,22 @@ func TestBilling_UsageSettleWireDoesNotZeroTheCharge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("account: %v", err)
 	}
-	if account.AvailableMicrocredits.Int64() != 1_188_000 || account.ReservedMicrocredits.Sign() != 0 {
-		t.Fatalf("account after usage settle = %s/%s, want 1188000/0",
-			account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String())
+	if account.AvailableMicrocredits != 1_188_000 || account.ReservedMicrocredits != 0 {
+		t.Fatalf("account after usage settle = %d/%d, want 1188000/0",
+			account.AvailableMicrocredits, account.ReservedMicrocredits)
 	}
 
 	// Restore: reserve another order, refund it whole, then admin restore it via
 	// the HTTP usage wire. A non-admin restore is refused; the admin restore
 	// recomputes 500 input * 10 + 50 output * 20 = 6000 from the measured usage.
 	second, err := g.graph.Billing.Reserve(ctx, billingapi.ReserveRequest{
-		UserID: g.user.UserID, Capability: "text", IdempotencyKey: "k-wire-restore", Microcredits: *big.NewInt(50000),
-		InputTokenPriceMicrocredits: *big.NewInt(10), OutputTokenPriceMicrocredits: *big.NewInt(20),
+		UserID: g.user.UserID, Capability: "text", IdempotencyKey: "k-wire-restore", Microcredits: 50000,
+		InputTokenPriceMicrocredits: 10, OutputTokenPriceMicrocredits: 20,
 	})
 	if err != nil {
 		t.Fatalf("second reserve: %v", err)
 	}
-	if _, err := g.graph.Billing.Refund(ctx, second.ID, *big.NewInt(50000), g.admin.UserID, "manual refund", "k-restore-refund"); err != nil {
+	if _, err := g.graph.Billing.Refund(ctx, second.ID, 50000, g.admin.UserID, "manual refund", "k-restore-refund"); err != nil {
 		t.Fatalf("whole refund: %v", err)
 	}
 	restoreBody := fmt.Sprintf(`{"action":"restore","order_id":%q,"input_tokens":500,"output_tokens":50}`, second.ID)
@@ -155,8 +154,8 @@ func TestBilling_UsageSettleWireDoesNotZeroTheCharge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read restored order: %v", err)
 	}
-	if restored.Status != "settled" || restored.ActualMicrocredits.Int64() != 6000 {
-		t.Fatalf("restored order = status %s actual %s, want settled/6000", restored.Status, restored.ActualMicrocredits.String())
+	if restored.Status != "settled" || restored.ActualMicrocredits != 6000 {
+		t.Fatalf("restored order = status %s actual %d, want settled/6000", restored.Status, restored.ActualMicrocredits)
 	}
 }
 
@@ -185,7 +184,7 @@ func TestBilling_WalletHTTPRoutes(t *testing.T) {
 	if rec := serveSlice1(g.graph, cookieRequest(http.MethodPost, "/billing/admin/grant", grantBody, &g.user)); rec.Code != http.StatusForbidden {
 		t.Fatalf("non-admin grant status = %d, want 403", rec.Code)
 	}
-	if account, err := g.graph.Billing.Account(ctx, g.user.UserID); err != nil || account.AvailableMicrocredits.Sign() != 0 {
+	if account, err := g.graph.Billing.Account(ctx, g.user.UserID); err != nil || account.AvailableMicrocredits != 0 {
 		t.Fatalf("refused grant moved the account: %+v err %v", account, err)
 	}
 	if rec := serveSlice1(g.graph, cookieRequest(http.MethodPost, "/billing/admin/grant", grantBody, &g.admin)); rec.Code != http.StatusOK {
@@ -222,7 +221,7 @@ func TestBilling_WalletHTTPRoutes(t *testing.T) {
 		t.Fatalf("redeem status = %d body=%s", rec.Code, rec.Body.String())
 	}
 	account, err := g.graph.Billing.Account(ctx, g.user.UserID)
-	if err != nil || account.AvailableMicrocredits.Int64() != 1_005_000 {
+	if err != nil || account.AvailableMicrocredits != 1_005_000 {
 		t.Fatalf("account after redeem = %+v, err %v", account, err)
 	}
 	if rec := serveSlice1(g.graph, cookieRequest(http.MethodPost, "/billing/redeem", redeemBody, &g.user)); rec.Code != http.StatusBadRequest {
@@ -237,10 +236,10 @@ func TestBilling_WalletHTTPRoutes(t *testing.T) {
 func TestBilling_AdminReadHTTPRoutes(t *testing.T) {
 	g := newAdminSurfaceGraph(t)
 	ctx := context.Background()
-	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.admin.UserID, *big.NewInt(2_000_000), "seed admin"); err != nil {
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.admin.UserID, 2_000_000, "seed admin"); err != nil {
 		t.Fatalf("seed admin: %v", err)
 	}
-	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(1_000_000), "seed user"); err != nil {
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, 1_000_000, "seed user"); err != nil {
 		t.Fatalf("seed user: %v", err)
 	}
 
@@ -299,7 +298,7 @@ func TestBilling_AdminReadHTTPRoutes(t *testing.T) {
 	}
 
 	// Create one batch and redeem one code so the derived status/counts are real.
-	batch, err := g.graph.Billing.CreateRedeemBatch(ctx, g.admin.UserID, *big.NewInt(5000), 2, "campaign", time.Time{})
+	batch, err := g.graph.Billing.CreateRedeemBatch(ctx, g.admin.UserID, 5000, 2, "campaign", time.Time{})
 	if err != nil {
 		t.Fatalf("create batch: %v", err)
 	}
@@ -326,7 +325,7 @@ func TestBilling_AdminReadHTTPRoutes(t *testing.T) {
 	}
 	listed := batches.Batches[0]
 	if listed.ID != batch.ID || listed.Status != billingapi.RedeemBatchActive || listed.RedeemedCount != 1 ||
-		listed.Count != 2 || listed.Microcredits.Int64() != 5000 || listed.CreatedBy != g.admin.UserID {
+		listed.Count != 2 || listed.Microcredits != 5000 || listed.CreatedBy != g.admin.UserID {
 		t.Fatalf("listed batch = %+v", listed)
 	}
 	rec = serveSlice1(g.graph, cookieRequest(http.MethodGet, "/billing/admin/redeem-batches?status=redeemed", "", &g.admin))
@@ -370,7 +369,7 @@ func TestBilling_AdminReadHTTPRoutes(t *testing.T) {
 		t.Fatalf("decode redeemed codes: %v", err)
 	}
 	if codes.Total != 1 || len(codes.Codes) != 1 || codes.Codes[0].Status != billingapi.RedeemCodeRedeemed ||
-		codes.Codes[0].RedeemedBy != g.user.UserID || codes.Codes[0].AmountMicrocredits.Int64() != 5000 ||
+		codes.Codes[0].RedeemedBy != g.user.UserID || codes.Codes[0].AmountMicrocredits != 5000 ||
 		codes.Codes[0].BatchID != batch.ID {
 		t.Fatalf("redeemed codes = total %d codes %+v", codes.Total, codes.Codes)
 	}

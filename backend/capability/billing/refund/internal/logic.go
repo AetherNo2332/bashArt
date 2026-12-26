@@ -5,7 +5,6 @@ package internal
 import (
 	"errors"
 	"fmt"
-	"math/big"
 	"strings"
 	"time"
 
@@ -78,30 +77,30 @@ func Eligible(status string, updatedAt, now time.Time, thresholds api.Thresholds
 }
 
 // Remaining is the part of the hold that may still be released:
-// reserved - actual - refunded.
-func Remaining(order api.Order) *big.Int {
-	remaining := new(big.Int).Sub(&order.ReservedMicrocredits, &order.ActualMicrocredits)
-	return remaining.Sub(remaining, &order.RefundedMicrocredits)
+// reserved - actual - refunded. A negative remainder (a supplement-settled
+// order with actual > reserved) means there is no hold to release.
+func Remaining(order api.Order) int64 {
+	return order.ReservedMicrocredits - order.ActualMicrocredits - order.RefundedMicrocredits
 }
 
 // CheckCap rejects a refund above the remaining hold.
-func CheckCap(order api.Order, amount big.Int) error {
-	if amount.Sign() <= 0 {
+func CheckCap(order api.Order, amount int64) error {
+	if amount <= 0 {
 		return Invalid("refund: amount must be positive")
 	}
 	remaining := Remaining(order)
-	if amount.Cmp(remaining) > 0 {
-		return RefundExceeds("refund: %s is above the remaining %s of %s", amount.String(), remaining.String(), order.ID)
+	if amount > remaining {
+		return RefundExceeds("refund: %d is above the remaining %d of %s", amount, remaining, order.ID)
 	}
 	return nil
 }
 
 // ValidateRequest checks the refund request shape.
-func ValidateRequest(orderID string, amount big.Int) error {
+func ValidateRequest(orderID string, amount int64) error {
 	if strings.TrimSpace(orderID) == "" {
 		return Invalid("refund: order_id is required")
 	}
-	if amount.Sign() <= 0 {
+	if amount <= 0 {
 		return Invalid("refund: amount must be positive")
 	}
 	return nil

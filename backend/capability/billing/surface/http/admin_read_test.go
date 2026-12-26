@@ -1,8 +1,7 @@
 package http
 
 import (
-	"math/big"
-	"net/http"
+		"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -23,7 +22,7 @@ func newAdminReadHandler(t *testing.T) (*Handler, *fakeAdmin, *fakeWallet) {
 		batchPage: api.RedeemBatchPage{
 			Batches: []api.RedeemBatch{{
 				ID: "b1", CreatedBy: adminUserID, Count: 2, RedeemedCount: 1,
-				Status: api.RedeemBatchActive, Microcredits: *big.NewInt(500),
+				Status: api.RedeemBatchActive, Microcredits: 500,
 			}},
 			Total:    1,
 			Page:     1,
@@ -31,7 +30,7 @@ func newAdminReadHandler(t *testing.T) (*Handler, *fakeAdmin, *fakeWallet) {
 		},
 		codePage: api.RedeemCodePage{
 			Codes: []api.RedeemCode{{
-				ID: "c1", BatchID: "b1", CodeSuffix: "abc", AmountMicrocredits: *big.NewInt(500),
+				ID: "c1", BatchID: "b1", CodeSuffix: "abc", AmountMicrocredits: 500,
 				Status: api.RedeemCodeUnredeemed,
 			}},
 			Total:    1,

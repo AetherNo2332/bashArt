@@ -1,21 +1,17 @@
 package query
 
-import (
-	"math/big"
-	"testing"
-)
+import "testing"
 
-// TestMoney_RejectsAnAmountThatDoesNotFitBIGINT is the silent-truncation guard.
-func TestMoney_RejectsAnAmountThatDoesNotFitBIGINT(t *testing.T) {
-	if _, err := Money(*big.NewInt(0)); err != nil {
-		t.Fatalf("zero rejected: %v", err)
+// TestMoney_PassThrough keeps the BIGINT encode boundary a pass-through: the
+// amount is already int64 at this seam, so there is no big.Int conversion to
+// truncate. The int64 range guard lives in the pricing/order arithmetic
+// (checked mul/add/sub), not at the SQL encode seam.
+func TestMoney_PassThrough(t *testing.T) {
+	if got, err := Money(0); err != nil || got != 0 {
+		t.Fatalf("zero = %d err %v", got, err)
 	}
-	tooBig := new(big.Int).Lsh(big.NewInt(1), 70)
-	if _, err := Money(*tooBig); err == nil {
-		t.Fatal("an amount above int64 was silently truncated")
-	}
-	if _, err := Money(*big.NewInt(-42)); err != nil {
-		t.Fatalf("negative rejected: %v", err)
+	if got, err := Money(-42); err != nil || got != -42 {
+		t.Fatalf("negative = %d err %v", got, err)
 	}
 }
 
@@ -35,10 +31,10 @@ func TestIn_EmptyListMatchesNothing(t *testing.T) {
 	}
 }
 
-// TestFromInt64_DecodesTheStoredAmount keeps the money conversion one-way safe.
+// TestFromInt64_DecodesTheStoredAmount keeps the money decode one-way safe.
 func TestFromInt64_DecodesTheStoredAmount(t *testing.T) {
 	decoded := FromInt64(1_234_567)
-	if decoded.Int64() != 1_234_567 {
-		t.Fatalf("decoded = %d", decoded.Int64())
+	if decoded != 1_234_567 {
+		t.Fatalf("decoded = %d", decoded)
 	}
 }

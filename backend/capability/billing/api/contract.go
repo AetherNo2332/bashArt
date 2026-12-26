@@ -5,8 +5,9 @@
 // to capability/affiliate. Billing is the only writer of its ledger.
 //
 // Money never appears as float64 anywhere in this capability. Every amount is
-// an integer number of microcredits carried in math/big.Int, where
-// CreditScale = 1_000_000 microcredits is one credit.
+// an integer number of microcredits carried as int64; CreditScale = 1_000_000
+// microcredits is one credit. The metrics bucket money totals retain a big.Int
+// internal aggregation (see OrderMetricsBucket).
 //
 // Persisted ledger convention (capability/billing/store owns the SQL, the
 // conventions below are the contract):
@@ -196,7 +197,7 @@ type OrderManager interface {
 	// entry: the automatic refund scan reaches the order facade directly
 	// through the refund facade, so a system refund is not an administrator
 	// audit action.
-	Refund(ctx context.Context, orderID string, amountMicrocredits big.Int, actorUserID, reason, idempotencyKey string) (Order, error)
+	Refund(ctx context.Context, orderID string, amountMicrocredits int64, actorUserID, reason, idempotencyKey string) (Order, error)
 	// MarkUncertain parks the order for human review. It is the trusted
 	// in-process entry and writes no audit entry; the administrator surface
 	// uses AdminMarkUncertain.
@@ -232,7 +233,7 @@ type OrderManager interface {
 	// deterministic idempotency key derived from actor, order, amount and note
 	// (AdminResolve owns the derivation), so repeating the same operator
 	// request is idempotent.
-	AdminResolve(ctx context.Context, actorUserID, orderID, action string, amountMicrocredits big.Int, note string) (Order, error)
+	AdminResolve(ctx context.Context, actorUserID, orderID, action string, amountMicrocredits int64, note string) (Order, error)
 	// AdminResolveBatch applies AdminResolve to a batch of orders, one outcome
 	// per item. Each successful settle/refund appends its own audit entry in the
 	// same transaction as its order write; a failed item is recorded as a failed
@@ -257,7 +258,7 @@ type OrderManager interface {
 	// nothing. actorUserID and reason must be non-empty (ErrInvalidRequest); a
 	// non-positive amount is refused. The audit entry is appended in the same
 	// transaction as the order write and its ledger row.
-	AdminRestoreCharge(ctx context.Context, actorUserID, orderID string, amountMicrocredits big.Int, reason string) (Order, error)
+	AdminRestoreCharge(ctx context.Context, actorUserID, orderID string, amountMicrocredits int64, reason string) (Order, error)
 	// AdminWaive is the administrator recovery decision "forgive the order"
 	// (D-1 / B11): the refund stands, no ledger movement is written, and the
 	// refunded order moves to the terminal "waived" status. A replay on an
@@ -279,8 +280,8 @@ type Wallet interface {
 	// the zero time means the batch never expires; a non-zero instant must be
 	// in the future. The plaintext codes are returned once in RedeemBatch.Codes
 	// and are never stored; see RedeemCode.CodeSuffix for the admin projection.
-	CreateRedeemBatch(ctx context.Context, actorUserID string, amountMicrocredits big.Int, count int, note string, expiresAt time.Time) (RedeemBatch, error)
-	AdminGrant(ctx context.Context, actorUserID, userID string, amountMicrocredits big.Int, memo string) (Account, error)
+	CreateRedeemBatch(ctx context.Context, actorUserID string, amountMicrocredits int64, count int, note string, expiresAt time.Time) (RedeemBatch, error)
+	AdminGrant(ctx context.Context, actorUserID, userID string, amountMicrocredits int64, memo string) (Account, error)
 }
 
 // AdminRead is the administrator read contract of billing: cross-user ledger
@@ -340,7 +341,7 @@ type OrderMetricsQuery struct {
 
 // OrderMetricsBucket is one cost/profit aggregate over a selected set of orders
 // (the total or one capability group). Every money amount is an integer number
-// of microcredits in math/big.Int; BPS figures are whole basis points (×10000).
+// of microcredits aggregated internally as big.Int; BPS figures are whole basis points (×10000).
 //
 // Income convention: only status="settled" orders contribute ActualMicrocredits
 // to revenue. Refunded, waived, reserved, running and uncertain orders are
@@ -455,7 +456,7 @@ type OrderFilter struct {
 type ResolveItem struct {
 	OrderID            string
 	Action             string
-	AmountMicrocredits big.Int
+	AmountMicrocredits int64
 	Note               string
 }
 
@@ -466,7 +467,7 @@ type ResolveOutcome struct {
 	OrderID            string
 	Action             string
 	Status             string
-	AmountMicrocredits big.Int
+	AmountMicrocredits int64
 	Message            string
 }
 
@@ -544,7 +545,7 @@ type RedeemCode struct {
 	ID                 string
 	BatchID            string
 	CodeSuffix         string
-	AmountMicrocredits big.Int
+	AmountMicrocredits int64
 	Status             string
 	Disabled           bool
 	RedeemedBy         string
@@ -560,7 +561,7 @@ type RedeemCode struct {
 // wallet can build the ledger reference key and memo without ever handling the
 // plaintext again: ReferenceKey uses CodeHash, the memo uses CodeSuffix only.
 type RedeemClaim struct {
-	AmountMicrocredits big.Int
+	AmountMicrocredits int64
 	CodeHash           string
 	CodeSuffix         string
 }
@@ -585,7 +586,7 @@ type CommissionCreditRequest struct {
 	ReferenceKey       string
 	ActorUserID        string
 	Memo               string
-	AmountMicrocredits big.Int
+	AmountMicrocredits int64
 	CreatedAt          time.Time
 }
 
@@ -613,7 +614,7 @@ type RecoveryDecision interface {
 	// RestoreChargeByReference charges the declared amount directly from
 	// available after the refund released the hold; the order moves back to
 	// settled with the declared actual and its refund fields cleared.
-	RestoreChargeByReference(ctx context.Context, actorUserID, orderID string, amountMicrocredits big.Int, reason, referenceKey string) (Order, error)
+	RestoreChargeByReference(ctx context.Context, actorUserID, orderID string, amountMicrocredits int64, reason, referenceKey string) (Order, error)
 	// WaiveByReference forgives the order: the refund stands, no ledger movement
 	// is written, and the order moves to the terminal waived status.
 	WaiveByReference(ctx context.Context, actorUserID, orderID, reason, referenceKey string) (Order, error)
@@ -631,7 +632,7 @@ type BonusCreditRequest struct {
 	ReferenceKey       string
 	ActorUserID        string
 	Memo               string
-	AmountMicrocredits big.Int
+	AmountMicrocredits int64
 	CreatedAt          time.Time
 }
 
@@ -704,22 +705,22 @@ type QuoteRequest struct {
 	// BaseMultiplierBPS is the capability-wide multiplier. 0 means 10000.
 	BaseMultiplierBPS int64
 	// TokenMicrocredits is the resolved price of one token in microcredits.
-	TokenMicrocredits big.Int
+	TokenMicrocredits int64
 	// The four token tiers are the resolved per-token prices. When any of them
 	// is non-zero the quote prices prompt tokens at the input tier (cached and
 	// cache-write tokens are not part of a quote) and output tokens at the
 	// output tier; when all four are zero the flat TokenMicrocredits is used.
-	InputTokenPriceMicrocredits      big.Int
-	OutputTokenPriceMicrocredits     big.Int
-	CachedTokenPriceMicrocredits     big.Int
-	CacheWriteTokenPriceMicrocredits big.Int
+	InputTokenPriceMicrocredits      int64
+	OutputTokenPriceMicrocredits     int64
+	CachedTokenPriceMicrocredits     int64
+	CacheWriteTokenPriceMicrocredits int64
 	// UnitPriceMicrocredits is the resolved unit price for fixed and per_second
 	// quotes, already in microcredits: no currency conversion is applied again.
 	// For fixed it prices one billable unit (one image for capability image, one
 	// request otherwise); for per_second it prices one second. 0 is a free unit
 	// and a negative value is ErrInvalidRequest. Token quotes do not read it
 	// (their units are priced per line).
-	UnitPriceMicrocredits big.Int
+	UnitPriceMicrocredits int64
 	// ImageCount is the number of images of an image quote. Only fixed billing
 	// for capability image reads it: 0 means the default 1 and a value outside
 	// 1..20 is ErrInvalidRequest. Every other capability and mode derives its
@@ -748,7 +749,7 @@ type QuoteRequest struct {
 	// snapshot (microcredits per currency unit). It must be non-negative, is
 	// echoed on the Quote, and is never applied to UnitPriceMicrocredits: the
 	// quote never converts currency a second time.
-	CurrencyRateMicrocredits big.Int
+	CurrencyRateMicrocredits int64
 }
 
 // Quote is an auditable price: the total plus one line per formula component.
@@ -772,12 +773,12 @@ type Quote struct {
 	// capabilities, per second for per_second. It is the resolved microcredit
 	// price and is echoed unchanged from the request. Token quotes leave it 0
 	// because their units are priced per line.
-	UnitPriceMicrocredits big.Int
+	UnitPriceMicrocredits int64
 	// PriceCurrency and CurrencyRateMicrocredits are the quote-time currency
 	// metadata echoed from the request. No amount is converted with them.
 	PriceCurrency            string
-	CurrencyRateMicrocredits big.Int
-	Microcredits             big.Int
+	CurrencyRateMicrocredits int64
+	Microcredits             int64
 	MultiplierBPS            int64
 	Lines                    []QuoteLine
 }
@@ -786,8 +787,8 @@ type Quote struct {
 type QuoteLine struct {
 	Label            string
 	Quantity         int64
-	UnitMicrocredits big.Int
-	Microcredits     big.Int
+	UnitMicrocredits int64
+	Microcredits     int64
 }
 
 // CostSnapshotRequest is the reserve facts the injected cost source resolves
@@ -820,13 +821,13 @@ type CostSnapshotRequest struct {
 // must never be read as a free zero cost (B8 zero-value semantics). Empty
 // Currency means the cost currency is unknown as well.
 type CostSnapshot struct {
-	InputTokenPriceMicrocredits      *big.Int
-	OutputTokenPriceMicrocredits     *big.Int
-	CachedTokenPriceMicrocredits     *big.Int
-	CacheWriteTokenPriceMicrocredits *big.Int
-	UnitPriceMicrocredits            *big.Int
+	InputTokenPriceMicrocredits      *int64
+	OutputTokenPriceMicrocredits     *int64
+	CachedTokenPriceMicrocredits     *int64
+	CacheWriteTokenPriceMicrocredits *int64
+	UnitPriceMicrocredits            *int64
 	Currency                         string
-	CurrencyRateMicrocredits         *big.Int
+	CurrencyRateMicrocredits         *int64
 }
 
 // ModelNameProjection is the read-time catalog code/name snapshot billing
@@ -881,11 +882,11 @@ type Order struct {
 	Status                           string
 	BillingMode                      string
 	UsageAvailable                   bool
-	ReservedMicrocredits             big.Int
-	ActualMicrocredits               big.Int
-	RefundedMicrocredits             big.Int
+	ReservedMicrocredits             int64
+	ActualMicrocredits               int64
+	RefundedMicrocredits             int64
 	ChargeLimitSet                   bool
-	ChargeLimitMicrocredits          big.Int
+	ChargeLimitMicrocredits          int64
 	MultiplierBPS                    int64
 	ProviderReqID                    string
 	IdempotencyKey                   string
@@ -895,28 +896,28 @@ type Order struct {
 	PriceTierVersion                 int64
 	UserGroup                        string
 	PriceCurrency                    string
-	CurrencyRateMicrocredits         big.Int
+	CurrencyRateMicrocredits         int64
 	VideoFormulaTokens               int64
 	ReferenceVideoDurationMillis     int64
 	ReferenceVideoPixels             int64
-	InputTokenPriceMicrocredits      big.Int
-	OutputTokenPriceMicrocredits     big.Int
-	CachedTokenPriceMicrocredits     big.Int
-	CacheWriteTokenPriceMicrocredits big.Int
-	UnitPriceMicrocredits            big.Int
+	InputTokenPriceMicrocredits      int64
+	OutputTokenPriceMicrocredits     int64
+	CachedTokenPriceMicrocredits     int64
+	CacheWriteTokenPriceMicrocredits int64
+	UnitPriceMicrocredits            int64
 	// Cost snapshot (O2/O4/B6): the upstream cost prices frozen at reserve,
 	// kept next to the sale snapshot. Settlement, refund and restore never
 	// rewrite these fields. Every nil amount means that cost line is unknown
 	// (not configured): a nil must never be read as a free zero cost (B8
 	// zero-value semantics); empty CostCurrency means the cost currency is
 	// unknown as well.
-	CostInputTokenPriceMicrocredits      *big.Int
-	CostOutputTokenPriceMicrocredits     *big.Int
-	CostCachedTokenPriceMicrocredits     *big.Int
-	CostCacheWriteTokenPriceMicrocredits *big.Int
-	CostUnitPriceMicrocredits            *big.Int
+	CostInputTokenPriceMicrocredits      *int64
+	CostOutputTokenPriceMicrocredits     *int64
+	CostCachedTokenPriceMicrocredits     *int64
+	CostCacheWriteTokenPriceMicrocredits *int64
+	CostUnitPriceMicrocredits            *int64
 	CostCurrency                         string
-	CostCurrencyRateMicrocredits         *big.Int
+	CostCurrencyRateMicrocredits         *int64
 	InputTokens                          int64
 	OutputTokens                         int64
 	CachedTokens                         int64
@@ -932,7 +933,7 @@ type Order struct {
 	// OrderMetrics. nil = unknown (missing currency/rate, cost line or usage
 	// fact); it never stands in for 0 and never re-prices from the current
 	// catalog.
-	CostMicrocredits *big.Int
+	CostMicrocredits *int64
 }
 
 // ReserveRequest places a hold. IdempotencyKey makes the reserve replay-safe
@@ -954,9 +955,9 @@ type ReserveRequest struct {
 	// mint its own id, as before. A replay of (UserID, IdempotencyKey) returns
 	// the stored order and keeps the stored id.
 	OrderID                 string
-	Microcredits            big.Int
+	Microcredits            int64
 	ChargeLimitSet          bool
-	ChargeLimitMicrocredits big.Int
+	ChargeLimitMicrocredits int64
 	MultiplierBPS           int64
 	// ModelKey/LogicalModelID/ChannelID/ChannelModelID are the frozen model/route
 	// facts persisted on the order. They carry key/id only, no display name.
@@ -979,15 +980,15 @@ type ReserveRequest struct {
 	PriceTierVersion                 int64
 	UserGroup                        string
 	PriceCurrency                    string
-	CurrencyRateMicrocredits         big.Int
+	CurrencyRateMicrocredits         int64
 	VideoFormulaTokens               int64
 	ReferenceVideoDurationMillis     int64
 	ReferenceVideoPixels             int64
-	InputTokenPriceMicrocredits      big.Int
-	OutputTokenPriceMicrocredits     big.Int
-	CachedTokenPriceMicrocredits     big.Int
-	CacheWriteTokenPriceMicrocredits big.Int
-	UnitPriceMicrocredits            big.Int
+	InputTokenPriceMicrocredits      int64
+	OutputTokenPriceMicrocredits     int64
+	CachedTokenPriceMicrocredits     int64
+	CacheWriteTokenPriceMicrocredits int64
+	UnitPriceMicrocredits            int64
 	// Then, when non-nil, runs inside the reserve transaction after the order
 	// row and its order_reserve hold are written and before the transaction
 	// commits. The billing store owns that transaction and hands the callback
@@ -1032,8 +1033,8 @@ type SettleRequest struct {
 // Account is one user's balance snapshot.
 type Account struct {
 	UserID                string
-	AvailableMicrocredits big.Int
-	ReservedMicrocredits  big.Int
+	AvailableMicrocredits int64
+	ReservedMicrocredits  int64
 	Version               int64
 }
 
@@ -1052,11 +1053,11 @@ type LedgerEntry struct {
 	ID                         string
 	UserID                     string
 	EntryType                  string
-	AmountMicrocredits         big.Int
-	AvailableAfterMicrocredits big.Int
-	ReservedAfterMicrocredits  big.Int
-	AvailableDeltaMicrocredits big.Int
-	ReservedDeltaMicrocredits  big.Int
+	AmountMicrocredits         int64
+	AvailableAfterMicrocredits int64
+	ReservedAfterMicrocredits  int64
+	AvailableDeltaMicrocredits int64
+	ReservedDeltaMicrocredits  int64
 	ReferenceKey               string
 	OrderID                    string
 	ActorUserID                string
@@ -1070,7 +1071,7 @@ type WalletCommand struct {
 	Kind         string
 	UserID       string
 	ActorUserID  string
-	Microcredits big.Int
+	Microcredits int64
 	Code         string
 	ClientIP     string
 	Count        int
@@ -1107,7 +1108,7 @@ type RedeemBatch struct {
 	ExpiredCount   int
 	Status         string
 	Disabled       bool
-	Microcredits   big.Int
+	Microcredits   int64
 	Note           string
 	CreatedAt      time.Time
 	DisabledAt     time.Time
@@ -1142,14 +1143,14 @@ type TopupEntry struct {
 	OrderID      string
 	ReferenceKey string
 	// AmountMicrocredits is the credited microcredit value (product value).
-	AmountMicrocredits big.Int
+	AmountMicrocredits int64
 	Memo               string
 }
 
 // TopupResult is the outcome of a top-up credit. AlreadyCredited is true when
 // the reference key was recorded by an earlier call.
 type TopupResult struct {
-	AvailableMicrocredits big.Int
+	AvailableMicrocredits int64
 	AlreadyCredited       bool
 }
 
@@ -1186,8 +1187,8 @@ func (t Thresholds) Normalized() Thresholds {
 // persisted totals table. RechargedMicrocredits sums declared paid top-ups;
 // ConsumedMicrocredits is the settle amount net of refunds.
 type AdminUserTotals struct {
-	RechargedMicrocredits big.Int
-	ConsumedMicrocredits  big.Int
+	RechargedMicrocredits int64
+	ConsumedMicrocredits  int64
 }
 
 // AdminAccountsReader projects balance snapshots and recharge/consumption
@@ -1212,5 +1213,5 @@ type AdminOverviewReader interface {
 	// TotalAvailableMicrocredits returns the sum of every account's available
 	// balance. Reserved credits are excluded; an empty account table yields
 	// zero.
-	TotalAvailableMicrocredits(ctx context.Context) (big.Int, error)
+	TotalAvailableMicrocredits(ctx context.Context) (int64, error)
 }

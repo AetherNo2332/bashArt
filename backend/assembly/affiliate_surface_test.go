@@ -17,7 +17,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -362,11 +361,11 @@ func TestAffiliate_PaymentCommissionEndToEnd(t *testing.T) {
 		t.Fatal("first notify should surface the injected hook failure")
 	}
 	payer, err := billingMod.Account(ctx, "u1")
-	if err != nil || payer.AvailableMicrocredits.Int64() != 500 {
+	if err != nil || payer.AvailableMicrocredits != 500 {
 		t.Fatalf("payer after hook failure = %+v, err %v; want 500 credited", payer, err)
 	}
 	referrer, err := billingMod.Account(ctx, "referrer-1")
-	if err != nil || referrer.AvailableMicrocredits.Sign() != 0 {
+	if err != nil || referrer.AvailableMicrocredits != 0 {
 		t.Fatalf("referrer after hook failure = %+v, err %v; want 0", referrer, err)
 	}
 	if got := count("affiliate_commissions"); got != 0 {
@@ -381,7 +380,7 @@ func TestAffiliate_PaymentCommissionEndToEnd(t *testing.T) {
 		t.Fatalf("healing replay: %v", err)
 	}
 	referrer, err = billingMod.Account(ctx, "referrer-1")
-	if err != nil || referrer.AvailableMicrocredits.Int64() != 75 {
+	if err != nil || referrer.AvailableMicrocredits != 75 {
 		t.Fatalf("referrer after healing replay = %+v, err %v; want 75 (15%% of 500)", referrer, err)
 	}
 	if got := count("affiliate_commissions"); got != 1 {
@@ -397,17 +396,17 @@ func TestAffiliate_PaymentCommissionEndToEnd(t *testing.T) {
 		t.Fatalf("second replay: %v", err)
 	}
 	if _, err := affiliateMod.CommissionForOrder(ctx, affiliateapi.CommissionForOrderRequest{
-		OrderID: order.ID, ReferredUserID: "u1", BaseMicrocredits: *big.NewInt(500),
+		OrderID: order.ID, ReferredUserID: "u1", BaseMicrocredits: 500,
 	}); err != nil {
 		t.Fatalf("direct commission replay: %v", err)
 	}
 	referrer, _ = billingMod.Account(ctx, "referrer-1")
-	if referrer.AvailableMicrocredits.Int64() != 75 {
-		t.Fatalf("referrer after replays = %s, want 75", referrer.AvailableMicrocredits.String())
+	if referrer.AvailableMicrocredits != 75 {
+		t.Fatalf("referrer after replays = %d, want 75", referrer.AvailableMicrocredits)
 	}
 	payer, _ = billingMod.Account(ctx, "u1")
-	if payer.AvailableMicrocredits.Int64() != 500 {
-		t.Fatalf("payer after replays = %s, want 500 credited once", payer.AvailableMicrocredits.String())
+	if payer.AvailableMicrocredits != 500 {
+		t.Fatalf("payer after replays = %d, want 500 credited once", payer.AvailableMicrocredits)
 	}
 	if got := count("affiliate_commissions"); got != 1 {
 		t.Fatalf("affiliate commission rows after replays = %d, want 1", got)

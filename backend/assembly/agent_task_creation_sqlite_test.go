@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"math/big"
 	"path/filepath"
 	"testing"
 	"time"
@@ -101,7 +100,7 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 		t.Fatalf("task principal: %v", err)
 	}
 	principal := e2eTaskPrincipal(t, &identityPrincipal)
-	if _, err := graph.Slice1.Billing.AdminGrant(ctx, userID, userID, *big.NewInt(1_000_000), "agent step test"); err != nil {
+	if _, err := graph.Slice1.Billing.AdminGrant(ctx, userID, userID, 1_000_000, "agent step test"); err != nil {
 		t.Fatalf("grant credits: %v", err)
 	}
 	channel, err := graph.ChannelAdmin.CreateChannel(ctx, userID, channeladminapi.ChannelWrite{
@@ -233,8 +232,8 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read settled order: %v", err)
 	}
-	if stepOrder.Status != "settled" || stepOrder.ActualMicrocredits.Int64() != 2330 {
-		t.Fatalf("settled order = status %q actual %s, want settled/2330", stepOrder.Status, stepOrder.ActualMicrocredits.String())
+	if stepOrder.Status != "settled" || stepOrder.ActualMicrocredits != 2330 {
+		t.Fatalf("settled order = status %q actual %d, want settled/2330", stepOrder.Status, stepOrder.ActualMicrocredits)
 	}
 	stepSnapshot, err := graph.Task.Snapshot(ctx, principal, stepHandle.TaskID)
 	if err != nil || stepSnapshot.Execution.Status != "succeeded" {

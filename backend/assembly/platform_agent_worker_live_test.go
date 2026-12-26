@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -293,7 +292,7 @@ func TestAgentWorkerBoundaryApprovedToolContinuation(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("save text route: %v", err)
 	}
-	if _, err := g.graph.Slice1.Billing.AdminGrant(ctx, adminID, userID, *big.NewInt(100_000_000), "V1 agent run"); err != nil {
+	if _, err := g.graph.Slice1.Billing.AdminGrant(ctx, adminID, userID, 100_000_000, "V1 agent run"); err != nil {
 		t.Fatalf("grant credits: %v", err)
 	}
 	imageBytes := miniPNG(t)
@@ -391,8 +390,8 @@ func TestAgentWorkerBoundaryApprovedToolContinuation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("account before: %v", err)
 	}
-	beforeAvailable := accountBefore.AvailableMicrocredits.Int64()
-	beforeReserved := accountBefore.ReservedMicrocredits.Int64()
+	beforeAvailable := accountBefore.AvailableMicrocredits
+	beforeReserved := accountBefore.ReservedMicrocredits
 	if beforeReserved != 0 {
 		t.Fatalf("account before run has existing reserved hold: %d", beforeReserved)
 	}
@@ -666,8 +665,8 @@ func TestAgentWorkerBoundaryApprovedToolContinuation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("account after: %v", err)
 	}
-	afterAvailable := accountAfter.AvailableMicrocredits.Int64()
-	afterReserved := accountAfter.ReservedMicrocredits.Int64()
+	afterAvailable := accountAfter.AvailableMicrocredits
+	afterReserved := accountAfter.ReservedMicrocredits
 	if beforeAvailable-afterAvailable != totalActual || afterReserved != 0 {
 		t.Fatalf("balance delta = %d (before=%d after=%d reserved=%d), want exactly settled actual %d and zero hold",
 			beforeAvailable-afterAvailable, beforeAvailable, afterAvailable, afterReserved, totalActual)

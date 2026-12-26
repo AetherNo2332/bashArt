@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/payment/api"
-	"bashart/backend/capability/payment/store/internal/query"
+	"bashart/backend/capability/payment/store/internal/money"
 	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 )
@@ -121,14 +121,14 @@ func (s *S) Product(ctx context.Context, productID string) (api.Product, error) 
 		&product.Kind, &product.DurationMode, &product.StorageBytes, &product.StorageDays, &product.PerUserLimit); err != nil {
 		return api.Product{}, err
 	}
-	product.Microcredits = query.FromInt64(credited)
+	product.Microcredits = credited
 	product.Active = active
 	return product, rows.Err()
 }
 
 // Create stores one checkout, reserving a stock unit in the same transaction.
 func (s *S) Create(ctx context.Context, order api.PaymentOrder) (api.PaymentOrder, bool, error) {
-	credited, err := query.Money(order.CreditedMicrocredits)
+	credited, err := money.Encode(order.CreditedMicrocredits)
 	if err != nil {
 		return api.PaymentOrder{}, false, err
 	}
@@ -254,7 +254,7 @@ func (s *S) AdvanceThen(ctx context.Context, order api.PaymentOrder, expectedSta
 // conditional update, release the stock unit when it stops being reserved and
 // then run the caller's callback on the same transaction.
 func (s *S) advanceTx(ctx context.Context, tx tx.Tx, order api.PaymentOrder, expectedStatus string, then func(tx.Tx) error) (api.PaymentOrder, error) {
-	credited, err := query.Money(order.CreditedMicrocredits)
+	credited, err := money.Encode(order.CreditedMicrocredits)
 	if err != nil {
 		return api.PaymentOrder{}, err
 	}
@@ -688,7 +688,7 @@ func scanPaymentOrderRow(rows Rows) (api.PaymentOrder, error) {
 		&order.TradeNo, &order.PaidCents, &order.PayURL, &paidAt, &creditedAt); err != nil {
 		return api.PaymentOrder{}, err
 	}
-	order.CreditedMicrocredits = query.FromInt64(credited)
+	order.CreditedMicrocredits = credited
 	order.StockReserved = stockReserved
 	var err error
 	if order.CreatedAt, err = sqldb.ParseTimeText(created); err != nil {

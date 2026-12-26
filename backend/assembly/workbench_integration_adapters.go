@@ -167,25 +167,9 @@ func (r billingOrderProjectionReader) BillingOrdersByIDs(ctx context.Context, id
 		return nil, err
 	}
 	for _, order := range orders {
-		reserved, err := bigToInt64(order.ReservedMicrocredits)
-		if err != nil {
-			return nil, fmt.Errorf("channeladmin: order %s reserved amount: %w", order.ID, err)
-		}
-		actual, err := bigToInt64(order.ActualMicrocredits)
-		if err != nil {
-			return nil, fmt.Errorf("channeladmin: order %s actual amount: %w", order.ID, err)
-		}
-		var cost *int64
-		if order.CostMicrocredits != nil {
-			value, err := bigToInt64(*order.CostMicrocredits)
-			if err != nil {
-				return nil, fmt.Errorf("channeladmin: order %s cost amount: %w", order.ID, err)
-			}
-			cost = &value
-		}
 		out[order.ID] = channeladminapi.BillingOrderProjection{
 			OrderID: order.ID, Status: order.Status, UsageAvailable: order.UsageAvailable,
-			ReservedMicrocredits: reserved, ActualMicrocredits: actual, CostMicrocredits: cost,
+			ReservedMicrocredits: order.ReservedMicrocredits, ActualMicrocredits: order.ActualMicrocredits, CostMicrocredits: order.CostMicrocredits,
 			InputTokens: order.InputTokens, OutputTokens: order.OutputTokens,
 			CachedTokens: order.CachedTokens, CacheWriteTokens: order.CacheWriteTokens,
 		}

@@ -1,7 +1,6 @@
 package internal
 
 import (
-	"math/big"
 	"testing"
 
 	"bashart/backend/capability/payment/api"
@@ -14,7 +13,7 @@ func TestValidateProduct_DurationModeRules(t *testing.T) {
 	credits := api.Product{
 		ID:           "p-1",
 		Name:         "credits",
-		Microcredits: *big.NewInt(1_000_000),
+		Microcredits: 1_000_000,
 		PriceCents:  100,
 		Stock:        5,
 		Kind:         "credits",
@@ -28,7 +27,7 @@ func TestValidateProduct_DurationModeRules(t *testing.T) {
 	storageDays := api.Product{
 		ID:           "p-2",
 		Name:         "30 days",
-		Microcredits: *big.NewInt(0),
+		Microcredits: 0,
 		PriceCents:   100,
 		Stock:        5,
 		Kind:         "storage",
@@ -50,7 +49,7 @@ func TestValidateProduct_DurationModeRules(t *testing.T) {
 	storagePermanent := api.Product{
 		ID:           "p-3",
 		Name:         "permanent",
-		Microcredits: *big.NewInt(0),
+		Microcredits: 0,
 		PriceCents:   100,
 		Stock:        5,
 		Kind:         "storage",

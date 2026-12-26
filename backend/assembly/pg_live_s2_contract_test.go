@@ -5,7 +5,6 @@ package assembly_test
 import (
 	"context"
 	"errors"
-	"math/big"
 	"testing"
 
 	assetsapi "bashart/backend/capability/assets/api"
@@ -57,7 +56,7 @@ func pgTxCount(ctx context.Context, tn tx.Tx, query string, args ...any) (int, e
 func TestPG_Live_ReserveThenTransaction(t *testing.T) {
 	ctx := context.Background()
 	g := newPGGraph(t)
-	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(1_000_000), "seed"); err != nil {
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, 1_000_000, "seed"); err != nil {
 		t.Fatalf("grant: %v", err)
 	}
 	if _, err := g.db.ExecContext(ctx, `CREATE TABLE reserve_then_live_tasks (
@@ -75,7 +74,7 @@ func TestPG_Live_ReserveThenTransaction(t *testing.T) {
 		orderIDIn string
 	)
 	order, err := g.graph.Billing.Reserve(ctx, billingapi.ReserveRequest{
-		UserID: g.user.UserID, Capability: "text", IdempotencyKey: keyOK, Microcredits: *big.NewInt(1000),
+		UserID: g.user.UserID, Capability: "text", IdempotencyKey: keyOK, Microcredits: 1000,
 		Then: func(tn tx.Tx) error {
 			calls++
 			rows, err := tn.Query(ctx,
@@ -120,7 +119,7 @@ func TestPG_Live_ReserveThenTransaction(t *testing.T) {
 	if calls != 1 || !sawOrder || sawHold != 1 {
 		t.Fatalf("callback state: calls=%d sawOrder=%v sawHold=%d, want 1/true/1", calls, sawOrder, sawHold)
 	}
-	if order.Status != "reserved" || order.ReservedMicrocredits.Int64() != 1000 {
+	if order.Status != "reserved" || order.ReservedMicrocredits != 1000 {
 		t.Fatalf("reserved order = %+v, want reserved 1000", order)
 	}
 	if orderIDIn != order.ID {
@@ -136,15 +135,15 @@ func TestPG_Live_ReserveThenTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("account after success: %v", err)
 	}
-	if acct.AvailableMicrocredits.Int64() != 999_000 || acct.ReservedMicrocredits.Int64() != 1000 {
-		t.Fatalf("account after success = available %s reserved %s, want 999000/1000",
-			acct.AvailableMicrocredits.String(), acct.ReservedMicrocredits.String())
+	if acct.AvailableMicrocredits != 999_000 || acct.ReservedMicrocredits != 1000 {
+		t.Fatalf("account after success = available %d reserved %d, want 999000/1000",
+			acct.AvailableMicrocredits, acct.ReservedMicrocredits)
 	}
 
 	// Replay: the callback must not run again and no second task row appears.
 	calls = 0
 	replayed, err := g.graph.Billing.Reserve(ctx, billingapi.ReserveRequest{
-		UserID: g.user.UserID, Capability: "text", IdempotencyKey: keyOK, Microcredits: *big.NewInt(1000),
+		UserID: g.user.UserID, Capability: "text", IdempotencyKey: keyOK, Microcredits: 1000,
 		Then: func(tn tx.Tx) error {
 			calls++
 			_, err := tn.Exec(ctx, `INSERT INTO reserve_then_live_tasks (id, order_id) VALUES ($1, $2)`, "task-replay", order.ID)
@@ -169,7 +168,7 @@ func TestPG_Live_ReserveThenTransaction(t *testing.T) {
 	const keyFail = "pg-reserve-then-fail"
 	callbackErr := errors.New("injected callback failure")
 	_, err = g.graph.Billing.Reserve(ctx, billingapi.ReserveRequest{
-		UserID: g.user.UserID, Capability: "text", IdempotencyKey: keyFail, Microcredits: *big.NewInt(700),
+		UserID: g.user.UserID, Capability: "text", IdempotencyKey: keyFail, Microcredits: 700,
 		Then: func(tn tx.Tx) error {
 			if _, err := tn.Exec(ctx, `INSERT INTO reserve_then_live_tasks (id, order_id) VALUES ($1, $2)`, "task-fail", "ord-fail"); err != nil {
 				return err
@@ -194,14 +193,14 @@ func TestPG_Live_ReserveThenTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("account after rollback: %v", err)
 	}
-	if acct.AvailableMicrocredits.Int64() != 999_000 || acct.ReservedMicrocredits.Int64() != 1000 {
-		t.Fatalf("account after rollback = available %s reserved %s, want unchanged 999000/1000",
-			acct.AvailableMicrocredits.String(), acct.ReservedMicrocredits.String())
+	if acct.AvailableMicrocredits != 999_000 || acct.ReservedMicrocredits != 1000 {
+		t.Fatalf("account after rollback = available %d reserved %d, want unchanged 999000/1000",
+			acct.AvailableMicrocredits, acct.ReservedMicrocredits)
 	}
 
 	// The failed key is not poisoned: a retry without a callback can reserve it.
 	if retry, err := g.graph.Billing.Reserve(ctx, billingapi.ReserveRequest{
-		UserID: g.user.UserID, Capability: "text", IdempotencyKey: keyFail, Microcredits: *big.NewInt(700),
+		UserID: g.user.UserID, Capability: "text", IdempotencyKey: keyFail, Microcredits: 700,
 	}); err != nil || retry.Status != "reserved" {
 		t.Fatalf("retry after rollback = (%+v, err=%v), want reserved", retry, err)
 	}

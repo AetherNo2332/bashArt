@@ -5,13 +5,12 @@
 // reached through the assembly-injected Creditor and CommissionSink ports.
 //
 // Money never appears as float64 in this capability. Every amount is an
-// integer number of microcredits carried in math/big.Int; CreditScale =
-// 1_000_000 microcredits is one credit.
+// integer number of microcredits carried in int64; 1_000_000 microcredits is
+// one credit.
 package api
 
 import (
 	"context"
-	"math/big"
 	"time"
 )
 
@@ -303,7 +302,7 @@ type PaymentOrder struct {
 	Currency    string
 	Status      string
 	// CreditedMicrocredits is the microcredit value granted on this product.
-	CreditedMicrocredits big.Int
+	CreditedMicrocredits int64
 	StockReserved        bool
 	IdempotencyKey       string
 	PayURL               string
@@ -338,7 +337,7 @@ type Product struct {
 	Name         string
 	Kind         string
 	DurationMode string
-	Microcredits big.Int
+	Microcredits int64
 	PriceCents   int64
 	Currency     string
 	Stock        int64
@@ -420,14 +419,14 @@ type TopupCredit struct {
 	OrderID      string
 	ReferenceKey string
 	// AmountMicrocredits is the credited microcredit value (product value).
-	AmountMicrocredits big.Int
+	AmountMicrocredits int64
 	Memo               string
 }
 
 // CreditResult is the outcome of a top-up credit. AlreadyCredited is true when
 // the reference key was recorded by an earlier call.
 type CreditResult struct {
-	AvailableMicrocredits big.Int
+	AvailableMicrocredits int64
 	AlreadyCredited       bool
 }
 
@@ -438,7 +437,7 @@ type CreditResult struct {
 type CommissionRequest struct {
 	ReferredUserID   string
 	OrderID          string
-	BaseMicrocredits big.Int
+	BaseMicrocredits int64
 }
 
 // StorageGrantRequest is one storage-capacity entitlement to land after a paid

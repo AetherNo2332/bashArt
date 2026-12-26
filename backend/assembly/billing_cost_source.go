@@ -3,7 +3,6 @@ package assembly
 import (
 	"context"
 	"errors"
-	"math/big"
 
 	billingapi "bashart/backend/capability/billing/api"
 	channeladminapi "bashart/backend/capability/channeladmin/api"
@@ -51,12 +50,16 @@ func (s billingCostSource) CostSnapshot(ctx context.Context, req billingapi.Cost
 		return billingapi.CostSnapshot{}, nil
 	}
 	return billingapi.CostSnapshot{
-		InputTokenPriceMicrocredits:      big.NewInt(tier.CostInputTokenPriceMicrocredits),
-		OutputTokenPriceMicrocredits:     big.NewInt(tier.CostOutputTokenPriceMicrocredits),
-		CachedTokenPriceMicrocredits:     big.NewInt(tier.CostCachedTokenPriceMicrocredits),
-		CacheWriteTokenPriceMicrocredits: big.NewInt(tier.CostCacheWriteTokenPriceMicrocredits),
-		UnitPriceMicrocredits:            big.NewInt(tier.CostUnitPriceMicrocredits),
+		InputTokenPriceMicrocredits:      int64Ptr(tier.CostInputTokenPriceMicrocredits),
+		OutputTokenPriceMicrocredits:     int64Ptr(tier.CostOutputTokenPriceMicrocredits),
+		CachedTokenPriceMicrocredits:     int64Ptr(tier.CostCachedTokenPriceMicrocredits),
+		CacheWriteTokenPriceMicrocredits: int64Ptr(tier.CostCacheWriteTokenPriceMicrocredits),
+		UnitPriceMicrocredits:            int64Ptr(tier.CostUnitPriceMicrocredits),
 		Currency:                         "CNY",
-		CurrencyRateMicrocredits:         big.NewInt(providercatalogapi.MicrocreditsPerYuan),
+		CurrencyRateMicrocredits:         int64Ptr(providercatalogapi.MicrocreditsPerYuan),
 	}, nil
 }
+
+// int64Ptr returns a non-nil pointer to v; cost legs stay nil only on the
+// unknown-cost paths above, never fabricated from a zero value.
+func int64Ptr(v int64) *int64 { return &v }

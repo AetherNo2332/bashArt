@@ -3,7 +3,6 @@ package commission
 import (
 	"context"
 	"errors"
-	"math/big"
 	"testing"
 	"time"
 
@@ -120,12 +119,12 @@ func TestCommissionForOrderComputesAndCreditsOnce(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	amount, err := h.inner.CommissionForOrder(ctx, api.CommissionForOrderRequest{
-		OrderID: "order-1", ReferredUserID: "u1", BaseMicrocredits: *big.NewInt(500),
+		OrderID: "order-1", ReferredUserID: "u1", BaseMicrocredits: 500,
 	})
 	if err != nil {
 		t.Fatalf("CommissionForOrder: %v", err)
 	}
-	if amount.Microcredits.Int64() != 75 || !amount.Applied || amount.ReferenceKey != "referral_commission:order-1" {
+	if amount.Microcredits != 75 || !amount.Applied || amount.ReferenceKey != "referral_commission:order-1" {
 		t.Fatalf("amount = %+v, want 75 applied", amount)
 	}
 	if len(h.store.records) != 1 || len(h.ledger.requests) != 1 {
@@ -134,16 +133,16 @@ func TestCommissionForOrderComputesAndCreditsOnce(t *testing.T) {
 	// Write-time snapshot: the stored row pins the order credits and the applied
 	// rate; a later policy change never rewrites an old row's snapshot columns.
 	snapshot := h.store.records[0]
-	if snapshot.OrderCreditsMicrocredits.Int64() != 500 || snapshot.RateBPS != 1500 {
-		t.Fatalf("snapshot = credits=%d bps=%d, want 500/1500", snapshot.OrderCreditsMicrocredits.Int64(), snapshot.RateBPS)
+	if snapshot.OrderCreditsMicrocredits != 500 || snapshot.RateBPS != 1500 {
+		t.Fatalf("snapshot = credits=%d bps=%d, want 500/1500", snapshot.OrderCreditsMicrocredits, snapshot.RateBPS)
 	}
-	if h.ledger.requests[0].AmountMicrocredits.Int64() != 75 || h.ledger.requests[0].UserID != "referrer-1" {
+	if h.ledger.requests[0].AmountMicrocredits != 75 || h.ledger.requests[0].UserID != "referrer-1" {
 		t.Fatalf("credit request = %+v", h.ledger.requests[0])
 	}
 	// A replayed callback finds the ledger reference already applied.
 	h.ledger.applied = []bool{false}
 	replay, err := h.inner.CommissionForOrder(ctx, api.CommissionForOrderRequest{
-		OrderID: "order-1", ReferredUserID: "u1", BaseMicrocredits: *big.NewInt(500),
+		OrderID: "order-1", ReferredUserID: "u1", BaseMicrocredits: 500,
 	})
 	if err != nil || replay.Applied {
 		t.Fatalf("replay = %+v, %v; want applied=false", replay, err)
@@ -158,15 +157,15 @@ func TestCommissionForOrderUsesPolicyRateWhenProfileHasNoOverride(t *testing.T) 
 	h.bindings.bps = 0
 	h.policy.settings.RateBPS = 2000
 	amount, err := h.inner.CommissionForOrder(context.Background(), api.CommissionForOrderRequest{
-		OrderID: "order-2", ReferredUserID: "u1", BaseMicrocredits: *big.NewInt(500),
+		OrderID: "order-2", ReferredUserID: "u1", BaseMicrocredits: 500,
 	})
-	if err != nil || amount.Microcredits.Int64() != 100 {
+	if err != nil || amount.Microcredits != 100 {
 		t.Fatalf("amount = %+v, err %v; want 100", amount, err)
 	}
 	// The policy fallback rate is snapshotted onto the row at write time.
 	rec := h.store.records[0]
-	if rec.RateBPS != 2000 || rec.OrderCreditsMicrocredits.Int64() != 500 {
-		t.Fatalf("fallback snapshot = bps=%d credits=%d, want 2000/500", rec.RateBPS, rec.OrderCreditsMicrocredits.Int64())
+	if rec.RateBPS != 2000 || rec.OrderCreditsMicrocredits != 500 {
+		t.Fatalf("fallback snapshot = bps=%d credits=%d, want 2000/500", rec.RateBPS, rec.OrderCreditsMicrocredits)
 	}
 }
 
@@ -189,12 +188,12 @@ func TestCommissionForOrderGates(t *testing.T) {
 			h := newHarness(t)
 			tc.setup(h)
 			amount, err := h.inner.CommissionForOrder(context.Background(), api.CommissionForOrderRequest{
-				OrderID: "order-3", ReferredUserID: "u1", BaseMicrocredits: *big.NewInt(500),
+				OrderID: "order-3", ReferredUserID: "u1", BaseMicrocredits: 500,
 			})
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if amount.Microcredits.Sign() != 0 || len(h.store.records) != 0 || len(h.ledger.requests) != 0 {
+			if amount.Microcredits != 0 || len(h.store.records) != 0 || len(h.ledger.requests) != 0 {
 				t.Fatalf("expected no-op, got amount=%+v records=%d credits=%d", amount, len(h.store.records), len(h.ledger.requests))
 			}
 		})
@@ -205,9 +204,9 @@ func TestCommissionForOrderAssignedModeApprovedPromoter(t *testing.T) {
 	h := newHarness(t)
 	h.policy.settings.Mode = api.ModeAssigned
 	amount, err := h.inner.CommissionForOrder(context.Background(), api.CommissionForOrderRequest{
-		OrderID: "order-4", ReferredUserID: "u1", BaseMicrocredits: *big.NewInt(500),
+		OrderID: "order-4", ReferredUserID: "u1", BaseMicrocredits: 500,
 	})
-	if err != nil || amount.Microcredits.Int64() != 75 {
+	if err != nil || amount.Microcredits != 75 {
 		t.Fatalf("amount = %+v, err %v; want 75", amount, err)
 	}
 }
@@ -243,25 +242,25 @@ func TestCommissionValidationAndFailures(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	if _, err := h.inner.Commission(ctx, api.CommissionRequest{
-		ReferrerUserID: "u1", ReferredUserID: "u1", OrderID: "o", BaseMicrocredits: *big.NewInt(100), CommissionBPS: 100,
+		ReferrerUserID: "u1", ReferredUserID: "u1", OrderID: "o", BaseMicrocredits: 100, CommissionBPS: 100,
 	}); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("self commission error = %v, want ErrInvalidRequest", err)
 	}
 	if _, err := h.inner.CommissionForOrder(ctx, api.CommissionForOrderRequest{
-		OrderID: "o", ReferredUserID: "", BaseMicrocredits: *big.NewInt(100),
+		OrderID: "o", ReferredUserID: "", BaseMicrocredits: 100,
 	}); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("blank referred error = %v, want ErrInvalidRequest", err)
 	}
 	h.policy.err = errors.New("policy down")
 	if _, err := h.inner.CommissionForOrder(ctx, api.CommissionForOrderRequest{
-		OrderID: "o", ReferredUserID: "u1", BaseMicrocredits: *big.NewInt(100),
+		OrderID: "o", ReferredUserID: "u1", BaseMicrocredits: 100,
 	}); !errors.Is(err, api.ErrStoreUnavailable) {
 		t.Fatalf("policy error = %v, want ErrStoreUnavailable", err)
 	}
 	h.policy.err = nil
 	h.ledger.err = errors.New("ledger down")
 	if _, err := h.inner.CommissionForOrder(ctx, api.CommissionForOrderRequest{
-		OrderID: "o", ReferredUserID: "u1", BaseMicrocredits: *big.NewInt(100),
+		OrderID: "o", ReferredUserID: "u1", BaseMicrocredits: 100,
 	}); !errors.Is(err, api.ErrStoreUnavailable) {
 		t.Fatalf("ledger error = %v, want ErrStoreUnavailable", err)
 	}

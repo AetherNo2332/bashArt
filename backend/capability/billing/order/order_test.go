@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 	"strings"
 	"sync"
 	"testing"
@@ -83,21 +82,21 @@ func (f *fake) updateLocked(order api.Order, expectedStatus string) (api.Order, 
 	return order, nil
 }
 
-func (f *fake) Apply(_ context.Context, entry api.LedgerEntry, availableDelta, reservedDelta big.Int) (api.Account, bool, error) {
+func (f *fake) Apply(_ context.Context, entry api.LedgerEntry, availableDelta, reservedDelta int64) (api.Account, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.applyLocked(entry, availableDelta, reservedDelta)
 }
 
-func (f *fake) applyLocked(entry api.LedgerEntry, availableDelta, reservedDelta big.Int) (api.Account, bool, error) {
+func (f *fake) applyLocked(entry api.LedgerEntry, availableDelta, reservedDelta int64) (api.Account, bool, error) {
 	if f.applyHook != nil {
 		f.applyHook(entry)
 	}
 	if f.refs[entry.ReferenceKey] {
 		return f.snapshot(), false, nil
 	}
-	nextAvailable := f.available + availableDelta.Int64()
-	nextReserved := f.reserved + reservedDelta.Int64()
+	nextAvailable := f.available + availableDelta
+	nextReserved := f.reserved + reservedDelta
 	if nextAvailable < 0 || nextReserved < 0 {
 		return f.snapshot(), false, api.ErrInsufficientCredits
 	}
@@ -107,8 +106,8 @@ func (f *fake) applyLocked(entry api.LedgerEntry, availableDelta, reservedDelta 
 	f.refs[entry.ReferenceKey] = true
 	entry.AvailableDeltaMicrocredits = availableDelta
 	entry.ReservedDeltaMicrocredits = reservedDelta
-	entry.AvailableAfterMicrocredits = bigOf(nextAvailable)
-	entry.ReservedAfterMicrocredits = bigOf(nextReserved)
+	entry.AvailableAfterMicrocredits = nextAvailable
+	entry.ReservedAfterMicrocredits = nextReserved
 	f.entries = append(f.entries, entry)
 	return f.snapshot(), true, nil
 }
@@ -253,8 +252,8 @@ func (f *fake) Scan(_ context.Context, statuses []string, updatedBefore time.Tim
 
 func (f *fake) snapshot() api.Account {
 	return api.Account{
-		AvailableMicrocredits: bigOf(f.available),
-		ReservedMicrocredits:  bigOf(f.reserved),
+		AvailableMicrocredits: f.available,
+		ReservedMicrocredits:  f.reserved,
 		Version:               f.version,
 	}
 }
@@ -288,11 +287,6 @@ func (f *fake) put(order api.Order) {
 	f.orderKeys[order.UserID+"\x00"+order.IdempotencyKey] = order.ID
 }
 
-func bigOf(value int64) big.Int {
-	var out big.Int
-	out.SetInt64(value)
-	return out
-}
 
 func contains(values []string, value string) bool {
 	for _, candidate := range values {
@@ -351,10 +345,10 @@ func newOrderWithCost(t *testing.T, thresholds func(string) api.Thresholds, cost
 func reserve(t *testing.T, inner *T, key string, amount int64) api.Order {
 	t.Helper()
 	order, err := inner.Apply(context.Background(), Command{
-		Kind: "reserve", UserID: "u1", Capability: "text", IdempotencyKey: key, Microcredits: bigOf(amount),
+		Kind: "reserve", UserID: "u1", Capability: "text", IdempotencyKey: key, Microcredits: amount,
 		// One microcredit per output token: a test settles N output tokens for
 		// N microcredits unless it builds its own reservation.
-		OutputTokenPriceMicrocredits: bigOf(1),
+		OutputTokenPriceMicrocredits: 1,
 	})
 	if err != nil {
 		t.Fatalf("reserve %s: %v", key, err)
@@ -429,7 +423,7 @@ func TestReserve_SameIdempotencyKeyConcurrentlyChargesOnce(t *testing.T) {
 			defer wg.Done()
 			order, err := inner.Apply(context.Background(), Command{
 				Kind: "reserve", UserID: "u1", Capability: "text",
-				IdempotencyKey: "one-key", Microcredits: bigOf(300),
+				IdempotencyKey: "one-key", Microcredits: 300,
 			})
 			if err != nil {
 				t.Errorf("worker %d: %v", i, err)
@@ -470,7 +464,7 @@ func TestSettle_AboveTheHoldIsRefusedAndWritesNothing(t *testing.T) {
 		if err != nil {
 			t.Fatalf("settle above hold within available: %v", err)
 		}
-		if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 301 || settled.RefundedMicrocredits.Int64() != 0 {
+		if settled.Status != "settled" || settled.ActualMicrocredits != 301 || settled.RefundedMicrocredits != 0 {
 			t.Fatalf("settled = %+v, want settled at 301 with no refund", settled)
 		}
 		if got := len(f.ledgerRows()); got != 2 {
@@ -498,8 +492,8 @@ func TestSettle_AboveTheHoldIsRefusedAndWritesNothing(t *testing.T) {
 			t.Fatalf("a refused settle moved the balance: %d/%d -> %d/%d", beforeAvailable, beforeReserved, available, reserved)
 		}
 		current, _ := f.Get(context.Background(), order.ID)
-		if current.Status != "reserved" || current.ActualMicrocredits.Sign() != 0 {
-			t.Fatalf("status/actual changed to %q/%s", current.Status, current.ActualMicrocredits.String())
+		if current.Status != "reserved" || current.ActualMicrocredits!= 0 {
+			t.Fatalf("status/actual changed to %q/%d", current.Status, current.ActualMicrocredits)
 		}
 	})
 }
@@ -511,8 +505,8 @@ func TestSettle_AboveTheChargeLimitIsRefused(t *testing.T) {
 	inner, f := newOrder(t, nil)
 	order, err := inner.Apply(context.Background(), Command{
 		Kind: "reserve", UserID: "u1", Capability: "text", IdempotencyKey: "limit",
-		Microcredits: bigOf(500), ChargeLimitSet: true, ChargeLimitMicrocredits: bigOf(200),
-		OutputTokenPriceMicrocredits: bigOf(1),
+		Microcredits: 500, ChargeLimitSet: true, ChargeLimitMicrocredits: 200,
+		OutputTokenPriceMicrocredits: 1,
 	})
 	if err != nil {
 		t.Fatalf("reserve: %v", err)
@@ -521,7 +515,7 @@ func TestSettle_AboveTheChargeLimitIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("token settle above the charge limit must truncate, not fail: %v", err)
 	}
-	if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 200 || settled.RefundedMicrocredits.Int64() != 300 {
+	if settled.Status != "settled" || settled.ActualMicrocredits != 200 || settled.RefundedMicrocredits != 300 {
 		t.Fatalf("settled = %+v, want settled at the 200 limit with a 300 refund", settled)
 	}
 	if available, reserved := f.balances(); available != 1_000_000-200 || reserved != 0 {
@@ -532,8 +526,8 @@ func TestSettle_AboveTheChargeLimitIsRefused(t *testing.T) {
 	inner2, f2 := newOrder(t, nil)
 	order2, err := inner2.Apply(context.Background(), Command{
 		Kind: "reserve", UserID: "u1", Capability: "text", IdempotencyKey: "limit-exact",
-		Microcredits: bigOf(200), ChargeLimitSet: true, ChargeLimitMicrocredits: bigOf(200),
-		OutputTokenPriceMicrocredits: bigOf(1),
+		Microcredits: 200, ChargeLimitSet: true, ChargeLimitMicrocredits: 200,
+		OutputTokenPriceMicrocredits: 1,
 	})
 	if err != nil {
 		t.Fatalf("reserve exact: %v", err)
@@ -542,7 +536,7 @@ func TestSettle_AboveTheChargeLimitIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("settle at the limit: %v", err)
 	}
-	if exact.Status != "settled" || exact.ActualMicrocredits.Int64() != 200 || exact.RefundedMicrocredits.Int64() != 0 {
+	if exact.Status != "settled" || exact.ActualMicrocredits != 200 || exact.RefundedMicrocredits != 0 {
 		t.Fatalf("exact = %+v, want settled at 200 with no refund", exact)
 	}
 	if got := len(f2.ledgerRows()); got != 2 {
@@ -559,16 +553,16 @@ func TestRefund_AboveTheRemainingHoldIsRefused(t *testing.T) {
 	inner, f := newOrder(t, nil)
 	order := reserve(t, inner, "k2", 300)
 	before := len(f.ledgerRows())
-	if _, err := inner.Refund(context.Background(), order.ID, bigOf(299), "admin", "partial", "k-partial"); !errors.Is(err, api.ErrInvalidRequest) {
+	if _, err := inner.Refund(context.Background(), order.ID, 299, "admin", "partial", "k-partial"); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("want ErrInvalidRequest for a partial refund, got %v", err)
 	}
-	if _, err := inner.Refund(context.Background(), order.ID, bigOf(301), "admin", "over", "k-over"); !errors.Is(err, api.ErrRefundExceeds) {
+	if _, err := inner.Refund(context.Background(), order.ID, 301, "admin", "over", "k-over"); !errors.Is(err, api.ErrRefundExceeds) {
 		t.Fatalf("want ErrRefundExceeds, got %v", err)
 	}
 	if got := len(f.ledgerRows()); got != before {
 		t.Fatalf("a refused refund wrote %d ledger rows", got-before)
 	}
-	if _, err := inner.Refund(context.Background(), order.ID, bigOf(300), "admin", "release", "k-full"); err != nil {
+	if _, err := inner.Refund(context.Background(), order.ID, 300, "admin", "release", "k-full"); err != nil {
 		t.Fatalf("refund at the cap: %v", err)
 	}
 
@@ -576,11 +570,11 @@ func TestRefund_AboveTheRemainingHoldIsRefused(t *testing.T) {
 	if _, err := inner.Apply(context.Background(), Command{Kind: "settle", OrderID: settledOrder.ID, OutputTokens: 200}); err != nil {
 		t.Fatalf("settle: %v", err)
 	}
-	if _, err := inner.Refund(context.Background(), settledOrder.ID, bigOf(1), "admin", "late", "k-late"); !errors.Is(err, api.ErrIllegalTransition) {
+	if _, err := inner.Refund(context.Background(), settledOrder.ID, 1, "admin", "late", "k-late"); !errors.Is(err, api.ErrIllegalTransition) {
 		t.Fatalf("refund after settle = %v, want ErrIllegalTransition", err)
 	}
 	current, _ := f.Get(context.Background(), settledOrder.ID)
-	if current.Status != "settled" || current.RefundedMicrocredits.Int64() != 100 {
+	if current.Status != "settled" || current.RefundedMicrocredits != 100 {
 		t.Fatalf("settled order changed by a late refund: %+v", current)
 	}
 }
@@ -598,7 +592,7 @@ func TestTransitions_RejectIllegalMoves(t *testing.T) {
 	if _, err := inner.Apply(context.Background(), Command{Kind: "uncertain", OrderID: order.ID, Reason: "late"}); !errors.Is(err, api.ErrIllegalTransition) {
 		t.Fatalf("settled -> uncertain accepted: %v", err)
 	}
-	if _, err := inner.Refund(context.Background(), order.ID, bigOf(1), "admin", "late", "k-late"); !errors.Is(err, api.ErrIllegalTransition) {
+	if _, err := inner.Refund(context.Background(), order.ID, 1, "admin", "late", "k-late"); !errors.Is(err, api.ErrIllegalTransition) {
 		t.Fatalf("settled -> refunded accepted: %v", err)
 	}
 	if _, err := inner.Apply(context.Background(), Command{Kind: "unknown", OrderID: order.ID}); !errors.Is(err, api.ErrInvalidRequest) {
@@ -622,13 +616,13 @@ func TestTransitions_AllowTheDocumentedPath(t *testing.T) {
 	}
 	// Settling at 150 of a 400 hold refunds the 250 difference inside Settle
 	// and keeps the order settled.
-	if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 150 || settled.RefundedMicrocredits.Int64() != 250 {
+	if settled.Status != "settled" || settled.ActualMicrocredits != 150 || settled.RefundedMicrocredits != 250 {
 		t.Fatalf("settled = %+v, want settled at 150 with refunded 250", settled)
 	}
 	if available, reserved := f.balances(); available != 1_000_000-150 || reserved != 0 {
 		t.Fatalf("balances = %d/%d, want %d/0", available, reserved, 1_000_000-150)
 	}
-	if _, err := inner.Refund(context.Background(), order.ID, bigOf(250), "admin", "release", "k-late"); !errors.Is(err, api.ErrIllegalTransition) {
+	if _, err := inner.Refund(context.Background(), order.ID, 250, "admin", "release", "k-late"); !errors.Is(err, api.ErrIllegalTransition) {
 		t.Fatalf("settled -> refunded: %v, want ErrIllegalTransition", err)
 	}
 	if !allows("reserved", "settled") || allows("settled", "refunded") || allows("refunded", "settled") || allows("refunded", "refunded") {
@@ -643,7 +637,7 @@ func TestReserve_RejectsAnUnaffordableHold(t *testing.T) {
 	f.available = 10
 	f.mu.Unlock()
 	if _, err := inner.Apply(context.Background(), Command{
-		Kind: "reserve", UserID: "u1", Capability: "text", IdempotencyKey: "poor", Microcredits: bigOf(11),
+		Kind: "reserve", UserID: "u1", Capability: "text", IdempotencyKey: "poor", Microcredits: 11,
 	}); !errors.Is(err, api.ErrInsufficientCredits) {
 		t.Fatalf("want ErrInsufficientCredits, got %v", err)
 	}
@@ -713,8 +707,8 @@ func TestSettle_CapsAtChargeLimitAndRefundsDifference(t *testing.T) {
 	inner, f := newOrder(t, nil)
 	order, err := inner.Apply(context.Background(), Command{
 		Kind: "reserve", UserID: "u1", Capability: "text", IdempotencyKey: "cap",
-		Microcredits: bigOf(500), ChargeLimitSet: true, ChargeLimitMicrocredits: bigOf(200),
-		OutputTokenPriceMicrocredits: bigOf(1),
+		Microcredits: 500, ChargeLimitSet: true, ChargeLimitMicrocredits: 200,
+		OutputTokenPriceMicrocredits: 1,
 	})
 	if err != nil {
 		t.Fatalf("reserve: %v", err)
@@ -723,7 +717,7 @@ func TestSettle_CapsAtChargeLimitAndRefundsDifference(t *testing.T) {
 	if err != nil {
 		t.Fatalf("settle: %v", err)
 	}
-	if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 200 || settled.RefundedMicrocredits.Int64() != 300 {
+	if settled.Status != "settled" || settled.ActualMicrocredits != 200 || settled.RefundedMicrocredits != 300 {
 		t.Fatalf("settled = %+v, want settled at 200 with 300 refunded", settled)
 	}
 	if available, reserved := f.balances(); available != 1_000_000-200 || reserved != 0 {
@@ -736,11 +730,11 @@ func TestSettle_CapsAtChargeLimitAndRefundsDifference(t *testing.T) {
 	if rows[0].EntryType != "order_reserve" || rows[1].EntryType != "order_settle" || rows[2].EntryType != "order_refund" {
 		t.Fatalf("ledger types = %s, %s, %s", rows[0].EntryType, rows[1].EntryType, rows[2].EntryType)
 	}
-	if rows[1].AmountMicrocredits.Int64() != 200 || rows[1].ReferenceKey != "order:"+order.ID+":settle" {
+	if rows[1].AmountMicrocredits != 200 || rows[1].ReferenceKey != "order:"+order.ID+":settle" {
 		t.Fatalf("settle row = %+v", rows[1])
 	}
-	if rows[1].AvailableAfterMicrocredits.Int64() != 1_000_000-500 || rows[1].ReservedAfterMicrocredits.Int64() != 300 {
-		t.Fatalf("after settle row = %s/%s, want %d/300", rows[1].AvailableAfterMicrocredits.String(), rows[1].ReservedAfterMicrocredits.String(), 1_000_000-500)
+	if rows[1].AvailableAfterMicrocredits != 1_000_000-500 || rows[1].ReservedAfterMicrocredits != 300 {
+		t.Fatalf("after settle row = %d/%d, want %d/300", rows[1].AvailableAfterMicrocredits, rows[1].ReservedAfterMicrocredits, 1_000_000-500)
 	}
 	refund := rows[2]
 	if refund.ReferenceKey != "order:"+order.ID+":settle-refund" {
@@ -749,12 +743,12 @@ func TestSettle_CapsAtChargeLimitAndRefundsDifference(t *testing.T) {
 	if refund.ReferenceKey == "order:"+order.ID+":refund" {
 		t.Fatal("the difference refund reused the whole-order refund reference")
 	}
-	if refund.AmountMicrocredits.Int64() != 300 {
-		t.Fatalf("refund row amount = %s, want 300", refund.AmountMicrocredits.String())
+	if refund.AmountMicrocredits != 300 {
+		t.Fatalf("refund row amount = %d, want 300", refund.AmountMicrocredits)
 	}
-	if refund.AvailableAfterMicrocredits.Int64() != 1_000_000-200 || refund.ReservedAfterMicrocredits.Int64() != 0 {
-		t.Fatalf("after refund row = %s/%s, want %d/0",
-			refund.AvailableAfterMicrocredits.String(), refund.ReservedAfterMicrocredits.String(), 1_000_000-200)
+	if refund.AvailableAfterMicrocredits != 1_000_000-200 || refund.ReservedAfterMicrocredits != 0 {
+		t.Fatalf("after refund row = %d/%d, want %d/0",
+			refund.AvailableAfterMicrocredits, refund.ReservedAfterMicrocredits, 1_000_000-200)
 	}
 }
 
@@ -764,7 +758,7 @@ func TestSettle_ActualBelowHoldReleasesDifference(t *testing.T) {
 	inner, f := newOrder(t, nil)
 	order, err := inner.Apply(context.Background(), Command{
 		Kind: "reserve", UserID: "u1", Capability: "text", IdempotencyKey: "below",
-		Microcredits: bigOf(500), OutputTokenPriceMicrocredits: bigOf(2), MultiplierBPS: 5000,
+		Microcredits: 500, OutputTokenPriceMicrocredits: 2, MultiplierBPS: 5000,
 	})
 	if err != nil {
 		t.Fatalf("reserve: %v", err)
@@ -774,7 +768,7 @@ func TestSettle_ActualBelowHoldReleasesDifference(t *testing.T) {
 	if err != nil {
 		t.Fatalf("settle: %v", err)
 	}
-	if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 200 || settled.RefundedMicrocredits.Int64() != 300 {
+	if settled.Status != "settled" || settled.ActualMicrocredits != 200 || settled.RefundedMicrocredits != 300 {
 		t.Fatalf("settled = %+v, want settled at 200 with 300 refunded", settled)
 	}
 	if settled.SettledAt.IsZero() {
@@ -791,7 +785,7 @@ func TestSettle_ActualBelowHoldReleasesDifference(t *testing.T) {
 	if refund.EntryType != "order_refund" || refund.ReferenceKey != "order:"+order.ID+":settle-refund" {
 		t.Fatalf("refund row = %+v", refund)
 	}
-	if refund.AmountMicrocredits.Int64() != 300 || refund.AvailableAfterMicrocredits.Int64() != 1_000_000-200 || refund.ReservedAfterMicrocredits.Int64() != 0 {
+	if refund.AmountMicrocredits != 300 || refund.AvailableAfterMicrocredits != 1_000_000-200 || refund.ReservedAfterMicrocredits != 0 {
 		t.Fatalf("refund row = %+v, want 300 and %d/0", refund, 1_000_000-200)
 	}
 }
@@ -803,8 +797,8 @@ func TestSettle_AudioOverLimitRequiresReview(t *testing.T) {
 	inner, f := newOrder(t, nil)
 	order, err := inner.Apply(context.Background(), Command{
 		Kind: "reserve", UserID: "u1", Capability: "audio", IdempotencyKey: "audio",
-		Microcredits: bigOf(500), ChargeLimitSet: true, ChargeLimitMicrocredits: bigOf(100),
-		BillingMode: "per_second", UnitPriceMicrocredits: bigOf(10),
+		Microcredits: 500, ChargeLimitSet: true, ChargeLimitMicrocredits: 100,
+		BillingMode: "per_second", UnitPriceMicrocredits: 10,
 	})
 	if err != nil {
 		t.Fatalf("reserve: %v", err)
@@ -818,7 +812,7 @@ func TestSettle_AudioOverLimitRequiresReview(t *testing.T) {
 		t.Fatalf("err = %v, want ErrInsufficientCredits containing requires review", err)
 	}
 	current, _ := f.Get(context.Background(), order.ID)
-	if current.Status != "reserved" || current.ActualMicrocredits.Sign() != 0 || !current.SettledAt.IsZero() {
+	if current.Status != "reserved" || current.ActualMicrocredits!= 0 || !current.SettledAt.IsZero() {
 		t.Fatalf("a reviewed settle changed the order: %+v", current)
 	}
 	if got := len(f.ledgerRows()); got != 1 {
@@ -833,7 +827,7 @@ func TestSettle_AudioOverLimitRequiresReview(t *testing.T) {
 	if err != nil {
 		t.Fatalf("settle at the limit: %v", err)
 	}
-	if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 100 || settled.RefundedMicrocredits.Int64() != 400 {
+	if settled.Status != "settled" || settled.ActualMicrocredits != 100 || settled.RefundedMicrocredits != 400 {
 		t.Fatalf("settled = %+v, want settled at 100 with 400 refunded", settled)
 	}
 	if settled.ActualDurationMillis != 9001 {
@@ -861,8 +855,8 @@ func TestSettle_ReplaySameActualIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("replay: %v", err)
 	}
-	if second.Status != first.Status || second.ActualMicrocredits.Cmp(&first.ActualMicrocredits) != 0 ||
-		second.RefundedMicrocredits.Cmp(&first.RefundedMicrocredits) != 0 || !second.UpdatedAt.Equal(first.UpdatedAt) {
+	if second.Status != first.Status || second.ActualMicrocredits != first.ActualMicrocredits ||
+		second.RefundedMicrocredits != first.RefundedMicrocredits || !second.UpdatedAt.Equal(first.UpdatedAt) {
 		t.Fatalf("replay changed the order: first %+v, second %+v", first, second)
 	}
 	if got := len(f.ledgerRows()); got != rowsAfterFirst {
@@ -871,7 +865,7 @@ func TestSettle_ReplaySameActualIsIdempotent(t *testing.T) {
 	if available, reserved := f.balances(); available != availableAfterFirst || reserved != reservedAfterFirst {
 		t.Fatalf("replay moved the balance: %d/%d -> %d/%d", availableAfterFirst, reservedAfterFirst, available, reserved)
 	}
-	if first.ActualMicrocredits.Int64() != 200 || first.RefundedMicrocredits.Int64() != 300 {
+	if first.ActualMicrocredits != 200 || first.RefundedMicrocredits != 300 {
 		t.Fatalf("settle = %+v", first)
 	}
 }
@@ -898,7 +892,7 @@ func TestSettle_DifferentActualAfterSettledIsRefused(t *testing.T) {
 		t.Fatalf("a refused replay moved the balance: %d/%d -> %d/%d", availableAfter, reservedAfter, available, reserved)
 	}
 	current, _ := f.Get(context.Background(), order.ID)
-	if current.Status != "settled" || current.ActualMicrocredits.Int64() != 200 || current.RefundedMicrocredits.Int64() != 300 {
+	if current.Status != "settled" || current.ActualMicrocredits != 200 || current.RefundedMicrocredits != 300 {
 		t.Fatalf("stored order changed: %+v", current)
 	}
 }
@@ -910,8 +904,8 @@ func TestSettle_SupplementFromAvailable(t *testing.T) {
 	inner, f := newOrder(t, nil)
 	order, err := inner.Apply(context.Background(), Command{
 		Kind: "reserve", UserID: "u1", Capability: "text", IdempotencyKey: "supplement",
-		Microcredits: bigOf(300), ChargeLimitSet: true, ChargeLimitMicrocredits: bigOf(500),
-		OutputTokenPriceMicrocredits: bigOf(1),
+		Microcredits: 300, ChargeLimitSet: true, ChargeLimitMicrocredits: 500,
+		OutputTokenPriceMicrocredits: 1,
 	})
 	if err != nil {
 		t.Fatalf("reserve: %v", err)
@@ -920,7 +914,7 @@ func TestSettle_SupplementFromAvailable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("settle with supplement: %v", err)
 	}
-	if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 350 || settled.RefundedMicrocredits.Int64() != 0 {
+	if settled.Status != "settled" || settled.ActualMicrocredits != 350 || settled.RefundedMicrocredits != 0 {
 		t.Fatalf("settled = %+v, want settled at 350 with no refund", settled)
 	}
 	if available, reserved := f.balances(); available != 1_000_000-350 || reserved != 0 {
@@ -930,12 +924,12 @@ func TestSettle_SupplementFromAvailable(t *testing.T) {
 	if len(rows) != 2 {
 		t.Fatalf("ledger rows = %d, want reserve + settle only", len(rows))
 	}
-	if rows[1].EntryType != "order_settle" || rows[1].AmountMicrocredits.Int64() != 350 {
+	if rows[1].EntryType != "order_settle" || rows[1].AmountMicrocredits != 350 {
 		t.Fatalf("settle row = %+v", rows[1])
 	}
-	if rows[1].AvailableAfterMicrocredits.Int64() != 1_000_000-350 || rows[1].ReservedAfterMicrocredits.Int64() != 0 {
-		t.Fatalf("after settle row = %s/%s, want %d/0",
-			rows[1].AvailableAfterMicrocredits.String(), rows[1].ReservedAfterMicrocredits.String(), 1_000_000-350)
+	if rows[1].AvailableAfterMicrocredits != 1_000_000-350 || rows[1].ReservedAfterMicrocredits != 0 {
+		t.Fatalf("after settle row = %d/%d, want %d/0",
+			rows[1].AvailableAfterMicrocredits, rows[1].ReservedAfterMicrocredits, 1_000_000-350)
 	}
 }
 
@@ -948,8 +942,8 @@ func TestSettle_SupplementInsufficientFails(t *testing.T) {
 	f.mu.Unlock()
 	order, err := inner.Apply(context.Background(), Command{
 		Kind: "reserve", UserID: "u1", Capability: "text", IdempotencyKey: "supplement-insufficient",
-		Microcredits: bigOf(300), ChargeLimitSet: true, ChargeLimitMicrocredits: bigOf(500),
-		OutputTokenPriceMicrocredits: bigOf(1),
+		Microcredits: 300, ChargeLimitSet: true, ChargeLimitMicrocredits: 500,
+		OutputTokenPriceMicrocredits: 1,
 	})
 	if err != nil {
 		t.Fatalf("reserve: %v", err)
@@ -970,7 +964,7 @@ func TestSettle_SupplementInsufficientFails(t *testing.T) {
 		t.Fatalf("a failed supplement moved the balance: %d/%d, want 20/300", available, reserved)
 	}
 	current, _ := f.Get(context.Background(), order.ID)
-	if current.Status != "reserved" || current.ActualMicrocredits.Sign() != 0 || current.RefundedMicrocredits.Sign() != 0 {
+	if current.Status != "reserved" || current.ActualMicrocredits!= 0 || current.RefundedMicrocredits!= 0 {
 		t.Fatalf("a failed supplement changed the order: %+v", current)
 	}
 }
@@ -981,7 +975,7 @@ func TestReserve_RejectsNegativePriceSnapshot(t *testing.T) {
 	inner, f := newOrder(t, nil)
 	_, err := inner.Apply(context.Background(), Command{
 		Kind: "reserve", UserID: "u1", Capability: "text", IdempotencyKey: "neg-price",
-		Microcredits: bigOf(100), OutputTokenPriceMicrocredits: bigOf(-1),
+		Microcredits: 100, OutputTokenPriceMicrocredits: -1,
 	})
 	if !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("negative price reserve err = %v, want ErrInvalidRequest", err)
@@ -1009,11 +1003,11 @@ func TestSettle_LegacySettledReplayStillFailsClosed(t *testing.T) {
 	legacy := api.Order{
 		ID: "legacy-settled", UserID: "u1", Capability: "text", Status: "settled",
 		BillingMode: "token", UsageAvailable: false, MultiplierBPS: 10000,
-		IdempotencyKey: "legacy-settled", OutputTokenPriceMicrocredits: bigOf(1),
+		IdempotencyKey: "legacy-settled", OutputTokenPriceMicrocredits: 1,
 	}
-	legacy.ReservedMicrocredits = bigOf(500)
-	legacy.ActualMicrocredits = bigOf(200)
-	legacy.RefundedMicrocredits = bigOf(300)
+	legacy.ReservedMicrocredits = 500
+	legacy.ActualMicrocredits = 200
+	legacy.RefundedMicrocredits = 300
 	f.put(legacy)
 	rowsBefore := len(f.ledgerRows())
 	_, err := inner.Apply(context.Background(), Command{Kind: "settle", OrderID: "legacy-settled", OutputTokens: 200})
@@ -1024,7 +1018,7 @@ func TestSettle_LegacySettledReplayStillFailsClosed(t *testing.T) {
 		t.Fatalf("a refused legacy replay wrote %d ledger rows", got-rowsBefore)
 	}
 	current, _ := f.Get(context.Background(), "legacy-settled")
-	if current.Status != "settled" || current.ActualMicrocredits.Int64() != 200 || current.RefundedMicrocredits.Int64() != 300 {
+	if current.Status != "settled" || current.ActualMicrocredits != 200 || current.RefundedMicrocredits != 300 {
 		t.Fatalf("a refused legacy replay changed the order: %+v", current)
 	}
 }
@@ -1040,13 +1034,13 @@ func TestSettle_DeclaredOverrideMarksUsageUnavailable(t *testing.T) {
 		t.Fatal("a new reserve must record UsageAvailable=true")
 	}
 	settled, err := inner.Apply(context.Background(), Command{
-		Kind: "settle", OrderID: order.ID, HasDeclaredActual: true, DeclaredActual: bigOf(200),
+		Kind: "settle", OrderID: order.ID, HasDeclaredActual: true, DeclaredActual: 200,
 	})
 	if err != nil {
 		t.Fatalf("declared settle: %v", err)
 	}
-	if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 200 ||
-		settled.RefundedMicrocredits.Int64() != 300 || settled.UsageAvailable {
+	if settled.Status != "settled" || settled.ActualMicrocredits != 200 ||
+		settled.RefundedMicrocredits != 300 || settled.UsageAvailable {
 		t.Fatalf("declared settled = %+v, want settled 200/refunded 300/usage unavailable", settled)
 	}
 	current, _ := f.Get(context.Background(), order.ID)
@@ -1058,12 +1052,12 @@ func TestSettle_DeclaredOverrideMarksUsageUnavailable(t *testing.T) {
 
 	// Same declared amount is an idempotent replay.
 	replay, err := inner.Apply(context.Background(), Command{
-		Kind: "settle", OrderID: order.ID, HasDeclaredActual: true, DeclaredActual: bigOf(200),
+		Kind: "settle", OrderID: order.ID, HasDeclaredActual: true, DeclaredActual: 200,
 	})
 	if err != nil {
 		t.Fatalf("declared replay: %v", err)
 	}
-	if replay.Status != "settled" || replay.ActualMicrocredits.Int64() != 200 || replay.RefundedMicrocredits.Int64() != 300 || replay.UsageAvailable {
+	if replay.Status != "settled" || replay.ActualMicrocredits != 200 || replay.RefundedMicrocredits != 300 || replay.UsageAvailable {
 		t.Fatalf("declared replay = %+v", replay)
 	}
 	if got := len(f.ledgerRows()); got != rowsAfter {
@@ -1074,7 +1068,7 @@ func TestSettle_DeclaredOverrideMarksUsageUnavailable(t *testing.T) {
 	}
 	// A different declared amount after settled is refused.
 	if _, err := inner.Apply(context.Background(), Command{
-		Kind: "settle", OrderID: order.ID, HasDeclaredActual: true, DeclaredActual: bigOf(250),
+		Kind: "settle", OrderID: order.ID, HasDeclaredActual: true, DeclaredActual: 250,
 	}); !errors.Is(err, api.ErrIllegalTransition) {
 		t.Fatalf("different declared replay err = %v, want ErrIllegalTransition", err)
 	}
@@ -1090,13 +1084,13 @@ func TestRefund_WholeOrderRecordsKeyAndReplay(t *testing.T) {
 	inner, f := newOrder(t, nil)
 	order := reserve(t, inner, "whole", 300)
 
-	if _, err := inner.Refund(ctx, order.ID, bigOf(300), "admin", "release", "   "); !errors.Is(err, api.ErrInvalidRequest) {
+	if _, err := inner.Refund(ctx, order.ID, 300, "admin", "release", "   "); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("blank idempotency key err = %v, want ErrInvalidRequest", err)
 	}
-	if _, err := inner.Refund(ctx, order.ID, bigOf(299), "admin", "partial", "k-partial"); !errors.Is(err, api.ErrInvalidRequest) {
+	if _, err := inner.Refund(ctx, order.ID, 299, "admin", "partial", "k-partial"); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("partial refund err = %v, want ErrInvalidRequest", err)
 	}
-	if _, err := inner.Refund(ctx, order.ID, bigOf(301), "admin", "over", "k-over"); !errors.Is(err, api.ErrRefundExceeds) {
+	if _, err := inner.Refund(ctx, order.ID, 301, "admin", "over", "k-over"); !errors.Is(err, api.ErrRefundExceeds) {
 		t.Fatalf("over refund err = %v, want ErrRefundExceeds", err)
 	}
 	if got := len(f.ledgerRows()); got != 1 {
@@ -1106,11 +1100,11 @@ func TestRefund_WholeOrderRecordsKeyAndReplay(t *testing.T) {
 		t.Fatalf("refused refunds moved the balance: %d/%d", available, reserved)
 	}
 
-	refunded, err := inner.Refund(ctx, order.ID, bigOf(300), "admin", "release", "k-full")
+	refunded, err := inner.Refund(ctx, order.ID, 300, "admin", "release", "k-full")
 	if err != nil {
 		t.Fatalf("whole refund: %v", err)
 	}
-	if refunded.Status != "refunded" || refunded.RefundedMicrocredits.Int64() != 300 ||
+	if refunded.Status != "refunded" || refunded.RefundedMicrocredits != 300 ||
 		refunded.RefundIdempotencyKey != "k-full" || refunded.RefundedAt.IsZero() {
 		t.Fatalf("refunded = %+v, want refunded at 300 with key k-full", refunded)
 	}
@@ -1120,7 +1114,7 @@ func TestRefund_WholeOrderRecordsKeyAndReplay(t *testing.T) {
 	}
 	refundRow := rows[1]
 	if refundRow.EntryType != "order_refund" || refundRow.ReferenceKey != "order:"+order.ID+":refund:k-full" ||
-		refundRow.AmountMicrocredits.Int64() != 300 || refundRow.ActorUserID != "admin" || refundRow.Memo != "release" {
+		refundRow.AmountMicrocredits != 300 || refundRow.ActorUserID != "admin" || refundRow.Memo != "release" {
 		t.Fatalf("refund ledger row = %+v, want order:<id>:refund:k-full at 300", refundRow)
 	}
 	if available, reserved := f.balances(); available != 1_000_000 || reserved != 0 {
@@ -1130,11 +1124,11 @@ func TestRefund_WholeOrderRecordsKeyAndReplay(t *testing.T) {
 	// Same key + same amount is an idempotent replay even with different
 	// audit-only fields (actor, reason); it returns the stored row and writes
 	// nothing.
-	replay, err := inner.Refund(ctx, order.ID, bigOf(300), "other-admin", "a retry", "k-full")
+	replay, err := inner.Refund(ctx, order.ID, 300, "other-admin", "a retry", "k-full")
 	if err != nil {
 		t.Fatalf("refund replay: %v", err)
 	}
-	if replay.Status != "refunded" || replay.RefundedMicrocredits.Int64() != 300 ||
+	if replay.Status != "refunded" || replay.RefundedMicrocredits != 300 ||
 		replay.RefundIdempotencyKey != "k-full" || !replay.RefundedAt.Equal(refunded.RefundedAt) ||
 		!replay.UpdatedAt.Equal(refunded.UpdatedAt) {
 		t.Fatalf("replay = %+v, want the stored refunded row", replay)
@@ -1147,11 +1141,11 @@ func TestRefund_WholeOrderRecordsKeyAndReplay(t *testing.T) {
 	}
 
 	// Same key + different amount conflicts.
-	if _, err := inner.Refund(ctx, order.ID, bigOf(200), "admin", "release", "k-full"); !errors.Is(err, api.ErrInvalidRequest) {
+	if _, err := inner.Refund(ctx, order.ID, 200, "admin", "release", "k-full"); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("same key different amount err = %v, want ErrInvalidRequest", err)
 	}
 	// Different key on the refunded order is an ordinary illegal transition.
-	if _, err := inner.Refund(ctx, order.ID, bigOf(300), "admin", "release", "k-other"); !errors.Is(err, api.ErrIllegalTransition) {
+	if _, err := inner.Refund(ctx, order.ID, 300, "admin", "release", "k-other"); !errors.Is(err, api.ErrIllegalTransition) {
 		t.Fatalf("different key after refunded err = %v, want ErrIllegalTransition", err)
 	}
 	if got := len(f.ledgerRows()); got != 2 {
@@ -1168,13 +1162,13 @@ func TestRestore_RecomputesActualAndChargesAvailable(t *testing.T) {
 	ctx := context.Background()
 	inner, f := newOrder(t, nil)
 	order, err := inner.Apply(ctx, Command{
-		Kind: "reserve", UserID: "u1", Capability: "text", IdempotencyKey: "restore", Microcredits: bigOf(500),
-		ChargeLimitSet: true, ChargeLimitMicrocredits: bigOf(200), OutputTokenPriceMicrocredits: bigOf(1),
+		Kind: "reserve", UserID: "u1", Capability: "text", IdempotencyKey: "restore", Microcredits: 500,
+		ChargeLimitSet: true, ChargeLimitMicrocredits: 200, OutputTokenPriceMicrocredits: 1,
 	})
 	if err != nil {
 		t.Fatalf("reserve: %v", err)
 	}
-	if _, err := inner.Refund(ctx, order.ID, bigOf(500), "admin", "whole", "k-restore"); err != nil {
+	if _, err := inner.Refund(ctx, order.ID, 500, "admin", "whole", "k-restore"); err != nil {
 		t.Fatalf("refund: %v", err)
 	}
 	f.mu.Lock()
@@ -1190,8 +1184,8 @@ func TestRestore_RecomputesActualAndChargesAvailable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore: %v", err)
 	}
-	if restored.Status != "settled" || restored.ActualMicrocredits.Int64() != 200 ||
-		restored.RefundedMicrocredits.Int64() != 300 || !restored.UsageAvailable ||
+	if restored.Status != "settled" || restored.ActualMicrocredits != 200 ||
+		restored.RefundedMicrocredits != 300 || !restored.UsageAvailable ||
 		restored.RefundIdempotencyKey != "" || !restored.RefundedAt.IsZero() ||
 		restored.OutputTokens != 300 || restored.SettledAt.IsZero() {
 		t.Fatalf("restored = %+v, want settled 200 / refunded 300 / usage true / key cleared", restored)
@@ -1208,12 +1202,12 @@ func TestRestore_RecomputesActualAndChargesAvailable(t *testing.T) {
 	}
 	restoreRow := rows[2]
 	if restoreRow.EntryType != "order_settle" || restoreRow.ReferenceKey != "order:"+order.ID+":restore" ||
-		restoreRow.AmountMicrocredits.Int64() != 200 || restoreRow.ActorUserID != "admin" {
+		restoreRow.AmountMicrocredits != 200 || restoreRow.ActorUserID != "admin" {
 		t.Fatalf("restore ledger row = %+v, want order_settle at order:<id>:restore by admin", restoreRow)
 	}
-	if restoreRow.AvailableAfterMicrocredits.Int64() != 1_000_000-200 || restoreRow.ReservedAfterMicrocredits.Int64() != 0 {
-		t.Fatalf("restore row after balance = %s/%s, want %d/0",
-			restoreRow.AvailableAfterMicrocredits.String(), restoreRow.ReservedAfterMicrocredits.String(), 1_000_000-200)
+	if restoreRow.AvailableAfterMicrocredits != 1_000_000-200 || restoreRow.ReservedAfterMicrocredits != 0 {
+		t.Fatalf("restore row after balance = %d/%d, want %d/0",
+			restoreRow.AvailableAfterMicrocredits, restoreRow.ReservedAfterMicrocredits, 1_000_000-200)
 	}
 
 	// A settled order returns the current snapshot idempotently, whatever usage
@@ -1224,7 +1218,7 @@ func TestRestore_RecomputesActualAndChargesAvailable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore replay: %v", err)
 	}
-	if replay.Status != "settled" || replay.ActualMicrocredits.Int64() != 200 ||
+	if replay.Status != "settled" || replay.ActualMicrocredits != 200 ||
 		replay.OutputTokens != 300 || !replay.UpdatedAt.Equal(restored.UpdatedAt) {
 		t.Fatalf("restore replay = %+v, want the stored restored row", replay)
 	}
@@ -1239,20 +1233,20 @@ func TestRestore_RecomputesActualAndChargesAvailable(t *testing.T) {
 	// max(R-A, 0) = 0 and the whole actual is taken from available.
 	above, err := inner.Apply(ctx, Command{
 		Kind: "reserve", UserID: "u1", Capability: "text", IdempotencyKey: "restore-above",
-		Microcredits: bigOf(100), OutputTokenPriceMicrocredits: bigOf(1),
+		Microcredits: 100, OutputTokenPriceMicrocredits: 1,
 	})
 	if err != nil {
 		t.Fatalf("reserve above-hold: %v", err)
 	}
-	if _, err := inner.Refund(ctx, above.ID, bigOf(100), "admin", "whole", "k-above"); err != nil {
+	if _, err := inner.Refund(ctx, above.ID, 100, "admin", "whole", "k-above"); err != nil {
 		t.Fatalf("refund above-hold: %v", err)
 	}
 	aboveRestored, err := inner.Apply(ctx, Command{Kind: "restore", OrderID: above.ID, ActorUserID: "admin", OutputTokens: 150})
 	if err != nil {
 		t.Fatalf("restore above-hold: %v", err)
 	}
-	if aboveRestored.Status != "settled" || aboveRestored.ActualMicrocredits.Int64() != 150 ||
-		aboveRestored.RefundedMicrocredits.Sign() != 0 {
+	if aboveRestored.Status != "settled" || aboveRestored.ActualMicrocredits != 150 ||
+		aboveRestored.RefundedMicrocredits!= 0 {
 		t.Fatalf("above-hold restored = %+v, want settled 150 / refunded 0", aboveRestored)
 	}
 	if available, reserved := f.balances(); available != 1_000_000-200-150 || reserved != 0 {
@@ -1271,7 +1265,7 @@ func TestRestore_RequiresAdminAndRefusesNonRefundedStates(t *testing.T) {
 	if _, err := inner.Apply(ctx, Command{Kind: "restore", OrderID: order.ID, ActorUserID: "admin"}); !errors.Is(err, api.ErrIllegalTransition) {
 		t.Fatalf("restore of a reserved order err = %v, want ErrIllegalTransition", err)
 	}
-	if _, err := inner.Refund(ctx, order.ID, bigOf(200), "admin", "whole", "k-gate"); err != nil {
+	if _, err := inner.Refund(ctx, order.ID, 200, "admin", "whole", "k-gate"); err != nil {
 		t.Fatalf("refund: %v", err)
 	}
 	beforeRows := len(f.ledgerRows())
@@ -1279,7 +1273,7 @@ func TestRestore_RequiresAdminAndRefusesNonRefundedStates(t *testing.T) {
 		t.Fatalf("restore without an actor err = %v, want ErrInvalidRequest", err)
 	}
 	current, _ := f.Get(ctx, order.ID)
-	if current.Status != "refunded" || current.RefundedMicrocredits.Int64() != 200 || current.RefundIdempotencyKey != "k-gate" {
+	if current.Status != "refunded" || current.RefundedMicrocredits != 200 || current.RefundIdempotencyKey != "k-gate" {
 		t.Fatalf("anonymous restore changed the order: %+v", current)
 	}
 	if got := len(f.ledgerRows()); got != beforeRows {
@@ -1297,11 +1291,11 @@ func TestRestore_RequiresAdminAndRefusesNonRefundedStates(t *testing.T) {
 	legacy := api.Order{
 		ID: "legacy-refunded", UserID: "u1", Capability: "text", Status: "refunded",
 		BillingMode: "token", UsageAvailable: false, MultiplierBPS: 10000,
-		IdempotencyKey: "legacy-refunded", OutputTokenPriceMicrocredits: bigOf(1),
+		IdempotencyKey: "legacy-refunded", OutputTokenPriceMicrocredits: 1,
 		RefundIdempotencyKey: "legacy-key",
 	}
-	legacy.ReservedMicrocredits = bigOf(300)
-	legacy.RefundedMicrocredits = bigOf(300)
+	legacy.ReservedMicrocredits = 300
+	legacy.RefundedMicrocredits = 300
 	f.put(legacy)
 	rowsBefore := len(f.ledgerRows())
 	if _, err := inner.Apply(ctx, Command{Kind: "restore", OrderID: "legacy-refunded", ActorUserID: "admin", OutputTokens: 100}); !errors.Is(err, api.ErrInvalidRequest) {
@@ -1310,7 +1304,7 @@ func TestRestore_RequiresAdminAndRefusesNonRefundedStates(t *testing.T) {
 	if got := len(f.ledgerRows()); got != rowsBefore {
 		t.Fatalf("legacy restore wrote %d ledger rows", got-rowsBefore)
 	}
-	if stored, _ := f.Get(ctx, "legacy-refunded"); stored.Status != "refunded" || stored.RefundedMicrocredits.Int64() != 300 {
+	if stored, _ := f.Get(ctx, "legacy-refunded"); stored.Status != "refunded" || stored.RefundedMicrocredits != 300 {
 		t.Fatalf("legacy restore changed the order: %+v", stored)
 	}
 }
@@ -1324,7 +1318,7 @@ func TestRestore_RequiresEnoughAvailable(t *testing.T) {
 	ctx := context.Background()
 	inner, f := newOrder(t, nil)
 	order := reserve(t, inner, "restore-drain", 300)
-	if _, err := inner.Refund(ctx, order.ID, bigOf(300), "admin", "whole", "k-drain"); err != nil {
+	if _, err := inner.Refund(ctx, order.ID, 300, "admin", "whole", "k-drain"); err != nil {
 		t.Fatalf("refund: %v", err)
 	}
 	// Drain available to 100 by holding 999900 for another order.
@@ -1335,8 +1329,8 @@ func TestRestore_RequiresEnoughAvailable(t *testing.T) {
 		t.Fatalf("restore with insufficient available err = %v, want ErrInsufficientCredits", err)
 	}
 	current, _ := f.Get(ctx, order.ID)
-	if current.Status != "refunded" || current.ActualMicrocredits.Sign() != 0 ||
-		current.RefundedMicrocredits.Int64() != 300 || current.RefundIdempotencyKey != "k-drain" ||
+	if current.Status != "refunded" || current.ActualMicrocredits!= 0 ||
+		current.RefundedMicrocredits != 300 || current.RefundIdempotencyKey != "k-drain" ||
 		current.RefundedAt.IsZero() || !current.SettledAt.IsZero() {
 		t.Fatalf("refused restore changed the order: %+v", current)
 	}
@@ -1348,14 +1342,14 @@ func TestRestore_RequiresEnoughAvailable(t *testing.T) {
 	}
 	// Releasing the competing hold restores the balance and the same restore
 	// then succeeds for exactly 200.
-	if _, err := inner.Refund(ctx, other.ID, bigOf(999_900), "admin", "whole", "k-other"); err != nil {
+	if _, err := inner.Refund(ctx, other.ID, 999_900, "admin", "whole", "k-other"); err != nil {
 		t.Fatalf("release competing hold: %v", err)
 	}
 	restored, err := inner.Apply(ctx, Command{Kind: "restore", OrderID: order.ID, ActorUserID: "admin", OutputTokens: 200})
 	if err != nil {
 		t.Fatalf("restore after release: %v", err)
 	}
-	if restored.Status != "settled" || restored.ActualMicrocredits.Int64() != 200 || restored.RefundedMicrocredits.Int64() != 100 {
+	if restored.Status != "settled" || restored.ActualMicrocredits != 200 || restored.RefundedMicrocredits != 100 {
 		t.Fatalf("restored = %+v, want settled 200 / refunded 100", restored)
 	}
 	if available, reserved := f.balances(); available != 1_000_000-200 || reserved != 0 {
@@ -1372,19 +1366,19 @@ func TestRestore_PerSecondNeedsDurationAndFixedUsesHold(t *testing.T) {
 	inner, f := newOrder(t, nil)
 	perSecond, err := inner.Apply(ctx, Command{
 		Kind: "reserve", UserID: "u1", Capability: "audio", IdempotencyKey: "restore-audio",
-		Microcredits: bigOf(500), BillingMode: "per_second", UnitPriceMicrocredits: bigOf(10),
+		Microcredits: 500, BillingMode: "per_second", UnitPriceMicrocredits: 10,
 	})
 	if err != nil {
 		t.Fatalf("reserve per_second: %v", err)
 	}
-	if _, err := inner.Refund(ctx, perSecond.ID, bigOf(500), "admin", "whole", "k-audio"); err != nil {
+	if _, err := inner.Refund(ctx, perSecond.ID, 500, "admin", "whole", "k-audio"); err != nil {
 		t.Fatalf("refund per_second: %v", err)
 	}
 	rowsBefore := len(f.ledgerRows())
 	if _, err := inner.Apply(ctx, Command{Kind: "restore", OrderID: perSecond.ID, ActorUserID: "admin"}); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("per_second restore without duration err = %v, want ErrInvalidRequest", err)
 	}
-	if current, _ := f.Get(ctx, perSecond.ID); current.Status != "refunded" || current.RefundedMicrocredits.Int64() != 500 {
+	if current, _ := f.Get(ctx, perSecond.ID); current.Status != "refunded" || current.RefundedMicrocredits != 500 {
 		t.Fatalf("duration-less restore changed the order: %+v", current)
 	}
 	if got := len(f.ledgerRows()); got != rowsBefore {
@@ -1395,8 +1389,8 @@ func TestRestore_PerSecondNeedsDurationAndFixedUsesHold(t *testing.T) {
 	if err != nil {
 		t.Fatalf("per_second restore: %v", err)
 	}
-	if restored.Status != "settled" || restored.ActualMicrocredits.Int64() != 30 ||
-		restored.RefundedMicrocredits.Int64() != 470 || restored.ActualDurationMillis != 2500 {
+	if restored.Status != "settled" || restored.ActualMicrocredits != 30 ||
+		restored.RefundedMicrocredits != 470 || restored.ActualDurationMillis != 2500 {
 		t.Fatalf("per_second restored = %+v, want settled 30 / refunded 470 / duration 2500", restored)
 	}
 	if available, reserved := f.balances(); available != 1_000_000-30 || reserved != 0 {
@@ -1405,20 +1399,20 @@ func TestRestore_PerSecondNeedsDurationAndFixedUsesHold(t *testing.T) {
 
 	fixed, err := inner.Apply(ctx, Command{
 		Kind: "reserve", UserID: "u1", Capability: "text", IdempotencyKey: "restore-fixed",
-		Microcredits: bigOf(400), BillingMode: "fixed",
+		Microcredits: 400, BillingMode: "fixed",
 	})
 	if err != nil {
 		t.Fatalf("reserve fixed: %v", err)
 	}
-	if _, err := inner.Refund(ctx, fixed.ID, bigOf(400), "admin", "whole", "k-fixed"); err != nil {
+	if _, err := inner.Refund(ctx, fixed.ID, 400, "admin", "whole", "k-fixed"); err != nil {
 		t.Fatalf("refund fixed: %v", err)
 	}
 	fixedRestored, err := inner.Apply(ctx, Command{Kind: "restore", OrderID: fixed.ID, ActorUserID: "admin"})
 	if err != nil {
 		t.Fatalf("fixed restore: %v", err)
 	}
-	if fixedRestored.Status != "settled" || fixedRestored.ActualMicrocredits.Int64() != 400 ||
-		fixedRestored.RefundedMicrocredits.Sign() != 0 {
+	if fixedRestored.Status != "settled" || fixedRestored.ActualMicrocredits != 400 ||
+		fixedRestored.RefundedMicrocredits!= 0 {
 		t.Fatalf("fixed restored = %+v, want settled 400 / refunded 0", fixedRestored)
 	}
 	if available, reserved := f.balances(); available != 1_000_000-30-400 || reserved != 0 {
@@ -1440,12 +1434,12 @@ func TestReserve_PersistsModelRouteFactsAndSendsThemToCostSource(t *testing.T) {
 		UserID:                       "u1",
 		Capability:                   "text",
 		IdempotencyKey:               "k-model-facts",
-		Microcredits:                 bigOf(500),
+		Microcredits:                 500,
 		ModelKey:                     "mk-1",
 		LogicalModelID:               "lm-1",
 		ChannelID:                    "ch-1",
 		ChannelModelID:               "cm-1",
-		OutputTokenPriceMicrocredits: bigOf(1),
+		OutputTokenPriceMicrocredits: 1,
 	})
 	if err != nil {
 		t.Fatalf("reserve: %v", err)
@@ -1470,8 +1464,8 @@ func TestReserve_PersistsModelRouteFactsAndSendsThemToCostSource(t *testing.T) {
 		UserID:                       "u1",
 		Capability:                   "text",
 		IdempotencyKey:               "k-model-facts",
-		Microcredits:                 bigOf(500),
-		OutputTokenPriceMicrocredits: bigOf(1),
+		Microcredits:                 500,
+		OutputTokenPriceMicrocredits: 1,
 	})
 	if err != nil {
 		t.Fatalf("replay: %v", err)
@@ -1500,10 +1494,10 @@ func TestSettle_RecordsActualQuantityOnPositiveReport(t *testing.T) {
 	if settled.Quantity != 0 {
 		t.Fatalf("Quantity = %d, want the reserve-frozen 0", settled.Quantity)
 	}
-	if settled.ReservedMicrocredits.Int64() != 300 {
-		t.Fatalf("ReservedMicrocredits = %s, want 300", settled.ReservedMicrocredits.String())
+	if settled.ReservedMicrocredits != 300 {
+		t.Fatalf("ReservedMicrocredits = %d, want 300", settled.ReservedMicrocredits)
 	}
-	if settled.ActualMicrocredits.Int64() != 200 || settled.RefundedMicrocredits.Int64() != 100 {
+	if settled.ActualMicrocredits != 200 || settled.RefundedMicrocredits != 100 {
 		t.Fatalf("settled = %+v, want actual 200 / refunded 100", settled)
 	}
 	current, _ := f.Get(context.Background(), order.ID)
@@ -1590,8 +1584,8 @@ func TestReserve_PassesSelectorFactsToCostSource(t *testing.T) {
 		UserID:                       "u1",
 		Capability:                   "text",
 		IdempotencyKey:               "k-selector",
-		Microcredits:                 bigOf(300),
-		OutputTokenPriceMicrocredits: bigOf(1),
+		Microcredits:                 300,
+		OutputTokenPriceMicrocredits: 1,
 		Resolution:                   "1024x1024",
 		VideoSeconds:                 12,
 	})

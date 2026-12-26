@@ -3,7 +3,6 @@ package http
 import (
 	"context"
 	"encoding/json"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -34,13 +33,10 @@ func (f *fakeAdminAccounts) AdminTotalsByUserIDs(_ context.Context, userIDs []st
 }
 
 func accountJSON(userID string, available, reserved int64, version int64) api.Account {
-	var a, r big.Int
-	a.SetInt64(available)
-	r.SetInt64(reserved)
 	return api.Account{
 		UserID:                userID,
-		AvailableMicrocredits: a,
-		ReservedMicrocredits:  r,
+		AvailableMicrocredits: available,
+		ReservedMicrocredits:  reserved,
 		Version:               version,
 	}
 }

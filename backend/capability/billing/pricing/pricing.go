@@ -81,3 +81,19 @@ func CanonicalBillingMode(raw string) (string, bool) {
 func CeilSeconds(millis int64) int64 {
 	return internal.CeilSeconds(millis)
 }
+
+// CheckedMul multiplies two int64 microcredit values and fails closed on
+// overflow with a classified error; it never silently truncates.
+func CheckedMul(a, b int64) (int64, error) { return internal.CheckedMul(a, b) }
+
+// CheckedAdd adds two int64 microcredit values and fails closed on overflow.
+func CheckedAdd(a, b int64) (int64, error) { return internal.CheckedAdd(a, b) }
+
+// CheckedSub subtracts b from a and fails closed on overflow.
+func CheckedSub(a, b int64) (int64, error) { return internal.CheckedSub(a, b) }
+
+// ApplyMultiplier applies a basis-point multiplier to an amount: amount*bps /
+// 10000 with floor division, checked for overflow. bps == 0 means 1.0x.
+func ApplyMultiplier(amount, bps int64) (int64, error) {
+	return internal.ApplyMultiplier(amount, bps)
+}

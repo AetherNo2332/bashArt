@@ -54,7 +54,7 @@ func (b *aggregateBucket) add(order api.Order) {
 		return
 	}
 	b.settled++
-	b.revenue.Add(&b.revenue, &order.ActualMicrocredits)
+	b.revenue.Add(&b.revenue, big.NewInt(order.ActualMicrocredits))
 
 	cost, known, currency := costFacts(order)
 	if !known {
@@ -74,7 +74,7 @@ func (b *aggregateBucket) add(order api.Order) {
 	b.baseCurrency = currency
 	b.knownCost++
 	b.cost.Add(&b.cost, cost)
-	b.knownCostRevenue.Add(&b.knownCostRevenue, &order.ActualMicrocredits)
+	b.knownCostRevenue.Add(&b.knownCostRevenue, big.NewInt(order.ActualMicrocredits))
 }
 
 // finalize derives the ratios and projects the accumulator onto the contract
@@ -219,7 +219,7 @@ func costCurrencyKnown(order api.Order) bool {
 	if strings.TrimSpace(order.CostCurrency) == "" {
 		return false
 	}
-	return order.CostCurrencyRateMicrocredits != nil && order.CostCurrencyRateMicrocredits.Sign() > 0
+	return order.CostCurrencyRateMicrocredits != nil && *order.CostCurrencyRateMicrocredits > 0
 }
 
 // orderCost recomputes the frozen upstream cost of one order from its usage and
@@ -267,7 +267,7 @@ func tokenCost(order api.Order) (*big.Int, bool) {
 		if order.CostOutputTokenPriceMicrocredits == nil {
 			return nil, false
 		}
-		return mulTokens(big.NewInt(order.OutputTokens), order.CostOutputTokenPriceMicrocredits), true
+		return mulTokens(big.NewInt(order.OutputTokens), big.NewInt(*order.CostOutputTokenPriceMicrocredits)), true
 	}
 
 	billableInput := order.InputTokens - order.CachedTokens - order.CacheWriteTokens
@@ -280,25 +280,25 @@ func tokenCost(order api.Order) (*big.Int, bool) {
 		if order.CostOutputTokenPriceMicrocredits == nil {
 			return nil, false
 		}
-		total.Add(total, mulTokens(big.NewInt(order.OutputTokens), order.CostOutputTokenPriceMicrocredits))
+		total.Add(total, mulTokens(big.NewInt(order.OutputTokens), big.NewInt(*order.CostOutputTokenPriceMicrocredits)))
 	}
 	if billableInput > 0 {
 		if order.CostInputTokenPriceMicrocredits == nil {
 			return nil, false
 		}
-		total.Add(total, mulTokens(big.NewInt(billableInput), order.CostInputTokenPriceMicrocredits))
+		total.Add(total, mulTokens(big.NewInt(billableInput), big.NewInt(*order.CostInputTokenPriceMicrocredits)))
 	}
 	if order.CachedTokens > 0 {
 		if order.CostCachedTokenPriceMicrocredits == nil {
 			return nil, false
 		}
-		total.Add(total, mulTokens(big.NewInt(order.CachedTokens), order.CostCachedTokenPriceMicrocredits))
+		total.Add(total, mulTokens(big.NewInt(order.CachedTokens), big.NewInt(*order.CostCachedTokenPriceMicrocredits)))
 	}
 	if order.CacheWriteTokens > 0 {
 		if order.CostCacheWriteTokenPriceMicrocredits == nil {
 			return nil, false
 		}
-		total.Add(total, mulTokens(big.NewInt(order.CacheWriteTokens), order.CostCacheWriteTokenPriceMicrocredits))
+		total.Add(total, mulTokens(big.NewInt(order.CacheWriteTokens), big.NewInt(*order.CostCacheWriteTokenPriceMicrocredits)))
 	}
 	return total, true
 }
@@ -314,7 +314,7 @@ func perSecondCost(order api.Order) (*big.Int, bool) {
 		return nil, false
 	}
 	seconds := ceilSeconds(order.ActualDurationMillis)
-	return mulTokens(big.NewInt(seconds), order.CostUnitPriceMicrocredits), true
+	return mulTokens(big.NewInt(seconds), big.NewInt(*order.CostUnitPriceMicrocredits)), true
 }
 
 // fixedCost recomputes the fixed upstream cost: unit price × billable quantity.
@@ -337,9 +337,9 @@ func fixedCost(order api.Order) (*big.Int, bool) {
 		if qty <= 0 {
 			return nil, false
 		}
-		return mulTokens(big.NewInt(qty), order.CostUnitPriceMicrocredits), true
+		return mulTokens(big.NewInt(qty), big.NewInt(*order.CostUnitPriceMicrocredits)), true
 	}
-	return new(big.Int).Set(order.CostUnitPriceMicrocredits), true
+	return big.NewInt(*order.CostUnitPriceMicrocredits), true
 }
 
 // mulTokens multiplies a token/quantity count by a frozen unit price. A nil

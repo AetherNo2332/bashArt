@@ -180,11 +180,11 @@ func TestAdminOrderActions_WriteAuditThroughHTTP(t *testing.T) {
 	}
 
 	settled, err := module.Order(ctx, settledID)
-	if err != nil || settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 200 {
+	if err != nil || settled.Status != "settled" || settled.ActualMicrocredits != 200 {
 		t.Fatalf("settled order = %+v err=%v, want settled at 200", settled, err)
 	}
 	restored, err := module.Order(ctx, restoredID)
-	if err != nil || restored.Status != "settled" || restored.ActualMicrocredits.Int64() != 100 {
+	if err != nil || restored.Status != "settled" || restored.ActualMicrocredits != 100 {
 		t.Fatalf("restored order = %+v err=%v, want settled at 100", restored, err)
 	}
 	uncertain, err := module.Order(ctx, uncertainID)

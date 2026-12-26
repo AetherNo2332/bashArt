@@ -17,7 +17,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 	"strings"
 	"time"
 
@@ -88,14 +87,14 @@ func (s *S) sql(statement string) string { return statement }
 func (s *S) stamp() string { return sqldb.TimeText(s.now()) }
 
 // Apply appends one ledger entry and moves the account in one transaction.
-func (s *S) Apply(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta big.Int) (api.Account, bool, error) {
+func (s *S) Apply(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta int64) (api.Account, bool, error) {
 	return s.ApplyThen(ctx, entry, availableDelta, reservedDelta, nil)
 }
 
 // ApplyThen is Apply with a governance callback executed as the last step of
 // the same transaction, and only when the movement actually landed. A callback
 // error rolls the ledger row and the account update back together.
-func (s *S) ApplyThen(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta big.Int, then func(tx.Tx) error) (api.Account, bool, error) {
+func (s *S) ApplyThen(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta int64, then func(tx.Tx) error) (api.Account, bool, error) {
 	amount, err := query.Money(entry.AmountMicrocredits)
 	if err != nil {
 		return api.Account{}, false, err
@@ -171,8 +170,8 @@ func (s *S) applyEntryTx(ctx context.Context, tx tx.Tx, entry api.LedgerEntry, a
 	// move the row between the locked read and this update.
 	account := api.Account{
 		UserID:                entry.UserID,
-		AvailableMicrocredits: query.FromInt64(current.AvailableMicrocredits.Int64() + available),
-		ReservedMicrocredits:  query.FromInt64(current.ReservedMicrocredits.Int64() + reserved),
+		AvailableMicrocredits: current.AvailableMicrocredits + available,
+		ReservedMicrocredits:  current.ReservedMicrocredits + reserved,
 		Version:               current.Version + 1,
 	}
 	// Allocate the next per-user ledger sequence. This runs after the account
@@ -186,8 +185,8 @@ func (s *S) applyEntryTx(ctx context.Context, tx tx.Tx, entry api.LedgerEntry, a
 		return api.Account{}, false, err
 	}
 	if _, err := tx.Exec(ctx, s.sql(insertEntrySQL),
-		entry.ID, entry.UserID, entry.EntryType, amount, account.AvailableMicrocredits.Int64(),
-		account.ReservedMicrocredits.Int64(),
+		entry.ID, entry.UserID, entry.EntryType, amount, account.AvailableMicrocredits,
+		account.ReservedMicrocredits,
 		entry.ReferenceKey, entry.OrderID, entry.ActorUserID, entry.Memo, sqldb.TimeText(entry.CreatedAt),
 		available, reserved, seq,
 	); err != nil {
@@ -252,8 +251,8 @@ func (s *S) readAccount(ctx context.Context, db tx.Tx, statement, userID string)
 	if err := rows.Scan(&account.UserID, &available, &reserved, &account.Version); err != nil {
 		return api.Account{}, err
 	}
-	account.AvailableMicrocredits = query.FromInt64(available)
-	account.ReservedMicrocredits = query.FromInt64(reserved)
+	account.AvailableMicrocredits = available
+	account.ReservedMicrocredits = reserved
 	return account, rows.Err()
 }
 
@@ -810,7 +809,7 @@ func (s *S) ClaimCode(ctx context.Context, code, userID string, at time.Time) (a
 	if err := rows.Err(); err != nil {
 		return api.RedeemClaim{}, err
 	}
-	return api.RedeemClaim{AmountMicrocredits: query.FromInt64(amount), CodeHash: hash, CodeSuffix: suffix}, nil
+	return api.RedeemClaim{AmountMicrocredits: amount, CodeHash: hash, CodeSuffix: suffix}, nil
 }
 
 // scanOrder reads one order from a rows handle.
@@ -856,23 +855,23 @@ func scanOrderRow(rows Rows) (api.Order, error) {
 	}
 	order.UsageAvailable = usageAvailable
 	order.ChargeLimitSet = chargeLimitSet
-	order.ChargeLimitMicrocredits = query.FromInt64(limit)
-	order.ReservedMicrocredits = query.FromInt64(reserved)
-	order.ActualMicrocredits = query.FromInt64(actual)
-	order.RefundedMicrocredits = query.FromInt64(refunded)
-	order.CurrencyRateMicrocredits = query.FromInt64(currencyRate)
-	order.InputTokenPriceMicrocredits = query.FromInt64(inputPrice)
-	order.OutputTokenPriceMicrocredits = query.FromInt64(outputPrice)
-	order.CachedTokenPriceMicrocredits = query.FromInt64(cachedPrice)
-	order.CacheWriteTokenPriceMicrocredits = query.FromInt64(cacheWritePrice)
-	order.UnitPriceMicrocredits = query.FromInt64(unitPrice)
-	order.CostInputTokenPriceMicrocredits = query.FromInt64Ptr(costInput)
-	order.CostOutputTokenPriceMicrocredits = query.FromInt64Ptr(costOutput)
-	order.CostCachedTokenPriceMicrocredits = query.FromInt64Ptr(costCached)
-	order.CostCacheWriteTokenPriceMicrocredits = query.FromInt64Ptr(costCacheWrite)
-	order.CostUnitPriceMicrocredits = query.FromInt64Ptr(costUnit)
+	order.ChargeLimitMicrocredits = limit
+	order.ReservedMicrocredits = reserved
+	order.ActualMicrocredits = actual
+	order.RefundedMicrocredits = refunded
+	order.CurrencyRateMicrocredits = currencyRate
+	order.InputTokenPriceMicrocredits = inputPrice
+	order.OutputTokenPriceMicrocredits = outputPrice
+	order.CachedTokenPriceMicrocredits = cachedPrice
+	order.CacheWriteTokenPriceMicrocredits = cacheWritePrice
+	order.UnitPriceMicrocredits = unitPrice
+	order.CostInputTokenPriceMicrocredits = costInput
+	order.CostOutputTokenPriceMicrocredits = costOutput
+	order.CostCachedTokenPriceMicrocredits = costCached
+	order.CostCacheWriteTokenPriceMicrocredits = costCacheWrite
+	order.CostUnitPriceMicrocredits = costUnit
 	order.CostCurrency = costCurrency
-	order.CostCurrencyRateMicrocredits = query.FromInt64Ptr(costRate)
+	order.CostCurrencyRateMicrocredits = costRate
 	var err error
 	if order.StartedAt, err = sqldb.ParseTimeText(started); err != nil {
 		return api.Order{}, err

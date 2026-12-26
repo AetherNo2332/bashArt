@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"strings"
 	"testing"
 	"time"
@@ -99,16 +98,13 @@ func (f *orderManagerFake) Restore(_ context.Context, actorUserID string, req bi
 	return f.order, nil
 }
 
-func (f *orderManagerFake) Refund(context.Context, string, big.Int, string, string, string) (billingapi.Order, error) {
+func (f *orderManagerFake) Refund(context.Context, string, int64, string, string, string) (billingapi.Order, error) {
 	f.refundCalls++
 	return billingapi.Order{}, errors.New("consumer must not call Refund for a settled order")
 }
 
-func credits(n int64) big.Int {
-	var v big.Int
-	v.SetInt64(n)
-	return v
-}
+// credits is a test literal shorthand for an int64 microcredit amount.
+func credits(n int64) int64 { return n }
 
 // snapshotBilling maps the billing read model to the task snapshot shape
 // (TSK-04: Billing{Status, Amount, Charged, Refunded}). Amount is the hold,
@@ -121,9 +117,9 @@ func snapshotBilling(ctx context.Context, orders billingapi.OrderManager, orderI
 	}
 	return taskBillingSnapshot{
 		Status:   order.Status,
-		Amount:   order.ReservedMicrocredits.Int64(),
-		Charged:  order.ActualMicrocredits.Int64(),
-		Refunded: order.RefundedMicrocredits.Int64(),
+		Amount:   order.ReservedMicrocredits,
+		Charged:  order.ActualMicrocredits,
+		Refunded: order.RefundedMicrocredits,
 	}, nil
 }
 
@@ -280,7 +276,7 @@ func TestFakeConsumer_OrderPriceSnapshotComplete(t *testing.T) {
 	}
 	got := *orders.reserveReq
 	if got.UserID != want.UserID || got.Capability != want.Capability ||
-		got.IdempotencyKey != want.IdempotencyKey || got.Microcredits.Cmp(&want.Microcredits) != 0 {
+		got.IdempotencyKey != want.IdempotencyKey || got.Microcredits != want.Microcredits {
 		t.Fatalf("reserve identity fields = %+v, want user/capability/key/hold from request", got)
 	}
 	if got.BillingMode != want.BillingMode || got.PriceTierID != want.PriceTierID ||
@@ -289,15 +285,15 @@ func TestFakeConsumer_OrderPriceSnapshotComplete(t *testing.T) {
 		got.VideoFormulaTokens != want.VideoFormulaTokens ||
 		got.ReferenceVideoDurationMillis != want.ReferenceVideoDurationMillis ||
 		got.ReferenceVideoPixels != want.ReferenceVideoPixels || !got.ChargeLimitSet ||
-		got.ChargeLimitMicrocredits.Cmp(&want.ChargeLimitMicrocredits) != 0 {
+		got.ChargeLimitMicrocredits != want.ChargeLimitMicrocredits {
 		t.Fatalf("reserve snapshot scalar fields lost: %+v", got)
 	}
-	if got.CurrencyRateMicrocredits.Cmp(&want.CurrencyRateMicrocredits) != 0 ||
-		got.InputTokenPriceMicrocredits.Cmp(&want.InputTokenPriceMicrocredits) != 0 ||
-		got.OutputTokenPriceMicrocredits.Cmp(&want.OutputTokenPriceMicrocredits) != 0 ||
-		got.CachedTokenPriceMicrocredits.Cmp(&want.CachedTokenPriceMicrocredits) != 0 ||
-		got.CacheWriteTokenPriceMicrocredits.Cmp(&want.CacheWriteTokenPriceMicrocredits) != 0 ||
-		got.UnitPriceMicrocredits.Cmp(&want.UnitPriceMicrocredits) != 0 {
+	if got.CurrencyRateMicrocredits != want.CurrencyRateMicrocredits ||
+		got.InputTokenPriceMicrocredits != want.InputTokenPriceMicrocredits ||
+		got.OutputTokenPriceMicrocredits != want.OutputTokenPriceMicrocredits ||
+		got.CachedTokenPriceMicrocredits != want.CachedTokenPriceMicrocredits ||
+		got.CacheWriteTokenPriceMicrocredits != want.CacheWriteTokenPriceMicrocredits ||
+		got.UnitPriceMicrocredits != want.UnitPriceMicrocredits {
 		t.Fatalf("reserve snapshot price fields lost: %+v", got)
 	}
 }
@@ -404,16 +400,16 @@ func TestFakeConsumer_TaskQuoteImageFixedPerSecond(t *testing.T) {
 		}
 		got := *quoter.req
 		if got.Capability != "image" || got.BillingMode != "fixed" || got.ImageCount != 3 ||
-			got.UnitPriceMicrocredits.Int64() != 250_000 || got.MultiplierBPS != 9000 ||
-			got.PriceCurrency != "CNY" || got.CurrencyRateMicrocredits.Int64() != 140_000 {
+			got.UnitPriceMicrocredits != 250_000 || got.MultiplierBPS != 9000 ||
+			got.PriceCurrency != "CNY" || got.CurrencyRateMicrocredits != 140_000 {
 			t.Fatalf("captured QuoteRequest = %+v, want the image fixed snapshot inputs", got)
 		}
 		if got.Quantity != 0 || got.DurationMillis != 0 {
 			t.Fatalf("fixed consumer set per_second inputs: %+v", got)
 		}
 		if quote.BillingMode != "fixed" || quote.Quantity != 3 ||
-			quote.UnitPriceMicrocredits.Int64() != 250_000 || quote.Microcredits.Int64() != 675_000 ||
-			quote.PriceCurrency != "CNY" || quote.CurrencyRateMicrocredits.Int64() != 140_000 {
+			quote.UnitPriceMicrocredits != 250_000 || quote.Microcredits != 675_000 ||
+			quote.PriceCurrency != "CNY" || quote.CurrencyRateMicrocredits != 140_000 {
 			t.Fatalf("quote snapshot = %+v", quote)
 		}
 		orders := &orderManagerFake{}
@@ -425,9 +421,9 @@ func TestFakeConsumer_TaskQuoteImageFixedPerSecond(t *testing.T) {
 		}
 		reserve := *orders.reserveReq
 		if reserve.Capability != "image" || reserve.BillingMode != "fixed" ||
-			reserve.Microcredits.Int64() != 675_000 || reserve.MultiplierBPS != 9000 ||
-			reserve.UnitPriceMicrocredits.Int64() != 250_000 || reserve.PriceCurrency != "CNY" ||
-			reserve.CurrencyRateMicrocredits.Int64() != 140_000 {
+			reserve.Microcredits != 675_000 || reserve.MultiplierBPS != 9000 ||
+			reserve.UnitPriceMicrocredits != 250_000 || reserve.PriceCurrency != "CNY" ||
+			reserve.CurrencyRateMicrocredits != 140_000 {
 			t.Fatalf("reserve projection = %+v, want the quote snapshot unchanged", reserve)
 		}
 	})
@@ -478,24 +474,24 @@ func TestFakeConsumer_TaskQuoteImageFixedPerSecond(t *testing.T) {
 				got := *quoter.req
 				if got.Capability != tc.in.Capability || got.BillingMode != "per_second" ||
 					got.Quantity != tc.in.Quantity || got.DurationMillis != tc.in.DurationMillis ||
-					got.UnitPriceMicrocredits.Int64() != tc.in.UnitPriceMicrocredits ||
+					got.UnitPriceMicrocredits != tc.in.UnitPriceMicrocredits ||
 					got.MultiplierBPS != tc.in.MultiplierBPS ||
 					got.PriceCurrency != tc.in.PriceCurrency ||
-					got.CurrencyRateMicrocredits.Int64() != tc.in.CurrencyRateMicrocredits {
+					got.CurrencyRateMicrocredits != tc.in.CurrencyRateMicrocredits {
 					t.Fatalf("captured QuoteRequest = %+v, want %+v", got, tc.in)
 				}
 				if quote.BillingMode != "per_second" || quote.Quantity != tc.want.Quantity ||
 					quote.PriceCurrency != tc.want.PriceCurrency ||
-					quote.CurrencyRateMicrocredits.Cmp(&tc.want.CurrencyRateMicrocredits) != 0 ||
-					quote.UnitPriceMicrocredits.Cmp(&tc.want.UnitPriceMicrocredits) != 0 ||
-					quote.Microcredits.Cmp(&tc.want.Microcredits) != 0 {
+					quote.CurrencyRateMicrocredits != tc.want.CurrencyRateMicrocredits ||
+					quote.UnitPriceMicrocredits != tc.want.UnitPriceMicrocredits ||
+					quote.Microcredits != tc.want.Microcredits {
 					t.Fatalf("quote snapshot = %+v, want %+v", quote, tc.want)
 				}
 				reserve := reserveRequestFromQuote("u1", "task-"+tc.name, quote)
-				if reserve.BillingMode != "per_second" || reserve.Microcredits.Cmp(&tc.want.Microcredits) != 0 ||
-					reserve.UnitPriceMicrocredits.Cmp(&tc.want.UnitPriceMicrocredits) != 0 ||
+				if reserve.BillingMode != "per_second" || reserve.Microcredits != tc.want.Microcredits ||
+					reserve.UnitPriceMicrocredits != tc.want.UnitPriceMicrocredits ||
 					reserve.PriceCurrency != tc.want.PriceCurrency ||
-					reserve.CurrencyRateMicrocredits.Cmp(&tc.want.CurrencyRateMicrocredits) != 0 {
+					reserve.CurrencyRateMicrocredits != tc.want.CurrencyRateMicrocredits {
 					t.Fatalf("reserve projection = %+v, want the per_second quote snapshot", reserve)
 				}
 			})
@@ -556,7 +552,7 @@ func TestFakeConsumer_RestoreRefundedOrder(t *testing.T) {
 	if orders.restoreActor != "admin-1" || orders.restoreReq == nil || *orders.restoreReq != req {
 		t.Fatalf("Restore capture = actor %q req %+v, want admin-1 and %+v", orders.restoreActor, orders.restoreReq, req)
 	}
-	if got.Status != "settled" || got.ActualMicrocredits.Int64() != 60 || got.RefundedMicrocredits.Int64() != 940 {
+	if got.Status != "settled" || got.ActualMicrocredits != 60 || got.RefundedMicrocredits != 940 {
 		t.Fatalf("restored order = %+v, want settled/60/940", got)
 	}
 }
@@ -578,7 +574,7 @@ func retryCapDecision(ctx context.Context, orders billingapi.OrderManager, order
 	if !order.ChargeLimitSet {
 		return errRetryDenied
 	}
-	if requestedMicrocredits > order.ChargeLimitMicrocredits.Int64() {
+	if requestedMicrocredits > order.ChargeLimitMicrocredits {
 		return errRetryDenied
 	}
 	if order.Status == "refunded" {

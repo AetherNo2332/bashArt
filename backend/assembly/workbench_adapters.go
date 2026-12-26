@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"math/big"
 	"net/http"
 	"strconv"
 	"strings"
@@ -188,14 +187,6 @@ func firstString(entry map[string]any, keys ...string) string {
 // taskBillingAdapter projects the billing capability into task's narrow billing port.
 type taskBillingAdapter struct{ billing *billing.Module }
 
-// bigFromInt64 is the single int64→big.Int microcredit helper; its inverse is
-// bigToInt64 below.
-func bigFromInt64(value int64) big.Int {
-	var out big.Int
-	out.SetInt64(value)
-	return out
-}
-
 // Reserve places the order hold and runs the task-store callback inside the
 // billing transaction. wrote is true only when the callback actually ran: a
 // replay of (user, idempotency key) never runs Then, so the caller must answer
@@ -204,8 +195,8 @@ func (a *taskBillingAdapter) Reserve(ctx context.Context, request taskapi.Reserv
 	wrote := false
 	req := billingapi.ReserveRequest{
 		UserID: request.UserID, OrderID: request.OrderID, Capability: request.Capability,
-		IdempotencyKey: request.IdempotencyKey, Microcredits: bigFromInt64(request.Microcredits),
-		ChargeLimitSet: request.ChargeLimitSet, ChargeLimitMicrocredits: bigFromInt64(request.ChargeLimitMicrocredits),
+		IdempotencyKey: request.IdempotencyKey, Microcredits: request.Microcredits,
+		ChargeLimitSet: request.ChargeLimitSet, ChargeLimitMicrocredits: request.ChargeLimitMicrocredits,
 		MultiplierBPS: request.MultiplierBPS, BillingMode: request.BillingMode,
 		ModelKey: request.Model, LogicalModelID: request.LogicalModelID,
 		ChannelID: request.ChannelID, ChannelModelID: request.ChannelModelID,
@@ -213,15 +204,15 @@ func (a *taskBillingAdapter) Reserve(ctx context.Context, request taskapi.Reserv
 		Resolution:   request.Resolution,
 		VideoSeconds: request.VideoSeconds,
 		PriceTierID:  request.PriceTierID, PriceTierVersion: request.PriceTierVersion, UserGroup: request.UserGroup,
-		PriceCurrency: request.PriceCurrency, CurrencyRateMicrocredits: bigFromInt64(request.CurrencyRateMicrocredits),
+		PriceCurrency: request.PriceCurrency, CurrencyRateMicrocredits: request.CurrencyRateMicrocredits,
 		VideoFormulaTokens:               request.VideoFormulaTokens,
 		ReferenceVideoDurationMillis:     request.ReferenceVideoDurationMillis,
 		ReferenceVideoPixels:             request.ReferenceVideoPixels,
-		InputTokenPriceMicrocredits:      bigFromInt64(request.InputTokenPriceMicrocredits),
-		OutputTokenPriceMicrocredits:     bigFromInt64(request.OutputTokenPriceMicrocredits),
-		CachedTokenPriceMicrocredits:     bigFromInt64(request.CachedTokenPriceMicrocredits),
-		CacheWriteTokenPriceMicrocredits: bigFromInt64(request.CacheWriteTokenPriceMicrocredits),
-		UnitPriceMicrocredits:            bigFromInt64(request.UnitPriceMicrocredits),
+		InputTokenPriceMicrocredits:      request.InputTokenPriceMicrocredits,
+		OutputTokenPriceMicrocredits:     request.OutputTokenPriceMicrocredits,
+		CachedTokenPriceMicrocredits:     request.CachedTokenPriceMicrocredits,
+		CacheWriteTokenPriceMicrocredits: request.CacheWriteTokenPriceMicrocredits,
+		UnitPriceMicrocredits:            request.UnitPriceMicrocredits,
 		Then: func(txn tx.Tx) error {
 			wrote = true
 			if then == nil {
@@ -245,26 +236,10 @@ func (a *taskBillingAdapter) Order(ctx context.Context, orderID string) (taskapi
 	if err != nil {
 		return taskapi.Order{}, fmt.Errorf("%w: %w", taskapi.ErrBillingUnavailable, err)
 	}
-	reserved, err := bigToInt64(order.ReservedMicrocredits)
-	if err != nil {
-		return taskapi.Order{}, fmt.Errorf("%w: reserved amount: %v", taskapi.ErrBillingUnavailable, err)
-	}
-	actual, err := bigToInt64(order.ActualMicrocredits)
-	if err != nil {
-		return taskapi.Order{}, fmt.Errorf("%w: actual amount: %v", taskapi.ErrBillingUnavailable, err)
-	}
-	refunded, err := bigToInt64(order.RefundedMicrocredits)
-	if err != nil {
-		return taskapi.Order{}, fmt.Errorf("%w: refunded amount: %v", taskapi.ErrBillingUnavailable, err)
-	}
-	limit, err := bigToInt64(order.ChargeLimitMicrocredits)
-	if err != nil {
-		return taskapi.Order{}, fmt.Errorf("%w: charge limit: %v", taskapi.ErrBillingUnavailable, err)
-	}
 	return taskapi.Order{ID: order.ID, UserID: order.UserID, Capability: order.Capability,
-		Status: order.Status, ReservedMicrocredits: reserved, ActualMicrocredits: actual,
-		RefundedMicrocredits: refunded, ProviderReqID: order.ProviderReqID,
-		ChargeLimitSet: order.ChargeLimitSet, ChargeLimitMicrocredits: limit}, nil
+		Status: order.Status, ReservedMicrocredits: order.ReservedMicrocredits, ActualMicrocredits: order.ActualMicrocredits,
+		RefundedMicrocredits: order.RefundedMicrocredits, ProviderReqID: order.ProviderReqID,
+		ChargeLimitSet: order.ChargeLimitSet, ChargeLimitMicrocredits: order.ChargeLimitMicrocredits}, nil
 }
 
 func (a *taskBillingAdapter) MarkRunning(ctx context.Context, orderID, providerReqID string) error {
@@ -300,7 +275,7 @@ type taskRecoveryDecision struct {
 	billing *billing.Module
 }
 
-func (a *taskRecoveryDecision) RestoreCharge(ctx context.Context, orderID, actor string, amountMicrocredits big.Int, reason, referenceKey string) error {
+func (a *taskRecoveryDecision) RestoreCharge(ctx context.Context, orderID, actor string, amountMicrocredits int64, reason, referenceKey string) error {
 	if a.billing == nil {
 		return fmt.Errorf("%w: %w", taskapi.ErrBillingUnavailable, errors.New("billing recovery port is not wired"))
 	}
@@ -358,13 +333,6 @@ func (a *taskSalvage) Salvage(ctx context.Context, req taskapi.SalvageRequest) (
 		Resource: taskapi.Resource{ID: result.Resource.ID, Kind: result.Resource.Kind},
 		Existing: result.Existing,
 	}, nil
-}
-
-func bigToInt64(value big.Int) (int64, error) {
-	if !value.IsInt64() {
-		return 0, errors.New("amount does not fit int64 microcredits")
-	}
-	return value.Int64(), nil
 }
 
 // taskWake publishes the best-effort worker wake hint through the shared KV.

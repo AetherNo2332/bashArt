@@ -3,7 +3,6 @@
 package api
 
 import (
-	"math/big"
 	"time"
 )
 
@@ -20,7 +19,7 @@ type CreditRequest struct {
 	ReferenceKey       string
 	ActorUserID        string
 	Memo               string
-	AmountMicrocredits big.Int
+	AmountMicrocredits int64
 	CreatedAt          time.Time
 }
 

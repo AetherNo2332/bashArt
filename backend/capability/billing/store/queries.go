@@ -9,7 +9,6 @@ package store
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"strings"
 	"time"
 
@@ -137,14 +136,13 @@ func (s *S) TotalsByUserIDs(ctx context.Context, userIDs []string) (map[string]a
 			return nil, err
 		}
 		totals := out[userID]
-		amount := query.FromInt64(sum)
 		switch entryType {
 		case api.EntryTypePaymentTopup:
-			totals.RechargedMicrocredits.Add(&totals.RechargedMicrocredits, &amount)
+			totals.RechargedMicrocredits += sum
 		case api.EntryTypeOrderSettle:
-			totals.ConsumedMicrocredits.Add(&totals.ConsumedMicrocredits, &amount)
+			totals.ConsumedMicrocredits += sum
 		case api.EntryTypeOrderRefund:
-			totals.ConsumedMicrocredits.Sub(&totals.ConsumedMicrocredits, &amount)
+			totals.ConsumedMicrocredits -= sum
 		}
 		out[userID] = totals
 	}
@@ -155,19 +153,19 @@ func (s *S) TotalsByUserIDs(ctx context.Context, userIDs []string) (map[string]a
 // in one aggregate read. Reserved credits are excluded; an empty account
 // table yields zero. The aggregate is computed from existing account rows
 // only, with no second writer or persisted totals table.
-func (s *S) TotalAvailableMicrocredits(ctx context.Context) (big.Int, error) {
+func (s *S) TotalAvailableMicrocredits(ctx context.Context) (int64, error) {
 	rows, err := s.db.Query(ctx, s.sql("SELECT COALESCE(SUM(available_microcredits), 0) FROM credit_accounts"))
 	if err != nil {
-		return big.Int{}, err
+		return 0, err
 	}
 	defer rows.Close()
 	var total int64
 	if rows.Next() {
 		if err := rows.Scan(&total); err != nil {
-			return big.Int{}, err
+			return 0, err
 		}
 	}
-	return query.FromInt64(total), rows.Err()
+	return total, rows.Err()
 }
 
 // ListRedeemBatches pages redeem batches newest first with the redeemed /
@@ -564,11 +562,11 @@ func scanLedgerEntryRow(rows Rows) (api.LedgerEntry, error) {
 		&availableDelta, &resDelta); err != nil {
 		return api.LedgerEntry{}, err
 	}
-	entry.AmountMicrocredits = query.FromInt64(amount)
-	entry.AvailableAfterMicrocredits = query.FromInt64(available)
-	entry.ReservedAfterMicrocredits = query.FromInt64(res)
-	entry.AvailableDeltaMicrocredits = query.FromInt64(availableDelta)
-	entry.ReservedDeltaMicrocredits = query.FromInt64(resDelta)
+	entry.AmountMicrocredits = amount
+	entry.AvailableAfterMicrocredits = available
+	entry.ReservedAfterMicrocredits = res
+	entry.AvailableDeltaMicrocredits = availableDelta
+	entry.ReservedDeltaMicrocredits = resDelta
 	parsed, err := sqldb.ParseTimeText(created)
 	if err != nil {
 		return api.LedgerEntry{}, err
@@ -593,7 +591,7 @@ func scanRedeemBatchRow(rows Rows, now time.Time) (api.RedeemBatch, error) {
 		&disabled, &disabledAt, &disabledBy, &expiresAt); err != nil {
 		return api.RedeemBatch{}, err
 	}
-	batch.Microcredits = query.FromInt64(amount)
+	batch.Microcredits = amount
 	parsed, err := sqldb.ParseTimeText(created)
 	if err != nil {
 		return api.RedeemBatch{}, err
@@ -653,7 +651,7 @@ func scanRedeemCodeRow(rows Rows) (api.RedeemCode, error) {
 		&disabled, &disabledAt, &disabledBy, &expiresAt); err != nil {
 		return api.RedeemCode{}, err
 	}
-	code.AmountMicrocredits = query.FromInt64(amount)
+	code.AmountMicrocredits = amount
 	parsedRedeemed, err := sqldb.ParseTimeText(redeemedAt)
 	if err != nil {
 		return api.RedeemCode{}, err

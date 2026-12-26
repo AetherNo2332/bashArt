@@ -2,7 +2,6 @@ package assembly_test
 
 import (
 	"encoding/json"
-	"math/big"
 	"net/http"
 	"testing"
 
@@ -73,7 +72,7 @@ func TestPlatform_CanvasSubmitAndWritebackSQLite(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("save image route: %v", err)
 	}
-	if _, err := g.graph.Slice1.Billing.AdminGrant(g.ctx, adminID, userID, *big.NewInt(100_000_000), "canvas flow"); err != nil {
+	if _, err := g.graph.Slice1.Billing.AdminGrant(g.ctx, adminID, userID, 100_000_000, "canvas flow"); err != nil {
 		t.Fatalf("grant credits: %v", err)
 	}
 	// 1) Create a canvas and an image node through the real HTTP surface.

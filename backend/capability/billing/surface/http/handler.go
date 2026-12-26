@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math/big"
 	"net"
 	"net/http"
 	"net/url"
@@ -202,12 +201,12 @@ type orderWireOrder struct {
 	Status                               string    `json:"Status"`
 	BillingMode                          string    `json:"BillingMode"`
 	UsageAvailable                       bool      `json:"UsageAvailable"`
-	ReservedMicrocredits                 big.Int   `json:"ReservedMicrocredits"`
-	ActualMicrocredits                   big.Int   `json:"ActualMicrocredits"`
-	RefundedMicrocredits                 big.Int   `json:"RefundedMicrocredits"`
+	ReservedMicrocredits                 int64    `json:"ReservedMicrocredits"`
+	ActualMicrocredits                   int64    `json:"ActualMicrocredits"`
+	RefundedMicrocredits                 int64    `json:"RefundedMicrocredits"`
 	ChargeLimitSet                       bool      `json:"ChargeLimitSet"`
-	ChargeLimitMicrocredits              big.Int   `json:"ChargeLimitMicrocredits"`
-	MultiplierBPS                        int64     `json:"MultiplierBPS"`
+	ChargeLimitMicrocredits              int64    `json:"ChargeLimitMicrocredits"`
+	MultiplierBPS                        int64    `json:"MultiplierBPS"`
 	ProviderReqID                        string    `json:"ProviderReqID"`
 	IdempotencyKey                       string    `json:"IdempotencyKey"`
 	UncertainReason                      string    `json:"UncertainReason"`
@@ -216,22 +215,22 @@ type orderWireOrder struct {
 	PriceTierVersion                     int64     `json:"PriceTierVersion"`
 	UserGroup                            string    `json:"UserGroup"`
 	PriceCurrency                        string    `json:"PriceCurrency"`
-	CurrencyRateMicrocredits             big.Int   `json:"CurrencyRateMicrocredits"`
-	VideoFormulaTokens                   int64     `json:"VideoFormulaTokens"`
-	ReferenceVideoDurationMillis         int64     `json:"ReferenceVideoDurationMillis"`
-	ReferenceVideoPixels                 int64     `json:"ReferenceVideoPixels"`
-	InputTokenPriceMicrocredits          big.Int   `json:"InputTokenPriceMicrocredits"`
-	OutputTokenPriceMicrocredits         big.Int   `json:"OutputTokenPriceMicrocredits"`
-	CachedTokenPriceMicrocredits         big.Int   `json:"CachedTokenPriceMicrocredits"`
-	CacheWriteTokenPriceMicrocredits     big.Int   `json:"CacheWriteTokenPriceMicrocredits"`
-	UnitPriceMicrocredits                big.Int   `json:"UnitPriceMicrocredits"`
-	CostInputTokenPriceMicrocredits      *big.Int  `json:"CostInputTokenPriceMicrocredits"`
-	CostOutputTokenPriceMicrocredits     *big.Int  `json:"CostOutputTokenPriceMicrocredits"`
-	CostCachedTokenPriceMicrocredits     *big.Int  `json:"CostCachedTokenPriceMicrocredits"`
-	CostCacheWriteTokenPriceMicrocredits *big.Int  `json:"CostCacheWriteTokenPriceMicrocredits"`
-	CostUnitPriceMicrocredits            *big.Int  `json:"CostUnitPriceMicrocredits"`
+	CurrencyRateMicrocredits             int64    `json:"CurrencyRateMicrocredits"`
+	VideoFormulaTokens                   int64    `json:"VideoFormulaTokens"`
+	ReferenceVideoDurationMillis         int64    `json:"ReferenceVideoDurationMillis"`
+	ReferenceVideoPixels                 int64    `json:"ReferenceVideoPixels"`
+	InputTokenPriceMicrocredits          int64    `json:"InputTokenPriceMicrocredits"`
+	OutputTokenPriceMicrocredits         int64    `json:"OutputTokenPriceMicrocredits"`
+	CachedTokenPriceMicrocredits         int64    `json:"CachedTokenPriceMicrocredits"`
+	CacheWriteTokenPriceMicrocredits     int64    `json:"CacheWriteTokenPriceMicrocredits"`
+	UnitPriceMicrocredits                int64    `json:"UnitPriceMicrocredits"`
+	CostInputTokenPriceMicrocredits      *int64   `json:"CostInputTokenPriceMicrocredits"`
+	CostOutputTokenPriceMicrocredits     *int64   `json:"CostOutputTokenPriceMicrocredits"`
+	CostCachedTokenPriceMicrocredits     *int64   `json:"CostCachedTokenPriceMicrocredits"`
+	CostCacheWriteTokenPriceMicrocredits *int64   `json:"CostCacheWriteTokenPriceMicrocredits"`
+	CostUnitPriceMicrocredits            *int64   `json:"CostUnitPriceMicrocredits"`
 	CostCurrency                         string    `json:"CostCurrency"`
-	CostCurrencyRateMicrocredits         *big.Int  `json:"CostCurrencyRateMicrocredits"`
+	CostCurrencyRateMicrocredits         *int64   `json:"CostCurrencyRateMicrocredits"`
 	InputTokens                          int64     `json:"InputTokens"`
 	OutputTokens                         int64     `json:"OutputTokens"`
 	CachedTokens                         int64     `json:"CachedTokens"`
@@ -247,7 +246,7 @@ type orderWireOrder struct {
 	ModelName                            string    `json:"model_name"`
 	// CostMicrocredits is the read-time per-order cost projection; nil encodes
 	// explicit null (unknown), not zero.
-	CostMicrocredits *big.Int `json:"cost_microcredits"`
+	CostMicrocredits *int64 `json:"cost_microcredits"`
 }
 
 type orderWirePage struct {
@@ -439,8 +438,7 @@ func (h *Handler) adminAccounts(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	// Encode through pointers so the pointer-receiver big.Int MarshalText
-	// methods are used (a map-held value encodes those fields as {}).
+	// Project accounts as pointers for the map-held response envelope.
 	projected := make(map[string]*api.Account, len(accounts))
 	for id, account := range accounts {
 		value := account
@@ -472,7 +470,7 @@ func (h *Handler) adminOverview(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, overviewWire{AvailableMicrocredits: total.Int64()})
+	writeJSON(w, http.StatusOK, overviewWire{AvailableMicrocredits: total})
 }
 
 // resolveBatchItem is one wire item of a batch resolve request.
@@ -766,8 +764,6 @@ func (h *Handler) adminRedeemBatches(w http.ResponseWriter, r *http.Request) {
 			writeClassified(w, err)
 			return
 		}
-		// Encode through a pointer so the value-receiver big.Int fields use
-		// their pointer MarshalText implementation.
 		writeJSON(w, http.StatusOK, &result)
 	case http.MethodPost:
 		var body redeemBatchRequest
@@ -1118,9 +1114,6 @@ func (h *Handler) order(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	// Encode through a pointer so the value-receiver big.Int fields use their
-	// pointer MarshalText implementation (a bare interface-held struct encodes
-	// them as {}).
 	writeJSON(w, http.StatusOK, &order)
 }
 
@@ -1260,11 +1253,9 @@ func writeClassified(w http.ResponseWriter, err error) {
 	}
 }
 
-// amountOf converts a wire integer into the capability money type.
-func amountOf(value int64) big.Int {
-	var amount big.Int
-	amount.SetInt64(value)
-	return amount
+// amountOf passes a wire integer through to the capability int64 money value.
+func amountOf(value int64) int64 {
+	return value
 }
 
 // clientIP extracts the remote host of a request for the redeem audit column.
@@ -1281,9 +1272,9 @@ func clientIP(r *http.Request) string {
 // request that did not carry idempotency_key. It is deterministic for the
 // same operator request, so a timeout retry of the same body replays the same
 // refund rather than refunding twice.
-func syntheticRefundKey(actorUserID, orderID string, amount big.Int, reason string) string {
+func syntheticRefundKey(actorUserID, orderID string, amount int64, reason string) string {
 	digest := sha256.Sum256([]byte(reason))
-	return "http:" + actorUserID + ":" + orderID + ":" + amount.String() + ":" + hex.EncodeToString(digest[:8])
+	return "http:" + actorUserID + ":" + orderID + ":" + strconv.FormatInt(amount, 10) + ":" + hex.EncodeToString(digest[:8])
 }
 
 func methodNotAllowed(w http.ResponseWriter, allow string) {

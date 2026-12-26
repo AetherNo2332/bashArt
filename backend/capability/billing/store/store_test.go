@@ -3,8 +3,7 @@ package store
 import (
 	"context"
 	"errors"
-	"math/big"
-	"strings"
+		"strings"
 	"testing"
 	"time"
 
@@ -95,18 +94,17 @@ var (
 	_ tx.Tx = (*fakeDB)(nil)
 )
 
-func bigOf(value int64) big.Int {
-	var out big.Int
-	out.SetInt64(value)
-	return out
-}
+func bigOf(value int64) int64 { return value }
 
 // bigPtr returns a non-nil pointer to a microcredit amount, for the nullable
 // cost snapshot fields.
-func bigPtr(value int64) *big.Int {
-	out := bigOf(value)
-	return &out
+func bigPtr(value int64) *int64 {
+	return &value
 }
+
+// ptrEq reports a non-nil *int64 equal to v, preserving the nil=unknown B8
+// semantics rather than treating nil as zero.
+func ptrEq(p *int64, v int64) bool { return p != nil && *p == v }
 
 // fixedAt is the instant the injected clock reports. Every timestamp the store
 // mints itself must equal it, in every test.
@@ -171,8 +169,8 @@ func TestApply_WritesTheEntryWithTheAccountSnapshots(t *testing.T) {
 	if !applied {
 		t.Fatal("a fresh reference key was treated as a replay")
 	}
-	if account.AvailableMicrocredits.Int64() != 600 || account.ReservedMicrocredits.Int64() != 400 {
-		t.Fatalf("account = %s/%s", account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String())
+	if account.AvailableMicrocredits != 600 || account.ReservedMicrocredits != 400 {
+		t.Fatalf("account = %v/%v", account.AvailableMicrocredits, account.ReservedMicrocredits)
 	}
 	if account.Version != 3 {
 		t.Fatalf("version = %d, want 3", account.Version)
@@ -182,17 +180,17 @@ func TestApply_WritesTheEntryWithTheAccountSnapshots(t *testing.T) {
 	}
 	for _, statement := range db.execs {
 		if strings.Contains(statement, "FOR UPDATE") {
-			t.Fatalf("a write statement carries a row lock: %s", statement)
+			t.Fatalf("a write statement carries a row lock: %v", statement)
 		}
 	}
 	if !strings.Contains(db.queryOut[0], "FOR UPDATE") {
-		t.Fatalf("account read is not locked on postgres: %s", db.queryOut[0])
+		t.Fatalf("account read is not locked on postgres: %v", db.queryOut[0])
 	}
 	if strings.Contains(db.queryOut[1], "FOR UPDATE") {
-		t.Fatalf("the reference probe must not lock a row it may not own: %s", db.queryOut[1])
+		t.Fatalf("the reference probe must not lock a row it may not own: %v", db.queryOut[1])
 	}
 	if !strings.Contains(db.queryOut[2], "MAX(entry_seq)") {
-		t.Fatalf("the ledger order is not taken from entry_seq: %s", db.queryOut[2])
+		t.Fatalf("the ledger order is not taken from entry_seq: %v", db.queryOut[2])
 	}
 	insertArgs := db.execArgs[2]
 	if insertArgs[0] != "e1" || insertArgs[2] != "order_reserve" || insertArgs[3] != int64(400) {
@@ -230,7 +228,7 @@ func TestApply_ReplayReturnsWithoutWriting(t *testing.T) {
 	if applied {
 		t.Fatal("a duplicate reference key was applied twice")
 	}
-	if account.ReservedMicrocredits.Int64() != 400 || account.Version != 2 {
+	if account.ReservedMicrocredits != 400 || account.Version != 2 {
 		t.Fatalf("account = %+v", account)
 	}
 	if len(db.execs) != 1 {
@@ -260,10 +258,10 @@ func TestApply_LocksTheAccountRowOnTheCriticalRead(t *testing.T) {
 		t.Fatalf("apply: %v", err)
 	}
 	if !strings.Contains(db.queryOut[0], "FOR UPDATE") {
-		t.Fatalf("the locked account read carries no row lock: %s", db.queryOut[0])
+		t.Fatalf("the locked account read carries no row lock: %v", db.queryOut[0])
 	}
 	if strings.Contains(db.queryOut[1], "FOR UPDATE") {
-		t.Fatalf("the reference probe must not lock: %s", db.queryOut[1])
+		t.Fatalf("the reference probe must not lock: %v", db.queryOut[1])
 	}
 }
 
@@ -302,14 +300,14 @@ func TestEntries_FiltersByTypeList(t *testing.T) {
 		t.Fatalf("entries = %d/%d", total, len(entries))
 	}
 	if !strings.Contains(db.queryOut[1], "IN (?, ?)") {
-		t.Fatalf("type filter missing: %s", db.queryOut[1])
+		t.Fatalf("type filter missing: %v", db.queryOut[1])
 	}
-	if entries[0].EntryType != "payment_topup" || entries[0].AmountMicrocredits.Int64() != 500 {
+	if entries[0].EntryType != "payment_topup" || entries[0].AmountMicrocredits != 500 {
 		t.Fatalf("row = %+v", entries[0])
 	}
-	if entries[0].AvailableDeltaMicrocredits.Int64() != 500 || entries[0].ReservedDeltaMicrocredits.Sign() != 0 {
-		t.Fatalf("stored deltas = %s/%s, want 500/0",
-			entries[0].AvailableDeltaMicrocredits.String(), entries[0].ReservedDeltaMicrocredits.String())
+	if entries[0].AvailableDeltaMicrocredits != 500 || entries[0].ReservedDeltaMicrocredits != 0 {
+		t.Fatalf("stored deltas = %v/%v, want 500/0",
+			entries[0].AvailableDeltaMicrocredits, entries[0].ReservedDeltaMicrocredits)
 	}
 }
 
@@ -339,7 +337,7 @@ func TestInsert_ReplayLoadsTheStoredOrder(t *testing.T) {
 	if created {
 		t.Fatal("a replay was reported as a new order")
 	}
-	if order.ID != "o1" || order.ReservedMicrocredits.Int64() != 300 {
+	if order.ID != "o1" || order.ReservedMicrocredits != 300 {
 		t.Fatalf("stored order = %+v", order)
 	}
 }
@@ -352,7 +350,7 @@ func TestUpdate_RefusesAStaleStatus(t *testing.T) {
 		t.Fatalf("want ErrIllegalTransition, got %v", err)
 	}
 	if !strings.Contains(db.execs[0], "AND status = $") && !strings.Contains(db.execs[0], "AND status = ?") {
-		t.Fatalf("update is not status-guarded: %s", db.execs[0])
+		t.Fatalf("update is not status-guarded: %v", db.execs[0])
 	}
 }
 
@@ -369,7 +367,7 @@ func TestClaimCode_DistinguishesMissingFromRedeemed(t *testing.T) {
 	claimSQL := db.execs[0]
 	if !strings.Contains(claimSQL, "code_hash = ?") || !strings.Contains(claimSQL, "expires_at IS NULL") ||
 		strings.Contains(claimSQL, "code = ?") {
-		t.Fatalf("claim statement = %s", claimSQL)
+		t.Fatalf("claim statement = %v", claimSQL)
 	}
 	if args := db.execArgs[0]; len(args) != 4 || args[2] != redeemCodeHash("code") || args[2] == "code" {
 		t.Fatalf("claim args = %v, want hash lookup arg", args)
@@ -410,7 +408,7 @@ func TestScan_UsesStatusesAndCutoff(t *testing.T) {
 	}
 	statement := db.queryOut[0]
 	if !strings.Contains(statement, "status IN (?, ?)") || !strings.Contains(statement, "updated_at <= ?") {
-		t.Fatalf("scan statement = %s", statement)
+		t.Fatalf("scan statement = %v", statement)
 	}
 }
 
@@ -447,7 +445,7 @@ func TestCommitTransition_ZeroRowsLeavesTheLedgerUntouched(t *testing.T) {
 		t.Fatalf("queries = %d, want 0 (no ledger work after a failed guard)", len(db.queryOut))
 	}
 	if !strings.Contains(db.execs[0], "AND status = ?") {
-		t.Fatalf("update is not status-guarded: %s", db.execs[0])
+		t.Fatalf("update is not status-guarded: %v", db.execs[0])
 	}
 }
 
@@ -484,7 +482,7 @@ func TestCommitNew_ReplayAppliesNoLedgerEntry(t *testing.T) {
 	if created {
 		t.Fatal("a replay was reported as created")
 	}
-	if stored.ID != "o1" || stored.ReservedMicrocredits.Int64() != 300 {
+	if stored.ID != "o1" || stored.ReservedMicrocredits != 300 {
 		t.Fatalf("stored order = %+v", stored)
 	}
 	if len(db.execs) != 1 || len(db.queryOut) != 1 {
@@ -518,7 +516,7 @@ func TestCommitNew_AppliesOrderAndStoresEntryDeltas(t *testing.T) {
 	if err != nil || !created {
 		t.Fatalf("commit new: created=%v err=%v", created, err)
 	}
-	if stored.ID != "o1" || stored.ReservedMicrocredits.Int64() != 300 {
+	if stored.ID != "o1" || stored.ReservedMicrocredits != 300 {
 		t.Fatalf("stored order = %+v", stored)
 	}
 	if len(db.execs) != 4 {

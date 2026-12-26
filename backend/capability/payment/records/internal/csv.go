@@ -48,7 +48,7 @@ func OrdersCSV(orders []api.PaymentOrder) []byte {
 		rows = append(rows, []string{
 			order.ID, order.UserID, order.ProductID, order.ProductName, order.Provider, order.ProviderOrderID, order.TradeNo,
 			strconv.FormatInt(order.AmountCents, 10), strconv.FormatInt(order.PaidCents, 10), order.Currency,
-			order.Status, order.CreditedMicrocredits.String(),
+			order.Status, strconv.FormatInt(order.CreditedMicrocredits, 10),
 			formatCSVTime(order.CreatedAt), formatCSVTime(order.PaidAt), formatCSVTime(order.CreditedAt),
 		})
 	}

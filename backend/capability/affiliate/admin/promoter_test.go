@@ -3,7 +3,6 @@ package admin
 import (
 	"context"
 	"errors"
-	"math/big"
 	"testing"
 
 	"bashart/backend/capability/affiliate/api"
@@ -18,7 +17,7 @@ func TestAdminPromoterSummary_ProjectsAffiliateFacts(t *testing.T) {
 			ReferredCount:               3,
 			PaidInviteeCount:            1,
 			CommissionCount:             2,
-			TotalCommissionMicrocredits: *big.NewInt(4200),
+			TotalCommissionMicrocredits: 4200,
 		},
 	}
 	policy := &fakePolicy{settings: api.Settings{Enabled: true, Mode: api.ModeAssigned, RateBPS: 1000}}
@@ -29,7 +28,7 @@ func TestAdminPromoterSummary_ProjectsAffiliateFacts(t *testing.T) {
 	if got.UserID != "promoter-1" || got.Code != "promo" || got.RateBPS != 1500 || !got.Enabled || got.Mode != api.ModeAssigned {
 		t.Fatalf("projection = %+v", got)
 	}
-	if got.Stats.ReferredCount != 3 || got.Stats.PaidInviteeCount != 1 || got.Stats.TotalCommissionMicrocredits.Sign() != 1 {
+	if got.Stats.ReferredCount != 3 || got.Stats.PaidInviteeCount != 1 || got.Stats.TotalCommissionMicrocredits <= 0 {
 		t.Fatalf("stats = %+v", got.Stats)
 	}
 }

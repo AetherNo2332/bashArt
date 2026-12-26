@@ -16,7 +16,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 	"sort"
 	"strings"
 	"sync"
@@ -275,7 +274,7 @@ func (m *Memory) seedProduct(id string, stock int64, active bool, microcredits i
 		ID:           id,
 		Name:         id,
 		Kind:         "credits",
-		Microcredits: *big.NewInt(microcredits),
+		Microcredits: microcredits,
 		PriceCents:   100,
 		Currency:     "CNY",
 		Stock:        stock,
@@ -297,7 +296,7 @@ func (m *Memory) seedOrder(id, userID, productID, status string, createdAt time.
 		AmountCents:          100,
 		Currency:             "CNY",
 		Status:               status,
-		CreditedMicrocredits: *big.NewInt(1000000),
+		CreditedMicrocredits: 1000000,
 		StockReserved:        status == "pending",
 		CreatedAt:            createdAt,
 		UpdatedAt:            createdAt,
@@ -318,7 +317,7 @@ func (m *Memory) seedExportOrders(prefix string, count int, base time.Time) {
 		m.orders[id] = api.PaymentOrder{
 			ID: id, UserID: "export-user", ProductID: "credits-100", Provider: "testpay",
 			ProviderOrderID: "prov-" + id, AmountCents: 100, Currency: "CNY", Status: "paid",
-			CreditedMicrocredits: *big.NewInt(1000000), CreatedAt: at, UpdatedAt: at,
+			CreditedMicrocredits: 1000000, CreatedAt: at, UpdatedAt: at,
 		}
 	}
 }
@@ -2196,7 +2195,7 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 		}
 		created, err := b.productWrite.CreateProduct(ctx, "admin-1", api.Product{
 			Name: "100 credits", PriceCents: 100, Currency: "CNY", Stock: 10,
-			Microcredits: *big.NewInt(1000000),
+			Microcredits: 1000000,
 		})
 		if err != nil || created.ID == "" {
 			t.Fatalf("create = %+v, err %v", created, err)

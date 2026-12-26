@@ -140,7 +140,7 @@ type PrepareRequest struct {
 
 // ReserveSnapshot is the frozen billing reservation snapshot produced by
 // preflight. Every monetary field is an int64 microcredit value already
-// validated at billing's big.Int boundary; Capability/BillingMode/UserGroup/
+// validated at billing's boundary; Capability/BillingMode/UserGroup/
 // PriceTier*/PriceCurrency are the rest of billing.ReserveRequest's price
 // snapshot.
 //
@@ -559,7 +559,7 @@ type Draft struct {
 }
 
 // Order is the billing evidence the task capability needs. Amounts are
-// microcredits already validated by billing's big.Int boundary.
+// microcredits already validated at billing's boundary.
 type Order struct {
 	ID                      string
 	UserID                  string

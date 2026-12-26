@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -140,10 +139,10 @@ func TestBillingSurfaces_AnonymousRequestsAreRefused(t *testing.T) {
 func TestBillingSurfaces_UserReadsOnlyOwnLedger(t *testing.T) {
 	g := newAdminSurfaceGraph(t)
 	ctx := context.Background()
-	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.admin.UserID, *big.NewInt(2_000_000), "seed admin"); err != nil {
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.admin.UserID, 2_000_000, "seed admin"); err != nil {
 		t.Fatalf("seed admin ledger: %v", err)
 	}
-	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(1_000_000), "seed user"); err != nil {
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, 1_000_000, "seed user"); err != nil {
 		t.Fatalf("seed user ledger: %v", err)
 	}
 	adminEntries, adminTotal, err := g.graph.Billing.Ledger(ctx, g.admin.UserID, "", 100, 0)
@@ -168,7 +167,7 @@ func TestBillingSurfaces_UserReadsOnlyOwnLedger(t *testing.T) {
 	if entry.UserID != g.user.UserID || entry.ID != userEntries[0].ID {
 		t.Fatalf("ledger entry = %+v, want the caller's entry %+v", entry, userEntries[0])
 	}
-	if entry.EntryType != "admin_grant" || entry.AmountMicrocredits.Cmp(big.NewInt(1_000_000)) != 0 {
+	if entry.EntryType != "admin_grant" || entry.AmountMicrocredits != 1_000_000 {
 		t.Fatalf("ledger entry = %+v", entry)
 	}
 	if strings.Contains(rec.Body.String(), adminEntries[0].ID) {
@@ -234,7 +233,7 @@ func TestBillingSurfaces_UserReadsOnlyOwnLedger(t *testing.T) {
 func TestBillingSurfaces_OrderCommandsEnforceAdminPolicy(t *testing.T) {
 	g := newAdminSurfaceGraph(t)
 	ctx := context.Background()
-	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(2_000_000), "seed user"); err != nil {
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, 2_000_000, "seed user"); err != nil {
 		t.Fatalf("seed user credits: %v", err)
 	}
 	orderCount := func(userID string) int {
@@ -371,7 +370,7 @@ func TestBillingSurfaces_OrderCommandsEnforceAdminPolicy(t *testing.T) {
 	if refunds[0].ActorUserID != g.admin.UserID || refunds[0].ActorUserID == "forged-evil" {
 		t.Fatalf("refund actor = %q, want admin %q", refunds[0].ActorUserID, g.admin.UserID)
 	}
-	if refunds[0].OrderID != second.ID || refunds[0].AmountMicrocredits.Cmp(big.NewInt(200000)) != 0 {
+	if refunds[0].OrderID != second.ID || refunds[0].AmountMicrocredits != 200000 {
 		t.Fatalf("refund entry = %+v", refunds[0])
 	}
 
@@ -436,9 +435,9 @@ func TestBillingSurfaces_OrderCommandsEnforceAdminPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("account: %v", err)
 	}
-	if account.AvailableMicrocredits.Cmp(big.NewInt(1_900_000)) != 0 || account.ReservedMicrocredits.Sign() != 0 {
-		t.Fatalf("final account = available %s reserved %s, want 1900000 / 0",
-			account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String())
+	if account.AvailableMicrocredits != 1_900_000 || account.ReservedMicrocredits != 0 {
+		t.Fatalf("final account = available %d reserved %d, want 1900000 / 0",
+			account.AvailableMicrocredits, account.ReservedMicrocredits)
 	}
 }
 
@@ -449,7 +448,7 @@ func TestBillingSurfaces_OrderCommandsEnforceAdminPolicy(t *testing.T) {
 func newDeclaredSettleGraph(t *testing.T) *adminSurfaceGraph {
 	t.Helper()
 	g := newAdminSurfaceGraph(t)
-	if _, err := g.graph.Billing.AdminGrant(context.Background(), g.admin.UserID, g.user.UserID, *big.NewInt(1_000_000), "seed user"); err != nil {
+	if _, err := g.graph.Billing.AdminGrant(context.Background(), g.admin.UserID, g.user.UserID, 1_000_000, "seed user"); err != nil {
 		t.Fatalf("seed user credits: %v", err)
 	}
 	return g
@@ -459,7 +458,7 @@ func newDeclaredSettleGraph(t *testing.T) *adminSurfaceGraph {
 func reserveDeclaredOrder(t *testing.T, g *adminSurfaceGraph, key string, amount int64, mutate func(*billingapi.ReserveRequest)) billingapi.Order {
 	t.Helper()
 	req := billingapi.ReserveRequest{
-		UserID: g.user.UserID, Capability: "text", IdempotencyKey: key, Microcredits: *big.NewInt(amount),
+		UserID: g.user.UserID, Capability: "text", IdempotencyKey: key, Microcredits: amount,
 	}
 	if mutate != nil {
 		mutate(&req)
@@ -509,11 +508,11 @@ func TestAdminResolveDeclaredSettle_LessThanHoldRefundsDifference(t *testing.T) 
 	if order.BillingMode != "fixed" || !order.UsageAvailable {
 		t.Fatalf("reserved order = mode %q usage %v, want fixed/true", order.BillingMode, order.UsageAvailable)
 	}
-	settled, err := g.graph.Billing.AdminResolve(ctx, g.admin.UserID, order.ID, "settle", *big.NewInt(200), "operator override")
+	settled, err := g.graph.Billing.AdminResolve(ctx, g.admin.UserID, order.ID, "settle", 200, "operator override")
 	if err != nil {
 		t.Fatalf("admin resolve settle: %v", err)
 	}
-	if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 200 || settled.RefundedMicrocredits.Int64() != 300 {
+	if settled.Status != "settled" || settled.ActualMicrocredits != 200 || settled.RefundedMicrocredits != 300 {
 		t.Fatalf("settled = %+v, want settled at 200 with 300 refunded", settled)
 	}
 	if settled.UsageAvailable {
@@ -527,16 +526,16 @@ func TestAdminResolveDeclaredSettle_LessThanHoldRefundsDifference(t *testing.T) 
 	if err != nil {
 		t.Fatalf("account: %v", err)
 	}
-	if account.AvailableMicrocredits.Int64() != 1_000_000-200 || account.ReservedMicrocredits.Int64() != 0 {
-		t.Fatalf("account = %s/%s, want %d/0", account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String(), 1_000_000-200)
+	if account.AvailableMicrocredits != 1_000_000-200 || account.ReservedMicrocredits != 0 {
+		t.Fatalf("account = %d/%d, want %d/0", account.AvailableMicrocredits, account.ReservedMicrocredits, 1_000_000-200)
 	}
 	settles := orderLedgerEntries(t, g, "order_settle")
-	if len(settles) != 1 || settles[0].AmountMicrocredits.Int64() != 200 ||
+	if len(settles) != 1 || settles[0].AmountMicrocredits != 200 ||
 		settles[0].ReferenceKey != "order:"+order.ID+":settle" || settles[0].ActorUserID != g.admin.UserID || settles[0].OrderID != order.ID {
 		t.Fatalf("order_settle entries = %+v, want the admin's 200 settle row", settles)
 	}
 	refunds := orderLedgerEntries(t, g, "order_refund")
-	if len(refunds) != 1 || refunds[0].AmountMicrocredits.Int64() != 300 ||
+	if len(refunds) != 1 || refunds[0].AmountMicrocredits != 300 ||
 		refunds[0].ReferenceKey != "order:"+order.ID+":settle-refund" || refunds[0].ActorUserID != g.admin.UserID || refunds[0].OrderID != order.ID {
 		t.Fatalf("order_refund entries = %+v, want the admin's 300 settle-refund row", refunds)
 	}
@@ -549,7 +548,7 @@ func TestAdminResolveDeclaredSettle_AboveHoldRefused(t *testing.T) {
 	g := newDeclaredSettleGraph(t)
 	ctx := context.Background()
 	order := reserveDeclaredOrder(t, g, "declared-above-hold", 300, nil)
-	if _, err := g.graph.Billing.AdminResolve(ctx, g.admin.UserID, order.ID, "settle", *big.NewInt(301), "above hold"); !errors.Is(err, billingapi.ErrInsufficientCredits) {
+	if _, err := g.graph.Billing.AdminResolve(ctx, g.admin.UserID, order.ID, "settle", 301, "above hold"); !errors.Is(err, billingapi.ErrInsufficientCredits) {
 		t.Fatalf("declared above hold err = %v, want ErrInsufficientCredits", err)
 	}
 	status, actual, refunded, usage := declaredOrderRow(t, g, order.ID)
@@ -560,9 +559,9 @@ func TestAdminResolveDeclaredSettle_AboveHoldRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("account: %v", err)
 	}
-	if account.AvailableMicrocredits.Int64() != 1_000_000-300 || account.ReservedMicrocredits.Int64() != 300 {
-		t.Fatalf("account after refused declared settle = %s/%s, want %d/300",
-			account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String(), 1_000_000-300)
+	if account.AvailableMicrocredits != 1_000_000-300 || account.ReservedMicrocredits != 300 {
+		t.Fatalf("account after refused declared settle = %d/%d, want %d/300",
+			account.AvailableMicrocredits, account.ReservedMicrocredits, 1_000_000-300)
 	}
 	if _, total, err := g.graph.Billing.Ledger(ctx, g.user.UserID, "", 100, 0); err != nil || total != 2 {
 		t.Fatalf("ledger after refused declared settle = %d, err %v; want grant + reserve only", total, err)
@@ -577,9 +576,9 @@ func TestAdminResolveDeclaredSettle_AboveLimitRefused(t *testing.T) {
 	ctx := context.Background()
 	order := reserveDeclaredOrder(t, g, "declared-above-limit", 500, func(req *billingapi.ReserveRequest) {
 		req.ChargeLimitSet = true
-		req.ChargeLimitMicrocredits = *big.NewInt(200)
+		req.ChargeLimitMicrocredits = 200
 	})
-	if _, err := g.graph.Billing.AdminResolve(ctx, g.admin.UserID, order.ID, "settle", *big.NewInt(201), "above limit"); !errors.Is(err, billingapi.ErrInsufficientCredits) {
+	if _, err := g.graph.Billing.AdminResolve(ctx, g.admin.UserID, order.ID, "settle", 201, "above limit"); !errors.Is(err, billingapi.ErrInsufficientCredits) {
 		t.Fatalf("declared above limit err = %v, want ErrInsufficientCredits", err)
 	}
 	status, actual, refunded, usage := declaredOrderRow(t, g, order.ID)
@@ -590,18 +589,18 @@ func TestAdminResolveDeclaredSettle_AboveLimitRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("account: %v", err)
 	}
-	if account.AvailableMicrocredits.Int64() != 1_000_000-500 || account.ReservedMicrocredits.Int64() != 500 {
-		t.Fatalf("account after refused declared settle = %s/%s, want %d/500",
-			account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String(), 1_000_000-500)
+	if account.AvailableMicrocredits != 1_000_000-500 || account.ReservedMicrocredits != 500 {
+		t.Fatalf("account after refused declared settle = %d/%d, want %d/500",
+			account.AvailableMicrocredits, account.ReservedMicrocredits, 1_000_000-500)
 	}
 	if _, total, err := g.graph.Billing.Ledger(ctx, g.user.UserID, "", 100, 0); err != nil || total != 2 {
 		t.Fatalf("ledger after refused declared settle = %d, err %v; want grant + reserve only", total, err)
 	}
-	settled, err := g.graph.Billing.AdminResolve(ctx, g.admin.UserID, order.ID, "settle", *big.NewInt(200), "at the limit")
+	settled, err := g.graph.Billing.AdminResolve(ctx, g.admin.UserID, order.ID, "settle", 200, "at the limit")
 	if err != nil {
 		t.Fatalf("declared settle at the limit: %v", err)
 	}
-	if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 200 || settled.RefundedMicrocredits.Int64() != 300 || settled.UsageAvailable {
+	if settled.Status != "settled" || settled.ActualMicrocredits != 200 || settled.RefundedMicrocredits != 300 || settled.UsageAvailable {
 		t.Fatalf("settled at limit = %+v, want settled 200/refunded 300/usage unavailable", settled)
 	}
 }
@@ -614,7 +613,7 @@ func TestAdminResolveDeclaredSettle_LegacyTokenOverrideAllowed(t *testing.T) {
 	g := newDeclaredSettleGraph(t)
 	ctx := context.Background()
 	order := reserveDeclaredOrder(t, g, "declared-legacy", 500, func(req *billingapi.ReserveRequest) {
-		req.OutputTokenPriceMicrocredits = *big.NewInt(1)
+		req.OutputTokenPriceMicrocredits = 1
 	})
 	// Make the row look like a pre-00006 token order: usage is unknown.
 	if _, err := g.db.ExecContext(ctx, `UPDATE billing_orders SET usage_available = FALSE WHERE id = ?`, order.ID); err != nil {
@@ -631,11 +630,11 @@ func TestAdminResolveDeclaredSettle_LegacyTokenOverrideAllowed(t *testing.T) {
 		t.Fatalf("ledger after refused legacy usage settle = %d, err %v; want grant + reserve only", total, err)
 	}
 	// The operator-declared override is explicitly allowed for the same row.
-	settled, err := g.graph.Billing.AdminResolve(ctx, g.admin.UserID, order.ID, "settle", *big.NewInt(200), "legacy override")
+	settled, err := g.graph.Billing.AdminResolve(ctx, g.admin.UserID, order.ID, "settle", 200, "legacy override")
 	if err != nil {
 		t.Fatalf("admin declared settle on legacy row: %v", err)
 	}
-	if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 200 || settled.RefundedMicrocredits.Int64() != 300 || settled.UsageAvailable {
+	if settled.Status != "settled" || settled.ActualMicrocredits != 200 || settled.RefundedMicrocredits != 300 || settled.UsageAvailable {
 		t.Fatalf("legacy override settled = %+v, want settled 200/refunded 300/usage unavailable", settled)
 	}
 	status, actual, refunded, usage := declaredOrderRow(t, g, order.ID)
@@ -651,7 +650,7 @@ func TestAdminResolveDeclaredSettle_ReplayIsIdempotent(t *testing.T) {
 	g := newDeclaredSettleGraph(t)
 	ctx := context.Background()
 	order := reserveDeclaredOrder(t, g, "declared-replay", 500, nil)
-	first, err := g.graph.Billing.AdminResolve(ctx, g.admin.UserID, order.ID, "settle", *big.NewInt(200), "first")
+	first, err := g.graph.Billing.AdminResolve(ctx, g.admin.UserID, order.ID, "settle", 200, "first")
 	if err != nil {
 		t.Fatalf("first declared settle: %v", err)
 	}
@@ -663,11 +662,11 @@ func TestAdminResolveDeclaredSettle_ReplayIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("account after first: %v", err)
 	}
-	second, err := g.graph.Billing.AdminResolve(ctx, g.admin.UserID, order.ID, "settle", *big.NewInt(200), "replay")
+	second, err := g.graph.Billing.AdminResolve(ctx, g.admin.UserID, order.ID, "settle", 200, "replay")
 	if err != nil {
 		t.Fatalf("declared replay: %v", err)
 	}
-	if second.Status != "settled" || second.ActualMicrocredits.Int64() != 200 || second.RefundedMicrocredits.Int64() != 300 || second.UsageAvailable {
+	if second.Status != "settled" || second.ActualMicrocredits != 200 || second.RefundedMicrocredits != 300 || second.UsageAvailable {
 		t.Fatalf("declared replay = %+v, want the stored settled row", second)
 	}
 	if !second.UpdatedAt.Equal(first.UpdatedAt) || !second.SettledAt.Equal(first.SettledAt) {
@@ -681,14 +680,14 @@ func TestAdminResolveDeclaredSettle_ReplayIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("account after replay: %v", err)
 	}
-	if account.AvailableMicrocredits.Cmp(&accountAfterFirst.AvailableMicrocredits) != 0 ||
-		account.ReservedMicrocredits.Cmp(&accountAfterFirst.ReservedMicrocredits) != 0 {
-		t.Fatalf("declared replay moved the balance: %s/%s -> %s/%s",
-			accountAfterFirst.AvailableMicrocredits.String(), accountAfterFirst.ReservedMicrocredits.String(),
-			account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String())
+	if account.AvailableMicrocredits != accountAfterFirst.AvailableMicrocredits ||
+		account.ReservedMicrocredits != accountAfterFirst.ReservedMicrocredits {
+		t.Fatalf("declared replay moved the balance: %d/%d -> %d/%d",
+			accountAfterFirst.AvailableMicrocredits, accountAfterFirst.ReservedMicrocredits,
+			account.AvailableMicrocredits, account.ReservedMicrocredits)
 	}
 	// A different declared amount after settled is illegal.
-	if _, err := g.graph.Billing.AdminResolve(ctx, g.admin.UserID, order.ID, "settle", *big.NewInt(250), "different"); !errors.Is(err, billingapi.ErrIllegalTransition) {
+	if _, err := g.graph.Billing.AdminResolve(ctx, g.admin.UserID, order.ID, "settle", 250, "different"); !errors.Is(err, billingapi.ErrIllegalTransition) {
 		t.Fatalf("different declared replay err = %v, want ErrIllegalTransition", err)
 	}
 }
@@ -729,15 +728,15 @@ func TestBillingSurfaces_AdminResolveSettleKeepsDeclaredAmount(t *testing.T) {
 		t.Fatalf("account: %v", err)
 	}
 	// 1,000,000 seeded - 100,000 hold + 60,000 refund = 960,000 available, 0 reserved.
-	if account.AvailableMicrocredits.Int64() != 960_000 || account.ReservedMicrocredits.Int64() != 0 {
-		t.Fatalf("account = %s/%s, want 960000/0", account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String())
+	if account.AvailableMicrocredits != 960_000 || account.ReservedMicrocredits != 0 {
+		t.Fatalf("account = %d/%d, want 960000/0", account.AvailableMicrocredits, account.ReservedMicrocredits)
 	}
 	settles := orderLedgerEntries(t, g, "order_settle")
-	if len(settles) != 1 || settles[0].AmountMicrocredits.Int64() != 40000 || settles[0].ActorUserID != g.admin.UserID {
+	if len(settles) != 1 || settles[0].AmountMicrocredits != 40000 || settles[0].ActorUserID != g.admin.UserID {
 		t.Fatalf("order_settle entries = %+v, want one 40000 row by the admin", settles)
 	}
 	refunds := orderLedgerEntries(t, g, "order_refund")
-	if len(refunds) != 1 || refunds[0].AmountMicrocredits.Int64() != 60000 ||
+	if len(refunds) != 1 || refunds[0].AmountMicrocredits != 60000 ||
 		refunds[0].ReferenceKey != "order:"+order.ID+":settle-refund" || refunds[0].ActorUserID != g.admin.UserID {
 		t.Fatalf("order_refund entries = %+v, want one 60000 settle-refund row by the admin", refunds)
 	}

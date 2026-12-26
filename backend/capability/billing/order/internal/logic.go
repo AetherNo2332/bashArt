@@ -1,12 +1,13 @@
 // Package internal holds the order state machine: the legal transition matrix,
 // the two money ceilings, the operations clocks and the ledger deltas of one
-// order movement. Pure functions only — the facade owns the ports.
+// order movement. Pure functions only — the facade owns the ports. Money is
+// int64 microcredits; arithmetic that can overflow is checked for fail-closed
+// bounds using the pricing facade's shared checked helpers.
 package internal
 
 import (
 	"errors"
 	"fmt"
-	"math/big"
 	"strings"
 	"time"
 
@@ -124,7 +125,7 @@ func Stale(order api.Order, now time.Time, thresholds api.Thresholds) bool {
 }
 
 // ValidateReserve checks the reserve request before any row is written.
-func ValidateReserve(userID, capability, idempotencyKey string, amount big.Int, chargeLimitSet bool, chargeLimit big.Int) error {
+func ValidateReserve(userID, capability, idempotencyKey string, amount int64, chargeLimitSet bool, chargeLimit int64) error {
 	switch {
 	case userID == "":
 		return Invalid("order: user_id is required")
@@ -132,9 +133,9 @@ func ValidateReserve(userID, capability, idempotencyKey string, amount big.Int, 
 		return Invalid("order: capability is required")
 	case idempotencyKey == "":
 		return Invalid("order: idempotency_key is required")
-	case amount.Sign() <= 0:
+	case amount <= 0:
 		return Invalid("order: reserved amount must be positive")
-	case chargeLimitSet && chargeLimit.Sign() <= 0:
+	case chargeLimitSet && chargeLimit <= 0:
 		return Invalid("order: charge limit must be positive when it is set")
 	}
 	return nil
@@ -144,17 +145,17 @@ func ValidateReserve(userID, capability, idempotencyKey string, amount big.Int, 
 // (AdminResolve): the held amount and, when configured, the charge limit.
 // Usage-based settlements use PlanSettle, whose token mode may supplement above
 // the hold and truncate at the charge limit instead.
-func CheckSettle(order api.Order, actual big.Int) error {
-	if actual.Sign() < 0 {
+func CheckSettle(order api.Order, actual int64) error {
+	if actual < 0 {
 		return Invalid("order: settled amount must be >= 0")
 	}
-	if actual.Cmp(&order.ReservedMicrocredits) > 0 {
-		return Insufficient("order: settled %s is above the held %s of %s",
-			actual.String(), order.ReservedMicrocredits.String(), order.ID)
+	if actual > order.ReservedMicrocredits {
+		return Insufficient("order: settled %d is above the held %d of %s",
+			actual, order.ReservedMicrocredits, order.ID)
 	}
-	if order.ChargeLimitSet && actual.Cmp(&order.ChargeLimitMicrocredits) > 0 {
-		return Insufficient("order: settled %s is above the charge limit %s of %s",
-			actual.String(), order.ChargeLimitMicrocredits.String(), order.ID)
+	if order.ChargeLimitSet && actual > order.ChargeLimitMicrocredits {
+		return Insufficient("order: settled %d is above the charge limit %d of %s",
+			actual, order.ChargeLimitMicrocredits, order.ID)
 	}
 	return nil
 }
@@ -163,24 +164,30 @@ func CheckSettle(order api.Order, actual big.Int) error {
 // remaining hold R-A-F in one movement. A smaller amount is a partial refund
 // and is refused with ErrInvalidRequest; a larger amount exceeds the remainder
 // and is refused with ErrRefundExceeds. Both leave the order untouched.
-func CheckRefund(order api.Order, amount big.Int) error {
-	cap := new(big.Int).Sub(&order.ReservedMicrocredits, &order.ActualMicrocredits)
-	cap.Sub(cap, &order.RefundedMicrocredits)
+func CheckRefund(order api.Order, amount int64) error {
+	remaining := order.ReservedMicrocredits - order.ActualMicrocredits - order.RefundedMicrocredits
 	// A supplement-settled order can have A > R; the clamp keeps a negative
 	// remainder from turning into an accidental credit. In-flight orders always
 	// have A = F = 0, so their whole hold is the remainder.
-	if cap.Sign() < 0 {
-		cap.SetInt64(0)
+	if remaining < 0 {
+		remaining = 0
 	}
-	if amount.Cmp(cap) > 0 {
-		return RefundExceeds("order: refund %s is above the remaining %s of %s",
-			amount.String(), cap.String(), order.ID)
+	if amount > remaining {
+		return RefundExceeds("order: refund %d is above the remaining %d of %s",
+			amount, remaining, order.ID)
 	}
-	if amount.Cmp(cap) < 0 {
-		return Invalid("order: partial refunds are not supported: %s is below the whole remaining %s of %s",
-			amount.String(), cap.String(), order.ID)
+	if amount < remaining {
+		return Invalid("order: partial refunds are not supported: %d is below the whole remaining %d of %s",
+			amount, remaining, order.ID)
 	}
 	return nil
+}
+
+// AddChecked sums two microcredit balances with the shared fail-closed int64
+// bound check. The facade delegates here so it never takes a sibling pricing
+// import; internal may import pricing.
+func AddChecked(a, b int64) (int64, error) {
+	return pricing.CheckedAdd(a, b)
 }
 
 // SettleMovement is the complete money outcome of one settlement:
@@ -194,29 +201,29 @@ func CheckRefund(order api.Order, amount big.Int) error {
 // The order_settle row plus, when Refund > 0, the order_refund row always
 // release the whole hold: ReservedDelta - Refund == -R.
 type SettleMovement struct {
-	Actual         big.Int
-	Refund         big.Int
-	Supplement     big.Int
-	AvailableDelta big.Int
-	ReservedDelta  big.Int
+	Actual         int64
+	Refund         int64
+	Supplement     int64
+	AvailableDelta int64
+	ReservedDelta  int64
 }
 
 // movementFor derives the money split from a hold and a settled actual. It is
 // the single place where min/max(A, R) is decided.
-func movementFor(reserved, actual big.Int) SettleMovement {
+func movementFor(reserved, actual int64) SettleMovement {
 	var out SettleMovement
-	out.Actual.Set(&actual)
-	switch actual.Cmp(&reserved) {
-	case -1:
-		out.Refund.Sub(&reserved, &actual)
-		out.ReservedDelta.Neg(&actual)
-	case 0:
-		out.ReservedDelta.Neg(&actual)
-	case 1:
-		out.Supplement.Sub(&actual, &reserved)
-		out.ReservedDelta.Neg(&reserved)
+	out.Actual = actual
+	switch {
+	case actual < reserved:
+		out.Refund = reserved - actual
+		out.ReservedDelta = -actual
+	case actual == reserved:
+		out.ReservedDelta = -actual
+	default:
+		out.Supplement = actual - reserved
+		out.ReservedDelta = -reserved
 	}
-	out.AvailableDelta.Neg(&out.Supplement)
+	out.AvailableDelta = -out.Supplement
 	return out
 }
 
@@ -256,7 +263,7 @@ func NormalizeMultiplier(bps int64) (int64, error) {
 //
 //   - token: text is four-tier (output + billable input + cached + cache-write),
 //     video is output-only; the total is multiplied by multiplierBPS/10000 with
-//     one big.Int floor. ChargeLimitSet && actual > limit truncates to limit.
+//     one floor division. ChargeLimitSet && actual > limit truncates to limit.
 //   - per_second: ceil(ActualDurationMillis/1000) * UnitPrice * bps/10000;
 //     ChargeLimitSet && actual > limit is a "requires review" error.
 //   - fixed: actual = Reserved; ChargeLimitSet && actual > limit is an error.
@@ -280,7 +287,7 @@ func PlanSettle(order api.Order, req api.SettleRequest) (SettleMovement, error) 
 	if mode == "" {
 		mode = BillingModeToken
 	}
-	var actual big.Int
+	var actual int64
 	switch mode {
 	case BillingModeToken:
 		if !order.UsageAvailable {
@@ -291,22 +298,26 @@ func PlanSettle(order api.Order, req api.SettleRequest) (SettleMovement, error) 
 			// frozen price. A zero tier price is a missing price, not a free
 			// tier: settling it would charge zero silently.
 			billableInput := req.InputTokens - req.CachedTokens - req.CacheWriteTokens
-			if billableInput > 0 && order.InputTokenPriceMicrocredits.Sign() <= 0 {
+			if billableInput > 0 && order.InputTokenPriceMicrocredits <= 0 {
 				return SettleMovement{}, Invalid("order: input token usage has no frozen input token price")
 			}
-			if req.CachedTokens > 0 && order.CachedTokenPriceMicrocredits.Sign() <= 0 {
+			if req.CachedTokens > 0 && order.CachedTokenPriceMicrocredits <= 0 {
 				return SettleMovement{}, Invalid("order: cached token usage has no frozen cached token price")
 			}
-			if req.CacheWriteTokens > 0 && order.CacheWriteTokenPriceMicrocredits.Sign() <= 0 {
+			if req.CacheWriteTokens > 0 && order.CacheWriteTokenPriceMicrocredits <= 0 {
 				return SettleMovement{}, Invalid("order: cache-write token usage has no frozen cache-write token price")
 			}
 		}
-		if req.OutputTokens > 0 && order.OutputTokenPriceMicrocredits.Sign() <= 0 {
+		if req.OutputTokens > 0 && order.OutputTokenPriceMicrocredits <= 0 {
 			return SettleMovement{}, Invalid("order: output token usage has no frozen output token price")
 		}
-		actual = tokenUsageCost(order, req)
-		if order.ChargeLimitSet && actual.Cmp(&order.ChargeLimitMicrocredits) > 0 {
-			actual.Set(&order.ChargeLimitMicrocredits)
+		cost, err := tokenUsageCost(order, req)
+		if err != nil {
+			return SettleMovement{}, err
+		}
+		actual = cost
+		if order.ChargeLimitSet && actual > order.ChargeLimitMicrocredits {
+			actual = order.ChargeLimitMicrocredits
 		}
 	case BillingModePerSecond:
 		if req.ActualDurationMillis <= 0 {
@@ -316,22 +327,28 @@ func PlanSettle(order api.Order, req api.SettleRequest) (SettleMovement, error) 
 		// and rounds up instead of adding 999, so a duration near MaxInt64
 		// cannot overflow into a negative "seconds" value.
 		seconds := pricing.CeilSeconds(req.ActualDurationMillis)
-		raw := new(big.Int).Mul(&order.UnitPriceMicrocredits, big.NewInt(seconds))
-		actual = applyMultiplier(*raw, order.MultiplierBPS)
-		if order.ChargeLimitSet && actual.Cmp(&order.ChargeLimitMicrocredits) > 0 {
-			return SettleMovement{}, Insufficient("order: per_second settlement %s is above the charge limit %s of %s; requires review",
-				actual.String(), order.ChargeLimitMicrocredits.String(), order.ID)
+		raw, err := pricing.CheckedMul(order.UnitPriceMicrocredits, seconds)
+		if err != nil {
+			return SettleMovement{}, err
+		}
+		actual, err = pricing.ApplyMultiplier(raw, order.MultiplierBPS)
+		if err != nil {
+			return SettleMovement{}, err
+		}
+		if order.ChargeLimitSet && actual > order.ChargeLimitMicrocredits {
+			return SettleMovement{}, Insufficient("order: per_second settlement %d is above the charge limit %d of %s; requires review",
+				actual, order.ChargeLimitMicrocredits, order.ID)
 		}
 	case BillingModeFixed:
-		actual.Set(&order.ReservedMicrocredits)
-		if order.ChargeLimitSet && actual.Cmp(&order.ChargeLimitMicrocredits) > 0 {
-			return SettleMovement{}, Insufficient("order: fixed settlement %s is above the charge limit %s of %s; requires review",
-				actual.String(), order.ChargeLimitMicrocredits.String(), order.ID)
+		actual = order.ReservedMicrocredits
+		if order.ChargeLimitSet && actual > order.ChargeLimitMicrocredits {
+			return SettleMovement{}, Insufficient("order: fixed settlement %d is above the charge limit %d of %s; requires review",
+				actual, order.ChargeLimitMicrocredits, order.ID)
 		}
 	default:
 		return SettleMovement{}, Invalid("order: unknown billing mode %q", mode)
 	}
-	if actual.Sign() < 0 {
+	if actual < 0 {
 		return SettleMovement{}, Invalid("order: settled amount must be >= 0")
 	}
 	return movementFor(order.ReservedMicrocredits, actual), nil
@@ -346,7 +363,7 @@ func PlanSettle(order api.Order, req api.SettleRequest) (SettleMovement, error) 
 // through PlanSettle. The declared amount must still fit the hold and the
 // charge limit (CheckSettle; no supplement above the hold), and the difference
 // to the hold is refunded exactly like a usage settlement.
-func PlanDeclaredSettle(order api.Order, actual big.Int) (SettleMovement, error) {
+func PlanDeclaredSettle(order api.Order, actual int64) (SettleMovement, error) {
 	if err := CheckSettle(order, actual); err != nil {
 		return SettleMovement{}, err
 	}
@@ -392,14 +409,15 @@ func ValidateSnapshot(order api.Order) error {
 	if order.MultiplierBPS > pricing.MaxMultiplierBPS {
 		return Invalid("order: multiplier_bps %d is above the %d ceiling", order.MultiplierBPS, pricing.MaxMultiplierBPS)
 	}
-	for _, price := range []*big.Int{
-		&order.InputTokenPriceMicrocredits,
-		&order.OutputTokenPriceMicrocredits,
-		&order.CachedTokenPriceMicrocredits,
-		&order.CacheWriteTokenPriceMicrocredits,
-		&order.UnitPriceMicrocredits,
-	} {
-		if price.Sign() < 0 {
+	prices := []int64{
+		order.InputTokenPriceMicrocredits,
+		order.OutputTokenPriceMicrocredits,
+		order.CachedTokenPriceMicrocredits,
+		order.CacheWriteTokenPriceMicrocredits,
+		order.UnitPriceMicrocredits,
+	}
+	for _, price := range prices {
+		if price < 0 {
 			return Invalid("order: price snapshot contains a negative value")
 		}
 	}
@@ -408,49 +426,55 @@ func ValidateSnapshot(order api.Order) error {
 
 // tokenUsageCost is the token formula before any charge-limit clamp. Video
 // bills output tokens only; every other capability uses all four tiers with the
-// billable input floored at zero.
-func tokenUsageCost(order api.Order, req api.SettleRequest) big.Int {
-	var raw *big.Int
+// billable input floored at zero. Multiplication and summation are checked for
+// int64 overflow.
+func tokenUsageCost(order api.Order, req api.SettleRequest) (int64, error) {
+	var raw int64
+	addLine := func(quantity, unit int64) error {
+		line, err := pricing.CheckedMul(quantity, unit)
+		if err != nil {
+			return err
+		}
+		next, err := pricing.CheckedAdd(raw, line)
+		if err != nil {
+			return err
+		}
+		raw = next
+		return nil
+	}
 	if order.Capability == "video" {
-		raw = new(big.Int).Mul(big.NewInt(req.OutputTokens), &order.OutputTokenPriceMicrocredits)
+		if err := addLine(req.OutputTokens, order.OutputTokenPriceMicrocredits); err != nil {
+			return 0, err
+		}
 	} else {
 		billableInput := req.InputTokens - req.CachedTokens - req.CacheWriteTokens
 		if billableInput < 0 {
 			billableInput = 0
 		}
-		raw = new(big.Int)
-		raw.Add(raw, new(big.Int).Mul(big.NewInt(req.OutputTokens), &order.OutputTokenPriceMicrocredits))
-		raw.Add(raw, new(big.Int).Mul(big.NewInt(billableInput), &order.InputTokenPriceMicrocredits))
-		raw.Add(raw, new(big.Int).Mul(big.NewInt(req.CachedTokens), &order.CachedTokenPriceMicrocredits))
-		raw.Add(raw, new(big.Int).Mul(big.NewInt(req.CacheWriteTokens), &order.CacheWriteTokenPriceMicrocredits))
+		if err := addLine(req.OutputTokens, order.OutputTokenPriceMicrocredits); err != nil {
+			return 0, err
+		}
+		if err := addLine(billableInput, order.InputTokenPriceMicrocredits); err != nil {
+			return 0, err
+		}
+		if err := addLine(req.CachedTokens, order.CachedTokenPriceMicrocredits); err != nil {
+			return 0, err
+		}
+		if err := addLine(req.CacheWriteTokens, order.CacheWriteTokenPriceMicrocredits); err != nil {
+			return 0, err
+		}
 	}
-	return applyMultiplier(*raw, order.MultiplierBPS)
-}
-
-// applyMultiplier applies basis points with the same floor convention as the
-// pricing quoter: zero means 1.0x and the product is divided once.
-func applyMultiplier(amount big.Int, bps int64) big.Int {
-	if bps == 0 {
-		bps = pricing.DefaultMultiplierBPS
-	}
-	out := new(big.Int).Mul(&amount, big.NewInt(bps))
-	return *out.Quo(out, big.NewInt(pricing.BasisPointsDenominator))
+	return pricing.ApplyMultiplier(raw, order.MultiplierBPS)
 }
 
 // ReserveDeltas is the hold movement: available -R, reserved +R.
-func ReserveDeltas(amount big.Int) (big.Int, big.Int) {
-	var available, reserved big.Int
-	available.Neg(&amount)
-	reserved.Set(&amount)
-	return available, reserved
+func ReserveDeltas(amount int64) (int64, int64) {
+	return -amount, amount
 }
 
 // RefundDeltas is the release movement: reserved -X, available +X.
-func RefundDeltas(amount big.Int) (big.Int, big.Int) {
-	var available, reserved big.Int
-	available.Set(&amount)
-	reserved.Neg(&amount)
-	return available, reserved
+func RefundDeltas(amount int64) (int64, int64) {
+	return amount, -amount
 }
 
 // Reference is the unique ledger reference key of one order movement.

@@ -4,7 +4,6 @@ package api
 
 import (
 	"context"
-	"math/big"
 	"time"
 )
 
@@ -14,10 +13,10 @@ import (
 // is the sum of commission amounts. The base order amount lives in payment and
 // is not duplicated here.
 type ReferralStats struct {
-	ReferredCount               int64   `json:"referred_count"`
-	PaidInviteeCount            int64   `json:"paid_invitee_count"`
-	CommissionCount             int64   `json:"commission_count"`
-	TotalCommissionMicrocredits big.Int `json:"total_commission_microcredits"`
+	ReferredCount               int64 `json:"referred_count"`
+	PaidInviteeCount            int64 `json:"paid_invitee_count"`
+	CommissionCount             int64 `json:"commission_count"`
+	TotalCommissionMicrocredits int64 `json:"total_commission_microcredits"`
 	// RechargeAmountCents is the collected principal of the invitee orders,
 	// aggregated from the payment read-only port at read time. It is never
 	// stored in an affiliate-owned column; a missing projection leaves zero.
@@ -43,7 +42,7 @@ type ReferralInvitee struct {
 	ReferredName           string    `json:"referred_name"`
 	CreatedAt              time.Time `json:"created_at"`
 	CommissionCount        int64     `json:"commission_count"`
-	CommissionMicrocredits big.Int   `json:"commission_microcredits"`
+	CommissionMicrocredits int64     `json:"commission_microcredits"`
 }
 
 // ReferralInviteeQuery pages the invitee list. Page is 1-based; a zero Page or

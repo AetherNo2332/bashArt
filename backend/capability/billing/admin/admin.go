@@ -8,7 +8,6 @@ package admin
 import (
 	"context"
 	"errors"
-	"math/big"
 	"strings"
 
 	"bashart/backend/capability/billing/api"
@@ -23,7 +22,7 @@ const maxAccounts = 100
 type ledger interface {
 	Account(ctx context.Context, userID string) (api.Account, error)
 	TotalsByUserIDs(ctx context.Context, userIDs []string) (map[string]api.AdminUserTotals, error)
-	TotalAvailableMicrocredits(ctx context.Context) (big.Int, error)
+	TotalAvailableMicrocredits(ctx context.Context) (int64, error)
 }
 
 // Deps is the admin facade's dependency statement.
@@ -106,13 +105,13 @@ func (t *T) Totals(ctx context.Context, userIDs []string) (map[string]api.AdminU
 // all users, aggregated from the account rows on read. Reserved credits are
 // excluded. A not-found / empty account set yields zero; any other ledger
 // failure is classified as ClassUnavailable.
-func (t *T) OverviewTotal(ctx context.Context) (big.Int, error) {
+func (t *T) OverviewTotal(ctx context.Context) (int64, error) {
 	total, err := t.ledger.TotalAvailableMicrocredits(ctx)
 	if err != nil {
 		if errors.Is(err, api.ErrNotFound) || errclass.Is(err, errclass.ClassNotFound) {
-			return big.Int{}, nil
+			return 0, nil
 		}
-		return big.Int{}, errclass.Wrap(errclass.ClassUnavailable, "billing.store", "billing admin overview total unavailable", err)
+		return 0, errclass.Wrap(errclass.ClassUnavailable, "billing.store", "billing admin overview total unavailable", err)
 	}
 	return total, nil
 }

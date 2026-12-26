@@ -8,7 +8,7 @@ import (
 	"context"
 
 	"bashart/backend/capability/payment/api"
-	"bashart/backend/capability/payment/store/internal/query"
+	"bashart/backend/capability/payment/store/internal/money"
 	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 )
@@ -16,7 +16,7 @@ import (
 // Create stores a new product with the caller-supplied identity. The optional
 // then callback runs inside the same transaction as the insert.
 func (s *S) CreateProduct(ctx context.Context, product api.Product, then func(tx.Tx) error) (api.Product, error) {
-	credited, err := productMoney(product)
+	credited, err := money.Encode(product.Microcredits)
 	if err != nil {
 		return api.Product{}, err
 	}
@@ -43,7 +43,7 @@ func (s *S) CreateProduct(ctx context.Context, product api.Product, then func(tx
 // Update replaces an existing product by id. A missing id is ErrNotFound. The
 // governance callback rides the same transaction as the conditional update.
 func (s *S) UpdateProduct(ctx context.Context, product api.Product, then func(tx.Tx) error) (api.Product, error) {
-	credited, err := productMoney(product)
+	credited, err := money.Encode(product.Microcredits)
 	if err != nil {
 		return api.Product{}, err
 	}
@@ -107,11 +107,6 @@ func (s *S) ActivateProduct(ctx context.Context, id string, active bool, then fu
 	return stored, nil
 }
 
-// productMoney encodes the microcredit value for the product's BIGINT column.
-func productMoney(product api.Product) (int64, error) {
-	return query.Money(product.Microcredits)
-}
-
 // scanProduct decodes the product column list on an open cursor without
 // closing it, so the single-product read and the paged list share one scan.
 func scanProduct(rows tx.Rows) (api.Product, error) {
@@ -125,7 +120,7 @@ func scanProduct(rows tx.Rows) (api.Product, error) {
 		&product.Kind, &product.DurationMode, &product.StorageBytes, &product.StorageDays, &product.PerUserLimit); err != nil {
 		return api.Product{}, err
 	}
-	product.Microcredits = query.FromInt64(credited)
+	product.Microcredits = credited
 	product.Active = active
 	return product, nil
 }

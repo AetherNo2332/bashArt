@@ -6,52 +6,30 @@
 package query
 
 import (
-	"fmt"
-	"math/big"
-
 	"bashart/backend/foundation/sqltext"
 )
 
-// Money encodes a microcredit amount for a BIGINT column. The capability is
-// big.Int internally; the schema is BIGINT, so an amount that does not fit is a
-// programming error rather than a silent truncation.
-func Money(amount big.Int) (int64, error) {
-	if !amount.IsInt64() {
-		return 0, fmt.Errorf("billing/store: amount %s does not fit in BIGINT", amount.String())
-	}
-	return amount.Int64(), nil
+// Money encodes a microcredit amount for a BIGINT column. The schema is BIGINT;
+// the value is already int64 at this boundary, so the helper is a pass-through.
+func Money(amount int64) (int64, error) {
+	return amount, nil
 }
 
 // FromInt64 decodes a stored amount.
-func FromInt64(value int64) big.Int {
-	var out big.Int
-	out.SetInt64(value)
-	return out
+func FromInt64(value int64) int64 {
+	return value
 }
 
 // MoneyPtr encodes a nullable microcredit amount for a BIGINT NULL column. A
-// nil amount means the line is unknown (not configured) and binds NULL; a
-// non-nil amount that does not fit BIGINT is a programming error rather than a
-// silent truncation.
-func MoneyPtr(amount *big.Int) (*int64, error) {
-	if amount == nil {
-		return nil, nil
-	}
-	if !amount.IsInt64() {
-		return nil, fmt.Errorf("billing/store: amount %s does not fit in BIGINT", amount.String())
-	}
-	value := amount.Int64()
-	return &value, nil
+// nil amount means the line is unknown (not configured) and binds NULL.
+func MoneyPtr(amount *int64) (*int64, error) {
+	return amount, nil
 }
 
 // FromInt64Ptr decodes a nullable stored amount. A nil stored pointer means
-// the line is unknown and maps to a nil *big.Int, never to a zero amount.
-func FromInt64Ptr(value *int64) *big.Int {
-	if value == nil {
-		return nil
-	}
-	out := new(big.Int).SetInt64(*value)
-	return out
+// the line is unknown and maps to a nil *int64, never to a zero amount.
+func FromInt64Ptr(value *int64) *int64 {
+	return value
 }
 
 // In builds an `IN (?, ?, ...)` clause. An empty list yields a clause that

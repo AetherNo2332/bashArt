@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math/big"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -381,7 +380,7 @@ func TestWorkbench_RealHTTP_SQLite_EndToEnd(t *testing.T) {
 	}
 	apiClient.do(t, http.MethodPost, "/billing/redeem",
 		map[string]any{"code": redeemBatch.Batch.Codes[0]}, http.StatusOK)
-	if account, err := graph.Slice1.Billing.Account(ctx, adminID); err != nil || account.AvailableMicrocredits.Cmp(big.NewInt(1_000_000)) != 0 {
+	if account, err := graph.Slice1.Billing.Account(ctx, adminID); err != nil || account.AvailableMicrocredits != 1_000_000 {
 		t.Fatalf("account after redeem=%+v err=%v", account, err)
 	}
 	apiClient.do(t, http.MethodGet, "/billing/account", nil, http.StatusOK)
@@ -399,7 +398,7 @@ func TestWorkbench_RealHTTP_SQLite_EndToEnd(t *testing.T) {
 		t.Fatalf("QuoteTask = %+v err=%v", quote, err)
 	}
 	videoCharge := quote.AmountMicrocredits
-	if account, _ := graph.Slice1.Billing.Account(ctx, adminID); account.ReservedMicrocredits.Sign() != 0 {
+	if account, _ := graph.Slice1.Billing.Account(ctx, adminID); account.ReservedMicrocredits != 0 {
 		t.Fatalf("QuoteTask wrote a reservation: %+v", account)
 	}
 
@@ -551,13 +550,13 @@ func TestWorkbench_RealHTTP_SQLite_EndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantSpent := int64(2000) + videoCharge
-	if accountAfter.ReservedMicrocredits.Sign() != 0 ||
-		accountAfter.AvailableMicrocredits.Cmp(new(big.Int).Sub(&accountBefore.AvailableMicrocredits, big.NewInt(videoCharge))) != 0 {
+	if accountAfter.ReservedMicrocredits != 0 ||
+		accountAfter.AvailableMicrocredits != accountBefore.AvailableMicrocredits-videoCharge {
 		// Before the refund, the failed hold is still reserved: after refund its
 		// full amount comes back to available and reserved reaches zero.
-		wantAvailable := new(big.Int).Sub(big.NewInt(1_000_000), big.NewInt(wantSpent))
-		if accountAfter.AvailableMicrocredits.Cmp(wantAvailable) != 0 {
-			t.Fatalf("account after refund=%+v want available %s", accountAfter, wantAvailable)
+		wantAvailable := int64(1_000_000) - wantSpent
+		if accountAfter.AvailableMicrocredits != wantAvailable {
+			t.Fatalf("account after refund=%+v want available %d", accountAfter, wantAvailable)
 		}
 	}
 	applied, err = graph.Worker.ProcessRefunds(ctx)
@@ -565,8 +564,8 @@ func TestWorkbench_RealHTTP_SQLite_EndToEnd(t *testing.T) {
 		t.Fatalf("second refund scan over-refunded: applied=%d err=%v", applied, err)
 	}
 	accountAgain, _ := graph.Slice1.Billing.Account(ctx, adminID)
-	if accountAgain.AvailableMicrocredits.Cmp(&accountAfter.AvailableMicrocredits) != 0 ||
-		accountAgain.ReservedMicrocredits.Cmp(&accountAfter.ReservedMicrocredits) != 0 {
+	if accountAgain.AvailableMicrocredits != accountAfter.AvailableMicrocredits ||
+		accountAgain.ReservedMicrocredits != accountAfter.ReservedMicrocredits {
 		t.Fatalf("second refund scan moved money: before=%+v after=%+v", accountAfter, accountAgain)
 	}
 
@@ -610,8 +609,8 @@ func TestWorkbench_RealHTTP_SQLite_EndToEnd(t *testing.T) {
 	// Final cross-check: snapshot billing is the durable billing order.
 	orderRead, err := graph.Slice1.Billing.Order(ctx, videoSnapshot.Billing.OrderID)
 	if err != nil || orderRead.Status != "settled" ||
-		orderRead.ActualMicrocredits.Int64() != videoCharge ||
-		orderRead.ReservedMicrocredits.Int64() != videoCharge {
+		orderRead.ActualMicrocredits != videoCharge ||
+		orderRead.ReservedMicrocredits != videoCharge {
 		t.Fatalf("durable order disagrees with snapshot: order=%+v err=%v", orderRead, err)
 	}
 	_ = imageModel
@@ -919,16 +918,16 @@ func TestWorkbench_SQLite_CostSnapshotWiring(t *testing.T) {
 	if costOrder.Quantity != 2 || costOrder.ActualQuantity != 2 {
 		t.Fatalf("cost order quantities = reserve %d actual %d, want 2/2", costOrder.Quantity, costOrder.ActualQuantity)
 	}
-	if costOrder.CostUnitPriceMicrocredits == nil || costOrder.CostUnitPriceMicrocredits.Int64() != 400 ||
-		costOrder.CostInputTokenPriceMicrocredits == nil || costOrder.CostInputTokenPriceMicrocredits.Int64() != 11 ||
-		costOrder.CostOutputTokenPriceMicrocredits == nil || costOrder.CostOutputTokenPriceMicrocredits.Int64() != 22 ||
-		costOrder.CostCachedTokenPriceMicrocredits == nil || costOrder.CostCachedTokenPriceMicrocredits.Int64() != 33 ||
-		costOrder.CostCacheWriteTokenPriceMicrocredits == nil || costOrder.CostCacheWriteTokenPriceMicrocredits.Int64() != 44 ||
+	if costOrder.CostUnitPriceMicrocredits == nil || *costOrder.CostUnitPriceMicrocredits != 400 ||
+		costOrder.CostInputTokenPriceMicrocredits == nil || *costOrder.CostInputTokenPriceMicrocredits != 11 ||
+		costOrder.CostOutputTokenPriceMicrocredits == nil || *costOrder.CostOutputTokenPriceMicrocredits != 22 ||
+		costOrder.CostCachedTokenPriceMicrocredits == nil || *costOrder.CostCachedTokenPriceMicrocredits != 33 ||
+		costOrder.CostCacheWriteTokenPriceMicrocredits == nil || *costOrder.CostCacheWriteTokenPriceMicrocredits != 44 ||
 		costOrder.CostCurrency != "CNY" ||
-		costOrder.CostCurrencyRateMicrocredits == nil || costOrder.CostCurrencyRateMicrocredits.Int64() != 1_000_000 {
+		costOrder.CostCurrencyRateMicrocredits == nil || *costOrder.CostCurrencyRateMicrocredits != 1_000_000 {
 		t.Fatalf("cost order snapshot = %+v", costOrder)
 	}
-	if costOrder.CostMicrocredits == nil || costOrder.CostMicrocredits.Int64() != 800 {
+	if costOrder.CostMicrocredits == nil || *costOrder.CostMicrocredits != 800 {
 		t.Fatalf("cost order projected cost = %v, want 800 (actual quantity 2 * unit cost 400)", costOrder.CostMicrocredits)
 	}
 
@@ -956,11 +955,11 @@ func TestWorkbench_SQLite_CostSnapshotWiring(t *testing.T) {
 	if err != nil {
 		t.Fatalf("video order: %v", err)
 	}
-	if videoOrder.CostUnitPriceMicrocredits == nil || videoOrder.CostUnitPriceMicrocredits.Int64() != 6 ||
-		videoOrder.CostInputTokenPriceMicrocredits == nil || videoOrder.CostInputTokenPriceMicrocredits.Int64() != 7 ||
-		videoOrder.CostOutputTokenPriceMicrocredits == nil || videoOrder.CostOutputTokenPriceMicrocredits.Int64() != 8 ||
-		videoOrder.CostCachedTokenPriceMicrocredits == nil || videoOrder.CostCachedTokenPriceMicrocredits.Int64() != 9 ||
-		videoOrder.CostCacheWriteTokenPriceMicrocredits == nil || videoOrder.CostCacheWriteTokenPriceMicrocredits.Int64() != 10 ||
+	if videoOrder.CostUnitPriceMicrocredits == nil || *videoOrder.CostUnitPriceMicrocredits != 6 ||
+		videoOrder.CostInputTokenPriceMicrocredits == nil || *videoOrder.CostInputTokenPriceMicrocredits != 7 ||
+		videoOrder.CostOutputTokenPriceMicrocredits == nil || *videoOrder.CostOutputTokenPriceMicrocredits != 8 ||
+		videoOrder.CostCachedTokenPriceMicrocredits == nil || *videoOrder.CostCachedTokenPriceMicrocredits != 9 ||
+		videoOrder.CostCacheWriteTokenPriceMicrocredits == nil || *videoOrder.CostCacheWriteTokenPriceMicrocredits != 10 ||
 		videoOrder.CostCurrency != "CNY" {
 		t.Fatalf("video order cost snapshot = %+v, want selector-matched cost legs", videoOrder)
 	}

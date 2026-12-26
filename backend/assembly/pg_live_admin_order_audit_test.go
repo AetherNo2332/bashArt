@@ -11,7 +11,6 @@ package assembly_test
 
 import (
 	"context"
-	"math/big"
 	"testing"
 
 	billingapi "bashart/backend/capability/billing/api"
@@ -27,16 +26,16 @@ func pgAdminOrderAuditRows(t *testing.T, g *adminSurfaceGraph, action, orderID s
 func TestPG_Live_AdminOrderAuditSameTx(t *testing.T) {
 	ctx := context.Background()
 	g := newPGGraph(t)
-	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(1_000_000), "seed"); err != nil {
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, 1_000_000, "seed"); err != nil {
 		t.Fatalf("seed grant: %v", err)
 	}
 	reserve := func(key string) billingapi.Order {
 		t.Helper()
 		order, err := g.graph.Billing.AdminReserve(ctx, g.admin.UserID, billingapi.ReserveRequest{
 			UserID: g.user.UserID, Capability: "text", IdempotencyKey: key,
-			Microcredits: *big.NewInt(1000), BillingMode: "token",
-			InputTokenPriceMicrocredits: *big.NewInt(10), OutputTokenPriceMicrocredits: *big.NewInt(20),
-			ChargeLimitSet: true, ChargeLimitMicrocredits: *big.NewInt(500),
+			Microcredits: 1000, BillingMode: "token",
+			InputTokenPriceMicrocredits: 10, OutputTokenPriceMicrocredits: 20,
+			ChargeLimitSet: true, ChargeLimitMicrocredits: 500,
 		})
 		if err != nil {
 			t.Fatalf("admin reserve %s: %v", key, err)
@@ -63,7 +62,7 @@ func TestPG_Live_AdminOrderAuditSameTx(t *testing.T) {
 	if err != nil {
 		t.Fatalf("admin usage settle: %v", err)
 	}
-	if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 80 {
+	if settled.Status != "settled" || settled.ActualMicrocredits != 80 {
 		t.Fatalf("settled order = %+v, want settled actual 80", settled)
 	}
 	if got := pgAdminOrderAuditRows(t, g, "billing.admin_usage_settle", settledOrder.ID); got != 1 {
@@ -78,7 +77,7 @@ func TestPG_Live_AdminOrderAuditSameTx(t *testing.T) {
 
 	// reserve -> refund -> restore: three more audited writes.
 	restoredOrder := reserve("pg-admin-audit-restore")
-	refunded, err := g.graph.Billing.Refund(ctx, restoredOrder.ID, *big.NewInt(1000), g.admin.UserID, "pg admin refund", "pg-admin-refund-key")
+	refunded, err := g.graph.Billing.Refund(ctx, restoredOrder.ID, 1000, g.admin.UserID, "pg admin refund", "pg-admin-refund-key")
 	if err != nil {
 		t.Fatalf("admin refund: %v", err)
 	}
@@ -133,7 +132,7 @@ func TestPG_Live_AdminOrderAuditSameTx(t *testing.T) {
 	// A failed AdminReserve must not leave an order or its hold behind either.
 	if _, err := g.graph.Billing.AdminReserve(ctx, g.admin.UserID, billingapi.ReserveRequest{
 		UserID: g.user.UserID, Capability: "text", IdempotencyKey: "pg-admin-audit-reserve-fail",
-		Microcredits: *big.NewInt(1000),
+		Microcredits: 1000,
 	}); err == nil {
 		t.Fatal("AdminReserve succeeded although the audit INSERT failed")
 	}

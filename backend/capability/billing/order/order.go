@@ -11,7 +11,6 @@ package order
 import (
 	"context"
 	"errors"
-	"math/big"
 	"strings"
 	"time"
 
@@ -111,24 +110,24 @@ type Command struct {
 	// whole-refund key for Kind "refund", and the recovery reference key for
 	// Kind "restore-charge" / "waive".
 	IdempotencyKey                   string
-	Microcredits                     big.Int
+	Microcredits                     int64
 	ChargeLimitSet                   bool
-	ChargeLimitMicrocredits          big.Int
+	ChargeLimitMicrocredits          int64
 	MultiplierBPS                    int64
 	BillingMode                      string
 	PriceTierID                      string
 	PriceTierVersion                 int64
 	UserGroup                        string
 	PriceCurrency                    string
-	CurrencyRateMicrocredits         big.Int
+	CurrencyRateMicrocredits         int64
 	VideoFormulaTokens               int64
 	ReferenceVideoDurationMillis     int64
 	ReferenceVideoPixels             int64
-	InputTokenPriceMicrocredits      big.Int
-	OutputTokenPriceMicrocredits     big.Int
-	CachedTokenPriceMicrocredits     big.Int
-	CacheWriteTokenPriceMicrocredits big.Int
-	UnitPriceMicrocredits            big.Int
+	InputTokenPriceMicrocredits      int64
+	OutputTokenPriceMicrocredits     int64
+	CachedTokenPriceMicrocredits     int64
+	CacheWriteTokenPriceMicrocredits int64
+	UnitPriceMicrocredits            int64
 	// Usage carried by a usage-based settle.
 	InputTokens          int64
 	OutputTokens         int64
@@ -142,7 +141,7 @@ type Command struct {
 	// HasDeclaredActual marks the operator-declared AdminResolve settle path:
 	// the amount in DeclaredActual is used instead of computing from usage.
 	HasDeclaredActual bool
-	DeclaredActual    big.Int
+	DeclaredActual    int64
 	ProviderReqID     string
 	ActorUserID       string
 	Reason            string
@@ -209,7 +208,7 @@ func (t *T) Apply(ctx context.Context, cmd Command) (api.Order, error) {
 // "order:<id>:refund:<key>" and the key is stored on the order, so replaying
 // the same key and amount returns the refunded order without moving money
 // again.
-func (t *T) Refund(ctx context.Context, orderID string, amountMicrocredits big.Int, actorUserID, reason, idempotencyKey string) (api.Order, error) {
+func (t *T) Refund(ctx context.Context, orderID string, amountMicrocredits int64, actorUserID, reason, idempotencyKey string) (api.Order, error) {
 	return t.refund(ctx, Command{
 		Kind:           internal.KindRefund,
 		OrderID:        orderID,
@@ -264,9 +263,9 @@ func (t *T) reserve(ctx context.Context, cmd Command) (api.Order, error) {
 	if err != nil {
 		return api.Order{}, internal.StoreError(err)
 	}
-	if account.AvailableMicrocredits.Cmp(&cmd.Microcredits) < 0 {
-		return api.Order{}, internal.Insufficient("order: available %s is below the requested %s",
-			account.AvailableMicrocredits.String(), cmd.Microcredits.String())
+	if account.AvailableMicrocredits < cmd.Microcredits {
+		return api.Order{}, internal.Insufficient("order: available %d is below the requested %d",
+			account.AvailableMicrocredits, cmd.Microcredits)
 	}
 	id := strings.TrimSpace(cmd.OrderID)
 	if id == "" {
@@ -433,9 +432,9 @@ func (t *T) settle(ctx context.Context, cmd Command) (api.Order, error) {
 
 	if current.Status == internal.StatusSettled {
 		// Same-value replay: a settled order accepts only the same actual.
-		if current.ActualMicrocredits.Cmp(&plan.Actual) != 0 {
-			return api.Order{}, internal.Illegal("order: %s is already settled at %s; refusing a different actual %s",
-				current.ID, current.ActualMicrocredits.String(), plan.Actual.String())
+		if current.ActualMicrocredits != plan.Actual {
+			return api.Order{}, internal.Illegal("order: %s is already settled at %d; refusing a different actual %d",
+				current.ID, current.ActualMicrocredits, plan.Actual)
 		}
 		return current, nil
 	}
@@ -445,14 +444,14 @@ func (t *T) settle(ctx context.Context, cmd Command) (api.Order, error) {
 
 	// A supplement is an available-balance charge: fail before writing any state
 	// when available cannot cover it, so the account can never go negative.
-	if plan.Supplement.Sign() > 0 {
+	if plan.Supplement > 0 {
 		account, err := t.ledger.Account(ctx, current.UserID)
 		if err != nil {
 			return api.Order{}, internal.StoreError(err)
 		}
-		if account.AvailableMicrocredits.Cmp(&plan.Supplement) < 0 {
-			return api.Order{}, internal.Insufficient("order: available %s is below the supplement %s of %s",
-				account.AvailableMicrocredits.String(), plan.Supplement.String(), current.ID)
+		if account.AvailableMicrocredits < plan.Supplement {
+			return api.Order{}, internal.Insufficient("order: available %d is below the supplement %d of %s",
+				account.AvailableMicrocredits, plan.Supplement, current.ID)
 		}
 	}
 
@@ -462,7 +461,10 @@ func (t *T) settle(ctx context.Context, cmd Command) (api.Order, error) {
 	updated.ActualMicrocredits = plan.Actual
 	updated.SettledAt = now
 	updated.UpdatedAt = now
-	updated.RefundedMicrocredits.Add(&current.RefundedMicrocredits, &plan.Refund)
+	updated.RefundedMicrocredits, err = internal.AddChecked(current.RefundedMicrocredits, plan.Refund)
+	if err != nil {
+		return api.Order{}, err
+	}
 	// A positive reported actual quantity corrects the fixed image cost fact;
 	// 0 leaves the stored ActualQuantity (and the reserve-frozen Quantity)
 	// untouched.
@@ -489,7 +491,7 @@ func (t *T) settle(ctx context.Context, cmd Command) (api.Order, error) {
 	entry.AvailableDeltaMicrocredits = plan.AvailableDelta
 	entry.ReservedDeltaMicrocredits = plan.ReservedDelta
 	entries := []api.LedgerEntry{entry}
-	if plan.Refund.Sign() > 0 {
+	if plan.Refund > 0 {
 		refundEntry, err := t.entry(updated, internal.EntryOrderRefund, plan.Refund, now, cmd.ActorUserID, internal.SettleRefundReference(updated.ID))
 		if err != nil {
 			return api.Order{}, err
@@ -510,11 +512,11 @@ func (t *T) settle(ctx context.Context, cmd Command) (api.Order, error) {
 			if latest, loadErr := t.load(ctx, current.ID); loadErr == nil {
 				switch latest.Status {
 				case internal.StatusSettled:
-					if latest.ActualMicrocredits.Cmp(&plan.Actual) == 0 {
+					if latest.ActualMicrocredits == plan.Actual {
 						return latest, nil
 					}
-					return api.Order{}, internal.Illegal("order: %s is already settled at %s; refusing a different actual %s",
-						latest.ID, latest.ActualMicrocredits.String(), plan.Actual.String())
+					return api.Order{}, internal.Illegal("order: %s is already settled at %d; refusing a different actual %d",
+						latest.ID, latest.ActualMicrocredits, plan.Actual)
 				case internal.StatusRefunded:
 					return api.Order{}, internal.Illegal("order: %s is already refunded; refusing to settle it", current.ID)
 				}
@@ -542,7 +544,7 @@ func (t *T) refund(ctx context.Context, cmd Command) (api.Order, error) {
 	if key == "" {
 		return api.Order{}, internal.Invalid("order: refund idempotency_key is required")
 	}
-	if cmd.Microcredits.Sign() <= 0 {
+	if cmd.Microcredits <= 0 {
 		return api.Order{}, internal.Invalid("order: refund amount must be positive")
 	}
 	if current.Status == internal.StatusRefunded {
@@ -552,7 +554,7 @@ func (t *T) refund(ctx context.Context, cmd Command) (api.Order, error) {
 		// state and is refused. The fingerprint persisted on the order is the
 		// key and the refunded amount; actor and reason stay audit metadata.
 		if current.RefundIdempotencyKey == key {
-			if current.RefundedMicrocredits.Cmp(&cmd.Microcredits) == 0 {
+			if current.RefundedMicrocredits == cmd.Microcredits {
 				return current, nil
 			}
 			return api.Order{}, internal.Invalid("order: refund idempotency key %q was already used with a different amount for %s",
@@ -577,7 +579,10 @@ func (t *T) refund(ctx context.Context, cmd Command) (api.Order, error) {
 	updated.Status = internal.StatusRefunded
 	updated.RefundedAt = now
 	updated.UpdatedAt = now
-	updated.RefundedMicrocredits = *new(big.Int).Add(&current.RefundedMicrocredits, &cmd.Microcredits)
+	updated.RefundedMicrocredits, err = internal.AddChecked(current.RefundedMicrocredits, cmd.Microcredits)
+	if err != nil {
+		return api.Order{}, err
+	}
 	updated.RefundIdempotencyKey = key
 	// The conditional UPDATE (status must still be the one we loaded) and the
 	// order_refund row commit or roll back together. Two concurrent callers
@@ -596,7 +601,7 @@ func (t *T) refund(ctx context.Context, cmd Command) (api.Order, error) {
 			}
 			if latest.Status == internal.StatusRefunded {
 				if latest.RefundIdempotencyKey == key {
-					if latest.RefundedMicrocredits.Cmp(&cmd.Microcredits) == 0 {
+					if latest.RefundedMicrocredits == cmd.Microcredits {
 						return latest, nil
 					}
 					return api.Order{}, internal.Invalid("order: refund idempotency key %q was already used with a different amount for %s",
@@ -653,14 +658,14 @@ func (t *T) restore(ctx context.Context, cmd Command) (api.Order, error) {
 	// The hold was already returned to available by the refund. Check the
 	// available balance before writing anything so a restore can never make it
 	// negative; the ledger enforces the same invariant inside its transaction.
-	if actual.Sign() > 0 {
+	if actual > 0 {
 		account, err := t.ledger.Account(ctx, current.UserID)
 		if err != nil {
 			return api.Order{}, internal.StoreError(err)
 		}
-		if account.AvailableMicrocredits.Cmp(&actual) < 0 {
-			return api.Order{}, internal.Insufficient("order: available %s is below the restore charge %s of %s",
-				account.AvailableMicrocredits.String(), actual.String(), current.ID)
+		if account.AvailableMicrocredits < actual {
+			return api.Order{}, internal.Insufficient("order: available %d is below the restore charge %d of %s",
+				account.AvailableMicrocredits, actual, current.ID)
 		}
 	}
 	now := t.now().UTC()
@@ -669,10 +674,8 @@ func (t *T) restore(ctx context.Context, cmd Command) (api.Order, error) {
 		return api.Order{}, err
 	}
 	entry.Memo = "restore refunded order"
-	var available, reserved big.Int
-	available.Neg(&actual)
-	entry.AvailableDeltaMicrocredits = available
-	entry.ReservedDeltaMicrocredits = reserved
+	entry.AvailableDeltaMicrocredits = -actual
+	entry.ReservedDeltaMicrocredits = 0
 	updated := current
 	updated.Status = internal.StatusSettled
 	updated.ActualMicrocredits = actual
@@ -716,7 +719,7 @@ func (t *T) restoreCharge(ctx context.Context, cmd Command) (api.Order, error) {
 	if actor == "" {
 		return api.Order{}, internal.Invalid("order: restore-charge requires a non-empty administrator actor")
 	}
-	if cmd.Microcredits.Sign() <= 0 {
+	if cmd.Microcredits <= 0 {
 		return api.Order{}, internal.Invalid("order: restore-charge amount must be positive")
 	}
 	current, err := t.load(ctx, cmd.OrderID)
@@ -739,9 +742,9 @@ func (t *T) restoreCharge(ctx context.Context, cmd Command) (api.Order, error) {
 	if err != nil {
 		return api.Order{}, internal.StoreError(err)
 	}
-	if account.AvailableMicrocredits.Cmp(&amount) < 0 {
-		return api.Order{}, internal.Insufficient("order: available %s is below the restore-charge %s of %s",
-			account.AvailableMicrocredits.String(), amount.String(), current.ID)
+	if account.AvailableMicrocredits < amount {
+		return api.Order{}, internal.Insufficient("order: available %d is below the restore-charge %d of %s",
+			account.AvailableMicrocredits, amount, current.ID)
 	}
 	now := t.now().UTC()
 	entry, err := t.entry(current, internal.EntryOrderSettle, amount, now, actor, internal.RestoreChargeReference(current.ID, cmd.IdempotencyKey))
@@ -749,10 +752,8 @@ func (t *T) restoreCharge(ctx context.Context, cmd Command) (api.Order, error) {
 		return api.Order{}, err
 	}
 	entry.Memo = "admin restore-charge"
-	var available, reserved big.Int
-	available.Neg(&amount)
-	entry.AvailableDeltaMicrocredits = available
-	entry.ReservedDeltaMicrocredits = reserved
+	entry.AvailableDeltaMicrocredits = -amount
+	entry.ReservedDeltaMicrocredits = 0
 	updated := current
 	updated.Status = internal.StatusSettled
 	updated.ActualMicrocredits = amount
@@ -840,7 +841,7 @@ func (t *T) load(ctx context.Context, orderID string) (api.Order, error) {
 }
 
 // entry builds the ledger row for one order movement.
-func (t *T) entry(order api.Order, entryType string, amount big.Int, now time.Time, actorUserID, referenceKey string) (api.LedgerEntry, error) {
+func (t *T) entry(order api.Order, entryType string, amount int64, now time.Time, actorUserID, referenceKey string) (api.LedgerEntry, error) {
 	id, err := t.newID()
 	if err != nil {
 		return api.LedgerEntry{}, err
@@ -866,8 +867,8 @@ func (t *T) entry(order api.Order, entryType string, amount big.Int, now time.Ti
 // non-nil negative cost is an invalid snapshot rather than a silent zero.
 func applyCostSnapshot(draft *api.Order, cost api.CostSnapshot) error {
 	pairs := []struct {
-		target **big.Int
-		value  *big.Int
+		target **int64
+		value  *int64
 	}{
 		{&draft.CostInputTokenPriceMicrocredits, cost.InputTokenPriceMicrocredits},
 		{&draft.CostOutputTokenPriceMicrocredits, cost.OutputTokenPriceMicrocredits},
@@ -876,7 +877,7 @@ func applyCostSnapshot(draft *api.Order, cost api.CostSnapshot) error {
 		{&draft.CostUnitPriceMicrocredits, cost.UnitPriceMicrocredits},
 	}
 	for _, pair := range pairs {
-		if pair.value != nil && pair.value.Sign() < 0 {
+		if pair.value != nil && *pair.value < 0 {
 			return internal.Invalid("order: cost snapshot contains a negative value")
 		}
 		*pair.target = pair.value

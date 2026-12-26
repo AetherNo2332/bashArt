@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +18,7 @@ import (
 type restoreCall struct {
 	orderID   string
 	actor     string
-	amount    big.Int
+	amount    int64
 	reason    string
 	reference string
 }
@@ -37,7 +36,7 @@ type fakeDecision struct {
 	err     error
 }
 
-func (d *fakeDecision) RestoreCharge(_ context.Context, orderID, actor string, amount big.Int, reason, reference string) error {
+func (d *fakeDecision) RestoreCharge(_ context.Context, orderID, actor string, amount int64, reason, reference string) error {
 	d.restore = append(d.restore, restoreCall{orderID, actor, amount, reason, reference})
 	return d.err
 }
@@ -267,7 +266,7 @@ func TestRecover_RestoreChargePath(t *testing.T) {
 	if result.Status != "recovered" || result.OrderID != "order-1" || result.Replayed {
 		t.Fatalf("result=%+v", result)
 	}
-	if len(fx.decision.restore) != 1 || fx.decision.restore[0].amount.Int64() != 500 ||
+	if len(fx.decision.restore) != 1 || fx.decision.restore[0].amount != 500 ||
 		fx.decision.restore[0].orderID != "order-1" || fx.decision.restore[0].reference == "" {
 		t.Fatalf("restore calls=%+v", fx.decision.restore)
 	}
@@ -491,7 +490,7 @@ func TestRecoverURL_RestoreChargePathSealsTaskWithResource(t *testing.T) {
 	if result.Resource.ID != "asset-1" {
 		t.Fatalf("resource=%+v", result.Resource)
 	}
-	if len(fx.decision.restore) != 1 || fx.decision.restore[0].amount.Int64() != 500 ||
+	if len(fx.decision.restore) != 1 || fx.decision.restore[0].amount != 500 ||
 		fx.decision.restore[0].orderID != "order-1" || fx.decision.restore[0].reference == "" {
 		t.Fatalf("restore calls=%+v", fx.decision.restore)
 	}
@@ -874,7 +873,7 @@ func TestQueryUpstream_RefundedRestoreCharge(t *testing.T) {
 	if !result.Recovered || result.Resource == nil {
 		t.Fatalf("result=%+v", result)
 	}
-	if len(fx.decision.restore) != 1 || fx.decision.restore[0].amount.Int64() != 500 ||
+	if len(fx.decision.restore) != 1 || fx.decision.restore[0].amount != 500 ||
 		fx.decision.restore[0].orderID != "order-1" || fx.decision.restore[0].reference == "" {
 		t.Fatalf("restore calls=%+v", fx.decision.restore)
 	}

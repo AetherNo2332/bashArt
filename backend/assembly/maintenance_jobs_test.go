@@ -14,7 +14,6 @@ import (
 	"image"
 	"image/png"
 	"log"
-	"math/big"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -554,11 +553,11 @@ func TestMaintenance_BillingAutoRefundScansAndApplies(t *testing.T) {
 		g := newMaintenanceGraph(t)
 		module := g.useBillingModule(t, opts)
 		ctx := context.Background()
-		if _, err := module.AdminGrant(ctx, "seed-admin", "u1", *big.NewInt(1_000_000), "seed"); err != nil {
+		if _, err := module.AdminGrant(ctx, "seed-admin", "u1", 1_000_000, "seed"); err != nil {
 			t.Fatalf("seed credits: %v", err)
 		}
 		order, err := module.Reserve(ctx, billingapi.ReserveRequest{
-			UserID: "u1", Capability: "text", IdempotencyKey: "auto-refund-1", Microcredits: *big.NewInt(300),
+			UserID: "u1", Capability: "text", IdempotencyKey: "auto-refund-1", Microcredits: 300,
 		})
 		if err != nil {
 			t.Fatalf("reserve order: %v", err)
@@ -582,16 +581,16 @@ func TestMaintenance_BillingAutoRefundScansAndApplies(t *testing.T) {
 		if got.Status != "refunded" {
 			t.Fatalf("order status = %q, want refunded", got.Status)
 		}
-		if got.RefundedMicrocredits.Int64() != 300 {
-			t.Fatalf("refunded microcredits = %s, want 300", got.RefundedMicrocredits.String())
+		if got.RefundedMicrocredits != 300 {
+			t.Fatalf("refunded microcredits = %d, want 300", got.RefundedMicrocredits)
 		}
 		account, err := module.Account(ctx, "u1")
 		if err != nil {
 			t.Fatalf("account after refund: %v", err)
 		}
-		if account.AvailableMicrocredits.Int64() != 1_000_000 || account.ReservedMicrocredits.Int64() != 0 {
-			t.Fatalf("account after refund = available %s reserved %s, want 1000000 / 0",
-				account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String())
+		if account.AvailableMicrocredits != 1_000_000 || account.ReservedMicrocredits != 0 {
+			t.Fatalf("account after refund = available %d reserved %d, want 1000000 / 0",
+				account.AvailableMicrocredits, account.ReservedMicrocredits)
 		}
 		var key string
 		if err := g.db.QueryRowContext(ctx, `SELECT refund_idempotency_key FROM billing_orders WHERE id = ?`, order.ID).Scan(&key); err != nil {
@@ -626,9 +625,9 @@ func TestMaintenance_BillingAutoRefundScansAndApplies(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read order: %v", err)
 		}
-		if got.Status != "reserved" || got.RefundedMicrocredits.Sign() != 0 {
-			t.Fatalf("order with the switch disabled = status %q refunded %s, want reserved / 0",
-				got.Status, got.RefundedMicrocredits.String())
+		if got.Status != "reserved" || got.RefundedMicrocredits != 0 {
+			t.Fatalf("order with the switch disabled = status %q refunded %d, want reserved / 0",
+				got.Status, got.RefundedMicrocredits)
 		}
 		if n := g.count(`SELECT COUNT(*) FROM credit_ledger_entries WHERE order_id = ? AND entry_type = 'order_refund'`, order.ID); n != 0 {
 			t.Fatalf("refund ledger rows with the switch disabled = %d, want 0", n)
@@ -643,11 +642,11 @@ func TestMaintenance_PatrolIsReadOnly(t *testing.T) {
 	g := newMaintenanceGraph(t)
 	ctx := context.Background()
 	module := g.useBillingModule(t, maintenanceBillingOptions{})
-	if _, err := module.AdminGrant(ctx, "seed-admin", "u1", *big.NewInt(1_000_000), "seed"); err != nil {
+	if _, err := module.AdminGrant(ctx, "seed-admin", "u1", 1_000_000, "seed"); err != nil {
 		t.Fatalf("seed credits: %v", err)
 	}
 	order, err := module.Reserve(ctx, billingapi.ReserveRequest{
-		UserID: "u1", Capability: "text", IdempotencyKey: "patrol-readonly", Microcredits: *big.NewInt(300),
+		UserID: "u1", Capability: "text", IdempotencyKey: "patrol-readonly", Microcredits: 300,
 	})
 	if err != nil {
 		t.Fatalf("reserve order: %v", err)

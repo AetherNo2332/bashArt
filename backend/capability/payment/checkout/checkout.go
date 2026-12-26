@@ -760,7 +760,7 @@ func (t *T) credit(ctx context.Context, order api.PaymentOrder, parsed api.Notif
 	// credited_at is stamped in the same advance; a product with no credits
 	// leaves credited_at empty.
 	updated.PaidAt = now
-	if order.CreditedMicrocredits.Sign() > 0 {
+	if order.CreditedMicrocredits > 0 {
 		updated.CreditedAt = now
 	}
 	stored, err := t.payments.AdvanceThen(ctx, updated, internal.StatusPending, then)

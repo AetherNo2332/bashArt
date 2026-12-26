@@ -22,7 +22,7 @@ func ValidateProduct(p api.Product, creating bool) error {
 	if p.PriceCents < 0 || p.Stock < 0 || p.PerUserLimit < 0 {
 		return ConfigInvalid("product price_cents, stock and per_user_limit must not be negative")
 	}
-	if p.Microcredits.Sign() < 0 {
+	if p.Microcredits < 0 {
 		return ConfigInvalid("product microcredits must not be negative")
 	}
 	durationMode := strings.TrimSpace(p.DurationMode)

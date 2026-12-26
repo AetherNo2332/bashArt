@@ -8,7 +8,6 @@ package wallet
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"bashart/backend/capability/billing/api"
@@ -30,8 +29,8 @@ const (
 // every invariant subpackage declares the shape it needs and assembly passes
 // the same implementation in.
 type ledger interface {
-	Apply(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta big.Int) (api.Account, bool, error)
-	ApplyThen(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta big.Int, then func(tx.Tx) error) (api.Account, bool, error)
+	Apply(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta int64) (api.Account, bool, error)
+	ApplyThen(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta int64, then func(tx.Tx) error) (api.Account, bool, error)
 	Account(ctx context.Context, userID string) (api.Account, error)
 	Entries(ctx context.Context, userID string, entryTypes []string, limit, offset int) ([]api.LedgerEntry, int64, error)
 }
@@ -147,8 +146,7 @@ func (t *T) CreditCommission(ctx context.Context, req api.CommissionCreditReques
 		CreatedAt:    now.UTC(),
 	}
 	entry.AmountMicrocredits = req.AmountMicrocredits
-	zero := big.Int{}
-	_, applied, err := t.ledger.Apply(ctx, entry, req.AmountMicrocredits, zero)
+	_, applied, err := t.ledger.Apply(ctx, entry, req.AmountMicrocredits, 0)
 	if err != nil {
 		return api.CommissionCreditResult{}, internal.StoreError(err)
 	}
@@ -182,8 +180,7 @@ func (t *T) CreditBonus(ctx context.Context, req api.BonusCreditRequest) (api.Bo
 		CreatedAt:    now.UTC(),
 	}
 	entry.AmountMicrocredits = req.AmountMicrocredits
-	zero := big.Int{}
-	_, applied, err := t.ledger.Apply(ctx, entry, req.AmountMicrocredits, zero)
+	_, applied, err := t.ledger.Apply(ctx, entry, req.AmountMicrocredits, 0)
 	if err != nil {
 		return api.BonusCreditResult{}, internal.StoreError(err)
 	}
@@ -234,8 +231,7 @@ func (t *T) redeem(ctx context.Context, cmd api.WalletCommand) (Result, error) {
 		return Result{}, err
 	}
 	entry.ID = id
-	zero := big.Int{}
-	account, _, err := t.ledger.Apply(ctx, entry, claim.AmountMicrocredits, zero)
+	account, _, err := t.ledger.Apply(ctx, entry, claim.AmountMicrocredits, 0)
 	if err != nil {
 		return Result{}, internal.StoreError(err)
 	}
@@ -250,11 +246,11 @@ func (t *T) grant(ctx context.Context, cmd api.WalletCommand) (Result, error) {
 	if cmd.ActorUserID == "" {
 		return Result{}, internal.Invalid("wallet: actor_user_id is required for a grant")
 	}
-	if cmd.Microcredits.Sign() == 0 {
+	if cmd.Microcredits == 0 {
 		return Result{}, internal.Invalid("wallet: grant amount must not be zero")
 	}
 	entryType := internal.EntryTypeAdminGrant
-	if cmd.Microcredits.Sign() < 0 {
+	if cmd.Microcredits < 0 {
 		entryType = internal.EntryTypeAdminAdjustment
 	}
 	referenceKey := cmd.ReferenceKey
@@ -279,8 +275,7 @@ func (t *T) grant(ctx context.Context, cmd api.WalletCommand) (Result, error) {
 		return Result{}, err
 	}
 	entry.ID = id
-	zero := big.Int{}
-	account, _, err := t.ledger.ApplyThen(ctx, entry, cmd.Microcredits, zero, cmd.Then)
+	account, _, err := t.ledger.ApplyThen(ctx, entry, cmd.Microcredits, 0, cmd.Then)
 	if err != nil {
 		return Result{}, internal.StoreError(err)
 	}

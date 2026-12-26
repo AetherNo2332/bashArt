@@ -3,19 +3,12 @@ package internal
 import (
 	"errors"
 	"math"
-	"math/big"
 	"strings"
 	"testing"
 	"time"
 
 	"bashart/backend/capability/billing/api"
 )
-
-func bigOf(value int64) big.Int {
-	var out big.Int
-	out.SetInt64(value)
-	return out
-}
 
 type transitionCase struct {
 	from, to string
@@ -109,8 +102,8 @@ func TestCanRestore_IsTheExplicitAdminEdge(t *testing.T) {
 // TestCheckSettle_EnforcesBothCeilings is the over-charge invariant.
 func TestCheckSettle_EnforcesBothCeilings(t *testing.T) {
 	order := api.Order{ID: "o1"}
-	order.ReservedMicrocredits = bigOf(300)
-	order.ChargeLimitMicrocredits = bigOf(200)
+	order.ReservedMicrocredits = 300
+	order.ChargeLimitMicrocredits = 200
 	cases := []struct {
 		name     string
 		limitSet bool
@@ -127,7 +120,7 @@ func TestCheckSettle_EnforcesBothCeilings(t *testing.T) {
 	for _, tc := range cases {
 		row := order
 		row.ChargeLimitSet = tc.limitSet
-		err := CheckSettle(row, bigOf(tc.actual))
+		err := CheckSettle(row, tc.actual)
 		if (err != nil) != tc.wantErr {
 			t.Errorf("%s: err = %v, wantErr %v", tc.name, err, tc.wantErr)
 		}
@@ -142,9 +135,9 @@ func TestCheckSettle_EnforcesBothCeilings(t *testing.T) {
 // (ErrInvalidRequest), a larger one exceeds the remainder (ErrRefundExceeds).
 func TestCheckRefund_EnforcesTheRemainder(t *testing.T) {
 	order := api.Order{ID: "o1"}
-	order.ReservedMicrocredits = bigOf(300)
-	order.ActualMicrocredits = bigOf(200)
-	order.RefundedMicrocredits = bigOf(50)
+	order.ReservedMicrocredits = 300
+	order.ActualMicrocredits = 200
+	order.RefundedMicrocredits = 50
 	cases := []struct {
 		amount  int64
 		wantErr error
@@ -155,7 +148,7 @@ func TestCheckRefund_EnforcesTheRemainder(t *testing.T) {
 		{51, api.ErrRefundExceeds},
 	}
 	for _, tc := range cases {
-		err := CheckRefund(order, bigOf(tc.amount))
+		err := CheckRefund(order, tc.amount)
 		if (err != nil) != (tc.wantErr != nil) {
 			t.Errorf("refund %d: err = %v", tc.amount, err)
 		}
@@ -166,12 +159,12 @@ func TestCheckRefund_EnforcesTheRemainder(t *testing.T) {
 	// A negative remainder (a supplement-settled order can have A > R) is
 	// clamped to zero instead of turning into a credit.
 	over := api.Order{ID: "o2"}
-	over.ReservedMicrocredits = bigOf(100)
-	over.ActualMicrocredits = bigOf(120)
-	if err := CheckRefund(over, bigOf(1)); !errors.Is(err, api.ErrRefundExceeds) {
+	over.ReservedMicrocredits = 100
+	over.ActualMicrocredits = 120
+	if err := CheckRefund(over, 1); !errors.Is(err, api.ErrRefundExceeds) {
 		t.Fatalf("negative remainder refund err = %v, want ErrRefundExceeds", err)
 	}
-	if err := CheckRefund(over, bigOf(0)); err != nil {
+	if err := CheckRefund(over, 0); err != nil {
 		t.Fatalf("zero against a clamped remainder err = %v, want nil", err)
 	}
 }
@@ -231,33 +224,33 @@ func TestDeltas_KeepTheLedgerBalanced(t *testing.T) {
 		{"refund", 100, -100},
 	}
 	for _, tc := range cases {
-		var available, reserved big.Int
+		var available, reserved int64
 		switch tc.name {
 		case "reserve":
-			available, reserved = ReserveDeltas(bigOf(100))
+			available, reserved = ReserveDeltas(100)
 		case "settle":
-			plan := movementFor(bigOf(100), bigOf(100))
+			plan := movementFor(100, 100)
 			available, reserved = plan.AvailableDelta, plan.ReservedDelta
 		case "settle_above_hold":
-			plan := movementFor(bigOf(100), bigOf(120))
+			plan := movementFor(100, 120)
 			available, reserved = plan.AvailableDelta, plan.ReservedDelta
 		case "refund":
-			available, reserved = RefundDeltas(bigOf(100))
+			available, reserved = RefundDeltas(100)
 		}
-		if available.Int64() != tc.available || reserved.Int64() != tc.reserved {
-			t.Errorf("%s deltas = %s/%s, want %d/%d", tc.name,
-				available.String(), reserved.String(), tc.available, tc.reserved)
+		if available != tc.available || reserved != tc.reserved {
+			t.Errorf("%s deltas = %d/%d, want %d/%d", tc.name,
+				available, reserved, tc.available, tc.reserved)
 		}
 	}
 
 	// The refund/supplement split is the other half of the same movement.
-	below := movementFor(bigOf(100), bigOf(60))
-	if below.Refund.Int64() != 40 || below.Supplement.Sign() != 0 {
-		t.Errorf("below hold: refund=%s supplement=%s, want 40/0", below.Refund.String(), below.Supplement.String())
+	below := movementFor(100, 60)
+	if below.Refund != 40 || below.Supplement != 0 {
+		t.Errorf("below hold: refund=%d supplement=%d, want 40/0", below.Refund, below.Supplement)
 	}
-	above := movementFor(bigOf(100), bigOf(120))
-	if above.Refund.Sign() != 0 || above.Supplement.Int64() != 20 {
-		t.Errorf("above hold: refund=%s supplement=%s, want 0/20", above.Refund.String(), above.Supplement.String())
+	above := movementFor(100, 120)
+	if above.Refund != 0 || above.Supplement != 20 {
+		t.Errorf("above hold: refund=%d supplement=%d, want 0/20", above.Refund, above.Supplement)
 	}
 }
 
@@ -270,12 +263,12 @@ func textOrder() api.Order {
 		UsageAvailable:                   true,
 		MultiplierBPS:                    12000,
 		ChargeLimitSet:                   false,
-		InputTokenPriceMicrocredits:      bigOf(10),
-		OutputTokenPriceMicrocredits:     bigOf(30),
-		CachedTokenPriceMicrocredits:     bigOf(3),
-		CacheWriteTokenPriceMicrocredits: bigOf(7),
+		InputTokenPriceMicrocredits:      10,
+		OutputTokenPriceMicrocredits:     30,
+		CachedTokenPriceMicrocredits:     3,
+		CacheWriteTokenPriceMicrocredits: 7,
 	}
-	order.ReservedMicrocredits = bigOf(50_000)
+	order.ReservedMicrocredits = 50_000
 	return order
 }
 
@@ -318,41 +311,41 @@ func TestSettleUsage_ComputeTextTiers(t *testing.T) {
 			if err != nil {
 				t.Fatalf("plan: %v", err)
 			}
-			if got := plan.Actual.Int64(); got != tc.want {
+			if got := plan.Actual; got != tc.want {
 				t.Fatalf("actual = %d, want %d", got, tc.want)
 			}
-			wantRefund := order.ReservedMicrocredits.Int64() - tc.want
-			if got := plan.Refund.Int64(); got != wantRefund {
+			wantRefund := order.ReservedMicrocredits - tc.want
+			if got := plan.Refund; got != wantRefund {
 				t.Fatalf("refund = %d, want %d", got, wantRefund)
 			}
-			if plan.Supplement.Sign() != 0 {
-				t.Fatalf("supplement = %s, want 0", plan.Supplement.String())
+			if plan.Supplement != 0 {
+				t.Fatalf("supplement = %d, want 0", plan.Supplement)
 			}
-			if got := plan.ReservedDelta.Int64(); got != -tc.want {
+			if got := plan.ReservedDelta; got != -tc.want {
 				t.Fatalf("reserved delta = %d, want %d", got, -tc.want)
 			}
-			if plan.AvailableDelta.Sign() != 0 {
-				t.Fatalf("available delta = %s, want 0", plan.AvailableDelta.String())
+			if plan.AvailableDelta != 0 {
+				t.Fatalf("available delta = %d, want 0", plan.AvailableDelta)
 			}
 		})
 	}
 }
 
-// TestSettleUsage_TextTierMultiplierFloorsOnce pins the big.Int floor:
+// TestSettleUsage_TextTierMultiplierFloorsOnce pins the floor:
 // 5 input tokens * 1 microcredit = 5; 3333 bps => 16665/10000 = 1.
 func TestSettleUsage_TextTierMultiplierFloorsOnce(t *testing.T) {
 	order := api.Order{
 		ID: "o-floor", Capability: "text", BillingMode: BillingModeToken,
 		UsageAvailable: true, MultiplierBPS: 3333,
 	}
-	order.ReservedMicrocredits = bigOf(1000)
-	order.InputTokenPriceMicrocredits = bigOf(1)
+	order.ReservedMicrocredits = 1000
+	order.InputTokenPriceMicrocredits = 1
 	plan, err := PlanSettle(order, api.SettleRequest{InputTokens: 5})
 	if err != nil {
 		t.Fatalf("plan: %v", err)
 	}
-	if plan.Actual.Int64() != 1 {
-		t.Fatalf("actual = %d, want 1 (floor once)", plan.Actual.Int64())
+	if plan.Actual != 1 {
+		t.Fatalf("actual = %d, want 1 (floor once)", plan.Actual)
 	}
 }
 
@@ -362,16 +355,16 @@ func TestSettleUsage_TextTierMultiplierFloorsOnce(t *testing.T) {
 func TestSettleUsage_TokenChargeLimitCapsAndRefunds(t *testing.T) {
 	order := textOrder()
 	order.ChargeLimitSet = true
-	order.ChargeLimitMicrocredits = bigOf(1000)
+	order.ChargeLimitMicrocredits = 1000
 	plan, err := PlanSettle(order, api.SettleRequest{InputTokens: 1000, OutputTokens: 50})
 	if err != nil {
 		t.Fatalf("plan: %v", err)
 	}
-	if plan.Actual.Int64() != 1000 {
-		t.Fatalf("actual = %d, want the charge limit 1000", plan.Actual.Int64())
+	if plan.Actual != 1000 {
+		t.Fatalf("actual = %d, want the charge limit 1000", plan.Actual)
 	}
-	if plan.Refund.Int64() != 49_000 || plan.Supplement.Sign() != 0 {
-		t.Fatalf("refund/supplement = %s/%s, want 49000/0", plan.Refund.String(), plan.Supplement.String())
+	if plan.Refund != 49_000 || plan.Supplement != 0 {
+		t.Fatalf("refund/supplement = %d/%d, want 49000/0", plan.Refund, plan.Supplement)
 	}
 }
 
@@ -381,12 +374,12 @@ func TestSettleUsage_VideoUsesOutputOnly(t *testing.T) {
 	order := api.Order{
 		ID: "o-video", Capability: "video", BillingMode: BillingModeToken,
 		UsageAvailable: true, MultiplierBPS: 20000,
-		InputTokenPriceMicrocredits:      bigOf(100),
-		OutputTokenPriceMicrocredits:     bigOf(5),
-		CachedTokenPriceMicrocredits:     bigOf(50),
-		CacheWriteTokenPriceMicrocredits: bigOf(60),
+		InputTokenPriceMicrocredits:      100,
+		OutputTokenPriceMicrocredits:     5,
+		CachedTokenPriceMicrocredits:     50,
+		CacheWriteTokenPriceMicrocredits: 60,
 	}
-	order.ReservedMicrocredits = bigOf(12_000)
+	order.ReservedMicrocredits = 12_000
 	plan, err := PlanSettle(order, api.SettleRequest{
 		InputTokens: 9999, CachedTokens: 500, CacheWriteTokens: 500, OutputTokens: 1000,
 	})
@@ -394,11 +387,11 @@ func TestSettleUsage_VideoUsesOutputOnly(t *testing.T) {
 		t.Fatalf("plan: %v", err)
 	}
 	// 1000 output tokens * 5 = 5000, * 2.0 = 10000; input tiers are ignored.
-	if plan.Actual.Int64() != 10_000 {
-		t.Fatalf("actual = %d, want 10000 (output only)", plan.Actual.Int64())
+	if plan.Actual != 10_000 {
+		t.Fatalf("actual = %d, want 10000 (output only)", plan.Actual)
 	}
-	if plan.Refund.Int64() != 2000 || plan.Supplement.Sign() != 0 {
-		t.Fatalf("refund/supplement = %s/%s, want 2000/0", plan.Refund.String(), plan.Supplement.String())
+	if plan.Refund != 2000 || plan.Supplement != 0 {
+		t.Fatalf("refund/supplement = %d/%d, want 2000/0", plan.Refund, plan.Supplement)
 	}
 }
 
@@ -419,18 +412,18 @@ func TestSettleUsage_PerSecondAndFixed(t *testing.T) {
 	perSecond := api.Order{
 		ID: "o-audio", Capability: "audio", BillingMode: BillingModePerSecond,
 		UsageAvailable: true, MultiplierBPS: 12000,
-		ChargeLimitSet: true, ChargeLimitMicrocredits: bigOf(120),
+		ChargeLimitSet: true, ChargeLimitMicrocredits: 120,
 	}
-	perSecond.ReservedMicrocredits = bigOf(200)
-	perSecond.UnitPriceMicrocredits = bigOf(10)
+	perSecond.ReservedMicrocredits = 200
+	perSecond.UnitPriceMicrocredits = 10
 
 	// 9001 ms => ceil(9.001) = 10 seconds; 10*10*1.2 = 120 (at the limit).
 	plan, err := PlanSettle(perSecond, api.SettleRequest{ActualDurationMillis: 9001})
 	if err != nil {
 		t.Fatalf("per_second plan: %v", err)
 	}
-	if plan.Actual.Int64() != 120 {
-		t.Fatalf("per_second actual = %d, want 120", plan.Actual.Int64())
+	if plan.Actual != 120 {
+		t.Fatalf("per_second actual = %d, want 120", plan.Actual)
 	}
 	// One more second crosses the limit and must be reviewed, not truncated.
 	if _, err := PlanSettle(perSecond, api.SettleRequest{ActualDurationMillis: 10_001}); err == nil || !errors.Is(err, api.ErrInsufficientCredits) || !strings.Contains(err.Error(), "requires review") {
@@ -440,9 +433,9 @@ func TestSettleUsage_PerSecondAndFixed(t *testing.T) {
 	fixed := api.Order{
 		ID: "o-fixed", Capability: "text", BillingMode: BillingModeFixed,
 		UsageAvailable: true, MultiplierBPS: 10000,
-		ChargeLimitSet: true, ChargeLimitMicrocredits: bigOf(80),
+		ChargeLimitSet: true, ChargeLimitMicrocredits: 80,
 	}
-	fixed.ReservedMicrocredits = bigOf(100)
+	fixed.ReservedMicrocredits = 100
 	if _, err := PlanSettle(fixed, api.SettleRequest{OutputTokens: 9999}); err == nil || !strings.Contains(err.Error(), "requires review") {
 		t.Fatalf("fixed over limit err = %v, want a requires-review refusal", err)
 	}
@@ -451,9 +444,9 @@ func TestSettleUsage_PerSecondAndFixed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fixed plan: %v", err)
 	}
-	if plan.Actual.Int64() != 100 || plan.Refund.Sign() != 0 || plan.Supplement.Sign() != 0 {
-		t.Fatalf("fixed plan = actual %d refund %s supplement %s, want 100/0/0",
-			plan.Actual.Int64(), plan.Refund.String(), plan.Supplement.String())
+	if plan.Actual != 100 || plan.Refund != 0 || plan.Supplement != 0 {
+		t.Fatalf("fixed plan = actual %d refund %d supplement %d, want 100/0/0",
+			plan.Actual, plan.Refund, plan.Supplement)
 	}
 }
 
@@ -584,17 +577,17 @@ func TestPlanRestore_ReusesTheSettleFormulaAndRefusesMissingInputs(t *testing.T)
 	token := api.Order{
 		ID: "o-token", Capability: "text", BillingMode: BillingModeToken,
 		UsageAvailable: true, MultiplierBPS: 10000,
-		ChargeLimitSet: true, ChargeLimitMicrocredits: bigOf(200),
+		ChargeLimitSet: true, ChargeLimitMicrocredits: 200,
 	}
-	token.ReservedMicrocredits = bigOf(500)
-	token.OutputTokenPriceMicrocredits = bigOf(1)
+	token.ReservedMicrocredits = 500
+	token.OutputTokenPriceMicrocredits = 1
 	// 300 output tokens = 300, truncated to the 200 charge limit; Refund=300.
 	plan, err := PlanRestore(token, api.SettleRequest{OutputTokens: 300})
 	if err != nil {
 		t.Fatalf("token restore plan: %v", err)
 	}
-	if plan.Actual.Int64() != 200 || plan.Refund.Int64() != 300 {
-		t.Fatalf("token restore plan = actual %d refund %d, want 200/300", plan.Actual.Int64(), plan.Refund.Int64())
+	if plan.Actual != 200 || plan.Refund != 300 {
+		t.Fatalf("token restore plan = actual %d refund %d, want 200/300", plan.Actual, plan.Refund)
 	}
 	// An untrusted usage snapshot is not guessed as zero.
 	legacy := token
@@ -608,15 +601,15 @@ func TestPlanRestore_ReusesTheSettleFormulaAndRefusesMissingInputs(t *testing.T)
 		ID: "o-video", Capability: "video", BillingMode: BillingModeToken,
 		UsageAvailable: true, MultiplierBPS: 10000,
 	}
-	video.ReservedMicrocredits = bigOf(500)
-	video.OutputTokenPriceMicrocredits = bigOf(1)
-	video.InputTokenPriceMicrocredits = bigOf(100)
+	video.ReservedMicrocredits = 500
+	video.OutputTokenPriceMicrocredits = 1
+	video.InputTokenPriceMicrocredits = 100
 	plan, err = PlanRestore(video, api.SettleRequest{InputTokens: 999, CachedTokens: 999, CacheWriteTokens: 999, OutputTokens: 30})
 	if err != nil {
 		t.Fatalf("video restore plan: %v", err)
 	}
-	if plan.Actual.Int64() != 30 || plan.Refund.Int64() != 470 {
-		t.Fatalf("video restore plan = actual %d refund %d, want 30/470", plan.Actual.Int64(), plan.Refund.Int64())
+	if plan.Actual != 30 || plan.Refund != 470 {
+		t.Fatalf("video restore plan = actual %d refund %d, want 30/470", plan.Actual, plan.Refund)
 	}
 
 	// per_second needs a positive duration: a missing one is refused instead of
@@ -625,8 +618,8 @@ func TestPlanRestore_ReusesTheSettleFormulaAndRefusesMissingInputs(t *testing.T)
 		ID: "o-audio", Capability: "audio", BillingMode: BillingModePerSecond,
 		UsageAvailable: true, MultiplierBPS: 10000,
 	}
-	perSecond.ReservedMicrocredits = bigOf(500)
-	perSecond.UnitPriceMicrocredits = bigOf(10)
+	perSecond.ReservedMicrocredits = 500
+	perSecond.UnitPriceMicrocredits = 10
 	if _, err := PlanRestore(perSecond, api.SettleRequest{}); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("per_second restore without duration err = %v, want ErrInvalidRequest", err)
 	}
@@ -634,12 +627,12 @@ func TestPlanRestore_ReusesTheSettleFormulaAndRefusesMissingInputs(t *testing.T)
 	if err != nil {
 		t.Fatalf("per_second restore plan: %v", err)
 	}
-	if plan.Actual.Int64() != 30 || plan.Refund.Int64() != 470 {
-		t.Fatalf("per_second restore plan = actual %d refund %d, want 30/470", plan.Actual.Int64(), plan.Refund.Int64())
+	if plan.Actual != 30 || plan.Refund != 470 {
+		t.Fatalf("per_second restore plan = actual %d refund %d, want 30/470", plan.Actual, plan.Refund)
 	}
 	// per_second still refuses a charge above its limit for review.
 	perSecond.ChargeLimitSet = true
-	perSecond.ChargeLimitMicrocredits = bigOf(20)
+	perSecond.ChargeLimitMicrocredits = 20
 	if _, err := PlanRestore(perSecond, api.SettleRequest{ActualDurationMillis: 2500}); !errors.Is(err, api.ErrInsufficientCredits) {
 		t.Fatalf("per_second restore over limit err = %v, want ErrInsufficientCredits", err)
 	}
@@ -649,13 +642,13 @@ func TestPlanRestore_ReusesTheSettleFormulaAndRefusesMissingInputs(t *testing.T)
 		ID: "o-fixed", Capability: "text", BillingMode: BillingModeFixed,
 		UsageAvailable: true, MultiplierBPS: 10000,
 	}
-	fixed.ReservedMicrocredits = bigOf(400)
+	fixed.ReservedMicrocredits = 400
 	plan, err = PlanRestore(fixed, api.SettleRequest{})
 	if err != nil {
 		t.Fatalf("fixed restore plan: %v", err)
 	}
-	if plan.Actual.Int64() != 400 || plan.Refund.Sign() != 0 {
-		t.Fatalf("fixed restore plan = actual %d refund %s, want 400/0", plan.Actual.Int64(), plan.Refund.String())
+	if plan.Actual != 400 || plan.Refund != 0 {
+		t.Fatalf("fixed restore plan = actual %d refund %d, want 400/0", plan.Actual, plan.Refund)
 	}
 
 	// Unknown mode and negative inputs stay closed.
@@ -678,59 +671,68 @@ func TestSettleUsage_DeclaredOperatorOverride(t *testing.T) {
 		ID: "o-declared", Capability: "text", BillingMode: BillingModeFixed,
 		UsageAvailable: false, MultiplierBPS: 10000,
 	}
-	order.ReservedMicrocredits = bigOf(500)
+	order.ReservedMicrocredits = 500
 	// A fixed order would charge all 500 via PlanSettle; the declared override
 	// charges 200 and refunds 300 even though usage is unavailable.
-	plan, err := PlanDeclaredSettle(order, bigOf(200))
+	plan, err := PlanDeclaredSettle(order, 200)
 	if err != nil {
 		t.Fatalf("declared plan: %v", err)
 	}
-	if plan.Actual.Int64() != 200 || plan.Refund.Int64() != 300 || plan.Supplement.Sign() != 0 {
-		t.Fatalf("declared plan = actual %d refund %d supplement %s, want 200/300/0",
-			plan.Actual.Int64(), plan.Refund.Int64(), plan.Supplement.String())
+	if plan.Actual != 200 || plan.Refund != 300 || plan.Supplement != 0 {
+		t.Fatalf("declared plan = actual %d refund %d supplement %d, want 200/300/0",
+			plan.Actual, plan.Refund, plan.Supplement)
 	}
-	if plan.ReservedDelta.Int64() != -200 || plan.AvailableDelta.Sign() != 0 {
-		t.Fatalf("declared deltas = %s/%s, want -200/0", plan.ReservedDelta.String(), plan.AvailableDelta.String())
+	if plan.ReservedDelta != -200 || plan.AvailableDelta != 0 {
+		t.Fatalf("declared deltas = %d/%d, want -200/0", plan.ReservedDelta, plan.AvailableDelta)
 	}
 
 	// Above the hold is refused: the declared path never supplements.
-	if _, err := PlanDeclaredSettle(order, bigOf(501)); !errors.Is(err, api.ErrInsufficientCredits) {
+	if _, err := PlanDeclaredSettle(order, 501); !errors.Is(err, api.ErrInsufficientCredits) {
 		t.Fatalf("declared above the hold err = %v, want ErrInsufficientCredits", err)
 	}
 	// Above the charge limit is refused too.
 	order.ChargeLimitSet = true
-	order.ChargeLimitMicrocredits = bigOf(150)
-	if _, err := PlanDeclaredSettle(order, bigOf(151)); !errors.Is(err, api.ErrInsufficientCredits) {
+	order.ChargeLimitMicrocredits = 150
+	if _, err := PlanDeclaredSettle(order, 151); !errors.Is(err, api.ErrInsufficientCredits) {
 		t.Fatalf("declared above the limit err = %v, want ErrInsufficientCredits", err)
 	}
 	// At the limit is accepted and still refunds the difference to the hold.
-	plan, err = PlanDeclaredSettle(order, bigOf(150))
+	plan, err = PlanDeclaredSettle(order, 150)
 	if err != nil {
 		t.Fatalf("declared at the limit: %v", err)
 	}
-	if plan.Actual.Int64() != 150 || plan.Refund.Int64() != 350 {
-		t.Fatalf("declared at the limit = actual %d refund %d, want 150/350", plan.Actual.Int64(), plan.Refund.Int64())
+	if plan.Actual != 150 || plan.Refund != 350 {
+		t.Fatalf("declared at the limit = actual %d refund %d, want 150/350", plan.Actual, plan.Refund)
 	}
 	// A negative declared amount is a caller mistake.
-	if _, err := PlanDeclaredSettle(order, bigOf(-1)); !errors.Is(err, api.ErrInvalidRequest) {
+	if _, err := PlanDeclaredSettle(order, -1); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("negative declared amount err = %v, want ErrInvalidRequest", err)
 	}
 }
 
 // TestSettleUsage_PerSecondLargeDurationDoesNotOverflow pins the ceil without
-// adding 999: a duration near MaxInt64 must reach the charge-limit "requires
-// review" ceiling, not wrap into a negative actual.
+// adding 999: a very large duration reaches the charge-limit "requires review"
+// ceiling without wrapping into a negative actual; near-MaxInt64 durations
+// fail closed on int64 overflow instead of silently truncating.
 func TestSettleUsage_PerSecondLargeDurationDoesNotOverflow(t *testing.T) {
 	order := api.Order{
 		ID: "o-huge", Capability: "audio", BillingMode: BillingModePerSecond,
 		UsageAvailable: true, MultiplierBPS: 10000, ChargeLimitSet: true,
 	}
-	order.ChargeLimitMicrocredits = bigOf(100)
-	order.ReservedMicrocredits = bigOf(200)
-	order.UnitPriceMicrocredits = bigOf(1)
-	_, err := PlanSettle(order, api.SettleRequest{ActualDurationMillis: math.MaxInt64})
+	order.ChargeLimitMicrocredits = 100
+	order.ReservedMicrocredits = 200
+	order.UnitPriceMicrocredits = 1
+	// 9e15 millis -> 9e12 seconds; the raw product is inside int64, so the
+	// charge-limit review gate is reached.
+	_, err := PlanSettle(order, api.SettleRequest{ActualDurationMillis: 9_000_000_000_000_000})
 	if !errors.Is(err, api.ErrInsufficientCredits) || !strings.Contains(err.Error(), "requires review") {
-		t.Fatalf("huge duration err = %v, want ErrInsufficientCredits containing requires review", err)
+		t.Fatalf("large duration err = %v, want ErrInsufficientCredits containing requires review", err)
+	}
+	// A near-MaxInt64 duration overflows the checked arithmetic and fails
+	// closed rather than wrapping.
+	_, err = PlanSettle(order, api.SettleRequest{ActualDurationMillis: math.MaxInt64})
+	if !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("near-max duration err = %v, want ErrInvalidRequest (fail-closed overflow)", err)
 	}
 }
 
@@ -738,7 +740,7 @@ func TestSettleUsage_PerSecondLargeDurationDoesNotOverflow(t *testing.T) {
 // of the money math (Reserve rejects it even earlier).
 func TestSettleUsage_NegativeSnapshotRejected(t *testing.T) {
 	order := textOrder()
-	order.OutputTokenPriceMicrocredits = bigOf(-1)
+	order.OutputTokenPriceMicrocredits = -1
 	if _, err := PlanSettle(order, api.SettleRequest{OutputTokens: 10}); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("negative snapshot err = %v, want ErrInvalidRequest", err)
 	}
@@ -753,10 +755,10 @@ func TestSettleUsage_MissingTierPriceFailsClosed(t *testing.T) {
 		mutate func(*api.Order)
 		req    api.SettleRequest
 	}{
-		{"input", func(o *api.Order) { o.InputTokenPriceMicrocredits = bigOf(0) }, api.SettleRequest{InputTokens: 10}},
-		{"output", func(o *api.Order) { o.OutputTokenPriceMicrocredits = bigOf(0) }, api.SettleRequest{OutputTokens: 10}},
-		{"cached", func(o *api.Order) { o.CachedTokenPriceMicrocredits = bigOf(0) }, api.SettleRequest{InputTokens: 20, CachedTokens: 10}},
-		{"cache_write", func(o *api.Order) { o.CacheWriteTokenPriceMicrocredits = bigOf(0) }, api.SettleRequest{InputTokens: 20, CacheWriteTokens: 10}},
+		{"input", func(o *api.Order) { o.InputTokenPriceMicrocredits = 0 }, api.SettleRequest{InputTokens: 10}},
+		{"output", func(o *api.Order) { o.OutputTokenPriceMicrocredits = 0 }, api.SettleRequest{OutputTokens: 10}},
+		{"cached", func(o *api.Order) { o.CachedTokenPriceMicrocredits = 0 }, api.SettleRequest{InputTokens: 20, CachedTokens: 10}},
+		{"cache_write", func(o *api.Order) { o.CacheWriteTokenPriceMicrocredits = 0 }, api.SettleRequest{InputTokens: 20, CacheWriteTokens: 10}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -773,10 +775,10 @@ func TestSettleUsage_MissingTierPriceFailsClosed(t *testing.T) {
 		ID: "o-video", Capability: "video", BillingMode: BillingModeToken,
 		UsageAvailable: true, MultiplierBPS: 10000,
 	}
-	video.ReservedMicrocredits = bigOf(1000)
-	video.OutputTokenPriceMicrocredits = bigOf(5)
+	video.ReservedMicrocredits = 1000
+	video.OutputTokenPriceMicrocredits = 5
 	plan, err := PlanSettle(video, api.SettleRequest{InputTokens: 100, CachedTokens: 5, CacheWriteTokens: 5, OutputTokens: 10})
-	if err != nil || plan.Actual.Int64() != 50 {
+	if err != nil || plan.Actual != 50 {
 		t.Fatalf("video output-only plan = %+v err=%v", plan, err)
 	}
 }
@@ -789,8 +791,8 @@ func TestSettleUsage_PerSecondRequiresPositiveDuration(t *testing.T) {
 		ID: "o-audio", Capability: "audio", BillingMode: BillingModePerSecond,
 		UsageAvailable: true, MultiplierBPS: 10000,
 	}
-	order.ReservedMicrocredits = bigOf(1000)
-	order.UnitPriceMicrocredits = bigOf(10)
+	order.ReservedMicrocredits = 1000
+	order.UnitPriceMicrocredits = 10
 	if _, err := PlanSettle(order, api.SettleRequest{}); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("zero duration err = %v, want ErrInvalidRequest", err)
 	}
@@ -798,7 +800,7 @@ func TestSettleUsage_PerSecondRequiresPositiveDuration(t *testing.T) {
 		t.Fatalf("negative duration err = %v, want ErrInvalidRequest", err)
 	}
 	plan, err := PlanSettle(order, api.SettleRequest{ActualDurationMillis: 1})
-	if err != nil || plan.Actual.Int64() != 10 {
+	if err != nil || plan.Actual != 10 {
 		t.Fatalf("one millisecond plan = %+v err=%v, want one billed second 10", plan, err)
 	}
 }

@@ -2,8 +2,7 @@ package internal
 
 import (
 	"errors"
-	"math/big"
-	"slices"
+		"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,11 +10,7 @@ import (
 	"bashart/backend/capability/billing/api"
 )
 
-func bigOf(value int64) big.Int {
-	var out big.Int
-	out.SetInt64(value)
-	return out
-}
+func bigOf(value int64) int64 { return value }
 
 // TestIncomeTypes_IsTheIncomeAggregate is the documented income definition:
 // the aggregate holds exactly the declared income entry types and never leaks
@@ -96,9 +91,9 @@ func TestDeltas_IsTheBalanceVocabulary(t *testing.T) {
 			t.Errorf("%s: %v", tc.entryType, err)
 			continue
 		}
-		if available.Int64() != tc.available || reserved.Int64() != tc.reserved {
-			t.Errorf("%s: deltas = %s/%s, want %d/%d", tc.entryType,
-				available.String(), reserved.String(), tc.available, tc.reserved)
+		if available != tc.available || reserved != tc.reserved {
+			t.Errorf("%s: deltas = %d/%d, want %d/%d", tc.entryType,
+				available, reserved, tc.available, tc.reserved)
 		}
 	}
 	if _, _, err := Deltas("mystery", bigOf(1)); !errors.Is(err, api.ErrInvalidRequest) {
@@ -508,7 +503,7 @@ func TestValidateBonusCredit_ChecksFacts(t *testing.T) {
 		t.Fatalf("missing entry id accepted: %v", err)
 	}
 	zero := base
-	zero.AmountMicrocredits = big.Int{}
+	zero.AmountMicrocredits = 0
 	if err := ValidateBonusCredit(zero); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("zero amount accepted: %v", err)
 	}

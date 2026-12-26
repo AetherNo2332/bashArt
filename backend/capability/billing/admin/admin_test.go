@@ -3,7 +3,6 @@ package admin
 import (
 	"context"
 	"errors"
-	"math/big"
 	"strconv"
 	"testing"
 
@@ -41,23 +40,18 @@ func (f *fakeLedger) TotalsByUserIDs(_ context.Context, userIDs []string) (map[s
 	return out, nil
 }
 
-func (f *fakeLedger) TotalAvailableMicrocredits(_ context.Context) (big.Int, error) {
+func (f *fakeLedger) TotalAvailableMicrocredits(_ context.Context) (int64, error) {
 	if f.err != nil {
-		return big.Int{}, f.err
+		return 0, f.err
 	}
-	var total big.Int
-	total.SetInt64(f.total)
-	return total, nil
+	return f.total, nil
 }
 
 func accountOf(userID string, available, reserved int64, version int64) api.Account {
-	var a, r big.Int
-	a.SetInt64(available)
-	r.SetInt64(reserved)
 	return api.Account{
 		UserID:                userID,
-		AvailableMicrocredits: a,
-		ReservedMicrocredits:  r,
+		AvailableMicrocredits: available,
+		ReservedMicrocredits:  reserved,
 		Version:               version,
 	}
 }
@@ -93,12 +87,12 @@ func TestSnapshots_TrimsDeduplicatesAndSkipsEmpty(t *testing.T) {
 	if len(accounts) != 2 {
 		t.Fatalf("accounts = %+v, want 2", accounts)
 	}
-	if got := accounts["u1"]; got.UserID != "u1" || got.AvailableMicrocredits.Int64() != 100 ||
-		got.ReservedMicrocredits.Int64() != 20 || got.Version != 3 {
+	if got := accounts["u1"]; got.UserID != "u1" || got.AvailableMicrocredits != 100 ||
+		got.ReservedMicrocredits != 20 || got.Version != 3 {
 		t.Fatalf("u1 account = %+v", got)
 	}
-	if got := accounts["u2"]; got.UserID != "u2" || got.AvailableMicrocredits.Int64() != 0 ||
-		got.ReservedMicrocredits.Int64() != 5 || got.Version != 1 {
+	if got := accounts["u2"]; got.UserID != "u2" || got.AvailableMicrocredits != 0 ||
+		got.ReservedMicrocredits != 5 || got.Version != 1 {
 		t.Fatalf("u2 account = %+v", got)
 	}
 }
@@ -150,8 +144,8 @@ func TestSnapshots_OmitsMissingAccounts(t *testing.T) {
 		t.Fatalf("accounts = %+v, want only u1", accounts)
 	}
 	first := accounts["u1"]
-	if first.AvailableMicrocredits.Int64() != 42 {
-		t.Fatalf("u1 available = %s, want 42", first.AvailableMicrocredits.String())
+	if first.AvailableMicrocredits != 42 {
+		t.Fatalf("u1 available = %d, want 42", first.AvailableMicrocredits)
 	}
 }
 
@@ -205,8 +199,8 @@ func TestOverviewTotal_SumsAvailableBalance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("overview total: %v", err)
 	}
-	if total.Int64() != 123_456 {
-		t.Fatalf("overview total = %s, want 123456", total.String())
+	if total != 123_456 {
+		t.Fatalf("overview total = %d, want 123456", total)
 	}
 }
 
@@ -222,8 +216,8 @@ func TestOverviewTotal_EmptyAccountSetIsZero(t *testing.T) {
 	if err != nil {
 		t.Fatalf("overview total: %v", err)
 	}
-	if total.Cmp(new(big.Int)) != 0 {
-		t.Fatalf("overview total = %s, want zero", total.String())
+	if total != 0 {
+		t.Fatalf("overview total = %d, want zero", total)
 	}
 }
 
@@ -239,8 +233,8 @@ func TestOverviewTotal_NotFoundYieldsZero(t *testing.T) {
 	if err != nil {
 		t.Fatalf("overview total: %v", err)
 	}
-	if total.Cmp(new(big.Int)) != 0 {
-		t.Fatalf("overview total = %s, want zero", total.String())
+	if total != 0 {
+		t.Fatalf("overview total = %d, want zero", total)
 	}
 }
 

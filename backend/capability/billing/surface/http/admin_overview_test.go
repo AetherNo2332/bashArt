@@ -2,8 +2,7 @@ package http
 
 import (
 	"encoding/json"
-	"math/big"
-	"net/http"
+		"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -24,7 +23,7 @@ func newOverviewHandler(t *testing.T, overview *fakeAdminOverview) *Handler {
 // projection: administrator-only, forwards the read to the OverviewReader once,
 // and emits the snake_case available balance field as a whole microcredit number.
 func TestBillingHTTP_AdminOverviewRoute(t *testing.T) {
-	overview := &fakeAdminOverview{total: big.NewInt(680)}
+	overview := &fakeAdminOverview{total: 680}
 	handler := newOverviewHandler(t, overview)
 
 	rec := serve(handler, adminRequest(http.MethodGet, "/billing/admin/overview", ""))
@@ -82,7 +81,7 @@ func TestBillingHTTP_AdminOverviewEmptyIsZero(t *testing.T) {
 // and non-admin sessions are refused with 403 before the overview port runs,
 // even with a forged actor query parameter.
 func TestBillingHTTP_AdminOverviewAuth(t *testing.T) {
-	overview := &fakeAdminOverview{total: big.NewInt(100)}
+	overview := &fakeAdminOverview{total: 100}
 	handler := newOverviewHandler(t, overview)
 
 	cases := []struct {
@@ -112,7 +111,7 @@ func TestBillingHTTP_AdminOverviewAuth(t *testing.T) {
 // TestBillingHTTP_AdminOverviewMethod pins GET-only: another verb is refused with
 // 405 and the Allow header naming GET, before any read runs.
 func TestBillingHTTP_AdminOverviewMethod(t *testing.T) {
-	overview := &fakeAdminOverview{total: big.NewInt(100)}
+	overview := &fakeAdminOverview{total: 100}
 	handler := newOverviewHandler(t, overview)
 
 	rec := serve(handler, adminRequest(http.MethodPost, "/billing/admin/overview", ""))

@@ -10,6 +10,8 @@ import (
 
 func bi(v int64) *big.Int { return big.NewInt(v) }
 
+func pi(v int64) *int64 { return &v }
+
 func settledOrder() api.Order {
 	return api.Order{
 		Status:         "settled",
@@ -21,7 +23,7 @@ func settledOrder() api.Order {
 // expected to clear the cost currency gate.
 func knownCostCurrency(o *api.Order) {
 	o.CostCurrency = "USD"
-	o.CostCurrencyRateMicrocredits = bi(720_000)
+	o.CostCurrencyRateMicrocredits = pi(720_000)
 }
 
 // TestAggregateMetrics_MixedKnownAndUnknown pins the income convention, the
@@ -31,17 +33,17 @@ func TestAggregateMetrics_MixedKnownAndUnknown(t *testing.T) {
 	a := settledOrder()
 	a.Capability = "text"
 	a.BillingMode = "token"
-	a.ActualMicrocredits = *bi(1000)
+	a.ActualMicrocredits = 1000
 	a.InputTokens, a.OutputTokens = 100, 20
-	a.CostInputTokenPriceMicrocredits = bi(2)
-	a.CostOutputTokenPriceMicrocredits = bi(8)
+	a.CostInputTokenPriceMicrocredits = pi(2)
+	a.CostOutputTokenPriceMicrocredits = pi(8)
 	knownCostCurrency(&a)
 
 	// B: settled text token, output price missing -> unknown cost.
 	b := settledOrder()
 	b.Capability = "text"
 	b.BillingMode = "token"
-	b.ActualMicrocredits = *bi(2000)
+	b.ActualMicrocredits = 2000
 	b.OutputTokens = 50
 	b.CostOutputTokenPriceMicrocredits = nil
 
@@ -49,21 +51,21 @@ func TestAggregateMetrics_MixedKnownAndUnknown(t *testing.T) {
 	c := settledOrder()
 	c.Capability = "video"
 	c.BillingMode = "per_second"
-	c.ActualMicrocredits = *bi(1500)
+	c.ActualMicrocredits = 1500
 	c.ActualDurationMillis = 1500
-	c.CostUnitPriceMicrocredits = bi(100)
+	c.CostUnitPriceMicrocredits = pi(100)
 	knownCostCurrency(&c)
 
 	// D/E/F: non-settled orders carry no revenue regardless of actual charge.
 	d := settledOrder()
 	d.Capability, d.Status = "text", "refunded"
-	d.ActualMicrocredits = *bi(500)
+	d.ActualMicrocredits = 500
 	e := settledOrder()
 	e.Capability, e.Status = "text", "waived"
-	e.ActualMicrocredits = *bi(500)
+	e.ActualMicrocredits = 500
 	f := settledOrder()
 	f.Capability, f.Status = "text", "running"
-	f.ActualMicrocredits = *big.NewInt(0)
+	f.ActualMicrocredits = 0
 
 	result := AggregateMetrics([]api.Order{a, b, c, d, e, f})
 
@@ -132,7 +134,7 @@ func TestAggregateMetrics_AllUnknownCost(t *testing.T) {
 	o := settledOrder()
 	o.Capability = "text"
 	o.BillingMode = "token"
-	o.ActualMicrocredits = *bi(900)
+	o.ActualMicrocredits = 900
 	o.OutputTokens = 5
 	// output price nil -> unknown.
 
@@ -159,8 +161,8 @@ func TestTokenCost_RequiresUsageAvailable(t *testing.T) {
 	o.UsageAvailable = false
 	o.BillingMode = "token"
 	o.InputTokens, o.OutputTokens = 10, 10
-	o.CostInputTokenPriceMicrocredits = bi(1)
-	o.CostOutputTokenPriceMicrocredits = bi(1)
+	o.CostInputTokenPriceMicrocredits = pi(1)
+	o.CostOutputTokenPriceMicrocredits = pi(1)
 
 	if cost, known := tokenCost(o); known || cost != nil {
 		t.Fatalf("usage-unavailable token cost = %v/%v, want unknown", cost, known)
@@ -174,7 +176,7 @@ func TestFixedCost_ImageIsUnknown(t *testing.T) {
 	o := settledOrder()
 	o.Capability = "image"
 	o.BillingMode = "fixed"
-	o.CostUnitPriceMicrocredits = bi(300)
+	o.CostUnitPriceMicrocredits = pi(300)
 
 	if cost, known := fixedCost(o); known || cost != nil {
 		t.Fatalf("image fixed cost = %v/%v, want unknown", cost, known)
@@ -193,7 +195,7 @@ func TestFixedCost_ImageKnownUsesQuantity(t *testing.T) {
 	o.Capability = "image"
 	o.BillingMode = "fixed"
 	o.Quantity = 3
-	o.CostUnitPriceMicrocredits = bi(300)
+	o.CostUnitPriceMicrocredits = pi(300)
 
 	cost, known := fixedCost(o)
 	if !known {
@@ -212,7 +214,7 @@ func TestFixedCost_ImageActualQuantityTakesPriority(t *testing.T) {
 	o.BillingMode = "fixed"
 	o.Quantity = 3
 	o.ActualQuantity = 2
-	o.CostUnitPriceMicrocredits = bi(300)
+	o.CostUnitPriceMicrocredits = pi(300)
 
 	cost, known := fixedCost(o)
 	if !known {
@@ -231,7 +233,7 @@ func TestFixedCost_ImageFallsBackToQuantity(t *testing.T) {
 	o.BillingMode = "fixed"
 	o.Quantity = 3
 	o.ActualQuantity = 0
-	o.CostUnitPriceMicrocredits = bi(300)
+	o.CostUnitPriceMicrocredits = pi(300)
 
 	cost, known := fixedCost(o)
 	if !known {
@@ -250,7 +252,7 @@ func TestFixedCost_ImageBothZeroIsUnknown(t *testing.T) {
 	o.BillingMode = "fixed"
 	o.Quantity = 0
 	o.ActualQuantity = 0
-	o.CostUnitPriceMicrocredits = bi(300)
+	o.CostUnitPriceMicrocredits = pi(300)
 
 	if cost, known := fixedCost(o); known || cost != nil {
 		t.Fatalf("image fixed cost = %v/%v, want unknown", cost, known)
@@ -265,7 +267,7 @@ func TestFixedCost_NonImageIgnoresActualQuantity(t *testing.T) {
 	o.BillingMode = "fixed"
 	o.Quantity = 0
 	o.ActualQuantity = 5
-	o.CostUnitPriceMicrocredits = bi(300)
+	o.CostUnitPriceMicrocredits = pi(300)
 
 	cost, known := fixedCost(o)
 	if !known {
@@ -282,8 +284,8 @@ func TestTokenCost_IgnoresActualQuantity(t *testing.T) {
 	o := settledOrder()
 	o.BillingMode = "token"
 	o.InputTokens, o.OutputTokens = 10, 10
-	o.CostInputTokenPriceMicrocredits = bi(1)
-	o.CostOutputTokenPriceMicrocredits = bi(1)
+	o.CostInputTokenPriceMicrocredits = pi(1)
+	o.CostOutputTokenPriceMicrocredits = pi(1)
 	o.ActualQuantity = 5
 
 	cost, known := tokenCost(o)
@@ -301,7 +303,7 @@ func TestPerSecondCost_IgnoresActualQuantity(t *testing.T) {
 	o := settledOrder()
 	o.BillingMode = "per_second"
 	o.ActualDurationMillis = 1500
-	o.CostUnitPriceMicrocredits = bi(100)
+	o.CostUnitPriceMicrocredits = pi(100)
 	o.ActualQuantity = 5
 
 	cost, known := perSecondCost(o)
@@ -321,8 +323,8 @@ func TestCostFacts_RequiresCurrencyAndRate(t *testing.T) {
 		o.Capability = "text"
 		o.BillingMode = "token"
 		o.InputTokens, o.OutputTokens = 10, 10
-		o.CostInputTokenPriceMicrocredits = bi(1)
-		o.CostOutputTokenPriceMicrocredits = bi(1)
+		o.CostInputTokenPriceMicrocredits = pi(1)
+		o.CostOutputTokenPriceMicrocredits = pi(1)
 		return o
 	}
 
@@ -337,12 +339,12 @@ func TestCostFacts_RequiresCurrencyAndRate(t *testing.T) {
 		t.Fatal("nil rate counted as known-cost")
 	}
 	// Currency present but rate non-positive.
-	o.CostCurrencyRateMicrocredits = bi(0)
+	o.CostCurrencyRateMicrocredits = pi(0)
 	if _, known, _ := costFacts(o); known {
 		t.Fatal("zero rate counted as known-cost")
 	}
 	// Valid currency and positive rate.
-	o.CostCurrencyRateMicrocredits = bi(720_000)
+	o.CostCurrencyRateMicrocredits = pi(720_000)
 	if cost, known, currency := costFacts(o); !known || currency != "USD" {
 		t.Fatalf("valid currency cost = %v/%v/%q, want known/USD", cost, known, currency)
 	}
@@ -356,25 +358,25 @@ func TestAggregateMetrics_MixedCurrencyIsNotMixed(t *testing.T) {
 	a := settledOrder()
 	a.Capability = "text"
 	a.BillingMode = "fixed"
-	a.ActualMicrocredits = *bi(1000)
-	a.CostUnitPriceMicrocredits = bi(100)
+	a.ActualMicrocredits = 1000
+	a.CostUnitPriceMicrocredits = pi(100)
 	knownCostCurrency(&a)
 
 	b := settledOrder()
 	b.Capability = "text"
 	b.BillingMode = "fixed"
-	b.ActualMicrocredits = *bi(2000)
-	b.CostUnitPriceMicrocredits = bi(200)
+	b.ActualMicrocredits = 2000
+	b.CostUnitPriceMicrocredits = pi(200)
 	knownCostCurrency(&b)
 
 	// One EUR order that would otherwise be known: kept out of USD totals.
 	c := settledOrder()
 	c.Capability = "text"
 	c.BillingMode = "fixed"
-	c.ActualMicrocredits = *bi(500)
-	c.CostUnitPriceMicrocredits = bi(300)
+	c.ActualMicrocredits = 500
+	c.CostUnitPriceMicrocredits = pi(300)
 	c.CostCurrency = "EUR"
-	c.CostCurrencyRateMicrocredits = bi(900_000)
+	c.CostCurrencyRateMicrocredits = pi(900_000)
 
 	result := AggregateMetrics([]api.Order{a, b, c})
 	total := result.Total
@@ -407,7 +409,7 @@ func TestAggregateMetrics_ModelGroups(t *testing.T) {
 		o.ModelKey = modelKey
 		o.ModelCode = code
 		o.ModelName = name
-		o.ActualMicrocredits = *bi(500)
+		o.ActualMicrocredits = 500
 		return o
 	}
 	a := mk("mk-b", "code-b", "Model B")
@@ -442,15 +444,15 @@ func TestAggregateMetrics_NegativeProfitAndZeroDenominator(t *testing.T) {
 	a := settledOrder()
 	a.Capability = "text"
 	a.BillingMode = "fixed"
-	a.ActualMicrocredits = *bi(100)
-	a.CostUnitPriceMicrocredits = bi(400)
+	a.ActualMicrocredits = 100
+	a.CostUnitPriceMicrocredits = pi(400)
 	knownCostCurrency(&a)
 
 	// A settled but unknown-cost order: revenue counts, BPS denominators guarded.
 	b := settledOrder()
 	b.Capability = "text"
 	b.BillingMode = "token"
-	b.ActualMicrocredits = *bi(900)
+	b.ActualMicrocredits = 900
 
 	result := AggregateMetrics([]api.Order{a, b})
 	total := result.Total

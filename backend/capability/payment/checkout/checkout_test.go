@@ -3,7 +3,6 @@ package checkout
 import (
 	"context"
 	"errors"
-	"math/big"
 	"reflect"
 	"sort"
 	"strconv"
@@ -563,12 +562,10 @@ func newHarness(t *testing.T) *harness {
 
 func (h *harness) seedProduct(t *testing.T, id string, stock int64, active bool) {
 	t.Helper()
-	var micro big.Int
-	micro.SetInt64(1_000_000)
 	h.shop.products[id] = api.Product{
 		ID:           id,
 		Name:         id,
-		Microcredits: micro,
+		Microcredits: 1_000_000,
 		PriceCents:   100,
 		Currency:     "CNY",
 		Stock:        stock,
@@ -597,8 +594,6 @@ func (h *harness) seedStorageProduct(t *testing.T, id string, stock int64, activ
 // seedOrder stores one checkout directly and returns it, bypassing the gateway.
 func (h *harness) seedOrder(t *testing.T, id, userID, productID, status string, createdAt time.Time) api.PaymentOrder {
 	t.Helper()
-	var micro big.Int
-	micro.SetInt64(1_000_000)
 	draft := api.PaymentOrder{
 		ID:                   id,
 		UserID:               userID,
@@ -608,7 +603,7 @@ func (h *harness) seedOrder(t *testing.T, id, userID, productID, status string, 
 		Currency:             "CNY",
 		Status:               "pending",
 		StockReserved:        true,
-		CreditedMicrocredits: micro,
+		CreditedMicrocredits: 1_000_000,
 		CreatedAt:            createdAt,
 		UpdatedAt:            createdAt,
 	}

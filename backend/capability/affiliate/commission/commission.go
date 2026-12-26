@@ -89,8 +89,8 @@ func (t *T) Commission(ctx context.Context, req api.CommissionRequest) (api.Comm
 	if err != nil {
 		return api.CommissionAmount{}, err
 	}
-	amount.Microcredits.Set(&value)
-	if value.Sign() <= 0 {
+	amount.Microcredits = value
+	if value <= 0 {
 		return amount, nil
 	}
 	now := t.now().UTC()
@@ -141,7 +141,7 @@ func (t *T) CommissionForOrder(ctx context.Context, req api.CommissionForOrderRe
 	if err := internal.ValidateForOrder(req); err != nil {
 		return api.CommissionAmount{}, err
 	}
-	if req.BaseMicrocredits.Sign() <= 0 {
+	if req.BaseMicrocredits <= 0 {
 		return api.CommissionAmount{}, nil
 	}
 	settings, err := t.policy.AffiliateSettings(ctx)

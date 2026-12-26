@@ -7,7 +7,6 @@ package refund
 
 import (
 	"context"
-	"math/big"
 	"strings"
 	"time"
 
@@ -29,7 +28,7 @@ type inspector interface {
 // refunds applies the refund transition to an order (the order package owns the
 // state machine; the refund package owns the eligibility rule).
 type refunds interface {
-	Refund(ctx context.Context, orderID string, amountMicrocredits big.Int, actorUserID, reason, idempotencyKey string) (api.Order, error)
+	Refund(ctx context.Context, orderID string, amountMicrocredits int64, actorUserID, reason, idempotencyKey string) (api.Order, error)
 }
 
 // backoff is the retry state seam. It must behave like Redis `SET key value EX
@@ -75,7 +74,7 @@ const defaultSingleTimeout = 5 * time.Second
 // Candidate is one order the scan proposes to release.
 type Candidate struct {
 	OrderID      string
-	Microcredits big.Int
+	Microcredits int64
 	Age          time.Duration
 }
 
@@ -89,7 +88,7 @@ type ScanResult struct {
 // Request is one refund to apply.
 type Request struct {
 	OrderID      string
-	Microcredits big.Int
+	Microcredits int64
 	ActorUserID  string
 	Reason       string
 	// IdempotencyKey is the caller's whole-refund key. Empty means the
@@ -186,7 +185,7 @@ func (t *T) Scan(ctx context.Context, now time.Time) (ScanResult, error) {
 					continue
 				}
 				remaining := internal.Remaining(row)
-				if remaining.Sign() <= 0 {
+				if remaining <= 0 {
 					continue
 				}
 				key := internal.BackoffKey(row.ID)
@@ -199,7 +198,7 @@ func (t *T) Scan(ctx context.Context, now time.Time) (ScanResult, error) {
 				}
 				result.Candidates = append(result.Candidates, Candidate{
 					OrderID:      row.ID,
-					Microcredits: *remaining,
+					Microcredits: remaining,
 					Age:          now.Sub(row.UpdatedAt),
 				})
 			}

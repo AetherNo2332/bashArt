@@ -13,8 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
-	"strings"
+		"strings"
 	"sync"
 	"testing"
 	"time"
@@ -135,15 +134,15 @@ func countTable(t *testing.T, s *S, table string) int {
 	}
 	rows, err := s.db.Query(context.Background(), "SELECT COUNT(*) FROM "+table)
 	if err != nil {
-		t.Fatalf("count %s: %v", table, err)
+		t.Fatalf("count %v: %v", table, err)
 	}
 	defer rows.Close()
 	if !rows.Next() {
-		t.Fatalf("count %s: no row", table)
+		t.Fatalf("count %v: no row", table)
 	}
 	var total int64
 	if err := rows.Scan(&total); err != nil {
-		t.Fatalf("scan %s count: %v", table, err)
+		t.Fatalf("scan %v count: %v", table, err)
 	}
 	return int(total)
 }
@@ -175,12 +174,12 @@ func TestAdminGrant_WritesAuditInSameTx(t *testing.T) {
 	module := newBillingOverSQL(t, s, audit)
 	beforeLedger := countLedgerRows(t, s)
 
-	account, err := module.AdminGrant(ctx, "admin-1", "user-1", *big.NewInt(500), "goodwill credit")
+	account, err := module.AdminGrant(ctx, "admin-1", "user-1", 500, "goodwill credit")
 	if err != nil {
 		t.Fatalf("admin grant: %v", err)
 	}
-	if account.AvailableMicrocredits.Int64() != 500 {
-		t.Fatalf("available after grant = %s, want 500", account.AvailableMicrocredits.String())
+	if account.AvailableMicrocredits != 500 {
+		t.Fatalf("available after grant = %v, want 500", account.AvailableMicrocredits)
 	}
 	if got := countLedgerRows(t, s); got != beforeLedger+1 {
 		t.Fatalf("ledger rows = %d, want %d", got, beforeLedger+1)
@@ -237,14 +236,14 @@ func TestAdminGrant_AuditFailureRollsBack(t *testing.T) {
 		t.Fatalf("create trigger: %v", err)
 	}
 	beforeLedger := countLedgerRows(t, s)
-	if _, err := module.AdminGrant(ctx, "admin-1", "user-1", *big.NewInt(500), "goodwill credit"); !errors.Is(err, billingapi.ErrStoreUnavailable) {
+	if _, err := module.AdminGrant(ctx, "admin-1", "user-1", 500, "goodwill credit"); !errors.Is(err, billingapi.ErrStoreUnavailable) {
 		t.Fatalf("admin grant with failing audit: err = %v, want ErrStoreUnavailable", err)
 	}
 	account, err := module.Account(ctx, "user-1")
 	if err != nil {
 		t.Fatalf("account after rollback: %v", err)
 	}
-	if account.AvailableMicrocredits.Int64() != 0 || account.ReservedMicrocredits.Int64() != 0 {
+	if account.AvailableMicrocredits != 0 || account.ReservedMicrocredits != 0 {
 		t.Fatalf("audit failure left money behind: %+v", account)
 	}
 	if got := countLedgerRows(t, s); got != beforeLedger {
@@ -258,7 +257,7 @@ func TestAdminGrant_AuditFailureRollsBack(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `DROP TRIGGER audit_fail`); err != nil {
 		t.Fatalf("drop trigger: %v", err)
 	}
-	if _, err := module.AdminGrant(ctx, "admin-1", "user-1", *big.NewInt(500), "goodwill credit"); err != nil {
+	if _, err := module.AdminGrant(ctx, "admin-1", "user-1", 500, "goodwill credit"); err != nil {
 		t.Fatalf("admin grant after trigger dropped: %v", err)
 	}
 	if got := countAuditRows(t, s); got != 1 {
@@ -273,7 +272,7 @@ func seedUncertainOrder(t *testing.T, s *S, module *billing.Module, userID, idem
 	ctx := context.Background()
 	reserved, err := module.Reserve(ctx, billingapi.ReserveRequest{
 		UserID: userID, Capability: "text", IdempotencyKey: idempotencyKey,
-		Microcredits: *big.NewInt(amount),
+		Microcredits: amount,
 	})
 	if err != nil {
 		t.Fatalf("reserve: %v", err)
@@ -295,7 +294,7 @@ func TestAdminResolve_WritesAuditInSameTx(t *testing.T) {
 	module := newBillingOverSQL(t, s, audit)
 
 	settleOrder := seedUncertainOrder(t, s, module, "user-1", "resolve-settle", 400)
-	if _, err := module.AdminResolve(ctx, "admin-1", settleOrder.ID, "settle", *big.NewInt(200), "operator override"); err != nil {
+	if _, err := module.AdminResolve(ctx, "admin-1", settleOrder.ID, "settle", 200, "operator override"); err != nil {
 		t.Fatalf("admin resolve settle: %v", err)
 	}
 	entries := audit.Entries()
@@ -307,7 +306,7 @@ func TestAdminResolve_WritesAuditInSameTx(t *testing.T) {
 		settleEntry.TargetType != "billing_order" || settleEntry.TargetID != settleOrder.ID {
 		t.Fatalf("settle audit identity = %+v", settleEntry)
 	}
-	if settleEntry.Summary != fmt.Sprintf("admin resolve settle order %s amount=200", settleOrder.ID) || settleEntry.Reason != "operator override" {
+	if settleEntry.Summary != fmt.Sprintf("admin resolve settle order %v amount=200", settleOrder.ID) || settleEntry.Reason != "operator override" {
 		t.Fatalf("settle audit text = %q / %q", settleEntry.Summary, settleEntry.Reason)
 	}
 	if settleEntry.Metadata["admin_action"] != "settle" || settleEntry.Metadata["amount_microcredits"] != "200" ||
@@ -318,12 +317,12 @@ func TestAdminResolve_WritesAuditInSameTx(t *testing.T) {
 		t.Fatalf("settle correlation ids = %q / %q", settleEntry.RequestID, settleEntry.TraceID)
 	}
 	settled, err := module.Order(ctx, settleOrder.ID)
-	if err != nil || settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 200 {
+	if err != nil || settled.Status != "settled" || settled.ActualMicrocredits != 200 {
 		t.Fatalf("order after settle = %+v err=%v", settled, err)
 	}
 
 	refundOrder := seedUncertainOrder(t, s, module, "user-1", "resolve-refund", 300)
-	if _, err := module.AdminResolve(ctx, "admin-1", refundOrder.ID, "refund", *big.NewInt(300), "operator refund"); err != nil {
+	if _, err := module.AdminResolve(ctx, "admin-1", refundOrder.ID, "refund", 300, "operator refund"); err != nil {
 		t.Fatalf("admin resolve refund: %v", err)
 	}
 	entries = audit.Entries()
@@ -332,14 +331,14 @@ func TestAdminResolve_WritesAuditInSameTx(t *testing.T) {
 	}
 	refundEntry := entries[1]
 	if refundEntry.Action != "billing.admin_resolve" || refundEntry.TargetID != refundOrder.ID ||
-		refundEntry.Reason != "operator refund" || refundEntry.Summary != fmt.Sprintf("admin resolve refund order %s amount=300", refundOrder.ID) {
+		refundEntry.Reason != "operator refund" || refundEntry.Summary != fmt.Sprintf("admin resolve refund order %v amount=300", refundOrder.ID) {
 		t.Fatalf("refund audit entry = %+v", refundEntry)
 	}
 	if refundEntry.Metadata["admin_action"] != "refund" || refundEntry.Metadata["amount_microcredits"] != "300" || refundEntry.Metadata["order_id"] != refundOrder.ID {
 		t.Fatalf("refund audit metadata = %v", refundEntry.Metadata)
 	}
 	refunded, err := module.Order(ctx, refundOrder.ID)
-	if err != nil || refunded.Status != "refunded" || refunded.RefundedMicrocredits.Int64() != 300 {
+	if err != nil || refunded.Status != "refunded" || refunded.RefundedMicrocredits != 300 {
 		t.Fatalf("order after refund = %+v err=%v", refunded, err)
 	}
 	if got := countAuditRows(t, s); got != 2 {
@@ -368,12 +367,12 @@ func TestAdminResolve_AuditFailureRollsBack(t *testing.T) {
 			if err != nil {
 				t.Fatalf("account before: %v", err)
 			}
-			amount := big.NewInt(200)
+			amount := int64(200)
 			if action == "refund" {
-				amount = big.NewInt(400)
+				amount = 400
 			}
-			if _, err := module.AdminResolve(ctx, "admin-1", order.ID, action, *amount, "operator"); !errors.Is(err, billingapi.ErrStoreUnavailable) {
-				t.Fatalf("admin resolve %s with failing audit: err = %v, want ErrStoreUnavailable", action, err)
+			if _, err := module.AdminResolve(ctx, "admin-1", order.ID, action, amount, "operator"); !errors.Is(err, billingapi.ErrStoreUnavailable) {
+				t.Fatalf("admin resolve %v with failing audit: err = %v, want ErrStoreUnavailable", action, err)
 			}
 			after, err := module.Order(ctx, order.ID)
 			if err != nil {
@@ -382,15 +381,15 @@ func TestAdminResolve_AuditFailureRollsBack(t *testing.T) {
 			if after.Status != "uncertain" {
 				t.Fatalf("order status = %q, want uncertain (rolled back)", after.Status)
 			}
-			if after.RefundedMicrocredits.Sign() != 0 || after.ActualMicrocredits.Sign() != 0 {
+			if after.RefundedMicrocredits != 0 || after.ActualMicrocredits != 0 {
 				t.Fatalf("rolled-back order carries a movement: %+v", after)
 			}
 			account, err := module.Account(ctx, "user-1")
 			if err != nil {
 				t.Fatalf("account after: %v", err)
 			}
-			if account.AvailableMicrocredits.Cmp(&beforeAccount.AvailableMicrocredits) != 0 ||
-				account.ReservedMicrocredits.Cmp(&beforeAccount.ReservedMicrocredits) != 0 {
+			if account.AvailableMicrocredits != beforeAccount.AvailableMicrocredits ||
+				account.ReservedMicrocredits != beforeAccount.ReservedMicrocredits {
 				t.Fatalf("audit failure moved money: before=%+v after=%+v", beforeAccount, account)
 			}
 			if got := countLedgerRows(t, s); got != beforeLedger {
@@ -411,7 +410,7 @@ func TestCreateRedeemBatch_WritesAuditInSameTx(t *testing.T) {
 	audit := &billingAuditRecorder{}
 	module := newBillingOverSQL(t, s, audit)
 
-	batch, err := module.CreateRedeemBatch(ctx, "admin-1", *big.NewInt(100), 2, "promo", time.Time{})
+	batch, err := module.CreateRedeemBatch(ctx, "admin-1", 100, 2, "promo", time.Time{})
 	if err != nil {
 		t.Fatalf("create redeem batch: %v", err)
 	}
@@ -463,7 +462,7 @@ func TestCreateRedeemBatch_ExpiryAuditMetadata(t *testing.T) {
 	module := newBillingOverSQL(t, s, audit)
 
 	expiresAt := fixedAt.Add(24 * time.Hour)
-	batch, err := module.CreateRedeemBatch(ctx, "admin-1", *big.NewInt(100), 1, "promo", expiresAt)
+	batch, err := module.CreateRedeemBatch(ctx, "admin-1", 100, 1, "promo", expiresAt)
 	if err != nil {
 		t.Fatalf("create redeem batch with expiry: %v", err)
 	}
@@ -499,7 +498,7 @@ func TestCreateRedeemBatch_AuditFailureRollsBack(t *testing.T) {
 		BEGIN SELECT RAISE(ABORT, 'audit-fail'); END`); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
-	if _, err := module.CreateRedeemBatch(ctx, "admin-1", *big.NewInt(100), 3, "promo", time.Time{}); !errors.Is(err, billingapi.ErrStoreUnavailable) {
+	if _, err := module.CreateRedeemBatch(ctx, "admin-1", 100, 3, "promo", time.Time{}); !errors.Is(err, billingapi.ErrStoreUnavailable) {
 		t.Fatalf("create batch with failing audit: err = %v, want ErrStoreUnavailable", err)
 	}
 	batches, codes, audits := countTable(t, s, "redeem_batches"), countTable(t, s, "redeem_codes"), countTable(t, s, "admin_audit_events")
@@ -510,7 +509,7 @@ func TestCreateRedeemBatch_AuditFailureRollsBack(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `DROP TRIGGER audit_fail`); err != nil {
 		t.Fatalf("drop trigger: %v", err)
 	}
-	if _, err := module.CreateRedeemBatch(ctx, "admin-1", *big.NewInt(100), 3, "promo", time.Time{}); err != nil {
+	if _, err := module.CreateRedeemBatch(ctx, "admin-1", 100, 3, "promo", time.Time{}); err != nil {
 		t.Fatalf("create batch after trigger dropped: %v", err)
 	}
 	if got := countAuditRows(t, s); got != 1 {
@@ -526,16 +525,16 @@ func TestAdminGrant_ValidationFailureWritesNoAudit(t *testing.T) {
 	audit := &billingAuditRecorder{}
 	module := newBillingOverSQL(t, s, audit)
 
-	if _, err := module.AdminGrant(ctx, "admin-1", "user-1", *big.NewInt(0), "zero"); err == nil {
+	if _, err := module.AdminGrant(ctx, "admin-1", "user-1", 0, "zero"); err == nil {
 		t.Fatal("zero-amount admin grant accepted")
 	}
-	if _, err := module.AdminGrant(ctx, "", "user-1", *big.NewInt(100), "no actor"); err == nil {
+	if _, err := module.AdminGrant(ctx, "", "user-1", 100, "no actor"); err == nil {
 		t.Fatal("admin grant without actor accepted")
 	}
-	if _, err := module.AdminResolve(ctx, "admin-1", "order-x", "merge", *big.NewInt(1), "bogus action"); err == nil {
+	if _, err := module.AdminResolve(ctx, "admin-1", "order-x", "merge", 1, "bogus action"); err == nil {
 		t.Fatal("unknown AdminResolve action accepted")
 	}
-	if _, err := module.CreateRedeemBatch(ctx, "admin-1", *big.NewInt(100), 0, "zero count", time.Time{}); err == nil {
+	if _, err := module.CreateRedeemBatch(ctx, "admin-1", 100, 0, "zero count", time.Time{}); err == nil {
 		t.Fatal("zero-count redeem batch accepted")
 	}
 	if entries := audit.Entries(); len(entries) != 0 {
@@ -558,7 +557,7 @@ func TestAdminGrant_EmptyActorWritesNoAudit(t *testing.T) {
 	s, _ := openAtomicSQLite(t)
 	audit := &billingAuditRecorder{}
 	module := newBillingOverSQL(t, s, audit)
-	if _, err := module.AdminGrant(ctx, "", "user-1", *big.NewInt(100), "x"); err == nil {
+	if _, err := module.AdminGrant(ctx, "", "user-1", 100, "x"); err == nil {
 		t.Fatal("empty actor accepted")
 	}
 	if got := countAuditRows(t, s); got != 0 {

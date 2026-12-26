@@ -7,7 +7,6 @@ package contracttest
 import (
 	"context"
 	"errors"
-	"math/big"
 	"testing"
 	"time"
 
@@ -286,18 +285,18 @@ func (m *memoryNames) DisplayNames(_ context.Context, ids []string) (map[string]
 }
 
 type fixture struct {
-	deps       api.Deps
-	profiles   *memoryProfiles
+	deps        api.Deps
+	profiles    *memoryProfiles
 	commissions *memoryCommissions
-	reader     *memoryReader
-	policy     *memoryPolicy
-	promoters  *memoryPromoters
-	ledger     *memoryLedger
+	reader      *memoryReader
+	policy      *memoryPolicy
+	promoters   *memoryPromoters
+	ledger      *memoryLedger
 	bonusPolicy *memoryBonusPolicy
 	bonusLedger *memoryBonusLedger
 	bonusStore  *memoryBonusStore
-	principal  *memoryPrincipal
-	names      *memoryNames
+	principal   *memoryPrincipal
+	names       *memoryNames
 }
 
 func newFixture() *fixture {
@@ -338,12 +337,12 @@ func newFixture() *fixture {
 			seq++
 			return "id-" + string(rune('0'+seq)), nil
 		},
-		NewCode:    func() (string, error) { return "abcdefgh", nil },
-		Principal:  f.principal,
-		Names:      f.names,
+		NewCode:     func() (string, error) { return "abcdefgh", nil },
+		Principal:   f.principal,
+		Names:       f.names,
 		BonusPolicy: f.bonusPolicy,
 		BonusLedger: f.bonusLedger,
-		BonusStore: f.bonusStore,
+		BonusStore:  f.bonusStore,
 	}
 	return f
 }
@@ -423,7 +422,7 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 		if err != nil {
 			t.Fatalf("Checkin: %v", err)
 		}
-		if !first.Granted || first.AmountMicrocredits.Int64() != 20 {
+		if !first.Granted || first.AmountMicrocredits != 20 {
 			t.Fatalf("first checkin = %+v", first)
 		}
 		second, err := svc.Checkin(ctx, "u1")
@@ -474,8 +473,8 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 		f := newFixture()
 		f.commissions.records = []api.CommissionRecord{
 			{ID: "c1", ReferrerUserID: "p1", ReferredUserID: "u1", OrderID: "order-1",
-				OrderCreditsMicrocredits: *big.NewInt(500), RateBPS: 1500,
-				AmountMicrocredits:       *big.NewInt(75), ReferenceKey: "referral_commission:order-1", CreatedAt: time.Date(2026, 12, 24, 1, 0, 0, 0, time.UTC)},
+				OrderCreditsMicrocredits: 500, RateBPS: 1500,
+				AmountMicrocredits: 75, ReferenceKey: "referral_commission:order-1", CreatedAt: time.Date(2026, 12, 24, 1, 0, 0, 0, time.UTC)},
 		}
 		svc := mustModule(t, f, newModule)
 

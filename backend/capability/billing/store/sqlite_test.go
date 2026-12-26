@@ -127,8 +127,8 @@ func TestSQLite_LedgerApplyMovesTheAccountOncePerReferenceKey(t *testing.T) {
 	if !applied {
 		t.Fatal("a fresh reference key was treated as a replay")
 	}
-	if first.AvailableMicrocredits.Int64() != 700 || first.ReservedMicrocredits.Int64() != 0 {
-		t.Fatalf("account = %s/%s", first.AvailableMicrocredits.String(), first.ReservedMicrocredits.String())
+	if first.AvailableMicrocredits != 700 || first.ReservedMicrocredits != 0 {
+		t.Fatalf("account = %v/%v", first.AvailableMicrocredits, first.ReservedMicrocredits)
 	}
 	if first.Version != 1 {
 		t.Fatalf("version = %d, want 1", first.Version)
@@ -144,9 +144,9 @@ func TestSQLite_LedgerApplyMovesTheAccountOncePerReferenceKey(t *testing.T) {
 	if appliedAgain {
 		t.Fatal("the same reference_key was applied twice")
 	}
-	if second.AvailableMicrocredits.Int64() != 700 || second.Version != 1 {
-		t.Fatalf("replay account = %s version %d, want 700 version 1",
-			second.AvailableMicrocredits.String(), second.Version)
+	if second.AvailableMicrocredits != 700 || second.Version != 1 {
+		t.Fatalf("replay account = %v version %d, want 700 version 1",
+			second.AvailableMicrocredits, second.Version)
 	}
 
 	if rows := countRows(t, db, `SELECT COUNT(*) FROM credit_ledger_entries`); rows != 1 {
@@ -170,8 +170,8 @@ func TestSQLite_LedgerApplyMovesTheAccountOncePerReferenceKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("account: %v", err)
 	}
-	if account.AvailableMicrocredits.Int64() != 700 {
-		t.Fatalf("Account() = %s", account.AvailableMicrocredits.String())
+	if account.AvailableMicrocredits != 700 {
+		t.Fatalf("Account() = %v", account.AvailableMicrocredits)
 	}
 }
 
@@ -198,7 +198,7 @@ func TestSQLite_LedgerApplyKeepsOneRowUnderThirtyConcurrentWriters(t *testing.T)
 				ID: fmt.Sprintf("e-%d", i), UserID: "u1", EntryType: "redeem",
 				ReferenceKey: "redeem:winner", AmountMicrocredits: bigOf(100), CreatedAt: fixedAt,
 			}, bigOf(100), bigOf(0))
-			applied[i], errs[i], seen[i] = ok, err, account.AvailableMicrocredits.Int64()
+			applied[i], errs[i], seen[i] = ok, err, account.AvailableMicrocredits
 		}(i)
 	}
 	close(start)
@@ -246,7 +246,7 @@ func TestSQLite_EntriesPageAndFilterInSQL(t *testing.T) {
 			ReferenceKey: fmt.Sprintf("income:%d", i), AmountMicrocredits: bigOf(100),
 			CreatedAt: at.Add(time.Duration(i) * time.Minute),
 		}, bigOf(100), bigOf(0)); err != nil {
-			t.Fatalf("income %s: %v", entryType, err)
+			t.Fatalf("income %v: %v", entryType, err)
 		}
 	}
 	spends := []struct {
@@ -264,7 +264,7 @@ func TestSQLite_EntriesPageAndFilterInSQL(t *testing.T) {
 			ReferenceKey: "spend:" + spend.id, AmountMicrocredits: bigOf(10),
 			CreatedAt: at.Add(time.Duration(spend.minutesAfterBase) * time.Minute),
 		}, bigOf(spend.available), bigOf(spend.held)); err != nil {
-			t.Fatalf("spend %s: %v", spend.id, err)
+			t.Fatalf("spend %v: %v", spend.id, err)
 		}
 	}
 	if rows := countRows(t, db, `SELECT COUNT(*) FROM credit_ledger_entries`); rows != 10 {
@@ -285,7 +285,7 @@ func TestSQLite_EntriesPageAndFilterInSQL(t *testing.T) {
 	wantFirst := []string{"sp-2", "sp-1", "sp-0"}
 	for i, want := range wantFirst {
 		if page1[i].ID != want {
-			t.Fatalf("page 1 row %d = %s, want %s (newest first)", i, page1[i].ID, want)
+			t.Fatalf("page 1 row %d = %v, want %v (newest first)", i, page1[i].ID, want)
 		}
 	}
 	page2, total2, err := s.Entries(ctx, "u1", nil, 3, 3)
@@ -298,11 +298,11 @@ func TestSQLite_EntriesPageAndFilterInSQL(t *testing.T) {
 	wantSecond := []string{"in-6", "in-5", "in-4"}
 	for i, want := range wantSecond {
 		if page2[i].ID != want {
-			t.Fatalf("page 2 row %d = %s, want %s", i, page2[i].ID, want)
+			t.Fatalf("page 2 row %d = %v, want %v", i, page2[i].ID, want)
 		}
 	}
 	// The stored snapshot is decoded back into the entry.
-	if page2[0].AvailableAfterMicrocredits.Int64() <= 0 || page2[0].EntryType != "referral_commission" {
+	if page2[0].AvailableAfterMicrocredits <= 0 || page2[0].EntryType != "referral_commission" {
 		t.Fatalf("page 2 row = %+v", page2[0])
 	}
 
@@ -321,7 +321,7 @@ func TestSQLite_EntriesPageAndFilterInSQL(t *testing.T) {
 	}
 	for _, row := range incomePage {
 		if !allowed[row.EntryType] {
-			t.Fatalf("an expense type leaked into the income aggregate: %s", row.EntryType)
+			t.Fatalf("an expense type leaked into the income aggregate: %v", row.EntryType)
 		}
 	}
 
@@ -335,7 +335,7 @@ func TestSQLite_EntriesPageAndFilterInSQL(t *testing.T) {
 	}
 	for _, row := range reservedOnly {
 		if row.EntryType != "order_reserve" {
-			t.Fatalf("unexpected type %s", row.EntryType)
+			t.Fatalf("unexpected type %v", row.EntryType)
 		}
 	}
 
@@ -390,8 +390,8 @@ func TestSQLite_OrdersInsertIsIdempotentOnUserKey(t *testing.T) {
 	if loaded.ID != "o1" || loaded.Capability != "text" || loaded.Status != "reserved" {
 		t.Fatalf("loaded = %+v", loaded)
 	}
-	if loaded.ReservedMicrocredits.Int64() != 300 || loaded.ChargeLimitMicrocredits.Int64() != 500 {
-		t.Fatalf("amounts = %s/%s", loaded.ReservedMicrocredits.String(), loaded.ChargeLimitMicrocredits.String())
+	if loaded.ReservedMicrocredits != 300 || loaded.ChargeLimitMicrocredits != 500 {
+		t.Fatalf("amounts = %v/%v", loaded.ReservedMicrocredits, loaded.ChargeLimitMicrocredits)
 	}
 	if !loaded.ChargeLimitSet || loaded.MultiplierBPS != 12000 {
 		t.Fatalf("flags = %v/%d", loaded.ChargeLimitSet, loaded.MultiplierBPS)
@@ -409,7 +409,7 @@ func TestSQLite_OrdersInsertIsIdempotentOnUserKey(t *testing.T) {
 		order := first
 		order.ID, order.IdempotencyKey = id, ""
 		if _, created, err := s.Insert(ctx, order); err != nil || !created {
-			t.Fatalf("empty-key order %s created=%v err=%v", id, created, err)
+			t.Fatalf("empty-key order %v created=%v err=%v", id, created, err)
 		}
 	}
 	if rows := countRows(t, db, `SELECT COUNT(*) FROM billing_orders`); rows != 3 {
@@ -602,7 +602,7 @@ func TestSQLite_OrdersUpdateIsStatusGuarded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("legal transition: %v", err)
 	}
-	if updated.Status != "settled" || updated.ActualMicrocredits.Int64() != 640 {
+	if updated.Status != "settled" || updated.ActualMicrocredits != 640 {
 		t.Fatalf("updated = %+v", updated)
 	}
 
@@ -667,7 +667,7 @@ func TestSQLite_PatrolScanFiltersByStatusAndCutoff(t *testing.T) {
 			MultiplierBPS: 10000, IdempotencyKey: fixture.id,
 			CreatedAt: at, UpdatedAt: at,
 		}); err != nil || !created {
-			t.Fatalf("insert %s created=%v err=%v", fixture.id, created, err)
+			t.Fatalf("insert %v created=%v err=%v", fixture.id, created, err)
 		}
 	}
 
@@ -680,7 +680,7 @@ func TestSQLite_PatrolScanFiltersByStatusAndCutoff(t *testing.T) {
 		t.Fatalf("scan rows = %d, want 2", len(orders))
 	}
 	if orders[0].ID != "o-running" || orders[1].ID != "o-reserved-old" {
-		t.Fatalf("scan order = %s, %s (want newest first)", orders[0].ID, orders[1].ID)
+		t.Fatalf("scan order = %v, %v (want newest first)", orders[0].ID, orders[1].ID)
 	}
 
 	limited, err := s.Scan(ctx, []string{"reserved", "running"}, fixedAt, 1)
@@ -738,7 +738,7 @@ func TestSQLite_ShopPublishesABatchAndClaimsACodeOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("claim: %v", err)
 	}
-	if claim.AmountMicrocredits.Int64() != 50 || claim.CodeHash != redeemCodeHash(codes[0]) || claim.CodeSuffix != redeemCodeSuffix(codes[0]) {
+	if claim.AmountMicrocredits != 50 || claim.CodeHash != redeemCodeHash(codes[0]) || claim.CodeSuffix != redeemCodeSuffix(codes[0]) {
 		t.Fatalf("claim = %+v, want amount 50 with stored hash and suffix", claim)
 	}
 	if redeemed := textValue(t, db, `SELECT redeemed_by FROM redeem_codes WHERE code_hash = ?`, redeemCodeHash(codes[0])); redeemed != "u1" {
@@ -827,8 +827,8 @@ func TestQuoteSnapshot_RoundTrips(t *testing.T) {
 	if loaded.PriceTierID != "tier-a" || loaded.PriceTierVersion != 7 || loaded.UserGroup != "pro" || loaded.PriceCurrency != "USD" {
 		t.Fatalf("tier snapshot = %q/%d/%q/%q", loaded.PriceTierID, loaded.PriceTierVersion, loaded.UserGroup, loaded.PriceCurrency)
 	}
-	if loaded.CurrencyRateMicrocredits.Int64() != 720_000 {
-		t.Fatalf("currency rate = %s, want 720000", loaded.CurrencyRateMicrocredits.String())
+	if loaded.CurrencyRateMicrocredits != 720_000 {
+		t.Fatalf("currency rate = %v, want 720000", loaded.CurrencyRateMicrocredits)
 	}
 	if loaded.VideoFormulaTokens != 123 || loaded.ReferenceVideoDurationMillis != 5000 || loaded.ReferenceVideoPixels != 921600 {
 		t.Fatalf("video reference = %d/%d/%d", loaded.VideoFormulaTokens, loaded.ReferenceVideoDurationMillis, loaded.ReferenceVideoPixels)
@@ -839,29 +839,29 @@ func TestQuoteSnapshot_RoundTrips(t *testing.T) {
 	if loaded.RefundIdempotencyKey != "refund-key-1" || loaded.ProviderReqID != "prov-1" {
 		t.Fatalf("string snapshot = %q/%q", loaded.RefundIdempotencyKey, loaded.ProviderReqID)
 	}
-	if loaded.InputTokenPriceMicrocredits.Int64() != 2 || loaded.OutputTokenPriceMicrocredits.Int64() != 8 ||
-		loaded.CachedTokenPriceMicrocredits.Int64() != 1 || loaded.CacheWriteTokenPriceMicrocredits.Int64() != 3 ||
-		loaded.UnitPriceMicrocredits.Int64() != 9 {
+	if loaded.InputTokenPriceMicrocredits != 2 || loaded.OutputTokenPriceMicrocredits != 8 ||
+		loaded.CachedTokenPriceMicrocredits != 1 || loaded.CacheWriteTokenPriceMicrocredits != 3 ||
+		loaded.UnitPriceMicrocredits != 9 {
 		t.Fatalf("price snapshot = %d/%d/%d/%d/%d",
-			loaded.InputTokenPriceMicrocredits.Int64(), loaded.OutputTokenPriceMicrocredits.Int64(),
-			loaded.CachedTokenPriceMicrocredits.Int64(), loaded.CacheWriteTokenPriceMicrocredits.Int64(),
-			loaded.UnitPriceMicrocredits.Int64())
+			loaded.InputTokenPriceMicrocredits, loaded.OutputTokenPriceMicrocredits,
+			loaded.CachedTokenPriceMicrocredits, loaded.CacheWriteTokenPriceMicrocredits,
+			loaded.UnitPriceMicrocredits)
 	}
-	if loaded.CostInputTokenPriceMicrocredits.Int64() != 4 || loaded.CostOutputTokenPriceMicrocredits.Int64() != 12 ||
-		loaded.CostCachedTokenPriceMicrocredits.Int64() != 2 || loaded.CostUnitPriceMicrocredits.Int64() != 6 {
+	if !ptrEq(loaded.CostInputTokenPriceMicrocredits, 4) || !ptrEq(loaded.CostOutputTokenPriceMicrocredits, 12) ||
+		!ptrEq(loaded.CostCachedTokenPriceMicrocredits, 2) || !ptrEq(loaded.CostUnitPriceMicrocredits, 6) {
 		t.Fatalf("cost snapshot prices = %d/%d/%d/%d",
-			loaded.CostInputTokenPriceMicrocredits.Int64(), loaded.CostOutputTokenPriceMicrocredits.Int64(),
-			loaded.CostCachedTokenPriceMicrocredits.Int64(), loaded.CostUnitPriceMicrocredits.Int64())
+			loaded.CostInputTokenPriceMicrocredits, loaded.CostOutputTokenPriceMicrocredits,
+			loaded.CostCachedTokenPriceMicrocredits, loaded.CostUnitPriceMicrocredits)
 	}
 	if loaded.CostCacheWriteTokenPriceMicrocredits != nil || loaded.CostCurrency != "USD" ||
-		loaded.CostCurrencyRateMicrocredits.Int64() != 700_000 {
-		t.Fatalf("cost unknown/currency = %v/%q/%s",
+		!ptrEq(loaded.CostCurrencyRateMicrocredits, 700_000) {
+		t.Fatalf("cost unknown/currency = %v/%q/%v",
 			loaded.CostCacheWriteTokenPriceMicrocredits, loaded.CostCurrency, loaded.CostCurrencyRateMicrocredits)
 	}
-	if loaded.ReservedMicrocredits.Int64() != 4000 || loaded.ChargeLimitMicrocredits.Int64() != 3000 ||
+	if loaded.ReservedMicrocredits != 4000 || loaded.ChargeLimitMicrocredits != 3000 ||
 		!loaded.ChargeLimitSet || loaded.MultiplierBPS != 12000 {
-		t.Fatalf("legacy snapshot = reserved %s limit %s set=%v bps=%d",
-			loaded.ReservedMicrocredits.String(), loaded.ChargeLimitMicrocredits.String(), loaded.ChargeLimitSet, loaded.MultiplierBPS)
+		t.Fatalf("legacy snapshot = reserved %v limit %v set=%v bps=%d",
+			loaded.ReservedMicrocredits, loaded.ChargeLimitMicrocredits, loaded.ChargeLimitSet, loaded.MultiplierBPS)
 	}
 
 	// Raw columns on the inserted row.
@@ -949,8 +949,8 @@ func TestQuoteSnapshot_RoundTrips(t *testing.T) {
 	if reloaded.PriceTierID != "tier-b" || reloaded.PriceTierVersion != 8 || reloaded.UserGroup != "team" || reloaded.PriceCurrency != "EUR" {
 		t.Fatalf("updated tier snapshot = %q/%d/%q/%q", reloaded.PriceTierID, reloaded.PriceTierVersion, reloaded.UserGroup, reloaded.PriceCurrency)
 	}
-	if reloaded.CurrencyRateMicrocredits.Int64() != 1_000_000 {
-		t.Fatalf("updated currency rate = %s", reloaded.CurrencyRateMicrocredits.String())
+	if reloaded.CurrencyRateMicrocredits != 1_000_000 {
+		t.Fatalf("updated currency rate = %v", reloaded.CurrencyRateMicrocredits)
 	}
 	if reloaded.VideoFormulaTokens != 456 || reloaded.ReferenceVideoDurationMillis != 6000 || reloaded.ReferenceVideoPixels != 307200 {
 		t.Fatalf("updated video reference = %d/%d/%d", reloaded.VideoFormulaTokens, reloaded.ReferenceVideoDurationMillis, reloaded.ReferenceVideoPixels)
@@ -961,16 +961,16 @@ func TestQuoteSnapshot_RoundTrips(t *testing.T) {
 	if reloaded.RefundIdempotencyKey != "refund-key-2" {
 		t.Fatalf("updated refund idempotency key = %q", reloaded.RefundIdempotencyKey)
 	}
-	if reloaded.InputTokenPriceMicrocredits.Int64() != 5 || reloaded.OutputTokenPriceMicrocredits.Int64() != 11 ||
-		reloaded.CachedTokenPriceMicrocredits.Int64() != 2 || reloaded.CacheWriteTokenPriceMicrocredits.Int64() != 6 ||
-		reloaded.UnitPriceMicrocredits.Int64() != 13 {
+	if reloaded.InputTokenPriceMicrocredits != 5 || reloaded.OutputTokenPriceMicrocredits != 11 ||
+		reloaded.CachedTokenPriceMicrocredits != 2 || reloaded.CacheWriteTokenPriceMicrocredits != 6 ||
+		reloaded.UnitPriceMicrocredits != 13 {
 		t.Fatalf("updated price snapshot = %d/%d/%d/%d/%d",
-			reloaded.InputTokenPriceMicrocredits.Int64(), reloaded.OutputTokenPriceMicrocredits.Int64(),
-			reloaded.CachedTokenPriceMicrocredits.Int64(), reloaded.CacheWriteTokenPriceMicrocredits.Int64(),
-			reloaded.UnitPriceMicrocredits.Int64())
+			reloaded.InputTokenPriceMicrocredits, reloaded.OutputTokenPriceMicrocredits,
+			reloaded.CachedTokenPriceMicrocredits, reloaded.CacheWriteTokenPriceMicrocredits,
+			reloaded.UnitPriceMicrocredits)
 	}
-	if reloaded.CostOutputTokenPriceMicrocredits.Int64() != 12 || reloaded.CostCurrency != "USD" ||
-		reloaded.CostCurrencyRateMicrocredits.Int64() != 700_000 || reloaded.CostCacheWriteTokenPriceMicrocredits != nil {
+	if !ptrEq(reloaded.CostOutputTokenPriceMicrocredits, 12) || reloaded.CostCurrency != "USD" ||
+		!ptrEq(reloaded.CostCurrencyRateMicrocredits, 700_000) || reloaded.CostCacheWriteTokenPriceMicrocredits != nil {
 		t.Fatalf("frozen cost snapshot after update = %v/%q/%v/%v",
 			reloaded.CostOutputTokenPriceMicrocredits, reloaded.CostCurrency,
 			reloaded.CostCurrencyRateMicrocredits, reloaded.CostCacheWriteTokenPriceMicrocredits)
@@ -978,8 +978,8 @@ func TestQuoteSnapshot_RoundTrips(t *testing.T) {
 	if got := intValue(t, db, `SELECT cost_output_token_price_microcredits FROM billing_orders WHERE id = ?`, draft.ID); got != 12 {
 		t.Fatalf("frozen raw cost_output = %d, want 12", got)
 	}
-	if reloaded.ActualMicrocredits.Int64() != 777 || reloaded.RefundedMicrocredits.Int64() != 111 {
-		t.Fatalf("updated actual/refunded = %s/%s", reloaded.ActualMicrocredits.String(), reloaded.RefundedMicrocredits.String())
+	if reloaded.ActualMicrocredits != 777 || reloaded.RefundedMicrocredits != 111 {
+		t.Fatalf("updated actual/refunded = %v/%v", reloaded.ActualMicrocredits, reloaded.RefundedMicrocredits)
 	}
 	if !reloaded.SettledAt.Equal(fixedAt.Add(time.Minute)) || !reloaded.UpdatedAt.Equal(fixedAt.Add(time.Minute)) {
 		t.Fatalf("updated timestamps = %v/%v", reloaded.SettledAt, reloaded.UpdatedAt)
@@ -1076,8 +1076,8 @@ func TestSettle_RealSQLiteMovesBalanceAndRefundsDifference(t *testing.T) {
 	if err != nil {
 		t.Fatalf("settle: %v", err)
 	}
-	if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 300 ||
-		settled.RefundedMicrocredits.Int64() != 200 || settled.InputTokens != 100 || settled.OutputTokens != 100 {
+	if settled.Status != "settled" || settled.ActualMicrocredits != 300 ||
+		settled.RefundedMicrocredits != 200 || settled.InputTokens != 100 || settled.OutputTokens != 100 {
 		t.Fatalf("settled = %+v", settled)
 	}
 	if got := intValue(t, db, `SELECT actual_microcredits FROM billing_orders WHERE id = ?`, order.ID); got != 300 {
@@ -1160,7 +1160,7 @@ func TestSettle_LegacyUsageMissingFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get after refused settle: %v", err)
 	}
-	if after.Status != "reserved" || after.ActualMicrocredits.Sign() != 0 || after.RefundedMicrocredits.Sign() != 0 || !after.SettledAt.IsZero() {
+	if after.Status != "reserved" || after.ActualMicrocredits != 0 || after.RefundedMicrocredits != 0 || !after.SettledAt.IsZero() {
 		t.Fatalf("a refused legacy settle changed the order: %+v", after)
 	}
 	if got := countRows(t, db, `SELECT COUNT(*) FROM credit_ledger_entries`); got != 0 {
@@ -1196,7 +1196,7 @@ func TestSettle_LegacyUsageMissingFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("settle fresh: %v", err)
 	}
-	if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 40 || settled.RefundedMicrocredits.Int64() != 60 {
+	if settled.Status != "settled" || settled.ActualMicrocredits != 40 || settled.RefundedMicrocredits != 60 {
 		t.Fatalf("fresh settled = %+v, want settled at 40 with 60 refunded", settled)
 	}
 }

@@ -19,7 +19,7 @@ func seedLedgerEntry(t *testing.T, s *S, id, userID, entryType, ref string, amou
 	}
 	entry.AmountMicrocredits = bigOf(amount)
 	if _, _, err := s.Apply(context.Background(), entry, bigOf(availableDelta), bigOf(reservedDelta)); err != nil {
-		t.Fatalf("seed ledger %s: %v", id, err)
+		t.Fatalf("seed ledger %v: %v", id, err)
 	}
 }
 
@@ -49,10 +49,10 @@ func TestSQLite_AdminLedgerQueries(t *testing.T) {
 	wantOrder := []string{"e5", "e4", "e3", "e2", "e1"}
 	for i, want := range wantOrder {
 		if all[i].ID != want {
-			t.Fatalf("order[%d] = %s, want %s (all=%v)", i, all[i].ID, want, ids(all))
+			t.Fatalf("order[%d] = %v, want %v (all=%v)", i, all[i].ID, want, ids(all))
 		}
 	}
-	if all[0].UserID != "u1" || all[0].AmountMicrocredits.Int64() != 10 || !all[0].CreatedAt.Equal(day3) {
+	if all[0].UserID != "u1" || all[0].AmountMicrocredits != 10 || !all[0].CreatedAt.Equal(day3) {
 		t.Fatalf("newest entry = %+v", all[0])
 	}
 
@@ -109,7 +109,7 @@ func TestSQLite_AdminLedgerQueries(t *testing.T) {
 		{"negative offset", api.LedgerFilter{}, 10, -1},
 	} {
 		if _, _, err := s.EntriesAll(ctx, tc.filter, tc.limit, tc.offset); !errors.Is(err, api.ErrInvalidRequest) {
-			t.Fatalf("%s: error = %v, want ErrInvalidRequest", tc.name, err)
+			t.Fatalf("%v: error = %v, want ErrInvalidRequest", tc.name, err)
 		}
 	}
 	// A zero limit takes the default page size.
@@ -156,15 +156,15 @@ func TestSQLite_AdminRedeemBatchAndCodeQueries(t *testing.T) {
 		t.Fatalf("batches = %d, total %d, err %v; want 2", len(batches), total, err)
 	}
 	if batches[0].ID != "b2" || batches[1].ID != "b1" {
-		t.Fatalf("batch order = %s, %s; want b2, b1", batches[0].ID, batches[1].ID)
+		t.Fatalf("batch order = %v, %v; want b2, b1", batches[0].ID, batches[1].ID)
 	}
 	if batches[0].Status != api.RedeemBatchRedeemed || batches[0].RedeemedCount != 1 || batches[0].Count != 1 ||
-		batches[0].Microcredits.Int64() != 900 || batches[0].CreatedBy != "admin" || batches[0].Note != "single" || !batches[0].CreatedAt.Equal(day2) ||
+		batches[0].Microcredits != 900 || batches[0].CreatedBy != "admin" || batches[0].Note != "single" || !batches[0].CreatedAt.Equal(day2) ||
 		!batches[0].ExpiresAt.IsZero() {
 		t.Fatalf("b2 = %+v", batches[0])
 	}
 	if batches[1].Status != api.RedeemBatchExpired || batches[1].RedeemedCount != 1 || batches[1].ExpiredCount != 1 ||
-		batches[1].AvailableCount != 0 || batches[1].Count != 2 || batches[1].Microcredits.Int64() != 500 ||
+		batches[1].AvailableCount != 0 || batches[1].Count != 2 || batches[1].Microcredits != 500 ||
 		!batches[1].ExpiresAt.Equal(expiry) {
 		t.Fatalf("b1 = %+v", batches[1])
 	}
@@ -201,7 +201,7 @@ func TestSQLite_AdminRedeemBatchAndCodeQueries(t *testing.T) {
 	}
 	c1Row, c2Row := bySuffix[redeemCodeSuffix(c1)], bySuffix[redeemCodeSuffix(c2)]
 	if c2Row.ID != id2 || c2Row.Status != api.RedeemCodeUnredeemed || c2Row.RedeemedBy != "" || !c2Row.RedeemedAt.IsZero() ||
-		c2Row.AmountMicrocredits.Int64() != 500 || !c2Row.CreatedAt.Equal(day1) || !c2Row.ExpiresAt.Equal(expiry) {
+		c2Row.AmountMicrocredits != 500 || !c2Row.CreatedAt.Equal(day1) || !c2Row.ExpiresAt.Equal(expiry) {
 		t.Fatalf("unredeemed code = %+v", c2Row)
 	}
 	if c1Row.ID != id1 || c1Row.Status != api.RedeemCodeRedeemed || c1Row.RedeemedBy != "u1" ||
@@ -249,12 +249,12 @@ func TestSQLite_AdminRedeemBatchAndCodeQueries(t *testing.T) {
 	} {
 		if tc.batchID == "" {
 			if _, _, err := s.ListRedeemBatches(ctx, api.RedeemBatchQuery{Status: tc.status}, tc.limit, tc.offset); !errors.Is(err, api.ErrInvalidRequest) {
-				t.Fatalf("%s: error = %v, want ErrInvalidRequest", tc.name, err)
+				t.Fatalf("%v: error = %v, want ErrInvalidRequest", tc.name, err)
 			}
 			continue
 		}
 		if _, _, err := s.ListRedeemCodes(ctx, tc.batchID, api.RedeemCodeQuery{Status: tc.status}, tc.limit, tc.offset); !errors.Is(err, api.ErrInvalidRequest) {
-			t.Fatalf("%s: error = %v, want ErrInvalidRequest", tc.name, err)
+			t.Fatalf("%v: error = %v, want ErrInvalidRequest", tc.name, err)
 		}
 	}
 }

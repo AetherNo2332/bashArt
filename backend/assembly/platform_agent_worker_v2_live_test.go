@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -604,7 +603,7 @@ func TestAgentWorkerV2TwoInstancesTakeoverAndFaults(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("save text route: %v", err)
 	}
-	if _, err := graphA.Slice1.Billing.AdminGrant(ctx, adminID, userID, *big.NewInt(100_000_000), "V2 agent run"); err != nil {
+	if _, err := graphA.Slice1.Billing.AdminGrant(ctx, adminID, userID, 100_000_000, "V2 agent run"); err != nil {
 		t.Fatalf("grant credits: %v", err)
 	}
 	imageBytes := miniPNG(t)
@@ -727,7 +726,7 @@ func TestAgentWorkerV2TwoInstancesTakeoverAndFaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("account before: %v", err)
 	}
-	beforeAvailable := accountBefore.AvailableMicrocredits.Int64()
+	beforeAvailable := accountBefore.AvailableMicrocredits
 
 	status, raw := v1JSON(t, client, http.MethodPost, serverA.URL+"/agent/conversations/messages", user.Token, map[string]any{
 		"scope":           map[string]string{"type": "asset", "id": asset.ID},
@@ -1009,8 +1008,8 @@ func TestAgentWorkerV2TwoInstancesTakeoverAndFaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("account after: %v", err)
 	}
-	if beforeAvailable-accountAfter.AvailableMicrocredits.Int64() != totalActual || accountAfter.ReservedMicrocredits.Int64() != 0 {
-		t.Fatalf("V2 balance delta=%d reserved=%d want actual=%d", beforeAvailable-accountAfter.AvailableMicrocredits.Int64(), accountAfter.ReservedMicrocredits.Int64(), totalActual)
+	if beforeAvailable-accountAfter.AvailableMicrocredits != totalActual || accountAfter.ReservedMicrocredits != 0 {
+		t.Fatalf("V2 balance delta=%d reserved=%d want actual=%d", beforeAvailable-accountAfter.AvailableMicrocredits, accountAfter.ReservedMicrocredits, totalActual)
 	}
 	var goJournal int
 	if err := dbA.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_platform_operations WHERE owner_user_id=$1 AND run_id=$2 AND status='succeeded'`, userID, runID).Scan(&goJournal); err != nil || goJournal != 1 {

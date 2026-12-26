@@ -111,6 +111,8 @@ func newRecordsWithModels(t *testing.T, models api.ModelNameReader) (*T, *shopSp
 	return inner, shop
 }
 
+func pi(v int64) *int64 { return &v }
+
 func newRecords(t *testing.T) (*T, *ledgerSpy, *shopSpy) {
 	t.Helper()
 	ledger := &ledgerSpy{}
@@ -306,14 +308,14 @@ func TestOrderMetrics_ForwardsAndAggregates(t *testing.T) {
 	shop.orderRows = []api.Order{
 		{
 			Capability: "text", Status: "settled", BillingMode: "token", UsageAvailable: true,
-			ActualMicrocredits: *big.NewInt(1000),
+			ActualMicrocredits: 1000,
 			InputTokens:        100, OutputTokens: 20,
-			CostInputTokenPriceMicrocredits:  big.NewInt(2),
-			CostOutputTokenPriceMicrocredits: big.NewInt(8),
+			CostInputTokenPriceMicrocredits: pi(2),
+			CostOutputTokenPriceMicrocredits: pi(8),
 			CostCurrency:                     "USD",
-			CostCurrencyRateMicrocredits:     big.NewInt(720_000),
+			CostCurrencyRateMicrocredits: pi(720_000),
 		},
-		{Capability: "text", Status: "refunded", ActualMicrocredits: *big.NewInt(500)},
+		{Capability: "text", Status: "refunded", ActualMicrocredits: 500},
 	}
 
 	result, err := inner.OrderMetrics(ctx, api.OrderMetricsQuery{
@@ -472,20 +474,20 @@ func TestListBillingOrders_ProjectsCost(t *testing.T) {
 	inner, shop := newRecordsWithModels(t, nil)
 	shop.orderRows = []api.Order{
 		{ID: "ok", Status: "settled", BillingMode: "fixed", Capability: "image", Quantity: 3,
-			CostUnitPriceMicrocredits:    big.NewInt(100),
+			CostUnitPriceMicrocredits: pi(100),
 			CostCurrency:                 "USD",
-			CostCurrencyRateMicrocredits: big.NewInt(720_000)},
+			CostCurrencyRateMicrocredits: pi(720_000)},
 		{ID: "no-currency", Status: "settled", BillingMode: "fixed", Capability: "image", Quantity: 3,
-			CostUnitPriceMicrocredits: big.NewInt(100)},
+			CostUnitPriceMicrocredits: pi(100)},
 		{ID: "no-rate", Status: "settled", BillingMode: "fixed", Capability: "image", Quantity: 3,
-			CostUnitPriceMicrocredits: big.NewInt(100), CostCurrency: "USD"},
+			CostUnitPriceMicrocredits: pi(100), CostCurrency: "USD"},
 		{ID: "image-qty-zero", Status: "settled", BillingMode: "fixed", Capability: "image", Quantity: 0,
-			CostUnitPriceMicrocredits:    big.NewInt(100),
+			CostUnitPriceMicrocredits: pi(100),
 			CostCurrency:                 "USD",
-			CostCurrencyRateMicrocredits: big.NewInt(720_000)},
+			CostCurrencyRateMicrocredits: pi(720_000)},
 		{ID: "token-no-price", Status: "settled", BillingMode: "token", UsageAvailable: true, OutputTokens: 5,
 			CostCurrency:                 "USD",
-			CostCurrencyRateMicrocredits: big.NewInt(720_000)},
+			CostCurrencyRateMicrocredits: pi(720_000)},
 	}
 
 	page, err := inner.ListBillingOrders(ctx, api.OrderQuery{})
@@ -496,7 +498,7 @@ func TestListBillingOrders_ProjectsCost(t *testing.T) {
 	for _, order := range page.Orders {
 		byID[order.ID] = order
 	}
-	if byID["ok"].CostMicrocredits == nil || byID["ok"].CostMicrocredits.Cmp(big.NewInt(300)) != 0 {
+	if byID["ok"].CostMicrocredits == nil || *byID["ok"].CostMicrocredits != 300 {
 		t.Fatalf("ok cost = %v, want 300", byID["ok"].CostMicrocredits)
 	}
 	for _, id := range []string{"no-currency", "no-rate", "image-qty-zero", "token-no-price"} {
@@ -511,13 +513,13 @@ func TestOrdersByIDs_ProjectsCost(t *testing.T) {
 	inner, shop := newRecordsWithModels(t, nil)
 	shop.byIDRows = []api.Order{
 		{ID: "ok", Status: "settled", BillingMode: "fixed", Capability: "image", Quantity: 2,
-			CostUnitPriceMicrocredits:    big.NewInt(50),
+			CostUnitPriceMicrocredits: pi(50),
 			CostCurrency:                 "USD",
-			CostCurrencyRateMicrocredits: big.NewInt(720_000)},
+			CostCurrencyRateMicrocredits: pi(720_000)},
 		{ID: "unknown", Status: "settled", BillingMode: "fixed", Capability: "image", Quantity: 0,
-			CostUnitPriceMicrocredits:    big.NewInt(50),
+			CostUnitPriceMicrocredits: pi(50),
 			CostCurrency:                 "USD",
-			CostCurrencyRateMicrocredits: big.NewInt(720_000)},
+			CostCurrencyRateMicrocredits: pi(720_000)},
 	}
 
 	rows, err := inner.OrdersByIDs(ctx, []string{"ok", "unknown"})
@@ -528,7 +530,7 @@ func TestOrdersByIDs_ProjectsCost(t *testing.T) {
 	for _, row := range rows {
 		byID[row.ID] = row
 	}
-	if byID["ok"].CostMicrocredits == nil || byID["ok"].CostMicrocredits.Cmp(big.NewInt(100)) != 0 {
+	if byID["ok"].CostMicrocredits == nil || *byID["ok"].CostMicrocredits != 100 {
 		t.Fatalf("ok cost = %v, want 100", byID["ok"].CostMicrocredits)
 	}
 	if byID["unknown"].CostMicrocredits != nil {

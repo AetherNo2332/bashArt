@@ -3,7 +3,6 @@ package assembly
 import (
 	"context"
 	"errors"
-	"math/big"
 	"reflect"
 	"testing"
 
@@ -56,7 +55,7 @@ func TestBillingCostSource_MapsConfiguredCostLegsAndSelector(t *testing.T) {
 		t.Fatalf("selector = %+v, want %+v", matcher.gotSelector, wantSelector)
 	}
 	legs := map[string]struct {
-		got  *big.Int
+		got  *int64
 		want int64
 	}{
 		"unit":        {got.UnitPriceMicrocredits, 0},
@@ -69,14 +68,14 @@ func TestBillingCostSource_MapsConfiguredCostLegsAndSelector(t *testing.T) {
 		if leg.got == nil {
 			t.Fatalf("%s cost leg is nil, want non-nil zero/configured amount", name)
 		}
-		if leg.got.Int64() != leg.want {
-			t.Fatalf("%s cost leg = %s, want %d", name, leg.got, leg.want)
+		if *leg.got != leg.want {
+			t.Fatalf("%s cost leg = %d, want %d", name, *leg.got, leg.want)
 		}
 	}
 	if got.Currency != "CNY" {
 		t.Fatalf("currency = %q, want CNY", got.Currency)
 	}
-	if got.CurrencyRateMicrocredits == nil || got.CurrencyRateMicrocredits.Int64() != providercatalogapi.MicrocreditsPerYuan {
+	if got.CurrencyRateMicrocredits == nil || *got.CurrencyRateMicrocredits != providercatalogapi.MicrocreditsPerYuan {
 		t.Fatalf("currency rate = %v, want %d", got.CurrencyRateMicrocredits, providercatalogapi.MicrocreditsPerYuan)
 	}
 }

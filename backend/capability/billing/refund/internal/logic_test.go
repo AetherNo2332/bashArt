@@ -2,18 +2,13 @@ package internal
 
 import (
 	"errors"
-	"math/big"
 	"testing"
 	"time"
 
 	"bashart/backend/capability/billing/api"
 )
 
-func bigOf(value int64) big.Int {
-	var out big.Int
-	out.SetInt64(value)
-	return out
-}
+func bigOf(value int64) int64 { return value }
 
 // TestRecoverable_IsTheEligibilityTable is the refund rule.
 func TestRecoverable_IsTheEligibilityTable(t *testing.T) {
@@ -46,8 +41,8 @@ func TestRemaining_IsReservedMinusActualMinusRefunded(t *testing.T) {
 	order.ReservedMicrocredits = bigOf(500)
 	order.ActualMicrocredits = bigOf(200)
 	order.RefundedMicrocredits = bigOf(100)
-	if got := Remaining(order); got.Int64() != 200 {
-		t.Fatalf("remaining = %s, want 200", got.String())
+	if got := Remaining(order); got != 200 {
+		t.Fatalf("remaining = %d, want 200", got)
 	}
 	if err := CheckCap(order, bigOf(200)); err != nil {
 		t.Fatalf("refund at the cap rejected: %v", err)

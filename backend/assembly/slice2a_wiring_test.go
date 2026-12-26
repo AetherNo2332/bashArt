@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -152,9 +151,9 @@ func TestSlice2A_EndToEndWiringWithSlice1(t *testing.T) {
 		t.Fatalf("slice1 graph incomplete: %+v", slice1)
 	}
 	// Billing pure quote adapter remains the single pricing implementation.
-	one := big.NewInt(1)
+	one := int64(1)
 	quote, err := slice1.Billing.Quote(ctx, billingQuoteRequest(one))
-	if err != nil || quote.Microcredits.Sign() <= 0 {
+	if err != nil || quote.Microcredits <= 0 {
 		t.Fatalf("billing quote through Slice1: %+v err=%v", quote, err)
 	}
 	// Identity adapter on the real schema: register creates a principal/session.
@@ -474,10 +473,10 @@ func TestSlice2A_EndToEndWiringWithSlice1(t *testing.T) {
 	}
 }
 
-func billingQuoteRequest(tokenMicrocredits *big.Int) billingapi.QuoteRequest {
+func billingQuoteRequest(tokenMicrocredits int64) billingapi.QuoteRequest {
 	return billingapi.QuoteRequest{
 		Capability: "text", Text: "hello", MaxOutputTokens: 64, MultiplierBPS: 10000, BaseMultiplierBPS: 10000,
-		TokenMicrocredits: *tokenMicrocredits,
+		TokenMicrocredits: tokenMicrocredits,
 	}
 }
 

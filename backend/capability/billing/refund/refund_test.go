@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 	"sync"
 	"testing"
 	"time"
@@ -97,7 +96,7 @@ func (f *fake) ScanCreatedBefore(_ context.Context, statuses []string, beforeCre
 	return out, nil
 }
 
-func (f *fake) Refund(ctx context.Context, orderID string, amount big.Int, _, _, idempotencyKey string) (api.Order, error) {
+func (f *fake) Refund(ctx context.Context, orderID string, amount int64, _, _, idempotencyKey string) (api.Order, error) {
 	if f.refundDelay > 0 {
 		select {
 		case <-time.After(f.refundDelay):
@@ -112,7 +111,7 @@ func (f *fake) Refund(ctx context.Context, orderID string, amount big.Int, _, _,
 	}
 	f.refundKeys = append(f.refundKeys, idempotencyKey)
 	order := f.orders[orderID]
-	order.RefundedMicrocredits.Add(&order.RefundedMicrocredits, &amount)
+	order.RefundedMicrocredits += amount
 	order.Status = "refunded"
 	f.orders[orderID] = order
 	f.applied = append(f.applied, order)
@@ -172,11 +171,7 @@ func sortByCreated(rows []api.Order) {
 	}
 }
 
-func bigOf(value int64) big.Int {
-	var out big.Int
-	out.SetInt64(value)
-	return out
-}
+func bigOf(value int64) int64 { return value }
 
 func newRefund(t *testing.T, thresholds func(string) api.Thresholds) (*T, *fake) {
 	return newRefundWithTimeout(t, thresholds, 0)
@@ -247,8 +242,8 @@ func TestScan_PicksOnlyOrdersPastTheAutoRefundCutoff(t *testing.T) {
 		t.Fatalf("candidate = %s, want cutoff", candidate.OrderID)
 	}
 	// reserved 500 - actual 100 = 400 released.
-	if candidate.Microcredits.Int64() != 400 {
-		t.Fatalf("candidate amount = %s, want 400", candidate.Microcredits.String())
+	if candidate.Microcredits != 400 {
+		t.Fatalf("candidate amount = %d, want 400", candidate.Microcredits)
 	}
 }
 

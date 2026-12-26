@@ -213,20 +213,20 @@ func (p *capabilityTaskPreparer) prepareModelStep(ctx context.Context, request t
 	quote, err := p.media.billing.Quote(ctx, billingapi.QuoteRequest{
 		Capability: "text", BillingMode: "token", Text: promptText.String(), MaxOutputTokens: maxOutputTokens,
 		MultiplierBPS: multiplier, PriceCurrency: currency,
-		InputTokenPriceMicrocredits:      bigFromInt64(inputPrice),
-		OutputTokenPriceMicrocredits:     bigFromInt64(outputPrice),
-		CachedTokenPriceMicrocredits:     bigFromInt64(cachedPrice),
-		CacheWriteTokenPriceMicrocredits: bigFromInt64(cacheWritePrice),
+		InputTokenPriceMicrocredits:      inputPrice,
+		OutputTokenPriceMicrocredits:     outputPrice,
+		CachedTokenPriceMicrocredits:     cachedPrice,
+		CacheWriteTokenPriceMicrocredits: cacheWritePrice,
 	})
 	if err != nil {
 		return taskapi.Prepared{}, fmt.Errorf("%w: billing quote failed: %v", taskapi.ErrInvalid, err)
 	}
-	amount, err := bigToInt64(quote.Microcredits)
-	if err != nil || amount <= 0 {
+	amount := quote.Microcredits
+	if amount <= 0 {
 		return taskapi.Prepared{}, fmt.Errorf("%w: quoted amount is not a positive int64", taskapi.ErrInvalid)
 	}
-	rate, err := bigToInt64(quote.CurrencyRateMicrocredits)
-	if err != nil || rate < 0 {
+	rate := quote.CurrencyRateMicrocredits
+	if rate < 0 {
 		return taskapi.Prepared{}, fmt.Errorf("%w: quoted currency rate is invalid", taskapi.ErrInvalid)
 	}
 	// agent.model_step reserves no channel model id, so the billing cost

@@ -18,7 +18,7 @@ func seedDisableBatch(t *testing.T, s *S, batchID string, codes []string) api.Re
 		Microcredits: bigOf(50), Note: "promo", CreatedAt: fixedAt, Codes: codes,
 	}
 	if err := s.PublishBatch(context.Background(), batch); err != nil {
-		t.Fatalf("publish batch %s: %v", batchID, err)
+		t.Fatalf("publish batch %v: %v", batchID, err)
 	}
 	return batch
 }
@@ -108,7 +108,7 @@ func TestSQLite_DisableAuditRollsBack(t *testing.T) {
 	}
 	for _, code := range stored {
 		if code.Disabled {
-			t.Fatalf("%s disabled after rollback", code.CodeSuffix)
+			t.Fatalf("%v disabled after rollback", code.CodeSuffix)
 		}
 	}
 }
@@ -127,7 +127,7 @@ func TestSQLite_ListBillingOrdersFilters(t *testing.T) {
 			IdempotencyKey: key, CreatedAt: at, UpdatedAt: at,
 		}
 		if _, _, err := s.Insert(ctx, order); err != nil {
-			t.Fatalf("insert order %s: %v", id, err)
+			t.Fatalf("insert order %v: %v", id, err)
 		}
 	}
 	day1 := fixedAt.Add(time.Hour)

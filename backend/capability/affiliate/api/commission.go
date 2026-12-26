@@ -4,7 +4,6 @@ package api
 
 import (
 	"context"
-	"math/big"
 )
 
 // Commission rule constants. The ledger entry type and the reference-key
@@ -31,7 +30,7 @@ type CommissionRequest struct {
 	ReferrerUserID   string
 	ReferredUserID   string
 	OrderID          string
-	BaseMicrocredits big.Int
+	BaseMicrocredits int64
 	CommissionBPS    int64
 }
 
@@ -40,13 +39,13 @@ type CommissionRequest struct {
 type CommissionForOrderRequest struct {
 	OrderID          string
 	ReferredUserID   string
-	BaseMicrocredits big.Int
+	BaseMicrocredits int64
 }
 
 // CommissionAmount is the computed commission and whether this call applied it
 // (false on an idempotent replay of the same order).
 type CommissionAmount struct {
-	Microcredits big.Int
+	Microcredits int64
 	ReferenceKey string
 	Applied      bool
 }

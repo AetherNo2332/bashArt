@@ -40,15 +40,15 @@ func TestSQLite_TotalsByUserIDs_ClassifiesRechargeAndConsumption(t *testing.T) {
 		t.Fatalf("totals: %v", err)
 	}
 	u1 := totals["u1"]
-	if u1.RechargedMicrocredits.Int64() != 700 || u1.ConsumedMicrocredits.Int64() != 200 {
+	if u1.RechargedMicrocredits != 700 || u1.ConsumedMicrocredits != 200 {
 		t.Fatalf("u1 totals = %+v, want recharge 700 consumed 200", u1)
 	}
 	u2 := totals["u2"]
-	if u2.RechargedMicrocredits.Int64() != 0 || u2.ConsumedMicrocredits.Int64() != 50 {
+	if u2.RechargedMicrocredits != 0 || u2.ConsumedMicrocredits != 50 {
 		t.Fatalf("u2 totals = %+v, want recharge 0 consumed 50", u2)
 	}
 	u3 := totals["u3"]
-	if u3.RechargedMicrocredits.Int64() != 0 || u3.ConsumedMicrocredits.Int64() != 0 {
+	if u3.RechargedMicrocredits != 0 || u3.ConsumedMicrocredits != 0 {
 		t.Fatalf("u3 totals = %+v, want zero", u3)
 	}
 }

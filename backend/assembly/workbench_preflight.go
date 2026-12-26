@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math"
-	"math/big"
 	"strings"
 	"time"
 
@@ -201,8 +200,6 @@ func (p *taskPreparer) Prepare(ctx context.Context, request taskapi.PrepareReque
 	if currency == "" {
 		currency = "CNY"
 	}
-	var unitBig big.Int
-	unitBig.SetInt64(unit)
 	quoteRequest := billingapi.QuoteRequest{
 		Capability: capability, BillingMode: mode, Text: request.Prompt,
 		MultiplierBPS: multiplier, PriceCurrency: currency,
@@ -221,16 +218,16 @@ func (p *taskPreparer) Prepare(ctx context.Context, request taskapi.PrepareReque
 	}
 	switch mode {
 	case "token":
-		quoteRequest.TokenMicrocredits = unitBig
+		quoteRequest.TokenMicrocredits = unit
 		if capability == "video" {
 			quoteRequest.VideoMillis = durationMillis
 			quoteRequest.VideoPixels = pixels
 		}
 	case "per_second":
-		quoteRequest.UnitPriceMicrocredits = unitBig
+		quoteRequest.UnitPriceMicrocredits = unit
 		quoteRequest.DurationMillis = durationMillis
 	case "fixed":
-		quoteRequest.UnitPriceMicrocredits = unitBig
+		quoteRequest.UnitPriceMicrocredits = unit
 		if capability == "image" {
 			quoteRequest.ImageCount = imageCount
 		}
@@ -239,8 +236,8 @@ func (p *taskPreparer) Prepare(ctx context.Context, request taskapi.PrepareReque
 	if err != nil {
 		return taskapi.Prepared{}, fmt.Errorf("%w: billing quote failed: %v", taskapi.ErrInvalid, err)
 	}
-	amount, err := bigToInt64(quote.Microcredits)
-	if err != nil || amount <= 0 {
+	amount := quote.Microcredits
+	if amount <= 0 {
 		return taskapi.Prepared{}, fmt.Errorf("%w: quoted amount is not a positive int64", taskapi.ErrInvalid)
 	}
 	usage := usageForQuote(capability, quote)
@@ -263,12 +260,12 @@ func (p *taskPreparer) Prepare(ctx context.Context, request taskapi.PrepareReque
 		snapshot.PriceTierID = sku.ID
 		snapshot.PriceTierVersion = sku.Version
 	}
-	quotedUnit, err := bigToInt64(quote.UnitPriceMicrocredits)
-	if err != nil || quotedUnit < 0 {
+	quotedUnit := quote.UnitPriceMicrocredits
+	if quotedUnit < 0 {
 		return taskapi.Prepared{}, fmt.Errorf("%w: quoted unit price is not a non-negative int64", taskapi.ErrInvalid)
 	}
-	rate, err := bigToInt64(quote.CurrencyRateMicrocredits)
-	if err != nil || rate < 0 {
+	rate := quote.CurrencyRateMicrocredits
+	if rate < 0 {
 		return taskapi.Prepared{}, fmt.Errorf("%w: quoted currency rate is not a non-negative int64", taskapi.ErrInvalid)
 	}
 	snapshot.CurrencyRateMicrocredits = rate

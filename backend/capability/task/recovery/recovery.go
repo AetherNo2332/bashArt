@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"strings"
 	"time"
 
@@ -49,9 +48,9 @@ type store interface {
 
 // decision is the narrow billing seam for the two administrator decisions on a
 // refunded order. Calls are idempotent on referenceKey; the task side never
-// recomputes a price. The amount uses billing's fixed microcredit caliber.
+// recomputes a price. The amount is an int64 microcredit value.
 type decision interface {
-	RestoreCharge(ctx context.Context, orderID, actor string, amountMicrocredits big.Int, reason, referenceKey string) error
+	RestoreCharge(ctx context.Context, orderID, actor string, amountMicrocredits int64, reason, referenceKey string) error
 	Waive(ctx context.Context, orderID, actor, reason, referenceKey string) error
 }
 
@@ -1047,7 +1046,7 @@ func (t *T) applyDecision(ctx context.Context, decision, orderID, actor string, 
 	}
 	var err error
 	if decision == api.MediaRecoveryDecisionRestoreCharge {
-		err = t.decision.RestoreCharge(ctx, orderID, actor, *big.NewInt(amount), reason, recoveryID)
+		err = t.decision.RestoreCharge(ctx, orderID, actor, amount, reason, recoveryID)
 	} else {
 		err = t.decision.Waive(ctx, orderID, actor, reason, recoveryID)
 	}

@@ -19,8 +19,8 @@ func TestSQLite_TotalAvailableMicrocredits_SumsAvailableOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("empty total: %v", err)
 	}
-	if empty.Int64() != 0 {
-		t.Fatalf("empty total = %d, want 0", empty.Int64())
+	if empty != 0 {
+		t.Fatalf("empty total = %d, want 0", empty)
 	}
 
 	seed(t, db, `INSERT INTO credit_accounts (user_id, available_microcredits, reserved_microcredits, version)
@@ -33,7 +33,7 @@ func TestSQLite_TotalAvailableMicrocredits_SumsAvailableOnly(t *testing.T) {
 		t.Fatalf("overview total: %v", err)
 	}
 	// u1 available 500 + u2 available 300 = 800; the 120 reserved on u1 is excluded.
-	if total.Int64() != 800 {
-		t.Fatalf("overview total = %d, want 800", total.Int64())
+	if total != 800 {
+		t.Fatalf("overview total = %d, want 800", total)
 	}
 }

@@ -9,7 +9,6 @@ package bonus
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"bashart/backend/capability/affiliate/api"
@@ -38,11 +37,11 @@ type ledgerPort interface {
 // Store slices may be nil: a nil slice disables the corresponding write axis
 // rather than failing the whole capability.
 type Deps struct {
-	Policy  policyPort
-	Store   grantStore
-	Ledger  ledgerPort
-	Now     func() time.Time
-	NewID   func() (string, error)
+	Policy policyPort
+	Store  grantStore
+	Ledger ledgerPort
+	Now    func() time.Time
+	NewID  func() (string, error)
 }
 
 // T is the bonus facade. All fields are immutable references; methods are safe
@@ -104,7 +103,7 @@ func (t *T) OnRegistered(ctx context.Context, userID string) error {
 		ReferenceKey:       reference,
 		ActorUserID:        userID,
 		Memo:               "affiliate signup bonus",
-		AmountMicrocredits: *big.NewInt(amount),
+		AmountMicrocredits: amount,
 		CreatedAt:          now,
 	}); err != nil {
 		return internal.StoreError(err)
@@ -115,7 +114,7 @@ func (t *T) OnRegistered(ctx context.Context, userID string) error {
 		GrantType:          api.GrantTypeSignup,
 		GrantDay:           internal.Day(now),
 		ReferenceKey:       reference,
-		AmountMicrocredits: *big.NewInt(amount),
+		AmountMicrocredits: amount,
 		CreatedAt:          now,
 	})
 	return internal.StoreError(err)
@@ -163,7 +162,7 @@ func (t *T) Checkin(ctx context.Context, userID string) (api.CheckinGrant, error
 		ReferenceKey:       reference,
 		ActorUserID:        userID,
 		Memo:               "affiliate daily check-in bonus",
-		AmountMicrocredits: *big.NewInt(amount),
+		AmountMicrocredits: amount,
 		CreatedAt:          now,
 	}); err != nil {
 		return api.CheckinGrant{}, internal.StoreError(err)
@@ -174,15 +173,15 @@ func (t *T) Checkin(ctx context.Context, userID string) (api.CheckinGrant, error
 		GrantType:          api.GrantTypeCheckin,
 		GrantDay:           day,
 		ReferenceKey:       reference,
-		AmountMicrocredits: *big.NewInt(amount),
+		AmountMicrocredits: amount,
 		CreatedAt:          now,
 	}); err != nil {
 		return api.CheckinGrant{}, internal.StoreError(err)
 	}
 	return api.CheckinGrant{
 		Granted:            true,
-		AmountMicrocredits: *big.NewInt(amount),
-		CheckinDate:       day,
+		AmountMicrocredits: amount,
+		CheckinDate:        day,
 	}, nil
 }
 

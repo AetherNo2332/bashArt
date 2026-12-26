@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	auditmodel "bashart/backend/foundation/audit"
@@ -29,11 +28,11 @@ type Ledger interface {
 	// The applied deltas are stored on the row as well; order movements are
 	// written through Orders.CommitNew / Orders.CommitTransition, which apply
 	// the entries' stored deltas in the order's own transaction.
-	Apply(ctx context.Context, entry LedgerEntry, availableDelta, reservedDelta big.Int) (Account, bool, error)
+	Apply(ctx context.Context, entry LedgerEntry, availableDelta, reservedDelta int64) (Account, bool, error)
 	// ApplyThen is Apply with a callback run inside the same transaction after
 	// the movement lands. A duplicate reference_key applies nothing and never
 	// runs the callback; a callback error rolls the whole movement back.
-	ApplyThen(ctx context.Context, entry LedgerEntry, availableDelta, reservedDelta big.Int, then func(tx.Tx) error) (Account, bool, error)
+	ApplyThen(ctx context.Context, entry LedgerEntry, availableDelta, reservedDelta int64, then func(tx.Tx) error) (Account, bool, error)
 	// Account returns the current balance snapshot of one user.
 	Account(ctx context.Context, userID string) (Account, error)
 	// Entries pages one user's ledger, newest first in the ledger's explicit
@@ -53,7 +52,7 @@ type Ledger interface {
 	// account in one aggregate read. Reserved credits are excluded; an empty
 	// account table yields zero. This is the persistence seam behind the
 	// administrator overview balance total, not a per-user projection.
-	TotalAvailableMicrocredits(ctx context.Context) (big.Int, error)
+	TotalAvailableMicrocredits(ctx context.Context) (int64, error)
 }
 
 // Orders is the billing_orders persistence seam. State changes are conditional

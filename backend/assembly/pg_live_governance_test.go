@@ -18,7 +18,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"testing"
 
 	policysettingsapi "bashart/backend/capability/policysettings/api"
@@ -77,12 +76,12 @@ func TestPG_Live_AdminGrantAuditSameTx(t *testing.T) {
 	ctx := requestmeta.Bind(context.Background(), "pg-live-req", "pg-live-trace")
 	g := newPGGraph(t)
 
-	account, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(1000), "pg live grant")
+	account, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, 1000, "pg live grant")
 	if err != nil {
 		t.Fatalf("admin grant: %v", err)
 	}
-	if account.AvailableMicrocredits.Int64() != 1000 {
-		t.Fatalf("available after grant = %s, want 1000", account.AvailableMicrocredits.String())
+	if account.AvailableMicrocredits != 1000 {
+		t.Fatalf("available after grant = %d, want 1000", account.AvailableMicrocredits)
 	}
 	if got := pgAuditCount(t, g.db, `SELECT COUNT(*) FROM admin_audit_events WHERE action = 'billing.admin_grant' AND target_id = $1`, g.user.UserID); got != 1 {
 		t.Fatalf("admin_grant audit rows = %d, want 1", got)
@@ -123,14 +122,14 @@ func TestPG_Live_AdminGrantAuditFailureRollsBack(t *testing.T) {
 	installPGAuditFailure(t, g.db)
 
 	beforeLedger := pgAuditCount(t, g.db, `SELECT COUNT(*) FROM credit_ledger_entries WHERE user_id = $1`, g.user.UserID)
-	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(1000), "must roll back"); err == nil {
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, 1000, "must roll back"); err == nil {
 		t.Fatal("admin grant succeeded although the audit INSERT failed")
 	}
 	account, err := g.graph.Billing.Account(ctx, g.user.UserID)
 	if err != nil {
 		t.Fatalf("account after rollback: %v", err)
 	}
-	if account.AvailableMicrocredits.Sign() != 0 || account.ReservedMicrocredits.Sign() != 0 {
+	if account.AvailableMicrocredits != 0 || account.ReservedMicrocredits != 0 {
 		t.Fatalf("audit failure left money behind: %+v", account)
 	}
 	if got := pgAuditCount(t, g.db, `SELECT COUNT(*) FROM credit_ledger_entries WHERE user_id = $1`, g.user.UserID); got != beforeLedger {
@@ -143,7 +142,7 @@ func TestPG_Live_AdminGrantAuditFailureRollsBack(t *testing.T) {
 	// Dropping the trigger lets the same grant commit both the money and the
 	// audit row.
 	dropPGAuditFailure(t, g.db)
-	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(1000), "after recovery"); err != nil {
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, 1000, "after recovery"); err != nil {
 		t.Fatalf("admin grant after trigger dropped: %v", err)
 	}
 	if got := pgAuditCount(t, g.db, `SELECT COUNT(*) FROM admin_audit_events WHERE action = 'billing.admin_grant'`); got != 1 {

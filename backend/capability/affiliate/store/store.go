@@ -11,7 +11,6 @@ package store
 import (
 	"context"
 	"errors"
-	"math/big"
 	"time"
 
 	"bashart/backend/capability/affiliate/api"
@@ -214,7 +213,7 @@ func (s *S) Stats(ctx context.Context, referrerID string) (api.ReferralStats, er
 	stats.ReferredCount = referred
 	stats.PaidInviteeCount = paid
 	stats.CommissionCount = commissionCount
-	stats.TotalCommissionMicrocredits = fromInt64(total)
+	stats.TotalCommissionMicrocredits = total
 	return stats, nil
 }
 
@@ -245,7 +244,7 @@ func (s *S) Invitees(ctx context.Context, referrerID string, limit, offset int) 
 			return nil, 0, err
 		}
 		invitee.CreatedAt = parsed
-		invitee.CommissionMicrocredits = fromInt64(amount)
+		invitee.CommissionMicrocredits = amount
 		out = append(out, invitee)
 	}
 	if err := rows.Err(); err != nil {
@@ -288,8 +287,8 @@ func (s *S) OwnCommissions(ctx context.Context, referrerID string, query api.Com
 			&credits, &record.RateBPS, &amount, &record.ReferenceKey, &createdAt); err != nil {
 			return nil, 0, err
 		}
-		record.OrderCreditsMicrocredits = fromInt64(credits)
-		record.AmountMicrocredits = fromInt64(amount)
+		record.OrderCreditsMicrocredits = credits
+		record.AmountMicrocredits = amount
 		parsed, err := sqldb.ParseTimeText(createdAt)
 		if err != nil {
 			return nil, 0, err
@@ -341,17 +340,9 @@ func (s *S) sumOne(ctx context.Context, statement, referrerID string) (int64, er
 // idempotent: a replay returns recorded=false. Order credits and the applied
 // rate are write-time snapshots.
 func (s *S) Record(ctx context.Context, record api.CommissionRecord) (bool, error) {
-	amount, err := money(record.AmountMicrocredits)
-	if err != nil {
-		return false, err
-	}
-	credits, err := money(record.OrderCreditsMicrocredits)
-	if err != nil {
-		return false, err
-	}
 	affected, err := s.db.Exec(ctx, insertCommissionSQL,
 		record.ID, record.ReferrerUserID, record.ReferredUserID, record.OrderID,
-		credits, record.RateBPS, amount, record.ReferenceKey, sqldb.TimeText(record.CreatedAt))
+		record.OrderCreditsMicrocredits, record.RateBPS, record.AmountMicrocredits, record.ReferenceKey, sqldb.TimeText(record.CreatedAt))
 	if err != nil {
 		return false, err
 	}
@@ -361,13 +352,9 @@ func (s *S) Record(ctx context.Context, record api.CommissionRecord) (bool, erro
 // InsertGrant appends one affiliate bonus grant record. The unique
 // reference_key makes the write idempotent: a replay returns inserted=false.
 func (s *S) InsertGrant(ctx context.Context, record api.BonusGrantRecord) (bool, error) {
-	amount, err := money(record.AmountMicrocredits)
-	if err != nil {
-		return false, err
-	}
 	affected, err := s.db.Exec(ctx, insertGrantSQL,
 		record.ID, record.UserID, record.GrantType, record.GrantDay, record.ReferenceKey,
-		amount, sqldb.TimeText(record.CreatedAt))
+		record.AmountMicrocredits, sqldb.TimeText(record.CreatedAt))
 	if err != nil {
 		return false, err
 	}
@@ -412,7 +399,7 @@ func scanGrant(rows Rows) (api.BonusGrantRecord, error) {
 		&record.ReferenceKey, &amount, &createdAt); err != nil {
 		return api.BonusGrantRecord{}, err
 	}
-	record.AmountMicrocredits = fromInt64(amount)
+	record.AmountMicrocredits = amount
 	parsed, err := sqldb.ParseTimeText(createdAt)
 	if err != nil {
 		return api.BonusGrantRecord{}, err
@@ -467,8 +454,8 @@ func (s *S) Page(ctx context.Context, query api.CommissionQuery) ([]api.Commissi
 			&credits, &record.RateBPS, &amount, &record.ReferenceKey, &createdAt); err != nil {
 			return nil, 0, err
 		}
-		record.OrderCreditsMicrocredits = fromInt64(credits)
-		record.AmountMicrocredits = fromInt64(amount)
+		record.OrderCreditsMicrocredits = credits
+		record.AmountMicrocredits = amount
 		parsed, err := sqldb.ParseTimeText(createdAt)
 		if err != nil {
 			return nil, 0, err
@@ -482,24 +469,9 @@ func (s *S) Page(ctx context.Context, query api.CommissionQuery) ([]api.Commissi
 	return out, total, nil
 }
 
-// money encodes a microcredit amount for a BIGINT column; an amount that does
-// not fit is a caller error rather than a silent truncation.
-func money(amount big.Int) (int64, error) {
-	if !amount.IsInt64() {
-		return 0, errors.New("affiliate/store: amount does not fit in BIGINT")
-	}
-	return amount.Int64(), nil
-}
-
-func fromInt64(value int64) big.Int {
-	var out big.Int
-	out.SetInt64(value)
-	return out
-}
-
 // Statements below are the store's whole SQL surface: portable `?` placeholders,
 // text timestamps, and ON CONFLICT arbiters that repeat the partial unique
-// index predicate (WHERE reference_key <> '').
+// index predicate (WHERE reference_key <> ”).
 const (
 	selectProfileSQL = `SELECT user_id, commission_bps FROM affiliate_profiles WHERE code = ?`
 

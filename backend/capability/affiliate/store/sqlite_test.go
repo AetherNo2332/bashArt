@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"math/big"
 	"testing"
 	"time"
 
@@ -105,8 +104,8 @@ func TestSQLite_RecordIsIdempotentAndPages(t *testing.T) {
 	ctx := context.Background()
 	first := api.CommissionRecord{
 		ID: "c1", ReferrerUserID: "promoter-1", ReferredUserID: "u1", OrderID: "order-1",
-		OrderCreditsMicrocredits: *big.NewInt(500), RateBPS: 1500,
-		AmountMicrocredits: *big.NewInt(75), ReferenceKey: "referral_commission:order-1",
+		OrderCreditsMicrocredits: 500, RateBPS: 1500,
+		AmountMicrocredits: 75, ReferenceKey: "referral_commission:order-1",
 		CreatedAt: time.Date(2026, 12, 18, 1, 0, 0, 0, time.UTC),
 	}
 	recorded, err := s.Record(ctx, first)
@@ -115,7 +114,7 @@ func TestSQLite_RecordIsIdempotentAndPages(t *testing.T) {
 	}
 	replayed, err := s.Record(ctx, api.CommissionRecord{
 		ID: "c1-replay", ReferrerUserID: "promoter-1", ReferredUserID: "u1", OrderID: "order-1",
-		AmountMicrocredits: *big.NewInt(75), ReferenceKey: "referral_commission:order-1",
+		AmountMicrocredits: 75, ReferenceKey: "referral_commission:order-1",
 		CreatedAt: first.CreatedAt,
 	})
 	if err != nil || replayed {
@@ -126,7 +125,7 @@ func TestSQLite_RecordIsIdempotentAndPages(t *testing.T) {
 	}
 	if _, err := s.Record(ctx, api.CommissionRecord{
 		ID: "c2", ReferrerUserID: "promoter-1", ReferredUserID: "u2", OrderID: "order-2",
-		AmountMicrocredits: *big.NewInt(100), ReferenceKey: "referral_commission:order-2",
+		AmountMicrocredits: 100, ReferenceKey: "referral_commission:order-2",
 		CreatedAt: time.Date(2026, 12, 18, 2, 0, 0, 0, time.UTC),
 	}); err != nil {
 		t.Fatalf("second Record: %v", err)
@@ -136,7 +135,7 @@ func TestSQLite_RecordIsIdempotentAndPages(t *testing.T) {
 	if err != nil || total != 2 || len(page) != 1 {
 		t.Fatalf("Page = %d rows, total %d, err %v; want 1/2", len(page), total, err)
 	}
-	if page[0].ID != "c2" || page[0].AmountMicrocredits.Int64() != 100 {
+	if page[0].ID != "c2" || page[0].AmountMicrocredits != 100 {
 		t.Fatalf("newest row = %+v, want c2/100", page[0])
 	}
 	if page[0].CreatedAt.UTC() != time.Date(2026, 12, 18, 2, 0, 0, 0, time.UTC) {
@@ -146,8 +145,8 @@ func TestSQLite_RecordIsIdempotentAndPages(t *testing.T) {
 	if err != nil || total != 2 || len(second) != 1 || second[0].ID != "c1" {
 		t.Fatalf("second page = %+v total %d err %v", second, total, err)
 	}
-	if second[0].OrderCreditsMicrocredits.Int64() != 500 || second[0].RateBPS != 1500 {
-		t.Fatalf("snapshot columns = credits=%d bps=%d", second[0].OrderCreditsMicrocredits.Int64(), second[0].RateBPS)
+	if second[0].OrderCreditsMicrocredits != 500 || second[0].RateBPS != 1500 {
+		t.Fatalf("snapshot columns = credits=%d bps=%d", second[0].OrderCreditsMicrocredits, second[0].RateBPS)
 	}
 }
 
@@ -181,7 +180,7 @@ func TestSQLite_ProfileAndBonusGrants(t *testing.T) {
 
 	grant := api.BonusGrantRecord{
 		ID: "g1", UserID: "u1", GrantType: api.GrantTypeSignup, GrantDay: "2026-12-18",
-		ReferenceKey: "signup:u1", AmountMicrocredits: *big.NewInt(100), CreatedAt: at,
+		ReferenceKey: "signup:u1", AmountMicrocredits: 100, CreatedAt: at,
 	}
 	insertedGrant, err := s.InsertGrant(ctx, grant)
 	if err != nil || !insertedGrant {
@@ -193,7 +192,7 @@ func TestSQLite_ProfileAndBonusGrants(t *testing.T) {
 		t.Fatalf("replay InsertGrant = %v %v; want no-op", replay, err)
 	}
 	byType, err := s.GrantRecordByType(ctx, "u1", api.GrantTypeSignup)
-	if err != nil || byType.ID != "g1" || byType.AmountMicrocredits.Int64() != 100 {
+	if err != nil || byType.ID != "g1" || byType.AmountMicrocredits != 100 {
 		t.Fatalf("GrantRecordByType = %+v %v", byType, err)
 	}
 	missing, err := s.GrantRecordByType(ctx, "u1", api.GrantTypeCheckin)
@@ -203,7 +202,7 @@ func TestSQLite_ProfileAndBonusGrants(t *testing.T) {
 
 	checkin := api.BonusGrantRecord{
 		ID: "g2", UserID: "u1", GrantType: api.GrantTypeCheckin, GrantDay: "2026-12-18",
-		ReferenceKey: "checkin:u1:2026-12-18", AmountMicrocredits: *big.NewInt(20), CreatedAt: at,
+		ReferenceKey: "checkin:u1:2026-12-18", AmountMicrocredits: 20, CreatedAt: at,
 	}
 	if _, err := s.InsertGrant(ctx, checkin); err != nil {
 		t.Fatalf("InsertGrant checkin: %v", err)
@@ -238,11 +237,11 @@ func TestSQLite_OverviewInviteesAndOwnCommissions(t *testing.T) {
 	base := time.Date(2026, 12, 18, 3, 0, 0, 0, time.UTC)
 	commissions := []api.CommissionRecord{
 		{ID: "c1", ReferrerUserID: "promoter-1", ReferredUserID: "u1", OrderID: "order-1",
-			AmountMicrocredits: *big.NewInt(75), ReferenceKey: "referral_commission:order-1", CreatedAt: base},
+			AmountMicrocredits: 75, ReferenceKey: "referral_commission:order-1", CreatedAt: base},
 		{ID: "c2", ReferrerUserID: "promoter-1", ReferredUserID: "u2", OrderID: "order-2",
-			AmountMicrocredits: *big.NewInt(100), ReferenceKey: "referral_commission:order-2", CreatedAt: base.Add(time.Hour)},
+			AmountMicrocredits: 100, ReferenceKey: "referral_commission:order-2", CreatedAt: base.Add(time.Hour)},
 		{ID: "c3", ReferrerUserID: "promoter-1", ReferredUserID: "u2", OrderID: "order-3",
-			AmountMicrocredits: *big.NewInt(50), ReferenceKey: "referral_commission:order-3", CreatedAt: base.Add(2 * time.Hour)},
+			AmountMicrocredits: 50, ReferenceKey: "referral_commission:order-3", CreatedAt: base.Add(2 * time.Hour)},
 	}
 	for _, record := range commissions {
 		if _, err := s.Record(ctx, record); err != nil {
@@ -265,11 +264,11 @@ func TestSQLite_OverviewInviteesAndOwnCommissions(t *testing.T) {
 		t.Fatalf("Stats: %v", err)
 	}
 	if stats.ReferredCount != 2 || stats.PaidInviteeCount != 2 || stats.CommissionCount != 3 ||
-		stats.TotalCommissionMicrocredits.Int64() != 225 {
+		stats.TotalCommissionMicrocredits != 225 {
 		t.Fatalf("Stats = %+v", stats)
 	}
 	empty, err := s.Stats(ctx, "nobody")
-	if err != nil || empty.ReferredCount != 0 || empty.CommissionCount != 0 || empty.TotalCommissionMicrocredits.Int64() != 0 {
+	if err != nil || empty.ReferredCount != 0 || empty.CommissionCount != 0 || empty.TotalCommissionMicrocredits != 0 {
 		t.Fatalf("Stats empty = %+v, err %v", empty, err)
 	}
 
@@ -278,10 +277,10 @@ func TestSQLite_OverviewInviteesAndOwnCommissions(t *testing.T) {
 	if err != nil || total != 2 || len(invitees) != 2 {
 		t.Fatalf("Invitees = %+v total %d err %v", invitees, total, err)
 	}
-	if invitees[0].ReferredUserID != "u2" || invitees[0].CommissionCount != 2 || invitees[0].CommissionMicrocredits.Int64() != 150 {
+	if invitees[0].ReferredUserID != "u2" || invitees[0].CommissionCount != 2 || invitees[0].CommissionMicrocredits != 150 {
 		t.Fatalf("newest invitee = %+v, want u2/2/150", invitees[0])
 	}
-	if invitees[1].ReferredUserID != "u1" || invitees[1].CommissionCount != 1 || invitees[1].CommissionMicrocredits.Int64() != 75 {
+	if invitees[1].ReferredUserID != "u1" || invitees[1].CommissionCount != 1 || invitees[1].CommissionMicrocredits != 75 {
 		t.Fatalf("older invitee = %+v, want u1/1/75", invitees[1])
 	}
 	page, total, err := s.Invitees(ctx, "promoter-1", 1, 1)
@@ -294,7 +293,7 @@ func TestSQLite_OverviewInviteesAndOwnCommissions(t *testing.T) {
 	if err != nil || total != 3 || len(own) != 3 {
 		t.Fatalf("OwnCommissions = %+v total %d err %v", own, total, err)
 	}
-	if own[0].ReferredUserID != "u2" || own[0].AmountMicrocredits.Int64() != 50 {
+	if own[0].ReferredUserID != "u2" || own[0].AmountMicrocredits != 50 {
 		t.Fatalf("newest own commission = %+v, want c3/u2/50", own[0])
 	}
 	other, total, err := s.OwnCommissions(ctx, "nobody", api.CommissionQuery{Page: 1, PageSize: 10})

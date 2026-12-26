@@ -3,7 +3,6 @@ package bonus
 import (
 	"context"
 	"errors"
-	"math/big"
 	"testing"
 	"time"
 
@@ -109,8 +108,8 @@ func TestOnRegisteredCreditsOnce(t *testing.T) {
 	if ledger.requests[0].ReferenceKey != "signup:u1" {
 		t.Fatalf("reference = %q", ledger.requests[0].ReferenceKey)
 	}
-	if ledger.requests[0].AmountMicrocredits.Int64() != 100 {
-		t.Fatalf("amount = %d", ledger.requests[0].AmountMicrocredits.Int64())
+	if ledger.requests[0].AmountMicrocredits != 100 {
+		t.Fatalf("amount = %d", ledger.requests[0].AmountMicrocredits)
 	}
 
 	// Replay: no second credit, no second record.
@@ -147,7 +146,7 @@ func TestCheckinSameDayIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Checkin: %v", err)
 	}
-	if !first.Granted || first.AmountMicrocredits.Int64() != 20 || first.CheckinDate != "2026-12-24" {
+	if !first.Granted || first.AmountMicrocredits != 20 || first.CheckinDate != "2026-12-24" {
 		t.Fatalf("first grant = %+v", first)
 	}
 	if len(ledger.requests) != 1 || len(store.grants) != 1 {
@@ -176,7 +175,7 @@ func TestCheckinDisabledNoOp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Checkin: %v", err)
 	}
-	if grant.Granted || grant.AmountMicrocredits.Sign() != 0 {
+	if grant.Granted || grant.AmountMicrocredits != 0 {
 		t.Fatalf("disabled checkin grant = %+v", grant)
 	}
 	if len(ledger.requests) != 0 || len(store.grants) != 0 {
@@ -187,8 +186,8 @@ func TestCheckinDisabledNoOp(t *testing.T) {
 func TestBonusStatusReportsGranted(t *testing.T) {
 	policy := &fakePolicy{policy: api.BonusPolicy{SignupBonusMicrocredits: 100, CheckinBonusMicrocredits: 20}}
 	store := &fakeGrantStore{grants: []api.BonusGrantRecord{
-		{ID: "g1", UserID: "u1", GrantType: api.GrantTypeSignup, GrantDay: "2026-12-23", ReferenceKey: "signup:u1", AmountMicrocredits: *big.NewInt(100)},
-		{ID: "g2", UserID: "u1", GrantType: api.GrantTypeCheckin, GrantDay: "2026-12-24", ReferenceKey: "checkin:u1:2026-12-24", AmountMicrocredits: *big.NewInt(20)},
+		{ID: "g1", UserID: "u1", GrantType: api.GrantTypeSignup, GrantDay: "2026-12-23", ReferenceKey: "signup:u1", AmountMicrocredits: 100},
+		{ID: "g2", UserID: "u1", GrantType: api.GrantTypeCheckin, GrantDay: "2026-12-24", ReferenceKey: "checkin:u1:2026-12-24", AmountMicrocredits: 20},
 	}}
 	ledger := &fakeLedger{}
 	inner := newTestT(policy, store, ledger)

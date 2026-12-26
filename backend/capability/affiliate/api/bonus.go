@@ -4,7 +4,6 @@ package api
 
 import (
 	"context"
-	"math/big"
 	"time"
 )
 
@@ -46,7 +45,7 @@ type BonusGrantRecord struct {
 	GrantType          string
 	GrantDay           string
 	ReferenceKey       string
-	AmountMicrocredits big.Int
+	AmountMicrocredits int64
 	CreatedAt          time.Time
 }
 
@@ -59,7 +58,7 @@ type BonusCreditRequest struct {
 	ReferenceKey       string
 	ActorUserID        string
 	Memo               string
-	AmountMicrocredits big.Int
+	AmountMicrocredits int64
 	CreatedAt          time.Time
 }
 
@@ -67,21 +66,21 @@ type BonusCreditRequest struct {
 // the current policy amounts. Empty names and zero amounts never fabricate a
 // missing projection.
 type BonusStatus struct {
-	SignupGranted             bool  `json:"signup_granted"`
-	CheckinClaimed            bool  `json:"checkin_claimed"`
-	CheckinToday              bool  `json:"checkin_today"`
-	SignupBonusMicrocredits   int64 `json:"signup_bonus_microcredits"`
-	CheckinBonusMicrocredits  int64 `json:"checkin_bonus_microcredits"`
+	SignupGranted            bool  `json:"signup_granted"`
+	CheckinClaimed           bool  `json:"checkin_claimed"`
+	CheckinToday             bool  `json:"checkin_today"`
+	SignupBonusMicrocredits  int64 `json:"signup_bonus_microcredits"`
+	CheckinBonusMicrocredits int64 `json:"checkin_bonus_microcredits"`
 }
 
 // CheckinGrant is the result of one check-in call. Granted reports whether this
 // call applied a new credit; AlreadyClaimed reports the day's grant had landed
 // before this call (a replay applies nothing again).
 type CheckinGrant struct {
-	Granted            bool    `json:"granted"`
-	AlreadyClaimed     bool    `json:"already_claimed"`
-	AmountMicrocredits big.Int `json:"amount_microcredits"`
-	CheckinDate        string  `json:"checkin_date"`
+	Granted            bool   `json:"granted"`
+	AlreadyClaimed     bool   `json:"already_claimed"`
+	AmountMicrocredits int64  `json:"amount_microcredits"`
+	CheckinDate        string `json:"checkin_date"`
 }
 
 // BonusReader exposes the user-facing bonus axis: the current bonus status and

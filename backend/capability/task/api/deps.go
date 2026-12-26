@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	auditmodel "bashart/backend/foundation/audit"
@@ -52,12 +51,12 @@ type Orders interface {
 // two administrator decisions on a refunded order. Each call is idempotent on
 // referenceKey; billing remains the single ledger writer and owns the decision
 // boundary. The task side passes the recorded amount only as a decision value,
-// never recomputes a price. The amount uses billing's fixed microcredit caliber
-// (big.Int) so the two sides do not keep a second precision type.
+// never recomputes a price. The amount is an int64 microcredit value, the same
+// caliber as the other task monetary fields.
 type RecoveryDecision interface {
 	// RestoreCharge re-charges the refunded amount for an order before the task
 	// is requeued.
-	RestoreCharge(ctx context.Context, orderID, actor string, amountMicrocredits big.Int, reason, referenceKey string) error
+	RestoreCharge(ctx context.Context, orderID, actor string, amountMicrocredits int64, reason, referenceKey string) error
 	// Waive forgoes the refunded amount; the order is marked waived.
 	Waive(ctx context.Context, orderID, actor, reason, referenceKey string) error
 }
