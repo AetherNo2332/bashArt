@@ -50,7 +50,7 @@ describe('capabilities/feedback adapter', () => {
       page_size: 20,
       status: 'pending',
       kind: 'bug',
-      keyword: '导出',
+      q: '导出',
     })
     expect(got).toEqual(wire)
     expect(calls[0]?.input).toBe('/api/admin/feedback?page=2&page_size=20&status=pending&kind=bug&q=%E5%AF%BC%E5%87%BA')
@@ -64,7 +64,17 @@ describe('capabilities/feedback adapter', () => {
     )
     const adapter = createFeedbackAdapter({ fetchImpl })
 
-    await adapter.pageFeedbacks({ page: 1, page_size: 20, status: '', kind: '', keyword: '' })
+    await adapter.pageFeedbacks({ page: 1, page_size: 20, status: '', kind: '', q: '' })
+    expect(calls[0]?.input).toBe('/admin/feedback?page=1&page_size=20')
+  })
+
+  test('pageFeedbacks 可选筛选键缺省不下发：只传分页参数时 URL 不含 status / kind / q', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, { items: [], total: 0, page: 1, page_size: 20 }),
+    )
+    const adapter = createFeedbackAdapter({ fetchImpl })
+
+    await adapter.pageFeedbacks({ page: 1, page_size: 20 })
     expect(calls[0]?.input).toBe('/admin/feedback?page=1&page_size=20')
   })
 

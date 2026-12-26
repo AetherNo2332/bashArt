@@ -11,7 +11,7 @@
 
 import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/http'
 import type {
-  AdminFeedbackPageQuery,
+  AdminFeedbackQuery,
   FeedbackDTO,
   FeedbackError,
   FeedbackErrorCode,
@@ -105,14 +105,15 @@ function normalize(err: unknown): FeedbackError {
 }
 
 /** 管理端列表 query：只下发后端认识的参数，空筛选不下发（后端空串即不过滤）。 */
-function pageQuery(query: AdminFeedbackPageQuery): string {
+function pageQuery(query: AdminFeedbackQuery): string {
   const params = new URLSearchParams()
-  params.set('page', String(query.page))
-  params.set('page_size', String(query.page_size))
+  if (query.page !== undefined) params.set('page', String(query.page))
+  if (query.page_size !== undefined) params.set('page_size', String(query.page_size))
   if (query.status !== undefined && query.status !== '') params.set('status', query.status)
   if (query.kind !== undefined && query.kind !== '') params.set('kind', query.kind)
-  if (query.keyword !== undefined && query.keyword !== '') params.set('q', query.keyword)
-  return `?${params.toString()}`
+  if (query.q !== undefined && query.q !== '') params.set('q', query.q)
+  const raw = params.toString()
+  return raw === '' ? '' : `?${raw}`
 }
 
 /** 适配器聚合：管理员处置轴 + 用户侧提交 / 本人列表轴。 */

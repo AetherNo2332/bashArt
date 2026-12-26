@@ -5,8 +5,7 @@
  * - wire DTO（`Feedback` / `FeedbackPage` / `MyFeedbackQuery` / `AdminFeedbackQuery` /
  *   `SubmitFeedbackInput` / `HandleFeedbackInput`）由后端声明生成物提供，落点
  *   `./generated/contracts.ts`（`// Code generated` 标记，真源 `feedback/api/contract.go`）；
- *   本文件只转发生成物 wire 类型，不再手写 wire 接口；
- * - 本文件保留前端查询投影（`AdminFeedbackPageQuery`）与错误分类常量；
+ *   本文件只转发生成物 wire 类型与错误分类常量，不再手写 wire 接口或查询投影；
  * - 附件只存已入库的资产资源 id，没有 URL / 文件名 / 载荷；本包也不提供下载口径。
  */
 
@@ -22,25 +21,6 @@ export type {
   MyFeedbackQuery,
   SubmitFeedbackInput,
 } from './generated/contracts'
-
-// ---------------------------------------------------------------------------
-// 查询 DTO 投影（前端 → query 参数）
-// ---------------------------------------------------------------------------
-
-/**
- * 管理端列表查询投影（camelCase 入参）。
- *
- * wire 形状对应生成物 `AdminFeedbackQuery`（snake_case / `q` 键）；`keyword` 由适配器在
- * `adapter.ts` 映射为 wire `q`（标题 / 内容 / 联系方式关键字）。status / kind / keyword 为空串
- * 等价「不过滤」；未知取值由后端判 400。
- */
-export interface AdminFeedbackPageQuery {
-  page: number
-  page_size: number
-  status?: string
-  kind?: string
-  keyword?: string
-}
 
 // ---------------------------------------------------------------------------
 // 错误分类

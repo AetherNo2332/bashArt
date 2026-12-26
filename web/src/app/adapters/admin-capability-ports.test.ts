@@ -3149,11 +3149,13 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     await expect(ports.getSystemPerformanceProcess()).resolves.toEqual(process)
   })
 
-  test('反馈：读轴失败归一为 null（不当作空收件箱），处置失败保留分类 kind', async () => {
+  test('反馈：读轴失败归一为 null（不当作空收件箱），处置失败保留分类 kind；admin keyword 映射为 wire q', async () => {
     const forbidden = { kind: 'forbidden', status: 403, code: 'feedback.forbidden', message: 'denied' }
+    const calls: unknown[] = []
     const ports = portsWith({
       feedback: {
-        async pageFeedbacks() {
+        async pageFeedbacks(query: unknown) {
+          calls.push(query)
           throw new Error('feedback.unavailable')
         },
         async handleFeedback() {
@@ -3163,6 +3165,7 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     })
 
     await expect(ports.listFeedbacks({ page: 1, pageSize: 20, status: 'pending', kind: null, keyword: null })).resolves.toBeNull()
+    expect(calls[0]).toEqual({ page: 1, page_size: 20, status: 'pending', kind: '', q: '' })
     await expect(ports.handleFeedback('fb-1', { status: 'closed', note: 'n', reply: '' })).resolves.toEqual({
       ok: false,
       kind: 'forbidden',

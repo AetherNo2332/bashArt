@@ -2427,7 +2427,7 @@ export function createAdminCapabilityPorts(
           page_size: query.pageSize,
           status: query.status ?? '',
           kind: query.kind ?? '',
-          keyword: query.keyword ?? '',
+          q: query.keyword ?? '',
         })
       } catch {
         // 读轴失败 / 未接通：返回 null，面板展示不可用，不把「读不到」当成空收件箱。
