@@ -49,14 +49,25 @@ const (
 	declOther declKind = iota
 	declStruct
 	declAlias
+	declBasic
+	declInterface
 )
+
+// interfaceMethod is one method declared on an api interface.
+type interfaceMethod struct {
+	name    string
+	params  []ast.Expr
+	results []ast.Expr
+}
 
 // typeDecl is one parsed top-level type declaration in a package.
 type typeDecl struct {
-	name       string
-	kind       declKind
-	structType *ast.StructType
-	aliasExpr  ast.Expr
+	name         string
+	kind         declKind
+	structType   *ast.StructType
+	aliasExpr    ast.Expr
+	ifaceMethods []interfaceMethod
+	embeddedRefs []ast.Expr
 }
 
 // pkgModel is the parsed view of one Go package directory.
@@ -113,7 +124,7 @@ func Generate(cfg Config) ([]byte, error) {
 		return nil, err
 	}
 
-	roots, err := g.referencedNames(surfacePkg, g.pkgImportPath(cfg.APIPkg))
+	roots, err := g.referencedNames(surfacePkg, apiPkg, g.pkgImportPath(cfg.APIPkg))
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +216,34 @@ func (g *generator) loadPkg(dir string) (*pkgModel, error) {
 				case *ast.StructType:
 					td.kind = declStruct
 					td.structType = t
-				case *ast.Ident, *ast.SelectorExpr:
+				case *ast.InterfaceType:
+					td.kind = declInterface
+					for _, m := range t.Methods.List {
+						if ft, ok := m.Type.(*ast.FuncType); ok {
+							method := interfaceMethod{name: m.Names[0].Name}
+							for _, p := range ft.Params.List {
+								method.params = append(method.params, p.Type)
+							}
+							if ft.Results != nil {
+								for _, r := range ft.Results.List {
+									method.results = append(method.results, r.Type)
+								}
+							}
+							td.ifaceMethods = append(td.ifaceMethods, method)
+							continue
+						}
+						// Embedded interface: the embedded reference is followed
+						// like a method signature reference.
+						td.embeddedRefs = append(td.embeddedRefs, m.Type)
+					}
+				case *ast.Ident:
+					if _, ok := basicTSName(t.Name); ok {
+						td.kind = declBasic
+					} else {
+						td.kind = declAlias
+					}
+					td.aliasExpr = t
+				case *ast.SelectorExpr:
 					td.kind = declAlias
 					td.aliasExpr = t
 				default:
@@ -229,12 +267,15 @@ func (g *generator) pkgImportPath(dir string) string {
 }
 
 // referencedNames collects the exported api.<Ident> selectors referenced by the
-// surface package files, in declaration-stable order. Interfaces, constants,
-// functions and variables are skipped later by the resolver.
-func (g *generator) referencedNames(pm *pkgModel, apiImportPath string) ([]string, error) {
+// surface package files, in declaration-stable order. When a referenced
+// declaration is an api interface, its method parameter and result types are
+// followed recursively so the DTOs the interface exposes are also roots;
+// interfaces, constants, functions and variables are skipped later by the
+// resolver.
+func (g *generator) referencedNames(surfacePkg *pkgModel, apiPkg *pkgModel, apiImportPath string) ([]string, error) {
 	var out []string
 	seen := map[string]bool{}
-	for _, entry := range g.pkgFiles(pm.dir) {
+	for _, entry := range g.pkgFiles(surfacePkg.dir) {
 		file, err := parser.ParseFile(g.fset, entry, nil, parser.ParseComments)
 		if err != nil {
 			return nil, fmt.Errorf("tsdeclgen: parse %s: %w", entry, err)
@@ -248,7 +289,7 @@ func (g *generator) referencedNames(pm *pkgModel, apiImportPath string) ([]strin
 			if !ok {
 				return true
 			}
-			if pm.imports[xid.Name] != apiImportPath {
+			if surfacePkg.imports[xid.Name] != apiImportPath {
 				return true
 			}
 			name := sel.Sel.Name
@@ -260,7 +301,122 @@ func (g *generator) referencedNames(pm *pkgModel, apiImportPath string) ([]strin
 			return true
 		})
 	}
+
+	// Follow api interfaces referenced from the surface: each method signature
+	// (and each embedded interface) may expose further api types as roots.
+	queue := append([]string{}, out...)
+	for len(queue) > 0 {
+		name := queue[0]
+		queue = queue[1:]
+		td, ok := apiPkg.decls[name]
+		if !ok || td.kind != declInterface {
+			continue
+		}
+		refs, err := g.interfaceSignatureRefs(apiPkg, td, apiImportPath)
+		if err != nil {
+			return nil, err
+		}
+		for _, ref := range refs {
+			if !seen[ref] {
+				seen[ref] = true
+				out = append(out, ref)
+				queue = append(queue, ref)
+			}
+		}
+	}
 	return out, nil
+}
+
+// interfaceSignatureRefs collects the api-package type names referenced by an
+// interface's method parameter/result types and embedded interfaces.
+func (g *generator) interfaceSignatureRefs(pm *pkgModel, td *typeDecl, apiImportPath string) ([]string, error) {
+	var refs []string
+	refSet := map[string]bool{}
+	add := func(name string) {
+		if !refSet[name] {
+			refSet[name] = true
+			refs = append(refs, name)
+		}
+	}
+	for _, m := range td.ifaceMethods {
+		for _, e := range m.params {
+			name, ok, err := g.extractApiRef(pm, e, apiImportPath)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				add(name)
+			}
+		}
+		for _, e := range m.results {
+			name, ok, err := g.extractApiRef(pm, e, apiImportPath)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				add(name)
+			}
+		}
+	}
+	for _, e := range td.embeddedRefs {
+		name, ok, err := g.extractApiRef(pm, e, apiImportPath)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			add(name)
+		}
+	}
+	return refs, nil
+}
+
+// extractApiRef unpacks a signature type (pointers, slices, maps, variadic
+// slices) and reports the api-package type name it references. Non-api,
+// stdlib, and predeclared types return ok=false; unsupported shapes are
+// fail-closed.
+func (g *generator) extractApiRef(pm *pkgModel, expr ast.Expr, apiImportPath string) (string, bool, error) {
+	switch t := expr.(type) {
+	case *ast.StarExpr:
+		return g.extractApiRef(pm, t.X, apiImportPath)
+	case *ast.ArrayType:
+		return g.extractApiRef(pm, t.Elt, apiImportPath)
+	case *ast.Ellipsis:
+		return g.extractApiRef(pm, t.Elt, apiImportPath)
+	case *ast.MapType:
+		if _, ok, err := g.extractApiRef(pm, t.Key, apiImportPath); err != nil {
+			return "", false, err
+		} else if !ok {
+			// Map keys are expected to be plain strings; a non-string key is
+			// rejected later by the field mapping if it ever reaches one.
+		}
+		return g.extractApiRef(pm, t.Value, apiImportPath)
+	case *ast.Ident:
+		if _, ok := basicTSName(t.Name); ok {
+			return "", false, nil
+		}
+		if t.Name == "error" {
+			return "", false, nil
+		}
+		if _, ok := pm.decls[t.Name]; ok {
+			return t.Name, true, nil
+		}
+		return "", false, fmt.Errorf("tsdeclgen: unrecognized interface signature type %s", t.Name)
+	case *ast.SelectorExpr:
+		xid, ok := t.X.(*ast.Ident)
+		if !ok {
+			return "", false, fmt.Errorf("tsdeclgen: unsupported interface selector %s", exprString(expr))
+		}
+		path := pm.imports[xid.Name]
+		if path == "" || path == "context" {
+			return "", false, nil
+		}
+		if path == apiImportPath {
+			return t.Sel.Name, true, nil
+		}
+		return "", false, nil
+	default:
+		return "", false, fmt.Errorf("tsdeclgen: unsupported interface signature type %s", exprString(expr))
+	}
 }
 
 // pkgFiles returns the non-test Go files of a package directory on disk.
@@ -346,7 +502,7 @@ func (g *generator) resolveStruct(pm *pkgModel, name string) (*resolvedStruct, [
 	}
 	switch td.kind {
 	case declStruct:
-		fields, depKeys, err := g.structFields(pm, td.structType)
+		fields, depKeys, err := g.structFields(pm, td.structType, name)
 		if err != nil {
 			return nil, nil, false, err
 		}
@@ -402,15 +558,70 @@ func (g *generator) relOfImport(path string) (string, bool) {
 	return "", false
 }
 
-// structFields renders one struct's fields and collects its struct dependencies.
-func (g *generator) structFields(pm *pkgModel, st *ast.StructType) ([]resolvedField, []string, error) {
-	var fields []resolvedField
+// promotedCandidate is one field competing for a JSON name after anonymous
+// embedding promotion. depth follows Go encoding/json: outer fields are 0,
+// fields promoted from the first embed are 1, and so on. tagged records whether
+// the field carried an explicit json tag.
+type promotedCandidate struct {
+	f      resolvedField
+	depth  int
+	tagged bool
+	owner  string
+}
+
+// structFields renders one struct's fields and collects its struct
+// dependencies. Anonymous embedded structs follow Go encoding/json promotion:
+// an untagged embed flattens its exported fields in place; a tagged embed is a
+// nested field; a "-" embed is skipped entirely.
+func (g *generator) structFields(pm *pkgModel, st *ast.StructType, owner string) ([]resolvedField, []string, error) {
 	var depKeys []string
 	seenDeps := map[string]bool{}
+	winners := map[string]*promotedCandidate{}
+	ordered := []string{}
+
+	add := func(cand promotedCandidate) error {
+		key := cand.f.tsName
+		existing, ok := winners[key]
+		if !ok {
+			winners[key] = &cand
+			ordered = append(ordered, key)
+			return nil
+		}
+		// Shallow candidates always win; an outer (depth 0) field shadows any
+		// promoted field.
+		if existing.depth == 0 {
+			return nil
+		}
+		if cand.depth == 0 {
+			winners[key] = &cand
+			return nil
+		}
+		if cand.depth < existing.depth {
+			winners[key] = &cand
+			return nil
+		}
+		if cand.depth > existing.depth {
+			return nil
+		}
+		// Same depth: an explicit tag beats an untagged field; a tie is an
+		// ambiguous conflict the generator refuses to resolve silently.
+		switch {
+		case cand.tagged && !existing.tagged:
+			winners[key] = &cand
+		case existing.tagged && !cand.tagged:
+			// keep existing
+		default:
+			return fmt.Errorf("tsdeclgen: ambiguous json field %q in struct %s: conflict between embedded candidate from %s and embedded candidate from %s",
+				key, owner, existing.owner, cand.owner)
+		}
+		return nil
+	}
+
 	for _, field := range st.Fields.List {
-		// Embedded fields are skipped: the wire shape follows the existing
-		// advisory rule, not an expansion of the embedding.
 		if len(field.Names) == 0 {
+			if err := g.flattenEmbedded(pm, field, 1, owner, add, &depKeys, seenDeps); err != nil {
+				return nil, nil, err
+			}
 			continue
 		}
 		name := field.Names[0].Name
@@ -432,14 +643,186 @@ func (g *generator) structFields(pm *pkgModel, st *ast.StructType) ([]resolvedFi
 			seenDeps[depKey] = true
 			depKeys = append(depKeys, depKey)
 		}
-		fields = append(fields, resolvedField{
-			tsName:   jsonName,
-			tsType:   mapped,
-			optional: omitempty,
-			nullable: pointer && !omitempty,
-		})
+		if err := add(promotedCandidate{
+			f:      resolvedField{tsName: jsonName, tsType: mapped, optional: omitempty, nullable: pointer && !omitempty},
+			depth:  0,
+			tagged: true,
+			owner:  owner,
+		}); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	fields := make([]resolvedField, 0, len(ordered))
+	for _, key := range ordered {
+		fields = append(fields, winners[key].f)
 	}
 	return fields, depKeys, nil
+}
+
+// flattenEmbedded processes one anonymous embedded field: a tagged embed is
+// emitted as a nested field; an untagged embed promotes its exported struct
+// fields recursively at depth+1.
+func (g *generator) flattenEmbedded(pm *pkgModel, field *ast.Field, depth int, owner string,
+	add func(promotedCandidate) error, depKeys *[]string, seenDeps map[string]bool) error {
+
+	emb, err := g.resolveEmbeddedType(pm, field.Type)
+	if err != nil {
+		return err
+	}
+	name, omitempty, skip, err := embeddedJSONTag(field)
+	if err != nil {
+		return err
+	}
+	if skip {
+		return nil
+	}
+	if name != "" {
+		mapped, depKey, pointer, err := g.mapType(pm, field.Type)
+		if err != nil {
+			return fmt.Errorf("tsdeclgen: embedded field %s.%s: %w", pm.dir, emb.name, err)
+		}
+		if depKey != "" && !seenDeps[depKey] {
+			seenDeps[depKey] = true
+			*depKeys = append(*depKeys, depKey)
+		}
+		return add(promotedCandidate{
+			f:      resolvedField{tsName: name, tsType: mapped, optional: omitempty, nullable: pointer && !omitempty},
+			depth:  depth,
+			tagged: true,
+			owner:  emb.name,
+		})
+	}
+
+	for _, inner := range emb.st.Fields.List {
+		if len(inner.Names) == 0 {
+			if err := g.flattenEmbedded(emb.pm, inner, depth+1, emb.name, add, depKeys, seenDeps); err != nil {
+				return err
+			}
+			continue
+		}
+		iname := inner.Names[0].Name
+		if !ast.IsExported(iname) {
+			continue
+		}
+		ijson, iomit, iskip, err := fieldJSONTag(inner)
+		if err != nil {
+			return err
+		}
+		if iskip {
+			continue
+		}
+		mapped, depKey, pointer, err := g.mapType(emb.pm, inner.Type)
+		if err != nil {
+			return fmt.Errorf("tsdeclgen: embedded field %s.%s.%s: %w", emb.pm.dir, emb.name, iname, err)
+		}
+		if depKey != "" && !seenDeps[depKey] {
+			seenDeps[depKey] = true
+			*depKeys = append(*depKeys, depKey)
+		}
+		if err := add(promotedCandidate{
+			f:      resolvedField{tsName: ijson, tsType: mapped, optional: iomit, nullable: pointer && !iomit},
+			depth:  depth + 1,
+			tagged: inner.Tag != nil,
+			owner:  emb.name,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// embeddedDecl is the resolved concrete struct behind an embedded field.
+type embeddedDecl struct {
+	pm   *pkgModel
+	name string
+	st   *ast.StructType
+}
+
+// resolveEmbeddedType resolves an embedded field's expression (ident, selector,
+// or pointer wrapping either) to a concrete struct, following aliases. Embeds
+// of non-struct types are fail-closed.
+func (g *generator) resolveEmbeddedType(pm *pkgModel, expr ast.Expr) (*embeddedDecl, error) {
+	switch t := expr.(type) {
+	case *ast.StarExpr:
+		expr = t.X
+	}
+	var depPM *pkgModel
+	var name string
+	switch e := expr.(type) {
+	case *ast.Ident:
+		depPM = pm
+		name = e.Name
+	case *ast.SelectorExpr:
+		xid, ok := e.X.(*ast.Ident)
+		if !ok {
+			return nil, fmt.Errorf("tsdeclgen: unsupported embedded selector %s", exprString(expr))
+		}
+		path := pm.imports[xid.Name]
+		if path == "" {
+			return nil, fmt.Errorf("tsdeclgen: qualifier %q is not imported", xid.Name)
+		}
+		rel, ok := g.relOfImport(path)
+		if !ok {
+			return nil, fmt.Errorf("tsdeclgen: embedded type imports outside the module: %s", path)
+		}
+		var err error
+		depPM, err = g.loadPkg(rel)
+		if err != nil {
+			return nil, err
+		}
+		name = e.Sel.Name
+	default:
+		return nil, fmt.Errorf("tsdeclgen: unsupported embedded type %s", exprString(expr))
+	}
+	td, ok := depPM.decls[name]
+	if !ok {
+		return nil, fmt.Errorf("tsdeclgen: unrecognized embedded type %s", name)
+	}
+	switch td.kind {
+	case declStruct:
+	case declAlias:
+		aliasPM, aliasName, err := g.followAlias(depPM, td.aliasExpr)
+		if err != nil {
+			return nil, err
+		}
+		depPM, name = aliasPM, aliasName
+		td = depPM.decls[name]
+		if td.kind != declStruct {
+			return nil, fmt.Errorf("tsdeclgen: embedded type %s.%s is not a struct", depPM.dir, name)
+		}
+	default:
+		return nil, fmt.Errorf("tsdeclgen: embedded type %s.%s is not a struct", depPM.dir, name)
+	}
+	return &embeddedDecl{pm: depPM, name: name, st: td.structType}, nil
+}
+
+// embeddedJSONTag parses the tag of an anonymous embedded field: a missing
+// tag promotes the embedded fields; an explicit name makes a nested field;
+// "-" skips the whole embed.
+func embeddedJSONTag(field *ast.Field) (string, bool, bool, error) {
+	if field.Tag == nil {
+		return "", false, false, nil
+	}
+	raw, err := strconv.Unquote(field.Tag.Value)
+	if err != nil {
+		return "", false, false, err
+	}
+	jsonTag := reflect.StructTag(raw).Get("json")
+	if jsonTag == "" {
+		return "", false, false, nil
+	}
+	parts := strings.Split(jsonTag, ",")
+	if parts[0] == "-" {
+		return "", false, true, nil
+	}
+	omitempty := false
+	for _, p := range parts[1:] {
+		if p == "omitempty" {
+			omitempty = true
+		}
+	}
+	return parts[0], omitempty, false, nil
 }
 
 // fieldJSONTag extracts the json tag: wire name, omitempty flag, and whether
@@ -510,18 +893,36 @@ func (g *generator) mapType(pm *pkgModel, expr ast.Expr) (string, string, bool, 
 	}
 }
 
-// mapIdent maps a bare identifier: basic Go types first, then a named type in
-// the same package.
-func (g *generator) mapIdent(pm *pkgModel, id *ast.Ident) (string, string, bool, error) {
-	switch id.Name {
+// basicTSName maps a basic Go type identifier to its TS scalar type.
+func basicTSName(name string) (string, bool) {
+	switch name {
 	case "string":
-		return "string", "", false, nil
+		return "string", true
 	case "bool":
-		return "boolean", "", false, nil
+		return "boolean", true
 	case "int", "int8", "int16", "int32", "int64",
 		"uint", "uint8", "uint16", "uint32", "uint64",
 		"float32", "float64":
-		return "number", "", false, nil
+		return "number", true
+	}
+	return "", false
+}
+
+// basicUnderlyingName returns the basic type name behind a declBasic alias
+// expression (an ast.Ident).
+func basicUnderlyingName(expr ast.Expr) (string, bool) {
+	if id, ok := expr.(*ast.Ident); ok {
+		_, ok := basicTSName(id.Name)
+		return id.Name, ok
+	}
+	return "", false
+}
+
+// mapIdent maps a bare identifier: basic Go types first, then a named type in
+// the same package.
+func (g *generator) mapIdent(pm *pkgModel, id *ast.Ident) (string, string, bool, error) {
+	if ts, ok := basicTSName(id.Name); ok {
+		return ts, "", false, nil
 	}
 	td, ok := pm.decls[id.Name]
 	if !ok {
@@ -539,6 +940,13 @@ func (g *generator) mapIdent(pm *pkgModel, id *ast.Ident) (string, string, bool,
 		// points at the concrete struct behind it.
 		mapped, depKey, _, err := g.mapNamed(aliasPM, aliasName)
 		return mapped, depKey, false, err
+	case declBasic:
+		bn, _ := basicUnderlyingName(td.aliasExpr)
+		ts, ok := basicTSName(bn)
+		if !ok {
+			return "", "", false, fmt.Errorf("type %s has unsupported basic underlying %s", id.Name, bn)
+		}
+		return ts, "", false, nil
 	default:
 		return "", "", false, fmt.Errorf("type %s is not a wire DTO struct", id.Name)
 	}
@@ -592,6 +1000,13 @@ func (g *generator) mapNamed(pm *pkgModel, name string) (string, string, bool, e
 			return "", "", false, err
 		}
 		return g.mapNamed(aliasPM, aliasName)
+	case declBasic:
+		bn, _ := basicUnderlyingName(td.aliasExpr)
+		ts, ok := basicTSName(bn)
+		if !ok {
+			return "", "", false, fmt.Errorf("type %s.%s has unsupported basic underlying %s", pm.dir, name, bn)
+		}
+		return ts, "", false, nil
 	default:
 		return "", "", false, fmt.Errorf("type %s.%s is not a wire DTO struct", pm.dir, name)
 	}
