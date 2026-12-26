@@ -163,7 +163,9 @@ W1 三 agent 写域不重叠可并行；W2 依赖 W1 的 DTO 契约。每批完�
 三项缺口按 `AGENTS.md` 的债务条目规范登记：写清现状、根因、退出条件、触发时机；
 **"以后做"不是合法债务条目，退出条件必须可机械判定**。本轮只登记不施工。
 
-### DEBT-PROTO-01：能力事实归渠道 vs 产品承诺归模型（✅ 已裁决，待施工）
+### DEBT-PROTO-01：能力事实归渠道 vs 产品承诺归模型（✅ 已实现·已销项 2026-12-26）
+
+> **2026-12-26 销项回填**：后端门禁退出条件已实现——①`capabilityguard.Covers`（`backend/capability/logicalmodel/capabilityguard/capabilityguard.go:47`）/ `CoversSpec`（`:74`）+ 窄测覆盖 operations / 区间 / 值域 / 预设 / 空值通配 / 解析失败（`capabilityguard_test.go`，提交 `c8b146c78`、`63ba19ad6`）；②`SaveRoute` 能力不匹配 → `api.ErrCapabilityMismatch` 且无 store 写入（`logicalmodel/module.go:303-305`、`module_test.go:192-193`）；③`routing` 候选按能力过滤（`routing/internal/routing.go:97`、`routing_test.go:154` `TestCandidates_FiltersInsufficientCapability`）；④`ChannelModelAccess` / `ChannelAccess` DTO 带出 `CapabilityConfig`（`logicalmodel/api/contract.go:229,252`）并经 Deps 注入 routing（`module.go:74,82`）；⑤相关包窄测 + `arch --quiet` 0 findings。前端编辑器接线（`capabilitySpec` 非 undefined）仍属后续前端批次，不属后端门禁退出条件（§8 原文口径不变）。
 
 > **2026-12-21 裁决**：语义争议已消解，真相源见 `capability-fact-vs-product-promise-2026-12-21.md`。
 > 结论：**两层都留，真源唯一——事实归渠道、承诺归模型、发布期覆盖校验、路由期按能力过滤**。
