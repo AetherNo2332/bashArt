@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	"bashart/backend/foundation/pricing"
 )
 
 // ModelTag is one display label attached to a channel model. It mirrors the
@@ -165,16 +167,10 @@ type PriceTier struct {
 	UpdatedAt                                  time.Time       `json:"updated_at"`
 }
 
-// PriceTierSelector is the canonical selector used to match a tier.
-type PriceTierSelector struct {
-	Resolution       string         `json:"resolution,omitempty"`
-	VideoSeconds     int            `json:"video_seconds,omitempty"`
-	ProviderModelKey string         `json:"provider_model_key,omitempty"`
-	BillingMode      string         `json:"billing_mode,omitempty"`
-	ReferenceVideo   bool           `json:"reference_video,omitempty"`
-	ReferenceSeconds int            `json:"reference_seconds,omitempty"`
-	Attributes       map[string]any `json:"attributes,omitempty"`
-}
+// PriceTierSelector is the canonical selector used to match a tier. The shared
+// pure-value shape lives in foundation/pricing; this alias keeps the api export
+// name stable.
+type PriceTierSelector = pricing.PriceTierSelector
 
 // ApiCallLog is one redacted upstream call record. It has no headers, cookies
 // or URL query field; ErrorSummary is sanitized before insert.

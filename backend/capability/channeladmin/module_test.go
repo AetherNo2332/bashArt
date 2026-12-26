@@ -117,7 +117,7 @@ func TestSavePriceTierMergesSelectorAttributesAndReferenceSeconds(t *testing.T) 
 	tier, err := module.SavePriceTier(ctx, "admin", api.PriceTier{
 		ChannelModelID: model.ID, Resolution: "1080p", VideoSeconds: 8, BillingMode: "unit",
 		Selector: api.PriceTierSelector{
-			Attributes:       map[string]any{"voice": "nova", "lang": "zh"},
+			Attributes:       map[string]json.RawMessage{"voice": json.RawMessage(`"nova"`), "lang": json.RawMessage(`"zh"`)},
 			ReferenceSeconds: 5,
 		},
 		Enabled: true, PriceConfigured: true,
@@ -133,7 +133,7 @@ func TestSavePriceTierMergesSelectorAttributesAndReferenceSeconds(t *testing.T) 
 	selected, err := module.MatchPriceTier(ctx, model.ID, api.PriceTierSelector{
 		Resolution: "1080p", VideoSeconds: 8, BillingMode: "unit",
 		ReferenceVideo: true, ReferenceSeconds: 5,
-		Attributes: map[string]any{"voice": "nova", "lang": "zh"},
+		Attributes: map[string]json.RawMessage{"voice": json.RawMessage(`"nova"`), "lang": json.RawMessage(`"zh"`)},
 	})
 	if err != nil || selected.ID != tier.ID {
 		t.Fatalf("matching selector = %+v err=%v", selected, err)

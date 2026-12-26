@@ -131,6 +131,15 @@ func TestSurface_MethodGateAndFourExactRoutes(t *testing.T) {
 			t.Errorf("price_tier missing snake_case key %q", key)
 		}
 	}
+	if selector, ok := tier["selector"].(map[string]any); !ok || len(selector) != 0 {
+		t.Errorf("null catalog selector wire = %#v, want empty object {}", tier["selector"])
+	}
+	imageModel := alpha["models"].([]any)[1].(map[string]any)
+	imageTier := imageModel["price_tiers"].([]any)[0].(map[string]any)
+	imageSelector, ok := imageTier["selector"].(map[string]any)
+	if !ok || imageSelector["resolution"] != "1024x1024" || len(imageSelector) != 1 {
+		t.Errorf("normalized selector wire = %#v, want {resolution:1024x1024}", imageTier["selector"])
+	}
 
 	// POST /admin/provider-catalog/refresh
 	w = doRequest(h, http.MethodPost, "/admin/provider-catalog/refresh", "")

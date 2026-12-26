@@ -1,6 +1,7 @@
 package pricingtier
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -8,12 +9,20 @@ import (
 	"bashart/backend/capability/channeladmin/api"
 )
 
+func rawAttributes(pairs map[string]string) map[string]json.RawMessage {
+	out := make(map[string]json.RawMessage, len(pairs))
+	for key, value := range pairs {
+		out[key] = json.RawMessage(value)
+	}
+	return out
+}
+
 func TestNormalize_IsCanonicalAndOrderIndependent(t *testing.T) {
 	g, _ := New(Deps{})
 	a := api.PriceTierSelector{Resolution: " 1080P ", VideoSeconds: 8, ProviderModelKey: " veo ", BillingMode: "token",
-		Attributes: map[string]any{"b": 2, "a": 1}}
+		Attributes: rawAttributes(map[string]string{"b": "2", "a": "1"})}
 	b := api.PriceTierSelector{Resolution: "1080p", VideoSeconds: 8, ProviderModelKey: "veo", BillingMode: "token",
-		Attributes: map[string]any{"a": 1, "b": 2}}
+		Attributes: rawAttributes(map[string]string{"a": "1", "b": "2"})}
 	ka, err := g.Normalize(a)
 	if err != nil {
 		t.Fatal(err)
@@ -220,7 +229,7 @@ func TestSelect_AttributesAreDeepMatchedAsAWhole(t *testing.T) {
 	}
 	tier := api.PriceTier{
 		ID: "voice", SelectorKey: key(api.PriceTierSelector{
-			Resolution: "1080p", Attributes: map[string]any{"voice": "nova", "lang": "zh"},
+			Resolution: "1080p", Attributes: rawAttributes(map[string]string{"voice": `"nova"`, "lang": `"zh"`}),
 		}),
 		Enabled: true, PriceVersion: 1,
 	}
@@ -229,14 +238,14 @@ func TestSelect_AttributesAreDeepMatchedAsAWhole(t *testing.T) {
 	// Equal attributes deep-match: the whole attributes object is compared, not
 	// nested key-by-key.
 	got, err := g.Select([]api.PriceTier{tier, wildcard}, api.PriceTierSelector{
-		Resolution: "1080p", Attributes: map[string]any{"voice": "nova", "lang": "zh"},
+		Resolution: "1080p", Attributes: rawAttributes(map[string]string{"voice": `"nova"`, "lang": `"zh"`}),
 	})
 	if err != nil || got.ID != "voice" {
 		t.Fatalf("matching attributes = %+v err=%v", got, err)
 	}
 	// A different attribute value does not match; the wildcard falls back.
 	got, err = g.Select([]api.PriceTier{tier, wildcard}, api.PriceTierSelector{
-		Resolution: "1080p", Attributes: map[string]any{"voice": "nova", "lang": "en"},
+		Resolution: "1080p", Attributes: rawAttributes(map[string]string{"voice": `"nova"`, "lang": `"en"`}),
 	})
 	if err != nil || got.ID != "wild" {
 		t.Fatalf("mismatched attributes fell back to wildcard = %+v err=%v", got, err)

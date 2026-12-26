@@ -1,8 +1,10 @@
 package internal
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"reflect"
 	"sort"
 	"strings"
@@ -50,7 +52,11 @@ func (t *T) Normalize(selector api.PriceTierSelector) (string, error) {
 		payload["reference_seconds"] = selector.ReferenceSeconds
 	}
 	if len(selector.Attributes) > 0 {
-		payload["attributes"] = canonicalMap(selector.Attributes)
+		attributes, err := canonicalAttributes(selector.Attributes)
+		if err != nil {
+			return "", fmt.Errorf("%w: selector %v", api.ErrInvalidPriceTier, err)
+		}
+		payload["attributes"] = attributes
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
@@ -59,19 +65,43 @@ func (t *T) Normalize(selector api.PriceTierSelector) (string, error) {
 	return string(encoded), nil
 }
 
-func canonicalMap(input map[string]any) any {
-	keys := make([]string, 0, len(input))
-	for key := range input {
-		keys = append(keys, key)
+// canonicalAttributes validates raw JSON attribute values and returns them
+// canonicalized (keys sorted, compact encoding, JSON number literals preserved).
+func canonicalAttributes(input map[string]json.RawMessage) (map[string]json.RawMessage, error) {
+	out := make(map[string]json.RawMessage, len(input))
+	for key, raw := range input {
+		if strings.TrimSpace(key) == "" {
+			return nil, fmt.Errorf("attribute keys are required")
+		}
+		canonical, err := canonicalRawMessage(raw)
+		if err != nil {
+			return nil, fmt.Errorf("attribute %q: %v", key, err)
+		}
+		out[key] = canonical
 	}
-	sort.Strings(keys)
-	// encoding/json sorts map keys already; sorting here documents the
-	// invariant and keeps the contract explicit for future non-JSON encoders.
-	out := make(map[string]any, len(keys))
-	for _, key := range keys {
-		out[key] = input[key]
+	return out, nil
+}
+
+func canonicalRawMessage(raw json.RawMessage) (json.RawMessage, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, fmt.Errorf("attribute values are required")
 	}
-	return out
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	var value any
+	if err := dec.Decode(&value); err != nil {
+		return nil, fmt.Errorf("invalid JSON value: %v", err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return nil, fmt.Errorf("attribute value must be a single JSON value")
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return nil, fmt.Errorf("canonicalize JSON value: %v", err)
+	}
+	return json.RawMessage(encoded), nil
 }
 
 // costLegs are the five upstream-cost microcredit legs validated together.

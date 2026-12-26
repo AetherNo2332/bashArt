@@ -305,3 +305,62 @@ func TestParse_RejectsInvalidCacheWritePrice(t *testing.T) {
 		}
 	}
 }
+
+func TestParse_NormalizesCatalogSelectorIntoSharedVocabulary(t *testing.T) {
+	raw := `{
+		"schemaVersion": 1,
+		"tags": [],
+		"providers": [
+			{
+				"id": "sel", "name": "Selector", "startsAt": "2026-01-01T00:00:00Z", "permanent": true,
+				"connection": {"baseUrl": "https://api.sel.example.com/v1"},
+				"models": [
+					{
+						"modelKey": "sel/null", "capability": "text", "protocol": "openai-chat",
+						"priceTiers": [{"selector": null, "billingMode": "fixed_request", "cost": 1}]
+					},
+					{
+						"modelKey": "sel/all", "capability": "video", "protocol": "openai-chat",
+						"priceTiers": [{
+							"selector": {
+								"Resolution": " 1080P ",
+								"videoSeconds": 8.0,
+								"providerModelKey": "veo",
+								"billingmode": "token",
+								"referenceVideo": "true",
+								"referenceSeconds": 5.0,
+								"attributes": {"voice": "nova", "nested": {"b": 1, "a": 2}},
+								"extra": {"z": [1, 2]}
+							},
+							"billingMode": "token", "inputPerMillion": 1, "outputPerMillion": 1
+						}]
+					}
+				]
+			}
+		]
+	}`
+	p := newParser(t)
+	snapshot, warnings, err := p.Parse([]byte(raw))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(warnings) != 0 {
+		t.Fatalf("warnings = %v, want none", warnings)
+	}
+	if len(snapshot.Providers) != 1 || len(snapshot.Providers[0].Models) != 2 {
+		t.Fatalf("snapshot = %+v", snapshot)
+	}
+	empty := snapshot.Providers[0].Models[0].PriceTiers[0].Selector
+	if empty.Resolution != "" || empty.VideoSeconds != 0 || empty.ProviderModelKey != "" || empty.BillingMode != "" ||
+		empty.ReferenceVideo || empty.ReferenceSeconds != 0 || len(empty.Attributes) != 0 {
+		t.Fatalf("null selector = %+v, want zero value", empty)
+	}
+	got := snapshot.Providers[0].Models[1].PriceTiers[0].Selector
+	if got.Resolution != "1080P" || got.VideoSeconds != 8 || got.ProviderModelKey != "veo" ||
+		got.BillingMode != "token" || !got.ReferenceVideo || got.ReferenceSeconds != 5 {
+		t.Fatalf("normalized selector = %+v", got)
+	}
+	if string(got.Attributes["voice"]) != `"nova"` || string(got.Attributes["nested"]) != `{"a":2,"b":1}` || string(got.Attributes["extra"]) != `{"z":[1,2]}` {
+		t.Fatalf("normalized attributes = %+v", got.Attributes)
+	}
+}

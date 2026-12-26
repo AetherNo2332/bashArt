@@ -10,6 +10,7 @@ import (
 	billingapi "bashart/backend/capability/billing/api"
 	channeladminapi "bashart/backend/capability/channeladmin/api"
 	providercatalogapi "bashart/backend/capability/providercatalog/api"
+	"bashart/backend/foundation/pricing"
 )
 
 type fakePriceTierMatcher struct {
@@ -185,7 +186,7 @@ func TestProviderCatalogInstaller_PersistsCacheWriteAndCostLegs(t *testing.T) {
 			ModelKey: "model-1", ProviderModelKey: "provider-model-1", DisplayName: "Model 1",
 			Capability: "image", Protocol: "image.openai",
 			PriceTiers: []providercatalogapi.ChannelPriceTier{{
-				Selector:        map[string]any{"resolution": "1024x1024", "provider_model_key": "provider-model-1"},
+				Selector:        pricing.PriceTierSelector{Resolution: "1024x1024", ProviderModelKey: "provider-model-1"},
 				BillingMode:     "fixed",
 				Cost:            providercatalogapi.CostMicrocredits{Unit: 400, Input: 11, Output: 22, Cached: 33, CacheWrite: 44},
 				Sale:            providercatalogapi.CostMicrocredits{Unit: 1000, Input: 101, Output: 102, Cached: 103, CacheWrite: 104},

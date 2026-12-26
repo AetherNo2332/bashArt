@@ -1,6 +1,7 @@
 package channeladmin
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"strings"
@@ -500,7 +501,8 @@ func mergePriceTierSelector(tier api.PriceTier) (api.PriceTierSelector, error) {
 		selector.ReferenceVideo = true
 	}
 	for key, value := range selector.Attributes {
-		if strings.TrimSpace(key) == "" || value == nil {
+		trimmed := bytes.TrimSpace(value)
+		if strings.TrimSpace(key) == "" || len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 			return api.PriceTierSelector{}, fmt.Errorf("%w: selector attribute keys and values are required", api.ErrInvalidPriceTier)
 		}
 	}

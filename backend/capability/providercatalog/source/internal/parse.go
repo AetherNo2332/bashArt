@@ -319,10 +319,7 @@ func normalizeModel(m rawModel) (api.Model, error) {
 				return result, errors.New("price must be finite and within 0..1000000 CNY")
 			}
 		}
-		selector := tier.Selector
-		if selector == nil {
-			selector = map[string]any{}
-		}
+		selector := normalizeSelector(tier.Selector)
 		cost := costFor(result.Capability, mode, tier)
 		result.PriceTiers = append(result.PriceTiers, api.PriceTier{
 			Selector:                   selector,

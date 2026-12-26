@@ -5,7 +5,11 @@
 // All ports are declared in deps.go and wired by assembly/.
 package api
 
-import "time"
+import (
+	"time"
+
+	"bashart/backend/foundation/pricing"
+)
 
 const (
 	// Catalog source states. "live" is only reported when this request
@@ -101,8 +105,10 @@ type Model struct {
 }
 
 // PriceTier is one declarative price tier with cost prices in microcredits.
+// Selector uses the shared foundation/pricing pure-value vocabulary; the
+// source parser normalizes the external flat catalog selector into it.
 type PriceTier struct {
-	Selector                   map[string]any `json:"selector"`
+	Selector                   pricing.PriceTierSelector `json:"selector"`
 	BillingMode                string         `json:"billing_mode"`
 	CostUnitMicrocredits       int64          `json:"cost_unit_microcredits"`
 	CostInputMicrocredits      int64          `json:"cost_input_microcredits"`
@@ -174,7 +180,7 @@ type CatalogResponse struct {
 // ChannelPriceTier is one price tier with both cost and marked-up sale prices,
 // handed to the channeladmin write port by the assembly adapter.
 type ChannelPriceTier struct {
-	Selector        map[string]any
+	Selector        pricing.PriceTierSelector
 	BillingMode     string
 	Cost            CostMicrocredits
 	Sale            CostMicrocredits
