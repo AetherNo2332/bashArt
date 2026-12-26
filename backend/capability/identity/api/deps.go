@@ -141,6 +141,9 @@ type AdminStore interface {
 	BatchByIDs(ctx context.Context, ids []string) ([]AdminUserSummary, error)
 	// SearchIDs returns account ids matching the query, bounded by limit.
 	SearchIDs(ctx context.Context, query string, limit int) ([]string, error)
+	// OverviewTotals aggregates the account lifecycle counts owned by identity
+	// for the administrator overview. It reads only the users table.
+	OverviewTotals(ctx context.Context) (UserOverviewTotals, error)
 }
 
 // ActivityLedger is the persistence port of the identity login-activity daily

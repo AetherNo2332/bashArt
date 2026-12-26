@@ -219,6 +219,44 @@ func (s *S) SearchIDs(ctx context.Context, query string, limit int) ([]string, e
 	return out, nil
 }
 
+// OverviewTotals aggregates the account lifecycle counts owned by identity for
+// the administrator overview in one portable read over the users table. CASE
+// WHEN / SUM / COALESCE are valid on both SQLite and PostgreSQL; an empty table
+// still returns one row whose sums COALESCE to zero.
+func (s *S) OverviewTotals(ctx context.Context) (api.UserOverviewTotals, error) {
+	rows, err := s.query(ctx,
+		`SELECT
+			COUNT(*),
+			COALESCE(SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN status = 'disabled' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN role = 'admin' AND status = 'active' THEN 1 ELSE 0 END), 0)
+		FROM users`)
+	if err != nil {
+		return api.UserOverviewTotals{}, err
+	}
+	defer rows.Close()
+	out := api.UserOverviewTotals{}
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return api.UserOverviewTotals{}, err
+		}
+		return out, nil
+	}
+	var total, active, disabled, admins int64
+	if err := rows.Scan(&total, &active, &disabled, &admins); err != nil {
+		return api.UserOverviewTotals{}, err
+	}
+	if err := rows.Err(); err != nil {
+		return api.UserOverviewTotals{}, err
+	}
+	return api.UserOverviewTotals{
+		TotalUsers:    int(total),
+		ActiveUsers:   int(active),
+		DisabledUsers: int(disabled),
+		Admins:        int(admins),
+	}, nil
+}
+
 func dedupeIDs(ids []string) []string {
 	seen := map[string]bool{}
 	out := make([]string, 0, len(ids))

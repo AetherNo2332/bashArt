@@ -96,6 +96,7 @@ var (
 	_ api.PolicyAdmin           = (*Module)(nil)
 	_ api.DirectoryReader       = (*Module)(nil)
 	_ api.ActivityMetricsReader = (*Module)(nil)
+	_ api.UserOverviewReader    = (*Module)(nil)
 )
 
 // New is the only constructor of the identity capability. Every port and every

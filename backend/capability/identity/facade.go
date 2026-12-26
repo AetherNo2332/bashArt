@@ -43,6 +43,9 @@ type (
 	UserActivityMetricsResult = api.UserActivityMetricsResult
 	ActivityMetricPeriod      = api.ActivityMetricPeriod
 	ActivityTrendDay          = api.ActivityTrendDay
+
+	UserOverviewReader = api.UserOverviewReader
+	UserOverviewTotals = api.UserOverviewTotals
 )
 
 // The policy constants consumers need without importing a subpackage.

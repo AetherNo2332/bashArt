@@ -31,6 +31,7 @@ type Bundle struct {
 	Grants     api.WorkerGrantManager
 	Directory  api.DirectoryReader
 	Activity   api.ActivityMetricsReader
+	Overview   api.UserOverviewReader
 }
 
 // Run exercises every contract method with one positive and one decisive
@@ -347,6 +348,27 @@ func Run(t *testing.T, newBundle func(Deps) (Bundle, error)) {
 			t.Fatalf("today trend day = %+v", last)
 		}
 	})
+
+	t.Run("overview_reader_projects_account_totals", func(t *testing.T) {
+		bundle, _ := newModule(t, newBundle)
+		if bundle.Overview == nil {
+			t.Skip("overview reader contract not wired")
+		}
+		if _, err := bundle.Accounts.Register(ctx, "alice", "alice@example.com", "correct-horse", "Alice"); err != nil {
+			t.Fatalf("register: %v", err)
+		}
+		if _, err := bundle.Accounts.Register(ctx, "bob", "bob@example.com", "correct-horse", "Bob"); err != nil {
+			t.Fatalf("register: %v", err)
+		}
+
+		totals, err := bundle.Overview.UserOverviewTotals(ctx)
+		if err != nil {
+			t.Fatalf("overview totals: %v", err)
+		}
+		if totals.TotalUsers != 2 || totals.ActiveUsers != 2 || totals.DisabledUsers != 0 || totals.Admins != 1 {
+			t.Fatalf("totals = %+v, want total 2 active 2 disabled 0 admins 1", totals)
+		}
+	})
 }
 
 func newModule(t *testing.T, newBundle func(Deps) (Bundle, error)) (Bundle, *fixture) {
@@ -543,6 +565,26 @@ func (f *fixture) SearchIDs(_ context.Context, query string, limit int) ([]strin
 		}
 		if len(out) >= limit {
 			break
+		}
+	}
+	return out, nil
+}
+
+// OverviewTotals aggregates the in-memory account facts for the overview strip.
+func (f *fixture) OverviewTotals(_ context.Context) (api.UserOverviewTotals, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := api.UserOverviewTotals{}
+	for _, user := range f.users {
+		out.TotalUsers++
+		switch user.Status {
+		case "active":
+			out.ActiveUsers++
+		case "disabled":
+			out.DisabledUsers++
+		}
+		if user.Role == "admin" && user.Status == "active" {
+			out.Admins++
 		}
 	}
 	return out, nil

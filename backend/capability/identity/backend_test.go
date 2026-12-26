@@ -321,6 +321,26 @@ func (m *memoryBackend) SearchIDs(_ context.Context, query string, limit int) ([
 	return out, nil
 }
 
+// OverviewTotals aggregates the in-memory account facts for the overview strip.
+func (m *memoryBackend) OverviewTotals(_ context.Context) (api.UserOverviewTotals, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := api.UserOverviewTotals{}
+	for _, user := range m.users {
+		out.TotalUsers++
+		switch user.Status {
+		case "active":
+			out.ActiveUsers++
+		case "disabled":
+			out.DisabledUsers++
+		}
+		if user.Role == "admin" && user.Status == "active" {
+			out.Admins++
+		}
+	}
+	return out, nil
+}
+
 func (m *memoryBackend) Create(_ context.Context, user api.User) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

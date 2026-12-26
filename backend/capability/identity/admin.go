@@ -311,6 +311,16 @@ func (m *Module) CountUsersByGroupCode(ctx context.Context, code string) (int, e
 	return count, nil
 }
 
+// UserOverviewTotals implements the administrator overview read-only port over
+// the account facts owned by identity.
+func (m *Module) UserOverviewTotals(ctx context.Context) (api.UserOverviewTotals, error) {
+	totals, err := m.deps.Admin.OverviewTotals(ctx)
+	if err != nil {
+		return api.UserOverviewTotals{}, classify(api.ErrUnavailable, err)
+	}
+	return totals, nil
+}
+
 // assertGroupExists checks the group code against the injected catalog. A nil
 // catalog skips the check (the group domain is wired by assembly); a read
 // failure fails closed.
