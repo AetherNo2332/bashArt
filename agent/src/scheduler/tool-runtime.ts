@@ -692,14 +692,13 @@ export class LocalToolRuntime implements ToolRuntime {
         await this.store.receipts.completeReceipt(this.ctx.guard, this.owner, idemKey, JSON.stringify(result));
       } else {
         if (isSkillFileRead && result.error) {
-          // The current receipt is still in pending/intent status until failReceipt commits below.
+          // The current receipt is still pending until failReceipt commits below.
           const usedExcludingCurrent = Math.max(0, (await this.skillReadCallsUsed()) - 1);
-          const remaining = Math.max(0, this.maxReadCallsPerRun - usedExcludingCurrent);
           result = {
             ...result,
             error: {
               ...result.error,
-              message: `${result.error.message} [read_calls_used=${usedExcludingCurrent} limit=${this.maxReadCallsPerRun} remaining=${remaining}; failed call did not consume budget]`,
+              message: `${result.error.message} [${usedExcludingCurrent}/${this.maxReadCallsPerRun} unbilled]`,
             },
           };
         }

@@ -384,7 +384,7 @@ func TestInvoke_RejectsInvalidArgumentsAndPaths(t *testing.T) {
 	}
 	_, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": exactPath}, "ver-1"))
 	te := requireToolAPIError(t, err, toolapi.ErrInvalid)
-	if !strings.Contains(te.Message, "was not found") {
+	if !strings.Contains(te.Message, "not found") {
 		t.Fatalf("1000-rune path error = %q, want not-found classification", te.Message)
 	}
 	longRunes := strings.Repeat("中", MaxReadPathLength+1)
@@ -436,13 +436,13 @@ func TestInvoke_ReadableExtensionsAndAvailableFilesHint(t *testing.T) {
 		te := requireToolAPIError(t, err, toolapi.ErrInvalid)
 		before, hint, found := strings.Cut(te.Message, "; ")
 		if !found {
-			t.Fatalf("error = %q, want compact skill.file.list hint", te.Message)
+			t.Fatalf("error = %q, want ultra-short skill.file.list hint", te.Message)
 		}
-		if !strings.Contains(before, wantFragment) {
-			t.Fatalf("error = %q, want fragment %q", te.Message, wantFragment)
+		if before != wantFragment {
+			t.Fatalf("error = %q, want prefix %q", te.Message, wantFragment)
 		}
-		wantHint := fmt.Sprintf("this skill version has %d readable files; use skill.file.list (supports prefix/offset/limit) to browse", len(readable))
-		if strings.TrimSpace(hint) != wantHint {
+		wantHint := fmt.Sprintf("%d files -> skill.file.list", len(readable))
+		if hint != wantHint {
 			t.Fatalf("hint = %q, want %q", hint, wantHint)
 		}
 		for _, hidden := range []string{"assets/logo.png", "hidden/.secret.md", "credentials.json", "binary.txt", "ctrl.txt"} {
@@ -453,27 +453,27 @@ func TestInvoke_ReadableExtensionsAndAvailableFilesHint(t *testing.T) {
 	}
 	t.Run("disallowed_extension", func(t *testing.T) {
 		_, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "assets/logo.png"}, "ver-1"))
-		checkHint(t, err, "not a readable text file")
+		checkHint(t, err, "unreadable")
 	})
 	t.Run("secret_basename", func(t *testing.T) {
 		_, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "credentials.json"}, "ver-1"))
-		checkHint(t, err, "not a readable text file")
+		checkHint(t, err, "unreadable")
 	})
 	t.Run("dot_segment", func(t *testing.T) {
 		_, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "hidden/.secret.md"}, "ver-1"))
-		checkHint(t, err, "not a readable text file")
+		checkHint(t, err, "unreadable")
 	})
 	t.Run("binary_content", func(t *testing.T) {
 		_, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "binary.txt"}, "ver-1"))
-		checkHint(t, err, "not readable text")
+		checkHint(t, err, "binary")
 	})
 	t.Run("control_content", func(t *testing.T) {
 		_, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "ctrl.txt"}, "ver-1"))
-		checkHint(t, err, "not readable text")
+		checkHint(t, err, "binary")
 	})
 	t.Run("missing_file", func(t *testing.T) {
 		_, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "refs/missing.md"}, "ver-1"))
-		checkHint(t, err, "was not found")
+		checkHint(t, err, "not found")
 	})
 	if reader.calls == 0 {
 		t.Fatal("readable-path errors should come from an authorized snapshot lookup")
@@ -489,7 +489,7 @@ func TestInvoke_ReadableExtensionsAndAvailableFilesHint(t *testing.T) {
 	})
 	_, err := smallProvider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "missing.md"}, "ver-1"))
 	smallErr := requireToolAPIError(t, err, toolapi.ErrInvalid)
-	if !strings.Contains(smallErr.Message, "available readable files: SKILL.md, refs/guide.md") || strings.Contains(smallErr.Message, "credentials.json") {
+	if smallErr.Message != "not found; SKILL.md, refs/guide.md" {
 		t.Fatalf("small readable hint error = %q", smallErr.Message)
 	}
 
@@ -497,7 +497,7 @@ func TestInvoke_ReadableExtensionsAndAvailableFilesHint(t *testing.T) {
 	emptyProvider, _, _ := newProviderFixture(t, []skillsapi.SkillPackageFile{{Path: "assets/logo.png", Content: "\x89PNG"}})
 	_, err = emptyProvider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "notes.txt"}, "ver-1"))
 	te := requireToolAPIError(t, err, toolapi.ErrInvalid)
-	if !strings.Contains(te.Message, "no readable files are available") {
+	if te.Message != "not found; 0 files" {
 		t.Fatalf("empty readable hint error = %q", te.Message)
 	}
 }
@@ -510,12 +510,9 @@ func TestInvoke_AvailableHintIsBounded(t *testing.T) {
 	provider, _, _ := newProviderFixture(t, files)
 	_, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "missing.md"}, "ver-1"))
 	te := requireToolAPIError(t, err, toolapi.ErrInvalid)
-	want := "this skill version has 60 readable files; use skill.file.list (supports prefix/offset/limit) to browse"
-	if !strings.Contains(te.Message, want) {
+	want := "not found; 60 files -> skill.file.list"
+	if te.Message != want {
 		t.Fatalf("hint = %q, want %q", te.Message, want)
-	}
-	if strings.Contains(te.Message, "notes/00.txt") || len(te.Message) > 220 {
-		t.Fatalf("large-skill error should stay compact without dumping paths: len=%d msg=%q", len(te.Message), te.Message)
 	}
 }
 
@@ -537,8 +534,8 @@ func TestInvoke_RejectsBinaryControlCharacters(t *testing.T) {
 		provider, _, _ := newProviderFixture(t, files)
 		_, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "data.txt"}, "ver-1"))
 		te := requireToolAPIError(t, err, toolapi.ErrInvalid)
-		if !strings.Contains(te.Message, "not readable text") {
-			t.Fatalf("control U+%04X error = %q, want non-text classification", r, te.Message)
+		if !strings.Contains(te.Message, "binary") {
+			t.Fatalf("control U+%04X error = %q, want binary classification", r, te.Message)
 		}
 	}
 	allowed := []string{"\tok\n", "ok\n", "ok\r\n", "中文😀\t\r\n"}
@@ -557,7 +554,7 @@ func TestInvoke_RejectsBinaryControlCharacters(t *testing.T) {
 	provider, _, _ := newProviderFixture(t, []skillsapi.SkillPackageFile{{Path: "data.txt", Content: string([]byte{0xff, 0xfe, 'a'})}})
 	_, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "data.txt"}, "ver-1"))
 	te := requireToolAPIError(t, err, toolapi.ErrInvalid)
-	if !strings.Contains(te.Message, "not readable text") {
+	if !strings.Contains(te.Message, "binary") {
 		t.Fatalf("invalid UTF-8 error = %q", te.Message)
 	}
 }

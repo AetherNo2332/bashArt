@@ -1187,7 +1187,7 @@ test("tool runtime preserves compact available-files error hints up to 1024 char
     const res = await bridge.toolAdvance(setup.lease, "tb_hint", 0);
     assert.equal(res.results[0]?.status, "error");
     assert.ok(res.results[0]?.error?.message?.startsWith(longHint));
-    assert.match(res.results[0]?.error?.message ?? "", /read_calls_used=0 limit=\d+ remaining=\d+; failed call did not consume budget/);
+    assert.match(res.results[0]?.error?.message ?? "", /\[0\/\d+ unbilled\]$/);
   } finally {
     await env.close();
   }

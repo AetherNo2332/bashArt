@@ -252,7 +252,7 @@ func (p *Provider) Invoke(ctx context.Context, call toolapi.Call) (toolapi.Resul
 
 	available := readableFilePaths(snapshot.Files)
 	if !isReadableTextPath(args.Path) {
-		return toolapi.Result{}, invalidArgsError("path %q is not a readable text file; %s", args.Path, availableFilesHint(available))
+		return toolapi.Result{}, invalidArgsError("unreadable; %s", availableFilesHint(available))
 	}
 	var file *skillsapi.SkillPackageFile
 	for i := range snapshot.Files {
@@ -262,10 +262,10 @@ func (p *Provider) Invoke(ctx context.Context, call toolapi.Call) (toolapi.Resul
 		}
 	}
 	if file == nil {
-		return toolapi.Result{}, invalidArgsError("file %q was not found in the pinned skill version; %s", args.Path, availableFilesHint(available))
+		return toolapi.Result{}, invalidArgsError("not found; %s", availableFilesHint(available))
 	}
 	if !isReadableTextContent(file.Content) {
-		return toolapi.Result{}, invalidArgsError("file %q is not readable text; %s", args.Path, availableFilesHint(available))
+		return toolapi.Result{}, invalidArgsError("binary; %s", availableFilesHint(available))
 	}
 
 	runes := []rune(file.Content)
@@ -633,12 +633,12 @@ func readableFilePaths(files []skillsapi.SkillPackageFile) []string {
 // pinned skill snapshot.
 func availableFilesHint(files []string) string {
 	if len(files) == 0 {
-		return "no readable files are available in this skill version"
+		return "0 files"
 	}
 	if len(files) > maxAvailableFilesHint {
-		return fmt.Sprintf("this skill version has %d readable files; use skill.file.list (supports prefix/offset/limit) to browse", len(files))
+		return fmt.Sprintf("%d files -> skill.file.list", len(files))
 	}
-	return "available readable files: " + strings.Join(files, ", ")
+	return strings.Join(files, ", ")
 }
 
 // cleanVersionPin requires the trusted envelope pin. An empty pin fails
