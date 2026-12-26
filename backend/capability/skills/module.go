@@ -104,6 +104,16 @@ func (m *Module) InstallSkillZip(ctx context.Context, principal identity.Princip
 	return m.skill.InstallZip(ctx, principal, in)
 }
 
+// InspectSkillZipBundle discovers the skill roots of an uploaded ZIP archive.
+func (m *Module) InspectSkillZipBundle(ctx context.Context, principal identity.Principal, in api.InspectSkillZipBundleInput) (api.SkillZipBundlePreview, error) {
+	return m.skill.InspectZipBundle(ctx, principal, in)
+}
+
+// InstallSkillZipBundle installs the selected skill roots of an uploaded ZIP archive.
+func (m *Module) InstallSkillZipBundle(ctx context.Context, principal identity.Principal, in api.InstallSkillZipBundleInput) (api.InstallSkillZipBundleResult, error) {
+	return m.skill.InstallZipBundle(ctx, principal, in)
+}
+
 // MarkFavorite toggles the caller's favorite state for a visible skill.
 func (m *Module) MarkFavorite(ctx context.Context, principal identity.Principal, id string, favorite bool) (api.UserSkillState, error) {
 	return m.skill.MarkFavorite(ctx, principal, id, favorite)

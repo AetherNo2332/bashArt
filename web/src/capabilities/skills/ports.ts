@@ -11,6 +11,9 @@ import type {
   AgentSkillDefaultsSnapshotDTO,
   CreateSkillRequest,
   CurationSnapshotDTO,
+  InspectSkillZipBundleRequest,
+  InstallSkillZipBundleRequest,
+  InstallSkillZipBundleResultDTO,
   InstallSkillRequest,
   InstallSkillZipRequest,
   ListAdminSkillsQuery,
@@ -24,6 +27,7 @@ import type {
   SkillLibraryCategoryDTO,
   SkillListPage,
   SkillSummaryDTO,
+  SkillZipBundlePreviewDTO,
   UpdateAgentSkillDefaultsRequest,
   UpdateCurationRequest,
   UpdateSkillRequest,
@@ -65,6 +69,16 @@ export interface SkillsAuthoringPort {
   installSkill(input: InstallSkillRequest, signal?: AbortSignal): Promise<SkillDetailDTO>
   /** `POST /skills/install/zip` (multipart local archive upload) */
   installSkillZip(input: InstallSkillZipRequest, signal?: AbortSignal): Promise<SkillDetailDTO>
+  /** `POST /skills/install/zip/bundle/inspect` (multipart local archive upload) */
+  inspectSkillZipBundle(
+    input: InspectSkillZipBundleRequest,
+    signal?: AbortSignal,
+  ): Promise<SkillZipBundlePreviewDTO>
+  /** `POST /skills/install/zip/bundle/install` (multipart local archive upload + selected paths) */
+  installSkillZipBundle(
+    input: InstallSkillZipBundleRequest,
+    signal?: AbortSignal,
+  ): Promise<InstallSkillZipBundleResultDTO>
   /** `GET /skills/{id}/files` */
   readSkillFiles(skillId: string, signal?: AbortSignal): Promise<SaveSkillFilesResultDTO>
   /** `PUT /skills/{id}/files` */

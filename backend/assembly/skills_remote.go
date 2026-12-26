@@ -26,12 +26,12 @@ const (
 	maxRemoteCompressedBytes  = 10 << 20 // 10 MiB compressed download cap
 	maxRemoteRedirects        = 3
 	maxRemoteArchiveEntries   = 2000
-	maxRemoteFiles            = 100      // stricter than skills/skill/internal.MaxFilesPerSave (128)
-	maxRemoteFileBytes        = 1 << 20  // 1 MiB, matches skills/skill/internal.MaxFileBytes
-	maxRemoteTotalBytes       = 8 << 20  // 8 MiB, matches skills/skill/internal.MaxTotalPkgBytes
-	maxRemoteNameRunes        = 120      // matches skills/skill/internal.MaxNameLength
-	maxRemoteSummaryRunes     = 1000     // matches skills/skill/internal.MaxSummaryLength
-	maxRemoteBodySummaryRunes = 240      // matches skills/skill/internal body summary extraction
+	maxRemoteFiles            = 100     // stricter than skills/skill/internal.MaxFilesPerSave (128)
+	maxRemoteFileBytes        = 1 << 20 // 1 MiB, matches skills/skill/internal.MaxFileBytes
+	maxRemoteTotalBytes       = 8 << 20 // 8 MiB, matches skills/skill/internal.MaxTotalPkgBytes
+	maxRemoteNameRunes        = 120     // matches skills/skill/internal.MaxNameLength
+	maxRemoteSummaryRunes     = 1000    // matches skills/skill/internal.MaxSummaryLength
+	maxRemoteBodySummaryRunes = 240     // matches skills/skill/internal body summary extraction
 	maxGitHubSegmentLen       = 100
 	maxGitHubRefLen           = 128
 	defaultRemoteVersionLabel = "1.0.0"
@@ -178,6 +178,11 @@ func (f *skillsRemoteFetcher) ExtractZIP(archive []byte, filename, subdir string
 		fallbackName = zipBaseName(strings.TrimSpace(filename))
 	}
 	return buildRemoteSkillPackage(files, entryContent, fallbackName, defaultRemoteVersionLabel), nil
+}
+
+// ExtractZIPBundle discovers the skill roots of an uploaded local ZIP archive.
+func (f *skillsRemoteFetcher) ExtractZIPBundle(_ []byte, _, _ string) ([]skillsapi.ZipBundlePackage, error) {
+	return nil, invalidRemote("zip bundle extraction is not implemented")
 }
 
 func buildRemoteSkillPackage(files []skillsapi.SkillFileInput, entryContent, fallbackName, versionLabel string) skillsapi.RemoteSkillPackage {

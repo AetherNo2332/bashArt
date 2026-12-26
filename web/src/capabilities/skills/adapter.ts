@@ -297,6 +297,7 @@ function resolvedFromWire(wire: ResolvedSkillWire): ResolvedSkillDTO {
     versionLabel: wire.version_label,
     entryPath: wire.entry_path,
     instructions: wire.instructions,
+    files: wire.files ?? [],
     bytes: wire.bytes,
     estimatedTokens: wire.estimated_tokens,
     sortOrder: wire.sort_order,

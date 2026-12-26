@@ -369,6 +369,10 @@ func (s stubZipExtractor) ExtractZIP(_ []byte, _, _ string) (api.RemoteSkillPack
 	return s.pkg, nil
 }
 
+func (s stubZipExtractor) ExtractZIPBundle(_ []byte, _, _ string) ([]api.ZipBundlePackage, error) {
+	return nil, nil
+}
+
 func TestHTTP_InstallZipMultipart(t *testing.T) {
 	mod, err := skills.New(contracttest.Deps{
 		Store:      contracttest.NewMemoryStore(),

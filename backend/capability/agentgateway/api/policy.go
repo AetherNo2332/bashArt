@@ -36,6 +36,10 @@ const (
 	DefaultContextWindow = 131_072
 	MinContextWindow     = 1
 	MaxContextWindow     = 4_194_304
+
+	DefaultMaxReadCallsPerRun = 20
+	MinMaxReadCallsPerRun     = 1
+	MaxMaxReadCallsPerRun     = 200
 )
 
 // AgentPolicy is the agent runtime budget document stored under KeyAgentPolicy.
@@ -49,4 +53,5 @@ type AgentPolicy struct {
 	MaxTokensPerStep    int   `json:"max_tokens_per_step"`
 	MaxCostMicrocredits int64 `json:"max_cost_microcredits"`
 	ContextWindow       int   `json:"context_window"`
+	MaxReadCallsPerRun  int   `json:"max_read_calls_per_run"`
 }

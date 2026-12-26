@@ -234,6 +234,10 @@ func (e stubExtractor) ExtractZIP(_ []byte, _, _ string) (api.RemoteSkillPackage
 	return e.pkg, e.err
 }
 
+func (e stubExtractor) ExtractZIPBundle(_ []byte, _, _ string) ([]api.ZipBundlePackage, error) {
+	return nil, e.err
+}
+
 func TestInstallMarkdownAndBlank(t *testing.T) {
 	fs := newFakeStore()
 	f, err := New(Deps{

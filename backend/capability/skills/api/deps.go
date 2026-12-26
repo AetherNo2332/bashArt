@@ -75,10 +75,14 @@ type RemoteFetcher interface {
 	FetchSkill(ctx context.Context, req RemoteFetchRequest) (RemoteSkillPackage, error)
 }
 
-// PackageExtractor parses an uploaded local ZIP archive into normalized skill files.
-// When nil, local ZIP uploads fail closed with ErrUnsupported.
+// PackageExtractor parses an uploaded local ZIP archive into normalized skill
+// files. ExtractZIP handles the single-skill archive path; ExtractZIPBundle
+// discovers every skill root so a multi-skill archive can be previewed and
+// installed item by item. When nil, local ZIP uploads fail closed with
+// ErrUnsupported.
 type PackageExtractor interface {
 	ExtractZIP(archive []byte, filename, subdir string) (RemoteSkillPackage, error)
+	ExtractZIPBundle(archive []byte, filename, subdir string) ([]ZipBundlePackage, error)
 }
 
 // AuthorDirectory resolves owner account ids to display names for skill

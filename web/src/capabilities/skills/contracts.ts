@@ -148,6 +148,7 @@ export interface ResolvedSkillWire {
   version_label: string
   entry_path: string
   instructions: string
+  files?: string[] | null
   bytes: number
   estimated_tokens: number
   sort_order: number
@@ -158,6 +159,32 @@ export interface ResolvedSkillsSnapshotWire {
   items: ResolvedSkillWire[] | null
   total_bytes: number
   estimated_tokens: number
+}
+
+export interface SkillZipBundleItemWire {
+  path: string
+  name: string
+  slug: string
+  summary: string
+  file_count: number
+  total_bytes: number
+  valid: boolean
+  error?: string
+}
+
+export interface SkillZipBundlePreviewWire {
+  items: SkillZipBundleItemWire[] | null
+}
+
+export interface SkillZipBundleInstallItemWire extends SkillZipBundleItemWire {
+  skill_id?: string
+  success: boolean
+}
+
+export interface InstallSkillZipBundleResultWire {
+  items: SkillZipBundleInstallItemWire[] | null
+  succeeded: number
+  failed: number
 }
 
 export interface CurationRootWire {
@@ -350,6 +377,7 @@ export interface ResolvedSkillDTO {
   versionLabel: string
   entryPath: string
   instructions: string
+  files: string[]
   bytes: number
   estimatedTokens: number
   sortOrder: number
@@ -360,6 +388,32 @@ export interface ResolvedSkillsSnapshotDTO {
   items: ResolvedSkillDTO[]
   totalBytes: number
   estimatedTokens: number
+}
+
+export interface SkillZipBundleItemDTO {
+  path: string
+  name: string
+  slug: string
+  summary: string
+  fileCount: number
+  totalBytes: number
+  valid: boolean
+  error: string
+}
+
+export interface SkillZipBundlePreviewDTO {
+  items: SkillZipBundleItemDTO[]
+}
+
+export interface SkillZipBundleInstallItemDTO extends SkillZipBundleItemDTO {
+  skillId: string
+  success: boolean
+}
+
+export interface InstallSkillZipBundleResultDTO {
+  items: SkillZipBundleInstallItemDTO[]
+  succeeded: number
+  failed: number
 }
 
 export interface CurationRootDTO {
@@ -494,6 +548,21 @@ export interface InstallSkillZipRequest {
   summary?: string
   slug?: string
   path?: string
+  categoryId?: string
+}
+
+export interface InspectSkillZipBundleRequest {
+  file: Blob
+  filename?: string
+  path?: string
+}
+
+export interface InstallSkillZipBundleRequest {
+  file: Blob
+  filename?: string
+  path?: string
+  paths: readonly string[]
+  tags?: readonly string[]
   categoryId?: string
 }
 

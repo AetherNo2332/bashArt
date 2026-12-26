@@ -77,6 +77,10 @@ type Call struct {
 	Caller  PrincipalView   `json:"caller"`
 	Args    json.RawMessage `json:"args,omitempty"`
 	IdemKey string          `json:"idem_key,omitempty"`
+	// VersionPin is an optional immutable-version identifier supplied by the
+	// trusted caller envelope (never by model arguments). Providers that read
+	// pinned content require it and must fail closed when it is empty.
+	VersionPin string `json:"version_pin,omitempty"`
 }
 
 // Content is one result fragment: text, json or a media reference.

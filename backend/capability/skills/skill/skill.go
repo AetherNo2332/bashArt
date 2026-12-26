@@ -370,6 +370,16 @@ func (t *T) InstallZip(ctx context.Context, principal identity.Principal, in api
 	return t.createWithFiles(ctx, principal, api.SkillScopeUser, api.StatusDraft, slug, validName, validSummary, normTags, "", in.CategoryID, pkg.VersionLabel, pkg.Files, "skills.install.zip")
 }
 
+// InspectZipBundle discovers the skill roots of an uploaded ZIP archive.
+func (t *T) InspectZipBundle(_ context.Context, _ identity.Principal, _ api.InspectSkillZipBundleInput) (api.SkillZipBundlePreview, error) {
+	return api.SkillZipBundlePreview{}, fmt.Errorf("%w: zip bundle inspection is not implemented", api.ErrUnsupported)
+}
+
+// InstallZipBundle installs the selected skill roots of an uploaded ZIP archive.
+func (t *T) InstallZipBundle(_ context.Context, _ identity.Principal, _ api.InstallSkillZipBundleInput) (api.InstallSkillZipBundleResult, error) {
+	return api.InstallSkillZipBundleResult{}, fmt.Errorf("%w: zip bundle install is not implemented", api.ErrUnsupported)
+}
+
 // Update updates metadata for a skill owned by principal.
 func (t *T) Update(ctx context.Context, principal identity.Principal, id string, in api.UpdateSkillInput) (api.SkillDetail, error) {
 	if in.ExpectedRevision < 0 {
