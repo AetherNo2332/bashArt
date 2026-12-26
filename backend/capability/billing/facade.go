@@ -14,6 +14,7 @@ type (
 	AdminRead               = api.AdminRead
 	AdminAccountsReader     = api.AdminAccountsReader
 	AdminOrderMetricsReader = api.AdminOrderMetricsReader
+	AdminOverviewReader     = api.AdminOverviewReader
 
 	Quote        = api.Quote
 	QuoteLine    = api.QuoteLine

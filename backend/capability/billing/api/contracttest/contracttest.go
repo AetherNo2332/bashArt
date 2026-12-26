@@ -32,21 +32,21 @@ const incomeSeven = "redeem|admin_grant|admin_adjustment|signup_bonus|checkin_bo
 // memory is a zero-IO implementation of every billing port. The fact that it
 // fits in one file is the evidence that api/ exposes ports, not a repository.
 type memory struct {
-	mu       sync.Mutex
-	now      time.Time
-	seq      int
-	accounts map[string]*accountRow
-	refs     map[string]string
-	entries  map[string][]api.LedgerEntry
-	orders   map[string]api.Order
-	orderKey map[string]string
-	batches  map[string]api.RedeemBatch
-	codes    map[string]codeRow
-	backoff  map[string]backoffRow
-	facts    map[string]api.Incident
-	audit    *auditRecorder
-	cost     *api.CostSnapshot
-	costErr  error
+	mu         sync.Mutex
+	now        time.Time
+	seq        int
+	accounts   map[string]*accountRow
+	refs       map[string]string
+	entries    map[string][]api.LedgerEntry
+	orders     map[string]api.Order
+	orderKey   map[string]string
+	batches    map[string]api.RedeemBatch
+	codes      map[string]codeRow
+	backoff    map[string]backoffRow
+	facts      map[string]api.Incident
+	audit      *auditRecorder
+	cost       *api.CostSnapshot
+	costErr    error
 	costSource api.CostSource
 }
 
@@ -349,6 +349,18 @@ func (m *memory) TotalsByUserIDs(_ context.Context, userIDs []string) (map[strin
 		out[userID] = totals
 	}
 	return out, nil
+}
+
+// TotalAvailableMicrocredits mirrors the store's aggregate account balance:
+// available credits only, reserved excluded; an empty account set yields zero.
+func (m *memory) TotalAvailableMicrocredits(_ context.Context) (big.Int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var total big.Int
+	for _, row := range m.accounts {
+		total.Add(&total, big.NewInt(row.available))
+	}
+	return total, nil
 }
 
 func (m *memory) snapshot(userID string) api.Account {
@@ -1002,6 +1014,7 @@ type bundle struct {
 	wallet   api.Wallet
 	admin    api.AdminRead
 	accounts api.AdminAccountsReader
+	overview api.AdminOverviewReader
 }
 
 // Run exercises every contract with one positive and one decisive negative case.
@@ -1040,7 +1053,11 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		if !ok {
 			t.Fatalf("%T does not implement api.AdminAccountsReader", built)
 		}
-		return &bundle{fake: fake, quoter: quoter, orders: orders, recovery: recovery, wallet: wallet, admin: admin, accounts: accounts}
+		overview, ok := asAny.(api.AdminOverviewReader)
+		if !ok {
+			t.Fatalf("%T does not implement api.AdminOverviewReader", built)
+		}
+		return &bundle{fake: fake, quoter: quoter, orders: orders, recovery: recovery, wallet: wallet, admin: admin, accounts: accounts, overview: overview}
 	}
 	ctx := context.Background()
 
@@ -1965,6 +1982,34 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		b := setup(t)
 		if _, _, err := b.wallet.Ledger(ctx, "u1", "", 101, 0); !errors.Is(err, api.ErrLimitExceeded) {
 			t.Fatalf("want ErrLimitExceeded, got %v", err)
+		}
+	})
+
+	t.Run("overview_total_sums_available_balance_excluding_reserved", func(t *testing.T) {
+		b := setup(t)
+		// An empty account set yields zero rather than a fabricated balance.
+		if total, err := b.overview.TotalAvailableMicrocredits(ctx); err != nil || total.Cmp(new(big.Int)) != 0 {
+			t.Fatalf("empty total = %s err %v, want zero", total.String(), err)
+		}
+		if _, err := b.wallet.AdminGrant(ctx, "admin", "u1", bigOf(500), "seed:u1"); err != nil {
+			t.Fatalf("grant u1: %v", err)
+		}
+		if _, err := b.wallet.AdminGrant(ctx, "admin", "u2", bigOf(300), "seed:u2"); err != nil {
+			t.Fatalf("grant u2: %v", err)
+		}
+		// A reserve on u1 moves credits to reserved; it must not count toward
+		// the available-balance total.
+		if _, _, err := b.fake.Apply(ctx, api.LedgerEntry{ID: "hold", UserID: "u1", EntryType: "order_reserve", ReferenceKey: "seed:hold", AmountMicrocredits: bigOf(120)}, bigOf(-120), bigOf(120)); err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		total, err := b.overview.TotalAvailableMicrocredits(ctx)
+		if err != nil {
+			t.Fatalf("overview total: %v", err)
+		}
+		// u1 available 500-120=380, u2 available 300 → 680; the 120 reserved is excluded.
+		want := bigOf(680)
+		if total.Cmp(&want) != 0 {
+			t.Fatalf("overview total = %s, want 680", total.String())
 		}
 	})
 

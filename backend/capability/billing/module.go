@@ -54,6 +54,7 @@ var (
 	_ api.AdminRead               = (*Module)(nil)
 	_ api.AdminAccountsReader     = (*Module)(nil)
 	_ api.AdminOrderMetricsReader = (*Module)(nil)
+	_ api.AdminOverviewReader     = (*Module)(nil)
 	_ api.RecoveryDecision        = (*Module)(nil)
 	_ api.BonusCreditor           = (*Module)(nil)
 )
@@ -1021,6 +1022,12 @@ func (m *Module) AdminAccounts(ctx context.Context, userIDs []string) (map[strin
 // set of user IDs, aggregated from the ledger on read.
 func (m *Module) AdminTotalsByUserIDs(ctx context.Context, userIDs []string) (map[string]api.AdminUserTotals, error) {
 	return m.accounts.Totals(ctx, userIDs)
+}
+
+// TotalAvailableMicrocredits returns the cross-user aggregate available balance
+// behind the administrator overview balance total.
+func (m *Module) TotalAvailableMicrocredits(ctx context.Context) (big.Int, error) {
+	return m.accounts.OverviewTotal(ctx)
 }
 
 // DisableRedeemBatch disables one unredeemed batch and its unredeemed codes,

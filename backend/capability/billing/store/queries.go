@@ -9,6 +9,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"math/big"
 	"strings"
 	"time"
 
@@ -148,6 +149,25 @@ func (s *S) TotalsByUserIDs(ctx context.Context, userIDs []string) (map[string]a
 		out[userID] = totals
 	}
 	return out, rows.Err()
+}
+
+// TotalAvailableMicrocredits sums the available balance of every credit account
+// in one aggregate read. Reserved credits are excluded; an empty account
+// table yields zero. The aggregate is computed from existing account rows
+// only, with no second writer or persisted totals table.
+func (s *S) TotalAvailableMicrocredits(ctx context.Context) (big.Int, error) {
+	rows, err := s.db.Query(ctx, s.sql("SELECT COALESCE(SUM(available_microcredits), 0) FROM credit_accounts"))
+	if err != nil {
+		return big.Int{}, err
+	}
+	defer rows.Close()
+	var total int64
+	if rows.Next() {
+		if err := rows.Scan(&total); err != nil {
+			return big.Int{}, err
+		}
+	}
+	return query.FromInt64(total), rows.Err()
 }
 
 // ListRedeemBatches pages redeem batches newest first with the redeemed /

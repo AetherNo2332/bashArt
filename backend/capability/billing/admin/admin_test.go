@@ -16,6 +16,7 @@ type fakeLedger struct {
 	errByID  map[string]error
 	err      error
 	readIDs  []string
+	total    int64
 }
 
 func (f *fakeLedger) Account(_ context.Context, userID string) (api.Account, error) {
@@ -38,6 +39,15 @@ func (f *fakeLedger) TotalsByUserIDs(_ context.Context, userIDs []string) (map[s
 		out[id] = api.AdminUserTotals{}
 	}
 	return out, nil
+}
+
+func (f *fakeLedger) TotalAvailableMicrocredits(_ context.Context) (big.Int, error) {
+	if f.err != nil {
+		return big.Int{}, f.err
+	}
+	var total big.Int
+	total.SetInt64(f.total)
+	return total, nil
 }
 
 func accountOf(userID string, available, reserved int64, version int64) api.Account {
@@ -179,6 +189,86 @@ func TestSnapshots_CapsNormalizedIDs(t *testing.T) {
 	}
 	if len(ledger.readIDs) != 0 {
 		t.Fatalf("over-cap request reached the ledger: %v", ledger.readIDs)
+	}
+}
+
+// TestOverviewTotal_SumsAvailableBalance pins the aggregate available balance
+// returned by the facade, excluding reserved credits (the ledger seam owns
+// that projection).
+func TestOverviewTotal_SumsAvailableBalance(t *testing.T) {
+	ledger := &fakeLedger{total: 123_456}
+	svc, err := New(Deps{Ledger: ledger})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	total, err := svc.OverviewTotal(context.Background())
+	if err != nil {
+		t.Fatalf("overview total: %v", err)
+	}
+	if total.Int64() != 123_456 {
+		t.Fatalf("overview total = %s, want 123456", total.String())
+	}
+}
+
+// TestOverviewTotal_EmptyAccountSetIsZero proves an empty account set returns
+// zero rather than a fabricated balance.
+func TestOverviewTotal_EmptyAccountSetIsZero(t *testing.T) {
+	ledger := &fakeLedger{}
+	svc, err := New(Deps{Ledger: ledger})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	total, err := svc.OverviewTotal(context.Background())
+	if err != nil {
+		t.Fatalf("overview total: %v", err)
+	}
+	if total.Cmp(new(big.Int)) != 0 {
+		t.Fatalf("overview total = %s, want zero", total.String())
+	}
+}
+
+// TestOverviewTotal_NotFoundYieldsZero proves a not-found / empty read degrades
+// to zero instead of surfacing an error.
+func TestOverviewTotal_NotFoundYieldsZero(t *testing.T) {
+	ledger := &fakeLedger{err: api.ErrNotFound}
+	svc, err := New(Deps{Ledger: ledger})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	total, err := svc.OverviewTotal(context.Background())
+	if err != nil {
+		t.Fatalf("overview total: %v", err)
+	}
+	if total.Cmp(new(big.Int)) != 0 {
+		t.Fatalf("overview total = %s, want zero", total.String())
+	}
+}
+
+// TestOverviewTotal_ClassifiesStoreFailures proves every non-not-found ledger
+// failure becomes one ClassUnavailable billing.store error.
+func TestOverviewTotal_ClassifiesStoreFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"raw", errors.New("connection reset")},
+		{"classified", api.ErrStoreUnavailable},
+		{"invalid from store", api.ErrInvalidRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ledger := &fakeLedger{err: tc.err}
+			svc, err := New(Deps{Ledger: ledger})
+			if err != nil {
+				t.Fatalf("new: %v", err)
+			}
+			_, err = svc.OverviewTotal(context.Background())
+			if errclass.ClassOf(err) != errclass.ClassUnavailable || errclass.Code(err) != "billing.store" {
+				t.Fatalf("error = %v, want ClassUnavailable billing.store", err)
+			}
+			if !errors.Is(err, tc.err) {
+				t.Fatalf("error %v lost its cause %v", err, tc.err)
+			}
+		})
 	}
 }
 

@@ -427,4 +427,63 @@ describe('billing → admin 写轴备注转发', () => {
     ])
     expect(result).toEqual({ ok: true, key: 'o1', revision: null })
   })
+
+  test('disableRedemptionBatch 转发批次 id 与备注，回执 revision 显式 null', async () => {
+    const calls: Array<{ batchId: string; note?: string }> = []
+    const ports = makePorts({
+      async disableBatch(batchId, note) {
+        calls.push({ batchId, note })
+        return {
+          ID: 'b1',
+          CreatedBy: 'admin',
+          Count: 10,
+          RedeemedCount: 6,
+          AvailableCount: 3,
+          ExpiredCount: 1,
+          Status: 'active',
+          Microcredits: 500,
+          Note: 'campaign',
+          CreatedAt: '2026-12-18T00:00:00Z',
+          Disabled: true,
+          DisabledAt: '',
+          DisabledBy: '',
+          ExpiresAt: '',
+          Codes: null,
+        }
+      },
+    })
+
+    const result = await ports.disableRedemptionBatch('b1', '过期停用')
+
+    expect(calls).toEqual([{ batchId: 'b1', note: '过期停用' }])
+    expect(result).toEqual({ ok: true, key: 'b1', revision: null })
+  })
+
+  test('disableRedemptionCode 转发单码 id 与备注，回执 revision 显式 null', async () => {
+    const calls: Array<{ codeId: string; note?: string }> = []
+    const ports = makePorts({
+      async disableCode(codeId, note) {
+        calls.push({ codeId, note })
+        return {
+          ID: 'c1',
+          BatchID: 'b1',
+          CodeSuffix: '****',
+          AmountMicrocredits: 500,
+          Status: 'active',
+          Disabled: true,
+          RedeemedBy: '',
+          RedeemedAt: '',
+          DisabledAt: '',
+          DisabledBy: '',
+          CreatedAt: '2026-12-18T00:00:00Z',
+          ExpiresAt: '',
+        }
+      },
+    })
+
+    const result = await ports.disableRedemptionCode('c1')
+
+    expect(calls).toEqual([{ codeId: 'c1', note: undefined }])
+    expect(result).toEqual({ ok: true, key: 'c1', revision: null })
+  })
 })

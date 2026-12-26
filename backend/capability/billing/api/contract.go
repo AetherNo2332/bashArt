@@ -1201,3 +1201,16 @@ type AdminAccountsReader interface {
 	// by the admin facade before any read.
 	AdminTotalsByUserIDs(ctx context.Context, userIDs []string) (map[string]AdminUserTotals, error)
 }
+
+// AdminOverviewReader is the cross-user overview-total read axis. It returns the
+// aggregate available balance figure behind the overview balance card. It reads
+// only billing-owned account rows and never reads identity's users table, and
+// keeps a separate narrow seam from AdminAccountsReader (per-user snapshots /
+// totals) and AdminOrderMetricsReader (order cost/profit metrics) so each
+// overview axis keeps its own contract edge.
+type AdminOverviewReader interface {
+	// TotalAvailableMicrocredits returns the sum of every account's available
+	// balance. Reserved credits are excluded; an empty account table yields
+	// zero.
+	TotalAvailableMicrocredits(ctx context.Context) (big.Int, error)
+}

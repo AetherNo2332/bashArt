@@ -49,6 +49,11 @@ type Ledger interface {
 	// user IDs in one grouped query, computed from the ledger on read. A user
 	// with no ledger rows carries zero totals.
 	TotalsByUserIDs(ctx context.Context, userIDs []string) (map[string]AdminUserTotals, error)
+	// TotalAvailableMicrocredits sums the available balance of every credit
+	// account in one aggregate read. Reserved credits are excluded; an empty
+	// account table yields zero. This is the persistence seam behind the
+	// administrator overview balance total, not a per-user projection.
+	TotalAvailableMicrocredits(ctx context.Context) (big.Int, error)
 }
 
 // Orders is the billing_orders persistence seam. State changes are conditional
