@@ -25,4 +25,5 @@ var (
 	ErrInvalidPolicy               = errors.New("task: invalid policy")
 	ErrRevisionConflict            = errors.New("task: policy revision conflict")
 	ErrPolicyStoreUnavailable      = errors.New("task: policy store unavailable")
+	ErrOverviewUnavailable         = errors.New("task: overview read axis is unavailable")
 )

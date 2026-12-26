@@ -14,11 +14,12 @@ import (
 func newMetricsHandler(t *testing.T, metrics *fakeMetrics) *Handler {
 	t.Helper()
 	handler, err := New(Deps{
-		Wallet:        &fakeWallet{},
-		Orders:        &fakeOrders{},
-		Admin:         &fakeAdmin{},
-		AdminAccounts: &fakeAdminAccounts{},
-		MetricsReader: metrics,
+		Wallet:         &fakeWallet{},
+		Orders:         &fakeOrders{},
+		Admin:          &fakeAdmin{},
+		AdminAccounts:  &fakeAdminAccounts{},
+		MetricsReader:  metrics,
+		OverviewReader: &fakeAdminOverview{},
 		UserID: func(r *http.Request) (string, bool) {
 			id, _ := r.Context().Value(callerKey{}).(string)
 			return id, id != ""
@@ -142,6 +143,7 @@ func TestBillingHTTP_AdminOrderMetricsNilPortFailsClosed(t *testing.T) {
 		Admin:         &fakeAdmin{},
 		AdminAccounts: &fakeAdminAccounts{},
 		// MetricsReader intentionally omitted: the optional port is not wired.
+		OverviewReader: &fakeAdminOverview{},
 		UserID: func(r *http.Request) (string, bool) {
 			id, _ := r.Context().Value(callerKey{}).(string)
 			return id, id != ""

@@ -61,6 +61,15 @@ const (
 	adminQueryUpstreamSegment = "query-upstream"
 )
 
+// adminOverviewSegments are the platform-wide read routes mounted under the
+// /admin/tasks subtree: status buckets (/admin/tasks/counts) and the
+// non-terminal snapshot page (/admin/tasks/queue). They are global, unlike the
+// per-user list served by the exact /admin/tasks route.
+const (
+	adminOverviewCountsSegment = "counts"
+	adminOverviewQueueSegment  = "queue"
+)
+
 // Tasks is the task capability contract the surface projects. *task.Module
 // implements it; the surface never reaches a store or a state rule directly.
 type Tasks interface {
@@ -96,10 +105,15 @@ type Deps struct {
 	// Recovery is the administrator manual recovery write axis. A nil port
 	// fails closed on the recovery routes instead of serving a fabricated result.
 	Recovery api.MediaRecoveryAdmin
+	// Overview is the platform-wide administrator read axis (status buckets and
+	// the non-terminal snapshot). It is an optional port: a nil port fails
+	// closed on the /admin/tasks/counts and /admin/tasks/queue routes instead
+	// of serving a fabricated snapshot.
+	Overview api.AdminOverviewReader
 }
 
 // Handler serves the user-facing /api/tasks routes and the administrator
-// /admin/tasks read route plus the /admin/policy and recovery routes.
+// /admin/tasks read route plus the /admin/policy, overview and recovery routes.
 type Handler struct {
 	tasks       Tasks
 	userID      func(*http.Request) (string, bool)
@@ -107,6 +121,7 @@ type Handler struct {
 	adminActor  func(*http.Request) (string, error)
 	policy      api.PolicyAdmin
 	recovery    api.MediaRecoveryAdmin
+	overview    api.AdminOverviewReader
 }
 
 // New validates the surface dependencies.
@@ -124,7 +139,7 @@ func New(deps Deps) (*Handler, error) {
 		return nil, errors.New("task/http: Deps.AdminActor is required")
 	}
 	return &Handler{tasks: deps.Tasks, userID: deps.UserID, adminReader: deps.AdminTasks,
-		adminActor: deps.AdminActor, policy: deps.Policy, recovery: deps.Recovery}, nil
+		adminActor: deps.AdminActor, policy: deps.Policy, recovery: deps.Recovery, overview: deps.Overview}, nil
 }
 
 // ServeHTTP routes the user-facing task endpoints. A trailing slash is ignored
@@ -153,6 +168,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(path, adminTasksPath+"/") {
 		rest := strings.TrimPrefix(path, adminTasksPath+"/")
 		parts := strings.Split(rest, "/")
+		switch parts[0] {
+		case adminOverviewCountsSegment:
+			h.adminOverviewCounts(w, r)
+			return
+		case adminOverviewQueueSegment:
+			h.adminOverviewQueue(w, r)
+			return
+		}
 		if len(parts) == 2 && (parts[1] == adminRecoverSegment || parts[1] == adminRecoverURLSegment || parts[1] == adminQueryUpstreamSegment) {
 			h.adminRecover(w, r, parts[0], parts[1])
 			return
@@ -240,6 +263,77 @@ func (h *Handler) adminTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+// adminOverviewCounts serves GET /admin/tasks/counts: the platform-wide status
+// buckets of generation tasks. The admin actor gate runs first (403 before any
+// capability call); the overview reader is optional and fails closed 503 when
+// not wired. The response is the read-only AdminTaskCounts snapshot, no body or
+// query parameter names an owner or widens the exclusion.
+func (h *Handler) adminOverviewCounts(w http.ResponseWriter, r *http.Request) {
+	actor, err := h.adminActor(r)
+	if err != nil || strings.TrimSpace(actor) == "" {
+		writeError(w, http.StatusForbidden, "task.forbidden", "administrator access is required")
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, http.MethodGet)
+		return
+	}
+	if !h.overviewReady(w) {
+		return
+	}
+	counts, err := h.overview.TaskCounts(r.Context())
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, counts)
+}
+
+// adminOverviewQueue serves GET /admin/tasks/queue: one page of the global
+// non-terminal (queued/running) task snapshot, oldest first. The admin gate
+// precedes the method check and the optional-port check; pagination is parsed
+// here and forwarded as AdminQueueQuery, with no owner or status filter.
+func (h *Handler) adminOverviewQueue(w http.ResponseWriter, r *http.Request) {
+	actor, err := h.adminActor(r)
+	if err != nil || strings.TrimSpace(actor) == "" {
+		writeError(w, http.StatusForbidden, "task.forbidden", "administrator access is required")
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, http.MethodGet)
+		return
+	}
+	if !h.overviewReady(w) {
+		return
+	}
+	values := r.URL.Query()
+	page, pageSize, ok := httpx.ParsePageParams(values.Get("page"), values.Get("page_size"), 0, 0)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "task.invalid_request", "page and page_size must be integers")
+		return
+	}
+	if page < 0 || pageSize < 0 || pageSize > api.MaxTaskPageSize {
+		writeError(w, http.StatusBadRequest, "task.invalid_request", "page or page_size is out of range")
+		return
+	}
+	result, err := h.overview.QueuedTasks(r.Context(), api.AdminQueueQuery{Page: page, PageSize: pageSize})
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// overviewReady reports whether the overview read port is wired. A missing port
+// fails closed as unavailable rather than serving a fabricated snapshot.
+func (h *Handler) overviewReady(w http.ResponseWriter) bool {
+	if h.overview == nil {
+		writeClassified(w, api.ErrOverviewUnavailable)
+		return false
+	}
+	return true
 }
 
 // adminPolicyActor enforces the auth-first admin gate shared by the
@@ -763,6 +857,8 @@ func classify(err error) (int, string, string) {
 		return http.StatusConflict, "task.revision_conflict", "task policy revision conflict"
 	case errors.Is(err, api.ErrPolicyStoreUnavailable):
 		return http.StatusServiceUnavailable, "task.unavailable", "task policy store is unavailable"
+	case errors.Is(err, api.ErrOverviewUnavailable):
+		return http.StatusServiceUnavailable, "task.unavailable", "task overview is unavailable"
 	case errclass.Is(err, errclass.ClassUnavailable):
 		return http.StatusServiceUnavailable, "task.unavailable", "task store is unavailable"
 	default:

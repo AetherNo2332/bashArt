@@ -13,38 +13,44 @@ import (
 )
 
 type fakeTasks struct {
-	listCalls     int
-	lastCaller    api.Principal
-	lastQuery     api.TaskListQuery
-	listPage      api.TaskListPage
-	listErr       error
-	snapshotCall  int
-	snapshotID    string
-	snapshot      api.TaskSnapshot
-	snapshotErr   error
-	logsCalls     int
-	logsID        string
-	logsQuery     api.TaskLogQuery
-	logsPage      api.TaskLogPage
-	logsErr       error
-	providerCalls int
-	providerID    string
-	provider      api.ProviderQuery
-	providerErr   error
-	cancelCalls   int
-	cancelID      string
-	cancelReason  string
-	cancelHandle  api.Handle
-	cancelErr     error
-	retryCalls    int
-	retryID       string
-	retryAuth     api.RetryAuthorization
-	retryErr      error
-	adminCalls    int
-	adminUserID   string
-	adminQuery    api.AdminTaskQuery
-	adminPage     api.TaskListPage
-	adminErr      error
+	listCalls        int
+	lastCaller       api.Principal
+	lastQuery        api.TaskListQuery
+	listPage         api.TaskListPage
+	listErr          error
+	snapshotCall     int
+	snapshotID       string
+	snapshot         api.TaskSnapshot
+	snapshotErr      error
+	logsCalls        int
+	logsID           string
+	logsQuery        api.TaskLogQuery
+	logsPage         api.TaskLogPage
+	logsErr          error
+	providerCalls    int
+	providerID       string
+	provider         api.ProviderQuery
+	providerErr      error
+	cancelCalls      int
+	cancelID         string
+	cancelReason     string
+	cancelHandle     api.Handle
+	cancelErr        error
+	retryCalls       int
+	retryID          string
+	retryAuth        api.RetryAuthorization
+	retryErr         error
+	adminCalls       int
+	adminUserID      string
+	adminQuery       api.AdminTaskQuery
+	adminPage        api.TaskListPage
+	adminErr         error
+	overviewCalls    int
+	overviewCounts   api.AdminTaskCounts
+	overviewCountErr error
+	overviewQueue    api.TaskListPage
+	overviewQuery    api.AdminQueueQuery
+	overviewQueueErr error
 }
 
 func (f *fakeTasks) ListTasks(_ context.Context, principal api.Principal, query api.TaskListQuery) (api.TaskListPage, error) {
@@ -96,6 +102,17 @@ func (f *fakeTasks) AdminUserTasks(_ context.Context, userID string, query api.A
 	f.adminUserID = userID
 	f.adminQuery = query
 	return f.adminPage, f.adminErr
+}
+
+func (f *fakeTasks) TaskCounts(_ context.Context) (api.AdminTaskCounts, error) {
+	f.overviewCalls++
+	return f.overviewCounts, f.overviewCountErr
+}
+
+func (f *fakeTasks) QueuedTasks(_ context.Context, query api.AdminQueueQuery) (api.TaskListPage, error) {
+	f.overviewCalls++
+	f.overviewQuery = query
+	return f.overviewQueue, f.overviewQueueErr
 }
 
 func (f *fakeTasks) calls() int {

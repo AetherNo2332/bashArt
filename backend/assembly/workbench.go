@@ -420,6 +420,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		},
 		Policy:   taskModule,
 		Recovery: taskModule,
+		Overview: taskModule,
 	})
 	if err != nil {
 		return nil, err

@@ -23,12 +23,13 @@ func TestAdminGrant_NonAdminForbiddenWritesNoAudit(t *testing.T) {
 		t.Fatalf("new billing module: %v", err)
 	}
 	handler, err := New(Deps{
-		Wallet:        module,
-		Orders:        module,
-		Admin:         module,
-		AdminAccounts: module,
-		MetricsReader: module,
-		UserID:        func(*http.Request) (string, bool) { return "user-1", true },
+		Wallet:         module,
+		Orders:         module,
+		Admin:          module,
+		AdminAccounts:  module,
+		MetricsReader:  module,
+		OverviewReader: module,
+		UserID:         func(*http.Request) (string, bool) { return "user-1", true },
 		AdminActor: func(*http.Request) (string, error) {
 			return "", errors.New("not an administrator")
 		},
@@ -89,12 +90,13 @@ func TestAdminOrderActions_WriteAuditThroughHTTP(t *testing.T) {
 		t.Fatalf("new billing module: %v", err)
 	}
 	handler, err := New(Deps{
-		Wallet:        module,
-		Orders:        module,
-		Admin:         module,
-		AdminAccounts: module,
-		MetricsReader: module,
-		UserID:        func(*http.Request) (string, bool) { return "user-1", true },
+		Wallet:         module,
+		Orders:         module,
+		Admin:          module,
+		AdminAccounts:  module,
+		MetricsReader:  module,
+		OverviewReader: module,
+		UserID:         func(*http.Request) (string, bool) { return "user-1", true },
 		AdminActor: func(*http.Request) (string, error) {
 			return "admin-1", nil
 		},

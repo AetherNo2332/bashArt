@@ -271,14 +271,34 @@ func (f *fakeMetrics) OrderMetrics(_ context.Context, query api.OrderMetricsQuer
 	return f.result, f.err
 }
 
+// fakeAdminOverview is the administrator overview read port spy: it records the
+// call and returns a canned total or classified error.
+type fakeAdminOverview struct {
+	total *big.Int
+	err   error
+	calls int
+}
+
+func (f *fakeAdminOverview) TotalAvailableMicrocredits(_ context.Context) (big.Int, error) {
+	f.calls++
+	if f.err != nil {
+		return big.Int{}, f.err
+	}
+	if f.total == nil {
+		return big.Int{}, nil
+	}
+	return *f.total, nil
+}
+
 func newHandler(t *testing.T, wallet api.Wallet, orders api.OrderManager) *Handler {
 	t.Helper()
 	handler, err := New(Deps{
-		Wallet:        wallet,
-		Orders:        orders,
-		Admin:         &fakeAdmin{},
-		AdminAccounts: &fakeAdminAccounts{},
-		MetricsReader: &fakeMetrics{},
+		Wallet:         wallet,
+		Orders:         orders,
+		Admin:          &fakeAdmin{},
+		AdminAccounts:  &fakeAdminAccounts{},
+		MetricsReader:  &fakeMetrics{},
+		OverviewReader: &fakeAdminOverview{},
 		UserID: func(r *http.Request) (string, bool) {
 			id, _ := r.Context().Value(callerKey{}).(string)
 			return id, id != ""
@@ -302,7 +322,7 @@ func newHandler(t *testing.T, wallet api.Wallet, orders api.OrderManager) *Handl
 func newHandlerWithPorts(t *testing.T, wallet api.Wallet, orders api.OrderManager,
 	userID func(*http.Request) (string, bool), adminActor func(*http.Request) (string, error)) *Handler {
 	t.Helper()
-	handler, err := New(Deps{Wallet: wallet, Orders: orders, Admin: &fakeAdmin{}, AdminAccounts: &fakeAdminAccounts{}, MetricsReader: &fakeMetrics{}, UserID: userID, AdminActor: adminActor})
+	handler, err := New(Deps{Wallet: wallet, Orders: orders, Admin: &fakeAdmin{}, AdminAccounts: &fakeAdminAccounts{}, MetricsReader: &fakeMetrics{}, OverviewReader: &fakeAdminOverview{}, UserID: userID, AdminActor: adminActor})
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
@@ -328,7 +348,7 @@ func TestBillingHTTP_NewRequiresAuthPorts(t *testing.T) {
 	allowUser := func(*http.Request) (string, bool) { return userOneID, true }
 	allowAdmin := func(*http.Request) (string, error) { return adminUserID, nil }
 	valid := func() Deps {
-		return Deps{Wallet: &fakeWallet{}, Orders: &fakeOrders{}, Admin: &fakeAdmin{}, AdminAccounts: &fakeAdminAccounts{}, MetricsReader: &fakeMetrics{}, UserID: allowUser, AdminActor: allowAdmin}
+		return Deps{Wallet: &fakeWallet{}, Orders: &fakeOrders{}, Admin: &fakeAdmin{}, AdminAccounts: &fakeAdminAccounts{}, MetricsReader: &fakeMetrics{}, OverviewReader: &fakeAdminOverview{}, UserID: allowUser, AdminActor: allowAdmin}
 	}
 	cases := []struct {
 		name    string
@@ -339,6 +359,7 @@ func TestBillingHTTP_NewRequiresAuthPorts(t *testing.T) {
 		{"orders", func(d *Deps) { d.Orders = nil }, "Deps.Orders"},
 		{"admin read", func(d *Deps) { d.Admin = nil }, "Deps.Admin is required"},
 		{"admin accounts", func(d *Deps) { d.AdminAccounts = nil }, "Deps.AdminAccounts is required"},
+		{"overview reader", func(d *Deps) { d.OverviewReader = nil }, "Deps.OverviewReader is required"},
 		{"user id resolver", func(d *Deps) { d.UserID = nil }, "Deps.UserID is required"},
 		{"admin actor resolver", func(d *Deps) { d.AdminActor = nil }, "Deps.AdminActor is required"},
 	}
@@ -1389,13 +1410,14 @@ func TestBillingHTTP_AdminOrdersWiresModelProjectionSnakeCase(t *testing.T) {
 	allowUser := func(*http.Request) (string, bool) { return userOneID, true }
 	allowAdmin := func(*http.Request) (string, error) { return adminUserID, nil }
 	handler, err := New(Deps{
-		Wallet:        &fakeWallet{},
-		Orders:        &fakeOrders{},
-		Admin:         admin,
-		AdminAccounts: &fakeAdminAccounts{},
-		MetricsReader: &fakeMetrics{},
-		UserID:        allowUser,
-		AdminActor:    allowAdmin,
+		Wallet:         &fakeWallet{},
+		Orders:         &fakeOrders{},
+		Admin:          admin,
+		AdminAccounts:  &fakeAdminAccounts{},
+		MetricsReader:  &fakeMetrics{},
+		OverviewReader: &fakeAdminOverview{},
+		UserID:         allowUser,
+		AdminActor:     allowAdmin,
 	})
 	if err != nil {
 		t.Fatalf("new: %v", err)

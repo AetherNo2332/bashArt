@@ -40,6 +40,10 @@ type Deps struct {
 	// value means the overview is not yet wired. Only the metrics route
 	// fails closed (503) when the port is missing; New still constructs.
 	MetricsReader api.AdminOrderMetricsReader
+	// OverviewReader aggregates the cross-user available balance behind the
+	// administrator overview balance card. It is required: a nil port fails
+	// closed in New.
+	OverviewReader api.AdminOverviewReader
 	// UserID resolves the authenticated caller from the request (session
 	// cookie or bearer token). It is required: a nil port fails closed in New.
 	UserID func(*http.Request) (string, bool)
@@ -56,6 +60,7 @@ type Handler struct {
 	admin               api.AdminRead
 	adminAccountsReader api.AdminAccountsReader
 	metricsReader       api.AdminOrderMetricsReader
+	overviewReader      api.AdminOverviewReader
 	userID              func(*http.Request) (string, bool)
 	adminActor          func(*http.Request) (string, error)
 }
@@ -71,6 +76,9 @@ func New(deps Deps) (*Handler, error) {
 	if deps.AdminAccounts == nil {
 		return nil, errors.New("billing/http: Deps.AdminAccounts is required")
 	}
+	if deps.OverviewReader == nil {
+		return nil, errors.New("billing/http: Deps.OverviewReader is required")
+	}
 	if deps.UserID == nil {
 		return nil, errors.New("billing/http: Deps.UserID is required")
 	}
@@ -83,6 +91,7 @@ func New(deps Deps) (*Handler, error) {
 		admin:               deps.Admin,
 		adminAccountsReader: deps.AdminAccounts,
 		metricsReader:       deps.MetricsReader,
+		overviewReader:      deps.OverviewReader,
 		userID:              deps.UserID,
 		adminActor:          deps.AdminActor,
 	}, nil
@@ -105,6 +114,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.adminRedeemBatches(w, r)
 	case "/billing/admin/accounts":
 		h.adminAccounts(w, r)
+	case "/billing/admin/overview":
+		h.adminOverview(w, r)
 	case "/billing/admin/orders":
 		h.adminOrders(w, r)
 	case "/billing/admin/orders/metrics":
@@ -436,6 +447,32 @@ func (h *Handler) adminAccounts(w http.ResponseWriter, r *http.Request) {
 		projected[id] = &value
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"accounts": projected})
+}
+
+// overviewWire is the read-only administrator overview balance projection. The
+// aggregate available balance is an integer number of microcredits; reserved
+// credits are excluded by the reader, and an empty account table yields zero.
+type overviewWire struct {
+	AvailableMicrocredits int64 `json:"available_microcredits"`
+}
+
+// adminOverview aggregates the cross-user available balance behind the
+// administrator overview balance card. It is administrator-gated, read-only, and
+// reads only billing-owned account rows through the injected OverviewReader.
+func (h *Handler) adminOverview(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireAdmin(w, r); !ok {
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, "GET")
+		return
+	}
+	total, err := h.overviewReader.TotalAvailableMicrocredits(r.Context())
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, overviewWire{AvailableMicrocredits: total.Int64()})
 }
 
 // resolveBatchItem is one wire item of a batch resolve request.
