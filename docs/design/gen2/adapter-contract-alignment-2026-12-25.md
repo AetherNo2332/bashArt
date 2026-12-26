@@ -538,3 +538,66 @@
 | 跨能力同形 DTO：`Principal`（task / project）、`QuotaStatus`、assets↔storagequota `ReserveRequest`/`Reservation`、billing/task `ReserveRequest`、`SettleRequest`/`Order`、`StorageGrantRequest`、`CommissionRequest`、`PlatformStorage`（§8.6 L281,283-289） | 保留（收敛） | 对齐批次 Stage 1 / 3（能力包 DTO 留 `api/`，消费端口直引提供方 `api`；`Principal` 单源 `foundation/identity`） | 按 §3.3 消费端口直引提供方 `api` DTO；seam 形状（计费 `ReserveRequest`、`PlatformStorage` 接线侧投影）保留语义映射不并表 | §7.1 / §7.3 同批；生成链（§9）落 audit 试点后推广 | 非 seam 同形副本清零；`arch --quiet` 0 findings | —（本批 Stage 1 / 3） |
 
 **与 §4 / §9 的关系**：本表不改变 §4 的施工顺序（Stage 0 → Stage 1 后端两片 + 前端生成 → Stage 2 守卫 → Stage 3 实现重构）；§9 跨端 DTO 声明三件套（audit 试点）不被本表延后项阻塞。被 §8 判「延后 / 保留待承接」的行（`H-CHANNEL-20`~`23`、`H-EXCL-09`、`H-ACCOUNT-04`、`H-INTEG-07`）在本对齐批次内不排期、不占 Stage 1 / 3 的写域，待对应承接会话按 handoff 条目验收销项。**2026-12-26 状态注记**：H-CHANNEL-20/21/22 已由 channel 专项落地并提交，本表对应三行状态已更新为「已落地」；H-CHANNEL-23 仍按延后冻结。
+
+## 11. K2 D1–D5 裁决与老项目后台功能缺口矩阵（2026-12-26）
+
+> **口径**：本节只落用户已裁定的 K2 D1–D5 与 7 个窄口径只读核对（渠道模型目录 / 支付计费返佣 / 用户分组登录 / 邮件反馈公告外观 / 存储资产 OSS / 系统运维策略日志诊断 / 排除面）的事实矩阵；不新立裁定、不复制旧仓表结构或 wire 命名。老仓 `open-ai-canvas-pr3` 全程只读。状态词沿用 `Current.md`：已闭环 / 本批施工 / 后续批次 / 待裁决 / 不迁·排除。
+
+### 11.1 K2 D1–D5 裁决（channeladmin 契约冻结，用户 2026-12-26 裁定）
+
+| 项 | 裁定口径（不得改写） | 落点 / 契约资产 | 本批状态 |
+| --- | --- | --- | --- |
+| D1 `CallLogQuery` | `CallLogFilter` 改名 `CallLogQuery`，call-log query wire DTO 进真源；11 字段 snake_case 全 `omitempty`（`user_id` / `channel_id` / `model` / `capability` / `status` / `operation` / `keyword` / `from` / `to` / `page` / `page_size`，与 handler `q.Get` 一致）；Reader / Analytics / Store / module / tests / assembly 跟随；handler 保留时间解析与默认窗口，但解析结果类型为 `api.CallLogQuery`；生成物 `CallLogQuery` 与前端现有同名类型对齐 | `channeladmin/api/contract.go`、`calllog` / `store` / `surface/http`、生成物 `web/src/capabilities/channeladmin/generated/contracts.ts` | 后端已落（L-CHANNEL-BACKEND）；集成提交后前端跟随 |
+| D2 `CallLogMedia` 流式边界 | 媒体是二进制流、不是 JSON wire；`LogMediaRef` 保留内部 seam；`CallLogMedia` / `Data []byte` 退出 surface 生成器闭包（seam 例：`CallLogMediaReader.CallLogMedia(ctx, id) (CallLogMediaMeta, []byte, error)`）；metadata seam 不补 json tag、不生成 TS；handler 删除 `api.CallLogMedia{}` 引用，nil 结果走 `ErrOutboundUnavailable`；`GET/HEAD /admin/api-logs/{id}/media` 的 Range / Content-Type / Cache-Control / download 行为不变；不造假 JSON wire | `channeladmin/api/contract.go`、`channeladmin/surface/http/calllogs.go`、`channeladmin/api/deps.go` | 后端已落（L-CHANNEL-BACKEND）；集成提交后前端跟随 |
+| D3 `httpx.StatusResult` | 新增 `foundation/httpx.StatusResult{Status string `json:"status"`}` 唯一字段真源；channeladmin 5 处 `{"status": ...}` 改 `type OperationStatusResult = httpx.StatusResult` 并 handler 直出；logicalmodel `ActionStatusResult` 改 `= httpx.StatusResult` 别名，生成名保持 `ActionStatusResult`；全仓不出现第二份同形定义；同步 logicalmodel 生成物与形状测试 | `foundation/httpx/httpx.go`、`channeladmin/api` + `surface/http/handler.go`、`logicalmodel/api/contract.go` + 生成物 / 形状测试 | 后端已落（L-CHANNEL-BACKEND）；logicalmodel 生成物字节不变 |
+| D4 `ChannelModelWrite` 与版本只读 | `price_version` / `capability_version` 是服务端只读版本事实、不得客户端写；`price_currency` 可编辑（空值默认 `credits`，按老仓合法值校验）；`catalog_model_key` / `reference_video_billing` 编辑器需回填。`ChannelModelRow` 投影补 `price_version` / `price_currency` / `capability_version` / `catalog_model_key` / `reference_video_billing`；新增请求 DTO `ChannelModelWrite`（仅可编辑字段，不含 `id` / `revision` / `created_at` / `updated_at` / `price_version` / `capability_version`），POST/PUT 改解 `ChannelModelWrite`，`Admin.SaveChannelModel` / module 跟随；新建按老仓初始化版本；更新仅在相关字段实际变化时自增；`PriceTier.price_version` 暂按既有 tier 契约保留 | `channeladmin/api/contract.go`、`surface/http/handler.go`、`module.go`、`store`、`contracttest` | 后端已落（L-CHANNEL-BACKEND）；前端跟随待集成提交后串行 |
+| D5 `CallLogOperation` 枚举 + 生成规则 | `channeladmin/api/operations.go` 落命名 string 类型 `CallLogOperation` + 常量块（`create` / `poll` / `agent` / `text`），`ApiCallLog.Operation` / `CallLogQuery.Operation` 使用；`tsdeclgen` 补最小规则：命名 string + 完整字符串常量块 → 生成字面量联合 + 常量值数组（如 `CALL_LOG_OPERATIONS`），带窄测与夹具；前端日志筛选从生成值派生、删自由文本第二份字符串；完成 H-CHANNEL-04 三件套并销项；若遇生成器跨包约束不得恢复手写列表，至少登记 handoff | `channeladmin/api/operations.go`、`backend/scripts/tsdeclgen/**`、生成物、前端 `logs-pane` 派生 | 后端已落（L-CHANNEL-BACKEND）；前端派生与 H-CHANNEL-04 销项待 L-FRONTEND-FOLLOW |
+
+> **口径不变量**：版本自增是服务端事实，不由客户端请求携带；`price_currency` 归一与合法性校验在 channeladmin 域内完成；媒体字节不进入 JSON wire / 生成物；`StatusResult` 只以别名复用，不另建同形 struct。
+>
+> **D5 实现备注（跨包约束登记）**：`tsdeclgen` 的枚举渲染按显式注释门 `// tsdeclgen:enum` 启用（类型声明具备命名 string + 完整字符串常量块且标注该门才生成联合 + 常量数组），用于保住存量 observability `Status` 生成物字节不变；channeladmin `CallLogOperation` 已标注并生成 `export type CallLogOperation = ...` + `export const CALL_LOG_OPERATIONS = [...] as const`。若后续要改为无条件自动识别，需同批评估 observability 生成物与前端类型并单独立项；本批不恢复手写第二份列表。
+
+### 11.2 老项目后台功能缺口矩阵（窄核对汇总，≤7 个域）
+
+| 域 | 旧后台能力 / 缺口 | 本仓现状 | owner | 建议 DTO / 接线 / 契约落点 | 批次 |
+| --- | --- | --- | --- | --- | --- |
+| 渠道模型目录 | K2 D1–D5（CallLogFilter / 媒体流 / 匿名 status / 模型写含版本列 / Operation 裸字符串） | **本批施工**：五条已裁定；窗口 366 天 + 近 30 天默认已闭环；媒体流端口已闭环 | channeladmin + logicalmodel + 集成面 | 见 §11.1；生成物 + 陈旧注册 + 前端派生 | 本批 |
+| 渠道模型目录 | 渠道 duplicate / export / import | 已闭环：duplicate 复制配置与价格档且不含密钥；export 为 `GET /admin/channels/export?ids=`（旧 POST，契约重定）；import best-effort + format/version 门禁 | channeladmin | 无需补；旧 POST 形状不迁 | 已闭环 |
+| 渠道模型目录 | providercatalog 目录浏览 / 刷新 / Key 校验 / 一键安装 | 已闭环；成本腿已补 `cost_cache_write_microcredits`；前端 B2 已跟随 | providercatalog | 无（A 裁决生成链已落） | 已闭环 |
+| 渠道模型目录 | 逻辑模型报价 `POST /models/:id/quote`、渠道模型报价 `POST /model-catalog/quote`、公共 `GET/POST /model-catalog`、旧 `GET /channels/system` | 本仓无对应端口/路由；公共面仅 `/api/models`、`/api/models/:code` | 待裁决（logicalmodel / channeladmin / account 归属） | 先做字段集合与归属裁决，再定 DTO / 端口；不预建无消费字段；报价落账归 billing | 后续批次（待裁决） |
+| 渠道模型目录 | 旧 `capabilityProfiles`、tier 上 `tokenPriceRules` / `referenceVideo*` 公共投影、`price_skus` | 已裁定：`FrontendModelDetail` 不携带 `price_skus`（仅 Admin 可见）；旧公共投影字段不补 | logicalmodel | 前端 `price_skus` 仅留投影 `[]` 并注「公共详情暂不下发；老站定价展示缺口若立项再升 wire 并标 owner/里程碑」 | 前端跟随 |
+| 渠道模型目录 | H-CHANNEL-18 跨 owner 概览读端口 | 部分闭环：channeladmin 日志聚合 + 只读投影已闭环；billing 已有 `AdminOrderMetricsReader` / `AdminTotalsByUserIDs`；task 全局计数/排队端口、assets 按用户计数、identity 用户汇总端口未出 `api/` | billing / task / assets / identity（channeladmin 给合同清单） | 各 owner `api/` 提供只读方法 + assembly 薄注入；不建 `capability/analytics`；概览行集/口径与 CSV 聚合留 `web/src/features/admin` model（O8）；DAU/WAU/MAU 等按 D-3 不补 | 后续批次 |
+| 用户分组登录 | 用户目录（列表 / 新建 / 编辑 / 停用 / 批量停用） | 已闭环；编辑面口径收窄：邮箱走自助、无密码重置字段 | identity | 无；如后续需后台重置密码另立裁决 | 已闭环 |
+| 用户分组登录 | 用户详情跨域子页签（账本 / 任务 / 审计已接；存储页签缺席） | 账本/任务/审计已闭环；存储子页签未建，identity DTO 不带存储字段 | assets（存储投影）；admin 前端 | assets owner 只读投影端口接入；详情抽屉补页签 | 后续批次 |
+| 用户分组登录 | `GET /admin/references`；`DELETE /admin/users/:id` | 均未迁；references 当前无消费方（fail-closed）；DELETE 显式 405（现为停用替代） | identity | 有消费方再补；若需硬删除先在 rulings 立口径；不预建 | 后续批次（待裁决） |
+| 用户分组登录 | 登录日志列表 / 详情 | 列表经 audit 台账合并查询已闭环；详情缺口：audit 无单条读面，前端 `auditToRow` 丢弃 snapshot/IP/UA/reason/sessionRef；旧 `source` 维度未入冻结 metadata | audit（+ identity） | 先裁决单条读面或列表行内展开；前端补详情投影；`source` 是否入 frozen metadata 键集另裁 | 后续批次（待裁决） |
+| 用户分组登录 | 用户/分组列表筛选控件、分组四事实呈现、登录日志筛选控件 | 后端查询参数齐备；前端部分控件/列未落（D-IA-10） | admin 前端 | 按声明字段派生控件；补四事实列；不新增后端字段 | 后续批次（前端） |
+| 用户分组登录 | `UserGroupWire` 四事实 / `model_overrides` 可选性 / 旧 currency 二选一推导 | 后端 wire 已冻结且生成物齐备；手写层漂移：`UserGroupWire` 缺四事实、`model_overrides` 手写必填、`groupToRow` 仍按旧二选一推导 | logicalmodel → admin 前端 | 手写 contracts 对齐生成物；`model_overrides?` 序列化空数组落 `[]`；删旧 currency 派生，双值并列由调用方渲染 | 前端跟随 |
+| 用户分组登录 | 访问设置（注册开关 / 协议 / 登录方式 / Linux.do 配置）、未保存离开拦截 | 已闭环（策略键 + identity 公开派生 + 21 字段表单 + revision CAS + `useLeaveGuard`）；Linux.do 上游端到端联调未做（集成环境项） | policysettings + identity + 集成面 | 无合同缺口；上游真实联调另排 | 已闭环 / 联调后续 |
+| 支付计费返佣 | 订单列表 / 查单 / 关单合同 / 对账触发与批次明细 / 三条 CSV 导出 | 合同 / HTTP / 前端闭环；关单不调上游（D-2）；D-1 `Gateway.Query` 适配器已落但缺合同测试钉住，待集成复核销项 | payment | D-2：`api/deps.go` Gateway 增 `Close` → provider 适配器实现 → 未支付分支先调上游；D-1 集成复核后销项 | 已闭环 / D-1 复核；D-2 后续 |
+| 支付计费返佣 | legacy 按日重算导出（D-3）、`recovered` 自动补发（D-8） | 旧路由仍挂载（D-3）；D-8 不迁已裁定 | payment | D-3 拆「审计化 `POST /reconciliations` + 只读已存 run 导出」，删按日重算；D-8 不再实现，若未来做须独立带 actor/审计动作 | 后续 / 不迁 |
+| 支付计费返佣 | 渠道配置 / 支付设置 / 商品列表与启停 | 已闭环；商品旧营销字段（`description` / `sortOrder` / `saleStrategy` / `periodDays` / `periodPurchaseLimit` / `saleStartAt` / `saleEndAt`）DTO 缺失 | payment | 先字段集合裁决，再扩 `Product`/`ProductWrite` 或显式排除，走声明三件套 | 后续批次（待裁决） |
+| 支付计费返佣 | 对账 `kind` 词表（D-4）、同日 running 互斥 / 失败态（D-5）、paid 入账跨 billing 事务（D-7） | D-4 api 仍为 string 字面量、前端单份 UI 声明；D-5 未做；D-7 维持现状（幂等兜底） | payment / billing | D-4 api 导出 `ResultKind` 常量、前端选项由生成物派生；D-5 需改 schema 另立设计；D-7 待跨能力同事务接缝 | 后续批次 |
+| 支付计费返佣 | 兑换码批次/单码停用前端接线 | 后端合同 + 能力包 adapter + app 适配器就绪；前端 `registry.ts` / `types.ts` 行动作与 intent 未接 | billing → admin 前端 | 补 rowActions 与 disable intent；接线后按声明派生选项 | 本批前端跟随范围外 / 下一前端小批（待排） |
+| 支付计费返佣 | 全局默认倍率 + 按模型倍率映射、钱包/签到/返佣用户侧入口 | 本仓倍率随模型/分组定价（logicalmodel/channeladmin），无独立全局积分策略端点；开放侧接口后端已落，account 入口施工中 | 待裁决（billing vs 定价域）+ account 面 | 倍率归属先裁决；account 侧随 H-ACCOUNT-03 | 后续批次 |
+| 支付计费返佣 | §7.2 A `int64` microcredits | 已裁定全仓统一；payment/billing/affiliate api 仍残留 `big.Int` 字段 | payment / billing / affiliate / task | 按能力包纵向切片迁移 api 字段与转换 helper；billing 外域改动提交后再派 | 后续纵向切片 |
+| 邮件反馈公告外观 | mail SMTP 配置 / 测试信 / 投递日志 / 注册域名白名单 | 已闭环 | mail | 无 | 已闭环 |
+| 邮件反馈公告外观 | 邮件模板 Text+HTML、用户订阅+消费日报、用途词表 | `Delivery` 仅 Subject/Body；旧 `email.ts` 订阅/消费日报本仓 0 命中；新闭合用途集缺 `registration` / `profile_email` / `email_changed` / `consumption_report`；模板 CRUD 旧仓亦无，不迁 | mail（消费报告调度待定） | 先字段集合/用途词表裁决，扩 `mail/api` 契约；消费日报调度另立项；不预建模板 CRUD | 后续批次 |
+| 邮件反馈公告外观 | feedback 提交 / 列表 / 处置 / 硬删除 / 附件引用计数 | 已闭环；附件上传复用 assets；`AttachmentLookup.ByIDs` 已声明未挂 Deps；旧 `environment` 客户端快照无新 DTO 字段；archived/archive 明确不迁（`closed` 终态） | feedback + assets | H-ACCOUNT-04 设计裁决后挂 Deps 与门禁；`environment` 快照随 H-ACCOUNT-04 裁决 | 已闭环 / H-ACCOUNT-04 后续 |
+| 邮件反馈公告外观 | announcements 公告 / banner / 标题分段 / 素材引用；公告图片投递端点；appearance 外观 KV / 外观素材槽位 | 公告与外观核心已闭环；公告图片投递随 assets 投递边；外观素材槽位/匿名投递未建；排除面（`logoFrameEnabled` / `brandSlug` / 多皮肤 / CanvasAppearance / updates / Live2D / AgentAvatarBundle / tldraw key）已裁定 | announcements / assets / policysettings | 公告图片投递接 assets 投递边；外观素材槽位按后续批次；排除项不复活 | 已闭环主体 / 后续边 |
+| 存储资产 OSS | 平台存储配置 GET/PATCH + test + 六驱动；后台资源管理；每用户容量账本（`storagequota`）；用户自带 OSS | 核心已闭环；退款回收 seam 已接但 payment 退款状态机未落地 | assets / storagequota / payment | 后续随 payment 退款状态机接线；S-01..S-08 环境项（真实 provider 联调、multipart Join、双源一致性、PG 活库、大对象流式 Put、故障注入等）另行排期；E2E 按 AGENTS 不做 | 已闭环主体 / 环境项后续 |
+| 存储资产 OSS | H-CHANNEL-23 `resources.provider/bucket/public_url` 三列 | 冻结不删；前置①消费方切 location 派生、②`storage_locations` 补可读 bucket 列、③access 签发覆盖老站直链均未全绿 | channel 专项 + assets + 集成面 | 前置全绿 + 用户二次确认后才删列；本批不动 | 冻结 / 后续 |
+| 系统运维日志 | observability 性能/进程快照 | 已闭环（子集；host/disk/load/memory/Redis/build）；无后台刷新、请求触发 | observability | 无 | 已闭环 |
+| 系统运维日志 | R1 缓存清理、R2 `logoFrameEnabled`、六不迁项 | 已裁定关闭不迁；`runtime_policy` 聚合键已退场，限额按 task/identity/assets/storage-quota/provider 各自 GET+PUT+reset（`policysettings` 仅 KV 底座） | — | 不建假端点、不复活；H-INTEG-07 仅清 13 个 policy 相关文件的遗留注释口径，守卫侧不动 | 关闭 / 集成清理 |
+| 系统运维日志 | features / response-interception / drawing-engine 设置 | 已闭环（键 + 校验 + reader + 消费/表单） | policysettings（+ task/worker 消费） | 无 | 已闭环 |
+| 系统运维日志 | call-log 列表 / 详情投影 / 媒体 / 恢复写面 / 导出 / 写链路 | 已闭环（D1/D2/D4 后待前端跟随）；报文列是否落库待裁决（当前 `api_call_logs` 无 request/response body 列） | channeladmin + task / billing / assets / logicalmodel 只读端口 | 报文列不预建，先裁决；其余见 §11.1 / 前端跟随 | 已闭环 / 前端跟随 |
+| 系统运维日志 | diagnostics 预览 / 导出 / 客户端事件采集 | 本仓未建；account `exportDiagnostics` 回退 null、UI 计数占位；无后端路由 | 待裁决（候选新 `capability/diagnostics`，只读投影） | 先做合同裁决（Preview/Export、脱敏、元数据留存）；数据经 task/audit/channeladmin 只读端口，不落诊断表 | 后续批次（待裁决） |
+| 系统运维日志 | H-CHANNEL-18 分析概览 / models / users 表 / CSV（O2–O5、O8） | 同上：不建 `capability/analytics`；billing 已有部分只读口；DAU/WAU/MAU 等按 D-3 不补；旧 `model_pricings` CRUD 排除归 channeladmin/logicalmodel | billing / task / assets / identity + admin 前端 | 各 owner 只读方法落 `api/`；概览行集/聚合/CSV 留 admin model 层；上限复用 200 行/次 | 后续批次 |
+| 排除面确认 | 老仓 admin agents / skills / workbench / drama / ecommerce / ark-private-assets / plugins / pose-library / prompt-templates / LibTV / inspirations / system-update | 全部命中既有排除清单（H-EXCL-01/03/04/05；老仓 `router.tsx` 对应路由已核对）；admin 下无 drama 页面目录；`ark-assets/` 随 ark-private-assets 整体排除；未发现名单外 admin 排除项 | — | 不派写面、不复活 | 不迁·排除 |
+
+### 11.3 已裁定不重开与后续登记口径
+
+- **已裁定不重开**：R1 缓存清理不迁、R2 `logoFrameEnabled` 不迁、R3 纯前端抽屉、R4 providercatalog 已迁、§7.2 A 全仓 `int64` microcredits、§8 排除面、`H-CHANNEL-23` 三列冻结、`H-ACCOUNT-04` 仍待设计裁决、六不迁项关闭；`D-3` 活跃口径按既有补注（登录活跃台账已落，老仓业务事件「真实使用活跃」仍不补）。
+- **待后续裁决（不阻塞本批）**：逻辑模型 / 渠道模型报价与公共目录投影归属与 DTO；`GET /admin/channels/system` 归属；商品营销字段集合；全局倍率策略归属；登录日志单条读面 / `source` 维度；`GET /admin/references` 与 `DELETE /admin/users/:id`；diagnostics 是否立项；call-log 报文是否落库；mail 模板 HTML / 用途词表 / 消费日报；公告图片投递边；feedback `environment` 快照与附件门禁（H-ACCOUNT-04）；`H-CHANNEL-23` 三项前置；payment D-1 合同测试复核 / D-2 / D-3 / D-4 / D-5 / D-7；S-01..S-08 环境项。
+- **本批只设计、后续批次实现**：跨 owner 概览只读端口（billing / task / assets / identity 各自 `api/`，不建 analytics 包）；payment / billing / affiliate 的 `int64` microcredits 纵向切片；邮件用途词表与订阅日报；diagnostics 合同；各前端列表筛选控件 / 存储子页签 / 登录日志详情投影。
+- **本批落档 / 集成面**：D1–D5 由 L-CHANNEL-BACKEND 落代码与生成物，L-FRONTEND-FOLLOW 串行跟随；`H-INTEG-07` 清理 13 个 policy 相关文件遗留注释口径（守卫侧不动），归集成面顺手落并销项；移交状态只在 `admin-handoff-2026-12-24.md` 更新，本条为索引不记状态。
