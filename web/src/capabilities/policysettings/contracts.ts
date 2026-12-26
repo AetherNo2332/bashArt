@@ -2,6 +2,9 @@
  * policysettings 能力包对外合同（与后端 `capability/policysettings` HTTP 面逐条对齐）。
  *
  * 对齐口径（以后端源码为准，不凭想象改 wire）：
+ * - wire DTO 由后端声明生成物提供，落点 `./generated/contracts.ts`（`// Code generated`
+ *   标记，真源 `backend/capability/policysettings/api` DTO 与 `surface/http` 路由）；本文件以
+ *   既有导出名转发 wire 别名，DTO 投影派生自 wire 别名，不再手写 wire 字段清单；
  * - GET `/admin/settings?key=...` 响应：`{key, value, updated_by, created_at, updated_at, revision}`，
  *   `value` 为原始 JSON（后端 `json.RawMessage`），本包不解码成具名结构；
  * - PUT `/admin/settings/{key}?expected_revision=N` 请求体即原始 JSON 值，响应
@@ -13,7 +16,30 @@
  */
 
 // ---------------------------------------------------------------------------
-// 响应 DTO（wire 形状，字段名与后端 handler 写出的键一致）
+// wire DTO（转发自生成物；字段名与后端 Go json tag 一致）
+// ---------------------------------------------------------------------------
+
+import type {
+  MaskedPlatformStorageConfig as MaskedStorageWireGen,
+  PlatformStorageConfigInput as StorageInputWireGen,
+  PublicAppearance as PublicAppearanceWireGen,
+  Setting as SettingWireGen,
+} from './generated/contracts'
+
+type SettingWire = SettingWireGen
+type PublicAppearanceWire = PublicAppearanceWireGen
+type PlatformStorageConfigInputWire = StorageInputWireGen
+type MaskedPlatformStorageConfigWire = MaskedStorageWireGen
+
+export type {
+  SettingWire,
+  PublicAppearanceWire,
+  PlatformStorageConfigInputWire,
+  MaskedPlatformStorageConfigWire,
+}
+
+// ---------------------------------------------------------------------------
+// 响应 DTO（能力包 camelCase 投影；翻译由适配器在边界完成）
 // ---------------------------------------------------------------------------
 
 /** 一条系统设置行；`value` 保留原始 JSON 结构，由消费方按自身形状解码。 */

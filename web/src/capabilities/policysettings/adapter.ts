@@ -14,6 +14,7 @@ import {
   type DrawingEngine,
   type FeaturesProjection,
   type MaskedPlatformStorageConfig,
+  type MaskedPlatformStorageConfigWire,
   type PlatformStorageConfigInput,
   type PlatformStorageProbeVerdict,
   type PolicySetting,
@@ -21,7 +22,9 @@ import {
   type PolicySettingsErrorCode,
   type PolicySettingStored,
   type PublicAppearance,
+  type PublicAppearanceWire,
   type PublicFeatures,
+  type SettingWire,
 } from './contracts'
 import type {
   PlatformStorageAdminPort,
@@ -39,16 +42,6 @@ export interface PolicySettingsAdapterDeps {
 export type PolicySettingsAdapter = PolicySettingsAdminPort &
   PlatformStorageAdminPort &
   PolicySettingsPublicPort
-
-/** GET 响应 wire（snake_case 键，与后端 `settingBody` 写出的一致）。 */
-interface PolicySettingWire {
-  key: string
-  value: unknown
-  updated_by: string
-  created_at: string
-  updated_at: string
-  revision: number
-}
 
 /** wire code + HTTP status → 分类 kind；未知归 unknown，原始 code 保留。 */
 function classify(code: string, status: number, message: string): PolicySettingsError {
@@ -137,7 +130,7 @@ function isMissing(err: unknown): boolean {
   return false
 }
 
-function fromWire(wire: PolicySettingWire): PolicySetting {
+function fromWire(wire: SettingWire): PolicySetting {
   return {
     key: wire.key,
     value: wire.value,
@@ -146,25 +139,6 @@ function fromWire(wire: PolicySettingWire): PolicySetting {
     updatedAt: wire.updated_at,
     revision: wire.revision,
   }
-}
-
-/** 公开外观 wire（snake_case，后端 `PublicAppearance`）。 */
-interface AppearanceWire {
-  brand_name?: string
-  login_title?: string
-  login_description?: string
-  logo_light?: string
-  logo_dark?: string
-  login_video?: string
-  login_poster?: string
-  login_autoplay?: boolean
-  seo_title?: string
-  seo_description?: string
-  seo_keywords?: string
-  footer_copyright?: string
-  icp_enabled?: boolean
-  icp_number?: string
-  purchase_link?: string
 }
 
 /** 安全空外观：失败 / 缺行时的 fail-closed 投影，不伪造品牌。 */
@@ -209,7 +183,7 @@ function boolFlag(value: unknown): boolean {
   return value === true
 }
 
-function appearanceFromWire(wire: AppearanceWire): PublicAppearance {
+function appearanceFromWire(wire: PublicAppearanceWire): PublicAppearance {
   return {
     brandName: wire.brand_name ?? '',
     loginTitle: wire.login_title ?? '',
@@ -229,30 +203,7 @@ function appearanceFromWire(wire: AppearanceWire): PublicAppearance {
   }
 }
 
-/** 平台存储 masked 读轴 wire（snake_case，后端 `MaskedPlatformStorageConfig`）。 */
-interface MaskedStorageWire {
-  driver?: string
-  bucket?: string
-  endpoint?: string
-  region?: string
-  path_prefix?: string
-  public_base_url?: string
-  cdn_base_url?: string
-  cdn_auth_mode?: string
-  require_cdn?: boolean
-  allow_private_proxy?: boolean
-  path_style?: boolean
-  s3_preset?: string
-  has_access_key_secret?: boolean
-  has_session_token?: boolean
-  tested_digest?: string
-  tested_at?: string
-  revision?: number
-  updated_by?: string
-  updated_at?: string
-}
-
-/** 草稿自检结论 wire（后端 `probeVerdict`）。 */
+/** 草稿自检结论 wire（后端 `probeVerdict`，本地封装未进生成物）。 */
 interface ProbeVerdictWire {
   ok?: boolean
   reason?: string
@@ -277,7 +228,7 @@ function featuresFromWire(wire: FeaturesWire): FeaturesProjection {
 }
 
 /** masked wire → 前端 camelCase 投影；缺行 / 缺字段按零值，不伪造凭证状态。 */
-function maskedFromWire(wire: MaskedStorageWire): MaskedPlatformStorageConfig {
+function maskedFromWire(wire: MaskedPlatformStorageConfigWire): MaskedPlatformStorageConfig {
   return {
     driver: wire.driver ?? '',
     bucket: wire.bucket ?? '',
@@ -341,7 +292,7 @@ export function createPolicySettingsAdapter(deps: PolicySettingsAdapterDeps): Po
     async get(key, signal) {
       const q = `?key=${encodeURIComponent(key)}`
       try {
-        const body = await requestJson<PolicySettingWire>(
+        const body = await requestJson<SettingWire>(
           joinUrl(baseUrl, `/admin/settings${q}`),
           { method: 'GET', credentials: 'include', signal },
           fetchImpl,
@@ -374,7 +325,7 @@ export function createPolicySettingsAdapter(deps: PolicySettingsAdapterDeps): Po
 
     async getPublicAppearance(signal) {
       try {
-        const body = await requestJson<AppearanceWire>(
+        const body = await requestJson<PublicAppearanceWire>(
           joinUrl(baseUrl, '/public/appearance'),
           { method: 'GET', credentials: 'include', signal },
           fetchImpl,
@@ -416,7 +367,7 @@ export function createPolicySettingsAdapter(deps: PolicySettingsAdapterDeps): Po
 
     async getConfig(signal) {
       try {
-        const body = await requestJson<MaskedStorageWire>(
+        const body = await requestJson<MaskedPlatformStorageConfigWire>(
           joinUrl(baseUrl, '/admin/settings/storage'),
           { method: 'GET', credentials: 'include', signal },
           fetchImpl,
@@ -430,7 +381,7 @@ export function createPolicySettingsAdapter(deps: PolicySettingsAdapterDeps): Po
     async saveConfig(input, expectedRevision, signal) {
       const q = `?expected_revision=${encodeURIComponent(String(expectedRevision))}`
       try {
-        const body = await requestJson<MaskedStorageWire>(
+        const body = await requestJson<MaskedPlatformStorageConfigWire>(
           joinUrl(baseUrl, `/admin/settings/storage${q}`),
           {
             method: 'PUT',
