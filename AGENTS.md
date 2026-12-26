@@ -2,11 +2,12 @@
 
 bashArt greenfield 重写的**稳定判据摘要 + 指针**。真相源 `docs/design/gen2/`（冲突以原文为准）；当前状态 `docs/design/gen2/Current.md`；守卫口径 `backend/ARCHITECTURE.md`；历史时态记录（旧判据、口径出入、提交哈希）在 `docs/design/gen2/Archive/`。保持 10–20KB；用户指令优先；结论须能回溯到代码 / 测试 / 原文。
 
-## 1. 四条硬边界（不得让渡）
+## 1. 五条硬边界（不得让渡；每轮施工 / 派工上下文必须带入）
 1. 老仓库 `open-ai-canvas-pr3` 只读侦察：不修改、不迁移、不兼容、不双写、不复制其目录与 baseline。
-2. 未上线 cutover、无存量：不写 legacy 兼容层、不双读、不加 `deprecated`、不留过渡开关；直接改真实实现并同批更新调用方 / 类型 / 测试。
+2. 未上线 freshcut、无存量：**不做 legacy 兜底与兼容**——不写兼容层 / 兜底分支 / 双读双写 / 新旧字段并存、不加 `deprecated`、不留过渡开关、不保留旧类型旧路径；直接改真实实现并同批更新调用方 / 类型 / 测试，不另立「另案」挂起。
 3. 不做 E2E / RUM / SSR / 预渲染正文：加载时序用 Network / Performance API 取证；功能用窄测试 + 契约测试。
 4. 不复刻 canvas1 / 老站形态：每项都要回答「它属于本域哪条不变量」。对齐老项目（含管理面功能缺口）只对齐可观察行为与能力，不复刻老仓表结构 / wire 命名 / 字段搬运；缺口以契约裁决进入，不预建无消费字段。
+5. **数值口径统一**：金额 / 微积分 / 数量 / 基点一律 `int64`，唯一口径贯穿 DTO / 端口 / 存储 / wire；禁用 `big.Int` / `float64` / 多类型并存 / 类型分支判断，不写 `big.Int↔int64` 桥接或投影转换；`*int64` 只留给业务上真实存在的「未知」语义（如未知成本）；int64 运算用 checked 算术 fail-closed，溢出不得静默截断。
 
 ## 2. 仓库形状与判据总则
 `cmd/server/` 组装根 · `assembly/` 跨域装配 · `modules/<域>/` 业务域 · `capability/<x>/` 能力包（见 `backend/ARCHITECTURE.md`）· `foundation/` 无业务语义（identity、errors、tx、sqltext、sqldb、httpx 等）· `web/` 前端 · `docs/design/gen2/` 定稿。
