@@ -92,7 +92,7 @@ const ROWS: AdminRow[] = Array.from({ length: 20 }, (_, index) => ({
   model: 'gpt-image',
   user: 'u1',
   channel: 'ch-1',
-  kind: 'generate',
+  kind: 'text',
   status: 'succeeded',
   taskId: 'task-1',
   taskStatus: 'succeeded',
@@ -416,7 +416,7 @@ describe('LogsPane：筛选、分页与导出透传', () => {
       expect(view.listQueries.at(-1)?.to ?? null).toBeNull()
       expect((view.inputByLabel('关键词') as HTMLInputElement).value).toBe('')
       expect((view.inputByLabel('模型') as HTMLInputElement).value).toBe('')
-      expect((view.inputByLabel('操作') as HTMLInputElement).value).toBe('')
+      expect(win.document.querySelector('button[aria-label="操作"]')).not.toBeNull()
     } finally {
       await view.cleanup()
     }
@@ -704,14 +704,14 @@ describe('LogsPane：筛选、分页与导出透传', () => {
     }
   })
 
-  test('操作筛选：应用后精确透传 operation（trim），重置后回到 null', async () => {
+  test('操作筛选：选择生成物枚举操作后透传 operation，重置后回到 null', async () => {
     const view = await mount()
     try {
-      await view.setInputValue(view.inputByLabel('操作')!, '  text_to_image  ')
+      await view.selectOption('操作', '文本')
       await view.click(view.buttonByText('应用筛选')!)
       await _act(async () => undefined)
-      expect(view.listQueries.at(-1)?.operation).toBe('text_to_image')
-      expect(view.statsQueries.at(-1)?.operation).toBe('text_to_image')
+      expect(view.listQueries.at(-1)?.operation).toBe('text')
+      expect(view.statsQueries.at(-1)?.operation).toBe('text')
 
       await view.click(view.buttonByText('重置')!)
       await _act(async () => undefined)

@@ -505,7 +505,7 @@ export interface AnalyticsTrendPoint {
   requests: number
   succeeded: number
   failed: number
-  successRate: number
+  successRate: number | null
   avgLatencyMs: number
 }
 
@@ -516,7 +516,7 @@ export interface AnalyticsModelStat {
   requests: number
   succeeded: number
   failed: number
-  successRate: number
+  successRate: number | null
   uniqueUsers: number
   avgLatencyMs: number
   /** 后端已发；adapter 已投影，缺省时展示 / 导出为空。 */
@@ -531,7 +531,7 @@ export interface AnalyticsUserStat {
   requests: number
   succeeded: number
   failed: number
-  successRate: number
+  successRate: number | null
   lastSeenAt: string
   /** 后端已发；adapter 已投影，缺省为空。 */
   topModels?: string[]
@@ -982,6 +982,7 @@ export interface ChannelWriteInput {
   headers?: Record<string, string>
   apiKey: string
   secretKey: string
+  sortOrder?: number
 }
 
 /**
@@ -1072,6 +1073,12 @@ export interface AdminPriceTierRecord {
   outputTokenPriceMicrocredits: number
   cachedTokenPriceMicrocredits: number
   cacheWriteTokenPriceMicrocredits: number
+  costUnitPriceMicrocredits: number
+  costInputTokenPriceMicrocredits: number
+  costOutputTokenPriceMicrocredits: number
+  costCachedTokenPriceMicrocredits: number
+  costCacheWriteTokenPriceMicrocredits: number
+  costConfigured: boolean
   tokenPriceRulesEnabled: boolean
   tokenPriceRules: Record<string, unknown> | null
   referenceVideoUnitPriceMicrocredits: number

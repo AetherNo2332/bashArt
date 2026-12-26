@@ -22,6 +22,7 @@ import type {
   LogicalModelRevisionDTO,
   LogicalModelRouteDTO,
   LogicalModelWriteInput,
+  FrontendModelDetailWire,
   FrontendModelSummaryDTO,
   LogicalModelSimulationIntentDTO,
   LogicalModelSimulationResultDTO,
@@ -140,8 +141,8 @@ function catalogUrl(baseUrl: string, path: string): string {
   return joinUrl(baseUrl, path)
 }
 
-/** 写表单 → wire snake_case 载荷；时间戳由后端加盖，前端不下发。 */
-function toWire(input: UserGroupWriteInput): UserGroupWire {
+/** 写表单 → wire snake_case 载荷；时间戳与四事实（默认 / 覆盖数 / 用户数 / 渠道）由后端投影，前端不下发。 */
+function toWire(input: UserGroupWriteInput): Omit<UserGroupWire, 'channel_ids' | 'is_default' | 'override_count' | 'user_count'> {
   return {
     id: '',
     code: input.code.trim(),
@@ -174,6 +175,10 @@ function fromWire(wire: UserGroupWire): UserGroup {
     pointsPerCny: wire.points_per_cny ?? 0,
     allChannels: wire.all_channels,
     modelOverrides: wire.model_overrides ?? [],
+    channelIds: wire.channel_ids ?? [],
+    isDefault: wire.is_default,
+    overrideCount: wire.override_count ?? 0,
+    userCount: wire.user_count ?? 0,
     createdAt: wire.created_at,
     updatedAt: wire.updated_at,
   }
@@ -448,11 +453,18 @@ export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): Logica
         } satisfies LogicalModelError
       }
       try {
-        return await requestJson<LogicalModelDetailDTO>(
+        const wire = await requestJson<FrontendModelDetailWire>(
           catalogUrl(baseUrl, `/api/models/${encodeURIComponent(normalized)}`),
           { method: 'GET', credentials: 'include', signal },
           fetchImpl,
         )
+        // 公共 wire 仅含 model / revision? / routes?；price_skus 公共端点不下发，投影预留空集。
+        return {
+          model: wire.model,
+          revision: wire.revision,
+          routes: wire.routes ?? [],
+          price_skus: [],
+        }
       } catch (err) {
         throw normalize(err)
       }

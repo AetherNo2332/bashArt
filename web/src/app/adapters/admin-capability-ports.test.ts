@@ -145,6 +145,10 @@ function groupFromInput(input: UserGroupWriteInput): UserGroup {
     pointsPerCny: input.pointsPerCny,
     allChannels: input.allChannels,
     modelOverrides: input.modelOverrides,
+    channelIds: [],
+    isDefault: false,
+    overrideCount: input.modelOverrides.length,
+    userCount: 0,
     createdAt: '',
     updatedAt: '',
   }
@@ -782,6 +786,10 @@ describe('admin 适配器：用户分组真实字段回传与渠道授权', () =
         pointsPerCny: 200,
         allChannels: false,
         modelOverrides: [{ model_key: 'video-x', ratio_basis_points: 20000 }],
+        channelIds: [],
+        isDefault: false,
+        overrideCount: 1,
+        userCount: 3,
         createdAt: '',
         updatedAt: '',
       },
@@ -1048,7 +1056,7 @@ describe('admin 适配器：调用日志筛选映射与导出', () => {
               capability: 'image',
               protocol: 'openai',
               model: 'm1',
-              operation: 'generate',
+              operation: 'text',
               method: 'POST',
               endpoint_path: '/v1/images',
               status: 'failed',
@@ -1123,7 +1131,7 @@ describe('admin 适配器：调用日志筛选映射与导出', () => {
     channel: 'c1',
     capability: 'image',
     keyword: 'timeout',
-    operation: 'generate',
+    operation: 'text',
     from: '2026-12-19T00:00:00.000Z',
     to: '2026-12-19T23:59:59.000Z',
   }
@@ -1155,7 +1163,7 @@ describe('admin 适配器：调用日志筛选映射与导出', () => {
         channel_id: 'c1',
         capability: 'image',
         keyword: 'timeout',
-        operation: 'generate',
+        operation: 'text',
         from: '2026-12-19T00:00:00.000Z',
         to: '2026-12-19T23:59:59.000Z',
       },
@@ -1197,7 +1205,7 @@ describe('admin 适配器：调用日志筛选映射与导出', () => {
         channel_id: 'c1',
         capability: 'image',
         keyword: 'timeout',
-        operation: 'generate',
+        operation: 'text',
         from: '2026-12-19T00:00:00.000Z',
         to: '2026-12-19T23:59:59.000Z',
       },
@@ -3285,7 +3293,7 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     })
   })
 
-  test('渠道模型写合同补齐币种 / 能力规格版本 / 目录模型标识 / 参考视频计费，并在快照投影中回读', async () => {
+  test('渠道模型写合同补齐币种 / 目录模型标识 / 参考视频计费（能力规格版本为只读列不下发），并在快照投影中回读', async () => {
     const dtoCalls: Array<Record<string, unknown>> = []
     const modelDto = {
       channel_id: 'c1',
@@ -3354,17 +3362,17 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     await expect(ports.createChannelModel(input)).resolves.toMatchObject({ ok: true, revision: 5 })
     expect(dtoCalls[0]).toMatchObject({
       price_currency: 'credits',
-      capability_version: 2,
       catalog_model_key: 'vendor/model-2',
       reference_video_billing: 'true',
     })
+    expect(dtoCalls[0]).not.toHaveProperty('capability_version')
     await expect(ports.updateChannelModel('m9', input)).resolves.toMatchObject({ ok: true })
     expect(dtoCalls[1]).toMatchObject({
       price_currency: 'credits',
-      capability_version: 2,
       catalog_model_key: 'vendor/model-2',
       reference_video_billing: 'true',
     })
+    expect(dtoCalls[1]).not.toHaveProperty('capability_version')
     const rows = await ports.listChannelModelsByChannel('c1')
     expect(rows[0]).toMatchObject({
       priceVersion: 3,
@@ -3431,6 +3439,12 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
       outputTokenPriceMicrocredits: 0,
       cachedTokenPriceMicrocredits: 0,
       cacheWriteTokenPriceMicrocredits: 0,
+      costUnitPriceMicrocredits: 0,
+      costInputTokenPriceMicrocredits: 0,
+      costOutputTokenPriceMicrocredits: 0,
+      costCachedTokenPriceMicrocredits: 0,
+      costCacheWriteTokenPriceMicrocredits: 0,
+      costConfigured: false,
       tokenPriceRulesEnabled: false,
       tokenPriceRules: null,
       referenceVideoUnitPriceMicrocredits: 0,

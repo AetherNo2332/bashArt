@@ -57,6 +57,10 @@ const GROUP_WIRE: UserGroupWire = {
   points_per_cny: 100,
   all_channels: true,
   model_overrides: [],
+  channel_ids: ['ch-1'],
+  is_default: true,
+  override_count: 0,
+  user_count: 12,
   created_at: '2026-12-19T00:00:00Z',
   updated_at: '2026-12-19T00:00:00Z',
 }
@@ -423,6 +427,10 @@ describe('capabilities/logicalmodel adapter', () => {
       points_per_cny: 200,
       all_channels: false,
       model_overrides: [],
+      channel_ids: [],
+      is_default: false,
+      override_count: 1,
+      user_count: 3,
       created_at: '',
       updated_at: '',
     }

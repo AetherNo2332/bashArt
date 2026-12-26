@@ -10,7 +10,7 @@ import { Select } from '@/shared/ui/select'
 import { ConfirmDialog } from '@/shared/ui/dialog'
 import type { AdminConfigData } from '../../hooks/use-admin-data'
 import { useLogMedia } from '../../hooks/use-log-media'
-import { LOG_PAGE_SIZE, emptyLogQuery } from '../../model/log-query'
+import { CALL_LOG_OPERATIONS, LOG_PAGE_SIZE, emptyLogQuery } from '../../model/log-query'
 import type { AdminPorts } from '../../model/ports'
 import type {
   AdminConfig,
@@ -98,6 +98,18 @@ const CAPABILITY_OPTIONS = [
   { value: 'video', labelKey: 'admin.logs.capability.video' },
   { value: 'audio', labelKey: 'admin.logs.capability.audio' },
 ] as const
+
+/** 调用日志操作枚举唯一真源＝生成物 `CALL_LOG_OPERATIONS`；此处只做文案映射，不另立字符串清单。 */
+const OPERATION_LABEL_KEYS: Record<(typeof CALL_LOG_OPERATIONS)[number], MessageKey> = {
+  create: 'admin.logs.filter.operation.create',
+  poll: 'admin.logs.filter.operation.poll',
+  agent: 'admin.logs.filter.operation.agent',
+  text: 'admin.logs.filter.operation.text',
+}
+const OPERATION_OPTIONS = CALL_LOG_OPERATIONS.map((operation) => ({
+  value: operation,
+  labelKey: OPERATION_LABEL_KEYS[operation],
+}))
 
 interface LogsNotice {
   tone: 'info' | 'warning' | 'danger'
@@ -588,11 +600,17 @@ export function LogsPane(props: {
 
         <label className="flex flex-col gap-1.5">
           <span className="text-caption text-muted">{t('admin.logs.filter.operation')}</span>
-          <Input
+          <Select
             aria-label={t('admin.logs.filter.operation')}
             value={operationDraft}
-            onChange={(event) => setOperationDraft(event.target.value)}
-            placeholder={t('admin.logs.filter.operationPlaceholder')}
+            onValueChange={(next) => setOperationDraft(next)}
+            options={[
+              { value: '', label: t('admin.filter.all') },
+              ...OPERATION_OPTIONS.map((option) => ({
+                value: option.value,
+                label: t(option.labelKey),
+              })),
+            ]}
             className="w-36"
           />
         </label>

@@ -94,6 +94,7 @@ import type {
   PriceTierSelectorDTO,
   UpstreamCandidateDTO,
 } from '@/capabilities/channeladmin'
+import { CALL_LOG_OPERATIONS, type CallLogOperation } from '@/capabilities/channeladmin'
 import type { MailAdminPort, MailError } from '@/capabilities/mail'
 import type { ObservabilitySnapshotPort } from '@/capabilities/observability'
 import type { FeedbackAdminPort } from '@/capabilities/feedback'
@@ -846,7 +847,7 @@ function channelModelToRow(item: AdminChannelModelDTO): AdminRow {
     cachedTokenPriceMicrocredits: item.cached_token_price_microcredits,
     cacheWriteTokenPriceMicrocredits: item.cache_write_token_price_microcredits,
     priceConfigured: item.price_configured,
-    capabilityConfig: item.capability_config ?? {},
+    capabilityConfig: (item.capability_config as Record<string, unknown> | undefined) ?? {},
     priceVersion: item.price_version ?? 0,
     priceCurrency: item.price_currency ?? '',
     capabilityVersion: item.capability_version ?? 0,
@@ -941,6 +942,7 @@ function rowToCandidate(row: UpstreamCandidateRow): UpstreamCandidateDTO {
 function channelInputToDto(input: ChannelWriteInput): ChannelWriteDTO {
   return {
     name: input.name.trim(),
+    sort_order: input.sortOrder ?? 0,
     base_url: input.baseUrl.trim(),
     api_format: input.apiFormat,
     concurrency_limit: input.concurrencyLimit,
@@ -976,7 +978,6 @@ function channelModelInputToDto(input: ChannelModelWriteInput): ChannelModelWrit
     price_configured: input.priceConfigured,
     capability_config: Object.keys(input.capabilityConfig).length > 0 ? input.capabilityConfig : undefined,
     price_currency: input.priceCurrency?.trim() || undefined,
-    capability_version: input.capabilityVersion,
     catalog_model_key: input.catalogModelKey?.trim() || undefined,
     reference_video_billing: input.referenceVideoBilling?.trim() || undefined,
     enabled: input.enabled,
@@ -1043,8 +1044,14 @@ function priceTierToRecord(item: AdminPriceTierDTO): AdminPriceTierRecord {
     outputTokenPriceMicrocredits: item.output_token_price_microcredits,
     cachedTokenPriceMicrocredits: item.cached_token_price_microcredits,
     cacheWriteTokenPriceMicrocredits: item.cache_write_token_price_microcredits,
+    costUnitPriceMicrocredits: item.cost_unit_price_microcredits,
+    costInputTokenPriceMicrocredits: item.cost_input_token_price_microcredits,
+    costOutputTokenPriceMicrocredits: item.cost_output_token_price_microcredits,
+    costCachedTokenPriceMicrocredits: item.cost_cached_token_price_microcredits,
+    costCacheWriteTokenPriceMicrocredits: item.cost_cache_write_token_price_microcredits,
+    costConfigured: item.cost_configured,
     tokenPriceRulesEnabled: item.token_price_rules_enabled,
-    tokenPriceRules: item.token_price_rules ?? null,
+    tokenPriceRules: (item.token_price_rules as Record<string, unknown> | undefined) ?? null,
     referenceVideoUnitPriceMicrocredits: item.reference_video_unit_price_microcredits ?? 0,
     referenceVideoOutputTokenPriceMicrocredits: item.reference_video_output_token_price_microcredits ?? 0,
     priceConfigured: item.price_configured,
@@ -1069,6 +1076,12 @@ function priceTierFromRecord(tier: AdminPriceTierRecord): AdminPriceTierDTO {
     output_token_price_microcredits: tier.outputTokenPriceMicrocredits,
     cached_token_price_microcredits: tier.cachedTokenPriceMicrocredits,
     cache_write_token_price_microcredits: tier.cacheWriteTokenPriceMicrocredits,
+    cost_unit_price_microcredits: tier.costUnitPriceMicrocredits,
+    cost_input_token_price_microcredits: tier.costInputTokenPriceMicrocredits,
+    cost_output_token_price_microcredits: tier.costOutputTokenPriceMicrocredits,
+    cost_cached_token_price_microcredits: tier.costCachedTokenPriceMicrocredits,
+    cost_cache_write_token_price_microcredits: tier.costCacheWriteTokenPriceMicrocredits,
+    cost_configured: tier.costConfigured,
     token_price_rules_enabled: tier.tokenPriceRulesEnabled,
     token_price_rules: tier.tokenPriceRules ?? undefined,
     reference_video_unit_price_microcredits: tier.referenceVideoUnitPriceMicrocredits,
@@ -1285,7 +1298,10 @@ function groupToRow(group: UserGroup): AdminRow {
     pointsPerCny: group.pointsPerCny,
     allChannels: group.allChannels,
     modelOverrides: group.modelOverrides.map((override) => ({ ...override })),
-    currency: group.pointsPerUsd > 0 ? 'USD' : 'CNY',
+    channelIds: group.channelIds,
+    isDefault: group.isDefault,
+    overrideCount: group.overrideCount,
+    userCount: group.userCount,
   }
 }
 
@@ -1461,6 +1477,12 @@ function detailFromWire(wire: AdminUserDetailWire): AdminUserDetailView {
 function toCallLogFilters(query: AnalyticsLogQuery): CallLogQuery {
   const empty = (value: string | null | undefined) =>
     value === null || value === undefined || value.trim() === '' ? undefined : value.trim()
+  const rawOperation = empty(query.operation)
+  const operation: CallLogOperation | undefined =
+    rawOperation !== undefined &&
+    (CALL_LOG_OPERATIONS as readonly string[]).includes(rawOperation)
+      ? (rawOperation as CallLogOperation)
+      : undefined
   return {
     status: empty(query.status),
     model: empty(query.model),
@@ -1468,7 +1490,7 @@ function toCallLogFilters(query: AnalyticsLogQuery): CallLogQuery {
     channel_id: empty(query.channel),
     capability: empty(query.capability),
     keyword: empty(query.keyword),
-    operation: empty(query.operation),
+    operation,
     from: query.from ?? undefined,
     to: query.to ?? undefined,
   }
@@ -1561,8 +1583,8 @@ function upstreamTaskFromWire(wire: CallLogQueryUpstreamResultDTO): CallLogUpstr
     task.resource = {
       id: wire.resource.id,
       kind: wire.resource.kind,
-      role: wire.resource.role,
-      name: wire.resource.name,
+      role: wire.resource.role ?? '',
+      name: wire.resource.name ?? '',
     }
   }
   return task
@@ -1678,26 +1700,26 @@ function callLogToRow(record: CallLogRecord): AdminRow {
   return {
     id: record.id,
     time: record.created_at,
-    model: record.model,
+    model: record.model ?? '',
     modelCode: record.model_code ?? '',
     modelName: record.model_name ?? '',
-    user: record.user_id,
+    user: record.user_id ?? '',
     userDisplayName: record.user_display_name ?? '',
-    channel: record.channel_id,
+    channel: record.channel_id ?? '',
     channelName: record.channel_name ?? '',
-    capability: record.capability,
-    protocol: record.protocol,
+    capability: record.capability ?? '',
+    protocol: record.protocol ?? '',
     status: record.status,
-    kind: record.operation,
+    kind: record.operation ?? '',
     httpStatus: record.http_status,
     latencyMs: record.latency_ms,
-    taskId: record.task_id,
-    traceId: record.trace_id,
-    requestId: record.request_id,
-    providerRequestId: record.provider_request_id,
-    method: record.method,
-    endpointPath: record.endpoint_path,
-    errorSummary: record.error_summary,
+    taskId: record.task_id ?? '',
+    traceId: record.trace_id ?? '',
+    requestId: record.request_id ?? '',
+    providerRequestId: record.provider_request_id ?? '',
+    method: record.method ?? '',
+    endpointPath: record.endpoint_path ?? '',
+    errorSummary: record.error_summary ?? '',
     mediaResourceId: record.media_resource_id ?? '',
     mediaKind: record.media_kind ?? '',
     mediaName: record.media_name ?? '',

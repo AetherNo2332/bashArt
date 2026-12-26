@@ -9,12 +9,14 @@ export type {
   CallLogAdminReadPort,
   CallLogAdminRecoveryPort,
 } from './ports'
+export { CALL_LOG_OPERATIONS } from './contracts'
 export type {
   AdminChannelDTO,
   AdminChannelHealthDTO,
   AdminChannelModelDTO,
   AdminChannelModelHealthDTO,
   AdminPriceTierDTO,
+  CallLogOperation,
   AdminRecentFailureDTO,
   CapabilityConfigDTO,
   ChannelModelTagDTO,
