@@ -221,6 +221,7 @@ export function AgentPageHost(props: AgentPageHostProps) {
         autoFocusComposer={Boolean(props.start && targetSessionId === '')}
         onSelectSession={handleSelectSession}
         onNewSession={handleNewSession}
+        skillsOpen={skillsOpen}
         onOpenSkills={() => setSkillsOpen(true)}
         onNavigate={props.onNavigate}
       />

@@ -26,13 +26,31 @@ func OpenDatabase(cfg DatabaseConfig) (*sql.DB, error) {
 	if !driverRegistered(driver) {
 		return nil, fmt.Errorf("%w: %q (registered: %s)", ErrMissingDriver, cfg.Driver, strings.Join(sql.Drivers(), ","))
 	}
-	db, err := sql.Open(driver, cfg.DSN)
+	dsn := cfg.DSN
+	if driver == "sqlite" && dsn != ":memory:" && !strings.Contains(dsn, "busy_timeout") {
+		sep := "?"
+		if strings.Contains(dsn, "?") {
+			sep = "&"
+		}
+		dsn = dsn + sep + "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+	}
+	db, err := sql.Open(driver, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("infra: open %s: %w", driver, err)
 	}
-	db.SetMaxOpenConns(cfg.MaxOpenConns)
-	if cfg.MaxIdleConns > 0 {
-		db.SetMaxIdleConns(cfg.MaxIdleConns)
+	maxOpen := cfg.MaxOpenConns
+	maxIdle := cfg.MaxIdleConns
+	if driver == "sqlite" {
+		// SQLite allows a single writer at a time; mirroring the test fixtures
+		// avoids intra-process SQLITE_BUSY storms between HTTP and maintenance.
+		maxOpen = 1
+		if maxIdle > 1 {
+			maxIdle = 1
+		}
+	}
+	db.SetMaxOpenConns(maxOpen)
+	if maxIdle > 0 {
+		db.SetMaxIdleConns(maxIdle)
 	}
 	if cfg.ConnMaxLifetime > 0 {
 		db.SetConnMaxLifetime(cfg.ConnMaxLifetime)

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -435,15 +434,16 @@ func TestInvoke_ReadableExtensionsAndAvailableFilesHint(t *testing.T) {
 	checkHint := func(t *testing.T, err error, wantFragment string) {
 		t.Helper()
 		te := requireToolAPIError(t, err, toolapi.ErrInvalid)
-		before, hint, found := strings.Cut(te.Message, "available readable files:")
+		before, hint, found := strings.Cut(te.Message, "; ")
 		if !found {
-			t.Fatalf("error = %q, want available-files hint", te.Message)
+			t.Fatalf("error = %q, want compact skill.file.list hint", te.Message)
 		}
 		if !strings.Contains(before, wantFragment) {
 			t.Fatalf("error = %q, want fragment %q", te.Message, wantFragment)
 		}
-		if strings.TrimSpace(hint) != strings.Join(readable, ", ") {
-			t.Fatalf("hint = %q, want sorted readable list %v", hint, readable)
+		wantHint := fmt.Sprintf("this skill version has %d readable files; use skill.file.list (supports prefix/offset/limit) to browse", len(readable))
+		if strings.TrimSpace(hint) != wantHint {
+			t.Fatalf("hint = %q, want %q", hint, wantHint)
 		}
 		for _, hidden := range []string{"assets/logo.png", "hidden/.secret.md", "credentials.json", "binary.txt", "ctrl.txt"} {
 			if strings.Contains(hint, hidden) {
@@ -479,9 +479,23 @@ func TestInvoke_ReadableExtensionsAndAvailableFilesHint(t *testing.T) {
 		t.Fatal("readable-path errors should come from an authorized snapshot lookup")
 	}
 
+	// Small skill packages (<= maxAvailableFilesHint) list readable paths inline
+	// without leaking unreadable/binary/secret files.
+	smallProvider, _, _ := newProviderFixture(t, []skillsapi.SkillPackageFile{
+		{Path: "SKILL.md", Content: "# ok\n"},
+		{Path: "refs/guide.md", Content: "# guide\n"},
+		{Path: "credentials.json", Content: `{"password":"x"}`},
+		{Path: "assets/logo.png", Content: "\x89PNG"},
+	})
+	_, err := smallProvider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "missing.md"}, "ver-1"))
+	smallErr := requireToolAPIError(t, err, toolapi.ErrInvalid)
+	if !strings.Contains(smallErr.Message, "available readable files: SKILL.md, refs/guide.md") || strings.Contains(smallErr.Message, "credentials.json") {
+		t.Fatalf("small readable hint error = %q", smallErr.Message)
+	}
+
 	// A version without any readable file still answers with an explicit hint.
 	emptyProvider, _, _ := newProviderFixture(t, []skillsapi.SkillPackageFile{{Path: "assets/logo.png", Content: "\x89PNG"}})
-	_, err := emptyProvider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "notes.txt"}, "ver-1"))
+	_, err = emptyProvider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "notes.txt"}, "ver-1"))
 	te := requireToolAPIError(t, err, toolapi.ErrInvalid)
 	if !strings.Contains(te.Message, "no readable files are available") {
 		t.Fatalf("empty readable hint error = %q", te.Message)
@@ -496,12 +510,12 @@ func TestInvoke_AvailableHintIsBounded(t *testing.T) {
 	provider, _, _ := newProviderFixture(t, files)
 	_, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "missing.md"}, "ver-1"))
 	te := requireToolAPIError(t, err, toolapi.ErrInvalid)
-	sort.Strings(nil)
-	if !strings.Contains(te.Message, "(+12 more; use skill.file.list to browse all files)") {
-		t.Fatalf("hint = %q, want bounded +12 more marker", te.Message)
+	want := "this skill version has 60 readable files; use skill.file.list (supports prefix/offset/limit) to browse"
+	if !strings.Contains(te.Message, want) {
+		t.Fatalf("hint = %q, want %q", te.Message, want)
 	}
-	if !strings.Contains(te.Message, "notes/00.txt") || strings.Contains(te.Message, "notes/59.txt") {
-		t.Fatalf("hint truncation is wrong: %q", te.Message)
+	if strings.Contains(te.Message, "notes/00.txt") || len(te.Message) > 220 {
+		t.Fatalf("large-skill error should stay compact without dumping paths: len=%d msg=%q", len(te.Message), te.Message)
 	}
 }
 

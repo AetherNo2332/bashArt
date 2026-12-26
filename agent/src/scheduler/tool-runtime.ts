@@ -116,7 +116,7 @@ export function operationKeyFor(runId: string, operationId: string): string {
   return `op_${sha256Hex(`${runId}\u0000${operationId}`).slice(0, 32)}`;
 }
 
-const MAX_TOOL_ERROR_MESSAGE_CHARS = 2400;
+const MAX_TOOL_ERROR_MESSAGE_CHARS = 1024;
 
 function clip(value: string, max = 300): string {
   const flat = value.replace(/[\r\n\t]+/g, " ").trim();
@@ -691,6 +691,18 @@ export class LocalToolRuntime implements ToolRuntime {
         }
         await this.store.receipts.completeReceipt(this.ctx.guard, this.owner, idemKey, JSON.stringify(result));
       } else {
+        if (isSkillFileRead && result.error) {
+          // The current receipt is still in pending/intent status until failReceipt commits below.
+          const usedExcludingCurrent = Math.max(0, (await this.skillReadCallsUsed()) - 1);
+          const remaining = Math.max(0, this.maxReadCallsPerRun - usedExcludingCurrent);
+          result = {
+            ...result,
+            error: {
+              ...result.error,
+              message: `${result.error.message} [read_calls_used=${usedExcludingCurrent} limit=${this.maxReadCallsPerRun} remaining=${remaining}; failed call did not consume budget]`,
+            },
+          };
+        }
         await this.store.receipts.failReceipt(this.ctx.guard, this.owner, idemKey, JSON.stringify(result));
       }
       return { kind: "result", result };

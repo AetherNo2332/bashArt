@@ -40,7 +40,7 @@ const (
 )
 
 const (
-	maxAvailableFilesHint = 48
+	maxAvailableFilesHint = 8
 	maxVersionPinLength   = 256
 )
 
@@ -636,8 +636,7 @@ func availableFilesHint(files []string) string {
 		return "no readable files are available in this skill version"
 	}
 	if len(files) > maxAvailableFilesHint {
-		shown := files[:maxAvailableFilesHint]
-		return fmt.Sprintf("available readable files: %s (+%d more; use skill.file.list to browse all files)", strings.Join(shown, ", "), len(files)-len(shown))
+		return fmt.Sprintf("this skill version has %d readable files; use skill.file.list (supports prefix/offset/limit) to browse", len(files))
 	}
 	return "available readable files: " + strings.Join(files, ", ")
 }

@@ -32,7 +32,6 @@ interface Mounted {
   typeDraft: (text: string) => Promise<void>
   click: (selector: string) => Promise<void>
   candidateIds: () => string[]
-  chipIds: () => string[]
   waitFor: (check: () => boolean, timeoutMs?: number) => Promise<void>
   cleanup: () => Promise<void>
 }
@@ -150,10 +149,6 @@ async function mountComposer(
     [...container.querySelectorAll<HTMLElement>('[data-composer-candidates] [data-candidate-id]')].map(
       (node) => node.getAttribute('data-candidate-id') ?? '',
     )
-  const chipIds = () =>
-    [...container.querySelectorAll<HTMLElement>('[data-agent-skill-chips] [data-skill-chip]')].map(
-      (node) => node.getAttribute('data-skill-chip') ?? '',
-    )
 
   const waitFor = async (check: () => boolean, timeoutMs = 2000) => {
     const start = Date.now()
@@ -172,7 +167,6 @@ async function mountComposer(
     typeDraft,
     click,
     candidateIds,
-    chipIds,
     waitFor,
     async cleanup() {
       await act(async () => {
@@ -184,8 +178,8 @@ async function mountComposer(
   }
 }
 
-describe('AgentComposer / 技能候选与 chip', () => {
-  test('输入 / 出现可选用户技能候选；/ali 过滤后选中写入 skillIds、清空草稿且不写 @[skill:', async () => {
+describe('AgentComposer / 技能候选（不再渲染输入器 chip 行）', () => {
+  test('输入 / 出现可选用户技能候选；/ali 过滤后选中写入 skillIds、清空草稿且不渲染 chip 行', async () => {
     const page = await mountComposer()
     try {
       await page.typeDraft('/')
@@ -203,31 +197,22 @@ describe('AgentComposer / 技能候选与 chip', () => {
       expect(textarea.value).toBe('')
       expect(textarea.value).not.toContain('@[skill:')
       expect(page.container.querySelector('[data-composer-candidates]')).toBeNull()
-
-      expect(page.chipIds()).toEqual(['sk-default', 'sk-locked', 'sk-align'])
-      expect(page.container.querySelector('[data-skill-chip="sk-align"]')?.textContent).toContain('对齐镜头')
-      expect(page.container.querySelector('[data-skill-chip="sk-default"]')?.hasAttribute('data-skill-locked')).toBe(
-        true,
-      )
-      expect(page.container.querySelector('[data-skill-chip="sk-default"] [data-skill-remove]')).toBeNull()
-      expect(page.container.querySelector('[data-skill-chip="sk-locked"] [data-skill-remove]')).toBeNull()
-      expect(page.container.querySelector('[data-skill-chip="sk-align"] [data-skill-remove]')).not.toBeNull()
+      expect(page.container.querySelector('[data-agent-skill-chips]')).toBeNull()
     } finally {
       await page.cleanup()
     }
   })
 
-  test('重复选同 id 不重复；已选用户技能不再出现在候选；用户 chip 可 X 移除而默认 / 锁定不可移除', async () => {
+  test('重复选同 id 不重复；已选用户技能不再出现在候选；移除通过 store toggle 不改写草稿', async () => {
     const page = await mountComposer({ initialSkillIds: ['sk-tone'] })
     try {
-      expect(page.chipIds()).toEqual(['sk-default', 'sk-locked', 'sk-tone'])
+      expect(page.container.querySelector('[data-agent-skill-chips]')).toBeNull()
       await page.typeDraft('/')
       expect(page.candidateIds()).toEqual(['sk-align'])
 
       await page.click('[data-candidate-id="sk-align"]')
       expect(page.store.getState().skillIds).toEqual(['sk-tone', 'sk-align'])
 
-      // 重复选中同一 id 幂等（store action 不再借用 toggle 的反转语义）。
       const { act } = await import('react')
       await act(async () => {
         page.store.getState().selectSkill('sk-align')
@@ -237,22 +222,19 @@ describe('AgentComposer / 技能候选与 chip', () => {
       await page.typeDraft('/')
       expect(page.candidateIds()).toEqual([])
 
-      // 移除 chip 只改结构化选中态，不改写草稿。
       await page.typeDraft('保留正文')
-      await page.click('[data-skill-remove="sk-align"]')
+      await act(async () => {
+        page.store.getState().toggleSkill('sk-align')
+      })
       expect(page.store.getState().skillIds).toEqual(['sk-tone'])
       expect(page.store.getState().draft).toBe('保留正文')
       expect((page.container.querySelector('textarea') as HTMLTextAreaElement).value).toBe('保留正文')
-      expect(page.chipIds()).toEqual(['sk-default', 'sk-locked', 'sk-tone'])
-      expect(page.container.querySelector('[data-skill-chip="sk-align"]')).toBeNull()
 
-      await page.click('[data-skill-remove="sk-tone"]')
+      await act(async () => {
+        page.store.getState().toggleSkill('sk-tone')
+      })
       expect(page.store.getState().skillIds).toEqual([])
-      expect(page.chipIds()).toEqual(['sk-default', 'sk-locked'])
-      expect(page.store.getState().skillIds).not.toContain('sk-default')
-      expect(page.store.getState().skillIds).not.toContain('sk-locked')
 
-      // 移除后的用户技能重新可添加；默认 / 锁定技能仍不进入候选。
       await page.typeDraft('/')
       expect(page.candidateIds()).toEqual(['sk-align', 'sk-tone'])
       expect(page.container.querySelector('[data-candidate-id="sk-default"]')).toBeNull()
@@ -262,13 +244,12 @@ describe('AgentComposer / 技能候选与 chip', () => {
     }
   })
 
-  test('仅有默认 / 锁定技能时 / 无候选，且完整显示不可移除 chip', async () => {
+  test('仅有默认 / 锁定技能时 / 无候选且不渲染 chip 行', async () => {
     const page = await mountComposer({
       skills: SKILLS.filter((skill) => skill.locked || skill.source === 'default'),
     })
     try {
-      expect(page.chipIds()).toEqual(['sk-default', 'sk-locked'])
-      expect(page.container.querySelectorAll('[data-skill-remove]')).toHaveLength(0)
+      expect(page.container.querySelector('[data-agent-skill-chips]')).toBeNull()
       await page.typeDraft('/')
       expect(page.candidateIds()).toEqual([])
       expect(page.container.querySelector('[data-composer-candidates]')?.textContent).not.toContain('默认分镜')
@@ -334,10 +315,13 @@ describe('AgentComposer / 结构化技能进入发送请求', () => {
     }
   })
 
-  test('移除用户 chip 后发送：该技能不再进入请求 refs', async () => {
+  test('移除用户技能后发送：该技能不再进入请求 refs', async () => {
     const page = await mountComposer({ initialSkillIds: ['sk-align', 'sk-tone'] })
     try {
-      await page.click('[data-skill-remove="sk-align"]')
+      const { act } = await import('react')
+      await act(async () => {
+        page.store.getState().toggleSkill('sk-align')
+      })
       expect(page.store.getState().skillIds).toEqual(['sk-tone'])
 
       await page.typeDraft('只保留调色')
@@ -370,14 +354,15 @@ describe('AgentComposer / 业务 scope 的发送形状与技能选择', () => {
   }
   const WORK_LOCATOR: RefSelection = { kind: 'drama', refId: 'work-7', label: 'work-7' }
 
-  test('canvas 声明：scope 为 canvas/<id>，默认技能 chip 生效，选中技能进入 refs(skill)', async () => {
+  test('canvas 声明：scope 为 canvas/<id>，选中技能进入 refs(skill) 且不渲染 chip 行', async () => {
     const { canvasAdapter } = await import('../model/run-request/canvas')
     const page = await mountComposer({ declaration: CANVAS_DECLARATION, adapter: canvasAdapter })
     try {
-      expect(page.chipIds()).toEqual(['sk-default', 'sk-locked'])
+      expect(page.container.querySelector('[data-agent-skill-chips]')).toBeNull()
       await page.typeDraft('/ali')
       await page.click('[data-candidate-id="sk-align"]')
-      expect(page.chipIds()).toEqual(['sk-default', 'sk-locked', 'sk-align'])
+      expect(page.store.getState().skillIds).toEqual(['sk-align'])
+      expect(page.container.querySelector('[data-agent-skill-chips]')).toBeNull()
       await page.typeDraft('画布开场分镜')
       await page.click('[data-agent-composer] button[aria-busy]')
       await page.waitFor(() => page.sends.length === 1)
@@ -399,7 +384,7 @@ describe('AgentComposer / 业务 scope 的发送形状与技能选择', () => {
       selections: [WORK_LOCATOR],
     })
     try {
-      expect(page.chipIds()).toEqual(['sk-default', 'sk-locked'])
+      expect(page.container.querySelector('[data-agent-skill-chips]')).toBeNull()
       await page.typeDraft('/ali')
       await page.click('[data-candidate-id="sk-align"]')
       await page.typeDraft('分析这一集的镜头')

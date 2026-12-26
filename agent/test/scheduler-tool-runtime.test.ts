@@ -1159,12 +1159,12 @@ test("skill.file.read denied provider outcome does not consume the per-run budge
   }
 });
 
-test("tool runtime preserves long available-files error hints up to 2400 chars", async () => {
+test("tool runtime preserves compact available-files error hints up to 1024 chars", async () => {
   const env = await createTestEnv();
   try {
-    const files = Array.from({ length: 20 }, (_, i) => `references/catalog/section-${String(i).padStart(2, "0")}/INDEX.md`);
+    const files = Array.from({ length: 12 }, (_, i) => `references/catalog/section-${String(i).padStart(2, "0")}/INDEX.md`);
     const longHint = `file "references/missing.md" was not found in the pinned skill version; available readable files: ${files.join(", ")}`;
-    assert.ok(longHint.length > 600 && longHint.length < 2400);
+    assert.ok(longHint.length > 400 && longHint.length < 1024);
     const fake = createFakePlatform({
       async toolsInvoke() {
         return {
@@ -1186,7 +1186,8 @@ test("tool runtime preserves long available-files error hints up to 2400 chars",
     ]);
     const res = await bridge.toolAdvance(setup.lease, "tb_hint", 0);
     assert.equal(res.results[0]?.status, "error");
-    assert.equal(res.results[0]?.error?.message, longHint);
+    assert.ok(res.results[0]?.error?.message?.startsWith(longHint));
+    assert.match(res.results[0]?.error?.message ?? "", /read_calls_used=0 limit=\d+ remaining=\d+; failed call did not consume budget/);
   } finally {
     await env.close();
   }

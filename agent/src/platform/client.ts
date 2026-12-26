@@ -16,6 +16,7 @@ import { isTerminalRunStatus } from "../store/types.js";
 /** Same frozen wire contract version as the gateway/management auth layer. */
 export const PLATFORM_CONTRACT_VERSION = CONTRACT_VERSION;
 export const PLATFORM_BASE_PATH = "/internal/platform/agent/v1";
+const MAX_PLATFORM_TOOL_ERROR_CHARS = 1024;
 
 /** Frozen B02 error vocabulary (unknown envelope codes are normalized to `internal`). */
 export const PLATFORM_ERROR_CODES = [
@@ -879,7 +880,7 @@ export class PlatformClient implements PlatformPort {
     if (obj["error"] !== undefined && obj["error"] !== null) {
       const e = requireObject(obj["error"], "error");
       if (typeof e["class"] !== "string" || typeof e["message"] !== "string") throw invalidResponse("error");
-      error = { class: e["class"], message: clip(e["message"], 400), retryable: e["retryable"] === true };
+      error = { class: e["class"], message: clip(e["message"], MAX_PLATFORM_TOOL_ERROR_CHARS), retryable: e["retryable"] === true };
     }
     let cost: PlatformToolCost[] | undefined;
     if (Array.isArray(obj["cost"])) {
@@ -919,7 +920,7 @@ export class PlatformClient implements PlatformPort {
         const rawError = isRecord(raw["error"])
           ? {
               class: typeof raw["error"]["class"] === "string" ? raw["error"]["class"] : "internal",
-              message: typeof raw["error"]["message"] === "string" ? clip(raw["error"]["message"], 400) : "",
+              message: typeof raw["error"]["message"] === "string" ? clip(raw["error"]["message"], MAX_PLATFORM_TOOL_ERROR_CHARS) : "",
               retryable: raw["error"]["retryable"] === true,
             }
           : undefined;

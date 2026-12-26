@@ -286,6 +286,7 @@ func run() error {
 			listenErr = fmt.Errorf("listen: %w", serveErr)
 		}
 	}
+	cancelRun()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()

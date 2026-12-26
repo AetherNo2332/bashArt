@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
+import { effectiveSkillIds } from '@/lib/skill-prompt-budget'
 import { useDevice } from '@/shared/device/device-context'
 import type { AgentConversationActions } from '../hooks/use-agent-conversation'
 import { useAgentPanelStatus } from '../hooks/use-agent-panel-status'
@@ -25,6 +26,7 @@ export interface AgentPageProps {
   autoFocusComposer?: boolean
   onSelectSession: (sessionId: string) => void
   onNewSession: () => void
+  skillsOpen?: boolean
   onOpenSkills?: () => void
   /** app 注入的导航回调（技能库“去 /skills 管理”等）；feature 不直连 router。 */
   onNavigate?: (to: string) => void
@@ -54,7 +56,16 @@ export function AgentPage(props: AgentPageProps) {
   const status = useAgentPanelStatus(props.store)
   const context = useStore(props.store, (state) => state.context)
   const sessionId = useStore(props.store, (state) => state.sessionId)
+  const skills = useStore(props.store, (state) => state.skills)
   const traceDisabled = !context.measured && sessionId === ''
+  const defaultSkills = useMemo(
+    () => skills.filter((skill) => skill.locked || skill.source === 'default'),
+    [skills],
+  )
+  const effectiveSkillCount = useMemo(
+    () => effectiveSkillIds(defaultSkills, props.conversation.skillIds).length,
+    [defaultSkills, props.conversation.skillIds],
+  )
 
   const handleSelectSession = (targetSessionId: string) => {
     props.onSelectSession(targetSessionId)
@@ -98,6 +109,10 @@ export function AgentPage(props: AgentPageProps) {
             statusLabelKey={status.labelKey}
             statusTone={status.tone}
             traceDisabled={traceDisabled}
+            skillsDisabled={skills.length === 0}
+            skillsOpen={props.skillsOpen}
+            selectedSkillCount={effectiveSkillCount}
+            onOpenSkills={props.onOpenSkills}
             onToggleSidebar={() => setSidebarOpen((current) => !current)}
             onNavigate={props.conversation.setActiveView}
             onNew={handleNewSession}
