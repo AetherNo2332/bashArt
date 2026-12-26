@@ -586,6 +586,47 @@ type AdminUserTaskReader interface {
 	AdminUserTasks(ctx context.Context, userID string, query AdminTaskQuery) (TaskListPage, error)
 }
 
+// AdminTaskCounts is the platform-wide task overview snapshot for the admin
+// overview KPI (H-CHANNEL-18). Every figure is aggregated on read from
+// task-owned rows; the aggregate never writes, never joins another capability's
+// table, and builds no second analytics table. Unbilled control-lease tasks
+// (billing_kind 'none', the agent.run control path) are excluded the same way
+// the per-account active ceiling excludes them: they are internal control
+// work, not generation tasks. The five status buckets are disjoint and their
+// sum equals Total over the same exclusion.
+type AdminTaskCounts struct {
+	Total     int64 `json:"total"`
+	Queued    int64 `json:"queued"`
+	Running   int64 `json:"running"`
+	Succeeded int64 `json:"succeeded"`
+	Failed    int64 `json:"failed"`
+	Canceled  int64 `json:"canceled"`
+}
+
+// AdminQueueQuery narrows the global non-terminal task snapshot. Page is
+// 1-based; PageSize defaults to DefaultTaskPageSize and is capped at
+// MaxTaskPageSize, the same pagination rules as TaskListQuery. There is no
+// owner, status, model or capability filter: the snapshot always covers every
+// queued and running task platform-wide, oldest first.
+type AdminQueueQuery struct {
+	Page     int
+	PageSize int
+}
+
+// AdminOverviewReader is the platform-wide read axis for the admin overview.
+// It reads only task-owned rows; user existence, roles and other capabilities'
+// facts stay in their own ports. The actor gate lives at the surface, never in
+// this capability. It is a separate narrow interface from AdminUserTaskReader
+// so the frozen per-user read shape stays untouched.
+type AdminOverviewReader interface {
+	// TaskCounts returns the platform-wide status buckets of generation tasks.
+	TaskCounts(ctx context.Context) (AdminTaskCounts, error)
+	// QueuedTasks returns one page of the current non-terminal (queued/running)
+	// task snapshot, global scope. It is a real-time snapshot, not a cumulative
+	// trend series.
+	QueuedTasks(ctx context.Context, query AdminQueueQuery) (TaskListPage, error)
+}
+
 // Media recovery (administrator manual rescue / re-run) vocabulary. A refunded
 // task is recoverable only through this axis: the request must carry one
 // explicit billing decision and be idempotent. The owner self-service retry gate

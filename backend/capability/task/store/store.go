@@ -882,6 +882,95 @@ func (s *S) ActiveCount(ctx context.Context, userID string) (int, error) {
 	return total, nil
 }
 
+// AdminTaskCounts returns the platform-wide status buckets of generation
+// tasks for the admin overview. Unbilled control-lease tasks (billing_kind
+// 'none', the agent.run control path) are excluded the same way ActiveCount
+// excludes them: they are internal control work, not generation tasks. The
+// five per-status buckets are computed on one row over the same exclusion, so
+// their sum equals Total by construction. The read joins no other capability's
+// table and writes nothing.
+func (s *S) AdminTaskCounts(ctx context.Context) (api.AdminTaskCounts, error) {
+	rows, err := s.db.Query(ctx, `SELECT COUNT(*),
+	 COUNT(CASE WHEN status = 'queued' THEN 1 END),
+	 COUNT(CASE WHEN status = 'running' THEN 1 END),
+	 COUNT(CASE WHEN status = 'succeeded' THEN 1 END),
+	 COUNT(CASE WHEN status = 'failed' THEN 1 END),
+	 COUNT(CASE WHEN status = 'canceled' THEN 1 END)
+	FROM tasks WHERE billing_kind <> 'none'`)
+	if err != nil {
+		return api.AdminTaskCounts{}, fmt.Errorf("task/store: admin counts: %w", err)
+	}
+	defer rows.Close()
+	var out api.AdminTaskCounts
+	if rows.Next() {
+		if err := rows.Scan(&out.Total, &out.Queued, &out.Running, &out.Succeeded, &out.Failed, &out.Canceled); err != nil {
+			return api.AdminTaskCounts{}, fmt.Errorf("task/store: scan admin counts: %w", err)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return api.AdminTaskCounts{}, fmt.Errorf("task/store: admin counts: %w", err)
+	}
+	return out, nil
+}
+
+// ListQueuedTasks returns one page of the current non-terminal (queued/running)
+// tasks, global scope, oldest first with the stable id tie-breaker, plus the
+// total non-terminal count. It excludes unbilled control-lease tasks the same
+// way ActiveCount does. The summary row projection reuses the same
+// TaskListItem the owner-scoped list derives; there is no owner predicate and
+// no other-capability join here.
+func (s *S) ListQueuedTasks(ctx context.Context, query api.AdminQueueQuery) (api.TaskListPage, error) {
+	if query.Page < 1 || query.PageSize < 1 || query.PageSize > api.MaxTaskPageSize {
+		return api.TaskListPage{}, fmt.Errorf("%w: page must be >= 1 and page_size must be between 1 and %d", api.ErrInvalid, api.MaxTaskPageSize)
+	}
+	if query.Page-1 > math.MaxInt/query.PageSize {
+		return api.TaskListPage{}, fmt.Errorf("%w: page is out of range", api.ErrInvalid)
+	}
+	where := ` WHERE billing_kind <> 'none' AND status IN ('queued', 'running')`
+
+	countRows, err := s.db.Query(ctx, `SELECT COUNT(*) FROM tasks`+where)
+	if err != nil {
+		return api.TaskListPage{}, fmt.Errorf("task/store: queued tasks count: %w", err)
+	}
+	var total int64
+	if countRows.Next() {
+		if err := countRows.Scan(&total); err != nil {
+			_ = countRows.Close()
+			return api.TaskListPage{}, fmt.Errorf("task/store: scan queued tasks total: %w", err)
+		}
+	}
+	if err := countRows.Err(); err != nil {
+		_ = countRows.Close()
+		return api.TaskListPage{}, fmt.Errorf("task/store: queued tasks count: %w", err)
+	}
+	if err := countRows.Close(); err != nil {
+		return api.TaskListPage{}, fmt.Errorf("task/store: queued tasks count close: %w", err)
+	}
+
+	rows, err := s.db.Query(ctx, `SELECT id, type, capability, operation, consumer_kind, target_kind, target_id,
+	 workbench_kind, application, business_ref, logical_model_id, model, status, stage, progress, attempts,
+	 error_text, COALESCE(cancel_requested_at, ''), provider_cancel_status, authorized_charge_microcredits,
+	 result_json, created_at, updated_at, COALESCE(completed_at, '')
+	FROM tasks`+where+` ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?`,
+		query.PageSize, (query.Page-1)*query.PageSize)
+	if err != nil {
+		return api.TaskListPage{}, fmt.Errorf("task/store: queued tasks: %w", err)
+	}
+	defer rows.Close()
+	items := make([]api.TaskListItem, 0, query.PageSize)
+	for rows.Next() {
+		item, err := scanTaskListItem(rows)
+		if err != nil {
+			return api.TaskListPage{}, fmt.Errorf("task/store: scan queued task item: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return api.TaskListPage{}, fmt.Errorf("task/store: queued tasks: %w", err)
+	}
+	return api.TaskListPage{Items: items, Total: total, Page: query.Page, PageSize: query.PageSize}, nil
+}
+
 // ListTasks returns one owner-scoped page of task summaries matching the
 // normalized query, newest first with the stable id tie-breaker, plus the
 // total matching count for that owner. Canvas scope must already be resolved

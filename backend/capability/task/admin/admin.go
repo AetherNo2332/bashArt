@@ -18,10 +18,13 @@ import (
 
 // taskReader is the minimal task-owned read seam. It is declared locally so
 // the invariant can be faked in tests without naming an api/deps.go port (G3):
-// the concrete dependency is the task store's ListTasks method, injected by
-// the module, which scopes every row by userID and never trusts a query owner.
+// the concrete dependency is the task store's read methods, injected by the
+// module. ListTasks scopes every row by userID and never trusts a query owner;
+// the two overview methods are global-scope and carry no owner filter.
 type taskReader interface {
 	ListTasks(ctx context.Context, userID string, query api.TaskListQuery) (api.TaskListPage, error)
+	AdminTaskCounts(ctx context.Context) (api.AdminTaskCounts, error)
+	ListQueuedTasks(ctx context.Context, query api.AdminQueueQuery) (api.TaskListPage, error)
 }
 
 // Deps is the administrator read axis's complete dependency statement. It is
@@ -69,6 +72,56 @@ func (t *T) Tasks(ctx context.Context, userID string, query api.AdminTaskQuery) 
 	page.Page = normalized.Page
 	page.PageSize = normalized.PageSize
 	return page, nil
+}
+
+// Counts returns the platform-wide overview task counts. The read is global
+// scope; the actor gate lives at the surface. A storage failure is classified
+// unavailable.
+func (t *T) Counts(ctx context.Context) (api.AdminTaskCounts, error) {
+	counts, err := t.reader.AdminTaskCounts(ctx)
+	if err != nil {
+		return api.AdminTaskCounts{}, errclass.Wrap(errclass.ClassUnavailable, "task.store", "task admin overview counts unavailable", err)
+	}
+	return counts, nil
+}
+
+// QueuedTasks returns one page of the current non-terminal task snapshot,
+// global scope. It normalizes pagination the same way Tasks does; a storage
+// failure is classified unavailable.
+func (t *T) QueuedTasks(ctx context.Context, query api.AdminQueueQuery) (api.TaskListPage, error) {
+	normalized, err := normalizeQueueQuery(query)
+	if err != nil {
+		return api.TaskListPage{}, err
+	}
+	page, err := t.reader.ListQueuedTasks(ctx, normalized)
+	if err != nil {
+		return api.TaskListPage{}, errclass.Wrap(errclass.ClassUnavailable, "task.store", "task admin overview queue unavailable", err)
+	}
+	if page.Items == nil {
+		page.Items = []api.TaskListItem{}
+	}
+	page.Page = normalized.Page
+	page.PageSize = normalized.PageSize
+	return page, nil
+}
+
+// normalizeQueueQuery validates and normalizes the global non-terminal snapshot
+// pagination. There is no filter to map onto a second DTO: the snapshot always
+// covers queued and running tasks platform-wide.
+func normalizeQueueQuery(query api.AdminQueueQuery) (api.AdminQueueQuery, error) {
+	if query.Page < 0 || query.PageSize < 0 || query.PageSize > api.MaxTaskPageSize {
+		return api.AdminQueueQuery{}, fmt.Errorf("%w: page must be positive and page_size between 1 and %d", api.ErrInvalid, api.MaxTaskPageSize)
+	}
+	if query.Page == 0 {
+		query.Page = 1
+	}
+	if query.PageSize == 0 {
+		query.PageSize = api.DefaultTaskPageSize
+	}
+	if query.Page-1 > math.MaxInt/query.PageSize {
+		return api.AdminQueueQuery{}, fmt.Errorf("%w: page is out of range", api.ErrInvalid)
+	}
+	return query, nil
 }
 
 // normalizeAdminQuery validates the public filter and maps it onto the

@@ -258,6 +258,20 @@ func (m *Module) AdminUserTasks(ctx context.Context, userID string, query api.Ad
 	return m.admin.Tasks(ctx, userID, query)
 }
 
+// TaskCounts is the platform-wide overview task count axis (H-CHANNEL-18 read
+// axis). It reads only task-owned rows; other capabilities' facts stay in their
+// own ports. The actor gate lives at the surface, never in this capability.
+func (m *Module) TaskCounts(ctx context.Context) (api.AdminTaskCounts, error) {
+	return m.admin.Counts(ctx)
+}
+
+// QueuedTasks returns one page of the current non-terminal task snapshot,
+// global scope, for the overview. It is a real-time snapshot, not a cumulative
+// trend series. The actor gate lives at the surface.
+func (m *Module) QueuedTasks(ctx context.Context, query api.AdminQueueQuery) (api.TaskListPage, error) {
+	return m.admin.QueuedTasks(ctx, query)
+}
+
 // TaskFactForOrder returns the durable task evidence billing's refund scanner
 // asks for. A missing order has found=false and is not refund evidence.
 func (m *Module) TaskFactForOrder(ctx context.Context, orderID string) (status string, mediaRestored, providerSucceeded, resultPersistenceFailed, found bool, err error) {
@@ -295,6 +309,7 @@ func (m *Module) AdminQueryUpstreamTask(ctx context.Context, actor string, req a
 
 var _ api.ControlPlane = (*Module)(nil)
 var _ api.AdminUserTaskReader = (*Module)(nil)
+var _ api.AdminOverviewReader = (*Module)(nil)
 var _ api.PolicyAdmin = (*Module)(nil)
 var _ api.MediaRecoveryAdmin = (*Module)(nil)
 

@@ -16,8 +16,11 @@ import (
 	"bashart/backend/foundation/tx"
 )
 
-// controlPlane is the private constraint for Run. api.ControlPlane and
-// *task.Module both satisfy it structurally, so callers never spell api.Deps.
+// controlPlane is the private user-face constraint for Run. It mirrors
+// api.ControlPlane: submission, quote, snapshot, owner list, cancel, retry and
+// the naming rule. The admin read axes (AdminUserTaskReader, AdminOverviewReader,
+// ...) are separate contracts and must not be folded into this seam, so a caller
+// typed as api.ControlPlane still satisfies it.
 type controlPlane interface {
 	SubmitForPrincipal(ctx context.Context, principal api.Principal, submission api.Submission) (api.Handle, error)
 	SubmitControlLease(ctx context.Context, principal api.Principal, submission api.Submission) (api.Handle, error)
@@ -27,6 +30,17 @@ type controlPlane interface {
 	CancelTask(ctx context.Context, principal api.Principal, taskID, reason string) (api.Handle, error)
 	RetryTask(ctx context.Context, principal api.Principal, taskID string) (api.RetryAuthorization, error)
 	TypeForCapability(capability string) string
+}
+
+// overviewSeam is the private constraint for RunOverview. The read methods
+// mirror api.AdminOverviewReader; the two submit methods are only used to build
+// the in-memory fixture rows. The public read contract stays on
+// api.AdminOverviewReader; this combined local interface wires the suite only.
+type overviewSeam interface {
+	SubmitForPrincipal(ctx context.Context, principal api.Principal, submission api.Submission) (api.Handle, error)
+	SubmitControlLease(ctx context.Context, principal api.Principal, submission api.Submission) (api.Handle, error)
+	TaskCounts(ctx context.Context) (api.AdminTaskCounts, error)
+	QueuedTasks(ctx context.Context, query api.AdminQueueQuery) (api.TaskListPage, error)
 }
 
 type callLog struct{ events []string }
@@ -402,6 +416,73 @@ func (s *memoryStore) ListTasks(_ context.Context, userID string, query api.Task
 	return api.TaskListPage{Items: items, Total: total, Page: query.Page, PageSize: query.PageSize}, nil
 }
 
+// AdminTaskCounts derives the platform-wide status buckets from the fake task
+// rows, excluding unbilled control leases the same wording the SQL store uses.
+func (s *memoryStore) AdminTaskCounts(_ context.Context) (api.AdminTaskCounts, error) {
+	var out api.AdminTaskCounts
+	for _, snap := range s.tasks {
+		if snap.Execution.Unbilled {
+			continue
+		}
+		out.Total++
+		switch snap.Execution.Status {
+		case "queued":
+			out.Queued++
+		case "running":
+			out.Running++
+		case "succeeded":
+			out.Succeeded++
+		case "failed":
+			out.Failed++
+		case "canceled":
+			out.Canceled++
+		}
+	}
+	return out, nil
+}
+
+// ListQueuedTasks returns the fake non-terminal rows, global scope, oldest
+// first, paged the same way the SQL store lists them. Unbilled control leases
+// are excluded like the real store.
+func (s *memoryStore) ListQueuedTasks(_ context.Context, query api.AdminQueueQuery) (api.TaskListPage, error) {
+	if query.Page < 1 || query.PageSize < 1 || query.PageSize > api.MaxTaskPageSize {
+		return api.TaskListPage{}, api.ErrInvalid
+	}
+	rows := make([]api.TaskListItem, 0, len(s.summaries))
+	for id, row := range s.summaries {
+		snap := s.tasks[id]
+		if snap.Execution.Unbilled {
+			continue
+		}
+		if snap.Execution.Status != "queued" && snap.Execution.Status != "running" {
+			continue
+		}
+		item := row.item
+		if item.Resources == nil {
+			item.Resources = []api.Resource{}
+		}
+		rows = append(rows, item)
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if !rows[i].CreatedAt.Equal(rows[j].CreatedAt) {
+			return rows[i].CreatedAt.Before(rows[j].CreatedAt)
+		}
+		return rows[i].ID < rows[j].ID
+	})
+	total := int64(len(rows))
+	start := (query.Page - 1) * query.PageSize
+	if start > len(rows) {
+		start = len(rows)
+	}
+	end := start + query.PageSize
+	if end > len(rows) {
+		end = len(rows)
+	}
+	items := make([]api.TaskListItem, end-start)
+	copy(items, rows[start:end])
+	return api.TaskListPage{Items: items, Total: total, Page: query.Page, PageSize: query.PageSize}, nil
+}
+
 func (s *memoryStore) ListDueDeliveries(context.Context, time.Time, int) ([]api.TaskSnapshot, error) {
 	return nil, nil
 }
@@ -728,7 +809,7 @@ func submission() api.Submission {
 		IdempotencyKey: "key-1", Intent: api.Intent{Capability: "image", Model: "image-logical", Prompt: "a cat"}}
 }
 
-func mustModule[T controlPlane](t *testing.T, f *fixture, newModule func(api.Deps) (T, error)) T {
+func mustModule[T any](t *testing.T, f *fixture, newModule func(api.Deps) (T, error)) T {
 	t.Helper()
 	svc, err := newModule(f.deps)
 	if err != nil {
@@ -1545,5 +1626,96 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 		if svc.TypeForCapability("custom") != "" {
 			t.Fatal("unknown capability received a fabricated task type")
 		}
+	})
+}
+
+// RunOverview executes the admin overview read-axis suite separately from the
+// user-face ControlPlane seam. It drives the platform-wide task counts and the
+// non-terminal snapshot reads; the two submit methods are used only to build
+// the in-memory fixture rows. The public read contract stays api.AdminOverviewReader.
+func RunOverview[T overviewSeam](t *testing.T, newModule func(api.Deps) (T, error)) {
+	t.Helper()
+	ctx := context.Background()
+
+	t.Run("overview_counts_and_queue_snapshot", func(t *testing.T) {
+		f := newFixture()
+		svc := mustModule(t, f, newModule)
+		userPrincipal := func(userID string) api.Principal {
+			return api.Principal{UserID: userID, OwnerKind: "user", Actor: "user", Capabilities: []string{"write"}}
+		}
+		seq := 0
+		submit := func(userID, status string) api.Handle {
+			t.Helper()
+			seq++
+			f.now = f.now.Add(time.Second)
+			sub := submission()
+			sub.IdempotencyKey = fmt.Sprintf("overview-key-%d", seq)
+			f.preparer.hasPrepared = true
+			f.preparer.prepared = defaultPrepared()
+			handle, err := svc.SubmitForPrincipal(ctx, userPrincipal(userID), sub)
+			if err != nil {
+				t.Fatalf("submit %d: %v", seq, err)
+			}
+			if status != "" {
+				f.store.setStatus(handle.TaskID, status, status)
+			}
+			return handle
+		}
+		hQueued := submit("user-1", "")
+		hRunning := submit("user-1", "running")
+		hFailed := submit("user-1", "failed")
+		hSucceeded := submit("user-1", "succeeded")
+		hCanceled := submit("user-1", "canceled")
+
+		// A control lease is internal control work and must stay out of the
+		// overview counts and the non-terminal snapshot.
+		controlPrepared := defaultPrepared()
+		controlPrepared.Unbilled = true
+		controlPrepared.ChargeMicrocredits = 0
+		controlPrepared.MultiplierBPS = 0
+		controlPrepared.Reserve = api.ReserveSnapshot{}
+		f.preparer.hasPrepared = true
+		f.preparer.prepared = controlPrepared
+		controlSub := submission()
+		controlSub.IdempotencyKey = "overview-control"
+		if _, err := svc.SubmitControlLease(ctx, principal(), controlSub); err != nil {
+			t.Fatalf("control lease: %v", err)
+		}
+
+		counts, err := svc.TaskCounts(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if counts.Total != 5 || counts.Queued != 1 || counts.Running != 1 || counts.Succeeded != 1 ||
+			counts.Failed != 1 || counts.Canceled != 1 {
+			t.Fatalf("counts = %+v", counts)
+		}
+
+		// The snapshot holds only the two non-terminal paid tasks, oldest first.
+		page, err := svc.QueuedTasks(ctx, api.AdminQueueQuery{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page.Total != 2 || len(page.Items) != 2 || page.Page != 1 || page.PageSize != api.DefaultTaskPageSize {
+			t.Fatalf("queue snapshot total=%d page=%d size=%d items=%d", page.Total, page.Page, page.PageSize, len(page.Items))
+		}
+		if page.Items[0].ID != hQueued.TaskID || page.Items[1].ID != hRunning.TaskID {
+			t.Fatalf("queue order = %+v", page.Items)
+		}
+
+		page, err = svc.QueuedTasks(ctx, api.AdminQueueQuery{Page: 1, PageSize: 1})
+		if err != nil || page.Total != 2 || len(page.Items) != 1 || page.Items[0].ID != hQueued.TaskID {
+			t.Fatalf("queue page size 1 = %+v err=%v", page, err)
+		}
+		page, err = svc.QueuedTasks(ctx, api.AdminQueueQuery{Page: 2, PageSize: 1})
+		if err != nil || len(page.Items) != 1 || page.Items[0].ID != hRunning.TaskID {
+			t.Fatalf("queue page 2 = %+v err=%v", page, err)
+		}
+		if _, err := svc.QueuedTasks(ctx, api.AdminQueueQuery{PageSize: api.MaxTaskPageSize + 1}); !errors.Is(err, api.ErrInvalid) {
+			t.Fatalf("invalid queue query err=%v", err)
+		}
+		_ = hFailed
+		_ = hSucceeded
+		_ = hCanceled
 	})
 }

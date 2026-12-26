@@ -135,6 +135,16 @@ type Store interface {
 	// row by userID, never trusts an owner from the query and returns an empty,
 	// non-nil Items slice on an empty page.
 	ListTasks(ctx context.Context, userID string, query TaskListQuery) (TaskListPage, error)
+	// AdminTaskCounts returns the platform-wide status buckets of generation
+	// tasks for the admin overview. Unbilled control-lease tasks are excluded
+	// the same way ActiveCount excludes them. The read joins no other
+	// capability's table and writes nothing.
+	AdminTaskCounts(ctx context.Context) (AdminTaskCounts, error)
+	// ListQueuedTasks returns one page of the current non-terminal
+	// (queued/running) tasks, global scope, oldest first, plus the total
+	// non-terminal count. It excludes unbilled control leases the same way
+	// ActiveCount does; there is no owner predicate here.
+	ListQueuedTasks(ctx context.Context, query AdminQueueQuery) (TaskListPage, error)
 	// ListTaskLogs returns one page of one task's durable run log, newest
 	// first with the stable id tie-breaker, plus the total row count for that
 	// task. Like ReadTask it is not owner-scoped: the capability's log facade

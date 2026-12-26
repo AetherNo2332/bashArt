@@ -37,6 +37,9 @@ type (
 	Usage                     = api.Usage
 	AdminTaskQuery            = api.AdminTaskQuery
 	AdminUserTaskReader       = api.AdminUserTaskReader
+	AdminTaskCounts           = api.AdminTaskCounts
+	AdminQueueQuery           = api.AdminQueueQuery
+	AdminOverviewReader       = api.AdminOverviewReader
 	TaskPolicy                = api.TaskPolicy
 	MediaRecoveryRequest      = api.MediaRecoveryRequest
 	MediaRecoveryResult       = api.MediaRecoveryResult
