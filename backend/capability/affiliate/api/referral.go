@@ -48,8 +48,8 @@ type ReferralInvitee struct {
 // ReferralInviteeQuery pages the invitee list. Page is 1-based; a zero Page or
 // PageSize is normalized to 1 / DefaultPageSize.
 type ReferralInviteeQuery struct {
-	Page     int
-	PageSize int
+	Page     int `json:"page,omitempty"`
+	PageSize int `json:"page_size,omitempty"`
 }
 
 // ReferralInviteePage is one page of invitees.

@@ -29,8 +29,8 @@ type CommissionRecord struct {
 // CommissionQuery pages the admin commission listing. Page is 1-based; a zero
 // Page or PageSize is normalized to 1 / DefaultPageSize.
 type CommissionQuery struct {
-	Page     int
-	PageSize int
+	Page     int `json:"page,omitempty"`
+	PageSize int `json:"page_size,omitempty"`
 }
 
 // CommissionPage is one page of commission records.
