@@ -671,8 +671,8 @@ func TestResolveURL_WireExpiresAt(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("code = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), `"ExpiresAt":null`) {
-		t.Fatalf("body = %s, want ExpiresAt null", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), `"expires_at":null`) {
+		t.Fatalf("body = %s, want expires_at null", rec.Body.String())
 	}
 
 	// Signed URL: non-nil expiry encodes as its RFC3339 timestamp.

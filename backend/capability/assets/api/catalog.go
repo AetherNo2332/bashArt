@@ -40,59 +40,59 @@ type AssetCatalog interface {
 // is one of SortCreatedAtDesc (default), SortCreatedAtAsc, SortNameAsc or
 // SortNameDesc. Page defaults to 1 and PageSize to 20, clamped to 1..100.
 type AssetFolderFilter struct {
-	OwnerUserID string
-	ParentID    string
-	RootOnly    bool
-	Keyword     string
-	Sort        string
-	Page        int
-	PageSize    int
+	OwnerUserID string `json:"owner_user_id,omitempty"`
+	ParentID    string `json:"parent_id,omitempty"`
+	RootOnly    bool   `json:"root_only,omitempty"`
+	Keyword     string `json:"keyword,omitempty"`
+	Sort        string `json:"sort,omitempty"`
+	Page        int    `json:"page,omitempty"`
+	PageSize    int    `json:"page_size,omitempty"`
 }
 
 // AssetFolderPage is one page of the owner's catalog folders plus its total.
 type AssetFolderPage struct {
-	Items    []AssetFolder
-	Total    int64
-	Page     int
-	PageSize int
+	Items    []AssetFolder `json:"items"`
+	Total    int64         `json:"total"`
+	Page     int           `json:"page"`
+	PageSize int           `json:"page_size"`
 }
 
 // Asset is one catalog entry.
 type Asset struct {
-	ID          string
-	OwnerUserID string
-	FolderID    string
-	Name        string
-	Kind        string
-	Status      string
-	CreatedAt   time.Time
+	ID          string    `json:"id"`
+	OwnerUserID string    `json:"owner_user_id"`
+	FolderID    string    `json:"folder_id"`
+	Name        string    `json:"name"`
+	Kind        string    `json:"kind"`
+	Status      string    `json:"status"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 // AssetVersion binds one asset version to the resource that stores its bytes.
 type AssetVersion struct {
-	ID              string
-	AssetID         string
-	Version         int32
-	ResourceID      string
-	CreatedAt       time.Time
-	Representations []AssetRepresentation
+	ID              string                `json:"id"`
+	AssetID         string                `json:"asset_id"`
+	Version         int32                 `json:"version"`
+	ResourceID      string                `json:"resource_id"`
+	CreatedAt       time.Time             `json:"created_at"`
+	Representations []AssetRepresentation `json:"representations"`
 }
 
 // AssetRepresentation is one derivative (thumbnail, playback, preview) of a
 // version, each pointing at its own resource.
 type AssetRepresentation struct {
-	ID             string
-	AssetVersionID string
-	Kind           string
-	ResourceID     string
-	CreatedAt      time.Time
+	ID             string    `json:"id"`
+	AssetVersionID string    `json:"asset_version_id"`
+	Kind           string    `json:"kind"`
+	ResourceID     string    `json:"resource_id"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 // AssetFolder is one node of the catalog tree.
 type AssetFolder struct {
-	ID          string
-	OwnerUserID string
-	ParentID    string
-	Name        string
-	CreatedAt   time.Time
+	ID          string    `json:"id"`
+	OwnerUserID string    `json:"owner_user_id"`
+	ParentID    string    `json:"parent_id"`
+	Name        string    `json:"name"`
+	CreatedAt   time.Time `json:"created_at"`
 }

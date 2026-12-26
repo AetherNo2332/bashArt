@@ -23,55 +23,55 @@ const (
 // secret access key never leaves the capability; only whether a credential is
 // configured is reported.
 type UserOSSConfig struct {
-	Provider             string
-	Enabled              bool
-	Bucket               string
-	Endpoint             string
-	Region               string
-	PathPrefix           string
-	PublicBaseURL        string
-	CDNBaseURL           string
-	S3Preset             string
-	PathStyle            bool
-	CredentialConfigured bool
-	LocationID           string
-	Version              int32
-	CreatedAt            time.Time
+	Provider             string    `json:"provider"`
+	Enabled              bool      `json:"enabled"`
+	Bucket               string    `json:"bucket"`
+	Endpoint             string    `json:"endpoint"`
+	Region               string    `json:"region"`
+	PathPrefix           string    `json:"path_prefix"`
+	PublicBaseURL        string    `json:"public_base_url"`
+	CDNBaseURL           string    `json:"cdn_base_url"`
+	S3Preset             string    `json:"s3_preset"`
+	PathStyle            bool      `json:"path_style"`
+	CredentialConfigured bool      `json:"credential_configured"`
+	LocationID           string    `json:"location_id"`
+	Version              int32     `json:"version"`
+	CreatedAt            time.Time `json:"created_at"`
 }
 
 // UserOSSVersionMeta is the non-secret history record of one saved revision.
 type UserOSSVersionMeta struct {
-	Version    int32
-	Provider   string
-	Enabled    bool
-	LocationID string
-	CreatedAt  time.Time
+	Version    int32     `json:"version"`
+	Provider   string    `json:"provider"`
+	Enabled    bool      `json:"enabled"`
+	LocationID string    `json:"location_id"`
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 // UserOSSSettingsView is the current effective masked config plus the revision
 // history. Config is nil when the user never saved a setting.
 type UserOSSSettingsView struct {
-	Config  *UserOSSConfig
-	History []UserOSSVersionMeta
+	Config  *UserOSSConfig        `json:"config"`
+	History []UserOSSVersionMeta `json:"history"`
 }
 
 // SaveUserOSSRequest is the user OSS save body. AccessKeyID/SecretAccessKey are
 // the credentials to seal; leaving both empty preserves the sealed credential
 // carried by the latest revision. SessionToken is an optional STS token.
 type SaveUserOSSRequest struct {
-	Provider        string
-	Enabled         bool
-	Bucket          string
-	Endpoint        string
-	Region          string
-	PathPrefix      string
-	PublicBaseURL   string
-	CDNBaseURL      string
-	S3Preset        string
-	PathStyle       bool
-	AccessKeyID     string
-	SecretAccessKey string
-	SessionToken    string
+	Provider        string `json:"provider"`
+	Enabled         bool   `json:"enabled"`
+	Bucket          string `json:"bucket"`
+	Endpoint        string `json:"endpoint"`
+	Region          string `json:"region"`
+	PathPrefix      string `json:"path_prefix"`
+	PublicBaseURL   string `json:"public_base_url"`
+	CDNBaseURL      string `json:"cdn_base_url"`
+	S3Preset        string `json:"s3_preset"`
+	PathStyle       bool   `json:"path_style"`
+	AccessKeyID     string `json:"access_key_id"`
+	SecretAccessKey string `json:"secret_access_key"`
+	SessionToken    string `json:"session_token"`
 }
 
 // UserOSSTestResult is the connectivity self-check verdict of the saved config.
@@ -79,10 +79,10 @@ type SaveUserOSSRequest struct {
 // StorageProbeCredentialsInvalid / ...); a backing-store failure surfaces as a
 // classified error, not an OK=false result.
 type UserOSSTestResult struct {
-	OK       bool
-	Message  string
-	Reason   string
-	TestedAt time.Time
+	OK       bool      `json:"ok"`
+	Message  string    `json:"message"`
+	Reason   string    `json:"reason"`
+	TestedAt time.Time `json:"tested_at"`
 }
 
 // UserOSSSetting is the persisted append-only version row. Each save inserts a

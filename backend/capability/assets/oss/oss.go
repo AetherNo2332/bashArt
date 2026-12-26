@@ -160,7 +160,7 @@ func (m *Module) Save(ctx context.Context, userID string, req api.SaveUserOSSReq
 		OwnerID:        userID,
 		Provider:       req.Provider,
 		LocationDigest: digest,
-		ValueJSON:      string(valueDoc),
+		ValueJSON:      json.RawMessage(valueDoc),
 		Bucket:         req.Bucket,
 		Endpoint:       req.Endpoint,
 		PublicBaseURL:  req.PublicBaseURL,

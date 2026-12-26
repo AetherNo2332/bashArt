@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
@@ -56,7 +57,7 @@ type UpsertLocationRequest struct {
 	OwnerID           string
 	Provider          string
 	LocationDigest    string
-	ValueJSON         string
+	ValueJSON         json.RawMessage
 	Bucket            string
 	Endpoint          string
 	PublicBaseURL     string

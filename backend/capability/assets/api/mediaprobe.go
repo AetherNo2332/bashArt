@@ -9,12 +9,12 @@ type MediaProber interface {
 
 // ProbeInfo is the media verdict the probe subpackage returns.
 type ProbeInfo struct {
-	Container      string
-	VideoCodec     string
-	AudioCodec     string
-	Width          int
-	Height         int
-	DurationMillis int64
-	FastStart      bool
-	NeedsTranscode bool
+	Container      string `json:"container"`
+	VideoCodec     string `json:"video_codec"`
+	AudioCodec     string `json:"audio_codec"`
+	Width          int    `json:"width"`
+	Height         int    `json:"height"`
+	DurationMillis int64  `json:"duration_millis"`
+	FastStart      bool   `json:"fast_start"`
+	NeedsTranscode bool   `json:"needs_transcode"`
 }

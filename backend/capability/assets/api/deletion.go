@@ -6,9 +6,9 @@ package api
 // restore call. Outcome is one of the Outcome* constants; Reason is a stable
 // machine-readable cause code ("" for a plain success).
 type ResourceOutcome struct {
-	ResourceID string
-	Outcome    string
-	Reason     string
+	ResourceID string `json:"resource_id"`
+	Outcome    string `json:"outcome"`
+	Reason     string `json:"reason"`
 }
 
 // Outcome values of ResourceOutcome.Outcome.
@@ -42,17 +42,17 @@ const (
 // existing). Outcomes classifies every requested id (deleted / failed /
 // referenced / not_found) with a stable reason, in request order.
 type DeleteResult struct {
-	Deleted    []string
-	Failed     []string
-	Referenced []string
-	NotFound   []string
-	Outcomes   []ResourceOutcome
+	Deleted    []string          `json:"deleted"`
+	Failed     []string          `json:"failed"`
+	Referenced []string          `json:"referenced"`
+	NotFound   []string          `json:"not_found"`
+	Outcomes   []ResourceOutcome `json:"outcomes"`
 	// References carries the consumer detail for the resources that stayed
 	// referenced (kind/id/title), capped and totaled by the HTTP surface.
-	References []ResourceReference
+	References []ResourceReference `json:"references"`
 	// ReferenceTotal is the full count of reference details before the wire
 	// cap; the surface keeps the first four for the summary.
-	ReferenceTotal int
+	ReferenceTotal int `json:"reference_total"`
 }
 
 // TrashResult is the classified outcome of moving resources into the recycle
@@ -62,11 +62,11 @@ type DeleteResult struct {
 // lists missing or foreign ids. Outcomes classifies every requested id in
 // request order.
 type TrashResult struct {
-	Trashed    []string
-	Failed     []string
-	Referenced []string
-	NotFound   []string
-	Outcomes   []ResourceOutcome
+	Trashed    []string          `json:"trashed"`
+	Failed     []string          `json:"failed"`
+	Referenced []string          `json:"referenced"`
+	NotFound   []string          `json:"not_found"`
+	Outcomes   []ResourceOutcome `json:"outcomes"`
 }
 
 // RestoreResult is the classified outcome of restoring resources from the
@@ -76,10 +76,10 @@ type TrashResult struct {
 // missing or foreign ids. Outcomes classifies every requested id in request
 // order.
 type RestoreResult struct {
-	Restored []string
-	Failed   []string
-	NotFound []string
-	Outcomes []ResourceOutcome
+	Restored []string          `json:"restored"`
+	Failed   []string          `json:"failed"`
+	NotFound []string          `json:"not_found"`
+	Outcomes []ResourceOutcome `json:"outcomes"`
 }
 
 // ResourceReference is one durable consumer binding or catalog reference of a
@@ -87,8 +87,8 @@ type RestoreResult struct {
 // asset name when the catalog owns the reference; it is empty when only the
 // external RefChecker knows about the reference (no title is fabricated).
 type ResourceReference struct {
-	ResourceID string
-	Kind       string
-	ID         string
-	Title      string
+	ResourceID string `json:"resource_id"`
+	Kind       string `json:"kind"`
+	ID         string `json:"id"`
+	Title      string `json:"title"`
 }

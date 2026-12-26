@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -337,7 +338,7 @@ func TestLocations_SQLiteSnapshotFacts(t *testing.T) {
 		CDNAuthMode:       "public",
 		RequireCDN:        true,
 		AllowPrivateProxy: true,
-		ValueJSON:         `{"credentials":"enc:v1:abcdef","region":"cn-east-1","s3_preset":"r2","path_style":true,"path_prefix":"assets/","cdn_auth_mode":"public","require_cdn":true,"allow_private_proxy":true}`,
+		ValueJSON:         json.RawMessage(`{"credentials":"enc:v1:abcdef","region":"cn-east-1","s3_preset":"r2","path_style":true,"path_prefix":"assets/","cdn_auth_mode":"public","require_cdn":true,"allow_private_proxy":true}`),
 	})
 	if err != nil {
 		t.Fatalf("upsert snapshot: %v", err)

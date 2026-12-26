@@ -2157,8 +2157,8 @@ type locationValueDoc struct {
 // is assembled from those fields.
 func encodeLocationValue(req api.UpsertLocationRequest) (string, error) {
 	var doc locationValueDoc
-	if strings.TrimSpace(req.ValueJSON) != "" {
-		if err := json.Unmarshal([]byte(req.ValueJSON), &doc); err != nil {
+	if len(req.ValueJSON) != 0 {
+		if err := json.Unmarshal(req.ValueJSON, &doc); err != nil {
 			return "", fmt.Errorf("%w: value_json is not a JSON snapshot", api.ErrInvalidInput)
 		}
 	}

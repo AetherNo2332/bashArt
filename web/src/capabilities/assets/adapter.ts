@@ -10,8 +10,8 @@
  * - 会话 Cookie 由 HttpOnly 头维持，所有请求 `credentials: 'include'`；
  * - AbortSignal 原样透传给注入的 fetch 实现，取消语义保留。
  *
- * wire 风险：后端 api DTO 缺 json tag，响应嵌套对象为 PascalCase（见 `contracts.ts`）；
- * 适配器按该现状解析，后端补 tag 后需同步映射。
+ * wire 口径：后端对外 DTO 已声明 snake_case json tag，生成物类型见 `generated/contracts.ts`、
+ * 手写层别名与投影见 `contracts.ts`；seam 端口 DTO 仍由前端手写投影镜像。
  */
 
 import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/http'

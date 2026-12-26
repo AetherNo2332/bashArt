@@ -112,7 +112,7 @@ func TestUserOSS_PUTPreservesBlankCredentials(t *testing.T) {
 	handler := newLibraryHandler(t, services)
 
 	// A blank credential pair means "keep the previously sealed credential".
-	body := `{"Provider":"aliyun","Enabled":true,"Bucket":"new-bucket","Endpoint":"https://oss.example.com","Region":"","PathPrefix":"","PublicBaseURL":"","CDNBaseURL":"","S3Preset":"","PathStyle":false,"AccessKeyID":"","SecretAccessKey":"","SessionToken":""}`
+	body := `{"provider":"aliyun","enabled":true,"bucket":"new-bucket","endpoint":"https://oss.example.com","region":"","path_prefix":"","public_base_url":"","cdn_base_url":"","s3_preset":"","path_style":false,"access_key_id":"","secret_access_key":"","session_token":""}`
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, libraryRequest(http.MethodPut, "/assets/settings/oss", body))
 	if rec.Code != http.StatusOK {

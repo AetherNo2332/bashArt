@@ -1056,7 +1056,7 @@ func reconcilePlatformLocation(ctx context.Context, locations assetsapi.Location
 		CDNAuthMode:       runtime.CDNAuthMode,
 		RequireCDN:        runtime.RequireCDN,
 		AllowPrivateProxy: runtime.AllowPrivateProxy,
-		ValueJSON:         "{}",
+		ValueJSON:         json.RawMessage("{}"),
 	}
 	row, err := locations.UpsertLocation(ctx, first)
 	if err != nil {
@@ -1075,7 +1075,7 @@ func reconcilePlatformLocation(ctx context.Context, locations assetsapi.Location
 		return err
 	}
 	second := first
-	second.ValueJSON = string(valueJSON)
+	second.ValueJSON = json.RawMessage(valueJSON)
 	if _, err := locations.UpsertLocation(ctx, second); err != nil {
 		return err
 	}

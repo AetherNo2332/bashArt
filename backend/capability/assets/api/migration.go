@@ -12,43 +12,43 @@ import (
 // another. The resource binding switches only on a successful job; a failed
 // job keeps the source binding and records the classified cause.
 type MigrationJob struct {
-	ID               string
-	ResourceID       string
-	UserID           string
-	SourceLocationID string
-	TargetLocationID string
-	SourceObjectKey  string
-	TargetObjectKey  string
+	ID               string    `json:"id"`
+	ResourceID       string    `json:"resource_id"`
+	UserID           string    `json:"user_id"`
+	SourceLocationID string    `json:"source_location_id"`
+	TargetLocationID string    `json:"target_location_id"`
+	SourceObjectKey  string    `json:"source_object_key"`
+	TargetObjectKey  string    `json:"target_object_key"`
 	// Status is one of "pending", "running", "succeeded", "failed".
-	Status         string
-	Attempts       int
-	LastError      string
-	LastErrorCode  string
-	LeaseOwner     string
-	LeaseExpiresAt time.Time
-	NextAttemptAt  time.Time
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	CompletedAt    time.Time
+	Status         string    `json:"status"`
+	Attempts       int       `json:"attempts"`
+	LastError      string    `json:"last_error"`
+	LastErrorCode  string    `json:"last_error_code"`
+	LeaseOwner     string    `json:"lease_owner"`
+	LeaseExpiresAt time.Time `json:"lease_expires_at"`
+	NextAttemptAt  time.Time `json:"next_attempt_at"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+	CompletedAt    time.Time `json:"completed_at"`
 }
 
 // MigrationFilter narrows the migration job listing. Empty fields match every
 // job. Page defaults to 1 and PageSize to 20, clamped by the store adapter.
 type MigrationFilter struct {
-	Status           string
-	ResourceID       string
-	SourceLocationID string
-	TargetLocationID string
-	Page             int
-	PageSize         int
+	Status           string `json:"status,omitempty"`
+	ResourceID       string `json:"resource_id,omitempty"`
+	SourceLocationID string `json:"source_location_id,omitempty"`
+	TargetLocationID string `json:"target_location_id,omitempty"`
+	Page             int    `json:"page,omitempty"`
+	PageSize         int    `json:"page_size,omitempty"`
 }
 
 // MigrationPage is one page of migration jobs plus its total.
 type MigrationPage struct {
-	Items    []MigrationJob
-	Total    int64
-	Page     int
-	PageSize int
+	Items    []MigrationJob `json:"items"`
+	Total    int64          `json:"total"`
+	Page     int            `json:"page"`
+	PageSize int            `json:"page_size"`
 }
 
 // MigrationAdmin is the storage-migration operational surface: one ability axis

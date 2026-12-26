@@ -62,16 +62,16 @@ type AdminResources interface {
 // is false. The probe object is removed on every path, so no test residue
 // persists in the backing store.
 type StorageProbeResult struct {
-	OK       bool
-	Message  string
-	TestedAt time.Time
-	Digest   string
-	Bytes    int64
+	OK       bool      `json:"ok"`
+	Message  string    `json:"message"`
+	TestedAt time.Time `json:"tested_at"`
+	Digest   string    `json:"digest"`
+	Bytes    int64     `json:"bytes"`
 	// Reason is the machine-readable verdict: StorageProbeOK on a successful
 	// round-trip or StorageProbeReadBackMismatch when the read-back bytes
 	// differed from the sample. A failed backing store returns a classified
 	// error (ErrStorageConnectionFailed), not an OK=false result.
-	Reason string
+	Reason string `json:"reason"`
 }
 
 // Resource listing state values accepted by AdminResourceFilter.State.
@@ -112,29 +112,29 @@ const (
 // canvas. Sort is one of the Sort* constants (empty means SortCreatedAtDesc).
 // Page defaults to 1 and PageSize to 20, clamped to 1..100.
 type AdminResourceFilter struct {
-	UserID   string
-	Keyword  string
-	Kind     string
-	Location string // "local" | "object_storage" | ""
-	State    string // "" | ResourceStateActive | ResourceStateTrashed
+	UserID   string `json:"user_id,omitempty"`
+	Keyword  string `json:"keyword,omitempty"`
+	Kind     string `json:"kind,omitempty"`
+	Location string `json:"location,omitempty"` // "local" | "object_storage" | ""
+	State    string `json:"state,omitempty"`   // "" | ResourceStateActive | ResourceStateTrashed
 	// Provider / Bucket narrow by the placement fact derived from the bound
 	// storage_locations snapshot; an unbound row keeps its frozen facts as a
 	// legacy fallback. Empty matches everything. Status is one of the
 	// ResourceStatus* constants.
-	Provider string
-	Bucket   string
-	Status   string
-	Scopes   []ResourceScope
-	Sort     string
-	Page     int // default 1
-	PageSize int // default 20, clamp 1..100
+	Provider string          `json:"provider,omitempty"`
+	Bucket   string          `json:"bucket,omitempty"`
+	Status   string          `json:"status,omitempty"`
+	Scopes   []ResourceScope `json:"scopes,omitempty"`
+	Sort     string          `json:"sort,omitempty"`
+	Page     int             `json:"page,omitempty"`     // default 1
+	PageSize int             `json:"page_size,omitempty"` // default 20, clamp 1..100
 
 	// UserQuery is the free-text account search term. The capability resolves it
 	// through the injected directory port into UserIDs (user_id IN (...)); an
 	// empty query matches every account. UserIDs is the resolved id list the
 	// store filters on; callers only set UserQuery.
-	UserQuery string
-	UserIDs   []string
+	UserQuery string   `json:"user_query,omitempty"`
+	UserIDs   []string `json:"user_ids,omitempty"`
 }
 
 // AdminResourceItem is one listed resource row plus the read-time display-name
@@ -142,15 +142,15 @@ type AdminResourceFilter struct {
 // account is unknown; it never falls back to a fabricated name.
 type AdminResourceItem struct {
 	Resource
-	UserName string
+	UserName string `json:"user_name,omitempty"`
 }
 
 // AdminResourcePage is one page of the admin resource listing plus its totals.
 type AdminResourcePage struct {
-	Items    []AdminResourceItem
-	Total    int64
-	Page     int
-	PageSize int
+	Items    []AdminResourceItem `json:"items"`
+	Total    int64               `json:"total"`
+	Page     int                 `json:"page"`
+	PageSize int                 `json:"page_size"`
 }
 
 // AdminStorageStats is the aggregate storage read model for the admin surface.
@@ -165,37 +165,37 @@ type AdminResourcePage struct {
 //     to "local" when the location is local and "remote" otherwise, per the
 //     read-model derivation below.
 type AdminStorageStats struct {
-	TotalResources   int64
-	TotalStoredBytes int64
-	ByKind           []AdminResourceStat // Key = kind
-	ByLocation       []AdminResourceStat // Key = storage_location
+	TotalResources   int64                `json:"total_resources"`
+	TotalStoredBytes int64                `json:"total_stored_bytes"`
+	ByKind           []AdminResourceStat  `json:"by_kind"` // Key = kind
+	ByLocation       []AdminResourceStat  `json:"by_location"` // Key = storage_location
 	// ByProvider groups by the snapshot-derived provider (facts are the legacy
 	// fallback for unbound rows); an empty provider degrades to
 	// "local"/"remote" from the recorded location. It remains a read-model
 	// derivation, not a provider registry.
-	ByProvider []AdminResourceStat
+	ByProvider []AdminResourceStat `json:"by_provider"`
 	// ReadyCount mirrors ReadyResources (the ready-status head count).
-	ReadyCount         int64
-	LogicalBytes       int64
-	PhysicalBytes      int64
-	LocalBytes         int64
-	RemoteBytes        int64
-	ReadyResources     int64
-	UploadingResources int64
-	BlockedResources   int64
-	Offload            OffloadSummary
-	Deletion           DeletionSummary
+	ReadyCount         int64           `json:"ready_count"`
+	LogicalBytes       int64           `json:"logical_bytes"`
+	PhysicalBytes      int64           `json:"physical_bytes"`
+	LocalBytes         int64           `json:"local_bytes"`
+	RemoteBytes        int64           `json:"remote_bytes"`
+	ReadyResources     int64           `json:"ready_resources"`
+	UploadingResources int64          `json:"uploading_resources"`
+	BlockedResources   int64          `json:"blocked_resources"`
+	Offload            OffloadSummary  `json:"offload"`
+	Deletion           DeletionSummary `json:"deletion"`
 	// PendingOffload / FailedDeletion are kept as legacy wire aliases of the
 	// offload/deletion summaries.
-	PendingOffload int64
-	FailedDeletion int64
+	PendingOffload int64 `json:"pending_offload"`
+	FailedDeletion int64 `json:"failed_deletion"`
 }
 
 // AdminResourceStat is one group of the breakdown: a kind or a storage location.
 type AdminResourceStat struct {
-	Key         string
-	Resources   int64
-	StoredBytes int64
+	Key         string `json:"key"`
+	Resources   int64  `json:"resources"`
+	StoredBytes int64  `json:"stored_bytes"`
 }
 
 // AdminUserStorageUsage is the read-only per-user storage usage the admin
@@ -229,27 +229,27 @@ type AdminStorageUsageReader interface {
 // other values are the outbox row statuses (pending/failed/done/removed). Page
 // defaults to 1 and PageSize to 20, clamped to 1..100.
 type JobFilter struct {
-	Status   string
-	Page     int
-	PageSize int
+	Status   string `json:"status,omitempty"`
+	Page     int    `json:"page,omitempty"`
+	PageSize int    `json:"page_size,omitempty"`
 }
 
 // OffloadSummary is the offload-outbox read model: pending/failed counts, the
 // pending bytes still occupying local disk, the oldest pending job and the last
 // recorded failure cause.
 type OffloadSummary struct {
-	Pending       int64
-	Failed        int64
-	PendingBytes  int64
-	OldestPending string
-	LastErrorCode string
+	Pending       int64  `json:"pending"`
+	Failed        int64  `json:"failed"`
+	PendingBytes  int64  `json:"pending_bytes"`
+	OldestPending string `json:"oldest_pending"`
+	LastErrorCode string `json:"last_error_code"`
 }
 
 // DeletionSummary is the deletion-outbox read model: pending/failed counts, the
 // oldest pending job and the last recorded failure cause.
 type DeletionSummary struct {
-	Pending       int64
-	Failed        int64
-	OldestPending string
-	LastErrorCode string
+	Pending       int64  `json:"pending"`
+	Failed        int64  `json:"failed"`
+	OldestPending string `json:"oldest_pending"`
+	LastErrorCode string `json:"last_error_code"`
 }

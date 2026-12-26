@@ -107,6 +107,9 @@ type ChunkRequest struct {
 // PartSizes is the byte length of each received part (keyed by index), so a
 // re-upload of one index replaces its previous length: ReceivedBytes always
 // equals the sum of the lengths currently stored.
+// ChunkState keeps the session part sizes as an index-keyed map; the generator
+// only emits string-keyed maps, so this session state stays a hand-mirrored
+// seam projection rather than a generated artifact DTO.
 type ChunkState struct {
 	SessionID     string
 	UserID        string
@@ -124,13 +127,13 @@ type ChunkState struct {
 // storagequota port. UploadKey binds it to the upload it was made for; the
 // registration path consumes the reservation when the bytes are committed.
 type Reservation struct {
-	ID        string
-	UserID    string
-	UploadKey string
-	Size      int64
-	Day       string
-	ExpiresAt time.Time
-	CreatedAt time.Time
+	ID        string    `json:"id"`
+	UserID    string    `json:"user_id"`
+	UploadKey string    `json:"upload_key"`
+	Size      int64     `json:"size"`
+	Day       string    `json:"day"`
+	ExpiresAt time.Time `json:"expires_at"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // ResolvedURL is one read URL and the instant it stops working. ExpiresAt is
@@ -138,6 +141,6 @@ type Reservation struct {
 // signing token and no expiry); a signed URL carries the non-nil instant it
 // stops working.
 type ResolvedURL struct {
-	URL       string
-	ExpiresAt *time.Time
+	URL       string     `json:"url"`
+	ExpiresAt *time.Time `json:"expires_at"`
 }
