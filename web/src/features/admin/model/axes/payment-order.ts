@@ -27,7 +27,6 @@ export interface PaymentOrderPorts {
   listPayments(query?: AdminPaymentOrderQuery): Promise<AdminListPage<AdminRow>>
   listPaymentReconciliations(query?: AdminPaymentReconciliationQuery): Promise<AdminListPage<AdminRow>>
   listPaymentReconciliationItems(runId: string, query?: AdminPaymentReconciliationItemQuery): Promise<AdminListPage<AdminRow>>
-  exportPaymentReconciliationCsv(day: string, signal?: AbortSignal): Promise<Blob>
   exportPaymentOrdersCsv(signal?: AbortSignal): Promise<Blob>
   exportPaymentRunsCsv(signal?: AbortSignal): Promise<Blob>
   exportPaymentItemsCsv(runId: string, signal?: AbortSignal): Promise<Blob>

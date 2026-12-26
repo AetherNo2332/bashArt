@@ -12,7 +12,6 @@ import type {
   PaymentOrder,
   PaymentProductAdminPort,
   PaymentProductWritePort,
-  PaymentReconciliationPort,
   PaymentSettings,
   PaymentSettingsPort,
   PaymentSettingsWrite,
@@ -64,7 +63,7 @@ type AdminPaymentChannelCapabilities = AdminPaymentChannelCatalog['capabilities'
  *   `GET /payment/admin/reconciliations/{run_id}/items`、`GET /payment/admin/products`；
  *   域 query 映射为后端真实筛选项（含 `page` / `page_size`），空值不下发，
  *   不伪造后端没有的筛选；
- * - 导出轴：按日对账 CSV（legacy `export?day=`）与三条 `export.csv`；
+ * - 导出轴：订单 / 已存对账批次 / 对账明细三条 `export.csv`；
  * - 写轴：`POST /payment/admin/reconciliations`（手动对账）、
  *   `POST /payment/admin/orders/{id}/query|close`（查单 / 关单）。
  *
@@ -78,7 +77,7 @@ type AdminPaymentChannelCapabilities = AdminPaymentChannelCatalog['capabilities'
  * - 写轴：分类化失败转为可判别回执 `{ok:false, kind, message, status, code}`；
  *   成功回执只携带后端真实返回的对账报告 / 订单视图。
  */
-export type PaymentAdminCapability = Pick<PaymentReconciliationPort, 'exportCsv'> &
+export type PaymentAdminCapability =
   Pick<PaymentAdminReadPort, 'listOrders' | 'listReconciliations' | 'listReconciliationItems'> &
   PaymentAdminExportPort &
   PaymentAdminWritePort &
@@ -403,10 +402,6 @@ export function createPaymentAdminPorts(
     },
 
     // 导出轴：分类化失败原样上抛（保留 kind / status / code / message），不吞成 null。
-    async exportPaymentReconciliationCsv(day: string, signal?: AbortSignal): Promise<Blob> {
-      return payment.exportCsv(day, signal)
-    },
-
     async exportPaymentOrdersCsv(signal?: AbortSignal): Promise<Blob> {
       return payment.exportOrdersCsv({}, signal)
     },

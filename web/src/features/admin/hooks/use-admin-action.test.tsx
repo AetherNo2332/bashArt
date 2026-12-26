@@ -11,7 +11,7 @@ import type { useAdminAction } from './use-admin-action'
 
 /**
  * `use-admin-action` 窄测：intent 策略分发、日期校验、端口调用 + 下载、
- * 分类化错误透传、手动对账 / 查单 / 关单写轴、null / 异常回退、重复确认与卸载 abort。
+ * 分类化错误透传、手动对账 / 查单 / 关单写轴、null / 异常回退、重复触发与卸载 abort。
  */
 
 const win = new Window({ url: 'http://localhost:5274/admin/payments' })
@@ -51,13 +51,6 @@ beforeAll(async () => {
   ;({ createUnavailableAdminPorts } = await import('../api/unavailable-ports'))
   ;({ useAdminAction: useAdminActionHook } = await import('./use-admin-action'))
 })
-
-const EXPORT_ACTION: ConfigAction = {
-  key: 'exportReconciliation',
-  labelKey: 'admin.action.exportReconciliation',
-  variant: 'outline',
-  intent: 'exportPaymentReconciliation',
-}
 
 const RECONCILE_ACTION: ConfigAction = {
   key: 'runReconciliation',
@@ -214,166 +207,8 @@ describe('useAdminAction', () => {
       expect(h.api.dialog).toBeNull()
       expect(h.api.reconcileDialog).toBeNull()
       expect(h.api.orderDialog).toBeNull()
-      act(() => h.api.triggerAction(EXPORT_ACTION))
-      expect(h.api.dialog?.intent).toBe('exportPaymentReconciliation')
     } finally {
       h.dispose()
-    }
-  })
-
-  test('触发导出动作打开日期对话框，默认昨天（T+1）', () => {
-    const h = mount({}, { now: FIXED_NOW })
-    try {
-      act(() => h.api.triggerAction(EXPORT_ACTION))
-      expect(h.api.dialog).toEqual({
-        intent: 'exportPaymentReconciliation',
-        day: '2026-12-17',
-        dayError: null,
-        recipient: '',
-        recipientError: null,
-        submitting: false,
-      })
-    } finally {
-      h.dispose()
-    }
-  })
-
-  test('空 / 非法日期在本地校验拦截，不调用端口', async () => {
-    const calls: string[] = []
-    const h = mount(
-      {
-        exportPaymentReconciliationCsv: async (day) => {
-          calls.push(day)
-          return new Blob()
-        },
-      },
-      { now: FIXED_NOW },
-    )
-    try {
-      act(() => h.api.triggerAction(EXPORT_ACTION))
-      act(() => h.api.setDialogDay(''))
-      act(() => h.api.confirmDialog())
-      expect(h.api.dialog?.dayError).toBe('empty')
-      expect(calls).toEqual([])
-
-      act(() => h.api.setDialogDay('2026-02-30'))
-      act(() => h.api.confirmDialog())
-      expect(h.api.dialog?.dayError).toBe('invalid')
-      expect(calls).toEqual([])
-      expect(h.device.downloads).toEqual([])
-    } finally {
-      h.dispose()
-    }
-  })
-
-  test('确认调用端口并触发下载，对象 URL 用后即 revoke', async () => {
-    const calls: Array<{ day: string; aborted: boolean; hasSignal: boolean }> = []
-    const blob = new Blob(['day,order\n'], { type: 'text/csv' })
-    const h = mount(
-      {
-        exportPaymentReconciliationCsv: async (day, signal) => {
-          calls.push({ day, aborted: signal?.aborted ?? false, hasSignal: signal !== undefined })
-          return blob
-        },
-      },
-      { now: FIXED_NOW },
-    )
-    try {
-      act(() => h.api.triggerAction(EXPORT_ACTION))
-      act(() => h.api.setDialogDay('2026-12-16'))
-      await runAction(() => h.api.confirmDialog())
-      expect(calls).toEqual([{ day: '2026-12-16', aborted: false, hasSignal: true }])
-      expect(h.api.dialog).toBeNull()
-      expect(h.device.downloads).toEqual([
-        { url: 'blob:fake-device/1', filename: 'reconciliation-2026-12-16.csv' },
-      ])
-      expect(h.device.activeObjectUrls.size).toBe(0)
-      expect(h.device.revokedObjectUrls).toEqual(['blob:fake-device/1'])
-      expect(h.api.notice).toEqual({
-        tone: 'info',
-        messageKey: 'admin.exportReconciliation.notice.done',
-      })
-    } finally {
-      h.dispose()
-    }
-  })
-
-  test('端口未返回真实 Blob（null）：Notice 提示不可用，不触发下载', async () => {
-    const h = mount(
-      { exportPaymentReconciliationCsv: async () => null as unknown as Blob },
-      { now: FIXED_NOW },
-    )
-    try {
-      act(() => h.api.triggerAction(EXPORT_ACTION))
-      await runAction(() => h.api.confirmDialog())
-      expect(h.api.dialog).toBeNull()
-      expect(h.device.downloads).toEqual([])
-      expect(h.device.activeObjectUrls.size).toBe(0)
-      expect(h.api.notice).toEqual({
-        tone: 'warning',
-        messageKey: 'admin.exportReconciliation.notice.unavailable',
-      })
-    } finally {
-      h.dispose()
-    }
-  })
-
-  test('端口抛 unavailable：Notice 提示不可用，不触发下载', async () => {
-    const h = mount(
-      {
-        exportPaymentReconciliationCsv: async () => {
-          throw { kind: 'unavailable', status: 503, code: 'payment.unavailable', message: '' }
-        },
-      },
-      { now: FIXED_NOW },
-    )
-    try {
-      act(() => h.api.triggerAction(EXPORT_ACTION))
-      await runAction(() => h.api.confirmDialog())
-      expect(h.api.dialog).toBeNull()
-      expect(h.device.downloads).toEqual([])
-      expect(h.api.notice).toEqual({
-        tone: 'warning',
-        messageKey: 'admin.exportReconciliation.notice.unavailable',
-      })
-    } finally {
-      h.dispose()
-    }
-  })
-
-  test('端口抛 forbidden / 网络错误：Notice 保留真实分类明细，不触发下载', async () => {
-    const cases = [
-      {
-        failure: { kind: 'forbidden', status: 403, code: 'payment.forbidden', message: 'denied' },
-        detail: 'forbidden: denied',
-      },
-      {
-        failure: { kind: 'network', status: 0, code: '', message: 'network down' },
-        detail: 'network: network down',
-      },
-    ]
-    for (const entry of cases) {
-      const h = mount(
-        {
-          exportPaymentReconciliationCsv: async () => {
-            throw entry.failure
-          },
-        },
-        { now: FIXED_NOW },
-      )
-      try {
-        act(() => h.api.triggerAction(EXPORT_ACTION))
-        await runAction(() => h.api.confirmDialog())
-        expect(h.api.dialog).toBeNull()
-        expect(h.device.downloads).toEqual([])
-        expect(h.api.notice).toEqual({
-          tone: 'danger',
-          messageKey: 'admin.exportReconciliation.notice.failed',
-          detail: entry.detail,
-        })
-      } finally {
-        h.dispose()
-      }
     }
   })
 
@@ -391,7 +226,7 @@ describe('useAdminAction', () => {
       expect(h.device.downloads).toEqual([])
       expect(h.api.notice).toEqual({
         tone: 'danger',
-        messageKey: 'admin.exportReconciliation.notice.failed',
+        messageKey: 'admin.export.notice.failed',
         detail: 'forbidden: denied',
       })
     } finally {
@@ -399,14 +234,14 @@ describe('useAdminAction', () => {
     }
   })
 
-  test('重复确认会 abort 上一次在途请求，只保留最后一次结果', async () => {
+  test('重复触发直接导出会 abort 上一次在途请求，只保留最后一次结果', async () => {
     const first = deferred<Blob>()
     const second = deferred<Blob>()
     const signals: AbortSignal[] = []
     let call = 0
     const h = mount(
       {
-        exportPaymentReconciliationCsv: async (_day, signal) => {
+        exportPaymentOrdersCsv: async (signal) => {
           if (signal) signals.push(signal)
           call += 1
           return call === 1 ? first.promise : second.promise
@@ -415,10 +250,8 @@ describe('useAdminAction', () => {
       { now: FIXED_NOW },
     )
     try {
-      act(() => h.api.triggerAction(EXPORT_ACTION))
-      act(() => h.api.confirmDialog())
-      expect(h.api.dialog?.submitting).toBe(true)
-      act(() => h.api.confirmDialog())
+      act(() => h.api.triggerAction(ORDER_EXPORT_ACTION))
+      act(() => h.api.triggerAction(ORDER_EXPORT_ACTION))
       expect(signals).toHaveLength(2)
       expect(signals[0]?.aborted).toBe(true)
       expect(signals[1]?.aborted).toBe(false)
@@ -428,26 +261,24 @@ describe('useAdminAction', () => {
         await first.promise
       })
       expect(h.device.downloads).toEqual([])
-      expect(h.api.dialog?.submitting).toBe(true)
 
       await act(async () => {
         second.resolve(new Blob(['fresh']))
         await second.promise
       })
-      expect(h.api.dialog).toBeNull()
       expect(h.device.downloads).toHaveLength(1)
-      expect(h.device.downloads[0]?.filename).toBe('reconciliation-2026-12-17.csv')
+      expect(h.device.downloads[0]?.filename).toBe('payment-orders.csv')
     } finally {
       h.dispose()
     }
   })
 
-  test('取消与卸载都会 abort 在途请求且不落下载', async () => {
+  test('卸载时 abort 在途直接导出请求，不触发下载', async () => {
     const pending = deferred<Blob>()
     const signals: AbortSignal[] = []
     const h = mount(
       {
-        exportPaymentReconciliationCsv: async (_day, signal) => {
+        exportPaymentOrdersCsv: async (signal) => {
           if (signal) signals.push(signal)
           return pending.promise
         },
@@ -455,35 +286,7 @@ describe('useAdminAction', () => {
       { now: FIXED_NOW },
     )
 
-    act(() => h.api.triggerAction(EXPORT_ACTION))
-    act(() => h.api.confirmDialog())
-    act(() => h.api.cancelDialog())
-    expect(h.api.dialog).toBeNull()
-    expect(signals[0]?.aborted).toBe(true)
-
-    await act(async () => {
-      pending.resolve(new Blob(['late']))
-      await pending.promise
-    })
-    expect(h.device.downloads).toEqual([])
-    h.dispose()
-  })
-
-  test('卸载时 abort 在途请求，不触发下载', async () => {
-    const pending = deferred<Blob>()
-    const signals: AbortSignal[] = []
-    const h = mount(
-      {
-        exportPaymentReconciliationCsv: async (_day, signal) => {
-          if (signal) signals.push(signal)
-          return pending.promise
-        },
-      },
-      { now: FIXED_NOW },
-    )
-
-    act(() => h.api.triggerAction(EXPORT_ACTION))
-    act(() => h.api.confirmDialog())
+    act(() => h.api.triggerAction(ORDER_EXPORT_ACTION))
     h.dispose()
     expect(signals[0]?.aborted).toBe(true)
 

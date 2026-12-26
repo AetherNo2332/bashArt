@@ -288,7 +288,6 @@ const messages = {
   'admin.notFound.body': '当前地址不在后台注册表中，请从顶部分类菜单进入。',
 
   // ── 动作 ────────────────────────────────────────────────────────────────
-  'admin.action.exportReconciliation': '导出对账 CSV',
   'admin.action.exportLogsCsv': '导出日志 CSV',
   'admin.action.exportOrders': '导出订单 CSV',
   'admin.action.exportRuns': '导出对账批次 CSV',
@@ -329,6 +328,11 @@ const messages = {
   'admin.column.promoter': '推广人',
   'admin.column.rate': '倍率',
   'admin.column.currency': '币种',
+  'admin.column.isDefault': '默认',
+  'admin.column.overrideCount': '覆盖规则',
+  'admin.column.userCount': '用户数',
+  'admin.column.keyword': '关键字',
+  'admin.column.ip': 'IP 地址',
   'admin.column.device': '设备',
   'admin.column.protocol': '协议',
   'admin.column.capability': '能力',
@@ -505,18 +509,10 @@ const messages = {
   'admin.billing.notice.bulkFailed': '批量核对未成功处理任何订单。',
   'admin.billing.notice.failed': '操作失败，请稍后重试。',
 
-  // ── 导出对账对话框 ──────────────────────────────────────────────────────
-  'admin.exportReconciliation.title': '导出对账 CSV',
-  'admin.exportReconciliation.description': '选择业务日（YYYY-MM-DD），默认导出昨天（T+1）的对账明细。',
-  'admin.exportReconciliation.dayLabel': '业务日',
-  'admin.exportReconciliation.dayPlaceholder': 'YYYY-MM-DD',
-  'admin.exportReconciliation.confirm': '导出',
-  'admin.exportReconciliation.submitting': '正在导出…',
-  'admin.exportReconciliation.error.empty': '请选择业务日',
-  'admin.exportReconciliation.error.invalid': '日期格式须为 YYYY-MM-DD 且为有效日期',
-  'admin.exportReconciliation.notice.done': '对账 CSV 已开始下载。',
-  'admin.exportReconciliation.notice.unavailable': '对账导出暂不可用，请核对后端接入状态。',
-  'admin.exportReconciliation.notice.failed': '对账导出失败，请稍后重试。',
+  // ── 通用导出结果回执 ────────────────────────────────────────────────────
+  'admin.export.notice.done': 'CSV 已开始下载。',
+  'admin.export.notice.unavailable': '导出暂不可用，请核对后端接入状态。',
+  'admin.export.notice.failed': '导出失败，请稍后重试。',
 
   // ── 手动对账对话框 ──────────────────────────────────────────────────────
   'admin.reconcile.title': '手动对账',

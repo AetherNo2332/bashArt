@@ -111,7 +111,6 @@ export interface ConfigFilter {
  * 联合类型随需扩展；未声明 intent 的存量动作在 UI 保持禁用。
  */
 export type AdminActionIntent =
-  | 'exportPaymentReconciliation'
   | 'sendTestEmail'
   | 'toggleChannelModel'
   | 'probeChannelModel'
@@ -139,6 +138,8 @@ export type AdminActionIntent =
   | 'editChannelModel'
   | 'deleteChannelModel'
   | 'createRedeemBatch'
+  | 'disableRedemptionBatch'
+  | 'disableRedemptionCode'
   | 'resolveBillingOrder'
   | 'resolveBillingOrdersBatch'
   | 'grantCredits'

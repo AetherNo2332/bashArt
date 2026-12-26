@@ -159,115 +159,6 @@ describe('ConfigList 声明驱动动作', () => {
     }
   })
 
-  test('payments：有 intent 的动作打开日期对话框，校验非法日期并提示', async () => {
-    const zh = await loadMessages()
-    const calls: string[] = []
-    const view = await mount(configById('payments')!, {
-      exportPaymentReconciliationCsv: async (day) => {
-        calls.push(day)
-        return new Blob(['day,order\n'])
-      },
-    })
-    try {
-      const trigger = view.buttonByText(zh['admin.action.exportReconciliation'])
-      expect(trigger).toBeDefined()
-      expect(trigger?.disabled).toBe(false)
-      await view.click(trigger)
-
-      const dialog = view.dialog()
-      expect(dialog).not.toBeNull()
-      const input = dialog!.querySelector('input') as HTMLInputElement
-      expect(input.value).toBe('2026-12-17')
-
-      const confirm = Array.from(dialog!.querySelectorAll('button')).pop() as HTMLButtonElement
-
-      await view.setInputValue(input, '')
-      await view.click(confirm)
-      expect(dialog!.textContent).toContain(zh['admin.exportReconciliation.error.empty'])
-      expect(calls).toEqual([])
-
-      await view.setInputValue(input, '2026-13-40')
-      await view.click(confirm)
-      expect(dialog!.textContent).toContain(zh['admin.exportReconciliation.error.invalid'])
-      expect(calls).toEqual([])
-    } finally {
-      await view.cleanup()
-    }
-  })
-
-  test('payments：确认合法日期调用端口、经设备端口下载并展示成功 Notice', async () => {
-    const zh = await loadMessages()
-    const calls: Array<{ day: string; hasSignal: boolean }> = []
-    const view = await mount(configById('payments')!, {
-      exportPaymentReconciliationCsv: async (day, signal) => {
-        calls.push({ day, hasSignal: signal !== undefined })
-        return new Blob(['day,order\n2026-12-16,o1\n'], { type: 'text/csv' })
-      },
-    })
-    try {
-      await view.click(view.buttonByText(zh['admin.action.exportReconciliation']))
-      const dialog = view.dialog()!
-      const input = dialog.querySelector('input') as HTMLInputElement
-      await view.setInputValue(input, '2026-12-16')
-      const confirm = Array.from(dialog.querySelectorAll('button')).pop() as HTMLButtonElement
-      await view.click(confirm)
-      await _act(async () => undefined)
-
-      expect(calls).toEqual([{ day: '2026-12-16', hasSignal: true }])
-      expect(view.dialog()).toBeNull()
-      expect(view.device.downloads).toEqual([
-        { url: 'blob:fake-device/1', filename: 'reconciliation-2026-12-16.csv' },
-      ])
-      expect(view.device.activeObjectUrls.size).toBe(0)
-      expect(win.document.body.textContent).toContain(zh['admin.exportReconciliation.notice.done'])
-    } finally {
-      await view.cleanup()
-    }
-  })
-
-  test('payments：端口返回 null 时展示 Notice 且不落假文件', async () => {
-    const zh = await loadMessages()
-    const view = await mount(configById('payments')!, {
-      exportPaymentReconciliationCsv: async () => null as unknown as Blob,
-    })
-    try {
-      await view.click(view.buttonByText(zh['admin.action.exportReconciliation']))
-      const dialog = view.dialog()!
-      const confirm = Array.from(dialog.querySelectorAll('button')).pop() as HTMLButtonElement
-      await view.click(confirm)
-      await _act(async () => undefined)
-
-      expect(view.dialog()).toBeNull()
-      expect(view.device.downloads).toEqual([])
-      expect(win.document.body.textContent).toContain(
-        zh['admin.exportReconciliation.notice.unavailable'],
-      )
-    } finally {
-      await view.cleanup()
-    }
-  })
-
-  test('payments：导出抛 forbidden 时展示真实分类明细，不落假文件', async () => {
-    const zh = await loadMessages()
-    const view = await mount(configById('payments')!, {
-      exportPaymentReconciliationCsv: async () => {
-        throw { kind: 'forbidden', status: 403, code: 'payment.forbidden', message: 'denied' }
-      },
-    })
-    try {
-      await view.click(view.buttonByText(zh['admin.action.exportReconciliation']))
-      const confirm = Array.from(view.dialog()!.querySelectorAll('button')).pop() as HTMLButtonElement
-      await view.click(confirm)
-      await _act(async () => undefined)
-      expect(view.dialog()).toBeNull()
-      expect(view.device.downloads).toEqual([])
-      expect(win.document.body.textContent).toContain(zh['admin.exportReconciliation.notice.failed'])
-      expect(win.document.body.textContent).toContain('forbidden: denied')
-    } finally {
-      await view.cleanup()
-    }
-  })
-
   test('payment-reconciliations 按声明渲染列与行，含导出动作与明细入口', async () => {
     const zh = await loadMessages()
     const view = await mount(
@@ -497,6 +388,51 @@ describe('ConfigList 声明驱动动作', () => {
       expect(win.document.body.textContent).toContain(zh['admin.payment.notice.failed'])
       expect(win.document.body.textContent).toContain('conflict: illegal order transition')
       expect(win.document.body.textContent).not.toContain(zh['admin.payment.notice.closeDone'].split('{')[0])
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('redemption-codes：批次禁用二次确认后携带备注调用禁用端口并落成功 Notice', async () => {
+    const zh = await loadMessages()
+    const calls: Array<[string, string | undefined]> = []
+    const view = await mount(
+      configById('redemption-codes')!,
+      {
+        disableRedemptionBatch: async (batchId, note) => {
+          calls.push([batchId, note])
+          return { ok: true, key: 'batch-1', revision: null }
+        },
+      },
+      {
+        data: {
+          status: 'ready',
+          rows: [{ code: 'batch-1', status: 'active', amount: '1000', expiresAt: '' }],
+          record: null,
+          overview: null,
+          page: 1,
+          total: 1,
+        },
+      },
+    )
+    try {
+      const trigger = view.buttonByText(zh['admin.action.disable'])
+      expect(trigger).toBeDefined()
+      await view.click(trigger)
+      const dialog = view.dialog()
+      expect(dialog).not.toBeNull()
+      expect(dialog!.textContent).toContain(zh['admin.redeem.confirm.title'])
+      expect(dialog!.textContent).toContain(zh['admin.redeem.confirm.body'])
+      const noteInput = dialog!.querySelector('input') as HTMLInputElement
+      expect(noteInput.placeholder).toBe(zh['admin.redeem.confirm.notePlaceholder'])
+      await view.setInputValue(noteInput, '过期停用')
+
+      const confirm = Array.from(dialog!.querySelectorAll('button')).pop() as HTMLButtonElement
+      await view.click(confirm)
+      await _act(async () => undefined)
+      expect(calls).toEqual([['batch-1', '过期停用']])
+      expect(view.dialog()).toBeNull()
+      expect(win.document.body.textContent).toContain(zh['admin.redeem.notice.disabled'])
     } finally {
       await view.cleanup()
     }

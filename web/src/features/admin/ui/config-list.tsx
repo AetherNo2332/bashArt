@@ -25,7 +25,6 @@ import { BulkResolveDialog } from './dialogs/bulk-resolve-dialog'
 import { GrantDialog } from './dialogs/grant-dialog'
 import { PaymentOrderDialog } from './dialogs/payment-order-dialog'
 import { ReconcileDialog } from './dialogs/reconcile-dialog'
-import { ExportReconciliationDialog } from './export-reconciliation-dialog'
 import { UpstreamImportDialog } from './upstream-import-dialog'
 
 /**
@@ -75,6 +74,9 @@ function confirmTitle(intent: AdminActionIntent): MessageKey {
       return 'admin.dialog.channelModel.confirmDeleteTitle'
     case 'archiveLogicalModel':
       return 'admin.dialog.logicalModel.confirmDeleteTitle'
+    case 'disableRedemptionBatch':
+    case 'disableRedemptionCode':
+      return 'admin.redeem.confirm.title'
     default:
       return 'admin.common.delete'
   }
@@ -95,6 +97,9 @@ function confirmDescription(intent: AdminActionIntent): MessageKey {
       return 'admin.dialog.channelModel.confirmDeleteBody'
     case 'archiveLogicalModel':
       return 'admin.dialog.logicalModel.confirmDeleteBody'
+    case 'disableRedemptionBatch':
+    case 'disableRedemptionCode':
+      return 'admin.redeem.confirm.body'
     default:
       return 'admin.dialog.banner.confirmDeleteBody'
   }
@@ -276,17 +281,6 @@ export function ConfigList(props: {
         </Notice>
       ) : null}
 
-      {actionApi.dialog ? (
-        <ExportReconciliationDialog
-          day={actionApi.dialog.day}
-          dayError={actionApi.dialog.dayError}
-          submitting={actionApi.dialog.submitting}
-          onDayChange={actionApi.setDialogDay}
-          onConfirm={actionApi.confirmDialog}
-          onCancel={actionApi.cancelDialog}
-        />
-      ) : null}
-
       {actionApi.importDialog ? (
         <UpstreamImportDialog
           candidates={actionApi.importDialog.candidates}
@@ -386,18 +380,32 @@ export function ConfigList(props: {
       {actionApi.confirmState ? (
         <ConfirmDialog
           open
-          title={confirmTitle(actionApi.confirmState.intent)}
-description={confirmDescription(actionApi.confirmState.intent)}
+          title={t(confirmTitle(actionApi.confirmState.intent))}
+description={t(confirmDescription(actionApi.confirmState.intent))}
           confirmLabel={
             actionApi.confirmState.intent === 'closeAnnouncement'
               ? t('admin.common.close')
-              : t('admin.common.delete')
+              : actionApi.confirmState.intent === 'disableRedemptionBatch' ||
+                  actionApi.confirmState.intent === 'disableRedemptionCode'
+                ? t('admin.action.disable')
+                : t('admin.common.delete')
           }
           cancelLabel={t('admin.common.cancel')}
           danger
           onConfirm={actionApi.confirmRowAction}
           onCancel={actionApi.cancelDialog}
-        />
+        >
+          {actionApi.confirmState.intent === 'disableRedemptionBatch' ||
+          actionApi.confirmState.intent === 'disableRedemptionCode' ? (
+            <div className="px-4 pb-4">
+              <Input
+                value={actionApi.confirmState.note ?? ''}
+                placeholder={t('admin.redeem.confirm.notePlaceholder')}
+                onChange={(event) => actionApi.setConfirmNote(event.target.value)}
+              />
+            </div>
+          ) : null}
+        </ConfirmDialog>
       ) : null}
 
       {rows.length === 0 ? (

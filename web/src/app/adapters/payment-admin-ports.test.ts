@@ -40,9 +40,6 @@ const PAYMENT_ORDER = {
 
 function makeCapability(overrides: Partial<PaymentAdminCapability> = {}): PaymentAdminCapability {
   const base: PaymentAdminCapability = {
-    async exportCsv() {
-      return new Blob(['csv'])
-    },
     async exportOrdersCsv() {
       return new Blob(['csv'])
     },
@@ -252,14 +249,10 @@ describe('payment → admin 端口读轴 query 透传', () => {
 })
 
 describe('payment → admin 导出轴错误分类透传', () => {
-  test('四条导出成功返回能力包 Blob 并透传 signal', async () => {
+  test('三条导出成功返回能力包 Blob 并透传 signal', async () => {
     const calls: Array<{ method: string; args: unknown[] }> = []
     const blob = new Blob(['a,b\n'], { type: 'text/csv' })
     const capability = makeCapability({
-      async exportCsv(day, signal) {
-        calls.push({ method: 'exportCsv', args: [day, signal] })
-        return blob
-      },
       async exportOrdersCsv(query, signal) {
         calls.push({ method: 'exportOrdersCsv', args: [query, signal] })
         return blob
@@ -276,25 +269,20 @@ describe('payment → admin 导出轴错误分类透传', () => {
     const ports = makePorts(capability)
     const controller = new AbortController()
 
-    await expect(ports.exportPaymentReconciliationCsv('2026-12-18', controller.signal)).resolves.toBe(blob)
     await expect(ports.exportPaymentOrdersCsv(controller.signal)).resolves.toBe(blob)
     await expect(ports.exportPaymentRunsCsv(controller.signal)).resolves.toBe(blob)
     await expect(ports.exportPaymentItemsCsv('run-1', controller.signal)).resolves.toBe(blob)
 
     expect(calls).toEqual([
-      { method: 'exportCsv', args: ['2026-12-18', controller.signal] },
       { method: 'exportOrdersCsv', args: [{}, controller.signal] },
       { method: 'exportReconciliationsCsv', args: [{}, controller.signal] },
       { method: 'exportItemsCsv', args: ['run-1', {}, controller.signal] },
     ])
   })
 
-  test('四条导出失败保留分类化错误（forbidden / 校验 / 网络），不吞成 null', async () => {
+  test('三条导出失败保留分类化错误（forbidden / 网络），不吞成 null', async () => {
     const failure = { kind: 'forbidden', status: 403, code: 'payment.forbidden', message: 'denied' }
     const capability = makeCapability({
-      async exportCsv() {
-        throw failure
-      },
       async exportOrdersCsv() {
         throw failure
       },
@@ -308,24 +296,12 @@ describe('payment → admin 导出轴错误分类透传', () => {
     const ports = makePorts(capability)
 
     for (const call of [
-      () => ports.exportPaymentReconciliationCsv('2026-12-18'),
       () => ports.exportPaymentOrdersCsv(),
       () => ports.exportPaymentRunsCsv(),
       () => ports.exportPaymentItemsCsv('run-1'),
     ]) {
       await expect(call()).rejects.toMatchObject(failure)
     }
-
-    const invalid = { kind: 'invalid', status: 400, code: 'payment.day', message: 'day is required' }
-    await expect(
-      makePorts(
-        makeCapability({
-          async exportCsv() {
-            throw invalid
-          },
-        }),
-      ).exportPaymentReconciliationCsv(''),
-    ).rejects.toMatchObject(invalid)
 
     const network = { kind: 'network', status: 0, code: '', message: 'network down' }
     await expect(
@@ -685,7 +661,6 @@ describe('payment → admin 未接通 fallback', () => {
     const ports = createUnavailableAdminPorts()
     const unavailable = { kind: 'unavailable', message: '', status: 0, code: '' }
 
-    await expect(ports.exportPaymentReconciliationCsv('2026-12-18')).rejects.toMatchObject(unavailable)
     await expect(ports.exportPaymentOrdersCsv()).rejects.toMatchObject(unavailable)
     await expect(ports.exportPaymentRunsCsv()).rejects.toMatchObject(unavailable)
     await expect(ports.exportPaymentItemsCsv('run-1')).rejects.toMatchObject(unavailable)

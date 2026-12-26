@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { MessageKey } from '@/i18n'
 import { useDevice } from '@/shared/device/device-context'
 import {
-  exportReconciliationFilename,
   failureOf,
   formatFailure,
   previousBusinessDay,
@@ -41,10 +40,6 @@ import type {
  * admin 声明驱动动作的唯一 intent → 处理逻辑策略表。
  *
  * - 消费方（`ui/config-list.tsx`）只按声明的 `intent` 触发；不按 `action.key` 分发文案或控件。
- * - `exportPaymentReconciliation`：打开日期对话框（默认昨天 T+1）→ 校验 `YYYY-MM-DD` →
- *   带 `AbortSignal` 调 `ports.exportPaymentReconciliationCsv(day, signal)` → 非空 Blob 经
- *   `foundation/device` 的 DownloadPort 触发下载；失败抛出分类化错误时保留 kind / message
- *   落 Notice 明细，无真实 Blob 不落假文件、不伪造成功。
  * - `runPaymentReconciliation`：打开手动对账日期对话框 → 校验 → 调
  *   `ports.runPaymentReconciliation(day)` → 成功用真实 ReconcileReport 摘要落 Notice 并刷新列表；
  *   失败保留分类原因，不伪造对账结果。
@@ -58,21 +53,18 @@ import type {
  * - 重复确认与组件卸载都会 abort 上一次未完成请求；提示以消息 key 返回，译文在渲染期求值。
  */
 
-export interface ExportReconciliationDialogState {
+export interface AdminActionDialogState {
   intent:
-    | 'exportPaymentReconciliation'
     | 'sendTestEmail'
     | 'exportPaymentOrders'
     | 'exportPaymentRuns'
     | 'exportPaymentItems'
-  day: string
-  dayError: ExportDayError | null
   recipient: string
   recipientError: TestRecipientError | null
   submitting: boolean
 }
 
-/** 手动对账日期对话框态（与 legacy 导出对话框分开：执行对账会写入对账批次）。 */
+/** 手动对账日期对话框态（与测试邮件 / 直接导出对话框分开：执行对账会写入对账批次）。 */
 export interface ReconcileDialogState {
   day: string
   // 可选渠道标识；空串 = 后端回退到已启用渠道（P4）。
@@ -118,7 +110,7 @@ export interface ChannelDialogState {
   submitting: boolean
 }
 
-/** 直接行内确认态（关闭公告 / 删除横幅 / 删除用户分组 / 删除渠道或模型 / 归档逻辑模型）。 */
+/** 直接行内确认态（关闭公告 / 删除横幅 / 删除用户分组 / 删除渠道或模型 / 归档逻辑模型 / 禁用兑换码）。 */
 export interface ConfirmState {
   intent:
     | 'closeAnnouncement'
@@ -127,8 +119,12 @@ export interface ConfirmState {
     | 'deleteChannel'
     | 'deleteChannelModel'
     | 'archiveLogicalModel'
+    | 'disableRedemptionBatch'
+    | 'disableRedemptionCode'
   row: AdminRow
   submitting: boolean
+  /** 兑换码禁用原因（可选）；其余确认态不携带。 */
+  note?: string
 }
 
 /** 新建兑换码批次弹窗态：提交中 / 一次性明文码回执（成功后仅本次展示）。 */
@@ -180,7 +176,7 @@ export interface AdminActionNotice {
 }
 
 export interface AdminActionController {
-  dialog: ExportReconciliationDialogState | null
+  dialog: AdminActionDialogState | null
   importDialog: ImportDialogState | null
   announcementDialog: AnnouncementDialogState | null
   bannerDialog: BannerDialogState | null
@@ -196,7 +192,6 @@ groupDialog: GroupDialogState | null
   notice: AdminActionNotice | null
   triggerAction: (action: ConfigAction | ConfigRowAction, row?: AdminRow | null) => void
   triggerRowAction: (action: ConfigAction, row: AdminRow, rows: AdminRow[], target: 'channel' | 'model') => void
-  setDialogDay: (day: string) => void
   setDialogRecipient: (recipient: string) => void
   setReconcileDay: (day: string) => void
   setReconcileProvider: (provider: string) => void
@@ -212,6 +207,8 @@ groupDialog: GroupDialogState | null
 submitGroup: (input: AdminUserGroupDraft) => Promise<void>
   submitChannel: (input: ChannelWriteInput) => Promise<void>
   confirmRowAction: () => Promise<void>
+  /** 回写兑换码禁用原因（可选备注）；仅禁用兑换码确认态使用。 */
+  setConfirmNote: (note: string) => void
   dismissNotice: () => void
   /** 导出指定批次的对账明细 CSV（抽屉上下文携带 runId）。 */
   exportItems: (runId: string) => void
@@ -266,6 +263,9 @@ function doneKeyForIntent(intent: AdminActionIntent): MessageKey {
       return 'admin.logicalModel.notice.created'
     case 'editLogicalModel':
       return 'admin.logicalModel.notice.updated'
+    case 'disableRedemptionBatch':
+    case 'disableRedemptionCode':
+      return 'admin.redeem.notice.disabled'
     default:
       return ANNOUNCEMENT_DONE_KEY
   }
@@ -278,14 +278,14 @@ function exportFailureNotice(error: unknown): AdminActionNotice {
     return failure.message.trim().length > 0
       ? {
           tone: 'warning',
-          messageKey: 'admin.exportReconciliation.notice.unavailable',
+          messageKey: 'admin.export.notice.unavailable',
           detail: formatFailure(failure),
         }
-      : { tone: 'warning', messageKey: 'admin.exportReconciliation.notice.unavailable' }
+      : { tone: 'warning', messageKey: 'admin.export.notice.unavailable' }
   }
   return {
     tone: 'danger',
-    messageKey: 'admin.exportReconciliation.notice.failed',
+    messageKey: 'admin.export.notice.failed',
     detail: formatFailure(failure),
   }
 }
@@ -305,7 +305,7 @@ export function useAdminAction(
   const device = useDevice()
   const now = options.now ?? Date.now
   const onReload = options.onReload
-  const [dialog, setDialog] = useState<ExportReconciliationDialogState | null>(null)
+  const [dialog, setDialog] = useState<AdminActionDialogState | null>(null)
   const [importDialog, setImportDialog] = useState<ImportDialogState | null>(null)
   const [announcementDialog, setAnnouncementDialog] = useState<AnnouncementDialogState | null>(null)
   const [bannerDialog, setBannerDialog] = useState<BannerDialogState | null>(null)
@@ -370,7 +370,7 @@ setGroupDialog(null)
       if (controller.signal.aborted) return
       if (abortRef.current === controller) abortRef.current = null
       if (!(blob instanceof Blob)) {
-        setNotice({ tone: 'warning', messageKey: 'admin.exportReconciliation.notice.unavailable' })
+        setNotice({ tone: 'warning', messageKey: 'admin.export.notice.unavailable' })
         return
       }
       const url = device.download.createObjectUrl(blob)
@@ -379,7 +379,7 @@ setGroupDialog(null)
       } finally {
         device.download.revokeObjectUrl(url)
       }
-      setNotice({ tone: 'info', messageKey: 'admin.exportReconciliation.notice.done' })
+      setNotice({ tone: 'info', messageKey: 'admin.export.notice.done' })
     },
     [device],
   )
@@ -434,28 +434,12 @@ setGroupDialog(null)
       const intent = action.intent
       if (intent === undefined) return
       switch (intent) {
-        case 'exportPaymentReconciliation': {
-          abortRef.current?.abort()
-          abortRef.current = null
-          setNotice(null)
-          setDialog({
-            intent,
-            day: previousBusinessDay(now()),
-            dayError: null,
-            recipient: '',
-            recipientError: null,
-            submitting: false,
-          })
-          return
-        }
         case 'sendTestEmail': {
           abortRef.current?.abort()
           abortRef.current = null
           setNotice(null)
           setDialog({
             intent,
-            day: '',
-            dayError: null,
             recipient: '',
             recipientError: null,
             submitting: false,
@@ -472,7 +456,7 @@ setGroupDialog(null)
         }
         case 'exportPaymentItems': {
           // 明细导出需要选定批次 runId；页面级动作尚无行选择上下文，回退不可用提示。
-          setNotice({ tone: 'warning', messageKey: 'admin.exportReconciliation.notice.unavailable' })
+          setNotice({ tone: 'warning', messageKey: 'admin.export.notice.unavailable' })
           return
         }
         case 'exportChannelsConfig': {
@@ -530,9 +514,11 @@ case 'createUserGroup':
         case 'deleteChannel':
         case 'deleteChannelModel':
         case 'archiveLogicalModel':
+        case 'disableRedemptionBatch':
+        case 'disableRedemptionCode':
           if (row === null) return
           clearTransient()
-          setConfirmState({ intent, row, submitting: false })
+          setConfirmState({ intent, row, submitting: false, note: '' })
           return
         case 'createRedeemBatch':
           clearTransient()
@@ -571,12 +557,6 @@ case 'createUserGroup':
     },
     [openIntent],
   )
-
-  const setDialogDay = useCallback((day: string) => {
-    setDialog((current) =>
-      current === null ? current : { ...current, day, dayError: null },
-    )
-  }, [])
 
   const setDialogRecipient = useCallback((recipient: string) => {
     setDialog((current) =>
@@ -972,6 +952,22 @@ const submitGroup = useCallback(
       setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed', detail: result.message })
       return
     }
+    if (intent === 'disableRedemptionBatch' || intent === 'disableRedemptionCode') {
+      const id = String(row.code ?? row.id ?? '')
+      let result: AdminWriteResult
+      try {
+        result =
+          intent === 'disableRedemptionBatch'
+            ? await ports.disableRedemptionBatch(id, confirmState.note)
+            : await ports.disableRedemptionCode(id, confirmState.note)
+      } catch {
+        setConfirmState({ ...confirmState, submitting: false })
+        setNotice({ tone: 'danger', messageKey: 'admin.redeem.notice.failed' })
+        return
+      }
+      resolveWriteResult(intent, result, () => setConfirmState(null))
+      return
+    }
     if (intent === 'archiveLogicalModel') {
       let result: AdminWriteResult
       try {
@@ -1018,6 +1014,12 @@ const submitGroup = useCallback(
     }
     resolveWriteResult(intent, result, () => setConfirmState(null))
   }, [confirmState, ports, resolveWriteResult, onReload])
+
+  const setConfirmNote = useCallback(
+    (note: string) =>
+      setConfirmState((prev) => (prev === null ? prev : { ...prev, note })),
+    [],
+  )
 
   // ── 手动对账 / 查单 / 关单写轴 ───────────────────────────────────────────
 
@@ -1154,64 +1156,6 @@ const submitGroup = useCallback(
     onReload?.()
   }, [onReload, orderDialog, ports])
 
-  const confirmExportReconciliation = useCallback(
-    async (dayInput: string) => {
-      // 重复确认：先中止上一次在途请求，再按本次输入继续。
-      abortRef.current?.abort()
-      abortRef.current = null
-
-      const day = dayInput.trim()
-      const dayError = validateExportDay(day)
-      if (dayError !== null) {
-        setDialog((current) =>
-          current === null ? current : { ...current, day: dayInput, dayError, submitting: false },
-        )
-        return
-      }
-
-      setNotice(null)
-      setDialog((current) =>
-        current === null ? current : { ...current, day, dayError: null, submitting: true },
-      )
-
-      const controller = new AbortController()
-      abortRef.current = controller
-
-      let blob: Blob
-      try {
-        blob = await ports.exportPaymentReconciliationCsv(day, controller.signal)
-      } catch (err) {
-        if (controller.signal.aborted) return
-        if (abortRef.current === controller) abortRef.current = null
-        setDialog(null)
-        setNotice(exportFailureNotice(err))
-        return
-      }
-      if (controller.signal.aborted) return
-      if (abortRef.current === controller) abortRef.current = null
-
-      if (!(blob instanceof Blob)) {
-        setDialog(null)
-        setNotice({
-          tone: 'warning',
-          messageKey: 'admin.exportReconciliation.notice.unavailable',
-        })
-        return
-      }
-
-      // 对象 URL 生命周期留在 hook（与 use-debug-export 同一约定）：触发下载后立即 revoke。
-      const url = device.download.createObjectUrl(blob)
-      try {
-        device.download.triggerDownload(url, exportReconciliationFilename(day))
-      } finally {
-        device.download.revokeObjectUrl(url)
-      }
-      setDialog(null)
-      setNotice({ tone: 'info', messageKey: 'admin.exportReconciliation.notice.done' })
-    },
-    [device, ports],
-  )
-
   const confirmTestEmail = useCallback(
     async (recipientInput: string) => {
       abortRef.current?.abort()
@@ -1261,9 +1205,6 @@ const submitGroup = useCallback(
   const confirmDialog = useCallback(() => {
     if (dialog === null) return
     switch (dialog.intent) {
-      case 'exportPaymentReconciliation':
-        void confirmExportReconciliation(dialog.day)
-        return
       case 'sendTestEmail':
         void confirmTestEmail(dialog.recipient)
         return
@@ -1277,12 +1218,12 @@ const submitGroup = useCallback(
         return exhaustive
       }
     }
-  }, [confirmExportReconciliation, confirmTestEmail, dialog])
+  }, [confirmTestEmail, dialog])
 
   const exportItems = useCallback(
     (runId: string) => {
       if (!runId) {
-        setNotice({ tone: 'warning', messageKey: 'admin.exportReconciliation.notice.unavailable' })
+        setNotice({ tone: 'warning', messageKey: 'admin.export.notice.unavailable' })
         return
       }
       void runDirectExport(
@@ -1461,7 +1402,6 @@ groupDialog,
     notice,
     triggerAction,
     triggerRowAction,
-    setDialogDay,
     setDialogRecipient,
     setReconcileDay,
     setReconcileProvider,
@@ -1477,6 +1417,7 @@ groupDialog,
 submitGroup,
     submitChannel,
     confirmRowAction,
+    setConfirmNote,
     dismissNotice,
     exportItems,
     importChannelsConfigFile,

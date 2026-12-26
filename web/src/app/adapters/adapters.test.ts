@@ -1983,12 +1983,6 @@ describe('payment → admin 端口翻译', () => {
 
   function makePayment(blob: Blob, listOrdersError?: unknown, listReconciliationsError?: unknown): PaymentAdminCapability {
     return {
-      async exportCsv(day: string, signal?: AbortSignal) {
-        expect(day).toBe('2026-12-18')
-        expect(signal).toBeUndefined()
-        if (listOrdersError) throw listOrdersError
-        return blob
-      },
       async exportOrdersCsv() {
         return blob
       },
@@ -2036,8 +2030,6 @@ describe('payment → admin 端口翻译', () => {
     const blob = new Blob(['day,order\n2026-12-18,o1\n'], { type: 'text/csv; charset=utf-8' })
     const ports = createPaymentAdminPorts(makePayment(blob), fallback)
 
-    await expect(ports.exportPaymentReconciliationCsv('2026-12-18')).resolves.toBe(blob)
-
     const payments = await ports.listPayments()
     expect(payments).toEqual({
       rows: [{ order: 'order-1', user: 'u1', productName: '100 积分', provider: 'testpay', amount: '1000 CNY', status: 'paid', time: '2026-12-18T00:00:00Z' }],
@@ -2062,7 +2054,6 @@ describe('payment → admin 端口翻译', () => {
     const classified = { kind: 'forbidden', status: 403, code: 'payment.forbidden', message: 'denied' }
     const ports = createPaymentAdminPorts(makePayment(new Blob(), classified), fallback)
 
-    await expect(ports.exportPaymentReconciliationCsv('2026-12-18')).rejects.toMatchObject(classified)
     await expect(ports.listPayments()).rejects.toMatchObject(classified)
   })
 })

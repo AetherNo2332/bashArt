@@ -3091,7 +3091,6 @@ export function createAdminCapabilityPorts(
     listPayments: fallback.listPayments,
     listPaymentReconciliations: fallback.listPaymentReconciliations,
     listPaymentReconciliationItems: fallback.listPaymentReconciliationItems,
-    exportPaymentReconciliationCsv: fallback.exportPaymentReconciliationCsv,
     exportPaymentOrdersCsv: fallback.exportPaymentOrdersCsv,
     exportPaymentRunsCsv: fallback.exportPaymentRunsCsv,
     exportPaymentItemsCsv: fallback.exportPaymentItemsCsv,

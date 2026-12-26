@@ -90,7 +90,6 @@ const ROW_A: AdminRow = {
   allChannels: false,
   modelOverrides: [{ model_key: 'video-x', ratio_basis_points: 20000 }],
   rate: 12000,
-  currency: 'USD',
 }
 
 const ROW_B: AdminRow = {
@@ -107,7 +106,6 @@ const ROW_B: AdminRow = {
   allChannels: true,
   modelOverrides: [],
   rate: 10000,
-  currency: 'USD',
 }
 
 const CHANNELS: AdminRow[] = [

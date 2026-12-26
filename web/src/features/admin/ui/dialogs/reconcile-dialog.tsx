@@ -7,8 +7,8 @@ import type { ReconcileDialogState } from '../../hooks/use-admin-action'
 
 /**
  * 手动对账弹窗（`POST /payment/admin/reconciliations`）：选择业务日并二次确认。
- * 与 legacy「导出对账 CSV」对话框分开文案与状态：这里执行真实写入并展示后端
- * ReconcileReport 摘要，不下载文件。纯展示 + 回调，端口调用与错误分类由 hook 注入。
+ * 与导出弹窗分开文案与状态：这里执行真实写入并展示后端 ReconcileReport 摘要，
+ * 不下载文件。纯展示 + 回调，端口调用与错误分类由 hook 注入。
  */
 
 const ERROR_LABEL_KEYS: Record<ExportDayError, MessageKey> = {

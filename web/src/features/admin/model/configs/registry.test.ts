@@ -63,16 +63,18 @@ describe('admin 配置对象注册表', () => {
     }
   })
 
-  test('payments 声明导出对账动作并携带 exportPaymentReconciliation intent', () => {
+  test('payments 声明订单导出动作；不再声明按日对账导出 legacy 动作', () => {
     const payments = configById('payments')
     expect(payments).toBeDefined()
     expect(payments?.group).toBe('C')
-    expect(payments?.actions).toContainEqual({
-      key: 'exportReconciliation',
-      labelKey: 'admin.action.exportReconciliation',
-      variant: 'outline',
-      intent: 'exportPaymentReconciliation',
-    })
+    expect(payments?.actions).toEqual([
+      {
+        key: 'exportOrders',
+        labelKey: 'admin.action.exportOrders',
+        variant: 'outline',
+        intent: 'exportPaymentOrders',
+      },
+    ])
   })
 
   test('payments 已接通：移除过时 B-06 缺口，声明查单 / 关单行内动作', () => {
@@ -85,7 +87,7 @@ describe('admin 配置对象注册表', () => {
     ])
   })
 
-  test('payment-reconciliations 声明执行手动对账动作与 legacy 导出的区分 intent', () => {
+  test('payment-reconciliations 声明手动对账动作与批次导出的区分 intent', () => {
     const config = configById('payment-reconciliations')
     expect(config?.gap).toBeUndefined()
     expect(config?.actions?.map((action) => action.key)).toEqual(['runReconciliation', 'exportRuns'])
@@ -509,6 +511,31 @@ describe('admin 配置对象注册表', () => {
     expect(config?.gapLabelKey).toBeUndefined()
     expect(ADMIN_CONFIGS.filter((item) => item.route === '/admin/model-defaults')).toHaveLength(1)
     expect(ADMIN_CONFIGS.filter((item) => item.id === 'model-defaults')).toHaveLength(1)
+  })
+
+  test('redemption-codes 声明批次禁用行内动作；单码禁用由详情抽屉承载', () => {
+    const config = configById('redemption-codes')
+    expect(config?.rowActions).toEqual([
+      { key: 'disable', labelKey: 'admin.action.disable', variant: 'danger', intent: 'disableRedemptionBatch' },
+    ])
+  })
+
+  test('user-groups 列带出分组四事实（默认 / 覆盖规则 / 用户数 / 渠道），不再出现旧 currency 派生列', () => {
+    const config = configById('user-groups')
+    expect(config?.columns?.map((column) => column.key)).toEqual([
+      'name',
+      'rate',
+      'isDefault',
+      'overrideCount',
+      'userCount',
+      'channelIds',
+    ])
+    expect(config?.columns?.map((column) => column.key)).not.toContain('currency')
+  })
+
+  test('login-logs 声明 actorUserId / keyword / ip 三个文本筛选', () => {
+    const config = configById('login-logs')
+    expect(config?.filters?.map((filter) => filter.key)).toEqual(['actorUserId', 'keyword', 'ip'])
   })
 
   test('provider-catalog 配置对象：B 组 / 三步向导专用面板 / 唯一路由 / 安装后刷新渠道列表', () => {

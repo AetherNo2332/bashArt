@@ -28,7 +28,10 @@ const COL_KIND: ConfigColumn = { key: 'kind', labelKey: 'admin.column.kind' }
 const COL_GROUP: ConfigColumn = { key: 'group', labelKey: 'admin.column.group' }
 const COL_ROLE: ConfigColumn = { key: 'role', labelKey: 'admin.column.role' }
 const COL_RATE: ConfigColumn = { key: 'rate', labelKey: 'admin.column.rate' }
-const COL_CURRENCY: ConfigColumn = { key: 'currency', labelKey: 'admin.column.currency' }
+const COL_IS_DEFAULT: ConfigColumn = { key: 'isDefault', labelKey: 'admin.column.isDefault' }
+const COL_OVERRIDES: ConfigColumn = { key: 'overrideCount', labelKey: 'admin.column.overrideCount' }
+const COL_USERS: ConfigColumn = { key: 'userCount', labelKey: 'admin.column.userCount' }
+const COL_CHANNELS: ConfigColumn = { key: 'channelIds', labelKey: 'admin.column.channel' }
 const COL_DEVICE: ConfigColumn = { key: 'device', labelKey: 'admin.column.device' }
 const COL_PROTOCOL: ConfigColumn = { key: 'protocol', labelKey: 'admin.column.protocol' }
 const COL_CHANNEL: ConfigColumn = { key: 'channel', labelKey: 'admin.column.channel' }
@@ -326,7 +329,7 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     descriptionKey: 'admin.config.user-groups.description',
     kind: 'list',
     port: 'listUserGroups',
-    columns: [COL_NAME, COL_RATE, COL_CURRENCY],
+    columns: [COL_NAME, COL_RATE, COL_IS_DEFAULT, COL_OVERRIDES, COL_USERS, COL_CHANNELS],
     actions: [
       { key: 'new', labelKey: 'admin.common.new', variant: 'default', intent: 'createUserGroup' },
     ],
@@ -352,6 +355,20 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
         kind: 'text',
         paramKey: 'actorUserId',
         placeholderKey: 'admin.users.searchPlaceholder',
+      },
+      {
+        key: 'keyword',
+        labelKey: 'admin.column.keyword',
+        kind: 'text',
+        paramKey: 'keyword',
+        placeholderKey: 'admin.users.searchPlaceholder',
+      },
+      {
+        key: 'ip',
+        labelKey: 'admin.column.ip',
+        kind: 'text',
+        paramKey: 'ip',
+        placeholderKey: 'admin.column.ip',
       },
     ],
   },
@@ -509,12 +526,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
         labelKey: 'admin.action.exportOrders',
         variant: 'outline',
         intent: 'exportPaymentOrders',
-      },
-      {
-        key: 'exportReconciliation',
-        labelKey: 'admin.action.exportReconciliation',
-        variant: 'outline',
-        intent: 'exportPaymentReconciliation',
       },
     ],
   },
@@ -677,6 +688,9 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     columns: [COL_CODE, COL_AMOUNT, COL_STATUS, COL_EXPIRES_AT, COL_TIME],
     actions: [
       { key: 'batch', labelKey: 'admin.action.newBatch', variant: 'default', intent: 'createRedeemBatch' },
+    ],
+    rowActions: [
+      { key: 'disable', labelKey: 'admin.action.disable', variant: 'danger', intent: 'disableRedemptionBatch' },
     ],
     detail: {
       port: 'listRedeemCodes',

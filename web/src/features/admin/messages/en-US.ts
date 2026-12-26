@@ -288,7 +288,6 @@ const messages = {
   'admin.notFound.body': 'This address is not in the admin registry. Enter from the categories menu in the top bar.',
 
   // ── Actions ─────────────────────────────────────────────────────────────
-  'admin.action.exportReconciliation': 'Export reconciliation CSV',
   'admin.action.exportLogsCsv': 'Export logs CSV',
   'admin.action.exportOrders': 'Export orders CSV',
   'admin.action.exportRuns': 'Export reconciliation runs CSV',
@@ -329,6 +328,11 @@ const messages = {
   'admin.column.promoter': 'Promoter',
   'admin.column.rate': 'Rate',
   'admin.column.currency': 'Currency',
+  'admin.column.isDefault': 'Default',
+  'admin.column.overrideCount': 'Overrides',
+  'admin.column.userCount': 'Users',
+  'admin.column.keyword': 'Keyword',
+  'admin.column.ip': 'IP address',
   'admin.column.device': 'Device',
   'admin.column.protocol': 'Protocol',
   'admin.column.capability': 'Capability',
@@ -505,18 +509,10 @@ const messages = {
   'admin.billing.notice.bulkFailed': 'Bulk resolve did not succeed on any order.',
   'admin.billing.notice.failed': 'Action failed, please retry later.',
 
-  // ── Reconciliation export dialog ────────────────────────────────────────
-  'admin.exportReconciliation.title': 'Export reconciliation CSV',
-  'admin.exportReconciliation.description': 'Choose the business day (YYYY-MM-DD). Defaults to yesterday (T+1).',
-  'admin.exportReconciliation.dayLabel': 'Business day',
-  'admin.exportReconciliation.dayPlaceholder': 'YYYY-MM-DD',
-  'admin.exportReconciliation.confirm': 'Export',
-  'admin.exportReconciliation.submitting': 'Exporting…',
-  'admin.exportReconciliation.error.empty': 'Choose a business day',
-  'admin.exportReconciliation.error.invalid': 'Date must be a valid YYYY-MM-DD',
-  'admin.exportReconciliation.notice.done': 'Reconciliation CSV download started.',
-  'admin.exportReconciliation.notice.unavailable': 'Reconciliation export is unavailable; check the backend integration status.',
-  'admin.exportReconciliation.notice.failed': 'Reconciliation export failed, please try again later.',
+  // ── Generic export result notice ────────────────────────────────────────
+  'admin.export.notice.done': 'CSV download started.',
+  'admin.export.notice.unavailable': 'Export is unavailable; check the backend integration status.',
+  'admin.export.notice.failed': 'Export failed, please try again later.',
 
   // ── Manual reconciliation dialog ────────────────────────────────────────
   'admin.reconcile.title': 'Manual reconciliation',
