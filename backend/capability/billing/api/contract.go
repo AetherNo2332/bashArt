@@ -333,9 +333,9 @@ type AdminOrderMetricsReader interface {
 // match, empty means every capability. The query carries no model filter; the
 // result breaks the matched orders down by the persisted model_key fact.
 type OrderMetricsQuery struct {
-	Capability string
-	From       string
-	To         string
+	Capability string `json:"capability,omitempty"`
+	From       string `json:"from,omitempty"`
+	To         string `json:"to,omitempty"`
 }
 
 // OrderMetricsBucket is one cost/profit aggregate over a selected set of orders
@@ -421,22 +421,22 @@ type OrderMetricsResult struct {
 
 // OrderQuery filters the administrator billing order list.
 type OrderQuery struct {
-	UserID     string
-	Capability string
-	Status     string
-	Keyword    string
-	From       string
-	To         string
-	Page       int
-	PageSize   int
+	UserID     string `json:"user_id,omitempty"`
+	Capability string `json:"capability,omitempty"`
+	Status     string `json:"status,omitempty"`
+	Keyword    string `json:"keyword,omitempty"`
+	From       string `json:"from,omitempty"`
+	To         string `json:"to,omitempty"`
+	Page       int    `json:"page,omitempty"`
+	PageSize   int    `json:"page_size,omitempty"`
 }
 
 // OrderPage is one page of billing orders.
 type OrderPage struct {
-	Orders   []Order
-	Total    int64
-	Page     int
-	PageSize int
+	Orders   []Order `json:"orders"`
+	Total    int64   `json:"total"`
+	Page     int     `json:"page"`
+	PageSize int     `json:"page_size"`
 }
 
 // OrderFilter is the normalized administrator order list filter the records
@@ -453,40 +453,40 @@ type OrderFilter struct {
 
 // ResolveItem is one order to settle or refund in a batch resolve.
 type ResolveItem struct {
-	OrderID            string
-	Action             string
-	AmountMicrocredits int64
-	Note               string
+	OrderID            string `json:"order_id"`
+	Action             string `json:"action"`
+	AmountMicrocredits int64  `json:"amount_microcredits"`
+	Note               string `json:"note"`
 }
 
 // ResolveOutcome is the per-order result of a batch resolve. Status is
 // "settled", "refunded", "skipped" or "failed"; Message carries the classified
 // failure detail for failed items.
 type ResolveOutcome struct {
-	OrderID            string
-	Action             string
-	Status             string
-	AmountMicrocredits int64
-	Message            string
+	OrderID            string `json:"order_id"`
+	Action             string `json:"action"`
+	Status             string `json:"status"`
+	AmountMicrocredits int64  `json:"amount_microcredits"`
+	Message            string `json:"message"`
 }
 
 // ResolveBatchResult is the batch resolve summary with one outcome per item.
 type ResolveBatchResult struct {
-	Outcomes []ResolveOutcome
-	Settled  int
-	Refunded int
-	Failed   int
-	Skipped  int
+	Outcomes []ResolveOutcome `json:"outcomes"`
+	Settled  int              `json:"settled"`
+	Refunded int              `json:"refunded"`
+	Failed   int              `json:"failed"`
+	Skipped  int              `json:"skipped"`
 }
 
 // LedgerQuery is the administrator cross-user ledger query.
 type LedgerQuery struct {
-	UserID    string
-	EntryType string
-	From      string
-	To        string
-	Page      int
-	PageSize  int
+	UserID    string `json:"user_id,omitempty"`
+	EntryType string `json:"entry_type,omitempty"`
+	From      string `json:"from,omitempty"`
+	To        string `json:"to,omitempty"`
+	Page      int    `json:"page,omitempty"`
+	PageSize  int    `json:"page_size,omitempty"`
 }
 
 // LedgerFilter is the normalized cross-user ledger filter the records
@@ -502,36 +502,36 @@ type LedgerFilter struct {
 
 // LedgerPage is one page of the administrator ledger read.
 type LedgerPage struct {
-	Entries  []LedgerEntry
-	Total    int64
-	Page     int
-	PageSize int
+	Entries  []LedgerEntry `json:"entries"`
+	Total    int64         `json:"total"`
+	Page     int           `json:"page"`
+	PageSize int           `json:"page_size"`
 }
 
 // RedeemBatchQuery is the administrator redeem batch list query. Keyword is a
 // substring match on the batch id, its note or a code suffix.
 type RedeemBatchQuery struct {
-	Status   string
-	Keyword  string
-	Page     int
-	PageSize int
+	Status   string `json:"status,omitempty"`
+	Keyword  string `json:"keyword,omitempty"`
+	Page     int    `json:"page,omitempty"`
+	PageSize int    `json:"page_size,omitempty"`
 }
 
 // RedeemBatchPage is one page of redeem batches.
 type RedeemBatchPage struct {
-	Batches  []RedeemBatch
-	Total    int64
-	Page     int
-	PageSize int
+	Batches  []RedeemBatch `json:"batches"`
+	Total    int64         `json:"total"`
+	Page     int           `json:"page"`
+	PageSize int           `json:"page_size"`
 }
 
 // RedeemCodeQuery is the administrator single-code list query of one batch.
 // Keyword is a substring match on the code display suffix.
 type RedeemCodeQuery struct {
-	Status   string
-	Keyword  string
-	Page     int
-	PageSize int
+	Status   string `json:"status,omitempty"`
+	Keyword  string `json:"keyword,omitempty"`
+	Page     int    `json:"page,omitempty"`
+	PageSize int    `json:"page_size,omitempty"`
 }
 
 // RedeemCode is one redeem code as the administrator read returns it. The
@@ -541,18 +541,18 @@ type RedeemCodeQuery struct {
 // ExpiresAt is the effective expiry of the owning batch; the zero time means
 // the batch never expires.
 type RedeemCode struct {
-	ID                 string
-	BatchID            string
-	CodeSuffix         string
-	AmountMicrocredits int64
-	Status             string
-	Disabled           bool
-	RedeemedBy         string
-	RedeemedAt         time.Time
-	DisabledAt         time.Time
-	DisabledBy         string
-	CreatedAt          time.Time
-	ExpiresAt          time.Time
+	ID                 string    `json:"id"`
+	BatchID            string    `json:"batch_id"`
+	CodeSuffix         string    `json:"code_suffix"`
+	AmountMicrocredits int64     `json:"amount_microcredits"`
+	Status             string    `json:"status"`
+	Disabled           bool      `json:"disabled"`
+	RedeemedBy         string    `json:"redeemed_by"`
+	RedeemedAt         time.Time `json:"redeemed_at"`
+	DisabledAt         time.Time `json:"disabled_at"`
+	DisabledBy         string    `json:"disabled_by"`
+	CreatedAt          time.Time `json:"created_at"`
+	ExpiresAt          time.Time `json:"expires_at"`
 }
 
 // RedeemClaim is the store's confirmation of one claimed redeem code. It
@@ -567,10 +567,10 @@ type RedeemClaim struct {
 
 // RedeemCodePage is one page of redeem codes.
 type RedeemCodePage struct {
-	Codes    []RedeemCode
-	Total    int64
-	Page     int
-	PageSize int
+	Codes    []RedeemCode `json:"codes"`
+	Total    int64        `json:"total"`
+	Page     int          `json:"page"`
+	PageSize int          `json:"page_size"`
 }
 
 // CommissionCreditRequest is one affiliate commission credit submitted through
@@ -851,88 +851,88 @@ type ModelNameReader interface {
 
 // Order is one billing order with its full price snapshot.
 type Order struct {
-	ID         string
-	UserID     string
-	Capability string
+	ID         string `json:"id"`
+	UserID     string `json:"user_id"`
+	Capability string `json:"capability"`
 	// ModelKey is the persisted provider/model key (key/id only, no display
 	// name). LogicalModelID/ChannelID/ChannelModelID are the persisted frozen
 	// routing ids; none stores a display name.
-	ModelKey       string
-	LogicalModelID string
-	ChannelID      string
-	ChannelModelID string
+	ModelKey       string `json:"model_key"`
+	LogicalModelID string `json:"logical_model_id"`
+	ChannelID      string `json:"channel_id"`
+	ChannelModelID string `json:"channel_model_id"`
 	// Quantity is the persisted billable usage count the order froze at reserve:
 	// the image count for a fixed image order, otherwise 0. 0 means not provided
 	// / unknown and must never be filled with a default 1 to stand in for the
 	// missing fact; per_second bills from ActualDurationMillis, token from the
 	// token lines, so Quantity is not their usage fact.
-	Quantity int64
+	Quantity int64 `json:"quantity"`
 	// ActualQuantity is the billable quantity reported at settlement (delivered
 	// image count for a fixed image order). 0 means not provided / unknown; it
 	// must not overwrite the reserve-frozen Quantity, ReservedMicrocredits or any
 	// recorded price/charge. It only feeds the fixed image cost recomputation,
 	// which falls back to Quantity when ActualQuantity is 0.
-	ActualQuantity int64
+	ActualQuantity int64 `json:"actual_quantity"`
 	// ModelCode and ModelName are read-time projections, NOT persisted. They
 	// are filled from the injected ModelNameReader on an admin read; both stay
 	// explicitly empty when the port is missing or the id has no projection.
-	ModelCode                        string
-	ModelName                        string
-	Status                           string
-	BillingMode                      string
-	UsageAvailable                   bool
-	ReservedMicrocredits             int64
-	ActualMicrocredits               int64
-	RefundedMicrocredits             int64
-	ChargeLimitSet                   bool
-	ChargeLimitMicrocredits          int64
-	MultiplierBPS                    int64
-	ProviderReqID                    string
-	IdempotencyKey                   string
-	UncertainReason                  string
-	RefundIdempotencyKey             string
-	PriceTierID                      string
-	PriceTierVersion                 int64
-	UserGroup                        string
-	PriceCurrency                    string
-	CurrencyRateMicrocredits         int64
-	VideoFormulaTokens               int64
-	ReferenceVideoDurationMillis     int64
-	ReferenceVideoPixels             int64
-	InputTokenPriceMicrocredits      int64
-	OutputTokenPriceMicrocredits     int64
-	CachedTokenPriceMicrocredits     int64
-	CacheWriteTokenPriceMicrocredits int64
-	UnitPriceMicrocredits            int64
+	ModelCode                        string    `json:"model_code"`
+	ModelName                        string    `json:"model_name"`
+	Status                           string    `json:"status"`
+	BillingMode                      string    `json:"billing_mode"`
+	UsageAvailable                   bool      `json:"usage_available"`
+	ReservedMicrocredits             int64     `json:"reserved_microcredits"`
+	ActualMicrocredits               int64     `json:"actual_microcredits"`
+	RefundedMicrocredits             int64     `json:"refunded_microcredits"`
+	ChargeLimitSet                   bool      `json:"charge_limit_set"`
+	ChargeLimitMicrocredits          int64     `json:"charge_limit_microcredits"`
+	MultiplierBPS                    int64     `json:"multiplier_bps"`
+	ProviderReqID                    string    `json:"provider_req_id"`
+	IdempotencyKey                   string    `json:"idempotency_key"`
+	UncertainReason                  string    `json:"uncertain_reason"`
+	RefundIdempotencyKey             string    `json:"refund_idempotency_key"`
+	PriceTierID                      string    `json:"price_tier_id"`
+	PriceTierVersion                 int64     `json:"price_tier_version"`
+	UserGroup                        string    `json:"user_group"`
+	PriceCurrency                    string    `json:"price_currency"`
+	CurrencyRateMicrocredits         int64     `json:"currency_rate_microcredits"`
+	VideoFormulaTokens               int64     `json:"video_formula_tokens"`
+	ReferenceVideoDurationMillis     int64     `json:"reference_video_duration_ms"`
+	ReferenceVideoPixels             int64     `json:"reference_video_pixels"`
+	InputTokenPriceMicrocredits      int64     `json:"input_token_price_microcredits"`
+	OutputTokenPriceMicrocredits     int64     `json:"output_token_price_microcredits"`
+	CachedTokenPriceMicrocredits     int64     `json:"cached_token_price_microcredits"`
+	CacheWriteTokenPriceMicrocredits int64     `json:"cache_write_token_price_microcredits"`
+	UnitPriceMicrocredits            int64     `json:"unit_price_microcredits"`
 	// Cost snapshot (O2/O4/B6): the upstream cost prices frozen at reserve,
 	// kept next to the sale snapshot. Settlement, refund and restore never
 	// rewrite these fields. Every nil amount means that cost line is unknown
 	// (not configured): a nil must never be read as a free zero cost (B8
 	// zero-value semantics); empty CostCurrency means the cost currency is
 	// unknown as well.
-	CostInputTokenPriceMicrocredits      *int64
-	CostOutputTokenPriceMicrocredits     *int64
-	CostCachedTokenPriceMicrocredits     *int64
-	CostCacheWriteTokenPriceMicrocredits *int64
-	CostUnitPriceMicrocredits            *int64
-	CostCurrency                         string
-	CostCurrencyRateMicrocredits         *int64
-	InputTokens                          int64
-	OutputTokens                         int64
-	CachedTokens                         int64
-	CacheWriteTokens                     int64
-	ActualDurationMillis                 int64
-	StartedAt                            time.Time
-	SettledAt                            time.Time
-	RefundedAt                           time.Time
-	CreatedAt                            time.Time
-	UpdatedAt                            time.Time
+	CostInputTokenPriceMicrocredits      *int64   `json:"cost_input_token_price_microcredits"`
+	CostOutputTokenPriceMicrocredits     *int64   `json:"cost_output_token_price_microcredits"`
+	CostCachedTokenPriceMicrocredits     *int64   `json:"cost_cached_token_price_microcredits"`
+	CostCacheWriteTokenPriceMicrocredits *int64   `json:"cost_cache_write_token_price_microcredits"`
+	CostUnitPriceMicrocredits            *int64   `json:"cost_unit_price_microcredits"`
+	CostCurrency                         string   `json:"cost_currency"`
+	CostCurrencyRateMicrocredits         *int64   `json:"cost_currency_rate_microcredits"`
+	InputTokens                          int64    `json:"input_tokens"`
+	OutputTokens                         int64    `json:"output_tokens"`
+	CachedTokens                         int64    `json:"cached_tokens"`
+	CacheWriteTokens                     int64    `json:"cache_write_tokens"`
+	ActualDurationMillis                 int64    `json:"actual_duration_ms"`
+	StartedAt                            time.Time `json:"started_at"`
+	SettledAt                            time.Time `json:"settled_at"`
+	RefundedAt                           time.Time `json:"refunded_at"`
+	CreatedAt                            time.Time `json:"created_at"`
+	UpdatedAt                            time.Time `json:"updated_at"`
 	// CostMicrocredits is a read-time projection (NOT persisted), derived from
 	// the frozen cost snapshot and usage facts using the same per-order rules as
 	// OrderMetrics. nil = unknown (missing currency/rate, cost line or usage
 	// fact); it never stands in for 0 and never re-prices from the current
 	// catalog.
-	CostMicrocredits *int64
+	CostMicrocredits *int64 `json:"cost_microcredits"`
 }
 
 // ReserveRequest places a hold. IdempotencyKey makes the reserve replay-safe
@@ -1026,15 +1026,15 @@ type SettleRequest struct {
 	// fixed image order). 0 means not provided; a negative value is refused as
 	// invalid. It only corrects the fixed image cost quantity; it does not
 	// recompute the sale price or the reserved amount.
-	Quantity int64 `json:"quantity,omitempty"`
+	Quantity int64
 }
 
 // Account is one user's balance snapshot.
 type Account struct {
-	UserID                string
-	AvailableMicrocredits int64
-	ReservedMicrocredits  int64
-	Version               int64
+	UserID                string `json:"user_id"`
+	AvailableMicrocredits int64  `json:"available_microcredits"`
+	ReservedMicrocredits  int64  `json:"reserved_microcredits"`
+	Version               int64  `json:"version"`
 }
 
 // LedgerEntry is one append-only balance movement. ReferenceKey is the
@@ -1049,19 +1049,19 @@ type Account struct {
 // serialized entry: the HTTP ledger page returns the api type as-is, so they
 // appear on the wire alongside the snapshots and older readers can ignore them.
 type LedgerEntry struct {
-	ID                         string
-	UserID                     string
-	EntryType                  string
-	AmountMicrocredits         int64
-	AvailableAfterMicrocredits int64
-	ReservedAfterMicrocredits  int64
-	AvailableDeltaMicrocredits int64
-	ReservedDeltaMicrocredits  int64
-	ReferenceKey               string
-	OrderID                    string
-	ActorUserID                string
-	Memo                       string
-	CreatedAt                  time.Time
+	ID                         string    `json:"id"`
+	UserID                     string    `json:"user_id"`
+	EntryType                  string    `json:"entry_type"`
+	AmountMicrocredits         int64     `json:"amount_microcredits"`
+	AvailableAfterMicrocredits int64     `json:"available_after_microcredits"`
+	ReservedAfterMicrocredits  int64     `json:"reserved_after_microcredits"`
+	AvailableDeltaMicrocredits int64     `json:"available_delta_microcredits"`
+	ReservedDeltaMicrocredits  int64     `json:"reserved_delta_microcredits"`
+	ReferenceKey               string    `json:"reference_key"`
+	OrderID                    string    `json:"order_id"`
+	ActorUserID                string    `json:"actor_user_id"`
+	Memo                       string    `json:"memo"`
+	CreatedAt                  time.Time `json:"created_at"`
 }
 
 // WalletCommand multiplexes the wallet writes so the wallet facade keeps three
@@ -1099,21 +1099,21 @@ type WalletCommand struct {
 // not stored and no later read returns them. ExpiresAt is optional; the zero
 // time means no expiry.
 type RedeemBatch struct {
-	ID             string
-	CreatedBy      string
-	Count          int
-	RedeemedCount  int
-	AvailableCount int
-	ExpiredCount   int
-	Status         string
-	Disabled       bool
-	Microcredits   int64
-	Note           string
-	CreatedAt      time.Time
-	DisabledAt     time.Time
-	DisabledBy     string
-	ExpiresAt      time.Time
-	Codes          []string
+	ID             string    `json:"id"`
+	CreatedBy      string    `json:"created_by"`
+	Count          int       `json:"count"`
+	RedeemedCount  int       `json:"redeemed_count"`
+	AvailableCount int       `json:"available_count"`
+	ExpiredCount   int       `json:"expired_count"`
+	Status         string    `json:"status"`
+	Disabled       bool      `json:"disabled"`
+	Microcredits   int64     `json:"microcredits"`
+	Note           string    `json:"note"`
+	CreatedAt      time.Time `json:"created_at"`
+	DisabledAt     time.Time `json:"disabled_at"`
+	DisabledBy     string    `json:"disabled_by"`
+	ExpiresAt      time.Time `json:"expires_at"`
+	Codes          []string  `json:"codes"`
 }
 
 // Incident is injected evidence about the work an order paid for. Billing owns

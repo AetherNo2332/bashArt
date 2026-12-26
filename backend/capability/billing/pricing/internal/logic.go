@@ -110,6 +110,35 @@ func CheckedSub(a, b int64) (int64, error) {
 	return a - b, nil
 }
 
+// CheckNonNegativeMicrocredits rejects a negative microcredit amount (order
+// reserve, settlement, refund, top-up) and anything above
+// api.MaxMicrocredits. Zero and the ceiling are allowed; a negative or
+// out-of-range amount fails closed with a classified error instead of being
+// silently truncated or wrapped.
+func CheckNonNegativeMicrocredits(amount int64) error {
+	switch {
+	case amount < 0:
+		return fmt.Errorf("%w: microcredit amount must be >= 0", api.ErrInvalidRequest)
+	case amount > api.MaxMicrocredits:
+		return fmt.Errorf("%w: microcredit amount %d is above the %d ceiling", api.ErrInvalidRequest, amount, api.MaxMicrocredits)
+	}
+	return nil
+}
+
+// CheckSignedMicrocredits validates a signed microcredit amount used by wallet
+// grant / dock entries. The allowed range is the symmetric
+// [-api.MaxMicrocredits, api.MaxMicrocredits]; math.MinInt64 has no symmetric
+// positive counterpart and fails closed instead of wrapping.
+func CheckSignedMicrocredits(amount int64) error {
+	switch {
+	case amount > api.MaxMicrocredits:
+		return fmt.Errorf("%w: microcredit amount %d is above the %d ceiling", api.ErrInvalidRequest, amount, api.MaxMicrocredits)
+	case amount < -api.MaxMicrocredits:
+		return fmt.Errorf("%w: microcredit amount %d is below the -%d floor", api.ErrInvalidRequest, amount, api.MaxMicrocredits)
+	}
+	return nil
+}
+
 // ApplyMultiplier applies a basis-point multiplier to an amount: amount*bps /
 // 10000, floor division. bps == 0 means unset and becomes 10000 (1.0x). The
 // multiplication is checked for overflow before the floor division.

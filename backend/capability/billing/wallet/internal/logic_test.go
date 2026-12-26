@@ -2,6 +2,7 @@ package internal
 
 import (
 	"errors"
+	"math"
 		"slices"
 	"strings"
 	"testing"
@@ -429,6 +430,69 @@ func TestValidateBatch_Bounds(t *testing.T) {
 		if (err != nil) != tc.wantErr {
 			t.Errorf("count %d amount %d: err = %v", tc.count, tc.amount, err)
 		}
+	}
+}
+
+// TestValidateNonNegativeMicrocredits_Bounds pins the non-negative boundary:
+// zero, positive values and the MaxMicrocredits ceiling pass; negatives and
+// MinInt64 fail closed with ErrInvalidRequest.
+func TestValidateNonNegativeMicrocredits_Bounds(t *testing.T) {
+	cases := []struct {
+		name    string
+		amount  int64
+		wantErr bool
+	}{
+		{"zero is allowed", 0, false},
+		{"positive amount is allowed", 1_000_000, false},
+		{"ceiling is allowed", api.MaxMicrocredits, false},
+		{"negative amount is refused", -1, true},
+		{"minimum int64 is refused", math.MinInt64, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateNonNegativeMicrocredits(tc.amount)
+			if tc.wantErr && err == nil {
+				t.Fatalf("ValidateNonNegativeMicrocredits(%d) = nil, want ErrInvalidRequest", tc.amount)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("ValidateNonNegativeMicrocredits(%d) = %v, want nil", tc.amount, err)
+			}
+			if tc.wantErr && !errors.Is(err, api.ErrInvalidRequest) {
+				t.Fatalf("ValidateNonNegativeMicrocredits(%d) err = %v, want ErrInvalidRequest", tc.amount, err)
+			}
+		})
+	}
+}
+
+// TestValidateSignedMicrocredits_Bounds pins the symmetric signed boundary:
+// values inside the range pass; MinInt64 fails closed because it has no
+// symmetric positive counterpart.
+func TestValidateSignedMicrocredits_Bounds(t *testing.T) {
+	cases := []struct {
+		name    string
+		amount  int64
+		wantErr bool
+	}{
+		{"zero is allowed", 0, false},
+		{"positive grant is allowed", 1_000_000, false},
+		{"negative dock is allowed", -1_000_000, false},
+		{"positive ceiling is allowed", api.MaxMicrocredits, false},
+		{"negative ceiling is allowed", -api.MaxMicrocredits, false},
+		{"minimum int64 overflows the symmetric range", math.MinInt64, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateSignedMicrocredits(tc.amount)
+			if tc.wantErr && err == nil {
+				t.Fatalf("ValidateSignedMicrocredits(%d) = nil, want ErrInvalidRequest", tc.amount)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("ValidateSignedMicrocredits(%d) = %v, want nil", tc.amount, err)
+			}
+			if tc.wantErr && !errors.Is(err, api.ErrInvalidRequest) {
+				t.Fatalf("ValidateSignedMicrocredits(%d) err = %v, want ErrInvalidRequest", tc.amount, err)
+			}
+		})
 	}
 }
 

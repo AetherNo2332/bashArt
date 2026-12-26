@@ -340,3 +340,66 @@ func TestCheckedArithmetic_FailsClosedOnOverflow(t *testing.T) {
 		t.Fatalf("apply multiplier unset = %d, %v", got, err)
 	}
 }
+
+// TestCheckNonNegativeMicrocredits_Bounds pins the non-negative boundary: zero,
+// positive values and the MaxMicrocredits ceiling pass; negatives and MinInt64
+// fail closed with ErrInvalidRequest.
+func TestCheckNonNegativeMicrocredits_Bounds(t *testing.T) {
+	cases := []struct {
+		name    string
+		amount  int64
+		wantErr bool
+	}{
+		{"zero is allowed", 0, false},
+		{"positive amount is allowed", 1_000_000, false},
+		{"ceiling is allowed", api.MaxMicrocredits, false},
+		{"negative amount is refused", -1, true},
+		{"minimum int64 is refused", math.MinInt64, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := CheckNonNegativeMicrocredits(tc.amount)
+			if tc.wantErr && err == nil {
+				t.Fatalf("CheckNonNegativeMicrocredits(%d) = nil, want ErrInvalidRequest", tc.amount)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("CheckNonNegativeMicrocredits(%d) = %v, want nil", tc.amount, err)
+			}
+			if tc.wantErr && !errors.Is(err, api.ErrInvalidRequest) {
+				t.Fatalf("CheckNonNegativeMicrocredits(%d) err = %v, want ErrInvalidRequest", tc.amount, err)
+			}
+		})
+	}
+}
+
+// TestCheckSignedMicrocredits_Bounds pins the symmetric signed boundary: zero,
+// positive and negative values inside the range pass; MinInt64 fails closed
+// because it has no symmetric positive counterpart.
+func TestCheckSignedMicrocredits_Bounds(t *testing.T) {
+	cases := []struct {
+		name    string
+		amount  int64
+		wantErr bool
+	}{
+		{"zero is allowed", 0, false},
+		{"positive grant is allowed", 1_000_000, false},
+		{"negative dock is allowed", -1_000_000, false},
+		{"positive ceiling is allowed", api.MaxMicrocredits, false},
+		{"negative ceiling is allowed", -api.MaxMicrocredits, false},
+		{"minimum int64 overflows the symmetric range", math.MinInt64, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := CheckSignedMicrocredits(tc.amount)
+			if tc.wantErr && err == nil {
+				t.Fatalf("CheckSignedMicrocredits(%d) = nil, want ErrInvalidRequest", tc.amount)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("CheckSignedMicrocredits(%d) = %v, want nil", tc.amount, err)
+			}
+			if tc.wantErr && !errors.Is(err, api.ErrInvalidRequest) {
+				t.Fatalf("CheckSignedMicrocredits(%d) err = %v, want ErrInvalidRequest", tc.amount, err)
+			}
+		})
+	}
+}

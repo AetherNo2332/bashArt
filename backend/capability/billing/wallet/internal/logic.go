@@ -275,15 +275,46 @@ func ValidateBonusCredit(req api.BonusCreditRequest) error {
 	return nil
 }
 
+// ValidateNonNegativeMicrocredits rejects a negative microcredit amount (redeem
+// batch amount, top-up): negative values and values above api.MaxMicrocredits
+// fail closed with a classified error instead of being silently truncated or
+// wrapped.
+func ValidateNonNegativeMicrocredits(amount int64) error {
+	switch {
+	case amount < 0:
+		return Invalid("wallet: microcredit amount must be >= 0")
+	case amount > api.MaxMicrocredits:
+		return Invalid("wallet: microcredit amount %d is above the %d ceiling", amount, api.MaxMicrocredits)
+	}
+	return nil
+}
+
+// ValidateSignedMicrocredits validates a signed grant / dock amount inside the
+// symmetric [-api.MaxMicrocredits, api.MaxMicrocredits] range. math.MinInt64 has
+// no symmetric positive counterpart and fails closed instead of wrapping.
+func ValidateSignedMicrocredits(amount int64) error {
+	switch {
+	case amount > api.MaxMicrocredits:
+		return Invalid("wallet: microcredit amount %d is above the %d ceiling", amount, api.MaxMicrocredits)
+	case amount < -api.MaxMicrocredits:
+		return Invalid("wallet: microcredit amount %d is below the -%d floor", amount, api.MaxMicrocredits)
+	}
+	return nil
+}
+
 // ValidateBatch applies the redeem-batch bounds: 1..5000 codes, positive value.
 func ValidateBatch(count int, amount int64) error {
-	switch {
-	case count <= 0:
+	if count <= 0 {
 		return Invalid("wallet: batch count must be >= 1")
-	case count > maxRedeemBatch:
+	}
+	if count > maxRedeemBatch {
 		return LimitExceeded("wallet: batch count %d is above the %d ceiling", count, maxRedeemBatch)
-	case amount <= 0:
+	}
+	if amount <= 0 {
 		return Invalid("wallet: batch amount must be positive")
+	}
+	if err := ValidateNonNegativeMicrocredits(amount); err != nil {
+		return Invalid("wallet: batch amount: %v", err)
 	}
 	return nil
 }

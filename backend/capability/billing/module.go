@@ -571,6 +571,9 @@ func (m *Module) AdminRestoreCharge(ctx context.Context, actorUserID, orderID st
 	if amountMicrocredits <= 0 {
 		return api.Order{}, fmt.Errorf("%w: restore-charge: amount must be positive", api.ErrInvalidRequest)
 	}
+	if err := pricing.CheckNonNegativeMicrocredits(amountMicrocredits); err != nil {
+		return api.Order{}, fmt.Errorf("restore-charge: %w", err)
+	}
 	requestID, err := m.newID()
 	if err != nil {
 		return api.Order{}, err
@@ -663,6 +666,9 @@ func (m *Module) RestoreChargeByReference(ctx context.Context, actorUserID, orde
 		return api.Order{}, fmt.Errorf("%w: restore-charge: reference key is required", api.ErrInvalidRequest)
 	case amountMicrocredits <= 0:
 		return api.Order{}, fmt.Errorf("%w: restore-charge: amount must be positive", api.ErrInvalidRequest)
+	}
+	if err := pricing.CheckNonNegativeMicrocredits(amountMicrocredits); err != nil {
+		return api.Order{}, fmt.Errorf("restore-charge: %w", err)
 	}
 	return m.orders.Apply(ctx, order.Command{
 		Kind:           "restore-charge",
@@ -865,6 +871,9 @@ func (m *Module) AdminGrant(ctx context.Context, actorUserID, userID string, amo
 	if strings.TrimSpace(userID) == "" {
 		return api.Account{}, fmt.Errorf("%w: admin grant: user_id is required", api.ErrInvalidRequest)
 	}
+	if err := pricing.CheckSignedMicrocredits(amountMicrocredits); err != nil {
+		return api.Account{}, fmt.Errorf("admin grant: %w", err)
+	}
 	requestID, err := m.newID()
 	if err != nil {
 		return api.Account{}, err
@@ -908,8 +917,8 @@ func (m *Module) CreditTopup(ctx context.Context, entry api.TopupEntry) (api.Top
 	if strings.TrimSpace(entry.UserID) == "" || strings.TrimSpace(entry.ReferenceKey) == "" {
 		return api.TopupResult{}, fmt.Errorf("%w: credit topup: user_id and reference_key are required", api.ErrInvalidRequest)
 	}
-	if entry.AmountMicrocredits < 0 {
-		return api.TopupResult{}, fmt.Errorf("%w: credit topup: amount must be non-negative", api.ErrInvalidRequest)
+	if err := pricing.CheckNonNegativeMicrocredits(entry.AmountMicrocredits); err != nil {
+		return api.TopupResult{}, fmt.Errorf("credit topup: %w", err)
 	}
 	id, err := m.newID()
 	if err != nil {

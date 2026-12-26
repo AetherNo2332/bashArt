@@ -126,17 +126,28 @@ func Stale(order api.Order, now time.Time, thresholds api.Thresholds) bool {
 
 // ValidateReserve checks the reserve request before any row is written.
 func ValidateReserve(userID, capability, idempotencyKey string, amount int64, chargeLimitSet bool, chargeLimit int64) error {
-	switch {
-	case userID == "":
+	if userID == "" {
 		return Invalid("order: user_id is required")
-	case capability == "":
+	}
+	if capability == "" {
 		return Invalid("order: capability is required")
-	case idempotencyKey == "":
+	}
+	if idempotencyKey == "" {
 		return Invalid("order: idempotency_key is required")
-	case amount <= 0:
+	}
+	if amount <= 0 {
 		return Invalid("order: reserved amount must be positive")
-	case chargeLimitSet && chargeLimit <= 0:
+	}
+	if err := pricing.CheckNonNegativeMicrocredits(amount); err != nil {
+		return Invalid("order: reserved amount: %v", err)
+	}
+	if chargeLimitSet && chargeLimit <= 0 {
 		return Invalid("order: charge limit must be positive when it is set")
+	}
+	if chargeLimitSet {
+		if err := pricing.CheckNonNegativeMicrocredits(chargeLimit); err != nil {
+			return Invalid("order: charge limit: %v", err)
+		}
 	}
 	return nil
 }
@@ -148,6 +159,9 @@ func ValidateReserve(userID, capability, idempotencyKey string, amount int64, ch
 func CheckSettle(order api.Order, actual int64) error {
 	if actual < 0 {
 		return Invalid("order: settled amount must be >= 0")
+	}
+	if err := pricing.CheckNonNegativeMicrocredits(actual); err != nil {
+		return Invalid("order: settled amount: %v", err)
 	}
 	if actual > order.ReservedMicrocredits {
 		return Insufficient("order: settled %d is above the held %d of %s",
@@ -165,6 +179,9 @@ func CheckSettle(order api.Order, actual int64) error {
 // and is refused with ErrInvalidRequest; a larger amount exceeds the remainder
 // and is refused with ErrRefundExceeds. Both leave the order untouched.
 func CheckRefund(order api.Order, amount int64) error {
+	if err := pricing.CheckNonNegativeMicrocredits(amount); err != nil {
+		return Invalid("order: refund amount: %v", err)
+	}
 	remaining := order.ReservedMicrocredits - order.ActualMicrocredits - order.RefundedMicrocredits
 	// A supplement-settled order can have A > R; the clamp keeps a negative
 	// remainder from turning into an accidental credit. In-flight orders always

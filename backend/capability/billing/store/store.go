@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/billing/api"
+	"bashart/backend/capability/billing/pricing"
 	"bashart/backend/capability/billing/store/internal/query"
 	idgen "bashart/backend/foundation/id"
 	"bashart/backend/foundation/sqldb"
@@ -167,11 +168,21 @@ func (s *S) applyEntryTx(ctx context.Context, tx tx.Tx, entry api.LedgerEntry, a
 		return api.Account{}, false, api.ErrInsufficientCredits
 	}
 	// The row lock above makes this arithmetic exact: no other writer can
-	// move the row between the locked read and this update.
+	// move the row between the locked read and this update. The sums are
+	// checked fail-closed; an overflow/underflow aborts the movement instead
+	// of wrapping the balance around.
+	availableMicro, err := pricing.CheckedAdd(current.AvailableMicrocredits, available)
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	reservedMicro, err := pricing.CheckedAdd(current.ReservedMicrocredits, reserved)
+	if err != nil {
+		return api.Account{}, false, err
+	}
 	account := api.Account{
 		UserID:                entry.UserID,
-		AvailableMicrocredits: current.AvailableMicrocredits + available,
-		ReservedMicrocredits:  current.ReservedMicrocredits + reserved,
+		AvailableMicrocredits: availableMicro,
+		ReservedMicrocredits:  reservedMicro,
 		Version:               current.Version + 1,
 	}
 	// Allocate the next per-user ledger sequence. This runs after the account

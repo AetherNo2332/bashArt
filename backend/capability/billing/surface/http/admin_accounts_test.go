@@ -122,10 +122,10 @@ func TestBillingHTTP_AdminAccountsBatchProjection(t *testing.T) {
 	}
 	var body struct {
 		Accounts map[string]struct {
-			UserID                string `json:"UserID"`
-			AvailableMicrocredits int64  `json:"AvailableMicrocredits"`
-			ReservedMicrocredits  int64  `json:"ReservedMicrocredits"`
-			Version               int64  `json:"Version"`
+			UserID                string `json:"user_id"`
+			AvailableMicrocredits int64  `json:"available_microcredits"`
+			ReservedMicrocredits  int64  `json:"reserved_microcredits"`
+			Version               int64  `json:"version"`
 		} `json:"accounts"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
