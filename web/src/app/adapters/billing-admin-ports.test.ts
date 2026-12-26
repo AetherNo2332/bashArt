@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { createUnavailableAdminPorts } from '@/features/admin'
+import type { Order, OrderMetrics, OrderPage } from '@/capabilities/billing'
 import { createBillingAdminPorts, type BillingAdminCapability } from './billing-admin-ports'
 
 /**
@@ -22,26 +23,26 @@ describe('billing → admin 账本流水 query 透传与行投影', () => {
       async adminLedger(query) {
         calls.push(query)
         return {
-          Entries: [
+          entries: [
             {
-              ID: 'e1',
-              UserID: 'u1',
-              EntryType: 'credit',
-              AmountMicrocredits: 500_000,
-              AvailableAfterMicrocredits: 500_000,
-              ReservedAfterMicrocredits: 0,
-              AvailableDeltaMicrocredits: 500_000,
-              ReservedDeltaMicrocredits: 0,
-              ReferenceKey: 'ref-1',
-              OrderID: '',
-              ActorUserID: 'admin',
-              Memo: 'bonus',
-              CreatedAt: '2026-12-18T00:00:00Z',
+              id: 'e1',
+              user_id: 'u1',
+              entry_type: 'credit',
+              amount_microcredits: 500_000,
+              available_after_microcredits: 500_000,
+              reserved_after_microcredits: 0,
+              available_delta_microcredits: 500_000,
+              reserved_delta_microcredits: 0,
+              reference_key: 'ref-1',
+              order_id: '',
+              actor_user_id: 'admin',
+              memo: 'bonus',
+              created_at: '2026-12-18T00:00:00Z',
             },
           ],
-          Total: 1,
-          Page: 2,
-          PageSize: 10,
+          total: 1,
+          page: 2,
+          page_size: 10,
         }
       },
     })
@@ -89,28 +90,28 @@ describe('billing → admin 兑换码批次 query 与计数投影', () => {
       async redeemBatches(query) {
         calls.push(query)
         return {
-          Batches: [
+          batches: [
             {
-              ID: 'b1',
-              CreatedBy: 'admin',
-              Count: 10,
-              RedeemedCount: 6,
-              AvailableCount: 3,
-              ExpiredCount: 1,
-              Status: 'active',
-              Microcredits: 500,
-              Note: 'campaign',
-              CreatedAt: '2026-12-18T00:00:00Z',
-              Disabled: false,
-              DisabledAt: '',
-              DisabledBy: '',
-              ExpiresAt: '0001-01-01T00:00:00Z',
-              Codes: null,
+              id: 'b1',
+              created_by: 'admin',
+              count: 10,
+              redeemed_count: 6,
+              available_count: 3,
+              expired_count: 1,
+              status: 'active',
+              microcredits: 500,
+              note: 'campaign',
+              created_at: '2026-12-18T00:00:00Z',
+              disabled: false,
+              disabled_at: '',
+              disabled_by: '',
+              expires_at: '0001-01-01T00:00:00Z',
+              codes: [],
             },
           ],
-          Total: 1,
-          Page: 1,
-          PageSize: 20,
+          total: 1,
+          page: 1,
+          page_size: 20,
         }
       },
     })
@@ -140,7 +141,7 @@ describe('billing → admin 兑换码批次 query 与计数投影', () => {
     const ports = makePorts({
       async redeemCodes(batchId, query) {
         calls.push({ batchId, query })
-        return { Codes: [], Total: 0, Page: 1, PageSize: 20 }
+        return { codes: [], total: 0, page: 1, page_size: 20 }
       },
     })
 
@@ -159,30 +160,30 @@ describe('billing → admin 账单订单 query 与金额投影', () => {
       async listOrders(query) {
         calls.push(query)
         return {
-          Orders: [
+          orders: [
             {
-              ID: 'o1',
-              UserID: 'u1',
-              Capability: 'image',
-              Status: 'settled',
-              BillingMode: 'per_second',
-              ReservedMicrocredits: 1_000_000,
-              ActualMicrocredits: 600_000,
-              RefundedMicrocredits: 0,
-              ProviderReqID: '',
-              IdempotencyKey: 'idem-1',
-              UncertainReason: '',
+              id: 'o1',
+              user_id: 'u1',
+              capability: 'image',
+              status: 'settled',
+              billing_mode: 'per_second',
+              reserved_microcredits: 1_000_000,
+              actual_microcredits: 600_000,
+              refunded_microcredits: 0,
+              provider_req_id: '',
+              idempotency_key: 'idem-1',
+              uncertain_reason: '',
               model_key: 'gpt-image-1',
               model_code: 'gpt-image',
               model_name: 'GPT Image',
-              CreatedAt: '2026-12-18T00:00:00Z',
-              UpdatedAt: '2026-12-18T00:01:00Z',
+              created_at: '2026-12-18T00:00:00Z',
+              updated_at: '2026-12-18T00:01:00Z',
             },
           ],
-          Total: 1,
-          Page: 1,
-          PageSize: 20,
-        }
+          total: 1,
+          page: 1,
+          page_size: 20,
+        } as unknown as OrderPage
       },
     })
 
@@ -232,28 +233,28 @@ describe('billing → admin 账单订单 query 与金额投影', () => {
     const partial = makePorts({
       async listOrders() {
         return {
-          Orders: [
+          orders: [
             {
-              ID: 'o2',
-              UserID: 'u2',
-              Capability: 'video',
-              Status: 'settled',
-              BillingMode: 'per_second',
-              ReservedMicrocredits: 0,
-              ActualMicrocredits: 0,
-              RefundedMicrocredits: 0,
-              ProviderReqID: '',
-              IdempotencyKey: 'idem-2',
-              UncertainReason: '',
+              id: 'o2',
+              user_id: 'u2',
+              capability: 'video',
+              status: 'settled',
+              billing_mode: 'per_second',
+              reserved_microcredits: 0,
+              actual_microcredits: 0,
+              refunded_microcredits: 0,
+              provider_req_id: '',
+              idempotency_key: 'idem-2',
+              uncertain_reason: '',
               model_code: 'seedance',
-              CreatedAt: '2026-12-18T00:00:00Z',
-              UpdatedAt: '2026-12-18T00:01:00Z',
+              created_at: '2026-12-18T00:00:00Z',
+              updated_at: '2026-12-18T00:01:00Z',
             },
           ],
-          Total: 1,
-          Page: 1,
-          PageSize: 20,
-        }
+          total: 1,
+          page: 1,
+          page_size: 20,
+        } as unknown as OrderPage
       },
     })
     const partialPage = await partial.listBillingOrders()
@@ -267,27 +268,27 @@ describe('billing → admin 账单订单 query 与金额投影', () => {
     const none = makePorts({
       async listOrders() {
         return {
-          Orders: [
+          orders: [
             {
-              ID: 'o3',
-              UserID: 'u3',
-              Capability: 'audio',
-              Status: 'refunded',
-              BillingMode: 'per_second',
-              ReservedMicrocredits: 0,
-              ActualMicrocredits: 0,
-              RefundedMicrocredits: 0,
-              ProviderReqID: '',
-              IdempotencyKey: 'idem-3',
-              UncertainReason: '',
-              CreatedAt: '2026-12-18T00:00:00Z',
-              UpdatedAt: '2026-12-18T00:01:00Z',
+              id: 'o3',
+              user_id: 'u3',
+              capability: 'audio',
+              status: 'refunded',
+              billing_mode: 'per_second',
+              reserved_microcredits: 0,
+              actual_microcredits: 0,
+              refunded_microcredits: 0,
+              provider_req_id: '',
+              idempotency_key: 'idem-3',
+              uncertain_reason: '',
+              created_at: '2026-12-18T00:00:00Z',
+              updated_at: '2026-12-18T00:01:00Z',
             },
           ],
-          Total: 1,
-          Page: 1,
-          PageSize: 20,
-        }
+          total: 1,
+          page: 1,
+          page_size: 20,
+        } as unknown as OrderPage
       },
     })
     const nonePage = await none.listBillingOrders()
@@ -330,7 +331,7 @@ describe('billing → admin 账单订单 query 与金额投影', () => {
               cost_coverage_bps: 8_000,
             },
           ],
-        }
+        } as unknown as OrderMetrics
       },
     })
 
@@ -382,7 +383,7 @@ describe('billing → admin 写轴备注转发', () => {
     const ports = makePorts({
       async grantCredits(input) {
         calls.push(input)
-        return { UserID: 'u1', Version: 7, AvailableMicrocredits: 500_000, ReservedMicrocredits: 0 }
+        return { user_id: 'u1', version: 7, available_microcredits: 500_000, reserved_microcredits: 0 }
       },
     })
 
@@ -398,20 +399,20 @@ describe('billing → admin 写轴备注转发', () => {
       async resolveOrder(input) {
         calls.push(input)
         return {
-          ID: 'o1',
-          UserID: 'u1',
-          Capability: 'image',
-          Status: 'refunded',
-          BillingMode: 'per_second',
-          ReservedMicrocredits: 0,
-          ActualMicrocredits: 0,
-          RefundedMicrocredits: 1_000_000,
-          ProviderReqID: '',
-          IdempotencyKey: 'idem-1',
-          UncertainReason: '',
-          CreatedAt: '2026-12-18T00:00:00Z',
-          UpdatedAt: '2026-12-18T00:01:00Z',
-        }
+          id: 'o1',
+          user_id: 'u1',
+          capability: 'image',
+          status: 'refunded',
+          billing_mode: 'per_second',
+          reserved_microcredits: 0,
+          actual_microcredits: 0,
+          refunded_microcredits: 1_000_000,
+          provider_req_id: '',
+          idempotency_key: 'idem-1',
+          uncertain_reason: '',
+          created_at: '2026-12-18T00:00:00Z',
+          updated_at: '2026-12-18T00:01:00Z',
+        } as unknown as Order
       },
     })
 
@@ -434,21 +435,21 @@ describe('billing → admin 写轴备注转发', () => {
       async disableBatch(batchId, note) {
         calls.push({ batchId, note })
         return {
-          ID: 'b1',
-          CreatedBy: 'admin',
-          Count: 10,
-          RedeemedCount: 6,
-          AvailableCount: 3,
-          ExpiredCount: 1,
-          Status: 'active',
-          Microcredits: 500,
-          Note: 'campaign',
-          CreatedAt: '2026-12-18T00:00:00Z',
-          Disabled: true,
-          DisabledAt: '',
-          DisabledBy: '',
-          ExpiresAt: '',
-          Codes: null,
+          id: 'b1',
+          created_by: 'admin',
+          count: 10,
+          redeemed_count: 6,
+          available_count: 3,
+          expired_count: 1,
+          status: 'active',
+          microcredits: 500,
+          note: 'campaign',
+          created_at: '2026-12-18T00:00:00Z',
+          disabled: true,
+          disabled_at: '',
+          disabled_by: '',
+          expires_at: '',
+          codes: [],
         }
       },
     })
@@ -465,18 +466,18 @@ describe('billing → admin 写轴备注转发', () => {
       async disableCode(codeId, note) {
         calls.push({ codeId, note })
         return {
-          ID: 'c1',
-          BatchID: 'b1',
-          CodeSuffix: '****',
-          AmountMicrocredits: 500,
-          Status: 'active',
-          Disabled: true,
-          RedeemedBy: '',
-          RedeemedAt: '',
-          DisabledAt: '',
-          DisabledBy: '',
-          CreatedAt: '2026-12-18T00:00:00Z',
-          ExpiresAt: '',
+          id: 'c1',
+          batch_id: 'b1',
+          code_suffix: '****',
+          amount_microcredits: 500,
+          status: 'active',
+          disabled: true,
+          redeemed_by: '',
+          redeemed_at: '',
+          disabled_at: '',
+          disabled_by: '',
+          created_at: '2026-12-18T00:00:00Z',
+          expires_at: '',
         }
       },
     })

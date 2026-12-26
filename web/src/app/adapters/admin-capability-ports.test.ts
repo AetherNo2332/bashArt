@@ -59,6 +59,7 @@ import type {
   BillingAdminAccountsPort,
   BillingAdminReadPort,
   LedgerPage,
+  WalletAccount,
 } from '@/capabilities/billing'
 import type { TaskAdminReadPort } from '@/capabilities/task/ports'
 import type { TaskListPageDTO } from '@/capabilities/task/contracts'
@@ -2435,7 +2436,7 @@ describe('admin 适配器：用户维度能力读轴投影与写轴透传', () =
   interface Injections {
     billingAccounts?: BillingAdminAccountsPort
     taskAdmin?: TaskAdminReadPort
-    billingCreditWrite?: Pick<AdminPorts, 'grantCredits'>
+    billingCreditWrite?: Pick<AdminPorts, 'grantCredits' | 'disableRedemptionBatch' | 'disableRedemptionCode'>
     billingRead?: BillingAdminReadPort
     auditList?: (query: unknown) => Promise<{ entries: AuditEntry[]; total: number }>
   }
@@ -2443,6 +2444,12 @@ describe('admin 适配器：用户维度能力读轴投影与写轴透传', () =
   function makeUserReadPorts(injections: Injections = {}) {
     const fallback = {
       async grantCredits() {
+        return { ok: false, kind: 'unavailable', message: 'fallback' } as const
+      },
+      async disableRedemptionBatch() {
+        return { ok: false, kind: 'unavailable', message: 'fallback' } as const
+      },
+      async disableRedemptionCode() {
         return { ok: false, kind: 'unavailable', message: 'fallback' } as const
       },
     } as unknown as AdminPorts
@@ -2479,9 +2486,9 @@ describe('admin 适配器：用户维度能力读轴投影与写轴透传', () =
       async adminAccounts(userIds) {
         calls.push(userIds)
         return {
-          u1: { UserID: 'u1', AvailableMicrocredits: '1200', ReservedMicrocredits: 30, Version: 1 },
-          u2: { UserID: 'u2', AvailableMicrocredits: 0, ReservedMicrocredits: '7', Version: 2 },
-        }
+          u1: { user_id: 'u1', available_microcredits: '1200', reserved_microcredits: 30, version: 1 },
+          u2: { user_id: 'u2', available_microcredits: 0, reserved_microcredits: '7', version: 2 },
+        } as unknown as Record<string, WalletAccount>
       },
     }
     const { ports } = makeUserReadPorts({ billingAccounts })
@@ -2501,24 +2508,24 @@ describe('admin 适配器：用户维度能力读轴投影与写轴透传', () =
     await expect(failing.ports.getUserCreditAccounts(['u1'])).resolves.toEqual([])
   })
 
-  test('getUserLedger 复用 billing 账本读轴并映射 PascalCase wire', async () => {
+  test('getUserLedger 复用 billing 账本读轴并映射 snake_case wire', async () => {
     const queries: unknown[] = []
     const page = {
-      Entries: [
+      entries: [
         {
-          ID: 'e1',
-          UserID: 'u1',
-          EntryType: 'admin_grant',
-          AmountMicrocredits: '500',
-          AvailableAfterMicrocredits: '1200',
-          ReservedAfterMicrocredits: 0,
-          Memo: 'bonus',
-          CreatedAt: '2026-12-22T00:00:00Z',
+          id: 'e1',
+          user_id: 'u1',
+          entry_type: 'admin_grant',
+          amount_microcredits: '500',
+          available_after_microcredits: '1200',
+          reserved_after_microcredits: 0,
+          memo: 'bonus',
+          created_at: '2026-12-22T00:00:00Z',
         },
       ],
-      Total: 3,
-      Page: 2,
-      PageSize: 5,
+      total: 3,
+      page: 2,
+      page_size: 5,
     } as unknown as LedgerPage
     const billingRead: BillingAdminReadPort = {
       adminLedger: async (query) => {
@@ -2678,10 +2685,16 @@ describe('admin 适配器：用户维度能力读轴投影与写轴透传', () =
 
   test('grantCredits 注入 billingPorts 时透传，未注入时保留 fallback', async () => {
     const calls: unknown[][] = []
-    const injected: Pick<AdminPorts, 'grantCredits'> = {
+    const injected: Pick<AdminPorts, 'grantCredits' | 'disableRedemptionBatch' | 'disableRedemptionCode'> = {
       async grantCredits(userId, amountMicrocredits, memo) {
         calls.push([userId, amountMicrocredits, memo])
         return { ok: true, key: userId, revision: 7 }
+      },
+      async disableRedemptionBatch(id) {
+        return { ok: true, key: id, revision: null }
+      },
+      async disableRedemptionCode(id) {
+        return { ok: true, key: id, revision: null }
       },
     }
     const { ports } = makeUserReadPorts({ billingCreditWrite: injected })
@@ -2693,6 +2706,50 @@ describe('admin 适配器：用户维度能力读轴投影与写轴透传', () =
     })
     expect(calls).toEqual([['u1', 500_000, 'bonus']])
     await expect(makeUserReadPorts().ports.grantCredits('u1', 1)).resolves.toEqual({
+      ok: false,
+      kind: 'unavailable',
+      message: 'fallback',
+    })
+  })
+
+  test('disableRedemptionBatch / disableRedemptionCode 注入 billingPorts 时透传 id 与备注，未注入时保留 fallback', async () => {
+    const batchCalls: unknown[][] = []
+    const codeCalls: unknown[][] = []
+    const injected: Pick<AdminPorts, 'grantCredits' | 'disableRedemptionBatch' | 'disableRedemptionCode'> = {
+      async grantCredits() {
+        return { ok: true, key: 'u1', revision: 1 }
+      },
+      async disableRedemptionBatch(id, note) {
+        batchCalls.push([id, note])
+        return { ok: true, key: id, revision: null }
+      },
+      async disableRedemptionCode(id, note) {
+        codeCalls.push([id, note])
+        return { ok: true, key: id, revision: null }
+      },
+    }
+    const { ports } = makeUserReadPorts({ billingCreditWrite: injected })
+
+    await expect(ports.disableRedemptionBatch('b1', 'scam')).resolves.toEqual({
+      ok: true,
+      key: 'b1',
+      revision: null,
+    })
+    await expect(ports.disableRedemptionCode('c1', 'fraud')).resolves.toEqual({
+      ok: true,
+      key: 'c1',
+      revision: null,
+    })
+    expect(batchCalls).toEqual([['b1', 'scam']])
+    expect(codeCalls).toEqual([['c1', 'fraud']])
+
+    const unconnected = makeUserReadPorts().ports
+    await expect(unconnected.disableRedemptionBatch('b1', 'x')).resolves.toEqual({
+      ok: false,
+      kind: 'unavailable',
+      message: 'fallback',
+    })
+    await expect(unconnected.disableRedemptionCode('c1', 'x')).resolves.toEqual({
       ok: false,
       kind: 'unavailable',
       message: 'fallback',

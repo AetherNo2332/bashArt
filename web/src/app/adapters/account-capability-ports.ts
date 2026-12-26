@@ -154,33 +154,33 @@ function toStorageUsage(status: StorageQuotaStatus): AccountStorageUsage {
 /** 本人 OSS masked 配置 → account 域形状；只做 DTO 翻译，不重写后端规则。 */
 function ossConfigToDomain(wire: UserOSSConfig): AccountUserOSSConfig {
   return {
-    provider: wire.Provider,
-    enabled: wire.Enabled,
-    bucket: wire.Bucket,
-    endpoint: wire.Endpoint,
-    region: wire.Region,
-    pathPrefix: wire.PathPrefix,
-    publicBaseURL: wire.PublicBaseURL,
-    cdnBaseURL: wire.CDNBaseURL,
-    s3Preset: wire.S3Preset,
-    pathStyle: wire.PathStyle,
-    credentialConfigured: wire.CredentialConfigured,
-    locationID: wire.LocationID,
-    version: wire.Version,
-    createdAt: wire.CreatedAt,
+    provider: wire.provider,
+    enabled: wire.enabled,
+    bucket: wire.bucket,
+    endpoint: wire.endpoint,
+    region: wire.region,
+    pathPrefix: wire.path_prefix,
+    publicBaseURL: wire.public_base_url,
+    cdnBaseURL: wire.cdn_base_url,
+    s3Preset: wire.s3_preset,
+    pathStyle: wire.path_style,
+    credentialConfigured: wire.credential_configured,
+    locationID: wire.location_id,
+    version: wire.version,
+    createdAt: wire.created_at,
   }
 }
 
 /** OSS 读轴视图（配置 + 修订历史）→ account 域形状。 */
 function ossSettingsToDomain(view: UserOSSSettingsView): AccountUserOSSSettings {
   return {
-    config: view.Config === null ? null : ossConfigToDomain(view.Config),
-    history: (view.History ?? []).map((item) => ({
-      version: item.Version,
-      provider: item.Provider,
-      enabled: item.Enabled,
-      locationID: item.LocationID,
-      createdAt: item.CreatedAt,
+    config: view.config === null ? null : ossConfigToDomain(view.config),
+    history: (view.history ?? []).map((item) => ({
+      version: item.version,
+      provider: item.provider,
+      enabled: item.enabled,
+      locationID: item.location_id,
+      createdAt: item.created_at,
     })),
   }
 }
@@ -188,29 +188,29 @@ function ossSettingsToDomain(view: UserOSSSettingsView): AccountUserOSSSettings 
 /** account 域 OSS 草稿 → 保存请求体；凭证成对留空由后端保留既有密封凭证。 */
 function ossDraftToRequest(draft: AccountUserOSSDraft): SaveUserOSSRequest {
   return {
-    Provider: draft.provider,
-    Enabled: draft.enabled,
-    Bucket: draft.bucket,
-    Endpoint: draft.endpoint,
-    Region: draft.region,
-    PathPrefix: draft.pathPrefix,
-    PublicBaseURL: draft.publicBaseURL,
-    CDNBaseURL: draft.cdnBaseURL,
-    S3Preset: draft.s3Preset,
-    PathStyle: draft.pathStyle,
-    AccessKeyID: draft.accessKeyID,
-    SecretAccessKey: draft.secretAccessKey,
-    SessionToken: draft.sessionToken,
+    provider: draft.provider,
+    enabled: draft.enabled,
+    bucket: draft.bucket,
+    endpoint: draft.endpoint,
+    region: draft.region,
+    path_prefix: draft.pathPrefix,
+    public_base_url: draft.publicBaseURL,
+    cdn_base_url: draft.cdnBaseURL,
+    s3_preset: draft.s3Preset,
+    path_style: draft.pathStyle,
+    access_key_id: draft.accessKeyID,
+    secret_access_key: draft.secretAccessKey,
+    session_token: draft.sessionToken,
   }
 }
 
 /** OSS 自检结论 wire → account 域形状；reason 透传后端稳定判定。 */
 function ossProbeToDomain(wire: UserOSSTestResult): AccountUserOSSProbe {
   return {
-    ok: wire.OK,
-    message: wire.Message,
-    reason: wire.Reason,
-    testedAt: wire.TestedAt,
+    ok: wire.ok,
+    message: wire.message,
+    reason: wire.reason,
+    testedAt: wire.tested_at,
   }
 }
 
@@ -387,22 +387,22 @@ export function createAccountCapabilityPorts(
     async getWalletBalance(): Promise<WalletBalance | null> {
       const account = await billing.account()
       return {
-        availableCredits: microcreditsToCredits(account.AvailableMicrocredits),
-        reservedCredits: microcreditsToCredits(account.ReservedMicrocredits),
+        availableCredits: microcreditsToCredits(account.available_microcredits),
+        reservedCredits: microcreditsToCredits(account.reserved_microcredits),
       }
     },
     async getWalletLedger(query: { limit: number; offset: number }): Promise<WalletLedgerEntry[]> {
       const page = await billing.ledger({ limit: query.limit, offset: query.offset })
       const entries = page.entries ?? []
       return entries.map((entry) => ({
-        id: entry.ID,
-        type: entry.EntryType,
-        amountCredits: microcreditsToCredits(entry.AmountMicrocredits),
-        balanceAfterCredits: microcreditsToCredits(entry.AvailableAfterMicrocredits),
-        memo: entry.Memo,
-        referenceKey: entry.ReferenceKey,
-        orderId: entry.OrderID,
-        createdAt: entry.CreatedAt ? Date.parse(entry.CreatedAt) : 0,
+        id: entry.id,
+        type: entry.entry_type,
+        amountCredits: microcreditsToCredits(entry.amount_microcredits),
+        balanceAfterCredits: microcreditsToCredits(entry.available_after_microcredits),
+        memo: entry.memo,
+        referenceKey: entry.reference_key,
+        orderId: entry.order_id,
+        createdAt: entry.created_at ? Date.parse(entry.created_at) : 0,
       }))
     },
     async getStorageUsage(): Promise<AccountStorageUsage | null> {

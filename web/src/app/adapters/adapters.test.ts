@@ -4,6 +4,7 @@ import { createUnavailableAccountPorts } from '@/features/account'
 import { createUnavailableAdminPorts } from '@/features/admin'
 import type { AdminDirectoryPort, AdminUserDetailWire, IdentityAdapter, IdentityError, IdentityProfile, PublicAuthSettings } from '@/capabilities/identity'
 import type { AdminResource, AssetsAdapter } from '@/capabilities/assets'
+import type { Order } from '@/capabilities/billing'
 import type { FrontendModelSummaryDTO } from '@/capabilities/logicalmodel'
 import type { StorageQuotaGrant } from '@/capabilities/storage-quota'
 import type { PaymentAdminCapability } from './payment-admin-ports'
@@ -670,25 +671,25 @@ describe('identity → account 端口翻译', () => {
       },
       {
         async account() {
-          return { UserID: 'u1', AvailableMicrocredits: 2_000_000, ReservedMicrocredits: 500_000, Version: 1 }
+          return { user_id: 'u1', available_microcredits: 2_000_000, reserved_microcredits: 500_000, version: 1 }
         },
         async ledger() {
           return {
             entries: [
               {
-                ID: 'e1',
-                UserID: 'u1',
-                EntryType: 'income',
-                AmountMicrocredits: 1_000_000,
-                AvailableAfterMicrocredits: 2_000_000,
-                ReservedAfterMicrocredits: 0,
-                AvailableDeltaMicrocredits: 1_000_000,
-                ReservedDeltaMicrocredits: 0,
-                ReferenceKey: 'redeem:e1',
-                OrderID: '',
-                ActorUserID: 'u1',
-                Memo: 'top up',
-                CreatedAt: '2026-12-18T00:00:00Z',
+                id: 'e1',
+                user_id: 'u1',
+                entry_type: 'income',
+                amount_microcredits: 1_000_000,
+                available_after_microcredits: 2_000_000,
+                reserved_after_microcredits: 0,
+                available_delta_microcredits: 1_000_000,
+                reserved_delta_microcredits: 0,
+                reference_key: 'redeem:e1',
+                order_id: '',
+                actor_user_id: 'u1',
+                memo: 'top up',
+                created_at: '2026-12-18T00:00:00Z',
               },
             ],
             total: 1,
@@ -1048,37 +1049,37 @@ describe('policysettings / assets → admin 域端口翻译', () => {
 
   function resource(overrides: Partial<AdminResource>): AdminResource {
     return {
-      ID: 'res1',
-      UserID: 'u1',
-      Kind: 'image',
-      ObjectKey: 'obj-1',
-      StoredBytes: 2048,
-      MimeType: 'image/png',
-      SizeBytes: 2048,
-      Provider: 'local',
-      Bucket: '',
-      PublicURL: '',
-      Status: 'ready',
-      StorageLocID: '',
-      IngestMode: 'direct',
-      PlaybackStatus: '',
-      PlaybackObjectKey: '',
-      UploadKey: '',
-      CreatedAt: '2026-12-18T00:00:00Z',
-      StorageLocation: 'local',
-      Container: '',
-      VideoCodec: '',
-      AudioCodec: '',
-      Width: 0,
-      Height: 0,
-      DurationMillis: 0,
-      FastStart: false,
-      NeedsTranscode: false,
-      ProbedAt: '0001-01-01T00:00:00Z',
-      ProbeError: '',
-      TrashedAt: '0001-01-01T00:00:00Z',
-      DeletionPending: false,
-      DeletionError: '',
+      id: 'res1',
+      user_id: 'u1',
+      kind: 'image',
+      object_key: 'obj-1',
+      stored_bytes: 2048,
+      mime_type: 'image/png',
+      size_bytes: 2048,
+      provider: 'local',
+      bucket: '',
+      public_url: '',
+      status: 'ready',
+      storage_loc_id: '',
+      ingest_mode: 'direct',
+      playback_status: '',
+      playback_object_key: '',
+      upload_key: '',
+      created_at: '2026-12-18T00:00:00Z',
+      storage_location: 'local',
+      container: '',
+      video_codec: '',
+      audio_codec: '',
+      width: 0,
+      height: 0,
+      duration_millis: 0,
+      fast_start: false,
+      needs_transcode: false,
+      probed_at: '0001-01-01T00:00:00Z',
+      probe_error: '',
+      trashed_at: '0001-01-01T00:00:00Z',
+      deletion_pending: false,
+      deletion_error: '',
       ...overrides,
     }
   }
@@ -1606,7 +1607,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         async listResources(query) {
           expect(query).toEqual({ user_id: 'u1', keyword: 'cat', kind: 'image', location: 'local', page: 1, page_size: 20 })
           return {
-            items: [resource({ ID: 'res1', UserID: 'u1', Kind: 'image', StorageLocation: 'local', StoredBytes: 2048, CreatedAt: '2026-12-18T00:00:00Z' })],
+            items: [resource({ id: 'res1', user_id: 'u1', kind: 'image', storage_location: 'local', stored_bytes: 2048, created_at: '2026-12-18T00:00:00Z' })],
             total: 1,
             page: 1,
             page_size: 20,
@@ -1618,13 +1619,13 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         async deleteResources(ids) {
           expect(ids).toEqual(['res1'])
           return {
-            Deleted: ['res1'],
-            Failed: [],
-            Referenced: [],
-            NotFound: [],
-            Outcomes: [],
-            References: [],
-            ReferenceTotal: 0,
+            deleted: ['res1'],
+            failed: [],
+            referenced: [],
+            not_found: [],
+            outcomes: [],
+            references: [],
+            reference_total: 0,
           }
         },
         async testPlatformStorage() {
@@ -2063,125 +2064,125 @@ describe('billing → admin 端口翻译', () => {
     return {
       async adminLedger() {
         return {
-          Entries: [
+          entries: [
             {
-              ID: 'e1',
-              UserID: 'u1',
-              EntryType: 'admin_grant',
-              AmountMicrocredits: 500,
-              AvailableAfterMicrocredits: 500,
-              ReservedAfterMicrocredits: 0,
-              AvailableDeltaMicrocredits: 500,
-              ReservedDeltaMicrocredits: 0,
-              ReferenceKey: 'admin_grant:e1',
-              OrderID: '',
-              ActorUserID: 'admin-1',
-              Memo: 'top up',
-              CreatedAt: '2026-12-18T00:00:00Z',
+              id: 'e1',
+              user_id: 'u1',
+              entry_type: 'admin_grant',
+              amount_microcredits: 500,
+              available_after_microcredits: 500,
+              reserved_after_microcredits: 0,
+              available_delta_microcredits: 500,
+              reserved_delta_microcredits: 0,
+              reference_key: 'admin_grant:e1',
+              order_id: '',
+              actor_user_id: 'admin-1',
+              memo: 'top up',
+              created_at: '2026-12-18T00:00:00Z',
             },
           ],
-          Total: 1,
-          Page: 1,
-          PageSize: 20,
+          total: 1,
+          page: 1,
+          page_size: 20,
         }
       },
       async redeemBatches() {
         return {
-          Batches: [
+          batches: [
             {
-              ID: 'b1',
-              CreatedBy: 'admin-1',
-              Count: 2,
-              RedeemedCount: 1,
-              AvailableCount: 1,
-              ExpiredCount: 0,
-              Status: 'active',
-              Microcredits: 500,
-              Note: 'campaign',
-              CreatedAt: '2026-12-18T00:00:00Z',
-              Disabled: false,
-              DisabledAt: '',
-              DisabledBy: '',
-              ExpiresAt: '2027-01-01T00:00:00Z',
-              Codes: null,
+              id: 'b1',
+              created_by: 'admin-1',
+              count: 2,
+              redeemed_count: 1,
+              available_count: 1,
+              expired_count: 0,
+              status: 'active',
+              microcredits: 500,
+              note: 'campaign',
+              created_at: '2026-12-18T00:00:00Z',
+              disabled: false,
+              disabled_at: '',
+              disabled_by: '',
+              expires_at: '2027-01-01T00:00:00Z',
+              codes: [],
             },
           ],
-          Total: 1,
-          Page: 1,
-          PageSize: 20,
+          total: 1,
+          page: 1,
+          page_size: 20,
         }
       },
       async listOrders() {
-        return { Orders: [], Total: 0, Page: 1, PageSize: 20 }
+        return { orders: [], total: 0, page: 1, page_size: 20 }
       },
       async getOrderMetrics() {
         throw new Error('unused')
       },
       async redeemCodes() {
         return {
-          Codes: [
+          codes: [
             {
-              ID: 'c1',
-              BatchID: 'b1',
-              CodeSuffix: '000abc',
-              AmountMicrocredits: 500,
-              Status: 'unredeemed',
-              Disabled: false,
-              RedeemedBy: '',
-              RedeemedAt: '',
-              DisabledAt: '',
-              DisabledBy: '',
-              CreatedAt: '2026-12-18T00:00:00Z',
-              ExpiresAt: '2027-01-01T00:00:00Z',
+              id: 'c1',
+              batch_id: 'b1',
+              code_suffix: '000abc',
+              amount_microcredits: 500,
+              status: 'unredeemed',
+              disabled: false,
+              redeemed_by: '',
+              redeemed_at: '',
+              disabled_at: '',
+              disabled_by: '',
+              created_at: '2026-12-18T00:00:00Z',
+              expires_at: '2027-01-01T00:00:00Z',
             },
           ],
-          Total: 1,
-          Page: 1,
-          PageSize: 20,
+          total: 1,
+          page: 1,
+          page_size: 20,
         }
       },
       async disableBatch(id: string) {
         return {
-          ID: id, CreatedBy: 'admin-1', Count: 0, RedeemedCount: 0, AvailableCount: 0, ExpiredCount: 0, Status: 'active',
-          Microcredits: 0, Note: '', CreatedAt: '2026-12-18T00:00:00Z',
-          Disabled: true, DisabledAt: '2026-12-18T01:00:00Z', DisabledBy: 'admin-1', ExpiresAt: '', Codes: null,
+          id, created_by: 'admin-1', count: 0, redeemed_count: 0, available_count: 0, expired_count: 0, status: 'active',
+          microcredits: 0, note: '', created_at: '2026-12-18T00:00:00Z',
+          disabled: true, disabled_at: '2026-12-18T01:00:00Z', disabled_by: 'admin-1', expires_at: '', codes: [],
         }
       },
       async disableCode(id: string) {
         return {
-          ID: id, BatchID: 'b1', CodeSuffix: '000abc', AmountMicrocredits: 0, Status: 'unredeemed',
-          Disabled: true, RedeemedBy: '', RedeemedAt: '', DisabledAt: '2026-12-18T01:00:00Z',
-          DisabledBy: 'admin-1', CreatedAt: '2026-12-18T00:00:00Z', ExpiresAt: '',
+          id, batch_id: 'b1', code_suffix: '000abc', amount_microcredits: 0, status: 'unredeemed',
+          disabled: true, redeemed_by: '', redeemed_at: '', disabled_at: '2026-12-18T01:00:00Z',
+          disabled_by: 'admin-1', created_at: '2026-12-18T00:00:00Z', expires_at: '',
         }
       },
       async createRedeemBatch(input) {
         return {
-          ID: 'b1', CreatedBy: 'admin-1', Count: input.count, RedeemedCount: 0, AvailableCount: input.count, ExpiredCount: 0, Status: 'active',
-          Microcredits: input.microcredits, Note: input.note ?? '', CreatedAt: '2026-12-18T00:00:00Z',
-          Disabled: false, DisabledAt: '', DisabledBy: '', ExpiresAt: input.expiresAt ?? '',
-          Codes: ['CODE-1', 'CODE-2'],
+          id: 'b1', created_by: 'admin-1', count: input.count, redeemed_count: 0, available_count: input.count, expired_count: 0, status: 'active',
+          microcredits: input.microcredits, note: input.note ?? '', created_at: '2026-12-18T00:00:00Z',
+          disabled: false, disabled_at: '', disabled_by: '', expires_at: input.expiresAt ?? '',
+          codes: ['CODE-1', 'CODE-2'],
         }
       },
       async resolveOrder(input) {
         return {
-          ID: input.orderId, UserID: 'u1', Capability: 'text', Status: input.action === 'refund' ? 'refunded' : 'settled',
-          BillingMode: 'token', ReservedMicrocredits: 1000, ActualMicrocredits: 800, RefundedMicrocredits: 0,
-          ProviderReqID: '', IdempotencyKey: 'idem-1', UncertainReason: '',
-          CreatedAt: '2026-12-18T00:00:00Z', UpdatedAt: '2026-12-18T00:01:00Z',
-        }
+          id: input.orderId, user_id: 'u1', capability: 'text', status: input.action === 'refund' ? 'refunded' : 'settled',
+          billing_mode: 'token', reserved_microcredits: 1000, actual_microcredits: 800, refunded_microcredits: 0,
+          provider_req_id: '', idempotency_key: 'idem-1', uncertain_reason: '',
+          created_at: '2026-12-18T00:00:00Z', updated_at: '2026-12-18T00:01:00Z',
+        } as unknown as Order
       },
       async resolveOrdersBatch() {
         return {
-          Outcomes: [
-            { OrderID: 'o1', Action: 'settle', Status: 'settled', AmountMicrocredits: 800, Message: '' },
-            { OrderID: 'o2', Action: 'refund', Status: 'failed', AmountMicrocredits: 0, Message: 'illegal transition' },
+          outcomes: [
+            { order_id: 'o1', action: 'settle', status: 'settled', amount_microcredits: 800, message: '' },
+            { order_id: 'o2', action: 'refund', status: 'failed', amount_microcredits: 0, message: 'illegal transition' },
           ],
-          Settled: 1, Refunded: 0, Failed: 1, Skipped: 0,
+          settled: 1, refunded: 0, failed: 1, skipped: 0,
         }
       },
       async grantCredits(input) {
         return {
-          UserID: input.userId, AvailableMicrocredits: 2_500_000, ReservedMicrocredits: 500_000, Version: 7,
+          user_id: input.userId, available_microcredits: 2_500_000, reserved_microcredits: 500_000, version: 7,
         }
       },
     }

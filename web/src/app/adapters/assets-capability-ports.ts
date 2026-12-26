@@ -116,16 +116,16 @@ function toAssetKind(raw: string): AssetKind {
 
 /** `Resource` → 域 `AssetItem`（只映射真实字段，缺失字段一律诚实空值）。 */
 function toAssetItem(resource: AssetsResource, trashedListing: boolean): AssetItem {
-  const createdAt = parseTimestamp(resource.CreatedAt) ?? 0
-  const trashedAt = parseTimestamp(resource.TrashedAt)
-  const codec = [resource.VideoCodec, resource.AudioCodec]
+  const createdAt = parseTimestamp(resource.created_at) ?? 0
+  const trashedAt = parseTimestamp(resource.trashed_at)
+  const codec = [resource.video_codec, resource.audio_codec]
     .map((value) => (typeof value === 'string' ? value.trim() : ''))
     .filter((value) => value !== '')
     .join(' / ')
   return {
-    id: resource.ID,
-    ref: { resourceId: resource.ID, version: null },
-    kind: toAssetKind(resource.Kind),
+    id: resource.id,
+    ref: { resourceId: resource.id, version: null },
+    kind: toAssetKind(resource.kind),
     // 后端 Resource 没有这些元数据字段；给域类型诚实空值，不拿 ID / objectKey 冒充名称。
     name: '',
     category: '',
@@ -136,19 +136,19 @@ function toAssetItem(resource: AssetsResource, trashedListing: boolean): AssetIt
     arkAssetId: null,
     status: trashedListing || trashedAt !== null ? 'trash' : 'active',
     facts: {
-      width: resource.Width > 0 ? resource.Width : null,
-      height: resource.Height > 0 ? resource.Height : null,
-      durationMillis: resource.DurationMillis > 0 ? resource.DurationMillis : null,
-      sizeBytes: typeof resource.StoredBytes === 'number' ? resource.StoredBytes : null,
-      container: resource.Container.trim() !== '' ? resource.Container : null,
+      width: resource.width > 0 ? resource.width : null,
+      height: resource.height > 0 ? resource.height : null,
+      durationMillis: resource.duration_millis > 0 ? resource.duration_millis : null,
+      sizeBytes: typeof resource.stored_bytes === 'number' ? resource.stored_bytes : null,
+      container: resource.container.trim() !== '' ? resource.container : null,
       codec: codec !== '' ? codec : null,
     },
     createdAt,
     // 后端无 updated_at；未知为 0。
     updatedAt: 0,
     trashedAt,
-    deletionPending: resource.DeletionPending === true,
-    deletionError: typeof resource.DeletionError === 'string' ? resource.DeletionError : '',
+    deletionPending: resource.deletion_pending === true,
+    deletionError: typeof resource.deletion_error === 'string' ? resource.deletion_error : '',
   }
 }
 
@@ -165,9 +165,9 @@ function toAssetPage(page: AssetsResourcePage, trashedListing: boolean): AssetPa
 /** 目录文件夹 → 域 `AssetFolder`；后端不返回素材计数，`count` 诚实为 null。 */
 function toAssetFolder(folder: AssetsAssetFolder): AssetFolderPage['items'][number] {
   return {
-    id: folder.ID,
-    name: folder.Name,
-    parentId: folder.ParentID === '' ? null : folder.ParentID,
+    id: folder.id,
+    name: folder.name,
+    parentId: folder.parent_id === '' ? null : folder.parent_id,
     count: null,
   }
 }
@@ -182,36 +182,36 @@ function toAssetFolderPage(page: AssetsFolderPage): AssetFolderPage {
   }
 }
 
-function toResourcesOutcome(outcome: { ResourceID: string; Outcome: string; Reason: string }): ResourceOutcome {
-  return { resourceId: outcome.ResourceID, outcome: outcome.Outcome, reason: outcome.Reason }
+function toResourcesOutcome(outcome: { resource_id: string; outcome: string; reason: string }): ResourceOutcome {
+  return { resourceId: outcome.resource_id, outcome: outcome.outcome, reason: outcome.reason }
 }
 
 function toTrashResult(result: AssetsTrashResult): TrashResult {
   return {
-    trashed: result.Trashed ?? [],
-    failed: result.Failed ?? [],
-    referenced: result.Referenced ?? [],
-    notFound: result.NotFound ?? [],
-    outcomes: (result.Outcomes ?? []).map(toResourcesOutcome),
+    trashed: result.trashed ?? [],
+    failed: result.failed ?? [],
+    referenced: result.referenced ?? [],
+    notFound: result.not_found ?? [],
+    outcomes: (result.outcomes ?? []).map(toResourcesOutcome),
   }
 }
 
 function toRestoreResult(result: AssetsRestoreResult): RestoreResult {
   return {
-    restored: result.Restored ?? [],
-    failed: result.Failed ?? [],
-    notFound: result.NotFound ?? [],
-    outcomes: (result.Outcomes ?? []).map(toResourcesOutcome),
+    restored: result.restored ?? [],
+    failed: result.failed ?? [],
+    notFound: result.not_found ?? [],
+    outcomes: (result.outcomes ?? []).map(toResourcesOutcome),
   }
 }
 
 function toDeleteResult(result: AssetsDeleteResult): DeleteResult {
   return {
-    deleted: result.Deleted ?? [],
-    failed: result.Failed ?? [],
-    referenced: result.Referenced ?? [],
-    notFound: result.NotFound ?? [],
-    outcomes: (result.Outcomes ?? []).map(toResourcesOutcome),
+    deleted: result.deleted ?? [],
+    failed: result.failed ?? [],
+    referenced: result.referenced ?? [],
+    notFound: result.not_found ?? [],
+    outcomes: (result.outcomes ?? []).map(toResourcesOutcome),
   }
 }
 
@@ -319,8 +319,8 @@ export function createAssetsCapabilityPorts(
         // legacy 直链兜底 `ExpiresAt === null`（无有效期 / 永久）原样保留 null；合法时间串按
         // `Date.parse` 取有限 ms；非法 / 空串 / 零值时间串 fail-safe 归 null。不保留旧的
         // 零值时间 → 0 哨兵语义，也不把 null 转成 0 / 负 epoch。
-        const expiresAt = resolved.ExpiresAt === null ? null : parseTimestamp(resolved.ExpiresAt)
-        return { url: resolved.URL, expiresAt }
+        const expiresAt = resolved.expires_at === null ? null : parseTimestamp(resolved.expires_at)
+        return { url: resolved.url, expiresAt }
       },
     },
     ingest: {
@@ -330,7 +330,7 @@ export function createAssetsCapabilityPorts(
           { upload_key: req.uploadKey, total_size: req.sizeBytes },
           signal,
         )
-        return { uploadKey: reservation.UploadKey, sizeBytes: reservation.Size }
+        return { uploadKey: reservation.upload_key, sizeBytes: reservation.size }
       },
     },
     deletion: {

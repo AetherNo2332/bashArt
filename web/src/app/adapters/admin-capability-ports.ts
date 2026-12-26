@@ -7,10 +7,13 @@ import type {
 import { toFiniteNumber } from '@/foundation/normalize'
 import type {
   AdminDeletionJob,
+  AdminDeletionSummary,
   AdminOffloadJob,
+  AdminOffloadSummary,
   AdminReference as AssetAdminReference,
   AdminResource,
   AdminResourceFilter,
+  AdminResourceStat,
   AdminStorageProbe,
   AdminStorageStats,
   AssetAdminPort,
@@ -713,19 +716,19 @@ function passthroughRow(setting: PolicySetting): AdminRow {
 /** 管理面资源行 → AdminRow；列键与注册表声明一一对应。 */
 function resourceToRow(item: AdminResource): AdminRow {
   return {
-    id: item.ID,
-    user: item.UserID,
-    kind: item.Kind,
-    storageLocation: item.StorageLocation,
-    size: item.StoredBytes,
-    time: item.CreatedAt,
-    mimeType: item.MimeType,
-    sizeBytes: item.SizeBytes,
-    provider: item.Provider,
-    bucket: item.Bucket,
-    publicUrl: item.PublicURL,
-    status: item.Status,
-    storageLocId: item.StorageLocID,
+    id: item.id,
+    user: item.user_id,
+    kind: item.kind,
+    storageLocation: item.storage_location,
+    size: item.stored_bytes,
+    time: item.created_at,
+    mimeType: item.mime_type,
+    sizeBytes: item.size_bytes,
+    provider: item.provider,
+    bucket: item.bucket,
+    publicUrl: item.public_url,
+    status: item.status,
+    storageLocId: item.storage_loc_id,
   }
 }
 
@@ -1116,87 +1119,88 @@ function toFilter(query?: AdminStorageResourceQuery): AdminResourceFilter | unde
 
 /** 资产能力包统计 DTO → 后台域统计摘要。 */
 function statsToSummary(stats: AdminStorageStats): AdminStorageResourceStats {
-  const toStat = (stat: { Key: string; Resources: number; StoredBytes: number }) => ({
-    key: stat.Key,
-    resources: stat.Resources,
-    storedBytes: stat.StoredBytes,
+  const toStat = (stat: AdminResourceStat) => ({
+    key: stat.key,
+    resources: stat.resources,
+    storedBytes: stat.stored_bytes,
   })
-  const toOutbox = (summary: {
-    Pending: number
-    Failed: number
-    PendingBytes?: number
-    OldestPending: string
-    LastErrorCode: string
-  }) => ({
-    pending: summary.Pending,
-    failed: summary.Failed,
-    pendingBytes: summary.PendingBytes ?? 0,
-    oldestPending: summary.OldestPending ?? '',
-    lastErrorCode: summary.LastErrorCode ?? '',
+  const toOffloadOutbox = (summary: AdminOffloadSummary) => ({
+    pending: summary.pending,
+    failed: summary.failed,
+    pendingBytes: summary.pending_bytes ?? 0,
+    oldestPending: summary.oldest_pending ?? '',
+    lastErrorCode: summary.last_error_code ?? '',
+  })
+  const toDeletionOutbox = (summary: AdminDeletionSummary) => ({
+    pending: summary.pending,
+    failed: summary.failed,
+    pendingBytes: 0,
+    oldestPending: summary.oldest_pending ?? '',
+    lastErrorCode: summary.last_error_code ?? '',
   })
   return {
-    totalResources: stats.TotalResources,
-    totalStoredBytes: stats.TotalStoredBytes,
-    byKind: (stats.ByKind ?? []).map(toStat),
-    byLocation: (stats.ByLocation ?? []).map(toStat),
-    byProvider: (stats.ByProvider ?? []).map(toStat),
-    readyResources: stats.ReadyResources ?? 0,
-    uploadingResources: stats.UploadingResources ?? 0,
-    blockedResources: stats.BlockedResources ?? 0,
-    offload: toOutbox(stats.Offload ?? { Pending: 0, Failed: 0, PendingBytes: 0, OldestPending: '', LastErrorCode: '' }),
-    deletion: toOutbox(stats.Deletion ?? { Pending: 0, Failed: 0, PendingBytes: 0, OldestPending: '', LastErrorCode: '' }),
-    pendingOffload: stats.PendingOffload,
-    failedDeletion: stats.FailedDeletion,
-    readyCount: stats.ReadyCount ?? 0,
-    logicalBytes: stats.LogicalBytes ?? 0,
-    physicalBytes: stats.PhysicalBytes ?? 0,
-    localBytes: stats.LocalBytes ?? 0,
-    remoteBytes: stats.RemoteBytes ?? 0,
+    totalResources: stats.total_resources,
+    totalStoredBytes: stats.total_stored_bytes,
+    byKind: (stats.by_kind ?? []).map(toStat),
+    byLocation: (stats.by_location ?? []).map(toStat),
+    byProvider: (stats.by_provider ?? []).map(toStat),
+    readyResources: stats.ready_resources ?? 0,
+    uploadingResources: stats.uploading_resources ?? 0,
+    blockedResources: stats.blocked_resources ?? 0,
+    offload: toOffloadOutbox(stats.offload ?? { pending: 0, failed: 0, pending_bytes: 0, oldest_pending: '', last_error_code: '' }),
+    deletion: toDeletionOutbox(stats.deletion ?? { pending: 0, failed: 0, oldest_pending: '', last_error_code: '' }),
+    pendingOffload: stats.pending_offload,
+    failedDeletion: stats.failed_deletion,
+    readyCount: stats.ready_count ?? 0,
+    logicalBytes: stats.logical_bytes ?? 0,
+    physicalBytes: stats.physical_bytes ?? 0,
+    localBytes: stats.local_bytes ?? 0,
+    remoteBytes: stats.remote_bytes ?? 0,
   }
 }
 
 /** 卸载作业 → 域投影行；本地路径作为位置事实，空串表示无记录。 */
 function offloadJobToRow(job: AdminOffloadJob): AdminStorageJobRow {
   return {
-    id: job.ID,
-    resourceId: job.ResourceID,
-    userId: job.UserID,
-    location: job.LocalPath,
-    size: job.Size,
-    status: job.Status,
-    attempts: job.Attempts,
-    nextAttemptAt: job.NextAttemptAt,
-    lastError: job.LastError,
-    createdAt: job.CreatedAt,
-    updatedAt: job.UpdatedAt,
+    id: job.id,
+    resourceId: job.resource_id,
+    userId: job.user_id,
+    location: job.local_path,
+    size: job.size,
+    status: job.status,
+    attempts: job.attempts,
+    nextAttemptAt: job.next_attempt_at,
+    lastError: job.last_error,
+    createdAt: job.created_at,
+    updatedAt: job.updated_at,
   }
 }
 
 /** 删除作业 → 域投影行；对象键作为位置事实，空串表示无记录。 */
 function deletionJobToRow(job: AdminDeletionJob): AdminStorageJobRow {
   return {
-    id: job.ID,
-    resourceId: job.ResourceID,
-    userId: job.UserID,
-    location: job.ObjectKey,
+    id: job.id,
+    resourceId: job.resource_id,
+    userId: job.user_id,
+    location: job.object_key,
     size: 0,
-    status: job.Status,
-    attempts: job.Attempts,
-    nextAttemptAt: job.NextAttemptAt,
-    lastError: job.LastError,
-    createdAt: job.CreatedAt,
-    updatedAt: job.UpdatedAt,
+    status: job.status,
+    attempts: job.attempts,
+    nextAttemptAt: job.next_attempt_at,
+    lastError: job.last_error,
+    createdAt: job.created_at,
+    updatedAt: job.updated_at,
   }
 }
 
 /** 探测 DTO → 后台域结论；后端故障由调用方归一为 null。 */
 function probeToSummary(probe: AdminStorageProbe): AdminProbeSummary {
   return {
-    ok: probe.OK,
-    message: probe.Message,
-    testedAt: probe.TestedAt,
-    digest: probe.Digest,
-    bytes: probe.Bytes,
+    ok: probe.ok,
+    message: probe.message,
+    testedAt: probe.tested_at,
+    digest: probe.digest,
+    bytes: probe.bytes,
   }
 }
 
@@ -2007,10 +2011,13 @@ export function createAdminCapabilityPorts(
    */
   taskAdmin?: TaskAdminReadPort & Partial<TaskPolicyAdminPort>,
   /**
-   * 手工调额写轴透传：由主 agent 注入 `createBillingAdminPorts(...)` 返回的
-   * `billingPorts`（已含真实 `grantCredits`）；未注入时保留 fallback 的诚实不可用实现。
+   * billing 写轴透传：由主 agent 注入 `createBillingAdminPorts(...)` 返回的
+   * `billingPorts`（已含真实 `grantCredits` 与兑换码批次 / 单码停用）；未注入时保留 fallback 的诚实不可用实现。
    */
-  billingCreditWrite?: Pick<AdminPorts, 'grantCredits'>,
+  billingCreditWrite?: Pick<
+    AdminPorts,
+    'grantCredits' | 'disableRedemptionBatch' | 'disableRedemptionCode'
+  >,
   /**
    * 成本/利润概览读轴透传：由主 agent 注入 `createBillingAdminPorts(...)` 返回的
    * `billingPorts`（已含域侧 wire→域投影）；未注入时保留 fallback 的诚实不可用实现。
@@ -2215,8 +2222,8 @@ export function createAdminCapabilityPorts(
           return [
             {
               userId,
-              availableMicrocredits: toFiniteNumber(account.AvailableMicrocredits),
-              reservedMicrocredits: toFiniteNumber(account.ReservedMicrocredits),
+              availableMicrocredits: toFiniteNumber(account.available_microcredits),
+              reservedMicrocredits: toFiniteNumber(account.reserved_microcredits),
             },
           ]
         })
@@ -2238,19 +2245,19 @@ export function createAdminCapabilityPorts(
           page_size: query?.pageSize,
         })
         return {
-          entries: (page.Entries ?? []).map((entry) => ({
-            id: entry.ID ?? '',
-            userId: entry.UserID ?? '',
-            entryType: entry.EntryType ?? '',
-            amountMicrocredits: toFiniteNumber(entry.AmountMicrocredits),
-            availableAfterMicrocredits: toFiniteNumber(entry.AvailableAfterMicrocredits),
-            reservedAfterMicrocredits: toFiniteNumber(entry.ReservedAfterMicrocredits),
-            memo: entry.Memo ?? '',
-            createdAt: entry.CreatedAt ?? '',
+          entries: (page.entries ?? []).map((entry) => ({
+            id: entry.id ?? '',
+            userId: entry.user_id ?? '',
+            entryType: entry.entry_type ?? '',
+            amountMicrocredits: toFiniteNumber(entry.amount_microcredits),
+            availableAfterMicrocredits: toFiniteNumber(entry.available_after_microcredits),
+            reservedAfterMicrocredits: toFiniteNumber(entry.reserved_after_microcredits),
+            memo: entry.memo ?? '',
+            createdAt: entry.created_at ?? '',
           })),
-          total: toFiniteNumber(page.Total),
-          page: toFiniteNumber(page.Page),
-          pageSize: toFiniteNumber(page.PageSize),
+          total: toFiniteNumber(page.total),
+          page: toFiniteNumber(page.page),
+          pageSize: toFiniteNumber(page.page_size),
         }
       } catch {
         return null
@@ -3122,12 +3129,16 @@ export function createAdminCapabilityPorts(
     listRedemptionCodes: fallback.listRedemptionCodes,
     listRedeemCodes: fallback.listRedeemCodes,
     listBillingOrders: fallback.listBillingOrders,
-    disableRedemptionBatch: fallback.disableRedemptionBatch,
-    disableRedemptionCode: fallback.disableRedemptionCode,
+    // 写轴透传：只在注入真实 billing 写端口时覆盖 fallback，未注入不伪造成功。
+    disableRedemptionBatch: billingCreditWrite
+      ? (id: string, note?: string) => billingCreditWrite.disableRedemptionBatch(id, note)
+      : fallback.disableRedemptionBatch,
+    disableRedemptionCode: billingCreditWrite
+      ? (id: string, note?: string) => billingCreditWrite.disableRedemptionCode(id, note)
+      : fallback.disableRedemptionCode,
     createRedeemBatch: fallback.createRedeemBatch,
     resolveBillingOrder: fallback.resolveBillingOrder,
     resolveBillingOrdersBatch: fallback.resolveBillingOrdersBatch,
-    // 写轴透传：只在注入真实 billing 写端口时覆盖 fallback，未注入不伪造成功。
     grantCredits: billingCreditWrite
       ? (userId: string, amountMicrocredits: number, memo?: string) =>
           billingCreditWrite.grantCredits(userId, amountMicrocredits, memo)
@@ -3207,16 +3218,16 @@ export function createAdminCapabilityPorts(
     async deleteStorageResources(ids: string[]): Promise<AdminDeleteSummary> {
       const result = await assetsAdmin.deleteResources(ids)
       return {
-        deleted: result.Deleted,
-        failed: result.Failed,
-        referenced: result.Referenced,
-        references: (result.References ?? []).map((reference: AssetAdminReference) => ({
-          resourceId: reference.ResourceID,
-          kind: reference.Kind,
-          id: reference.ID,
-          title: reference.Title,
+        deleted: result.deleted,
+        failed: result.failed,
+        referenced: result.referenced,
+        references: (result.references ?? []).map((reference: AssetAdminReference) => ({
+          resourceId: reference.resource_id,
+          kind: reference.kind,
+          id: reference.id,
+          title: reference.title,
         })),
-        referenceTotal: result.ReferenceTotal ?? 0,
+        referenceTotal: result.reference_total ?? 0,
       }
     },
 

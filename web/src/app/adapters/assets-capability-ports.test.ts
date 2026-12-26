@@ -11,37 +11,37 @@ import { createAssetsCapabilityPorts, type AssetsCapability } from './assets-cap
 
 function resource(overrides: Partial<AssetsResource> = {}): AssetsResource {
   return {
-    ID: 'res1',
-    UserID: 'u1',
-    Kind: 'image',
-    ObjectKey: 'objects/u1/res1.png',
-    StoredBytes: 2048,
-    MimeType: 'image/png',
-    SizeBytes: 2048,
-    Provider: 'local',
-    Bucket: '',
-    PublicURL: '',
-    Status: 'ready',
-    StorageLocID: '',
-    IngestMode: 'direct',
-    PlaybackStatus: '',
-    PlaybackObjectKey: '',
-    UploadKey: 'key-1',
-    CreatedAt: '2026-12-20T00:00:00Z',
-    StorageLocation: 'local',
-    Container: 'png',
-    VideoCodec: '',
-    AudioCodec: '',
-    Width: 640,
-    Height: 480,
-    DurationMillis: 0,
-    FastStart: false,
-    NeedsTranscode: false,
-    ProbedAt: '2026-12-20T00:01:00Z',
-    ProbeError: '',
-    TrashedAt: '0001-01-01T00:00:00Z',
-    DeletionPending: false,
-    DeletionError: '',
+    id: 'res1',
+    user_id: 'u1',
+    kind: 'image',
+    object_key: 'objects/u1/res1.png',
+    stored_bytes: 2048,
+    mime_type: 'image/png',
+    size_bytes: 2048,
+    provider: 'local',
+    bucket: '',
+    public_url: '',
+    status: 'ready',
+    storage_loc_id: '',
+    ingest_mode: 'direct',
+    playback_status: '',
+    playback_object_key: '',
+    upload_key: 'key-1',
+    created_at: '2026-12-20T00:00:00Z',
+    storage_location: 'local',
+    container: 'png',
+    video_codec: '',
+    audio_codec: '',
+    width: 640,
+    height: 480,
+    duration_millis: 0,
+    fast_start: false,
+    needs_transcode: false,
+    probed_at: '2026-12-20T00:01:00Z',
+    probe_error: '',
+    trashed_at: '0001-01-01T00:00:00Z',
+    deletion_pending: false,
+    deletion_error: '',
     ...overrides,
   }
 }
@@ -90,28 +90,28 @@ function fakeQuota(): StorageQuotaUserReadPort {
 
 function fakeCapability(overrides: Partial<AssetsCapability> = {}): AssetsCapability {
   return {
-    resolve: async () => ({ URL: 'https://files.example/x', ExpiresAt: '2026-12-20T01:00:00Z' }),
+    resolve: async () => ({ url: 'https://files.example/x', expires_at: '2026-12-20T01:00:00Z' }),
     reserve: async () => ({
-      ID: 'r1',
-      UserID: 'u1',
-      UploadKey: 'key-1',
-      Size: 42,
-      Day: '2026-12-20',
-      ExpiresAt: '',
-      CreatedAt: '',
+      id: 'r1',
+      user_id: 'u1',
+      upload_key: 'key-1',
+      size: 42,
+      day: '2026-12-20',
+      expires_at: '',
+      created_at: '',
     }),
     listOwnResources: async () => page(),
     listTrash: async () => page(),
-    trash: async () => ({ Trashed: [], Failed: [], Referenced: [], NotFound: [], Outcomes: [] }),
-    restore: async () => ({ Restored: [], Failed: [], NotFound: [], Outcomes: [] }),
+    trash: async () => ({ trashed: [], failed: [], referenced: [], not_found: [], outcomes: [] }),
+    restore: async () => ({ restored: [], failed: [], not_found: [], outcomes: [] }),
     purge: async () => ({
-      Deleted: [],
-      Failed: [],
-      Referenced: [],
-      NotFound: [],
-      Outcomes: [],
-      References: [],
-      ReferenceTotal: 0,
+      deleted: [],
+      failed: [],
+      referenced: [],
+      not_found: [],
+      outcomes: [],
+      references: [],
+      reference_total: 0,
     }),
     listFolders: async () => ({ items: [], total: 0, page: 1, page_size: 20 }),
     bindScope: async (_id, scope) => scope,
@@ -171,7 +171,7 @@ describe('assets capability → domain ports', () => {
 
   test('access.resolve：legacy 直链 ExpiresAt=null 映射为 null；非法时间串 fail-safe 归 null（不回落 0 / 负 epoch）', async () => {
     const legacy = makePorts({
-      resolve: async () => ({ URL: 'https://cdn.example/legacy/obj', ExpiresAt: null }),
+      resolve: async () => ({ url: 'https://cdn.example/legacy/obj', expires_at: null }),
     })
     await expect(
       legacy.ports.access.resolve({ resourceId: 'res1', version: null }),
@@ -181,7 +181,7 @@ describe('assets capability → domain ports', () => {
     })
 
     const invalid = makePorts({
-      resolve: async () => ({ URL: 'https://cdn.example/bad', ExpiresAt: 'not-a-timestamp' }),
+      resolve: async () => ({ url: 'https://cdn.example/bad', expires_at: 'not-a-timestamp' }),
     })
     await expect(
       invalid.ports.access.resolve({ resourceId: 'res1', version: null }),
@@ -199,16 +199,16 @@ describe('assets capability → domain ports', () => {
         return page({
           items: [
             resource({
-              ID: 'res-1',
-              Kind: 'video',
-              StoredBytes: 4096,
-              Container: 'mp4',
-              VideoCodec: 'h264',
-              AudioCodec: 'aac',
-              Width: 1920,
-              Height: 1080,
-              DurationMillis: 12_000,
-              CreatedAt: '2026-12-20T00:00:00Z',
+              id: 'res-1',
+              kind: 'video',
+              stored_bytes: 4096,
+              container: 'mp4',
+              video_codec: 'h264',
+              audio_codec: 'aac',
+              width: 1920,
+              height: 1080,
+              duration_millis: 12_000,
+              created_at: '2026-12-20T00:00:00Z',
             }),
           ],
           total: 1,
@@ -282,7 +282,7 @@ describe('assets capability → domain ports', () => {
       listOwnResources: async () =>
         page({
           items: [
-            resource({ ID: 'r-raw', Kind: '', Width: 0, Height: 0, DurationMillis: 0, Container: '', VideoCodec: '', AudioCodec: '', StoredBytes: 0 }),
+            resource({ id: 'r-raw', kind: '', width: 0, height: 0, duration_millis: 0, container: '', video_codec: '', audio_codec: '', stored_bytes: 0 }),
           ],
         }),
     })
@@ -310,11 +310,11 @@ describe('assets capability → domain ports', () => {
         return page({
           items: [
             resource({
-              ID: 'r-trash',
-              Kind: 'image',
-              TrashedAt: '2026-12-20T02:00:00Z',
-              DeletionPending: true,
-              DeletionError: 'store offline',
+              id: 'r-trash',
+              kind: 'image',
+              trashed_at: '2026-12-20T02:00:00Z',
+              deletion_pending: true,
+              deletion_error: 'store offline',
             }),
           ],
           total: 1,
@@ -341,8 +341,8 @@ describe('assets capability → domain ports', () => {
         calls.push(query)
         return {
           items: [
-            { ID: 'f1', OwnerUserID: 'u1', ParentID: '', Name: 'Root', CreatedAt: '2026-12-20T00:00:00Z' },
-            { ID: 'f2', OwnerUserID: 'u1', ParentID: 'f1', Name: 'Child', CreatedAt: '2026-12-20T00:00:00Z' },
+            { id: 'f1', owner_user_id: 'u1', parent_id: '', name: 'Root', created_at: '2026-12-20T00:00:00Z' },
+            { id: 'f2', owner_user_id: 'u1', parent_id: 'f1', name: 'Child', created_at: '2026-12-20T00:00:00Z' },
           ],
           total: 2,
           page: 1,
@@ -374,41 +374,41 @@ describe('assets capability → domain ports', () => {
       trash: async (ids) => {
         trashCalls.push(ids)
         return {
-          Trashed: ['r1'],
-          Failed: ['r2'],
-          Referenced: ['r3'],
-          NotFound: ['r4'],
-          Outcomes: [
-            { ResourceID: 'r1', Outcome: 'trashed', Reason: '' },
-            { ResourceID: 'r2', Outcome: 'failed', Reason: 'deletion_pending' },
-            { ResourceID: 'r3', Outcome: 'referenced', Reason: 'referenced' },
-            { ResourceID: 'r4', Outcome: 'not_found', Reason: 'not_found' },
+          trashed: ['r1'],
+          failed: ['r2'],
+          referenced: ['r3'],
+          not_found: ['r4'],
+          outcomes: [
+            { resource_id: 'r1', outcome: 'trashed', reason: '' },
+            { resource_id: 'r2', outcome: 'failed', reason: 'deletion_pending' },
+            { resource_id: 'r3', outcome: 'referenced', reason: 'referenced' },
+            { resource_id: 'r4', outcome: 'not_found', reason: 'not_found' },
           ],
         }
       },
       restore: async () => ({
-        Restored: ['r1'],
-        Failed: ['r2'],
-        NotFound: ['r4'],
-        Outcomes: [
-          { ResourceID: 'r1', Outcome: 'restored', Reason: '' },
-          { ResourceID: 'r2', Outcome: 'failed', Reason: 'deletion_pending' },
-          { ResourceID: 'r4', Outcome: 'not_found', Reason: 'not_found' },
+        restored: ['r1'],
+        failed: ['r2'],
+        not_found: ['r4'],
+        outcomes: [
+          { resource_id: 'r1', outcome: 'restored', reason: '' },
+          { resource_id: 'r2', outcome: 'failed', reason: 'deletion_pending' },
+          { resource_id: 'r4', outcome: 'not_found', reason: 'not_found' },
         ],
       }),
       purge: async () => ({
-        Deleted: ['r1'],
-        Failed: ['r2'],
-        Referenced: ['r3'],
-        NotFound: ['r4'],
-        Outcomes: [
-          { ResourceID: 'r1', Outcome: 'deleted', Reason: '' },
-          { ResourceID: 'r2', Outcome: 'failed', Reason: 'delete_failed' },
-          { ResourceID: 'r3', Outcome: 'referenced', Reason: 'referenced' },
-          { ResourceID: 'r4', Outcome: 'not_found', Reason: 'not_found' },
+        deleted: ['r1'],
+        failed: ['r2'],
+        referenced: ['r3'],
+        not_found: ['r4'],
+        outcomes: [
+          { resource_id: 'r1', outcome: 'deleted', reason: '' },
+          { resource_id: 'r2', outcome: 'failed', reason: 'delete_failed' },
+          { resource_id: 'r3', outcome: 'referenced', reason: 'referenced' },
+          { resource_id: 'r4', outcome: 'not_found', reason: 'not_found' },
         ],
-        References: [],
-        ReferenceTotal: 0,
+        references: [],
+        reference_total: 0,
       }),
     })
 
