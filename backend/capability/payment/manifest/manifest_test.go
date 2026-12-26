@@ -49,6 +49,13 @@ func TestVersionSpecificCapabilitiesAndMethodsAreExposed(t *testing.T) {
 	if len(overrides) != 2 || !overrides["0"].QueryOrder || overrides["1"].QueryOrder {
 		t.Fatalf("epay capabilities_by_version = %+v", overrides)
 	}
+	// epay has no upstream cancel endpoint in either shipped version: the local
+	// administrator close still proceeds, it just cannot invalidate the channel
+	// checkout upstream.
+	if epay.Capabilities().CloseOrder || overrides["0"].CloseOrder || overrides["1"].CloseOrder {
+		t.Fatalf("epay capabilities = %+v, by version = %+v: close_order must be unsupported in every version",
+			epay.Capabilities(), overrides)
+	}
 	if epay.MethodsField() != "payTypes" || epay.PaymentMethods()["usdt"] != "USDT" {
 		t.Fatalf("epay methods = %q, %+v", epay.MethodsField(), epay.PaymentMethods())
 	}
