@@ -722,7 +722,7 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 
 ---
 
-## OD-2026-12-23-19 · 波 1 施工回报：billing 金额边界校验 helper 的归属与去重（pricing / wallet 各一份；是否上移 `foundation/`）——待裁定
+## OD-2026-12-23-19 · 波 1 施工回报：billing 金额边界校验 helper 的归属与去重（pricing / wallet 各一份；是否上移 `foundation/`）——已裁定（2026-12-27）· 按口径 C 移交施工
 
 - **事项**：A5-04 金额 `int64` 上限与边界校验的落点。§7.2 选项 A 字面写「金额语义（非负 + 上限）由 billing 能力包在 `api/` 收口」，但波 1 施工中 `G1` 禁 `api/` 导出函数、`G5 DAG` 仅登记 `order→pricing` 边（无 `wallet→pricing` 边），校验最终落在 `billing/pricing` 与 `billing/wallet/internal` 两处各一份。需裁定 helper 的唯一归属。
 - **现象 / 证据（逐条实读，2026-12-27）**：
@@ -738,8 +738,10 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 - **当前阻塞了哪批施工**：无施工阻塞；仅重复实现 / 债务消项待口径。移交登记见 `admin-handoff-2026-12-24.md` H-FOLLOW-13。
 - **结项条件**：拍板后按口径收敛为单份实现，`go test ./capability/billing/... -count=1` 与 `go run ./scripts/arch --quiet` 绿；本条移入拍板文档。
 - **关联提交**：`f59bed513`（billing 契约 + 上限常量 + 边界校验）。
+- **裁定（2026-12-27，用户拍板）**：**C** —— 登记 `billing wallet → pricing` 的 DAG 边（`backend/scripts/arch/dag.txt`），wallet 复用 `pricing` 已导出的边界校验（`CheckNonNegativeMicrocredits` / `CheckSignedMicrocredits`），删本包重复实现；不在 `api/` 导出函数、不新建 `foundation` 包。裁定正文见 `debt-rulings-2026-12-21.md` §7（2026-12-27 拍板段）；施工见波 2 槽 3（wallet 侧去重）与槽 4（DAG 边）；`admin-handoff-2026-12-24.md` H-FOLLOW-13 状态随裁定移交施工。
+- **结项条件（裁定后）**：DAG 边登记 + wallet 重复校验删除 + `go test ./capability/billing/... -count=1` 与 `go run ./scripts/arch --quiet` 绿。
 
-## OD-2026-12-23-20 · 波 1 施工回报：`runtime_policy` 退场后策略键「只登记不执行」的残余口径（R-06）——待裁定
+## OD-2026-12-23-20 · 波 1 施工回报：`runtime_policy` 退场后策略键「只登记不执行」的残余口径（R-06）——已裁定（2026-12-27）· 按口径 C 执行
 
 - **事项**：OD-13 收口（`runtime_policy` 聚合键退场、`runtime-policy-allowlist.txt` 为空，`7ce653664`）之后，哪些策略键保留为正式策略并须有执行点、哪些属「只登记不执行」，尚无书面口径。销项核对记 R-06「待确认」。
 - **现象 / 证据（逐条实读，2026-12-27）**：
@@ -754,6 +756,15 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 - **当前阻塞了哪批施工**：无施工阻塞（R-06 为待确认清理项）。移交登记见 `admin-handoff-2026-12-24.md` H-FOLLOW-12。
 - **结项条件**：每个保留键有执行点或书面标注「只登记不执行」，或键被删除；OD-13 台账同步。
 - **关联提交**：`7ce653664`（`runtime-policy-allowlist.txt` 清空）；`open-decisions-2026-12-23.md` OD-13 已结项记录。
+- **裁定（2026-12-27，用户拍板）**：**C 逐键裁** —— identity `email_code_per_hour` / `login_ip_per_ten_minutes` 按已有执行点测试转已收口（`backend/capability/identity/rate_policy_test.go:117,189`）；task `active_task_limit` 与 assets 运行时消费先复核执行点后分别定；只登记不执行者在目录 / 注释显式标注「只登记不执行」。裁定正文见 `debt-rulings-2026-12-21.md` §7；施工见波 2 槽 1（identity 证据）/ 槽 2（task 复核）+ 集成面（assets 复核）。
+- **结项条件（裁定后）**：identity 两键记录已收口；task / assets 执行点复核结论落账；只登记不执行项获标注。
+
+## OD-2026-12-23-21 · OPT-I-06 声明式路由表 + assembly 薄包装（R-01）——已裁定（2026-12-27）· 不立项，只登记债务
+
+- **事项**：`opt-ledger-2026-12-25/02-implicit-invariants-structural.md:41-45` 的 OPT-I-06（四条未决点：声明表位置、78 处 `Routes.Handle` 迁移、`G5-ROUTE-AUTH` 改派生、73 个 assembly 测试夹具跟随）。
+- **裁定（2026-12-27，用户拍板 A）**：**不立项，只登记债务**；`G5-ROUTE-AUTH` 维持现状硬判（`backend/scripts/arch/rule.go` 注册表不变），route 注册继续在 `backend/assembly/*.go`。
+- **债务登记**：本条即债务登记行（开放项：收益小、扩散大，无排期；如未来重新评估，须重新走裁定）。裁定正文见 `debt-rulings-2026-12-21.md` §7。
+- **关联证据**：`docs/design/gen2/opt-ledger-2026-12-25/02-implicit-invariants-structural.md:41-45`、`README.md:41`。
 
 ---
 
