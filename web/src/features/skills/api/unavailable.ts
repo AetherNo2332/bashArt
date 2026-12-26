@@ -39,6 +39,7 @@ export function createUnavailableSkillsPorts(): SkillsPorts {
     installSkill: (_draft: SkillInstallDraft) => rejectUnavailable('installSkill'),
     installSkillZip: () => rejectUnavailable('installSkillZip'),
     updateSkill: (_skillId: string, _draft: SkillEditorDraft) => rejectUnavailable('updateSkill'),
+    updateSkillStatus: () => rejectUnavailable('updateSkillStatus'),
     deleteSkill: () => rejectUnavailable('deleteSkill'),
     toggleFavorite: (_skillId: string, favorite: boolean) => Promise.resolve(favorite),
     toggleAdded: (_skillId: string, added: boolean) => Promise.resolve(added),
@@ -47,6 +48,7 @@ export function createUnavailableSkillsPorts(): SkillsPorts {
     createCategory: () => rejectUnavailable('createCategory'),
     deleteCategory: () => rejectUnavailable('deleteCategory'),
     readSkillFiles: emptyFiles,
+    readSkillVersionFiles: emptyFiles,
     saveSkillFiles: () => rejectUnavailable('saveSkillFiles'),
   }
 }

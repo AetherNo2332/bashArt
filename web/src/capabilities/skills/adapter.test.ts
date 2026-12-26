@@ -53,6 +53,7 @@ const SUMMARY_WIRE = {
   id: 'sk/1',
   slug: 'alpha-skill',
   owner_user_id: 'u-1',
+  author_name: 'Alice',
   scope: 'marketplace' as const,
   name: 'Alpha Skill',
   summary: 'Summary text',
@@ -143,6 +144,7 @@ describe('capabilities/skills adapter', () => {
             slug: 'alpha-skill',
             name: 'Alpha Skill',
             summary: 'Summary text',
+            category_id: 'cat-1',
             scope: 'marketplace',
             source: 'default',
             version_id: 'ver-1',
@@ -173,6 +175,7 @@ describe('capabilities/skills adapter', () => {
       slug: 'alpha-skill',
       status: 'published',
       revision: 2,
+      authorName: 'Alice',
       isFavorite: true,
       isAdded: true,
     })
@@ -192,6 +195,7 @@ describe('capabilities/skills adapter', () => {
     const resolved = await adapter.resolveSkills('canvas')
     expect(resolved.scope).toBe('canvas')
     expect(resolved.items[0]?.instructions).toBe('# Alpha')
+    expect(resolved.items[0]?.categoryId).toBe('cat-1')
     expect(calls[3]?.input).toBe('/api/skills/resolved?scope=canvas')
   })
 
@@ -292,6 +296,22 @@ describe('capabilities/skills adapter', () => {
     expect(JSON.parse(String(calls[13]?.init.body))).toEqual({
       base_version_id: 'ver-1',
       files: [{ path: 'SKILL.md', content: '# Alpha' }],
+    })
+
+    const historical = await adapter.readSkillVersionFiles('sk/1', 'ver-1')
+    expect(historical.versionId).toBe('ver-2')
+    expect(calls.at(-1)?.input).toBe('/api/skills/sk%2F1/versions/ver-1/files')
+
+    const status = await adapter.updateSkillStatus('sk/1', {
+      status: 'draft',
+      expectedRevision: 4,
+    })
+    expect(status.status).toBe('published')
+    expect(calls.at(-1)?.input).toBe('/api/skills/sk%2F1/status')
+    expect(calls.at(-1)?.init.method).toBe('PUT')
+    expect(JSON.parse(String(calls.at(-1)?.init.body))).toEqual({
+      status: 'draft',
+      expected_revision: 4,
     })
   })
 

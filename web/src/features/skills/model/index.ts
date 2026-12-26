@@ -3,7 +3,13 @@
  * 不持有 React / IO / 兄弟层依赖（守卫 G3）。
  */
 
-export type { SkillFilesSnapshot, SkillsPorts, SkillListQuery, SkillListResult } from './ports'
+export type {
+  SkillFilesSnapshot,
+  SkillsPorts,
+  SkillListQuery,
+  SkillListResult,
+  SkillStatusUpdateResult,
+} from './ports'
 export type {
   SkillEditorDraft,
   SkillFilter,
@@ -16,6 +22,7 @@ export type {
   SkillScope,
   SkillSort,
   SkillStatus,
+  SkillVersionSummary,
   DetailFileView,
   IdeViewMode,
 } from './types'

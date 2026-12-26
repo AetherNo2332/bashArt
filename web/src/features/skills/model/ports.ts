@@ -6,6 +6,7 @@ import type {
   SkillLibraryCategory,
   SkillPackageFile,
   SkillScope,
+  SkillStatus,
 } from './types'
 
 export interface SkillListQuery {
@@ -25,6 +26,11 @@ export interface SkillListResult {
 export interface SkillFilesSnapshot {
   files: SkillPackageFile[]
   versionId: string
+}
+
+export interface SkillStatusUpdateResult {
+  status: SkillStatus
+  revision: number
 }
 
 /**
@@ -59,6 +65,13 @@ export interface SkillsPorts {
     draft: SkillEditorDraft,
     signal?: AbortSignal,
   ): Promise<boolean>
+  /** 作者发布 / 撤回自己的 user scope 技能（expectedRevision CAS）；未接入拒绝。 */
+  updateSkillStatus(
+    skillId: string,
+    status: SkillStatus,
+    expectedRevision: number,
+    signal?: AbortSignal,
+  ): Promise<SkillStatusUpdateResult>
   /** 删除技能（仅 owner）；未接入抛出不可用错误。 */
   deleteSkill(skillId: string, signal?: AbortSignal): Promise<void>
   /** 收藏 / 取消收藏。 */
@@ -83,6 +96,12 @@ export interface SkillsPorts {
 
   /** 工作台 IDE：读取技能包文件及对应基线版本（原子快照）。 */
   readSkillFiles(skillId: string, signal?: AbortSignal): Promise<SkillFilesSnapshot>
+  /** 工作台 IDE：只读读取指定历史版本的文件快照（不改变当前版本）。 */
+  readSkillVersionFiles(
+    skillId: string,
+    versionId: string,
+    signal?: AbortSignal,
+  ): Promise<SkillFilesSnapshot>
   /** 工作台 IDE：批量保存（带 baseVersionId 乐观并发）；冲突时 conflict=true。 */
   saveSkillFiles(
     skillId: string,

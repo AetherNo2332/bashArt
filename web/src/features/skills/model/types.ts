@@ -31,10 +31,19 @@ export interface SkillPackageFile {
   modifiedAt: number
 }
 
+/** 技能包的一条不可变历史版本摘要（最新在前）。 */
+export interface SkillVersionSummary {
+  id: string
+  versionLabel: string
+  summary: string
+  createdAt: number
+}
+
 /** 一条技能目录条目。字段语义以 capability/skills 合同为准。 */
 export interface SkillItem {
   id: string
   name: string
+  /** 作者昵称投影（来自 identity）；缺失时为空串，由展示层回退，不暴露 owner UUID。 */
   author: string
   category: string
   /** 当前账号的个人库分类归属（user_skill_states.library_category_id）；空串=未分类。 */
@@ -49,6 +58,10 @@ export interface SkillItem {
   likeCount: number
   addedCount: number
   isOwner: boolean
+  /** 服务端乐观并发修订号；状态流转等 CAS 写操作的 expectedRevision 来源。 */
+  revision: number
+  /** 服务端不可变版本历史（最新在前）；目录列表项为空数组。 */
+  versions: SkillVersionSummary[]
   createdAt: number
   updatedAt: number
   files: SkillPackageFile[]

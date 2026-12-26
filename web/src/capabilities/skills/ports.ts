@@ -8,7 +8,6 @@
 
 import type {
   AdminSkillPage,
-  AdminSkillStatusRequest,
   AgentSkillDefaultsSnapshotDTO,
   CreateSkillRequest,
   CurationSnapshotDTO,
@@ -28,6 +27,7 @@ import type {
   UpdateAgentSkillDefaultsRequest,
   UpdateCurationRequest,
   UpdateSkillRequest,
+  UpdateSkillStatusRequest,
   UserSkillStateDTO,
 } from './contracts'
 
@@ -41,6 +41,12 @@ export interface SkillsCatalogPort {
   getCuration(signal?: AbortSignal): Promise<CurationSnapshotDTO>
   /** `GET /skills/resolved?scope=` */
   resolveSkills(scope?: string, signal?: AbortSignal): Promise<ResolvedSkillsSnapshotDTO>
+  /** `GET /skills/{id}/versions/{versionId}/files` (immutable historical snapshot) */
+  readSkillVersionFiles(
+    skillId: string,
+    versionId: string,
+    signal?: AbortSignal,
+  ): Promise<SaveSkillFilesResultDTO>
 }
 
 /** 用户创作与文件轴：新建、编辑、删除、安装、读写技能包文件。 */
@@ -67,6 +73,12 @@ export interface SkillsAuthoringPort {
     input: SaveSkillFilesRequest,
     signal?: AbortSignal,
   ): Promise<SaveSkillFilesResultDTO>
+  /** `PUT /skills/{id}/status` (owner draft ↔ published; disabled stays admin-only) */
+  updateSkillStatus(
+    skillId: string,
+    input: UpdateSkillStatusRequest,
+    signal?: AbortSignal,
+  ): Promise<SkillSummaryDTO>
 }
 
 /** 用户库与分类轴：收藏、加入、个人分类管理。 */
@@ -111,7 +123,7 @@ export interface SkillsAdminPort {
   /** `PATCH /admin/skills/{id}/status` */
   updateAdminSkillStatus(
     skillId: string,
-    input: AdminSkillStatusRequest,
+    input: UpdateSkillStatusRequest,
     signal?: AbortSignal,
   ): Promise<SkillSummaryDTO>
   /** `DELETE /admin/skills/{id}` */

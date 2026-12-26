@@ -13,6 +13,7 @@ function makeSummary(overrides: Partial<SkillSummaryDTO> = {}): SkillSummaryDTO 
     id: 'skill-1',
     slug: 'writer',
     ownerUserId: 'user-1',
+    authorName: 'Alice',
     scope: 'user',
     name: 'Writer',
     summary: 'Draft scenes',
@@ -90,7 +91,9 @@ function makeAdapter(overrides: Partial<SkillsAdapter> = {}): SkillsAdapter {
     installSkill: unused,
     installSkillZip: unused,
     readSkillFiles: unused,
+    readSkillVersionFiles: unused,
     saveSkillFiles: unused,
+    updateSkillStatus: unused,
     favoriteSkill: unused,
     unfavoriteSkill: unused,
     addSkill: unused,
@@ -132,10 +135,16 @@ describe('createSkillsCapabilityPorts', () => {
         queries.push(query)
         return {
           items: [
-            makeSummary({ id: 's-own', ownerUserId: 'user-1', scope: 'user' }),
+            makeSummary({
+              id: 's-own',
+              ownerUserId: 'user-1',
+              authorName: 'Alice',
+              scope: 'user',
+            }),
             makeSummary({
               id: 's-pub',
               ownerUserId: 'user-2',
+              authorName: 'Bob',
               scope: 'marketplace',
               categoryId: '',
               libraryCategoryId: 'lib-9',
@@ -170,7 +179,7 @@ describe('createSkillsCapabilityPorts', () => {
       {
         id: 's-own',
         name: 'Writer',
-        author: 'user-1',
+        author: 'Alice',
         category: 'cat-1',
         libraryCategoryId: 'lib-1',
         summary: 'Draft scenes',
@@ -183,6 +192,8 @@ describe('createSkillsCapabilityPorts', () => {
         likeCount: 0,
         addedCount: 0,
         isOwner: true,
+        revision: 3,
+        versions: [],
         createdAt: Date.parse('2026-12-20T00:00:00Z'),
         updatedAt: Date.parse('2026-12-21T12:30:00Z'),
         files: [],
@@ -190,7 +201,7 @@ describe('createSkillsCapabilityPorts', () => {
       {
         id: 's-pub',
         name: 'Writer',
-        author: 'user-2',
+        author: 'Bob',
         category: 'lib-9',
         libraryCategoryId: 'lib-9',
         summary: 'Draft scenes',
@@ -203,6 +214,8 @@ describe('createSkillsCapabilityPorts', () => {
         likeCount: 0,
         addedCount: 0,
         isOwner: false,
+        revision: 3,
+        versions: [],
         createdAt: 0,
         updatedAt: Date.parse('2026-12-21T12:30:00Z'),
         files: [],
@@ -606,5 +619,104 @@ describe('createSkillsCapabilityPorts', () => {
     })
     await ports.deleteCategory('cat-new')
     expect(calls).toEqual(['deleteSkill:skill-1', 'createCategory:Scripts', 'deleteCategory:cat-new'])
+  })
+
+  test('作者昵称投影、历史版本只读读取与状态 CAS 更新走真实能力包端口', async () => {
+    const versionCalls: Array<{ skillId: string; versionId: string }> = []
+    const statusCalls: Array<{ skillId: string; status: string; expectedRevision?: number }> = []
+    const adapter = makeAdapter({
+      async getSkill() {
+        return makeDetail({
+          authorName: 'Display Author',
+          revision: 7,
+          versions: [
+            {
+              id: 'ver-2',
+              skillId: 'skill-1',
+              versionLabel: 'v2',
+              summary: 'latest',
+              createdBy: 'user-1',
+              createdAt: '2026-12-22T00:00:00Z',
+            },
+            {
+              id: 'ver-1',
+              skillId: 'skill-1',
+              versionLabel: 'v1',
+              summary: 'initial',
+              createdBy: 'user-1',
+              createdAt: '2026-12-20T00:00:00Z',
+            },
+          ],
+        })
+      },
+      async readSkillVersionFiles(skillId, versionId) {
+        versionCalls.push({ skillId, versionId })
+        return {
+          skillId,
+          versionId,
+          versionLabel: 'v1',
+          revision: 1,
+          fileCount: 1,
+          totalBytes: 5,
+          files: [
+            {
+              id: 'file-old',
+              skillId,
+              versionId,
+              path: 'SKILL.md',
+              content: 'old v1',
+              mimeType: 'text/markdown',
+              sizeBytes: 5,
+              createdAt: '2026-12-20T00:00:00Z',
+              updatedAt: '2026-12-20T00:00:00Z',
+            },
+          ],
+        }
+      },
+      async updateSkillStatus(skillId, input) {
+        statusCalls.push({
+          skillId,
+          status: input.status,
+          ...(input.expectedRevision !== undefined
+            ? { expectedRevision: input.expectedRevision }
+            : {}),
+        })
+        return makeSummary({
+          id: skillId,
+          status: input.status,
+          revision: (input.expectedRevision ?? 0) + 1,
+        })
+      },
+    })
+    const ports = createSkillsCapabilityPorts(adapter, { accountScope: 'user-1' })
+
+    const detail = await ports.getSkillDetail('skill-1')
+    expect(detail?.author).toBe('Display Author')
+    expect(detail?.revision).toBe(7)
+    expect(detail?.versions.map((version) => version.id)).toEqual(['ver-2', 'ver-1'])
+    expect(detail?.versions[0]?.versionLabel).toBe('v2')
+
+    const historical = await ports.readSkillVersionFiles('skill-1', 'ver-1')
+    expect(versionCalls).toEqual([{ skillId: 'skill-1', versionId: 'ver-1' }])
+    expect(historical).toEqual({
+      versionId: 'ver-1',
+      files: [
+        {
+          path: 'SKILL.md',
+          content: 'old v1',
+          language: 'markdown',
+          sizeBytes: 5,
+          modifiedAt: Date.parse('2026-12-20T00:00:00Z'),
+        },
+      ],
+    })
+
+    expect(await ports.updateSkillStatus('skill-1', 'published', 7)).toEqual({
+      status: 'published',
+      revision: 8,
+    })
+    expect(statusCalls).toEqual([
+      { skillId: 'skill-1', status: 'published', expectedRevision: 7 },
+    ])
   })
 })

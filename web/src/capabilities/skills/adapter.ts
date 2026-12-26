@@ -13,7 +13,6 @@ import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/ht
 import type {
   AdminSkillPage,
   AdminSkillPageWire,
-  AdminSkillStatusRequest,
   AgentSkillDefaultDTO,
   AgentSkillDefaultInput,
   AgentSkillDefaultInputWire,
@@ -64,6 +63,7 @@ import type {
   UpdateAgentSkillDefaultsRequest,
   UpdateCurationRequest,
   UpdateSkillRequest,
+  UpdateSkillStatusRequest,
   UserSkillStateDTO,
   UserSkillStateWire,
 } from './contracts'
@@ -180,6 +180,7 @@ function summaryFromWire(wire: SkillSummaryWire): SkillSummaryDTO {
     id: wire.id,
     slug: wire.slug,
     ownerUserId: wire.owner_user_id,
+    authorName: wire.author_name ?? '',
     scope: wire.scope,
     name: wire.name,
     summary: wire.summary,
@@ -289,6 +290,7 @@ function resolvedFromWire(wire: ResolvedSkillWire): ResolvedSkillDTO {
     slug: wire.slug,
     name: wire.name,
     summary: wire.summary,
+    categoryId: wire.category_id ?? '',
     scope: wire.scope,
     source: wire.source,
     versionId: wire.version_id,
@@ -719,6 +721,20 @@ export function createSkillsAdapter(deps: SkillsAdapterDeps): SkillsAdapter {
       })
     },
 
+    readSkillVersionFiles(
+      skillId: string,
+      versionId: string,
+      signal?: AbortSignal,
+    ): Promise<SaveSkillFilesResultDTO> {
+      return run(async () => {
+        const wire = await getJson<SaveSkillFilesResultWire>(
+          `/skills/${encodeURIComponent(skillId)}/versions/${encodeURIComponent(versionId)}/files`,
+          signal,
+        )
+        return saveFilesResultFromWire(wire)
+      })
+    },
+
     saveSkillFiles(
       skillId: string,
       input: SaveSkillFilesRequest,
@@ -732,6 +748,24 @@ export function createSkillsAdapter(deps: SkillsAdapterDeps): SkillsAdapter {
           signal,
         )
         return saveFilesResultFromWire(wire)
+      })
+    },
+
+    updateSkillStatus(
+      skillId: string,
+      input: UpdateSkillStatusRequest,
+      signal?: AbortSignal,
+    ): Promise<SkillSummaryDTO> {
+      const body: Record<string, unknown> = { status: input.status }
+      if (input.expectedRevision !== undefined) body.expected_revision = input.expectedRevision
+      return run(async () => {
+        const wire = await sendJson<SkillSummaryWire>(
+          'PUT',
+          `/skills/${encodeURIComponent(skillId)}/status`,
+          body,
+          signal,
+        )
+        return summaryFromWire(wire)
       })
     },
 
@@ -799,7 +833,7 @@ export function createSkillsAdapter(deps: SkillsAdapterDeps): SkillsAdapter {
 
     updateAdminSkillStatus(
       skillId: string,
-      input: AdminSkillStatusRequest,
+      input: UpdateSkillStatusRequest,
       signal?: AbortSignal,
     ): Promise<SkillSummaryDTO> {
       const body: Record<string, unknown> = { status: input.status }

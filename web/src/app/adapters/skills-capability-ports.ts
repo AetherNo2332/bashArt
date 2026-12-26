@@ -5,6 +5,7 @@ import type {
   SkillQueryScope,
   SkillsAdapter,
   SkillSummaryDTO,
+  SkillVersionDTO,
 } from '@/capabilities/skills'
 import { languageFromPath, mimeTypeFromLanguage } from '@/features/skills'
 import type {
@@ -15,6 +16,8 @@ import type {
   SkillListResult,
   SkillPackageFile,
   SkillScope,
+  SkillStatusUpdateResult,
+  SkillVersionSummary,
   SkillsPorts,
 } from '@/features/skills'
 
@@ -82,6 +85,15 @@ function mapFileDto(file: SkillPackageFileDTO): SkillPackageFile {
   }
 }
 
+function mapVersionDto(version: SkillVersionDTO): SkillVersionSummary {
+  return {
+    id: version.id,
+    versionLabel: version.versionLabel,
+    summary: version.summary,
+    createdAt: toEpochMs(version.createdAt),
+  }
+}
+
 function mapFileInput(file: SkillPackageFile): SkillFileInput {
   const mimeType = mimeTypeFromLanguage(file.language, file.path)
   if (mimeType === undefined) return { path: file.path, content: file.content }
@@ -92,13 +104,14 @@ function mapSkillDto(
   dto: SkillSummaryDTO,
   accountScope: string,
   files: readonly SkillPackageFileDTO[] = [],
+  versions: readonly SkillVersionDTO[] = [],
 ): SkillItem {
   const mappedFiles = files.map(mapFileDto)
   const entry = mappedFiles.find((file) => file.path.toLowerCase() === 'skill.md') ?? null
   return {
     id: dto.id,
     name: dto.name,
-    author: dto.ownerUserId,
+    author: dto.authorName.trim(),
     category: dto.categoryId || dto.libraryCategoryId || '',
     libraryCategoryId: dto.libraryCategoryId,
     summary: dto.summary,
@@ -111,6 +124,8 @@ function mapSkillDto(
     likeCount: 0,
     addedCount: 0,
     isOwner: accountScope !== '' && dto.ownerUserId === accountScope,
+    revision: dto.revision,
+    versions: versions.map(mapVersionDto),
     createdAt: toEpochMs(dto.createdAt),
     updatedAt: toEpochMs(dto.updatedAt),
     files: mappedFiles,
@@ -180,7 +195,7 @@ export function createSkillsCapabilityPorts(
     async getSkillDetail(skillId: string, signal?: AbortSignal): Promise<SkillItem | null> {
       try {
         const detail = await adapter.getSkill(skillId, signal)
-        return mapSkillDto(detail, accountScope, detail.files)
+        return mapSkillDto(detail, accountScope, detail.files, detail.versions)
       } catch (err) {
         if (isErrorWith(err, 'not_found', 404)) return null
         throw err
@@ -229,6 +244,20 @@ export function createSkillsCapabilityPorts(
         signal,
       )
       return true
+    },
+
+    async updateSkillStatus(
+      skillId: string,
+      status,
+      expectedRevision: number,
+      signal?: AbortSignal,
+    ): Promise<SkillStatusUpdateResult> {
+      const updated = await adapter.updateSkillStatus(
+        skillId,
+        { status, expectedRevision },
+        signal,
+      )
+      return { status: updated.status, revision: updated.revision }
     },
 
     async deleteSkill(skillId: string, signal?: AbortSignal): Promise<void> {
@@ -313,6 +342,18 @@ export function createSkillsCapabilityPorts(
 
     async readSkillFiles(skillId: string, signal?: AbortSignal): Promise<SkillFilesSnapshot> {
       const result = await adapter.readSkillFiles(skillId, signal)
+      return {
+        files: result.files.map(mapFileDto),
+        versionId: result.versionId,
+      }
+    },
+
+    async readSkillVersionFiles(
+      skillId: string,
+      versionId: string,
+      signal?: AbortSignal,
+    ): Promise<SkillFilesSnapshot> {
+      const result = await adapter.readSkillVersionFiles(skillId, versionId, signal)
       return {
         files: result.files.map(mapFileDto),
         versionId: result.versionId,

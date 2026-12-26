@@ -103,6 +103,8 @@ describe('useIdeSession 并发与原子快照回归', () => {
         likeCount: 0,
         addedCount: 0,
         isOwner: true,
+        revision: 1,
+        versions: [],
         createdAt: 0,
         updatedAt: 0,
         files: [],
@@ -110,6 +112,7 @@ describe('useIdeSession 并发与原子快照回归', () => {
       installSkill: async () => null,
       installSkillZip: async () => null,
       updateSkill: async () => false,
+      updateSkillStatus: async () => ({ status: 'draft', revision: 1 }),
       deleteSkill: async () => undefined,
       toggleFavorite: async (_id, fav) => fav,
       toggleAdded: async (_id, added) => added,
@@ -120,6 +123,10 @@ describe('useIdeSession 并发与原子快照回归', () => {
       readSkillFiles: async () => ({
         versionId: 'ver-snapshot-42',
         files: [file('SKILL.md', 'initial')],
+      }),
+      readSkillVersionFiles: async () => ({
+        versionId: 'ver-snapshot-41',
+        files: [],
       }),
       saveSkillFiles: async (_id, files, baseVersionId) => {
         saveCalls.push({ baseVersionId, files })

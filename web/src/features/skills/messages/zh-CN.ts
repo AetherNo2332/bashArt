@@ -15,6 +15,9 @@ const messages = {
   'skills.status.draft': '草稿',
   'skills.status.published': '已发布',
   'skills.status.disabled': '已停用',
+  'skills.status.publish': '发布',
+  'skills.status.unpublish': '撤回草稿',
+  'skills.status.updateFailed': '发布状态更新失败，请重试',
 
   'skills.page.title': '技能库',
   'skills.page.subtitle': '发现、安装并管理可复用的技能单元',
@@ -46,6 +49,7 @@ const messages = {
   'skills.toolbar.next': '下一页',
 
   'skills.card.author': '作者 {author}',
+  'skills.card.authorFallback': '匿名作者',
   'skills.card.private': '私有',
   'skills.card.added': '已加入',
   'skills.card.favorite': '收藏',
@@ -138,6 +142,18 @@ const messages = {
   'skills.ide.conflict.exportDraft': '导出未保存草稿',
   'skills.ide.conflict.confirmBody': '此操作将覆盖当前本地草稿，需要二次确认。',
   'skills.ide.unavailable': '当前未连接到技能文件服务，工作台为只读。',
+  'skills.ide.versions.title': '历史版本',
+  'skills.ide.versions.ariaLabel': '历史版本列表',
+  'skills.ide.versions.previewing': '正在预览历史版本 {version}（只读）',
+  'skills.ide.versions.backToCurrent': '返回当前版本',
+  'skills.ide.versions.rollback': '回滚为新版本',
+  'skills.ide.versions.rollbackConfirmTitle': '回滚历史版本',
+  'skills.ide.versions.rollbackConfirmBody': '将版本 {version} 的文件复制为一个新版本；历史版本保持不变。',
+  'skills.ide.versions.rollbackFailed': '回滚失败，请重试',
+  'skills.ide.versions.loadFailed': '历史版本加载失败，请重试',
+  'skills.ide.versions.unsavedSwitchTitle': '切换历史版本',
+  'skills.ide.versions.unsavedSwitchBody': '当前有未保存修改。继续将放弃这些修改并只读预览版本 {version}。',
+  'skills.ide.versions.unsavedSwitchConfirm': '放弃并预览',
 }
 
 export default messages

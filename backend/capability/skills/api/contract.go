@@ -72,6 +72,7 @@ type SkillSummary struct {
 	ID                string    `json:"id"`
 	Slug              string    `json:"slug"`
 	OwnerUserID       string    `json:"owner_user_id"`
+	AuthorName        string    `json:"author_name,omitempty"`
 	Scope             string    `json:"scope"`
 	Name              string    `json:"name"`
 	Summary           string    `json:"summary"`
@@ -284,6 +285,7 @@ type ResolvedSkill struct {
 	Slug            string `json:"slug"`
 	Name            string `json:"name"`
 	Summary         string `json:"summary"`
+	CategoryID      string `json:"category_id,omitempty"`
 	Scope           string `json:"scope"`
 	Source          string `json:"source"`
 	VersionID       string `json:"version_id"`
@@ -417,6 +419,7 @@ type SkillCatalog interface {
 	GetSkill(ctx context.Context, principal identity.Principal, id string) (SkillDetail, error)
 	CreateSkill(ctx context.Context, principal identity.Principal, in CreateSkillInput) (SkillDetail, error)
 	UpdateSkill(ctx context.Context, principal identity.Principal, id string, in UpdateSkillInput) (SkillDetail, error)
+	UpdateMySkillStatus(ctx context.Context, principal identity.Principal, id string, in UpdateSkillStatusInput) (SkillSummary, error)
 	DeleteSkill(ctx context.Context, principal identity.Principal, id string) error
 	InstallSkill(ctx context.Context, principal identity.Principal, in InstallSkillInput) (SkillDetail, error)
 	InstallSkillZip(ctx context.Context, principal identity.Principal, in InstallSkillZipInput) (SkillDetail, error)
@@ -427,6 +430,7 @@ type SkillCatalog interface {
 	CreateCategory(ctx context.Context, principal identity.Principal, in CreateCategoryInput) (SkillLibraryCategory, error)
 	DeleteCategory(ctx context.Context, principal identity.Principal, id string) error
 	ReadSkillFiles(ctx context.Context, principal identity.Principal, id string) (SaveSkillFilesResult, error)
+	ReadSkillVersionFiles(ctx context.Context, principal identity.Principal, skillID, versionID string) (SaveSkillFilesResult, error)
 	SaveSkillFiles(ctx context.Context, principal identity.Principal, id string, in SaveSkillFilesInput) (SaveSkillFilesResult, error)
 	ResolveSkills(ctx context.Context, principal identity.Principal, scope string) (ResolvedSkillsSnapshot, error)
 }

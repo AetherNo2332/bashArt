@@ -20,5 +20,7 @@ export type {
   SkillScope,
   SkillSort,
   SkillStatus,
+  SkillStatusUpdateResult,
+  SkillVersionSummary,
   IdeViewMode,
 } from './model'

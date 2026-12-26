@@ -81,6 +81,13 @@ type PackageExtractor interface {
 	ExtractZIP(archive []byte, filename, subdir string) (RemoteSkillPackage, error)
 }
 
+// AuthorDirectory resolves owner account ids to display names for skill
+// summaries in one batch. It is optional: nil or a failed lookup degrades to
+// empty author_name without failing catalog reads.
+type AuthorDirectory interface {
+	DisplayNames(ctx context.Context, userIDs []string) (map[string]string, error)
+}
+
 // Deps is the complete dependency statement of capability/skills.
 type Deps struct {
 	Store            Store
@@ -90,4 +97,5 @@ type Deps struct {
 	Authorizer       Authorizer
 	RemoteFetcher    RemoteFetcher
 	PackageExtractor PackageExtractor
+	AuthorDirectory  AuthorDirectory
 }

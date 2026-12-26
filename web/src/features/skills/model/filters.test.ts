@@ -19,6 +19,8 @@ function skill(over: Partial<SkillItem>): SkillItem {
     likeCount: 0,
     addedCount: 0,
     isOwner: false,
+    revision: 0,
+    versions: [],
     createdAt: 0,
     updatedAt: 0,
     files: [],

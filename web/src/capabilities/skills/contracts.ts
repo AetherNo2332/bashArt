@@ -29,6 +29,7 @@ export interface SkillSummaryWire {
   id: string
   slug: string
   owner_user_id: string
+  author_name?: string
   scope: SkillScope
   name: string
   summary: string
@@ -140,6 +141,7 @@ export interface ResolvedSkillWire {
   slug: string
   name: string
   summary: string
+  category_id?: string
   scope: string
   source: SkillResolvedSource | string
   version_id: string
@@ -233,6 +235,7 @@ export interface SkillSummaryDTO {
   id: string
   slug: string
   ownerUserId: string
+  authorName: string
   scope: SkillScope
   name: string
   summary: string
@@ -340,6 +343,7 @@ export interface ResolvedSkillDTO {
   slug: string
   name: string
   summary: string
+  categoryId: string
   scope: string
   source: SkillResolvedSource | string
   versionId: string
@@ -510,7 +514,7 @@ export interface SaveSkillFilesRequest {
   files: readonly SkillFileInput[]
 }
 
-export interface AdminSkillStatusRequest {
+export interface UpdateSkillStatusRequest {
   status: SkillStatus
   expectedRevision?: number
 }

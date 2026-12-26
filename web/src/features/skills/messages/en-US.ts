@@ -15,6 +15,9 @@ const messages = {
   'skills.status.draft': 'Draft',
   'skills.status.published': 'Published',
   'skills.status.disabled': 'Disabled',
+  'skills.status.publish': 'Publish',
+  'skills.status.unpublish': 'Unpublish',
+  'skills.status.updateFailed': 'Failed to update publication status. Please retry.',
 
   'skills.page.title': 'Skills',
   'skills.page.subtitle': 'Discover, install and manage reusable skill units',
@@ -46,6 +49,7 @@ const messages = {
   'skills.toolbar.next': 'Next page',
 
   'skills.card.author': 'Author {author}',
+  'skills.card.authorFallback': 'Unknown author',
   'skills.card.private': 'Private',
   'skills.card.added': 'Added',
   'skills.card.favorite': 'Favorite',
@@ -138,6 +142,18 @@ const messages = {
   'skills.ide.conflict.exportDraft': 'Export unsaved draft',
   'skills.ide.conflict.confirmBody': 'This action overwrites the current local draft and requires a second confirmation.',
   'skills.ide.unavailable': 'Not connected to the skill files service; workbench is read-only.',
+  'skills.ide.versions.title': 'Version history',
+  'skills.ide.versions.ariaLabel': 'Version history list',
+  'skills.ide.versions.previewing': 'Previewing historical version {version} (read-only)',
+  'skills.ide.versions.backToCurrent': 'Back to current version',
+  'skills.ide.versions.rollback': 'Roll back as new version',
+  'skills.ide.versions.rollbackConfirmTitle': 'Roll back historical version',
+  'skills.ide.versions.rollbackConfirmBody': 'Copy the files of version {version} into a new version; historical versions stay unchanged.',
+  'skills.ide.versions.rollbackFailed': 'Rollback failed. Please retry.',
+  'skills.ide.versions.loadFailed': 'Failed to load historical version. Please retry.',
+  'skills.ide.versions.unsavedSwitchTitle': 'Switch to historical version',
+  'skills.ide.versions.unsavedSwitchBody': 'You have unsaved changes. Continuing discards them and opens version {version} in read-only preview.',
+  'skills.ide.versions.unsavedSwitchConfirm': 'Discard and preview',
 }
 
 export default messages
