@@ -101,6 +101,21 @@ function classify(code: string, status: number, message: string): LogicalModelEr
   return { kind, status, code, message }
 }
 
+function parseRevisionJSONObject(raw: string, field: string): Record<string, unknown> {
+  const trimmed = raw.trim()
+  if (trimmed === '') return {}
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(trimmed)
+  } catch {
+    throw classify('logicalmodel.invalid', 400, `${field} must be valid JSON`)
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw classify('logicalmodel.invalid', 400, `${field} must be a JSON object`)
+  }
+  return parsed as Record<string, unknown>
+}
+
 function isLogicalModelError(err: unknown): err is LogicalModelError {
   return (
     typeof err === 'object' &&
@@ -313,10 +328,10 @@ export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): Logica
             credentials: 'include',
             signal,
             headers: { 'Content-Type': 'application/json' },
-            // 空串原样下发，后端补 `{}`；这里不做trim/默认值替换。
+            // 后端合同要求 JSON 对象（json.RawMessage），空串转为 `{}`；非法 JSON 在发出前分类拒绝。
             body: JSON.stringify({
-              capability_spec_json: input.capabilitySpecJson,
-              default_options_json: input.defaultOptionsJson,
+              capability_spec_json: parseRevisionJSONObject(input.capabilitySpecJson, 'capability_spec_json'),
+              default_options_json: parseRevisionJSONObject(input.defaultOptionsJson, 'default_options_json'),
             }),
           },
           fetchImpl,

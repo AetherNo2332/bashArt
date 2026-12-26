@@ -1,11 +1,14 @@
 package assembly
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"sort"
 	"testing"
 
+	identityapi "bashart/backend/capability/identity/api"
 	taskapi "bashart/backend/capability/task/api"
 )
 
@@ -82,5 +85,45 @@ func TestAgentModelStepReasoningCanonicalVocabulary(t *testing.T) {
 		if agentModelStepReasoningCanonical(invalid) {
 			t.Errorf("non-canonical reasoning level %q accepted", invalid)
 		}
+	}
+}
+
+func TestResolveClaimOwnerPrincipal_CrossUser(t *testing.T) {
+	caller := taskapi.Principal{OwnerKind: "user", UserID: "user-a", Role: "user"}
+
+	// Same owner: reuse caller without invoking lookup.
+	lookedUp := false
+	got, err := resolveClaimOwnerPrincipal(context.Background(), caller, "user-a", func(context.Context, string) (identityapi.Principal, error) {
+		lookedUp = true
+		return identityapi.Principal{}, errors.New("should not be called")
+	})
+	if err != nil || got.UserID != "user-a" || lookedUp {
+		t.Fatalf("same-owner = (%+v, %v, lookedUp=%v), want user-a without lookup", got, err, lookedUp)
+	}
+
+	// Cross-user claim: return the claimed task's owner principal, not caller.
+	got, err = resolveClaimOwnerPrincipal(context.Background(), caller, "user-b", func(_ context.Context, userID string) (identityapi.Principal, error) {
+		if userID != "user-b" {
+			t.Fatalf("lookup userID = %q, want user-b", userID)
+		}
+		return identityapi.Principal{OwnerKind: "user", UserID: "user-b", Role: "user", Status: "active"}, nil
+	})
+	if err != nil || got.UserID != "user-b" || got.OwnerKind != "user" {
+		t.Fatalf("cross-owner = (%+v, %v), want user-b", got, err)
+	}
+
+	// Missing/mismatched/erroring owner lookup fails closed.
+	if _, err := resolveClaimOwnerPrincipal(context.Background(), caller, "user-b", func(context.Context, string) (identityapi.Principal, error) {
+		return identityapi.Principal{UserID: "wrong-user"}, nil
+	}); err == nil {
+		t.Fatal("mismatched owner unexpectedly succeeded")
+	}
+	if _, err := resolveClaimOwnerPrincipal(context.Background(), caller, "user-b", func(context.Context, string) (identityapi.Principal, error) {
+		return identityapi.Principal{}, errors.New("boom")
+	}); err == nil {
+		t.Fatal("lookup error unexpectedly succeeded")
+	}
+	if _, err := resolveClaimOwnerPrincipal(context.Background(), caller, "", nil); err == nil {
+		t.Fatal("empty claimed user id unexpectedly succeeded")
 	}
 }

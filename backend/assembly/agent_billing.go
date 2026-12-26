@@ -14,6 +14,7 @@ import (
 	"bashart/backend/capability/channeladmin"
 	channeladminapi "bashart/backend/capability/channeladmin/api"
 	"bashart/backend/capability/identity"
+	identityapi "bashart/backend/capability/identity/api"
 	"bashart/backend/capability/protocol"
 	protocolapi "bashart/backend/capability/protocol/api"
 	"bashart/backend/capability/provider"
@@ -160,6 +161,9 @@ func (r *agentModelStepRunner) ModelStep(ctx context.Context, in agentWorkerMode
 		claim, claimErr := r.tasks.ClaimScoped(execCtx, "agent", "agent.model_step", "agent_model_step", workerID, r.leaseTTL)
 		if claimErr == nil {
 			if err := r.executeClaimedModelStep(execCtx, taskPrincipal, claim); err != nil {
+				if claim.Task.UserID != taskPrincipal.UserID {
+					continue
+				}
 				return agentWorkerModelStepOutput{}, modelStepRuntimeError(err)
 			}
 			continue
@@ -173,6 +177,28 @@ func (r *agentModelStepRunner) ModelStep(ctx context.Context, in agentWorkerMode
 		case <-time.After(r.pollEvery):
 		}
 	}
+}
+
+func resolveClaimOwnerPrincipal(
+	ctx context.Context,
+	caller taskapi.Principal,
+	claimedUserID string,
+	lookup func(context.Context, string) (identityapi.Principal, error),
+) (taskapi.Principal, error) {
+	if strings.TrimSpace(claimedUserID) == "" {
+		return taskapi.Principal{}, errors.New("claimed model-step task has no owner user id")
+	}
+	if claimedUserID == caller.UserID {
+		return caller, nil
+	}
+	if lookup == nil {
+		return taskapi.Principal{}, errors.New("claimed model-step owner lookup is unavailable")
+	}
+	owner, err := lookup(ctx, claimedUserID)
+	if err != nil || owner.UserID != claimedUserID {
+		return taskapi.Principal{}, errors.New("claimed model-step task owner is unavailable")
+	}
+	return taskPrincipalFromIdentity(owner), nil
 }
 
 func modelStepSubmitError(err error) error {
@@ -308,6 +334,15 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 		}
 	}
 
+	// ClaimScoped returns any queued agent.model_step task across users, so
+	// concurrent callers may legitimately execute another owner's step. Use the
+	// claimed task's owner principal (not the HTTP caller's) for owner-scoped
+	// Snapshot reads and failure reconciliation below.
+	ownerPrincipal, err := resolveClaimOwnerPrincipal(ctx, principal, claim.Task.UserID, r.identity.TaskPrincipal)
+	if err != nil {
+		return r.failModelStep(ctx, lease, "failed", "claimed model-step task owner is unavailable")
+	}
+	principal = ownerPrincipal
 	// A previous attempt may have settled the billing order and then lost the
 	// task result (process death, persistent terminal-write failure, expired
 	// lease). The provider already ran and was charged once; calling it again
