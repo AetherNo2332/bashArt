@@ -253,6 +253,11 @@ const ADVISORY_RULES = new Map([
   ['G49', 'AGENTS.md 体积 / 历史标记观测：超 20KB 字节、40 位提交哈希、「旧·病灶」残留只报告不判红'],
   ['G50', '契约形状观测：adapter 本地重复错误分类（classify/readErrorBody）；wire 契约须来自生成物 generated/contracts.ts（生成物缺 Code generated 标记、手写 contracts.ts 同名重复类型 / 未转发生成物），只观测不判红'],
 ])
+// A3-03 裁定（2026-12-26，见 docs/design/gen2/pending-dispatch-2026-12-26.md §5 A3-03）：
+// - G45 / G46 维持 advisory，不升硬判：二者的行为态纪律由 config-list / config-form 窄测覆盖，
+//   文本级静态判定只适合宽松观测（误报代价高，守卫水位已偏高）。
+// - G26b「未消费能力包字段」不立：全仓实测命中 0，字段消费由各能力包窄测与 G50 /
+//   contract-shape-advisory 覆盖；不新增规则 id，删除该待办口径。
 
 if (process.argv.includes('--list-rules')) {
   console.log(

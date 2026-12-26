@@ -14,9 +14,12 @@ import (
 // docs/design/gen2/declaration-ledger.md §1 requires three pieces for every
 // cross-end declaration list: one source of truth, a byte-stable generation
 // command, and a stale check plus a hand-written-copy guard. Every stale check
-// already exists — but nothing in this repository runs them: there is no
-// .github/ directory and no workflow file, so a check only executes when a human
-// types the command (declaration-ledger.md §8.2, DEBT-DECL-01).
+// already exists, and the in-repo workflow .github/workflows/guards.yml
+// (commit 255ea65e4) defines the CI job that runs `arch --quiet`, `arch --decl`
+// and `bun run verify`. The branch has not been pushed to the remote and
+// Actions has never run (H-USER-02), so until the first green run a check still
+// executes only when a human types the command (declaration-ledger.md §8.2,
+// DEBT-DECL-01: pending re-check, not yet closed).
 //
 // This file makes the missing executor machine-checkable instead of prose:
 //
@@ -28,8 +31,8 @@ import (
 //     "the stale checks passed".
 //   - `go run ./scripts/arch --decl` (wired into check.ps1 / check.sh) executes
 //     every registered check and fails on the first non-zero exit. That is the
-//     runnable pipeline step; pointing a CI job at it is still the integrator's
-//     part of DEBT-DECL-01, because this change must not invent a workflow file.
+//     runnable pipeline step; closing DEBT-DECL-01 still needs the push and the
+//     first green Actions run (H-USER-02), not another workflow file.
 const ruleDeclStale = "G5-DECL-STALE"
 
 const (
