@@ -71,7 +71,7 @@ func execFixture() (*T, *fakeStore, *fakeBilling, time.Time) {
 	store := &fakeStore{task: api.ExecutionTask{
 		TaskID: "task-1", UserID: "user-1", OwnerKind: "user", ConsumerKind: "workbench",
 		TargetKind: "workbench", TargetID: "user-1", BillingOrderID: "order-1",
-		GrantID: "grant-1", GrantSubject: "user-1", CapabilitiesJSON: `["write"]`,
+		GrantID: "grant-1", GrantSubject: "user-1", Capabilities: []string{"write"},
 		GrantExpiresAt: now.Add(time.Hour), BindingEpoch: 2, TaskEpoch: 2,
 		LeaseOwner: "worker-1", LeaseExpiresAt: now.Add(time.Minute), Status: "running",
 		AuthorizedMicrocredits: 1000,

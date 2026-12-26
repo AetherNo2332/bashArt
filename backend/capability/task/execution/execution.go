@@ -7,7 +7,6 @@ package execution
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -122,9 +121,8 @@ func validate(task api.ExecutionTask, workerID string, now time.Time) error {
 		task.GrantExpiresAt.IsZero() || !task.GrantExpiresAt.After(now) {
 		return fmt.Errorf("%w: control grant is missing or expired", api.ErrLeaseInvalid)
 	}
-	var capabilities []string
-	if err := json.Unmarshal([]byte(task.CapabilitiesJSON), &capabilities); err != nil || len(capabilities) == 0 {
-		return fmt.Errorf("%w: control grant capabilities are empty or malformed", api.ErrLeaseInvalid)
+	if len(task.Capabilities) == 0 {
+		return fmt.Errorf("%w: control grant capabilities are empty", api.ErrLeaseInvalid)
 	}
 	if task.BindingEpoch <= 0 || task.BindingEpoch != task.TaskEpoch {
 		return fmt.Errorf("%w: binding epoch does not match the task epoch", api.ErrLeaseLost)

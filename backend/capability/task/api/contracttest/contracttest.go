@@ -234,7 +234,7 @@ func (s *memoryStore) ClaimNext(_ context.Context, consumerKind, capability, tas
 	}
 	task := api.ExecutionTask{TaskID: "task-1", UserID: "user-1", OwnerKind: "user",
 		ConsumerKind: "workbench", TargetKind: "workbench", TargetID: "user-1", BillingOrderID: "order-1",
-		GrantID: "grant-1", GrantSubject: "user-1", CapabilitiesJSON: `["write"]`,
+		GrantID: "grant-1", GrantSubject: "user-1", Capabilities: []string{"write"},
 		GrantExpiresAt: now.Add(time.Hour), BindingEpoch: 2, TaskEpoch: 2, LeaseOwner: workerID,
 		LeaseExpiresAt: now.Add(lease), Status: "running", Stage: "claimed", AuthorizedMicrocredits: 1000}
 	leaseValue := api.Lease{TaskID: task.TaskID, WorkerID: workerID, Epoch: 2, ExpiresAt: task.LeaseExpiresAt,

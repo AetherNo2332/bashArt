@@ -12,16 +12,11 @@
  *   适配器映射、域表单校验与面板控件都从它派生，不再在框架层另写一份字段清单。
  */
 
-/** 策略文档 wire（后端 `api.TaskPolicy` 的 json tag 逐字对齐）。 */
-export interface TaskPolicyWire {
-  worker_concurrency: number
-  active_task_limit: number
-  image_timeout_minutes: number
-  text_timeout_minutes: number
-  audio_timeout_minutes: number
-  video_timeout_minutes: number
-  default_timeout_minutes: number
-}
+import type { TaskPolicy as TaskPolicyWireBase } from './generated/contracts'
+
+/** 策略文档 wire（生成物 `TaskPolicy`；后端 `api.TaskPolicy` 的 json tag 逐字对齐）。 */
+export type TaskPolicyWire = TaskPolicyWireBase
+
 
 /** 策略读 / 写 / 重置响应 wire：`{ policy, revision }`（revision 为乐观并发版本）。 */
 export interface TaskPolicyEnvelopeWire {

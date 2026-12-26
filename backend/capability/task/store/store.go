@@ -279,15 +279,21 @@ func scanExecution(scanner interface{ Scan(...any) error }) (api.ExecutionTask, 
 		task                                  api.ExecutionTask
 		grantExpires, leaseExpires, cancelRaw string
 		billingKind                           string
+		capsRaw                               string
 	)
 	if err := scanner.Scan(&task.TaskID, &task.UserID, &task.OwnerKind, &task.Capability,
 		&task.Operation, &task.Model, &task.Protocol, &task.ChannelID, &task.InputJSON, &task.PlanJSON,
 		&task.BillingOrderID, &billingKind, &task.ProviderRequestID, &task.ConsumerKind, &task.TargetKind,
-		&task.TargetID, &task.TaskType, &task.BusinessRef, &task.GrantID, &task.GrantSubject, &task.CapabilitiesJSON, &grantExpires,
+		&task.TargetID, &task.TaskType, &task.BusinessRef, &task.GrantID, &task.GrantSubject, &capsRaw, &grantExpires,
 		&task.BindingEpoch, &task.TaskEpoch, &task.LeaseOwner, &leaseExpires, &task.Status,
 		&task.Stage, &task.Attempts, &task.AuthorizedMicrocredits, &cancelRaw, &task.CancelReason,
 		&task.ProviderCancelStatus); err != nil {
 		return api.ExecutionTask{}, err
+	}
+	if capsRaw != "" && capsRaw != "null" {
+		if err := json.Unmarshal([]byte(capsRaw), &task.Capabilities); err != nil {
+			return api.ExecutionTask{}, fmt.Errorf("task/store: scan capabilities: %w", err)
+		}
 	}
 	var err error
 	if task.GrantExpiresAt, err = sqldb.ParseTimeText(grantExpires); err != nil {

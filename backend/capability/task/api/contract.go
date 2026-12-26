@@ -484,7 +484,7 @@ type ExecutionTask struct {
 	Unbilled               bool      `json:"unbilled,omitempty"`
 	GrantID                string    `json:"grant_id"`
 	GrantSubject           string    `json:"grant_subject"`
-	CapabilitiesJSON       string    `json:"capabilities_json"`
+	Capabilities           []string  `json:"capabilities"`
 	GrantExpiresAt         time.Time `json:"grant_expires_at"`
 	BindingEpoch           int64     `json:"binding_epoch"`
 	TaskEpoch              int64     `json:"task_epoch"`
