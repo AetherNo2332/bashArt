@@ -2,9 +2,12 @@
  * identity 能力包对外合同（与后端 `capability/identity` HTTP 面逐条对齐）。
  *
  * 对齐口径（以后端源码为准，不凭想象改 wire）：
- * - 后端 DTO 使用 snake_case JSON 标签（`api/contract.go`）；
- * - 错误体为 `{"code":"identity.xxx","message":"..."}`（`surface/http/handler.go:writeError`）；
- * - 会话由 HttpOnly session cookie 维持，前端调用必须带 `credentials: 'include'`；
+ * - wire DTO 由后端声明生成物提供，落点 `./generated/contracts.ts`（`// Code generated`
+ *   标记，真源 `backend/capability/identity/api` DTO 与 `surface/http` 路由）；本文件以
+ *   既有导出名转发 wire 别名，DTO 投影派生自 wire 别名，不再手写 wire 字段清单；
+ * - 后端 DTO 使用 snake_case JSON 标签；错误体为 `{"code":"identity.xxx","message":"..."}`
+ *   （`surface/http/handler.go:writeError`）；会话由 HttpOnly session cookie 维持，前端调用
+ *   必须带 `credentials: 'include'`；
  * - 本文件只放纯类型 + 错误分类常量，不含 IO / 浏览器 API。
  *
  * 后端缺口（不在本包自造端点，见包说明与最终报告）：
@@ -17,8 +20,43 @@
  */
 
 // ---------------------------------------------------------------------------
-// 响应 DTO（wire 形状，字段名与后端 JSON tag 一致）
+// wire DTO（转发自生成物；字段名与后端 Go json tag 一致）
 // ---------------------------------------------------------------------------
+
+import type {
+  ActivityMetricPeriod as IdentityActivityPeriodWireGen,
+  ActivityTrendDay as IdentityActivityTrendDayWireGen,
+  AdminUserSummary as AdminUserSummaryWireGen,
+  AuthURL as IdentityAuthURLGen,
+  Challenge as IdentityChallengeGen,
+  Identity as IdentityBindingWireGen,
+  OidcProviderView as OidcProviderViewGen,
+  Profile as ProfileWireGen,
+  PublicAuthSettings as PublicAuthSettingsWireGen,
+  UserActivityMetricsResult as IdentityActivityMetricsWireGen,
+} from './generated/contracts'
+
+type IdentityActivityPeriodWire = IdentityActivityPeriodWireGen
+type IdentityActivityTrendDayWire = IdentityActivityTrendDayWireGen
+type AdminUserSummaryWire = AdminUserSummaryWireGen
+type IdentityAuthURL = IdentityAuthURLGen
+type IdentityChallenge = IdentityChallengeGen
+type IdentityBindingWire = IdentityBindingWireGen
+type OidcProviderView = OidcProviderViewGen
+type PublicAuthSettingsWire = PublicAuthSettingsWireGen
+type IdentityActivityMetricsWire = IdentityActivityMetricsWireGen
+
+export type {
+  IdentityActivityPeriodWire,
+  IdentityActivityTrendDayWire,
+  AdminUserSummaryWire,
+  IdentityAuthURL,
+  IdentityChallenge,
+  IdentityBindingWire,
+  OidcProviderView,
+  PublicAuthSettingsWire,
+  IdentityActivityMetricsWire,
+}
 
 /**
  * 登录 / 注册 / 验证码登录成功后的会话回执（后端 `writeSession` 响应体）。
@@ -30,67 +68,17 @@ export interface IdentitySession {
   expires_at: string
 }
 
-/** GET `/identity/profile` 响应投影（后端 `Profile` DTO，snake_case wire）。 */
-export interface IdentityProfile {
-  user_id: string
-  username: string
-  email: string
-  email_verified: boolean
-  display_name: string
-  role: string
-  status: string
-  avatar_mode: string
-  avatar_preset: string
-  avatar_version: number
-  /** 绑定的联邦提供方；未绑定为 undefined。 */
-  identity_provider?: string
-  created_at: string
-  /** 后端 omitempty，缺失时为 undefined。 */
-  last_login_at?: string
-}
-
-/** POST `/identity/codes` 的 202 回执（后端 `Challenge` DTO，不含验证码明文）。 */
-export interface IdentityChallenge {
-  id: string
-  target: string
-  channel: string
-  purpose: string
-  expires_at: string
-}
-
-/** POST `/identity/oauth/begin` 的 200 回执（后端 `AuthURL` DTO）。 */
-export interface IdentityAuthURL {
-  url: string
-  state: string
-  expires_at: string
-}
-
 /**
- * 公开登录配置快照 wire（GET `/identity/settings` 200，无需会话）。
- * 后端 `PublicAuthSettings` / `OidcProviderView`，字段名与 JSON tag 逐字段对齐。
+ * GET `/identity/profile` 响应投影（后端 `Profile` DTO，snake_case wire）。
+ *
+ * 后端 `Profile` 还携带 `is_promoter`（推广者标识），前端会话画像当前不消费该字段，
+ * 既有形状保留（Omit）；后续若在 self 视图展示推广者标识，再补字段并同步 app 夹具。
  */
-export interface OidcProviderView {
-  id: string
-  label: string
-}
+export type IdentityProfile = Omit<ProfileWireGen, 'is_promoter'>
 
-/** GET `/identity/settings` 响应体（后端 `PublicAuthSettings`，snake_case wire）。 */
-export interface PublicAuthSettingsWire {
-  available: boolean
-  first_user: boolean
-  allow_register: boolean
-  require_email_on_register: boolean
-  require_verification_on_register: boolean
-  email_recovery_enabled: boolean
-  /** 后端下发字符串数组；非法值由适配器按白名单过滤。 */
-  login_methods: string[]
-  /** 登录入口形态；非法 / 缺失值由适配器白名单回落 `modal`。 */
-  login_mode: string
-  agreement_title: string
-  agreement_content: string
-  oidc_providers: OidcProviderView[]
-  linux_do_enabled: boolean
-}
+// ---------------------------------------------------------------------------
+// 能力包前端投影（camelCase，非生成物线；翻译由适配器完成）
+// ---------------------------------------------------------------------------
 
 /** 登录方式词汇（能力包自有，与 auth-scene 的 `LoginMethod` 同形）。 */
 export type LoginMethod = 'password' | 'sms' | 'email' | 'dual'
@@ -165,34 +153,7 @@ export interface VerifyEmailRequest {
 
 // ── 管理面目录（/admin/users）──────────────────────────────────────────────
 
-/** GET `/admin/users` 列表行 wire（后端 `AdminUserSummary`）。 */
-export interface AdminUserSummaryWire {
-  user_id: string
-  username: string
-  email: string
-  display_name: string
-  role: string
-  status: string
-  user_group: string
-  is_promoter: boolean
-  email_verified: boolean
-  created_at: string
-  last_login_at?: string
-}
-
-/** 一条联邦绑定 wire（后端 `Identity`）。 */
-export interface IdentityBindingWire {
-  id: string
-  user_id: string
-  provider: string
-  subject: string
-  provider_username?: string
-  avatar_url?: string
-  created_at: string
-  updated_at: string
-}
-
-/** GET `/admin/users/:id` 详情 wire（后端 `AdminUserDetail`）。 */
+/** GET `/admin/users/:id` 详情 wire（后端 `AdminUserDetail`；生成物未含本地详情投影）。 */
 export interface AdminUserDetailWire extends AdminUserSummaryWire {
   phone: string
   identities: IdentityBindingWire[]
@@ -210,7 +171,7 @@ export interface AdminUserQuery {
   pageSize?: number
 }
 
-/** GET `/admin/users` 分页 wire（后端 `AdminUserPage`）。 */
+/** GET `/admin/users` 分页 wire（后端 `AdminUserPage`；生成物未含本地分页信封）。 */
 export interface AdminUserPageWire {
   items: AdminUserSummaryWire[]
   total: number
@@ -246,7 +207,7 @@ export interface AdminUserUpdateRequest {
   is_promoter?: boolean
 }
 
-/** POST `/admin/users/bulk-disable` 回执 wire（后端 `BulkDisableResult`）。 */
+/** POST `/admin/users/bulk-disable` 回执 wire（后端 `BulkDisableResult`；本地投影）。 */
 export interface BulkDisableResultWire {
   disabled: string[]
   skipped: string[]
@@ -328,37 +289,4 @@ export interface IdentityError {
   /** 后端原始 wire code（如 `identity.conflict`）；网络失败时为空串。 */
   code: string
   message: string
-}
-
-/**
- * `GET /identity/admin/activity` 单周期 wire（DAU / WAU / MAU 同形）。
- * `rate_bps` 为相对上期变化万分比（bps / 100 = %）；上期为 0 时后端下发 null，
- * 不造 0%。字段名与后端 `api.ActivityMetricPeriod` JSON 标签一致。
- */
-export interface IdentityActivityPeriodWire {
-  current: number
-  previous: number
-  delta: number
-  rate_bps: number | null
-}
-
-/** 单日趋势桶 wire：当日去重登录活跃用户数 + 登录次数；无数据日后端显式补 0。 */
-export interface IdentityActivityTrendDayWire {
-  day: string
-  active_users: number
-  logins: number
-}
-
-/**
- * 概览活跃指标 wire（后端 `api.UserActivityMetricsResult`）。
- * `scope` 固定 `login_active`：登录成功 / 创建会话的独立用户，不含任务 / 画布 / Agent 业务活跃。
- */
-export interface IdentityActivityMetricsWire {
-  as_of: string
-  scope: string
-  window_days: number
-  dau: IdentityActivityPeriodWire
-  wau: IdentityActivityPeriodWire
-  mau: IdentityActivityPeriodWire
-  trend: IdentityActivityTrendDayWire[]
 }

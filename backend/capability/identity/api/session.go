@@ -11,26 +11,32 @@ import (
 // populated by Resolve (the live account); on Issue it carries the credential
 // snapshot the caller authenticated, so the store can refuse to mint a session
 // for an account whose status, email or password hash changed concurrently.
+//
+// Session is an internal store-model seam: it never rides the HTTP JSON wire
+// (the session reply is projected onto a response envelope at the surface), so
+// it carries no json tags and is excluded from the generated TypeScript
+// contract. The plaintext token and token hash are internal-only.
 type Session struct {
-	ID                string    `json:"id"`
-	UserID            string    `json:"user_id"`
-	Token             string    `json:"token,omitempty"`
-	TokenHash         string    `json:"-"`
-	ReauthenticatedAt time.Time `json:"reauthenticated_at,omitempty"`
-	ExpiresAt         time.Time `json:"expires_at"`
-	CreatedAt         time.Time `json:"created_at"`
-	UpdatedAt         time.Time `json:"updated_at"`
-	User              User      `json:"user,omitempty"`
-	Cookie            Cookie    `json:"cookie"`
+	ID                string
+	UserID            string
+	Token             string
+	TokenHash         string
+	ReauthenticatedAt time.Time
+	ExpiresAt         time.Time
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+	User              User
+	Cookie            Cookie
 }
 
 // Cookie is the transport-neutral session cookie policy. The session
 // subpackage fixes Secure/HttpOnly/SameSite=Lax; surface/http only projects it
-// onto http.Cookie, so the policy cannot drift per handler.
+// onto http.Cookie, so the policy cannot drift per handler. It is an internal
+// seam: it never rides the HTTP JSON wire and carries no json tag.
 type Cookie struct {
-	Name     string        `json:"name"`
-	Path     string        `json:"path"`
-	Secure   bool          `json:"secure"`
-	HttpOnly bool          `json:"http_only"`
-	SameSite http.SameSite `json:"same_site"`
+	Name     string
+	Path     string
+	Secure   bool
+	HttpOnly bool
+	SameSite http.SameSite
 }
