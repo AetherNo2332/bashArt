@@ -535,8 +535,8 @@ const messages = {
   'admin.config.skills.description': 'Skill list, toggle and info editing',
   'admin.config.skill-edit.title': 'Edit skill',
   'admin.config.skill-edit.description': 'Edit skill files, category and instructions',
-  'admin.config.skill-curation.title': 'Skill categories',
-  'admin.config.skill-curation.description': 'Top-level / sub category tree and assignment',
+  'admin.config.skill-curation.title': 'Skill categories & defaults',
+  'admin.config.skill-curation.description': 'Marketplace category tree, assignments and Agent default skills',
 
   // ── Config: F System settings ─────────────────────────────────────────────
   'admin.config.appearance.title': 'Appearance',

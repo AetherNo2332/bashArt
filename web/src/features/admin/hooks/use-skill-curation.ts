@@ -31,8 +31,14 @@ export interface CurationNotice {
   detail?: string
 }
 
-export function useSkillCuration(ports: AdminPorts) {
-  const [tab, setTab] = useState<'curation' | 'defaults'>('curation')
+export function useSkillCuration(
+  ports: AdminPorts,
+  initialTab: 'curation' | 'defaults' = 'curation',
+) {
+  const [tab, setTab] = useState<'curation' | 'defaults'>(initialTab)
+  useEffect(() => {
+    setTab(initialTab)
+  }, [initialTab])
   const [notice, setNotice] = useState<CurationNotice | null>(null)
 
   // ── Tab 1: Curation ──────────────────────────────────────────────────────

@@ -20,9 +20,12 @@ import type { AdminSkillDefaultScope } from '../model/types'
  * - Tab 1：策划树（roots / categories / assignments）CAS 保存；
  * - Tab 2：AgentSkillDefaults（global / canvas / drama）增删改序启停、dangling 告警与 token 估算、CAS 保存。
  */
-export function SkillCurationPanel(props: { ports: AdminPorts }) {
+export function SkillCurationPanel(props: {
+  ports: AdminPorts
+  initialTab?: 'curation' | 'defaults'
+}) {
   const t = useT()
-  const state = useSkillCuration(props.ports)
+  const state = useSkillCuration(props.ports, props.initialTab ?? 'curation')
 
   const tabOptions = [
     { value: 'curation' as const, label: t('admin.skillCuration.tab.curation') },

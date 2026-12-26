@@ -198,7 +198,7 @@ const AGENT_FIELDS: readonly ConfigField[] = [
     max: 4194304, // agentgatewayapi.MaxContextWindow
     hintKey: 'admin.field.agent.contextWindow.hint',
     allowEmpty: true,
-    hintLink: { to: '/admin/skill-curation', labelKey: 'admin.field.agent.contextWindow.link' },
+    hintLink: { to: '/admin/skill-curation?tab=defaults', labelKey: 'admin.field.agent.contextWindow.link' },
   },
 ]
 

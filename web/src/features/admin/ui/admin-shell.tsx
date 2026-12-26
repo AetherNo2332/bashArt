@@ -49,6 +49,7 @@ function ConfigBody(props: {
   logQuery: AnalyticsLogQuery
   onLogQueryChange: (next: AnalyticsLogQuery) => void
   onNavigate?: (to: string) => void
+  search?: string
 }) {
   if (props.config.id === 'resources') return <StorageResourcesPanel ports={props.ports} />
   if (props.config.id === 'user-storage') return <UserStoragePanel ports={props.ports} />
@@ -64,7 +65,11 @@ function ConfigBody(props: {
       />
     )
   }
-  if (props.config.id === 'skill-curation') return <SkillCurationPanel ports={props.ports} />
+  if (props.config.id === 'skill-curation') {
+    const initialTab =
+      new URLSearchParams(props.search ?? '').get('tab') === 'defaults' ? 'defaults' : 'curation'
+    return <SkillCurationPanel ports={props.ports} initialTab={initialTab} />
+  }
   if (props.config.id === 'credit-operations') {
     return (
       <div className="flex flex-col gap-4">
@@ -181,6 +186,7 @@ export function AdminShell(props: {
         logQuery={logQuery}
         onLogQueryChange={setLogQuery}
         onNavigate={props.onNavigate}
+        search={props.route.search}
       />
     </PageFrame>
   ) : (

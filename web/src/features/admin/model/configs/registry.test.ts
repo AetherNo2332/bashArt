@@ -233,17 +233,18 @@ describe('admin 配置对象注册表', () => {
     expect(config?.actions?.some((action) => action.disabled === true)).toBe(false)
   })
 
-  test('agent 表单声明可点击提示链接：指向 /admin/skill-curation 管理默认技能', () => {
+  test('agent 表单声明可点击提示链接：指向 /admin/skill-curation?tab=defaults 管理默认技能', () => {
     const config = configById('agent')
     const fields = config?.fields ?? []
     const linkField = fields.find((field) => field.hintLink !== undefined)
     expect(linkField).toBeDefined()
     expect(linkField?.hintLink).toEqual({
-      to: '/admin/skill-curation',
+      to: '/admin/skill-curation?tab=defaults',
       labelKey: 'admin.field.agent.contextWindow.link',
     })
-    // 目标必须是已登记的配置对象路由，避免声明死链。
-    expect(ADMIN_CONFIGS.some((item) => item.route === linkField?.hintLink?.to)).toBe(true)
+    // 目标（去掉查询串后）必须是已登记的配置对象路由，避免声明死链。
+    const targetPath = linkField?.hintLink?.to.split('?')[0]
+    expect(ADMIN_CONFIGS.some((item) => item.route === targetPath)).toBe(true)
     // context_window / max_tokens_per_step 的说明 key 必须声明（文案见 handoff）。
     expect(fields.find((field) => field.key === 'max_tokens_per_step')?.hintKey).toBe(
       'admin.field.agent.maxTokensPerStep.hint',

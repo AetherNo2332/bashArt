@@ -12,6 +12,7 @@ export interface ResolvedRoute {
   config: AdminConfig | null
   params: Record<string, string>
   matched: boolean
+  search?: string
 }
 
 /** 把 pathname 拆成去空段（小写、去首尾斜杠）。 */

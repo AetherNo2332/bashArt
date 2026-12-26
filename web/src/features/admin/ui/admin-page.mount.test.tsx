@@ -289,7 +289,7 @@ describe('admin 页面外壳（未接入回退）', () => {
       expect(text).not.toContain(zh['admin.field.defaultSkills.placeholder'])
 
       // 声明式 hint link 可点击并经 onNavigate 跳到技能分类页的 Agent 默认技能 Tab。
-      const link = host.querySelector('a[href="/admin/skill-curation"]') as HTMLAnchorElement | null
+      const link = host.querySelector('a[href="/admin/skill-curation?tab=defaults"]') as HTMLAnchorElement | null
       expect(link).not.toBeNull()
       await act(async () => {
         link?.dispatchEvent(
@@ -297,7 +297,7 @@ describe('admin 页面外壳（未接入回退）', () => {
         )
       })
       await flush()
-      expect(navigations).toEqual(['/admin/skill-curation'])
+      expect(navigations).toEqual(['/admin/skill-curation?tab=defaults'])
 
       // 修改字段后保存：载荷保持 wire snake_case，带读到的 revision 做 CAS。
       const firstInput = numberInputs[0]!

@@ -533,8 +533,8 @@ const messages = {
   'admin.config.skills.description': '技能列表、启停与信息编辑',
   'admin.config.skill-edit.title': '技能编辑',
   'admin.config.skill-edit.description': '编辑技能文件、分类与说明',
-  'admin.config.skill-curation.title': '技能分类',
-  'admin.config.skill-curation.description': '一级 / 子分类树与技能归类',
+  'admin.config.skill-curation.title': '技能分类与默认技能',
+  'admin.config.skill-curation.description': '广场分类树、技能归类与 Agent 默认技能',
 
   // ── 配置对象：F 系统设置 ───────────────────────────────────────────────
   'admin.config.appearance.title': '站点及外观',
