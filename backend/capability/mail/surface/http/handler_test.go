@@ -26,6 +26,7 @@ type fakePorts struct {
 	lastActor string
 	lastReq   api.AdminConfigRequest
 	lastQuery api.EmailLogQuery
+	lastTestRecipient string
 }
 
 func (f *fakePorts) GetAdminConfig(_ context.Context) (api.AdminConfig, error) {
@@ -40,7 +41,7 @@ func (f *fakePorts) UpdateAdminConfig(_ context.Context, actorID string, req api
 
 func (f *fakePorts) SendTestEmail(_ context.Context, actorID, recipient string) error {
 	f.lastActor = actorID
-	_ = recipient
+	f.lastTestRecipient = recipient
 	return f.testErr
 }
 
@@ -162,6 +163,53 @@ func TestSendTestEmail_EmptyRecipientIs400(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+}
+
+func TestSendTestEmail_ReturnsSentReceipt(t *testing.T) {
+	ports := &fakePorts{}
+	handler := newHandler(t, ports)
+	req := httptest.NewRequest(http.MethodPost, "/admin/settings/email/test", strings.NewReader(`{"recipient":"ops@example.com"}`))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	if ports.lastTestRecipient != "ops@example.com" {
+		t.Fatalf("recipient forwarded = %q, want ops@example.com", ports.lastTestRecipient)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !reflect.DeepEqual(body, map[string]any{"sent": true}) {
+		t.Fatalf("receipt body = %#v, want {sent: true}", body)
+	}
+	if len(body) != 1 {
+		t.Fatalf("receipt keys = %v, want exactly sent", body)
+	}
+}
+
+func TestSendTestEmail_MissingRecipientIs400(t *testing.T) {
+	ports := &fakePorts{}
+	handler := newHandler(t, ports)
+	req := httptest.NewRequest(http.MethodPost, "/admin/settings/email/test", strings.NewReader(`{}`))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+	var envelope struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("decode error envelope: %v", err)
+	}
+	if envelope.Code != "mail.recipient" {
+		t.Fatalf("code = %q, want mail.recipient", envelope.Code)
+	}
+	if ports.lastTestRecipient != "" {
+		t.Fatalf("recipient = %q, want untouched empty", ports.lastTestRecipient)
 	}
 }
 

@@ -29,6 +29,8 @@ export type {
   EmailLog as EmailLogWire,
   EmailLogPage as EmailLogPageWire,
   EmailLogQuery as EmailLogQueryWire,
+  SendTestEmailInput as SendTestEmailInputWire,
+  SendTestEmailResult as SendTestEmailResultWire,
 } from './generated/contracts'
 
 // ---------------------------------------------------------------------------

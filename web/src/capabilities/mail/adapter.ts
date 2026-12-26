@@ -22,6 +22,8 @@ import type {
   MailConfigWire,
   MailError,
   MailErrorCode,
+  SendTestEmailInputWire,
+  SendTestEmailResultWire,
 } from './contracts'
 import type { MailAdminPort } from './ports'
 
@@ -207,13 +209,14 @@ export function createMailAdapter(deps: MailAdapterDeps): MailAdapter {
     },
 
     async sendTestEmail(recipient, signal) {
-      await requestJson<{ sent: boolean }>(
+      const req: SendTestEmailInputWire = { recipient }
+      await requestJson<SendTestEmailResultWire>(
         joinUrl(baseUrl, '/admin/settings/email/test'),
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
-          body: JSON.stringify({ recipient }),
+          body: JSON.stringify(req),
           signal,
         },
         fetchImpl,

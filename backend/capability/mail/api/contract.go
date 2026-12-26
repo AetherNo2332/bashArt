@@ -107,6 +107,19 @@ type AdminConfigRequest struct {
 	FromName   string `json:"from_name"`
 }
 
+// SendTestEmailInput is the administrator test-mail request body: the recipient
+// to receive the probe message. The handler TrimSpace-checks it; a blank
+// recipient is rejected with 400 mail.recipient.
+type SendTestEmailInput struct {
+	Recipient string `json:"recipient"`
+}
+
+// SendTestEmailResult is the test-mail success receipt. The handler returns
+// Sent: true once the port accepted the message for delivery.
+type SendTestEmailResult struct {
+	Sent bool `json:"sent"`
+}
+
 // EmailLogQuery filters the delivery-log admin read axis. Purpose and Status
 // are empty (match every row) or one of the Purpose* / Status* constants; an
 // unknown value is rejected as a bad request. From/To are zero when the caller

@@ -41,6 +41,14 @@ export interface AdminConfigRequest {
   from_name: string
 }
 
+export interface SendTestEmailInput {
+  recipient: string
+}
+
+export interface SendTestEmailResult {
+  sent: boolean
+}
+
 export interface EmailLogQuery {
   keyword?: string
   purpose?: string

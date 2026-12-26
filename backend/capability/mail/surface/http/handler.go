@@ -106,21 +106,19 @@ func (h *Handler) sendTest(w http.ResponseWriter, r *http.Request, actor string)
 		writeError(w, http.StatusTooManyRequests, "mail.rate_limited", "too many test mails, try again later")
 		return
 	}
-	var body struct {
-		Recipient string `json:"recipient"`
-	}
-	if !decode(w, r, &body) {
+	var req api.SendTestEmailInput
+	if !decode(w, r, &req) {
 		return
 	}
-	if strings.TrimSpace(body.Recipient) == "" {
+	if strings.TrimSpace(req.Recipient) == "" {
 		writeError(w, http.StatusBadRequest, "mail.recipient", "recipient is required")
 		return
 	}
-	if err := h.ports.SendTestEmail(r.Context(), actor, body.Recipient); err != nil {
+	if err := h.ports.SendTestEmail(r.Context(), actor, req.Recipient); err != nil {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"sent": true})
+	writeJSON(w, http.StatusOK, api.SendTestEmailResult{Sent: true})
 }
 
 func (h *Handler) listLogs(w http.ResponseWriter, r *http.Request) {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { FetchLike } from '@/foundation/http'
 import { createMailAdapter, type MailAdapter } from './adapter'
-import type { MailError, MailErrorCode } from './contracts'
+import type { MailError, MailErrorCode, SendTestEmailResultWire } from './contracts'
 
 interface Call {
   input: string
@@ -109,8 +109,9 @@ describe('capabilities/mail adapter', () => {
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { sent: true }))
     const adapter = makeAdapter(fetchImpl)
 
-    const got = await adapter.sendTestEmail('ops@example.com')
-    expect(got).toEqual({ sent: true })
+    const got: SendTestEmailResultWire = await adapter.sendTestEmail('ops@example.com')
+    const receipt: SendTestEmailResultWire = { sent: true }
+    expect(got).toEqual(receipt)
     expect(calls[0]?.init.method).toBe('POST')
     expect(calls[0]?.input).toBe('/admin/settings/email/test')
     expect(calls[0]?.init.body).toBe(JSON.stringify({ recipient: 'ops@example.com' }))

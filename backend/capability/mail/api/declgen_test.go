@@ -84,6 +84,8 @@ func TestMailContractsMappingShapes(t *testing.T) {
 		"export interface EmailLog {",
 		"export interface EmailLogPage {",
 		"export interface EmailLogQuery {",
+		"export interface SendTestEmailInput {",
+		"export interface SendTestEmailResult {",
 		"keyword?: string",
 		"purpose?: string",
 		"status?: string",
@@ -98,6 +100,8 @@ func TestMailContractsMappingShapes(t *testing.T) {
 		"created_at: string",
 		"has_password: boolean",
 		"revision: number",
+		"recipient: string",
+		"sent: boolean",
 	} {
 		if !strings.Contains(artifact, present) {
 			t.Fatalf("artifact is missing %s:\n%s", present, artifact)
