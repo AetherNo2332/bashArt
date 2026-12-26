@@ -25,11 +25,11 @@ func (t *T) Sanitize(log api.ApiCallLog) (api.ApiCallLog, error) {
 	if log.HTTPStatus < 0 || log.HTTPStatus > 599 || log.LatencyMS < 0 {
 		return api.ApiCallLog{}, fmt.Errorf("%w: invalid HTTP status or latency", api.ErrInvalidCallLog)
 	}
-	if op := strings.TrimSpace(log.Operation); op != "" && !isKnownOperationValue(op) {
+	if op := strings.TrimSpace(string(log.Operation)); op != "" && !isKnownOperationValue(op) {
 		return api.ApiCallLog{}, fmt.Errorf("%w: unknown operation %q", api.ErrInvalidCallLog, op)
 	}
 	log.Status = strings.TrimSpace(log.Status)
-	log.Operation = strings.TrimSpace(log.Operation)
+	log.Operation = api.CallLogOperation(strings.TrimSpace(string(log.Operation)))
 	log.ErrorSummary = t.Summary(log.ErrorSummary)
 	return log, nil
 }
@@ -40,7 +40,7 @@ func (t *T) Sanitize(log api.ApiCallLog) (api.ApiCallLog, error) {
 // second value list.
 func isKnownOperationValue(op string) bool {
 	switch op {
-	case api.OperationCreate, api.OperationPoll, api.OperationAgent, api.OperationText:
+	case string(api.OperationCreate), string(api.OperationPoll), string(api.OperationAgent), string(api.OperationText):
 		return true
 	}
 	return false

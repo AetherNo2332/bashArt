@@ -22,11 +22,11 @@ type fakeCallLogReader struct {
 	byID     map[string]api.ApiCallLog
 	listErr  error
 	statsErr error
-	calls    []api.CallLogFilter
-	onCall   func(api.CallLogFilter)
+	calls    []api.CallLogQuery
+	onCall   func(api.CallLogQuery)
 }
 
-func (f *fakeCallLogReader) CallLogs(_ context.Context, filter api.CallLogFilter) (api.CallLogPage, error) {
+func (f *fakeCallLogReader) CallLogs(_ context.Context, filter api.CallLogQuery) (api.CallLogPage, error) {
 	f.calls = append(f.calls, filter)
 	if f.onCall != nil {
 		f.onCall(filter)
@@ -62,7 +62,7 @@ func (f *fakeCallLogReader) CallLogs(_ context.Context, filter api.CallLogFilter
 
 // callLogMatchesFakeFilter mirrors the store's equality, time-window and
 // keyword predicates closely enough for the export surface tests.
-func callLogMatchesFakeFilter(entry api.ApiCallLog, filter api.CallLogFilter) bool {
+func callLogMatchesFakeFilter(entry api.ApiCallLog, filter api.CallLogQuery) bool {
 	switch {
 	case filter.UserID != "" && entry.UserID != filter.UserID:
 		return false
@@ -98,7 +98,7 @@ func (f *fakeCallLogReader) CallLogByID(_ context.Context, id string) (api.ApiCa
 	}
 	return api.ApiCallLog{}, api.ErrNotFound
 }
-func (f *fakeCallLogReader) CallLogStats(_ context.Context, _ api.CallLogFilter) (api.CallLogStats, error) {
+func (f *fakeCallLogReader) CallLogStats(_ context.Context, _ api.CallLogQuery) (api.CallLogStats, error) {
 	if f.statsErr != nil {
 		return api.CallLogStats{}, f.statsErr
 	}
@@ -471,7 +471,7 @@ func TestCallLogCSVExportStopsWhenContextCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	reader := &fakeCallLogReader{
 		items: seedCallLogs("cl", 450, "model-a"),
-		onCall: func(filter api.CallLogFilter) {
+		onCall: func(filter api.CallLogQuery) {
 			if filter.Page == 1 {
 				cancel()
 			}

@@ -3,6 +3,8 @@ package channeladmin
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -199,37 +201,91 @@ func (m *Module) UpdateConcurrencyLimit(ctx context.Context, actor, id string, l
 	return updated, nil
 }
 
-// SaveChannelModel inserts or updates one model row for a system channel.
-func (m *Module) SaveChannelModel(ctx context.Context, actor string, model api.ChannelModel) (api.ChannelModel, error) {
+// SaveChannelModel inserts or updates one model row for a system channel. The
+// price/capability versions are server-managed: a price-related change bumps
+// price_version, a capability_config change bumps capability_version for the
+// text/image/video capabilities, and other edits leave the versions untouched.
+func (m *Module) SaveChannelModel(ctx context.Context, actor string, write api.ChannelModelWrite) (api.ChannelModel, error) {
 	if strings.TrimSpace(actor) == "" {
 		return api.ChannelModel{}, fmt.Errorf("%w: actor is required", api.ErrInvalidModel)
 	}
-	if strings.TrimSpace(model.ChannelID) == "" || strings.TrimSpace(model.ModelKey) == "" || strings.TrimSpace(model.Capability) == "" || strings.TrimSpace(model.Protocol) == "" {
+	if strings.TrimSpace(write.ChannelID) == "" || strings.TrimSpace(write.ModelKey) == "" || strings.TrimSpace(write.Capability) == "" || strings.TrimSpace(write.Protocol) == "" {
 		return api.ChannelModel{}, fmt.Errorf("%w: channel_id, model_key, capability and protocol are required", api.ErrInvalidModel)
 	}
-	channel, err := m.store.Channel(ctx, model.ChannelID)
+	channel, err := m.store.Channel(ctx, write.ChannelID)
 	if err != nil {
 		return api.ChannelModel{}, err
 	}
 	if channel.Scope != api.ScopeSystem {
 		return api.ChannelModel{}, api.ErrScopeForbidden
 	}
-	if model.UnitPriceMicrocredits < 0 || model.InputTokenPriceMicrocredits < 0 || model.OutputTokenPriceMicrocredits < 0 ||
-		model.CachedTokenPriceMicrocredits < 0 || model.CacheWriteTokenPriceMicrocredits < 0 {
+	if write.UnitPriceMicrocredits < 0 || write.InputTokenPriceMicrocredits < 0 || write.OutputTokenPriceMicrocredits < 0 ||
+		write.CachedTokenPriceMicrocredits < 0 || write.CacheWriteTokenPriceMicrocredits < 0 {
 		return api.ChannelModel{}, fmt.Errorf("%w: prices must be non-negative", api.ErrInvalidModel)
 	}
-	if strings.TrimSpace(model.ID) == "" {
-		id, err := m.newID()
-		if err != nil {
-			return api.ChannelModel{}, err
+	currency, err := normalizePriceCurrency(write.PriceCurrency)
+	if err != nil {
+		return api.ChannelModel{}, err
+	}
+
+	model := api.ChannelModel{
+		ChannelID:                        write.ChannelID,
+		ModelKey:                         write.ModelKey,
+		ProviderModelKey:                 write.ProviderModelKey,
+		DisplayName:                      write.DisplayName,
+		ChannelLabel:                     write.ChannelLabel,
+		Tags:                             write.Tags,
+		Description:                      write.Description,
+		SortOrder:                        write.SortOrder,
+		Icon:                             write.Icon,
+		Capability:                       write.Capability,
+		Protocol:                         write.Protocol,
+		BillingMode:                      write.BillingMode,
+		UnitPriceMicrocredits:            write.UnitPriceMicrocredits,
+		InputTokenPriceMicrocredits:      write.InputTokenPriceMicrocredits,
+		OutputTokenPriceMicrocredits:     write.OutputTokenPriceMicrocredits,
+		CachedTokenPriceMicrocredits:     write.CachedTokenPriceMicrocredits,
+		CacheWriteTokenPriceMicrocredits: write.CacheWriteTokenPriceMicrocredits,
+		PriceConfigured:                  write.PriceConfigured,
+		Enabled:                          write.Enabled,
+		PriceCurrency:                    currency,
+		CapabilityConfig:                 write.CapabilityConfig,
+		CatalogModelKey:                  write.CatalogModelKey,
+		ReferenceVideoBilling:             write.ReferenceVideoBilling,
+	}
+
+	existing, lookupErr := m.store.ChannelModel(ctx, write.ChannelID, write.ModelKey)
+	now := m.stamp()
+	switch {
+	case lookupErr == nil:
+		model.ID = existing.ID
+		model.CreatedAt = existing.CreatedAt
+		model.Revision = existing.Revision + 1
+		model.PriceVersion = existing.PriceVersion
+		if priceChanged(existing, model) {
+			model.PriceVersion = existing.PriceVersion + 1
+		}
+		model.CapabilityVersion = existing.CapabilityVersion
+		if isConfigCapability(model.Capability) {
+			if !bytes.Equal(normalizeRawMessage(existing.CapabilityConfig), normalizeRawMessage(model.CapabilityConfig)) {
+				model.CapabilityVersion = existing.CapabilityVersion + 1
+			}
+		} else {
+			model.CapabilityVersion = 0
+		}
+	case errors.Is(lookupErr, api.ErrNotFound):
+		id, idErr := m.newID()
+		if idErr != nil {
+			return api.ChannelModel{}, idErr
 		}
 		model.ID = id
+		model.PriceVersion = 1
+		model.CapabilityVersion = 0
+		model.CreatedAt, model.UpdatedAt = now, now
+	default:
+		return api.ChannelModel{}, lookupErr
 	}
-	now := m.stamp()
-	model.CreatedAt, model.UpdatedAt = now, now
-	if model.PriceCurrency == "" {
-		model.PriceCurrency = "credits"
-	}
+
 	saved, err := m.store.SaveChannelModel(ctx, model)
 	if err != nil {
 		return api.ChannelModel{}, err
@@ -238,6 +294,54 @@ func (m *Module) SaveChannelModel(ctx context.Context, actor string, model api.C
 		return api.ChannelModel{}, err
 	}
 	return saved, nil
+}
+
+// normalizePriceCurrency trims and validates the price currency. An empty
+// value defaults to credits; the closed legal set is credits / USD / CNY.
+func normalizePriceCurrency(raw string) (string, error) {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "", "CREDITS":
+		return api.PriceCurrencyCredits, nil
+	case api.PriceCurrencyUSD:
+		return api.PriceCurrencyUSD, nil
+	case api.PriceCurrencyCNY:
+		return api.PriceCurrencyCNY, nil
+	default:
+		return "", fmt.Errorf("%w: invalid price currency %q", api.ErrInvalidModel, raw)
+	}
+}
+
+// priceChanged reports whether the update touches any price leg, billing mode,
+// price-configured flag or currency, which is what bumps price_version.
+func priceChanged(existing, next api.ChannelModel) bool {
+	return existing.UnitPriceMicrocredits != next.UnitPriceMicrocredits ||
+		existing.InputTokenPriceMicrocredits != next.InputTokenPriceMicrocredits ||
+		existing.OutputTokenPriceMicrocredits != next.OutputTokenPriceMicrocredits ||
+		existing.CachedTokenPriceMicrocredits != next.CachedTokenPriceMicrocredits ||
+		existing.CacheWriteTokenPriceMicrocredits != next.CacheWriteTokenPriceMicrocredits ||
+		existing.BillingMode != next.BillingMode ||
+		existing.PriceConfigured != next.PriceConfigured ||
+		existing.PriceCurrency != next.PriceCurrency
+}
+
+// isConfigCapability reports whether the capability carries a validated
+// capability_config (text / image / video); other capabilities keep the
+// capability version at zero.
+func isConfigCapability(capability string) bool {
+	switch capability {
+	case "text", "image", "video":
+		return true
+	}
+	return false
+}
+
+// normalizeRawMessage makes an empty/absent capability config comparable: nil
+// and an empty JSON document are treated as equal.
+func normalizeRawMessage(raw json.RawMessage) []byte {
+	if len(raw) == 0 {
+		return nil
+	}
+	return bytes.TrimSpace(raw)
 }
 
 // DeleteChannelModel soft-deletes a channel model.
@@ -631,7 +735,7 @@ func (m *Module) Log(ctx context.Context, entry api.ApiCallLog) error {
 // CallLogs returns one filtered page of upstream call logs. The shared
 // near-30-day default window and the 366-day upper bound are applied here; the
 // list axis does not project task facts (detail-only).
-func (m *Module) CallLogs(ctx context.Context, filter api.CallLogFilter) (api.CallLogPage, error) {
+func (m *Module) CallLogs(ctx context.Context, filter api.CallLogQuery) (api.CallLogPage, error) {
 	from, to, err := normalizeCallLogWindow(filter.From, filter.To, m.stamp())
 	if err != nil {
 		return api.CallLogPage{}, err
@@ -681,29 +785,30 @@ func (m *Module) CallLogByID(ctx context.Context, id string) (api.ApiCallLog, er
 
 // CallLogMedia resolves and reads the produced media for one call log. A nil
 // media source fails closed; owner mismatches and missing resources surface
-// ErrNotFound through the source.
-func (m *Module) CallLogMedia(ctx context.Context, id string) (api.CallLogMedia, error) {
+// ErrNotFound through the source. The metadata is an internal seam; the
+// handler streams the raw bytes directly.
+func (m *Module) CallLogMedia(ctx context.Context, id string) (api.CallLogMediaMeta, []byte, error) {
 	if m.media == nil {
-		return api.CallLogMedia{}, api.ErrOutboundUnavailable
+		return api.CallLogMediaMeta{}, nil, api.ErrOutboundUnavailable
 	}
 	entry, err := m.store.CallLogByID(ctx, id)
 	if err != nil {
-		return api.CallLogMedia{}, err
+		return api.CallLogMediaMeta{}, nil, err
 	}
 	ref, err := m.media.LocateLogMedia(ctx, entry)
 	if err != nil {
-		return api.CallLogMedia{}, err
+		return api.CallLogMediaMeta{}, nil, err
 	}
 	data, err := m.media.ReadLogMedia(ctx, ref)
 	if err != nil {
-		return api.CallLogMedia{}, err
+		return api.CallLogMediaMeta{}, nil, err
 	}
-	return api.CallLogMedia{Kind: ref.Kind, Name: ref.Name, MimeType: ref.MimeType, Data: data}, nil
+	return api.CallLogMediaMeta{Kind: ref.Kind, Name: ref.Name, MimeType: ref.MimeType}, data, nil
 }
 
 // CallLogStats aggregates the filtered call log. The shared near-30-day
 // default window and the 366-day upper bound apply here as well.
-func (m *Module) CallLogStats(ctx context.Context, filter api.CallLogFilter) (api.CallLogStats, error) {
+func (m *Module) CallLogStats(ctx context.Context, filter api.CallLogQuery) (api.CallLogStats, error) {
 	from, to, err := normalizeCallLogWindow(filter.From, filter.To, m.stamp())
 	if err != nil {
 		return api.CallLogStats{}, err
@@ -716,7 +821,7 @@ func (m *Module) CallLogStats(ctx context.Context, filter api.CallLogFilter) (ap
 // delegates the aggregate read to the analytics store. A store that does not
 // implement the narrow analytics port fails closed with ErrOutboundUnavailable
 // (503).
-func (m *Module) CallLogAnalytics(ctx context.Context, filter api.CallLogFilter) (api.CallLogAnalytics, error) {
+func (m *Module) CallLogAnalytics(ctx context.Context, filter api.CallLogQuery) (api.CallLogAnalytics, error) {
 	store, ok := m.store.(api.CallLogAnalyticsStore)
 	if !ok {
 		return api.CallLogAnalytics{}, fmt.Errorf("channeladmin: analytics store is not wired: %w", api.ErrOutboundUnavailable)

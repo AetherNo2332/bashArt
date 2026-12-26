@@ -37,7 +37,7 @@ func TestPlatform_CanvasSubmitAndWritebackSQLite(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create default group: %v", err)
 	}
-	channelModel, err := g.graph.ChannelAdmin.SaveChannelModel(g.ctx, adminID, channeladminapi.ChannelModel{
+	channelModel, err := g.graph.ChannelAdmin.SaveChannelModel(g.ctx, adminID, channeladminapi.ChannelModelWrite{
 		ChannelID: channel.ID, ModelKey: "mock-canvas-image", ProviderModelKey: "mock-canvas-image",
 		Capability: "image", Protocol: "image.openai", Enabled: true, PriceConfigured: true,
 	})

@@ -262,7 +262,7 @@ func TestAgentWorkerBoundaryApprovedToolContinuation(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create default group: %v", err)
 	}
-	channelModel, err := g.graph.ChannelAdmin.SaveChannelModel(ctx, adminID, channeladminapi.ChannelModel{
+	channelModel, err := g.graph.ChannelAdmin.SaveChannelModel(ctx, adminID, channeladminapi.ChannelModelWrite{
 		ChannelID: channel.ID, ModelKey: "v1-agent-chat", ProviderModelKey: "v1-agent-chat",
 		Capability: "text", Protocol: "chat-completion", Enabled: true, PriceConfigured: true,
 	})

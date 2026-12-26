@@ -44,7 +44,7 @@ func seedChannelWithModelsAndTiers(t *testing.T, m *Module, memory *contracttest
 	}
 	var modelIDs, tierIDs []string
 	for _, key := range []string{"m1", "m2"} {
-		model, err := m.SaveChannelModel(ctx, "admin-1", api.ChannelModel{
+		model, err := m.SaveChannelModel(ctx, "admin-1", api.ChannelModelWrite{
 			ChannelID: ch.ID, ModelKey: key, Capability: "image", Protocol: "image.openai",
 			Enabled: true, PriceConfigured: true, UnitPriceMicrocredits: 10,
 		})

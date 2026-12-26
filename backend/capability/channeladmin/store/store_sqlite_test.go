@@ -496,7 +496,7 @@ func TestStore_CallLogReadAxis(t *testing.T) {
 	}
 
 	// Default list: newest-first, total counts all rows.
-	items, total, err := s.CallLogs(ctx, api.CallLogFilter{Page: 1, PageSize: 20})
+	items, total, err := s.CallLogs(ctx, api.CallLogQuery{Page: 1, PageSize: 20})
 	if err != nil || total != 3 || len(items) != 3 {
 		t.Fatalf("list = %d items total=%d err=%v", len(items), total, err)
 	}
@@ -505,15 +505,15 @@ func TestStore_CallLogReadAxis(t *testing.T) {
 	}
 
 	// Equality filters narrow the set.
-	items, total, err = s.CallLogs(ctx, api.CallLogFilter{Status: "succeeded", Page: 1, PageSize: 20})
+	items, total, err = s.CallLogs(ctx, api.CallLogQuery{Status: "succeeded", Page: 1, PageSize: 20})
 	if err != nil || total != 2 || len(items) != 2 {
 		t.Fatalf("status filter = %d total=%d err=%v", len(items), total, err)
 	}
-	items, total, err = s.CallLogs(ctx, api.CallLogFilter{Model: "model-a", Page: 1, PageSize: 20})
+	items, total, err = s.CallLogs(ctx, api.CallLogQuery{Model: "model-a", Page: 1, PageSize: 20})
 	if err != nil || total != 2 {
 		t.Fatalf("model filter total=%d err=%v", total, err)
 	}
-	items, total, err = s.CallLogs(ctx, api.CallLogFilter{Keyword: "500", Page: 1, PageSize: 20})
+	items, total, err = s.CallLogs(ctx, api.CallLogQuery{Keyword: "500", Page: 1, PageSize: 20})
 	if err != nil || total != 1 || items[0].ID != "cl2" {
 		t.Fatalf("keyword filter = %+v total=%d err=%v", items, total, err)
 	}
@@ -528,7 +528,7 @@ func TestStore_CallLogReadAxis(t *testing.T) {
 	}
 
 	// Stats aggregate the filtered set.
-	stats, err := s.CallLogStats(ctx, api.CallLogFilter{})
+	stats, err := s.CallLogStats(ctx, api.CallLogQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -538,7 +538,7 @@ func TestStore_CallLogReadAxis(t *testing.T) {
 	if stats.AvgLatencyMS == 0 {
 		t.Fatalf("avg latency not aggregated: %+v", stats)
 	}
-	statsSucceeded, err := s.CallLogStats(ctx, api.CallLogFilter{Status: "succeeded"})
+	statsSucceeded, err := s.CallLogStats(ctx, api.CallLogQuery{Status: "succeeded"})
 	if err != nil || statsSucceeded.Total != 2 || statsSucceeded.Failed != 0 {
 		t.Fatalf("filtered stats = %+v err=%v", statsSucceeded, err)
 	}
@@ -550,7 +550,7 @@ func TestStore_CallLogReadAxis(t *testing.T) {
 		CreatedAt: base.Add(3 * time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	items, total, err = s.CallLogs(ctx, api.CallLogFilter{Keyword: "model_x%", Page: 1, PageSize: 20})
+	items, total, err = s.CallLogs(ctx, api.CallLogQuery{Keyword: "model_x%", Page: 1, PageSize: 20})
 	if err != nil || total != 1 || items[0].ID != "cl4" {
 		t.Fatalf("escaped wildcard keyword = %+v total=%d err=%v", items, total, err)
 	}
@@ -576,7 +576,7 @@ func TestStore_CallLogBillingOrderIDPersisted(t *testing.T) {
 	if err != nil || detail.BillingOrderID != "order-1" {
 		t.Fatalf("detail = %+v err=%v", detail, err)
 	}
-	listed, total, err := s.CallLogs(ctx, api.CallLogFilter{Page: 1, PageSize: 20})
+	listed, total, err := s.CallLogs(ctx, api.CallLogQuery{Page: 1, PageSize: 20})
 	if err != nil || total != 2 {
 		t.Fatalf("list total=%d err=%v", total, err)
 	}
@@ -604,20 +604,20 @@ func TestStore_CallLogOperationFilter(t *testing.T) {
 		}
 	}
 
-	items, total, err := s.CallLogs(ctx, api.CallLogFilter{Operation: "create", Page: 1, PageSize: 20})
+	items, total, err := s.CallLogs(ctx, api.CallLogQuery{Operation: "create", Page: 1, PageSize: 20})
 	if err != nil || total != 1 || len(items) != 1 || items[0].ID != "op1" {
 		t.Fatalf("operation=create = %+v total=%d err=%v", items, total, err)
 	}
-	items, total, err = s.CallLogs(ctx, api.CallLogFilter{Operation: "poll", Page: 1, PageSize: 20})
+	items, total, err = s.CallLogs(ctx, api.CallLogQuery{Operation: "poll", Page: 1, PageSize: 20})
 	if err != nil || total != 1 || items[0].ID != "op2" {
 		t.Fatalf("operation=poll = %+v total=%d err=%v", items, total, err)
 	}
-	items, total, err = s.CallLogs(ctx, api.CallLogFilter{Operation: "missing", Page: 1, PageSize: 20})
+	items, total, err = s.CallLogs(ctx, api.CallLogQuery{Operation: "missing", Page: 1, PageSize: 20})
 	if err != nil || total != 0 {
 		t.Fatalf("operation=missing total=%d err=%v", total, err)
 	}
 
-	stats, err := s.CallLogStats(ctx, api.CallLogFilter{Operation: "agent"})
+	stats, err := s.CallLogStats(ctx, api.CallLogQuery{Operation: "agent"})
 	if err != nil || stats.Total != 1 || stats.Succeeded != 1 {
 		t.Fatalf("operation stats = %+v err=%v", stats, err)
 	}

@@ -24,6 +24,14 @@ import (
 // JSON document or any other trailing content after the first document.
 var ErrTrailingData = errors.New("httpx: trailing data after JSON body")
 
+// StatusResult is the shared pure-value receipt for a write that returns only
+// an action status. It is the single field source of truth; capability api
+// packages alias it under their own receipt names instead of re-declaring the
+// same shape. Empty-body 200 paths are unchanged.
+type StatusResult struct {
+	Status string `json:"status"`
+}
+
 // WriteJSON sets the JSON content type, writes the status code and encodes
 // body as one JSON document. A nil body encodes to `null`.
 //

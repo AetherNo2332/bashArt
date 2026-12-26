@@ -16,7 +16,7 @@ type analyticsStoreStub struct {
 	err error
 }
 
-func (s *analyticsStoreStub) CallLogAnalytics(_ context.Context, _ api.CallLogFilter) (api.CallLogAnalytics, error) {
+func (s *analyticsStoreStub) CallLogAnalytics(_ context.Context, _ api.CallLogQuery) (api.CallLogAnalytics, error) {
 	if s.err != nil {
 		return api.CallLogAnalytics{}, s.err
 	}
@@ -65,7 +65,7 @@ func TestCallLogAnalyticsProjectsUserDisplayNames(t *testing.T) {
 		t.Fatalf("new module: %v", err)
 	}
 
-	out, err := m.CallLogAnalytics(ctx, api.CallLogFilter{})
+	out, err := m.CallLogAnalytics(ctx, api.CallLogQuery{})
 	if err != nil {
 		t.Fatalf("analytics: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestCallLogAnalyticsNilUserNamePortLeavesNamesEmpty(t *testing.T) {
 		t.Fatalf("new module: %v", err)
 	}
 
-	out, err := m.CallLogAnalytics(ctx, api.CallLogFilter{})
+	out, err := m.CallLogAnalytics(ctx, api.CallLogQuery{})
 	if err != nil {
 		t.Fatalf("analytics with nil userNames port: %v", err)
 	}
@@ -131,7 +131,7 @@ func TestCallLogAnalyticsUserNamePortErrorPropagates(t *testing.T) {
 		t.Fatalf("new module: %v", err)
 	}
 
-	if _, err := m.CallLogAnalytics(ctx, api.CallLogFilter{}); !errors.Is(err, boom) {
+	if _, err := m.CallLogAnalytics(ctx, api.CallLogQuery{}); !errors.Is(err, boom) {
 		t.Fatalf("analytics user name error = %v, want propagation of %v", err, boom)
 	}
 	if users.calls != 1 {
@@ -152,7 +152,7 @@ func TestCallLogAnalyticsSkipsUserNamePortWithoutUsers(t *testing.T) {
 		t.Fatalf("new module: %v", err)
 	}
 
-	if _, err := m.CallLogAnalytics(ctx, api.CallLogFilter{}); err != nil {
+	if _, err := m.CallLogAnalytics(ctx, api.CallLogQuery{}); err != nil {
 		t.Fatalf("analytics without users: %v", err)
 	}
 	if users.calls != 0 {

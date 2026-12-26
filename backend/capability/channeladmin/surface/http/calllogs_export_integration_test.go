@@ -28,7 +28,7 @@ type storeCallLogReader struct {
 	store *channeladminstore.S
 }
 
-func (r storeCallLogReader) CallLogs(ctx context.Context, filter api.CallLogFilter) (api.CallLogPage, error) {
+func (r storeCallLogReader) CallLogs(ctx context.Context, filter api.CallLogQuery) (api.CallLogPage, error) {
 	items, total, err := r.store.CallLogs(ctx, filter)
 	if err != nil {
 		return api.CallLogPage{}, err
@@ -44,7 +44,7 @@ func (r storeCallLogReader) CallLogByID(ctx context.Context, id string) (api.Api
 	return r.store.CallLogByID(ctx, id)
 }
 
-func (r storeCallLogReader) CallLogStats(ctx context.Context, filter api.CallLogFilter) (api.CallLogStats, error) {
+func (r storeCallLogReader) CallLogStats(ctx context.Context, filter api.CallLogQuery) (api.CallLogStats, error) {
 	return r.store.CallLogStats(ctx, filter)
 }
 

@@ -113,12 +113,12 @@ type CallLogAnalytics struct {
 
 // CallLogAnalyticsReader is the admin analytics read axis.
 type CallLogAnalyticsReader interface {
-	CallLogAnalytics(ctx context.Context, filter CallLogFilter) (CallLogAnalytics, error)
+	CallLogAnalytics(ctx context.Context, filter CallLogQuery) (CallLogAnalytics, error)
 }
 
 // CallLogAnalyticsStore is the persistence port for the analytics aggregate.
 // It is a narrow extension of Store so the existing in-memory fakes keep
 // compiling; the module type-asserts this port before calling it.
 type CallLogAnalyticsStore interface {
-	CallLogAnalytics(ctx context.Context, filter CallLogFilter) (CallLogAnalytics, error)
+	CallLogAnalytics(ctx context.Context, filter CallLogQuery) (CallLogAnalytics, error)
 }

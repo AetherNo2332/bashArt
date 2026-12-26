@@ -25,7 +25,7 @@ func TestTestChannelModelFailsClosedWithoutProbe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	model, err := module.SaveChannelModel(ctx, "admin", api.ChannelModel{
+	model, err := module.SaveChannelModel(ctx, "admin", api.ChannelModelWrite{
 		ChannelID: channel.ID, ModelKey: "video-1", Capability: "video", Protocol: "video.ark", Enabled: true,
 	})
 	if err != nil {

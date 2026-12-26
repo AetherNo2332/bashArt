@@ -95,7 +95,7 @@ func TestSanitize_AcceptsClosedOperationVocabulary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, op := range []string{api.OperationCreate, api.OperationPoll, api.OperationAgent, api.OperationText} {
+	for _, op := range []api.CallLogOperation{api.OperationCreate, api.OperationPoll, api.OperationAgent, api.OperationText} {
 		log, err := g.Sanitize(api.ApiCallLog{Status: "succeeded", HTTPStatus: 200, LatencyMS: 3, Operation: op})
 		if err != nil {
 			t.Fatalf("operation %q rejected: %v", op, err)
@@ -120,7 +120,7 @@ func TestSanitize_RejectsUnknownOperation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, op := range []string{"download", "upload", "query-task", "text_to_image", "CREATE", "agent-step"} {
-		_, err := g.Sanitize(api.ApiCallLog{Status: "failed", HTTPStatus: 500, LatencyMS: 3, Operation: op})
+		_, err := g.Sanitize(api.ApiCallLog{Status: "failed", HTTPStatus: 500, LatencyMS: 3, Operation: api.CallLogOperation(op)})
 		if !errors.Is(err, api.ErrInvalidCallLog) {
 			t.Fatalf("operation %q: err = %v, want ErrInvalidCallLog", op, err)
 		}

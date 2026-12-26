@@ -292,7 +292,10 @@ func (m *Memory) ChannelModelSnapshot(_ context.Context, includeDisabled bool) (
 			BillingMode: model.BillingMode, UnitPriceMicrocredits: model.UnitPriceMicrocredits,
 			InputTokenPriceMicrocredits: model.InputTokenPriceMicrocredits, OutputTokenPriceMicrocredits: model.OutputTokenPriceMicrocredits,
 			CachedTokenPriceMicrocredits: model.CachedTokenPriceMicrocredits, CacheWriteTokenPriceMicrocredits: model.CacheWriteTokenPriceMicrocredits,
-			PriceConfigured: model.PriceConfigured, CapabilityConfig: model.CapabilityConfig,
+			PriceConfigured: model.PriceConfigured, PriceVersion: model.PriceVersion,
+			PriceCurrency: model.PriceCurrency, CapabilityConfig: model.CapabilityConfig,
+			CapabilityVersion: model.CapabilityVersion, CatalogModelKey: model.CatalogModelKey,
+			ReferenceVideoBilling: model.ReferenceVideoBilling,
 			Enabled: model.Enabled, SortOrder: model.SortOrder, Revision: model.Revision, UpdatedAt: model.UpdatedAt,
 		})
 	}
@@ -692,7 +695,7 @@ func (m *Memory) InsertCallLog(_ context.Context, log api.ApiCallLog) error {
 
 // CallLogs implements api.Store. The double applies the same equality filters
 // and newest-first order as the SQL store, without SQL dialect behavior.
-func (m *Memory) CallLogs(_ context.Context, filter api.CallLogFilter) ([]api.ApiCallLog, int64, error) {
+func (m *Memory) CallLogs(_ context.Context, filter api.CallLogQuery) ([]api.ApiCallLog, int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var matched []api.ApiCallLog
@@ -749,7 +752,7 @@ func (m *Memory) CallLogByID(_ context.Context, id string) (api.ApiCallLog, erro
 }
 
 // CallLogStats implements api.Store.
-func (m *Memory) CallLogStats(_ context.Context, filter api.CallLogFilter) (api.CallLogStats, error) {
+func (m *Memory) CallLogStats(_ context.Context, filter api.CallLogQuery) (api.CallLogStats, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	stats := api.CallLogStats{}
@@ -853,7 +856,7 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		model, err := b.Admin.SaveChannelModel(ctx, "admin-1", api.ChannelModel{
+		model, err := b.Admin.SaveChannelModel(ctx, "admin-1", api.ChannelModelWrite{
 			ChannelID: channel.ID, ModelKey: "video-1", Capability: "video", Protocol: "acme.video.v1",
 			Enabled: true, PriceConfigured: true, PriceCurrency: "credits",
 		})

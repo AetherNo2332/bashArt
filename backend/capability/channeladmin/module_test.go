@@ -110,7 +110,7 @@ func TestSavePriceTierMergesSelectorAttributesAndReferenceSeconds(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	model, err := module.SaveChannelModel(ctx, "admin", api.ChannelModel{ChannelID: channel.ID, ModelKey: "video-1", Capability: "video", Protocol: "video.ark", Enabled: true})
+	model, err := module.SaveChannelModel(ctx, "admin", api.ChannelModelWrite{ChannelID: channel.ID, ModelKey: "video-1", Capability: "video", Protocol: "video.ark", Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestPriceTierCostRoundtripValidationAndSubsetMatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	model, err := module.SaveChannelModel(ctx, "admin", api.ChannelModel{ChannelID: channel.ID, ModelKey: "v1", Capability: "video", Protocol: "video.ark", Enabled: true})
+	model, err := module.SaveChannelModel(ctx, "admin", api.ChannelModelWrite{ChannelID: channel.ID, ModelKey: "v1", Capability: "video", Protocol: "video.ark", Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +237,7 @@ func TestChannelModelAccess_ProjectsLiveSystemEnablement(t *testing.T) {
 		t.Fatal(err)
 	}
 	const fact = `{"video":{"aspect_ratio":{"values":["16:9"]}}}`
-	model, err := module.SaveChannelModel(ctx, "admin", api.ChannelModel{
+	model, err := module.SaveChannelModel(ctx, "admin", api.ChannelModelWrite{
 		ChannelID: channel.ID, ModelKey: "video-1", Capability: "video", Protocol: "video.ark",
 		CapabilityConfig: json.RawMessage(fact), Enabled: true,
 	})
@@ -257,8 +257,10 @@ func TestChannelModelAccess_ProjectsLiveSystemEnablement(t *testing.T) {
 	if access, err := module.ChannelModelAccess(ctx, model.ID); err != nil || access.ChannelEnabled || !access.ChannelModelEnabled {
 		t.Fatalf("disabled channel access = %+v err=%v", access, err)
 	}
-	model.Enabled = false
-	if _, err := module.SaveChannelModel(ctx, "admin", model); err != nil {
+	if _, err := module.SaveChannelModel(ctx, "admin", api.ChannelModelWrite{
+		ChannelID: model.ChannelID, ModelKey: model.ModelKey, Capability: model.Capability,
+		Protocol: model.Protocol, CapabilityConfig: model.CapabilityConfig, Enabled: false,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if access, err := module.ChannelModelAccess(ctx, model.ID); err != nil || access.ChannelEnabled || access.ChannelModelEnabled {
@@ -334,7 +336,7 @@ func TestChannelModelAccess_ProjectsCapabilityFactWithoutCredentials(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	model, err := module.SaveChannelModel(ctx, "admin", api.ChannelModel{
+	model, err := module.SaveChannelModel(ctx, "admin", api.ChannelModelWrite{
 		ChannelID: channel.ID, ModelKey: "video-fact", Capability: "video", Protocol: "video.ark",
 		CapabilityConfig: json.RawMessage(fact), Enabled: true,
 	})

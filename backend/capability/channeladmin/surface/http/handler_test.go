@@ -79,7 +79,7 @@ func (f *fakeAdmin) UpdateChannelEnabled(context.Context, string, string, bool) 
 func (f *fakeAdmin) UpdateConcurrencyLimit(context.Context, string, string, int) (api.Channel, error) {
 	return api.Channel{}, nil
 }
-func (f *fakeAdmin) SaveChannelModel(context.Context, string, api.ChannelModel) (api.ChannelModel, error) {
+func (f *fakeAdmin) SaveChannelModel(context.Context, string, api.ChannelModelWrite) (api.ChannelModel, error) {
 	f.saveModelCalls++
 	return api.ChannelModel{}, nil
 }
@@ -222,7 +222,7 @@ func (a *actorCheckingAdmin) UpdateChannelEnabled(context.Context, string, strin
 func (a *actorCheckingAdmin) UpdateConcurrencyLimit(context.Context, string, string, int) (api.Channel, error) {
 	return api.Channel{}, nil
 }
-func (a *actorCheckingAdmin) SaveChannelModel(context.Context, string, api.ChannelModel) (api.ChannelModel, error) {
+func (a *actorCheckingAdmin) SaveChannelModel(context.Context, string, api.ChannelModelWrite) (api.ChannelModel, error) {
 	return api.ChannelModel{}, nil
 }
 func (a *actorCheckingAdmin) DeleteChannelModel(context.Context, string, string) error { return nil }

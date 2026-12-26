@@ -273,21 +273,21 @@ func TestWorkbench_RealHTTP_SQLite_EndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create channel: %v", err)
 	}
-	imageChannelModel, err := graph.ChannelAdmin.SaveChannelModel(ctx, adminID, channeladminapi.ChannelModel{
+	imageChannelModel, err := graph.ChannelAdmin.SaveChannelModel(ctx, adminID, channeladminapi.ChannelModelWrite{
 		ChannelID: channel.ID, ModelKey: "mock-image", ProviderModelKey: "mock-image",
 		Capability: "image", Protocol: "image.openai", Enabled: true, PriceConfigured: true,
 	})
 	if err != nil {
 		t.Fatalf("save image channel model: %v", err)
 	}
-	videoChannelModel, err := graph.ChannelAdmin.SaveChannelModel(ctx, adminID, channeladminapi.ChannelModel{
+	videoChannelModel, err := graph.ChannelAdmin.SaveChannelModel(ctx, adminID, channeladminapi.ChannelModelWrite{
 		ChannelID: channel.ID, ModelKey: "mock-video", ProviderModelKey: "mock-video",
 		Capability: "video", Protocol: "video.ark", Enabled: true, PriceConfigured: true,
 	})
 	if err != nil {
 		t.Fatalf("save video channel model: %v", err)
 	}
-	failChannelModel, err := graph.ChannelAdmin.SaveChannelModel(ctx, adminID, channeladminapi.ChannelModel{
+	failChannelModel, err := graph.ChannelAdmin.SaveChannelModel(ctx, adminID, channeladminapi.ChannelModelWrite{
 		ChannelID: channel.ID, ModelKey: "mock-video-fail", ProviderModelKey: "mock-video-fail",
 		Capability: "video", Protocol: "video.ark", Enabled: true, PriceConfigured: true,
 	})
@@ -737,7 +737,7 @@ func TestWorkbench_SQLite_CostSnapshotWiring(t *testing.T) {
 	}
 	saveChannelModel := func(modelKey, capability, protocol string) channeladminapi.ChannelModel {
 		t.Helper()
-		model, err := graph.ChannelAdmin.SaveChannelModel(ctx, adminID, channeladminapi.ChannelModel{
+		model, err := graph.ChannelAdmin.SaveChannelModel(ctx, adminID, channeladminapi.ChannelModelWrite{
 			ChannelID: channel.ID, ModelKey: modelKey, ProviderModelKey: modelKey,
 			Capability: capability, Protocol: protocol, Enabled: true, PriceConfigured: true,
 		})

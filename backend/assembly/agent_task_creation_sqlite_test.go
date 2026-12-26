@@ -118,7 +118,7 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create default group: %v", err)
 	}
-	textChannelModel, err := graph.ChannelAdmin.SaveChannelModel(ctx, userID, channeladminapi.ChannelModel{
+	textChannelModel, err := graph.ChannelAdmin.SaveChannelModel(ctx, userID, channeladminapi.ChannelModelWrite{
 		ChannelID: channel.ID, ModelKey: "mock-text", ProviderModelKey: "mock-text", Capability: "text",
 		Protocol: "text.openai", Enabled: true, PriceConfigured: true,
 	})

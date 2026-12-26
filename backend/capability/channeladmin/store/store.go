@@ -683,7 +683,8 @@ func (s *S) ChannelModelSnapshot(ctx context.Context, includeDisabled bool) ([]a
 		m.channel_label, m.tags_json, m.description, m.icon, m.capability, m.protocol, m.billing_mode,
 		m.unit_price_microcredits, m.input_token_price_microcredits, m.output_token_price_microcredits,
 		m.cached_token_price_microcredits, m.cache_write_token_price_microcredits, m.price_configured,
-		m.capability_config_json, m.enabled, m.sort_order, m.revision, m.updated_at
+		m.price_version, m.price_currency, m.capability_config_json, m.capability_version,
+		m.catalog_model_key, m.reference_video_billing, m.enabled, m.sort_order, m.revision, m.updated_at
 		FROM model_channels c
 		JOIN channel_models m ON m.channel_id = c.id AND m.deleted_at IS NULL
 		WHERE c.deleted_at IS NULL`
@@ -709,7 +710,8 @@ func (s *S) ChannelModelSnapshot(ctx context.Context, includeDisabled bool) ([]a
 			&row.ModelKey, &row.ProviderModelKey, &row.DisplayName, &row.ChannelLabel, &tagsRaw, &row.Description,
 			&row.Icon, &row.Capability, &row.Protocol, &row.BillingMode, &row.UnitPriceMicrocredits,
 			&row.InputTokenPriceMicrocredits, &row.OutputTokenPriceMicrocredits, &row.CachedTokenPriceMicrocredits,
-			&row.CacheWriteTokenPriceMicrocredits, &priceConfiguredRaw, &capsRaw, &enabledRaw,
+			&row.CacheWriteTokenPriceMicrocredits, &priceConfiguredRaw, &row.PriceVersion, &row.PriceCurrency,
+			&capsRaw, &row.CapabilityVersion, &row.CatalogModelKey, &row.ReferenceVideoBilling, &enabledRaw,
 			&row.SortOrder, &row.Revision, &updated); err != nil {
 			return nil, err
 		}

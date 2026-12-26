@@ -573,7 +573,7 @@ func TestAgentWorkerV2TwoInstancesTakeoverAndFaults(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create default group: %v", err)
 	}
-	channelModel, err := graphA.ChannelAdmin.SaveChannelModel(ctx, adminID, channeladminapi.ChannelModel{
+	channelModel, err := graphA.ChannelAdmin.SaveChannelModel(ctx, adminID, channeladminapi.ChannelModelWrite{
 		ChannelID: channel.ID, ModelKey: "v2-agent-chat", ProviderModelKey: "v2-agent-chat",
 		Capability: "text", Protocol: "chat-completion", Enabled: true, PriceConfigured: true,
 	})

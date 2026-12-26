@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"bashart/backend/foundation/httpx"
 	"bashart/backend/foundation/pricing"
 )
 
@@ -21,6 +22,13 @@ type ModelTag struct {
 
 // ScopeSystem is the only channel scope this capability accepts in W1.
 const ScopeSystem = "system"
+
+// Price currency legal values. An empty client currency defaults to credits.
+const (
+	PriceCurrencyCredits = "credits"
+	PriceCurrencyUSD     = "USD"
+	PriceCurrencyCNY     = "CNY"
+)
 
 // Channel is the display snapshot. It deliberately has no secret fields and no
 // free-form headers: credentials are available only through CredentialReader.
@@ -115,6 +123,37 @@ type ChannelModel struct {
 	UpdatedAt                        time.Time       `json:"updated_at"`
 }
 
+// ChannelModelWrite is the admin request DTO for creating or updating one
+// channel model. It carries only the editable facts; the server-managed
+// identity, revision, timestamps and version facts (id, revision, created_at,
+// updated_at, price_version, capability_version) are never read from the
+// client body.
+type ChannelModelWrite struct {
+	ChannelID                        string          `json:"channel_id"`
+	ModelKey                         string          `json:"model_key"`
+	ProviderModelKey                 string          `json:"provider_model_key,omitempty"`
+	DisplayName                      string          `json:"display_name"`
+	ChannelLabel                     string          `json:"channel_label,omitempty"`
+	Tags                             []ModelTag      `json:"tags,omitempty"`
+	Description                      string          `json:"description,omitempty"`
+	SortOrder                        int             `json:"sort_order"`
+	Icon                             string          `json:"icon,omitempty"`
+	Capability                       string          `json:"capability"`
+	Protocol                         string          `json:"protocol"`
+	BillingMode                      string          `json:"billing_mode,omitempty"`
+	UnitPriceMicrocredits            int64           `json:"unit_price_microcredits"`
+	InputTokenPriceMicrocredits      int64           `json:"input_token_price_microcredits"`
+	OutputTokenPriceMicrocredits     int64           `json:"output_token_price_microcredits"`
+	CachedTokenPriceMicrocredits     int64           `json:"cached_token_price_microcredits"`
+	CacheWriteTokenPriceMicrocredits int64           `json:"cache_write_token_price_microcredits"`
+	PriceConfigured                  bool            `json:"price_configured"`
+	Enabled                          bool            `json:"enabled"`
+	PriceCurrency                    string          `json:"price_currency,omitempty"`
+	CapabilityConfig                 json.RawMessage `json:"capability_config,omitempty"`
+	CatalogModelKey                  string          `json:"catalog_model_key,omitempty"`
+	ReferenceVideoBilling            string          `json:"reference_video_billing,omitempty"`
+}
+
 // ChannelModelAccess is the secret-free routing projection of one channel
 // model: the channel it belongs to, whether the live channel and model rows are
 // enabled, and CapabilityConfig as a read-only capability fact snapshot
@@ -172,6 +211,11 @@ type PriceTier struct {
 // name stable.
 type PriceTierSelector = pricing.PriceTierSelector
 
+// OperationStatusResult is the shared success receipt for a write that returns
+// only an action status. The shape lives in foundation/httpx; this alias keeps
+// the capability receipt name on the wire.
+type OperationStatusResult = httpx.StatusResult
+
 // ApiCallLog is one redacted upstream call record. It has no headers, cookies
 // or URL query field; ErrorSummary is sanitized before insert.
 //
@@ -208,10 +252,10 @@ type ApiCallLog struct {
 	ChannelID         string    `json:"channel_id,omitempty"`
 	TaskID            string    `json:"task_id,omitempty"`
 	ProviderRequestID string    `json:"provider_request_id,omitempty"`
-	Capability        string    `json:"capability,omitempty"`
-	Protocol          string    `json:"protocol,omitempty"`
-	Model             string    `json:"model,omitempty"`
-	Operation         string    `json:"operation,omitempty"`
+	Capability        string           `json:"capability,omitempty"`
+	Protocol          string           `json:"protocol,omitempty"`
+	Model             string           `json:"model,omitempty"`
+	Operation         CallLogOperation `json:"operation,omitempty"`
 	Method            string    `json:"method,omitempty"`
 	EndpointPath      string    `json:"endpoint_path,omitempty"`
 	Status            string    `json:"status"`
@@ -273,20 +317,22 @@ type ApiCallLog struct {
 	MediaName       string `json:"media_name,omitempty"`
 }
 
-// CallLogFilter is the admin read-axis filter for upstream call logs. Every
-// field is optional; an empty filter lists all logs newest-first.
-type CallLogFilter struct {
-	UserID     string
-	ChannelID  string
-	Model      string
-	Capability string
-	Status     string
-	Operation  string
-	Keyword    string
-	From       time.Time
-	To         time.Time
-	Page       int
-	PageSize   int
+// CallLogQuery is the admin read-axis query DTO for upstream call logs. Every
+// field is optional; an empty query lists all logs newest-first. From/To are
+// RFC3339Nano wall-clock bounds parsed by the surface; the generator emits
+// them as optional strings.
+type CallLogQuery struct {
+	UserID     string           `json:"user_id,omitempty"`
+	ChannelID  string           `json:"channel_id,omitempty"`
+	Model      string           `json:"model,omitempty"`
+	Capability string           `json:"capability,omitempty"`
+	Status     string           `json:"status,omitempty"`
+	Operation  CallLogOperation `json:"operation,omitempty"`
+	Keyword    string           `json:"keyword,omitempty"`
+	From       time.Time        `json:"from,omitempty"`
+	To         time.Time        `json:"to,omitempty"`
+	Page       int              `json:"page,omitempty"`
+	PageSize   int              `json:"page_size,omitempty"`
 }
 
 // CallLogStats is the aggregate summary of the filtered call log.
@@ -329,7 +375,12 @@ type ChannelModelRow struct {
 	CachedTokenPriceMicrocredits     int64           `json:"cached_token_price_microcredits"`
 	CacheWriteTokenPriceMicrocredits int64           `json:"cache_write_token_price_microcredits"`
 	PriceConfigured                  bool            `json:"price_configured"`
+	PriceVersion                    int64           `json:"price_version"`
+	PriceCurrency                    string          `json:"price_currency"`
 	CapabilityConfig                 json.RawMessage `json:"capability_config,omitempty"`
+	CapabilityVersion                int64           `json:"capability_version"`
+	CatalogModelKey                 string          `json:"catalog_model_key,omitempty"`
+	ReferenceVideoBilling            string          `json:"reference_video_billing,omitempty"`
 	Enabled                          bool            `json:"enabled"`
 	SortOrder                        int             `json:"sort_order"`
 	Revision                         int64           `json:"revision"`
@@ -577,7 +628,7 @@ type Admin interface {
 	DeleteChannel(ctx context.Context, actor, id string) error
 	UpdateChannelEnabled(ctx context.Context, actor, id string, enabled bool) (Channel, error)
 	UpdateConcurrencyLimit(ctx context.Context, actor, id string, limit int) (Channel, error)
-	SaveChannelModel(ctx context.Context, actor string, model ChannelModel) (ChannelModel, error)
+	SaveChannelModel(ctx context.Context, actor string, model ChannelModelWrite) (ChannelModel, error)
 	DeleteChannelModel(ctx context.Context, actor, id string) error
 	SavePriceTier(ctx context.Context, actor string, tier PriceTier) (PriceTier, error)
 	DeletePriceTier(ctx context.Context, actor, id string) error
@@ -622,9 +673,9 @@ type CallLogger interface {
 
 // CallLogReader is the admin read axis for upstream call logs.
 type CallLogReader interface {
-	CallLogs(ctx context.Context, filter CallLogFilter) (CallLogPage, error)
+	CallLogs(ctx context.Context, filter CallLogQuery) (CallLogPage, error)
 	CallLogByID(ctx context.Context, id string) (ApiCallLog, error)
-	CallLogStats(ctx context.Context, filter CallLogFilter) (CallLogStats, error)
+	CallLogStats(ctx context.Context, filter CallLogQuery) (CallLogStats, error)
 }
 
 // LogMediaRef identifies the produced media attached to one call log. It is
@@ -646,17 +697,20 @@ type CallLogMediaSource interface {
 	ReadLogMedia(ctx context.Context, ref LogMediaRef) ([]byte, error)
 }
 
-// CallLogMedia is the media projection served by the admin media endpoint.
-type CallLogMedia struct {
+// CallLogMediaMeta is the media metadata seam streamed together with the raw
+// bytes by CallLogMediaReader. It is an internal seam: no JSON wire tags, and
+// it never rides the generated TypeScript contract. The binary endpoint serves
+// the bytes directly; it is not a JSON wire shape.
+type CallLogMediaMeta struct {
 	Kind     string
 	Name     string
 	MimeType string
-	Data     []byte
 }
 
-// CallLogMediaReader streams the produced media for one call log.
+// CallLogMediaReader streams the produced media for one call log as a metadata
+// seam plus raw bytes.
 type CallLogMediaReader interface {
-	CallLogMedia(ctx context.Context, id string) (CallLogMedia, error)
+	CallLogMedia(ctx context.Context, id string) (CallLogMediaMeta, []byte, error)
 }
 
 // CredentialReader is the only credential-returning port. It is consumed by the
@@ -691,9 +745,9 @@ type Store interface {
 	PriceTiers(ctx context.Context, channelModelID string, includeDisabled bool) ([]PriceTier, error)
 	DeletePriceTier(ctx context.Context, id string, now time.Time) error
 	InsertCallLog(ctx context.Context, log ApiCallLog) error
-	CallLogs(ctx context.Context, filter CallLogFilter) ([]ApiCallLog, int64, error)
+	CallLogs(ctx context.Context, filter CallLogQuery) ([]ApiCallLog, int64, error)
 	CallLogByID(ctx context.Context, id string) (ApiCallLog, error)
-	CallLogStats(ctx context.Context, filter CallLogFilter) (CallLogStats, error)
+	CallLogStats(ctx context.Context, filter CallLogQuery) (CallLogStats, error)
 	// DuplicateChannel copies one live system channel's non-secret columns, its
 	// models and their price tiers in one transaction. nextID allocates a fresh
 	// id for every copied model and tier; secrets are never selected or copied.

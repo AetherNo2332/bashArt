@@ -56,7 +56,7 @@ func (a *routeAdmin) DeleteChannel(context.Context, string, string) error {
 	return nil
 }
 
-func (a *routeAdmin) SaveChannelModel(context.Context, string, api.ChannelModel) (api.ChannelModel, error) {
+func (a *routeAdmin) SaveChannelModel(context.Context, string, api.ChannelModelWrite) (api.ChannelModel, error) {
 	a.saveModelCalls++
 	return api.ChannelModel{}, nil
 }

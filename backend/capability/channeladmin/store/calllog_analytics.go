@@ -24,8 +24,8 @@ func successRate(succeeded, total int64) *float64 {
 
 // CallLogAnalytics aggregates the filtered call log into the admin analytics
 // projection. It reads only api_call_logs; every slice is non-nil.
-func (s *S) CallLogAnalytics(ctx context.Context, filter api.CallLogFilter) (api.CallLogAnalytics, error) {
-	f := buildCallLogFilter(filter)
+func (s *S) CallLogAnalytics(ctx context.Context, filter api.CallLogQuery) (api.CallLogAnalytics, error) {
+	f := buildCallLogQuery(filter)
 	out := api.CallLogAnalytics{
 		From:     filter.From,
 		To:       filter.To,

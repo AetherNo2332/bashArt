@@ -39,7 +39,7 @@ func TestStore_CallLogAnalyticsAggregate(t *testing.T) {
 	base := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
 	seedAnalyticsLogs(t, s, base)
 
-	out, err := s.CallLogAnalytics(ctx, api.CallLogFilter{From: base.Add(-48 * time.Hour), To: base.Add(time.Hour)})
+	out, err := s.CallLogAnalytics(ctx, api.CallLogQuery{From: base.Add(-48 * time.Hour), To: base.Add(time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,20 +116,20 @@ func TestStore_CallLogAnalyticsFilters(t *testing.T) {
 
 	cases := []struct {
 		name     string
-		filter   api.CallLogFilter
+		filter   api.CallLogQuery
 		total    int64
 		models   int
 		failures int
 	}{
-		{"user", api.CallLogFilter{UserID: "u1"}, 3, 1, 1},
-		{"model", api.CallLogFilter{Model: "model-b"}, 2, 1, 1},
-		{"capability", api.CallLogFilter{Capability: "video"}, 2, 1, 1},
-		{"status", api.CallLogFilter{Status: "failed"}, 2, 2, 2},
-		{"keyword", api.CallLogFilter{Keyword: "boom"}, 1, 1, 1},
-		{"channel", api.CallLogFilter{ChannelID: "c2"}, 1, 1, 1},
+		{"user", api.CallLogQuery{UserID: "u1"}, 3, 1, 1},
+		{"model", api.CallLogQuery{Model: "model-b"}, 2, 1, 1},
+		{"capability", api.CallLogQuery{Capability: "video"}, 2, 1, 1},
+		{"status", api.CallLogQuery{Status: "failed"}, 2, 2, 2},
+		{"keyword", api.CallLogQuery{Keyword: "boom"}, 1, 1, 1},
+		{"channel", api.CallLogQuery{ChannelID: "c2"}, 1, 1, 1},
 		{
 			"time window",
-			api.CallLogFilter{From: base.Add(-time.Hour), To: base.Add(time.Hour)},
+			api.CallLogQuery{From: base.Add(-time.Hour), To: base.Add(time.Hour)},
 			3, 1, 1,
 		},
 	}
@@ -155,7 +155,7 @@ func TestStore_CallLogAnalyticsFilters(t *testing.T) {
 func TestStore_CallLogAnalyticsEmptyTable(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t, openSQLite(t))
-	out, err := s.CallLogAnalytics(ctx, api.CallLogFilter{})
+	out, err := s.CallLogAnalytics(ctx, api.CallLogQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestStore_CallLogAnalyticsP95(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	out, err := s.CallLogAnalytics(ctx, api.CallLogFilter{})
+	out, err := s.CallLogAnalytics(ctx, api.CallLogQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestStore_CallLogAnalyticsModelLimit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	out, err := s.CallLogAnalytics(ctx, api.CallLogFilter{})
+	out, err := s.CallLogAnalytics(ctx, api.CallLogQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,7 @@ func TestStore_CallLogAnalyticsModelPercentiles(t *testing.T) {
 		}
 	}
 
-	out, err := s.CallLogAnalytics(ctx, api.CallLogFilter{})
+	out, err := s.CallLogAnalytics(ctx, api.CallLogQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestStore_CallLogAnalyticsErrorTypes(t *testing.T) {
 		}
 	}
 
-	out, err := s.CallLogAnalytics(ctx, api.CallLogFilter{})
+	out, err := s.CallLogAnalytics(ctx, api.CallLogQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +329,7 @@ func TestStore_CallLogAnalyticsTopModels(t *testing.T) {
 		}
 	}
 
-	out, err := s.CallLogAnalytics(ctx, api.CallLogFilter{})
+	out, err := s.CallLogAnalytics(ctx, api.CallLogQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}

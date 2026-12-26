@@ -109,7 +109,7 @@ func TestLogicalModelChannelAccess_WiringPreservesRouting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create channel: %v", err)
 	}
-	channelModel, err := graph.ChannelAdmin.SaveChannelModel(ctx, actor, channeladminapi.ChannelModel{
+	channelModel, err := graph.ChannelAdmin.SaveChannelModel(ctx, actor, channeladminapi.ChannelModelWrite{
 		ChannelID: channel.ID, ModelKey: "video-1", Capability: "video", Protocol: "video.ark",
 		Enabled: true, PriceConfigured: true,
 	})
@@ -159,15 +159,19 @@ func TestLogicalModelChannelAccess_WiringPreservesRouting(t *testing.T) {
 		t.Fatalf("re-enable channel: %v", err)
 	}
 
-	channelModel.Enabled = false
-	if _, err := graph.ChannelAdmin.SaveChannelModel(ctx, actor, channelModel); err != nil {
+	if _, err := graph.ChannelAdmin.SaveChannelModel(ctx, actor, channeladminapi.ChannelModelWrite{
+		ChannelID: channelModel.ChannelID, ModelKey: channelModel.ModelKey, Capability: channelModel.Capability,
+		Protocol: channelModel.Protocol, Enabled: false,
+	}); err != nil {
 		t.Fatalf("disable channel model: %v", err)
 	}
 	if _, err := graph.LogicalModel.Resolve(ctx, model.ID, "default", 7); !errors.Is(err, logicalmodelapi.ErrNoRoute) {
 		t.Fatalf("resolve with disabled channel model = %v, want ErrNoRoute", err)
 	}
-	channelModel.Enabled = true
-	if _, err := graph.ChannelAdmin.SaveChannelModel(ctx, actor, channelModel); err != nil {
+	if _, err := graph.ChannelAdmin.SaveChannelModel(ctx, actor, channeladminapi.ChannelModelWrite{
+		ChannelID: channelModel.ChannelID, ModelKey: channelModel.ModelKey, Capability: channelModel.Capability,
+		Protocol: channelModel.Protocol, Enabled: true,
+	}); err != nil {
 		t.Fatalf("re-enable channel model: %v", err)
 	}
 

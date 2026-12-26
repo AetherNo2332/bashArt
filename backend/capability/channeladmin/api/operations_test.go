@@ -14,10 +14,10 @@ func TestOperationConstantsNonEmptyAndDistinct(t *testing.T) {
 		if v == "" {
 			t.Fatalf("operation constant at position %d is empty", i)
 		}
-		if dup, ok := seen[v]; ok {
+		if dup, ok := seen[string(v)]; ok {
 			t.Fatalf("operation value %q duplicated at positions %d and %d", v, dup, i)
 		}
-		seen[v] = i
+		seen[string(v)] = i
 	}
 }
 
@@ -25,7 +25,7 @@ func TestOperationConstantsNonEmptyAndDistinct(t *testing.T) {
 // no hand-written second list: every list entry equals one declared constant
 // and every declared constant is present exactly once.
 func TestOperationValuesMatchConstantsOneToOne(t *testing.T) {
-	want := map[string]struct{}{
+	want := map[CallLogOperation]struct{}{
 		OperationCreate: {},
 		OperationPoll:   {},
 		OperationAgent:  {},
@@ -50,7 +50,7 @@ func TestOperationValuesMatchConstantsOneToOne(t *testing.T) {
 // closed-set check.
 func TestKnownOperationsAreRecognized(t *testing.T) {
 	for _, op := range operationValues() {
-		if !isKnownOperation(op) {
+		if !isKnownOperation(string(op)) {
 			t.Errorf("isKnownOperation(%q) = false, want true", op)
 		}
 	}

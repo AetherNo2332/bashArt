@@ -372,11 +372,19 @@ type Root struct {
 }
 
 func TestRegressionMissingTagFailsClosed(t *testing.T) {
+	// A tagged struct carrying one untagged exported field must fail closed; a
+	// struct whose exported fields are all untagged is an internal seam and is
+	// excluded silently (see TestSeamStructExcluded).
 	contract := `package api
 
-type Root struct {
-	Name string
-}
+	type Tagged struct {
+		Name   string ` + "`json:\"name\"`" + `
+		Hidden string
+	}
+
+	type Root struct {
+		Inner Tagged ` + "`json:\"inner\"`" + `
+	}
 `
 	_, err := generateFixture(t, defaultFiles(contract, "Root"), "capability/demo/api", "capability/demo/surface/http")
 	if err == nil {
@@ -461,11 +469,11 @@ type Entry struct {
 		t.Fatalf("generate: %v", err)
 	}
 	artifact := string(got)
-	if !strings.Contains(artifact, "  entry: Entry") {
-		t.Fatalf("artifact missing alias-followed field:\n%s", artifact)
+	if !strings.Contains(artifact, "  entry: EntryAlias") {
+		t.Fatalf("artifact missing alias-kept field:\n%s", artifact)
 	}
-	if !strings.Contains(artifact, "export interface Entry {") {
-		t.Fatalf("alias target struct must be emitted:\n%s", artifact)
+	if !strings.Contains(artifact, "export interface EntryAlias {") {
+		t.Fatalf("alias interface must keep the api-side alias name:\n%s", artifact)
 	}
 }
 
@@ -558,8 +566,7 @@ type Root struct {
 	}
 }
 
-func TestArtifactDeterministicAndFormatted(t *testing.T) {
-	contract := `package api
+func TestArtifactDeterministicAndFormatted(t *testing.T) {	contract := `package api
 
 type Nested struct {
 	Value string ` + "`json:\"value\"`" + `
@@ -602,6 +609,113 @@ type Root struct {
 		}
 		if strings.TrimSpace(line) != "" && !strings.HasPrefix(line, "export ") && line != "}" {
 			t.Fatalf("unexpected indentation on line %q:\n%s", line, artifact)
+		}
+	}
+}
+
+func TestSeamStructExcluded(t *testing.T) {
+	contract := `package api
+
+import "context"
+
+type SeamRef struct {
+	ResourceID string
+	Kind       string
+}
+
+type Reader interface {
+	Resolve(ctx context.Context) (SeamRef, error)
+}
+
+type Root struct {
+	Name string ` + "`json:\"name\"`" + `
+}
+`
+	files := defaultFiles(contract, "Root")
+	files["capability/demo/surface/http/handler.go"] = handlerFile("Root", "Reader")
+	got, err := generateFixture(t, files, "capability/demo/api", "capability/demo/surface/http")
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	artifact := string(got)
+	if !strings.Contains(artifact, "  name: string") {
+		t.Fatalf("wire root missing:\n%s", artifact)
+	}
+	for _, forbidden := range []string{"SeamRef", "ResourceID", "Kind"} {
+		if strings.Contains(artifact, forbidden) {
+			t.Fatalf("internal seam must not appear in artifact %q:\n%s", forbidden, artifact)
+		}
+	}
+}
+
+func TestEnumUnionAndConstArray(t *testing.T) {
+	contract := `package api
+
+// tsdeclgen:enum render a TS literal union and const array.
+type CallLogOperation string
+
+const (
+	OperationCreate CallLogOperation = "create"
+	OperationPoll   CallLogOperation = "poll"
+	OperationAgent  CallLogOperation = "agent"
+	OperationText   CallLogOperation = "text"
+)
+
+type Root struct {
+	Operation CallLogOperation ` + "`json:\"operation\"`" + `
+}
+`
+	got, err := generateFixture(t, defaultFiles(contract, "Root"), "capability/demo/api", "capability/demo/surface/http")
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	artifact := string(got)
+	for _, want := range []string{
+		"  operation: CallLogOperation",
+		"export type CallLogOperation = 'create' | 'poll' | 'agent' | 'text'",
+		"export const CALL_LOG_OPERATIONS = ['create', 'poll', 'agent', 'text'] as const",
+	} {
+		if !strings.Contains(artifact, want) {
+			t.Fatalf("artifact missing %q:\n%s", want, artifact)
+		}
+	}
+}
+
+// TestEnumDirectiveRequired keeps the legacy byte-stable mapping: a defined
+// string type with a const block but no tsdeclgen:enum directive still renders
+// as the plain string scalar, so pre-existing artifacts are unchanged.
+func TestEnumDirectiveRequired(t *testing.T) {
+	contract := `package api
+
+type Status string
+
+const (
+	StatusHealthy Status = "healthy"
+	StatusDegraded Status = "degraded"
+)
+
+type Root struct {
+	Status Status ` + "`json:\"status\"`" + `
+}
+`
+	got, err := generateFixture(t, defaultFiles(contract, "Root"), "capability/demo/api", "capability/demo/surface/http")
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	artifact := string(got)
+	for _, want := range []string{
+		"  status: string",
+	} {
+		if !strings.Contains(artifact, want) {
+			t.Fatalf("artifact missing %q:\n%s", want, artifact)
+		}
+	}
+	for _, forbidden := range []string{
+		"export type Status =",
+		"STATUS_OPERATIONS",
+	} {
+		if strings.Contains(artifact, forbidden) {
+			t.Fatalf("artifact must not render enum for undirected type %q:\n%s", forbidden, artifact)
 		}
 	}
 }

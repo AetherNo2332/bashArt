@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // Config selects the api package whose wire DTOs are generated.
@@ -51,6 +52,7 @@ const (
 	declAlias
 	declBasic
 	declInterface
+	declEnum
 )
 
 // interfaceMethod is one method declared on an api interface.
@@ -64,18 +66,20 @@ type interfaceMethod struct {
 type typeDecl struct {
 	name         string
 	kind         declKind
-	structType   *ast.StructType
+	structType  *ast.StructType
 	aliasExpr    ast.Expr
 	ifaceMethods []interfaceMethod
 	embeddedRefs []ast.Expr
+	enumValues   []string
 }
 
 // pkgModel is the parsed view of one Go package directory.
 type pkgModel struct {
-	dir     string
-	imports map[string]string // qualifier -> import path
-	decls   map[string]*typeDecl
-	order   []string // exported type names in file/declaration order
+	dir        string
+	imports    map[string]string // qualifier -> import path
+	decls      map[string]*typeDecl
+	order      []string // exported type names in file/declaration order
+	constValues map[string][]string // defined string type -> literal constants
 }
 
 // resolvedField is one rendered TS field of a generated interface.
@@ -91,6 +95,13 @@ type resolvedStruct struct {
 	key    string // qualified identity: dir/name
 	name   string
 	fields []resolvedField
+}
+
+// resolvedEnum is one generated string-literal union plus its const array.
+type resolvedEnum struct {
+	name      string
+	constName string
+	values    []string
 }
 
 // generator holds the per-run state. It is never shared between runs.
@@ -144,11 +155,11 @@ func Generate(cfg Config) ([]byte, error) {
 		}
 	}
 
-	structs, err := g.collectStructs(apiPkg, orderedRoots)
+	structs, enums, err := g.collect(apiPkg, orderedRoots)
 	if err != nil {
 		return nil, err
 	}
-	return renderArtifact(structs), nil
+	return renderArtifact(structs, enums), nil
 }
 
 // ArtifactPath resolves the configured destination on disk.
@@ -182,7 +193,7 @@ func (g *generator) loadPkg(dir string) (*pkgModel, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tsdeclgen: read package %q: %w", dir, err)
 	}
-	pm := &pkgModel{dir: dir, imports: map[string]string{}, decls: map[string]*typeDecl{}}
+	pm := &pkgModel{dir: dir, imports: map[string]string{}, decls: map[string]*typeDecl{}, constValues: map[string][]string{}}
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
 			continue
@@ -200,6 +211,31 @@ func (g *generator) loadPkg(dir string) (*pkgModel, error) {
 				qual = path[i+1:]
 			}
 			pm.imports[qual] = path
+		}
+		for _, decl := range file.Decls {
+			gd, ok := decl.(*ast.GenDecl)
+			if !ok || gd.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range gd.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok || vs.Type == nil {
+					continue
+				}
+				typeID, ok := vs.Type.(*ast.Ident)
+				if !ok {
+					continue
+				}
+				for _, value := range vs.Values {
+					lit, ok := value.(*ast.BasicLit)
+					if !ok || lit.Kind != token.STRING {
+						continue
+					}
+					if literal, err := strconv.Unquote(lit.Value); err == nil {
+						pm.constValues[typeID.Name] = append(pm.constValues[typeID.Name], literal)
+					}
+				}
+			}
 		}
 		for _, decl := range file.Decls {
 			gd, ok := decl.(*ast.GenDecl)
@@ -237,10 +273,16 @@ func (g *generator) loadPkg(dir string) (*pkgModel, error) {
 						td.embeddedRefs = append(td.embeddedRefs, m.Type)
 					}
 				case *ast.Ident:
-					if _, ok := basicTSName(t.Name); ok {
-						td.kind = declBasic
-					} else {
-						td.kind = declAlias
+					switch {
+					case ts.Assign == token.NoPos && t.Name == "string" && hasEnumDirective(ts, gd) && len(pm.constValues[ts.Name.Name]) > 0:
+						td.kind = declEnum
+						td.enumValues = append(td.enumValues, pm.constValues[ts.Name.Name]...)
+					default:
+						if _, ok := basicTSName(t.Name); ok {
+							td.kind = declBasic
+						} else {
+							td.kind = declAlias
+						}
 					}
 					td.aliasExpr = t
 				case *ast.SelectorExpr:
@@ -437,14 +479,28 @@ func (g *generator) pkgFiles(dir string) []string {
 	return files
 }
 
-// collectStructs resolves the root api types and their struct dependencies,
-// returning them in topological order (referenced structs first; ties follow
-// api package declaration order, then name).
-func (g *generator) collectStructs(apiPkg *pkgModel, roots []string) ([]*resolvedStruct, error) {
+// collect resolves the root api types and their struct dependencies, returning
+// structs in topological order (referenced structs first; ties follow the api
+// package declaration order, then name) plus the collected enum unions.
+func (g *generator) collect(apiPkg *pkgModel, roots []string) ([]*resolvedStruct, []*resolvedEnum, error) {
 	rendered := map[string]*resolvedStruct{}
+	renderedEnums := map[string]*resolvedEnum{}
 	var order []string
+	var enumOrder []string
 	var visit func(pm *pkgModel, name string, visited map[string]bool) error
 	visit = func(pm *pkgModel, name string, visited map[string]bool) error {
+		td, ok := pm.decls[name]
+		if !ok {
+			return nil
+		}
+		if td.kind == declEnum {
+			key := pm.dir + "/" + name
+			if renderedEnums[key] == nil {
+				renderedEnums[key] = &resolvedEnum{name: name, constName: enumConstName(name), values: td.enumValues}
+				enumOrder = append(enumOrder, key)
+			}
+			return nil
+		}
 		st, depKeys, skipped, err := g.resolveStruct(pm, name)
 		if err != nil {
 			return err
@@ -479,14 +535,18 @@ func (g *generator) collectStructs(apiPkg *pkgModel, roots []string) ([]*resolve
 
 	for _, root := range roots {
 		if err := visit(apiPkg, root, map[string]bool{}); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	structs := make([]*resolvedStruct, 0, len(order))
 	for _, key := range order {
 		structs = append(structs, rendered[key])
 	}
-	return structs, nil
+	enums := make([]*resolvedEnum, 0, len(enumOrder))
+	for _, key := range enumOrder {
+		enums = append(enums, renderedEnums[key])
+	}
+	return structs, enums, nil
 }
 
 // resolveStruct follows aliases (including aliases into foundation packages)
@@ -502,6 +562,9 @@ func (g *generator) resolveStruct(pm *pkgModel, name string) (*resolvedStruct, [
 	}
 	switch td.kind {
 	case declStruct:
+		if isSeamStruct(td.structType) {
+			return nil, nil, true, nil
+		}
 		fields, depKeys, err := g.structFields(pm, td.structType, name)
 		if err != nil {
 			return nil, nil, false, err
@@ -512,10 +575,38 @@ func (g *generator) resolveStruct(pm *pkgModel, name string) (*resolvedStruct, [
 		if err != nil {
 			return nil, nil, false, err
 		}
-		return g.resolveStruct(aliasPM, aliasName)
+		target, depKeys, skipped, err := g.resolveStruct(aliasPM, aliasName)
+		if err != nil || skipped {
+			return nil, nil, skipped, err
+		}
+		// The rendered interface keeps the api-side alias name; the concrete
+		// struct behind the alias supplies the fields and dependencies.
+		clone := *target
+		clone.name = name
+		clone.key = pm.dir + "/" + name
+		return &clone, depKeys, false, nil
 	default:
 		return nil, nil, true, nil
 	}
+}
+
+// isSeamStruct reports whether a struct is an internal seam: it has exported
+// fields but none of them carries an explicit json tag. Such shapes are port
+// seams (credentials, internal refs, read-time projections), never wire DTOs,
+// and are excluded from the artifact.
+func isSeamStruct(st *ast.StructType) bool {
+	exported, tagged := false, false
+	for _, field := range st.Fields.List {
+		for _, n := range field.Names {
+			if ast.IsExported(n.Name) {
+				exported = true
+				if field.Tag != nil {
+					tagged = true
+				}
+			}
+		}
+	}
+	return exported && !tagged
 }
 
 // followAlias resolves an alias RHS (ident or selector) to its owning package
@@ -901,7 +992,7 @@ func basicTSName(name string) (string, bool) {
 	case "bool":
 		return "boolean", true
 	case "int", "int8", "int16", "int32", "int64",
-		"uint", "uint8", "uint16", "uint32", "uint64",
+		"uint", "uint8", "uint16", "uint32", "uint64", "byte", "rune",
 		"float32", "float64":
 		return "number", true
 	}
@@ -929,17 +1020,12 @@ func (g *generator) mapIdent(pm *pkgModel, id *ast.Ident) (string, string, bool,
 		return "", "", false, fmt.Errorf("unrecognized type %s", id.Name)
 	}
 	switch td.kind {
-	case declStruct:
+	case declStruct, declEnum:
 		return id.Name, pm.dir + "/" + id.Name, false, nil
 	case declAlias:
-		aliasPM, aliasName, err := g.followAlias(pm, td.aliasExpr)
-		if err != nil {
-			return "", "", false, err
-		}
-		// The rendered interface keeps the alias's own name; the dependency
-		// points at the concrete struct behind it.
-		mapped, depKey, _, err := g.mapNamed(aliasPM, aliasName)
-		return mapped, depKey, false, err
+		// The field reference keeps the api-side alias name; the dependency
+		// resolves through the alias declaration to its concrete struct.
+		return id.Name, pm.dir + "/" + id.Name, false, nil
 	case declBasic:
 		bn, _ := basicUnderlyingName(td.aliasExpr)
 		ts, ok := basicTSName(bn)
@@ -992,14 +1078,10 @@ func (g *generator) mapNamed(pm *pkgModel, name string) (string, string, bool, e
 		return "", "", false, fmt.Errorf("unrecognized type %s.%s", pm.dir, name)
 	}
 	switch td.kind {
-	case declStruct:
+	case declStruct, declEnum:
 		return name, pm.dir + "/" + name, false, nil
 	case declAlias:
-		aliasPM, aliasName, err := g.followAlias(pm, td.aliasExpr)
-		if err != nil {
-			return "", "", false, err
-		}
-		return g.mapNamed(aliasPM, aliasName)
+		return name, pm.dir + "/" + name, false, nil
 	case declBasic:
 		bn, _ := basicUnderlyingName(td.aliasExpr)
 		ts, ok := basicTSName(bn)
@@ -1026,8 +1108,9 @@ func exprString(expr ast.Expr) string {
 
 // renderArtifact serializes the collected interfaces in byte-stable style:
 // 2-space indent, no semicolons, single quotes are not needed for types,
-// one trailing newline, no timestamp or environment information.
-func renderArtifact(structs []*resolvedStruct) []byte {
+// one trailing newline, no timestamp or environment information. Enum unions
+// and their const arrays are emitted after the interfaces.
+func renderArtifact(structs []*resolvedStruct, enums []*resolvedEnum) []byte {
 	var buf strings.Builder
 	buf.WriteString("// Code generated by tsdeclgen; DO NOT EDIT.\n")
 	for i, st := range structs {
@@ -1048,7 +1131,74 @@ func renderArtifact(structs []*resolvedStruct) []byte {
 		}
 		buf.WriteString("}\n")
 	}
+	for _, e := range enums {
+		buf.WriteString("\n")
+		union := strings.Join(quoteLiterals(e.values), " | ")
+		array := strings.Join(quoteLiterals(e.values), ", ")
+		fmt.Fprintf(&buf, "export type %s = %s\n", e.name, union)
+		fmt.Fprintf(&buf, "export const %s = [%s] as const\n", e.constName, array)
+	}
 	return []byte(buf.String())
+}
+
+// quoteLiterals renders enum string values as single-quoted TS literals.
+func quoteLiterals(values []string) []string {
+	out := make([]string, len(values))
+	for i, v := range values {
+		out[i] = "'" + v + "'"
+	}
+	return out
+}
+
+// enumDirective marks a type's doc comment that asks the generator to render
+// the closed string vocabulary as a TypeScript literal union plus a const
+// array. Without the directive a defined string type keeps mapping to the
+// plain string scalar (the byte-stable legacy behavior), so pre-existing
+// artifacts stay unchanged.
+const enumDirective = "tsdeclgen:enum"
+
+// hasEnumDirective reports whether the type declaration's doc carries the
+// enumDirective marker. The leading comment may hang off the GenDecl or the
+// TypeSpec depending on the declaration form, so both are inspected.
+func hasEnumDirective(ts *ast.TypeSpec, gd *ast.GenDecl) bool {
+	groups := []*ast.CommentGroup{}
+	if ts.Doc != nil {
+		groups = append(groups, ts.Doc)
+	}
+	if gd.Doc != nil {
+		groups = append(groups, gd.Doc)
+	}
+	for _, doc := range groups {
+		for _, c := range doc.List {
+			if strings.Contains(c.Text, enumDirective) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// enumConstName derives the const array identifier for an enum type:
+// CallLogOperation -> CALL_LOG_OPERATIONS (the trailing "Operation" noun is
+// merged into the fixed "_OPERATIONS" suffix).
+func enumConstName(typeName string) string {
+	var words []string
+	var current strings.Builder
+	for i, r := range typeName {
+		if unicode.IsUpper(r) && i > 0 {
+			words = append(words, current.String())
+			current.Reset()
+		}
+		current.WriteRune(r)
+	}
+	words = append(words, current.String())
+	if n := len(words); n > 1 && words[n-1] == "Operation" {
+		words = words[:n-1]
+	}
+	for i := range words {
+		words[i] = strings.ToUpper(words[i])
+	}
+	return strings.Join(words, "_") + "_OPERATIONS"
 }
 
 // DiffSummary locates the first differing line between two artifacts, for a

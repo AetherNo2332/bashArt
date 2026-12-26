@@ -76,7 +76,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !decode(w, r, &body) {
 			return
 		}
-		writeResult(w, map[string]string{"status": "reordered"}, h.admin.ReorderChannels(r.Context(), actor, body.IDs))
+		writeResult(w, api.OperationStatusResult{Status: "reordered"}, h.admin.ReorderChannels(r.Context(), actor, body.IDs))
 	// Configuration transfer endpoints must precede the generic /admin/channels/{id}
 	// branch. GET /admin/channels/export returns a credential-free envelope;
 	// POST /admin/channels/import upserts one.
@@ -167,7 +167,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if r.Method == http.MethodDelete {
-			writeResult(w, map[string]string{"status": "deleted"}, h.admin.DeleteChannel(r.Context(), actor, id))
+			writeResult(w, api.OperationStatusResult{Status: "deleted"}, h.admin.DeleteChannel(r.Context(), actor, id))
 			return
 		}
 		var body api.ChannelWrite
@@ -264,7 +264,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !decode(w, r, &body) {
 			return
 		}
-		writeResult(w, map[string]string{"status": "reordered"}, h.admin.ReorderChannelModels(r.Context(), actor, body.ChannelID, body.IDs))
+		writeResult(w, api.OperationStatusResult{Status: "reordered"}, h.admin.ReorderChannelModels(r.Context(), actor, body.ChannelID, body.IDs))
 	case strings.HasPrefix(path, "/admin/channel-models/") && strings.HasSuffix(path, "/probe") && r.Method == http.MethodPost:
 		id := segment(path, "/admin/channel-models/", "/probe")
 		result, err := h.admin.TestChannelModel(r.Context(), actor, id)
@@ -280,7 +280,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		item, err := h.admin.ToggleChannelModel(r.Context(), actor, id, body.Enabled)
 		writeResult(w, item, err)
 	case path == "/admin/channel-models" && r.Method == http.MethodPost:
-		var body api.ChannelModel
+		var body api.ChannelModelWrite
 		if !decode(w, r, &body) {
 			return
 		}
@@ -292,7 +292,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "channeladmin.not_found", "not found")
 			return
 		}
-		writeResult(w, map[string]string{"status": "deleted"}, h.admin.DeleteChannelModel(r.Context(), actor, id))
+		writeResult(w, api.OperationStatusResult{Status: "deleted"}, h.admin.DeleteChannelModel(r.Context(), actor, id))
 	case path == "/admin/price-tiers" && r.Method == http.MethodPost:
 		var body api.PriceTier
 		if !decode(w, r, &body) {
@@ -306,7 +306,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "channeladmin.not_found", "not found")
 			return
 		}
-		writeResult(w, map[string]string{"status": "deleted"}, h.admin.DeletePriceTier(r.Context(), actor, id))
+		writeResult(w, api.OperationStatusResult{Status: "deleted"}, h.admin.DeletePriceTier(r.Context(), actor, id))
 	case path == "/admin/channels" || path == "/admin/channel-models" || path == "/admin/price-tiers":
 		methodNotAllowed(w, "GET, POST, PUT, DELETE")
 	default:

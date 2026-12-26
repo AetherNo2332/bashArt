@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	"bashart/backend/foundation/httpx"
 )
 
 const (
@@ -468,10 +470,9 @@ type SimulationResult struct {
 }
 
 // ActionStatusResult is the shared success receipt for a write that returns
-// only an action status. The empty-body 200 paths are unchanged.
-type ActionStatusResult struct {
-	Status string `json:"status"`
-}
+// only an action status. The shape lives in foundation/httpx; this alias keeps
+// the capability receipt name on the wire. Empty-body 200 paths are unchanged.
+type ActionStatusResult = httpx.StatusResult
 
 // FrontendModelDetail is the public model detail payload: the catalog row plus
 // the active revision and its routes when readable. Price SKUs never ride the

@@ -82,7 +82,7 @@ type stubAnalyticsStore struct {
 	called bool
 }
 
-func (s *stubAnalyticsStore) CallLogAnalytics(_ context.Context, _ api.CallLogFilter) (api.CallLogAnalytics, error) {
+func (s *stubAnalyticsStore) CallLogAnalytics(_ context.Context, _ api.CallLogQuery) (api.CallLogAnalytics, error) {
 	s.called = true
 	return api.CallLogAnalytics{}, nil
 }
@@ -136,7 +136,7 @@ func TestCallLogBillingProjectionMatrix(t *testing.T) {
 		}
 	}
 
-	page, err := m.CallLogs(ctx, api.CallLogFilter{Page: 1, PageSize: 20})
+	page, err := m.CallLogs(ctx, api.CallLogQuery{Page: 1, PageSize: 20})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestCallLogBillingPortErrorPropagates(t *testing.T) {
 	if err := memory.InsertCallLog(ctx, api.ApiCallLog{ID: "x", BillingOrderID: "o1", Status: "succeeded", CreatedAt: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.CallLogs(ctx, api.CallLogFilter{Page: 1, PageSize: 20}); !errors.Is(err, billing.err) {
+	if _, err := m.CallLogs(ctx, api.CallLogQuery{Page: 1, PageSize: 20}); !errors.Is(err, billing.err) {
 		t.Fatalf("billing error = %v, want propagation", err)
 	}
 }
@@ -246,7 +246,7 @@ func TestCallLogNilPortsLeaveProjectionsEmpty(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	page, err := m.CallLogs(ctx, api.CallLogFilter{Page: 1, PageSize: 20})
+	page, err := m.CallLogs(ctx, api.CallLogQuery{Page: 1, PageSize: 20})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +302,7 @@ func TestCallLogModelNameProjectionBatch(t *testing.T) {
 		}
 	}
 
-	page, err := m.CallLogs(ctx, api.CallLogFilter{Page: 1, PageSize: 20})
+	page, err := m.CallLogs(ctx, api.CallLogQuery{Page: 1, PageSize: 20})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +360,7 @@ func TestCallLogModelNamePortErrorPropagates(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.CallLogs(ctx, api.CallLogFilter{Page: 1, PageSize: 20}); !errors.Is(err, models.err) {
+	if _, err := m.CallLogs(ctx, api.CallLogQuery{Page: 1, PageSize: 20}); !errors.Is(err, models.err) {
 		t.Fatalf("list model-name error = %v, want propagation", err)
 	}
 	if _, err := m.CallLogByID(ctx, "x1"); !errors.Is(err, models.err) {
@@ -447,14 +447,14 @@ func TestCallLogWindowValidationAcrossListStats(t *testing.T) {
 		t.Fatalf("new module: %v", err)
 	}
 	now := time.Now().UTC()
-	wide := api.CallLogFilter{From: now.Add(-400 * 24 * time.Hour), To: now}
+	wide := api.CallLogQuery{From: now.Add(-400 * 24 * time.Hour), To: now}
 	if _, err := m.CallLogs(ctx, wide); !errors.Is(err, api.ErrInvalidCallLog) {
 		t.Fatalf("list wide window = %v, want ErrInvalidCallLog", err)
 	}
 	if _, err := m.CallLogStats(ctx, wide); !errors.Is(err, api.ErrInvalidCallLog) {
 		t.Fatalf("stats wide window = %v, want ErrInvalidCallLog", err)
 	}
-	exact := api.CallLogFilter{From: now.Add(-api.CallLogMaxWindow), To: now}
+	exact := api.CallLogQuery{From: now.Add(-api.CallLogMaxWindow), To: now}
 	if _, err := m.CallLogs(ctx, exact); err != nil {
 		t.Fatalf("exactly 366-day list window = %v", err)
 	}
@@ -474,14 +474,14 @@ func TestCallLogAnalyticsSharesWindowValidation(t *testing.T) {
 		t.Fatalf("new module: %v", err)
 	}
 	now := time.Now().UTC()
-	wide := api.CallLogFilter{From: now.Add(-400 * 24 * time.Hour), To: now}
+	wide := api.CallLogQuery{From: now.Add(-400 * 24 * time.Hour), To: now}
 	if _, err := m.CallLogAnalytics(ctx, wide); !errors.Is(err, api.ErrInvalidCallLog) {
 		t.Fatalf("analytics wide window = %v, want ErrInvalidCallLog", err)
 	}
 	if store.called {
 		t.Fatal("wide window must not reach the analytics store")
 	}
-	exact := api.CallLogFilter{From: now.Add(-api.CallLogMaxWindow), To: now}
+	exact := api.CallLogQuery{From: now.Add(-api.CallLogMaxWindow), To: now}
 	if _, err := m.CallLogAnalytics(ctx, exact); err != nil {
 		t.Fatalf("exactly 366-day analytics window = %v", err)
 	}

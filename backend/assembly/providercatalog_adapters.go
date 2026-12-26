@@ -120,7 +120,7 @@ func (a providerCatalogInstaller) Install(ctx context.Context, req providercatal
 	}
 	installed := 0
 	for _, model := range req.Models {
-		saved, err := a.admin.SaveChannelModel(ctx, req.Actor, channeladminapi.ChannelModel{
+		saved, err := a.admin.SaveChannelModel(ctx, req.Actor, channeladminapi.ChannelModelWrite{
 			ChannelID:        channel.ID,
 			ModelKey:         model.ModelKey,
 			ProviderModelKey: model.ProviderModelKey,

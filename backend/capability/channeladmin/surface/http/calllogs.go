@@ -113,7 +113,7 @@ func (h *CallLogHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *CallLogHandler) list(w http.ResponseWriter, r *http.Request) {
-	filter, ok := readCallLogFilter(w, r)
+	filter, ok := readCallLogQuery(w, r)
 	if !ok {
 		return
 	}
@@ -127,7 +127,7 @@ func (h *CallLogHandler) detail(w http.ResponseWriter, r *http.Request, id strin
 }
 
 func (h *CallLogHandler) stats(w http.ResponseWriter, r *http.Request) {
-	filter, ok := readCallLogFilter(w, r)
+	filter, ok := readCallLogQuery(w, r)
 	if !ok {
 		return
 	}
@@ -143,7 +143,7 @@ func (h *CallLogHandler) serveAnalytics(w http.ResponseWriter, r *http.Request) 
 		writeResult(w, api.CallLogAnalytics{}, api.ErrOutboundUnavailable)
 		return
 	}
-	filter, ok := readCallLogFilter(w, r)
+	filter, ok := readCallLogQuery(w, r)
 	if !ok {
 		return
 	}
@@ -154,34 +154,35 @@ func (h *CallLogHandler) serveAnalytics(w http.ResponseWriter, r *http.Request) 
 // serveMedia streams the produced media attached to one call log. Range
 // requests are handled by http.ServeContent; the response is never cached by a
 // shared cache. A missing log, media or asset surfaces 404 through the port.
+// The media body is a binary stream, not a JSON wire payload.
 func (h *CallLogHandler) serveMedia(w http.ResponseWriter, r *http.Request, id string) {
 	if h.media == nil {
-		writeResult(w, api.CallLogMedia{}, api.ErrOutboundUnavailable)
+		writeResult(w, nil, api.ErrOutboundUnavailable)
 		return
 	}
-	media, err := h.media.CallLogMedia(r.Context(), id)
+	meta, data, err := h.media.CallLogMedia(r.Context(), id)
 	if err != nil {
-		writeResult(w, media, err)
+		writeResult(w, nil, err)
 		return
 	}
-	contentType := strings.TrimSpace(media.MimeType)
+	contentType := strings.TrimSpace(meta.MimeType)
 	if contentType == "" {
-		if ext := mediaNameExtension(media.Name); ext != "" {
+		if ext := mediaNameExtension(meta.Name); ext != "" {
 			contentType = mime.TypeByExtension(ext)
 		}
 	}
 	if contentType == "" {
-		contentType = http.DetectContentType(media.Data)
+		contentType = http.DetectContentType(data)
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "private, no-store")
-	filename := sanitizeMediaFileName(media.Name)
+	filename := sanitizeMediaFileName(meta.Name)
 	disposition := "inline"
 	if r.URL.Query().Get("download") == "1" {
 		disposition = "attachment"
 	}
 	w.Header().Set("Content-Disposition", disposition+"; filename="+strconv.Quote(filename))
-	http.ServeContent(w, r, filename, time.Time{}, bytes.NewReader(media.Data))
+	http.ServeContent(w, r, filename, time.Time{}, bytes.NewReader(data))
 }
 
 // mediaNameExtension returns the lowercase extension of a display name, or
@@ -221,7 +222,7 @@ func sanitizeMediaFileName(name string) string {
 // are read in bounded pages and written incrementally, so memory stays bounded
 // by one page and a cancelled request stops fetching further pages.
 func (h *CallLogHandler) exportCSV(w http.ResponseWriter, r *http.Request) {
-	filter, ok := readCallLogFilter(w, r)
+	filter, ok := readCallLogQuery(w, r)
 	if !ok {
 		return
 	}
@@ -291,7 +292,7 @@ func (h *CallLogHandler) exportCSV(w http.ResponseWriter, r *http.Request) {
 func callLogCSVRow(entry api.ApiCallLog) []string {
 	return []string{
 		entry.ID, entry.CreatedAt.Format(time.RFC3339Nano), entry.UserID, entry.ChannelID, entry.Model,
-		entry.Capability, entry.Operation, entry.Method, entry.EndpointPath, entry.Status,
+		entry.Capability, string(entry.Operation), entry.Method, entry.EndpointPath, entry.Status,
 		strconv.Itoa(entry.HTTPStatus), strconv.FormatInt(entry.LatencyMS, 10), entry.TaskID,
 		entry.ProviderRequestID, entry.ErrorSummary,
 	}
@@ -306,17 +307,17 @@ func writeCallLogCSVRecord(writer *csv.Writer, fields []string) {
 	_ = writer.Write(fields)
 }
 
-// readCallLogFilter parses the admin query string into a filter. A malformed
+// readCallLogQuery parses the admin query string into a filter. A malformed
 // time / page value writes a 400 and returns ok=false.
-func readCallLogFilter(w http.ResponseWriter, r *http.Request) (api.CallLogFilter, bool) {
+func readCallLogQuery(w http.ResponseWriter, r *http.Request) (api.CallLogQuery, bool) {
 	query := r.URL.Query()
-	filter := api.CallLogFilter{
+	filter := api.CallLogQuery{
 		UserID:     strings.TrimSpace(query.Get("user_id")),
 		ChannelID:  strings.TrimSpace(query.Get("channel_id")),
 		Model:      strings.TrimSpace(query.Get("model")),
 		Capability: strings.TrimSpace(query.Get("capability")),
 		Status:     strings.TrimSpace(query.Get("status")),
-		Operation:  strings.TrimSpace(query.Get("operation")),
+		Operation:  api.CallLogOperation(strings.TrimSpace(query.Get("operation"))),
 		Keyword:    strings.TrimSpace(query.Get("keyword")),
 		Page:       parseIntParam(query.Get("page"), 1),
 		PageSize:   parseIntParam(query.Get("page_size"), 0),
@@ -325,7 +326,7 @@ func readCallLogFilter(w http.ResponseWriter, r *http.Request) (api.CallLogFilte
 		parsed, err := time.Parse(time.RFC3339Nano, from)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "channeladmin.query", "invalid from time")
-			return api.CallLogFilter{}, false
+			return api.CallLogQuery{}, false
 		}
 		filter.From = parsed
 	}
@@ -333,7 +334,7 @@ func readCallLogFilter(w http.ResponseWriter, r *http.Request) (api.CallLogFilte
 		parsed, err := time.Parse(time.RFC3339Nano, to)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "channeladmin.query", "invalid to time")
-			return api.CallLogFilter{}, false
+			return api.CallLogQuery{}, false
 		}
 		filter.To = parsed
 	}

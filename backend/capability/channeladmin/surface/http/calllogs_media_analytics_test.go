@@ -14,28 +14,29 @@ import (
 )
 
 type fakeCallLogMedia struct {
-	media api.CallLogMedia
-	err   error
-	byID  map[string]bool
+	meta api.CallLogMediaMeta
+	data []byte
+	err  error
+	byID map[string]bool
 }
 
-func (f *fakeCallLogMedia) CallLogMedia(_ context.Context, id string) (api.CallLogMedia, error) {
+func (f *fakeCallLogMedia) CallLogMedia(_ context.Context, id string) (api.CallLogMediaMeta, []byte, error) {
 	if f.err != nil {
-		return api.CallLogMedia{}, f.err
+		return api.CallLogMediaMeta{}, nil, f.err
 	}
 	if !f.byID[id] {
-		return api.CallLogMedia{}, api.ErrNotFound
+		return api.CallLogMediaMeta{}, nil, api.ErrNotFound
 	}
-	return f.media, nil
+	return f.meta, f.data, nil
 }
 
 type fakeCallLogAnalytics struct {
 	out   api.CallLogAnalytics
 	err   error
-	calls []api.CallLogFilter
+	calls []api.CallLogQuery
 }
 
-func (f *fakeCallLogAnalytics) CallLogAnalytics(_ context.Context, filter api.CallLogFilter) (api.CallLogAnalytics, error) {
+func (f *fakeCallLogAnalytics) CallLogAnalytics(_ context.Context, filter api.CallLogQuery) (api.CallLogAnalytics, error) {
 	f.calls = append(f.calls, filter)
 	return f.out, f.err
 }
@@ -53,8 +54,8 @@ func newCallLogMediaAnalyticsHandler(reader api.CallLogReader, media api.CallLog
 func TestCallLogMediaStreamsBytesAndHeaders(t *testing.T) {
 	body := []byte("0123456789")
 	media := &fakeCallLogMedia{
-		media: api.CallLogMedia{Kind: "image", Name: "cat.png", MimeType: "image/png", Data: body},
-		byID:  map[string]bool{"cl1": true},
+		meta: api.CallLogMediaMeta{Kind: "image", Name: "cat.png", MimeType: "image/png"}, data: body,
+		byID: map[string]bool{"cl1": true},
 	}
 	h, err := newCallLogMediaAnalyticsHandler(&fakeCallLogReader{}, media, nil, true)
 	if err != nil {
@@ -93,8 +94,8 @@ func TestCallLogMediaStreamsBytesAndHeaders(t *testing.T) {
 func TestCallLogMediaSupportsRangeAndHead(t *testing.T) {
 	body := []byte("0123456789")
 	media := &fakeCallLogMedia{
-		media: api.CallLogMedia{Kind: "video", Name: "clip.mp4", MimeType: "video/mp4", Data: body},
-		byID:  map[string]bool{"cl1": true},
+		meta: api.CallLogMediaMeta{Kind: "video", Name: "clip.mp4", MimeType: "video/mp4"}, data: body,
+		byID: map[string]bool{"cl1": true},
 	}
 	h, err := newCallLogMediaAnalyticsHandler(&fakeCallLogReader{}, media, nil, true)
 	if err != nil {

@@ -168,7 +168,7 @@ func (r *recordingProviderCatalogAdmin) CreateChannel(_ context.Context, _ strin
 	return channeladminapi.Channel{ID: "ch-1", Name: "Installed"}, nil
 }
 
-func (r *recordingProviderCatalogAdmin) SaveChannelModel(_ context.Context, _ string, _ channeladminapi.ChannelModel) (channeladminapi.ChannelModel, error) {
+func (r *recordingProviderCatalogAdmin) SaveChannelModel(_ context.Context, _ string, _ channeladminapi.ChannelModelWrite) (channeladminapi.ChannelModel, error) {
 	return channeladminapi.ChannelModel{ID: "cm-1"}, nil
 }
 

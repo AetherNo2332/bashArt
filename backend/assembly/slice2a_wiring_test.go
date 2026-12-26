@@ -262,7 +262,7 @@ func TestSlice2A_EndToEndWiringWithSlice1(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create channel: %v", err)
 	}
-	channelModel, err := channelMod.SaveChannelModel(ctx, session.UserID, channeladminapi.ChannelModel{
+	channelModel, err := channelMod.SaveChannelModel(ctx, session.UserID, channeladminapi.ChannelModelWrite{
 		ChannelID: channel.ID, ModelKey: "video-ark-1", ProviderModelKey: "video-ark-1",
 		Capability: "video", Protocol: "video.ark", Enabled: true, PriceConfigured: true,
 	})
