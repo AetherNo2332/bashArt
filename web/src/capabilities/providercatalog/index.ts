@@ -15,7 +15,9 @@ export {
   type ProviderCatalogPriceTierDTO,
   type ProviderCatalogProviderDTO,
   type ProviderCatalogSource,
+  type PriceTierSelectorWire,
   type ProviderCatalogTagDTO,
+  type ProviderCatalogVerifyRequestDTO,
   type ProviderCatalogVerifyResultDTO,
   type ProviderCatalogViewDTO,
 } from './contracts'

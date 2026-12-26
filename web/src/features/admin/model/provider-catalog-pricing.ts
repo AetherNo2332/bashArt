@@ -7,6 +7,7 @@
  * 本文件无 IO、无 React、无中文文案；价格项标签由 model/labels 唯一持有。
  */
 
+import type { PriceTierSelectorWire } from '@/capabilities/providercatalog'
 import type {
   AdminProviderCatalogPriceTier,
   AdminProviderCatalogProvider,
@@ -99,12 +100,64 @@ export function tierPriceLines(
   }))
 }
 
-/** 规格档标签完全由后端 selector 声明派生，不手写第二份 key→文案清单。 */
-export function tierSpecLabel(selector: Record<string, unknown> | null): string {
-  const parts = Object.entries(selector ?? {})
-    .filter(([, value]) => value !== null && value !== undefined && value !== '' && value !== '*')
-    .map(([key, value]) => `${key}=${String(value)}`)
-  return parts.length ? parts.join(' · ') : ''
+/** 选择器已知字段固定键序；未知信息只经 `attributes` 泛化展示，不手写第二份 key→文案清单。 */
+const SPEC_KNOWN_KEYS = [
+  'resolution',
+  'video_seconds',
+  'provider_model_key',
+  'billing_mode',
+  'reference_video',
+  'reference_seconds',
+] as const
+
+/** 对象 / 数组按稳定顺序序列化：对象键排序，数组按序；空容器归空串。 */
+function stableSerialize(value: unknown): string {
+  if (Array.isArray(value)) {
+    const items = value.map(stableSerialize).filter((item) => item !== '')
+    return items.length ? `[${items.join(',')}]` : ''
+  }
+  if (value !== null && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([key, inner]) => `${JSON.stringify(key)}:${stableSerialize(inner)}`)
+      .filter((entry) => !entry.endsWith(':'))
+    return entries.length ? `{${entries.join(',')}}` : ''
+  }
+  return JSON.stringify(value) ?? ''
+}
+
+/** 单值展示：字符串去空白 / 忽略 `*`；数字 / 布尔直出；对象 / 数组稳定序列化；空值归空串。 */
+function specValueText(value: unknown): string {
+  if (value === null || value === undefined) return ''
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    return trimmed && trimmed !== '*' ? trimmed : ''
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  if (typeof value === 'object') {
+    const serialized = stableSerialize(value)
+    return serialized && serialized !== '*' ? serialized : ''
+  }
+  return ''
+}
+
+/** 规格档标签由后端 typed selector 声明派生：已知字段按固定键序，`attributes` 泛化展示；无声明返回空串。 */
+export function tierSpecLabel(selector: PriceTierSelectorWire): string {
+  const parts: string[] = []
+  for (const key of SPEC_KNOWN_KEYS) {
+    const text = specValueText(selector[key])
+    if (text) parts.push(`${key}=${text}`)
+  }
+  const attributes = selector.attributes
+  if (attributes && typeof attributes === 'object' && !Array.isArray(attributes)) {
+    for (const [name, value] of Object.entries(attributes).sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    )) {
+      const text = specValueText(value)
+      if (text) parts.push(`${name}=${text}`)
+    }
+  }
+  return parts.join(' · ')
 }
 
 export function hostOf(url: string): string {

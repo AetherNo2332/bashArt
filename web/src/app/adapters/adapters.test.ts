@@ -2884,12 +2884,13 @@ describe('providercatalog → admin 端口翻译', () => {
             unsupported_reason: '',
             price_tiers: [
               {
-                selector: { size: '1024x1024' },
+                selector: { resolution: '1024x1024', attributes: { quality: 'hd' } },
                 billing_mode: 'token',
                 cost_unit_microcredits: 0,
                 cost_input_microcredits: 1_000_000,
                 cost_output_microcredits: 2_000_000,
                 cost_cached_microcredits: 0,
+                cost_cache_write_microcredits: 100_000,
               },
             ],
           },
@@ -2963,7 +2964,14 @@ describe('providercatalog → admin 端口翻译', () => {
       expect(read.catalog.providers[0]?.models[0]).toMatchObject({
         modelKey: 'alpha-1',
         providerModelKey: 'alpha-v1',
-        priceTiers: [{ billingMode: 'token', costInputMicrocredits: 1_000_000 }],
+        priceTiers: [
+          {
+            billingMode: 'token',
+            costInputMicrocredits: 1_000_000,
+            costCacheWriteMicrocredits: 100_000,
+            selector: { resolution: '1024x1024', attributes: { quality: 'hd' } },
+          },
+        ],
       })
     }
     expect((await ports.refreshProviderCatalog()).ok).toBe(true)

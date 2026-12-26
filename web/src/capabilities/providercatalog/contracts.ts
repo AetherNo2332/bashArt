@@ -1,98 +1,114 @@
 /**
  * providercatalog 能力包 wire 合同（服务端目录 / 试连 / 一键安装轴）。
  *
- * 字段名逐字对齐后端 `capability/providercatalog` 的 JSON tag（snake_case）：
- * `GET /admin/provider-catalog`、`POST /admin/provider-catalog/refresh`、
- * `POST /admin/provider-catalog/{id}/verify`、`POST /admin/provider-catalog/{id}/install`。
+ * 对齐口径：
+ * - wire DTO 由后端声明生成物提供，落点 `./generated/contracts.ts`（`// Code generated`
+ *   标记，真源 `backend/capability/providercatalog/api/contract.go`）；本文件以 `*Wire`
+ *   别名转发，DTO 投影派生自 wire 别名，不再手写 wire 字段清单；
+ * - 本文件保留前端窄投影（`ProviderCatalogSource`）与分类化错误；
+ * - 端点：`GET /admin/provider-catalog`、`POST /admin/provider-catalog/refresh`、
+ *   `POST /admin/provider-catalog/{id}/verify`、`POST /admin/provider-catalog/{id}/install`。
  * 本包只承载线格式与分类化错误，不含页面语义、定价规则或本地缓存。
  */
 
+// ---------------------------------------------------------------------------
+// wire DTO（转发自生成物；字段名与后端 Go json tag 一致）
+// ---------------------------------------------------------------------------
+
+import type {
+  CatalogView as CatalogViewWire,
+  InstallModel as InstallModelWire,
+  InstallRequest as InstallRequestWire,
+  InstallResult as InstallResultWire,
+  KeyGuide as KeyGuideWire,
+  Model as ModelWire,
+  PriceTier as PriceTierWire,
+  PriceTierSelector as PriceTierSelectorWire,
+  Provider as ProviderWire,
+  Tag as TagWire,
+  VerifyRequest as VerifyRequestWire,
+  VerifyResult as VerifyResultWire,
+} from './generated/contracts'
+
+export type {
+  CatalogViewWire,
+  InstallModelWire,
+  InstallRequestWire,
+  InstallResultWire,
+  KeyGuideWire,
+  ModelWire,
+  PriceTierWire,
+  PriceTierSelectorWire,
+  ProviderWire,
+  TagWire,
+  VerifyRequestWire,
+  VerifyResultWire,
+}
+
+// ---------------------------------------------------------------------------
+// 目录视图 / 模型 / 价格档 DTO 投影（派生自 wire 别名）
+// ---------------------------------------------------------------------------
+
+/** 目录来源窄联合；生成物 `CatalogView.source` 为 `string`，本包按已知取值做类型窄化。 */
 export type ProviderCatalogSource = 'live' | 'cache' | 'unavailable' | 'disabled'
 
-export interface ProviderCatalogTagDTO {
-  id: string
-  label: string
-  tone: string
+/** 目录标签。 */
+export type ProviderCatalogTagDTO = TagWire
+
+/** 服务商 Key 获取指引。 */
+export type ProviderCatalogKeyGuideDTO = KeyGuideWire
+
+/** 规格价格档；selector 为生成物 `PriceTierSelector` 强类型选择器（后端 wire 值 struct，恒为对象，非空）。 */
+export type ProviderCatalogPriceTierDTO = Pick<
+  PriceTierWire,
+  Exclude<keyof PriceTierWire, 'selector'>
+> & {
+  selector: PriceTierSelectorWire
 }
 
-export interface ProviderCatalogPriceTierDTO {
-  selector: Record<string, unknown> | null
-  billing_mode: string
-  cost_unit_microcredits: number
-  cost_input_microcredits: number
-  cost_output_microcredits: number
-  cost_cached_microcredits: number
-}
-
-export interface ProviderCatalogModelDTO {
-  model_key: string
-  provider_model_key: string
-  display_name: string
-  capability: string
-  protocol: string
-  description: string
-  icon: string
-  supported: boolean
-  unsupported_reason: string
+/** 服务商目录模型行。 */
+export type ProviderCatalogModelDTO = Pick<
+  ModelWire,
+  Exclude<keyof ModelWire, 'price_tiers'>
+> & {
   price_tiers: ProviderCatalogPriceTierDTO[]
 }
 
-export interface ProviderCatalogKeyGuideDTO {
-  url: string
-  steps: string[]
-  key_pattern: string
-  promo: string
-}
-
-export interface ProviderCatalogProviderDTO {
-  id: string
-  name: string
-  tags: string[]
-  logo: string
-  summary: string
-  website: string
-  starts_at: string
-  ends_at: string
-  permanent: boolean
-  base_url: string
-  key_guide: ProviderCatalogKeyGuideDTO
+/** 服务商目录行。 */
+export type ProviderCatalogProviderDTO = Pick<
+  ProviderWire,
+  Exclude<keyof ProviderWire, 'models'>
+> & {
   models: ProviderCatalogModelDTO[]
-  installed_count: number
 }
 
-export interface ProviderCatalogViewDTO {
+/** 目录视图；`source` 窄化为 `ProviderCatalogSource`，`providers` 派生自包内投影 DTO。 */
+export type ProviderCatalogViewDTO = Pick<
+  CatalogViewWire,
+  Exclude<keyof CatalogViewWire, 'source' | 'providers'>
+> & {
   source: ProviderCatalogSource
-  notice?: string
-  updated_at?: string
-  fetched_at?: string
-  tags: ProviderCatalogTagDTO[]
   providers: ProviderCatalogProviderDTO[]
 }
 
-export interface ProviderCatalogVerifyResultDTO {
-  upstream_model_count: number
-  available_models: string[]
-  missing_models: string[]
-}
+/** 试连回执。 */
+export type ProviderCatalogVerifyResultDTO = VerifyResultWire
 
-export interface ProviderCatalogInstallModelDTO {
-  model_key: string
-  markup_percent: number | null
-}
+/** 待安装模型行。 */
+export type ProviderCatalogInstallModelDTO = InstallModelWire
 
-export interface ProviderCatalogInstallInputDTO {
-  name: string
-  api_key: string
-  markup_percent: number
-  models: ProviderCatalogInstallModelDTO[]
-  enabled: boolean
-}
+/** 一键安装载荷（wire snake_case，键 `api_key` 不变）。 */
+export type ProviderCatalogInstallInputDTO = InstallRequestWire
 
-export interface ProviderCatalogInstallResultDTO {
-  channel_id: string
-  channel_name: string
-  installed_model_count: number
-}
+/** 一键安装回执。 */
+export type ProviderCatalogInstallResultDTO = InstallResultWire
+
+/** 试连请求载荷（wire `{ api_key }`）；供适配器 body 标注引用。 */
+export type ProviderCatalogVerifyRequestDTO = VerifyRequestWire
+
+// ---------------------------------------------------------------------------
+// 错误分类
+// ---------------------------------------------------------------------------
 
 /** 机器可读失败分类：403 / 400 / 404 / 409 / 502|503 与传输失败各自独立。 */
 export type ProviderCatalogErrorCode =

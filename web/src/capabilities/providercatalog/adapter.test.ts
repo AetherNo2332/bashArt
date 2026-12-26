@@ -61,12 +61,13 @@ const VIEW: ProviderCatalogViewDTO = {
           unsupported_reason: '',
           price_tiers: [
             {
-              selector: null,
+              selector: { resolution: '1024x1024', attributes: { quality: 'hd' } },
               billing_mode: 'token',
               cost_unit_microcredits: 0,
               cost_input_microcredits: 1000,
               cost_output_microcredits: 2000,
               cost_cached_microcredits: 0,
+              cost_cache_write_microcredits: 0,
             },
           ],
         },

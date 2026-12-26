@@ -13,6 +13,7 @@ import {
   ProviderCatalogError,
   type ProviderCatalogInstallInputDTO,
   type ProviderCatalogInstallResultDTO,
+  type ProviderCatalogVerifyRequestDTO,
   type ProviderCatalogVerifyResultDTO,
   type ProviderCatalogViewDTO,
 } from './contracts'
@@ -76,6 +77,7 @@ export function createProviderCatalogAdapter(deps: ProviderCatalogAdapterDeps): 
 
     async verifyKey(providerId, apiKey, signal) {
       try {
+        const body: ProviderCatalogVerifyRequestDTO = { api_key: apiKey }
         return await requestJson<ProviderCatalogVerifyResultDTO>(
           joinUrl(baseUrl, providerPath(providerId, 'verify')),
           {
@@ -83,7 +85,7 @@ export function createProviderCatalogAdapter(deps: ProviderCatalogAdapterDeps): 
             credentials: 'include',
             signal,
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ api_key: apiKey }),
+            body: JSON.stringify(body),
           },
           fetchImpl,
         )

@@ -18,6 +18,7 @@ import type {
   RedisStatsDTO as AdminRedisStats,
 } from '@/capabilities/observability'
 import type { GroupOverrideWire } from '@/capabilities/logicalmodel'
+import type { PriceTierSelectorWire } from '@/capabilities/providercatalog'
 
 /** 七个配置对象组（侦察报告 §1 分组 A–H，E 电商配置已退役）。 */
 export type GroupId = 'A' | 'B' | 'C' | 'D' | 'F' | 'G' | 'H'
@@ -1739,12 +1740,13 @@ export interface AdminProviderCatalogTag {
 }
 
 export interface AdminProviderCatalogPriceTier {
-  selector: Record<string, unknown> | null
+  selector: PriceTierSelectorWire
   billingMode: string
   costUnitMicrocredits: number
   costInputMicrocredits: number
   costOutputMicrocredits: number
   costCachedMicrocredits: number
+  costCacheWriteMicrocredits: number
 }
 
 export interface AdminProviderCatalogModel {

@@ -493,6 +493,8 @@
 
 > **2026-12-26 providercatalog 契约冻结状态注（A 裁决已落地）**：用户裁定 A（单一真源、真源下沉 `foundation/` 共享纯值）：新增 `backend/foundation/pricing.PriceTierSelector`（7 字段，`attributes` 为 `map[string]json.RawMessage` → TS `Record<string, unknown>`），`channeladmin/api.PriceTierSelector` 改为其别名，`pricingtier` Normalize 对 RawMessage attributes 做稳定 canonical JSON；`providercatalog/api` 的 `PriceTier.Selector` / `ChannelPriceTier.Selector` 改用共享类型，parser 归一外部目录扁平 selector（6 已知键大小写/别名 + `attributes` 合并 + 未知顶层键收进 `attributes` 保持 JSON 原样，`null` → 零值 wire 恒为 `{}`，宽容转换从 assembly 移入 parser），assembly 删除 `priceTierSelectorFromMap` 直接赋值；providercatalog 纳入生成物链（`web/src/capabilities/providercatalog/generated/contracts.ts` 12 接口 + `api/declgen_test.go` + `declaration_stale.go` 注册）。前端手写层未动；`cost_cache_write_microcredits` 成本腿缺失、selector opaque/可空口径、`source: string` 窄投影留待下一批前端重构。验收结果见 `Current.md` OP-ADAPTER-01。
 
+> **2026-12-26 前端跟随注（结论）**：providercatalog 前端 B2 已完成跟随——能力包切生成物 `*Wire` 转发，admin 投影 `selector` 改非空 typed、补齐 `cost_cache_write_microcredits` 成本腿、`tierSpecLabel` 改 typed selector 展示；验收命令与结果见 `Current.md` OP-ADAPTER-01。
+
 **与 §4 Stage 关系**：Step 1–3 属 Stage 1（DTO 真源 + 生成前端 contracts + 删手写 wire，同批不跨批，§4:38）；Step 4 属 Stage 2（守卫固化，§4:39）；Stage 3 实现重构不阻塞生成链落地。
 
 **DEBT-DECL-HTTP-01 退出条件**（`declaration-ledger.md:51`）：三件套齐备（真源 api struct → 字节稳定生成 → 陈旧检查 + 禁手写守卫）+ 手写镜像清零。每包纳入时在台账登记生成物路径 / 陈旧测试 / 守卫挂靠点。

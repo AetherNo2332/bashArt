@@ -16,12 +16,13 @@ import {
 import type { AdminProviderCatalogPriceTier, AdminProviderCatalogProvider } from './types'
 
 const TIER: AdminProviderCatalogPriceTier = {
-  selector: null,
+  selector: { resolution: '1024x1024', video_seconds: 5, attributes: { quality: 'hd' } },
   billingMode: 'token',
   costUnitMicrocredits: 0,
   costInputMicrocredits: 1_000_000,
   costOutputMicrocredits: 2_000_000,
   costCachedMicrocredits: 500_000,
+  costCacheWriteMicrocredits: 250_000,
 }
 
 const PROVIDER: AdminProviderCatalogProvider = {
@@ -105,11 +106,24 @@ describe('provider-catalog-pricing 纯函数', () => {
     ])
   })
 
-  test('tierSpecLabel 完全由 selector 派生，忽略 * 与空值，无声明时返回空串', () => {
-    expect(tierSpecLabel(null)).toBe('')
-    expect(tierSpecLabel({ operation: 'text_to_video', vquality: '*', size: '1024x1024' })).toBe(
-      'operation=text_to_video · size=1024x1024',
+  test('tierSpecLabel 由 typed selector 派生：已知字段按固定键序，attributes 泛化，跳过 * / 空值', () => {
+    expect(tierSpecLabel({})).toBe('')
+    expect(
+      tierSpecLabel({
+        resolution: '720p',
+        video_seconds: 5,
+        provider_model_key: 'alpha-v1',
+        billing_mode: 'per_second',
+        reference_video: true,
+        reference_seconds: 4,
+        attributes: { quality: '*', note: '', ratio: 16, tags: ['hd', 'pro'] },
+      }),
+    ).toBe(
+      'resolution=720p · video_seconds=5 · provider_model_key=alpha-v1 · billing_mode=per_second · reference_video=true · reference_seconds=4 · ratio=16 · tags=["hd","pro"]',
     )
+    expect(
+      tierSpecLabel({ resolution: '', attributes: { size: '1024x1024' } }),
+    ).toBe('size=1024x1024')
   })
 
   test('matchesProvider 覆盖名称 / 简介 / 网址 / 模型名与 model_key', () => {
