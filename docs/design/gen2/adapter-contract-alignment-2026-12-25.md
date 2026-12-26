@@ -44,7 +44,7 @@
 ## 5. 守卫现状与升级路径
 
 - **后端观测**（`backend/scripts/arch/contract_shape_advisory.go`）：只报不判红——api 导出字段缺显式 `json` tag、`*JSON string`、`big.Int` 字段、跨 api 包同形 DTO 副本（跳过 `deps.go` / `contracttest`）。
-- **前端观测**（`web/scripts/guard.mjs` 的 advisory 注册表）：能力包 `adapter.ts` 本地定义 `classify` / `readErrorBody`、`contracts.ts` 缺 `Code generated` 标记。
+- **前端观测**（`web/scripts/guard.mjs` 的 advisory 注册表）：能力包 `adapter.ts` 本地定义 `classify` / `readErrorBody`；G50 wire 契约观测——生成物 `generated/contracts.ts` 缺 `Code generated` 标记、手写 `contracts.ts` 与生成物同名重复类型、手写层未从生成物转发（re-export 后观测消失），试点期不判红。
 - **升硬判前置**：Stage 1 / 2 清完存量；按 §6 零 baseline，新硬判自带「写错即红、删掉即绿」夹具；不在文档 / 注释写第二份 id 清单。
 - **只观测不设守卫**：表结构收敛与金额口径属于迁移 + PG 实测 + 窄测试，不由静态守卫判。
 
@@ -319,7 +319,7 @@
 
 ### 9.1 现状与缺口（DEBT-DECL-HTTP-01）
 
-> **口径状态（2026-12-25）**：§9.10 七项已拍板（用户确认）；下文 9.2–9.9 已按拍板口径同步。audit 为 Step 1 纵向试点（单包垂直切片，后端 tag + 生成物 + 前端 re-export + 陈旧登记同批）。
+> **口径状态（2026-12-25）**：§9.10 七项已拍板（用户确认）；下文 9.2–9.9 已按拍板口径同步。audit 为 Step 1 纵向试点（单包垂直切片，后端 tag + 生成物 + 前端 re-export + 陈旧登记同批）。**落地进度（2026-12-25）**：audit、feedback 已切换生成物链（audit `902fc7716`、feedback `13f4d45bf` / `e17445238`）；mail 试点进行中；其余能力包仍手写 wire，按 9.9 Step 2 逐包切换。
 
 **现状事实（已取证）**：
 
@@ -424,6 +424,7 @@
 
 - **挂靠位置**：`declarationStaleChecks` 注册表（`declaration_stale.go:61-70`）每包一条：`Name`（包名）+ `Pkg`（api 包目录）+ `Test`（陈旧测试函数名）；执行入口 `go run ./scripts/arch --decl`（开关 `main.go:25`，执行 `main.go:105-112`）。
   - audit 试点条目（2026-12-25 登记）：`{Name: "audit capability DTO contracts", Pkg: "capability/audit/api", Test: "TestAuditContractsArtifactCurrent"}`。
+  - feedback 条目（2026-12-25 登记）：`{Name: "feedback capability DTO contracts", Pkg: "capability/feedback/api", Test: "TestFeedbackContractsArtifactCurrent"}`；mail 条目随试点进行中登记。
 - **判据**：测试内从真源重建生成物字节 == 磁盘字节；不一致即红，差异定位到首个不同行（仿 `declgen_test.go:159-162` `diffSummary`）。
 - **注册表自洽**：包目录 / 测试函数消失即红（`declaration_stale.go:100-121`，`declaration_stale_test.go`）；新增 DTO 链只在该注册表登记，不另建执行面。
 - **后端形状观测**：`contract_shape_advisory.go` 继续观测缺 tag / `*JSON string` / big.Int / 同形副本；Stage 2 随存量清完升硬判（§5:48），本链不重复实现该扫描。
@@ -433,7 +434,7 @@
 
 ### 9.7 禁手写守卫方案
 
-- **现状**：G50 advisory 只观测缺标记（`guard.mjs:1672-1683`）；硬判范式 `declaration-mirror`（`guard.mjs:2250-2271`：必须 import 生成物 + 禁 `path: '<字面量>'`）、`handwritten-limit-mirror`（`:2315-2330`：键名运行时从生成物派生，守卫不写死键名 / 数值）。
+- **现状**：G50 advisory 已落最小扩展（生成物 `generated/contracts.ts` 缺 `Code generated` / `@generated` 标记、手写 `contracts.ts` 与生成物同名重复类型、手写层未从 `./generated/contracts` 转发；re-export 生成物后观测消失），试点期仍 advisory 不判红（`guard.mjs:1682-1749`，注册表 `:254`）；硬判范式 `declaration-mirror`（`guard.mjs:2250-2271`：必须 import 生成物 + 禁 `path: '<字面量>'`）、`handwritten-limit-mirror`（`:2315-2330`：键名运行时从生成物派生，守卫不写死键名 / 数值）。
 - **建议扩 `web/scripts/guard.mjs`**（写域归专项集成 agent，本节不改守卫）：
   0. **响应包装不豁免（9.10 #5 已拍板）**：handler 组装的响应包装（如 `{entries, total}`）一律由后端补接口 DTO 进真源（audit `EntryPage`），handler 直接返回该 DTO；前端薄层不得再声明 `AuditListWire` 之类的 wire 接口，**不给禁手写守卫豁免**（wire 类型必须从生成物 import 后转发，下面 2 / 3 两条同样适用于包装类型）。
   1. **生成物标记**：`capabilities/<pkg>/generated/contracts.ts` 缺 `Code generated` / `@generated` 标记即红（现 G50 标记检测 `:1674` 扩到生成物路径）；手写 `capabilities/<pkg>/contracts.ts` 无标记但 re-export 生成物（`export ... from './generated/contracts'`）即合规，不再因缺标记告警。
@@ -441,7 +442,7 @@
   3. **禁手写 wire 字段清单**：手写层把生成物派生的 snake_case 字段名再声明成对象字面量 / 类型第二份即红；键名运行时从生成物解析，守卫不内置字段名清单（仿 `handwritten-limit-mirror` `:2318-2329`）。
 - **夹具**：`web/scripts/fixtures/violations/src/capabilities/<pkg>/contracts.ts` 手写镜像 → 红；改 import 生成物转发 → 绿；元测试仿 `guard.test.ts:1848-1871`（G50 用例：写错即红、合规即绿；advisory 阶段断言 observe，升硬判后断言 report）。
 - **分阶段**：试点期随 G50 保持 advisory（只观测，不升硬判；最小夹具先随 audit 试点落 `guard.test.ts` G50 用例：生成物缺标记 / 手写同名重复类型 → observe，re-export 后观测消失）；全量清完随 9.9 Step 4 升硬判。
-- **可验收判据**：夹具红 / 绿双向用例进 `guard.test.ts`；前端守卫自测 `bun test scripts/guard.test.ts` 绿（已在陈旧注册表 `declaration_stale.go:69`）。
+- **可验收判据**：夹具红 / 绿双向用例进 `guard.test.ts`；前端守卫自测 `bun test scripts/guard.test.ts` 绿（已在陈旧注册表 `declaration_stale.go:72`）。
 
 ### 9.8 试点选择：audit（推荐）
 
@@ -466,6 +467,8 @@
 
 **feedback 列第二批**：它压指针 / 可空 / 嵌套 / int64 映射；请求 DTO 无 tag + 命名漂移的口径已定（9.10 #1 / #3：纳入真源并补 snake_case tag；枚举先 `string`），列在 audit 试点之后同批处理。
 
+**落地进度（2026-12-25）**：audit 试点已落地（`902fc7716`）；feedback 第二批已切换生成物链（`13f4d45bf` / `e17445238`）；mail 试点进行中。
+
 **audit 试点两个口径（已拍板）**：① `Entry` 别名真源在 `foundation/audit`（9.2 别名跟随）；② 响应包装 `{entries, total}`（前端 `AuditListWire` `contracts.ts:37-40`；后端 `([]Entry, int64)` 经 handler 组装）不在后端 struct → 按 9.10 #5 后端补 `EntryPage` 进真源、handler 直接返回、前端 `AuditListWire` 由生成物 `EntryPage` 转发。
 
 ### 9.9 存量迁移与升硬判步骤
@@ -478,6 +481,8 @@
 | Step 2 逐包推广 | 按写域逐包纳入：类型面简单包 → 指针 / 嵌套包 → `RawMessage` / 快照包；每包同批：补 snake_case tag（§7.1）→ 生成 → 删手写 wire → 陈旧检查登记 | 每包同 Step 1 命令；`go run ./scripts/arch --decl` 全绿 | 每包 wire 类型全部来自生成物；手写 wire 字段清单清零 |
 | Step 3 全量清完 | 21 个 `contracts.ts` 全部转为生成物；`admin-capability-ports.ts` 逐字段搬运删除（§7.1:77 影响面）；跨能力同形 DTO 按 §8.6 收敛后直引 foundation / 拥有方 api DTO | `bun run guard`；`bun run typecheck`；全量窄测 | 手写 wire 镜像清零；无第二份同形字段清单 |
 | Step 4 升硬判 | G50 contracts 段（缺标记 / 手写重复类型 / 手写字段清单）advisory → 硬判，夹具红 / 绿双向；`contract_shape_advisory` 缺 tag 段随 Stage 2 升硬判（§5:48） | `bun test scripts/guard.test.ts`；`go run ./scripts/arch --decl` | 新硬判自带夹具（写错即红、删掉即绿）；零 baseline 无存量豁免 |
+
+> **落地进度（2026-12-25）**：Step 1（audit 试点）已落地（`902fc7716`；G50 最小夹具随 `c0ccad4a1` 落 advisory 观测）；feedback 按 Step 2 口径同批切换（`13f4d45bf` / `e17445238`）；mail 试点进行中。Step 3 / Step 4 未启动。
 
 **与 §4 Stage 关系**：Step 1–3 属 Stage 1（DTO 真源 + 生成前端 contracts + 删手写 wire，同批不跨批，§4:38）；Step 4 属 Stage 2（守卫固化，§4:39）；Stage 3 实现重构不阻塞生成链落地。
 
