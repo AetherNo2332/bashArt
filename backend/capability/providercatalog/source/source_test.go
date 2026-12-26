@@ -3,6 +3,7 @@ package source_test
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -167,7 +168,10 @@ func TestMarkupBasisPoints_RejectsInvalidAndRoundsUpSale(t *testing.T) {
 	if err != nil || bp != 1250 {
 		t.Fatalf("MarkupBasisPoints(12.5) = %d, %v", bp, err)
 	}
-	sale := p.ApplyMarkup(api.CostMicrocredits{Unit: 101, CacheWrite: 101}, bp)
+	sale, err := p.ApplyMarkup(api.CostMicrocredits{Unit: 101, CacheWrite: 101}, bp)
+	if err != nil {
+		t.Fatalf("ApplyMarkup: %v", err)
+	}
 	if sale.Unit != 114 {
 		t.Fatalf("sale.Unit = %d, want 114", sale.Unit)
 	}
@@ -175,9 +179,16 @@ func TestMarkupBasisPoints_RejectsInvalidAndRoundsUpSale(t *testing.T) {
 		t.Fatalf("sale.CacheWrite = %d, want 114", sale.CacheWrite)
 	}
 	// Zero legs stay zero under any markup.
-	zero := p.ApplyMarkup(api.CostMicrocredits{CacheWrite: 0}, bp)
+	zero, err := p.ApplyMarkup(api.CostMicrocredits{CacheWrite: 0}, bp)
+	if err != nil {
+		t.Fatalf("ApplyMarkup zero: %v", err)
+	}
 	if zero.CacheWrite != 0 {
 		t.Fatalf("zero cacheWrite sale = %d, want 0", zero.CacheWrite)
+	}
+	// Overflowing markup fails closed instead of truncating.
+	if _, err := p.ApplyMarkup(api.CostMicrocredits{Unit: math.MaxInt64}, bp); err == nil {
+		t.Fatal("overflowing markup accepted, want error")
 	}
 }
 

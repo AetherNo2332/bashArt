@@ -6,8 +6,8 @@
 //
 // Money never appears as float64 anywhere in this capability. Every amount is
 // an integer number of microcredits carried as int64; CreditScale = 1_000_000
-// microcredits is one credit. The metrics bucket money totals retain a big.Int
-// internal aggregation (see OrderMetricsBucket).
+// microcredits is one credit. Every money amount (including the metrics bucket
+// totals) is that same int64; there is no second numeric representation.
 //
 // Persisted ledger convention (capability/billing/store owns the SQL, the
 // conventions below are the contract):
@@ -59,7 +59,6 @@ package api
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"bashart/backend/foundation/tx"
@@ -341,7 +340,7 @@ type OrderMetricsQuery struct {
 
 // OrderMetricsBucket is one cost/profit aggregate over a selected set of orders
 // (the total or one capability group). Every money amount is an integer number
-// of microcredits aggregated internally as big.Int; BPS figures are whole basis points (×10000).
+// of int64 microcredits; BPS figures are whole basis points (×10000).
 //
 // Income convention: only status="settled" orders contribute ActualMicrocredits
 // to revenue. Refunded, waived, reserved, running and uncertain orders are
@@ -371,15 +370,15 @@ type OrderMetricsQuery struct {
 // divides by SettledOrders. A zero denominator yields BPS 0; the aggregate
 // never panics on an empty window.
 type OrderMetricsBucket struct {
-	Orders              int64   `json:"orders"`
-	SettledOrders       int64   `json:"settled_orders"`
-	RevenueMicrocredits big.Int `json:"revenue_microcredits"`
-	KnownCostOrders     int64   `json:"known_cost_orders"`
-	UnknownCostOrders   int64   `json:"unknown_cost_orders"`
-	CostMicrocredits    big.Int `json:"cost_microcredits"`
-	ProfitMicrocredits  big.Int `json:"profit_microcredits"`
-	ProfitMarginBPS     int64   `json:"profit_margin_bps"`
-	CostCoverageBPS     int64   `json:"cost_coverage_bps"`
+	Orders              int64 `json:"orders"`
+	SettledOrders       int64 `json:"settled_orders"`
+	RevenueMicrocredits int64 `json:"revenue_microcredits"`
+	KnownCostOrders     int64 `json:"known_cost_orders"`
+	UnknownCostOrders   int64 `json:"unknown_cost_orders"`
+	CostMicrocredits    int64 `json:"cost_microcredits"`
+	ProfitMicrocredits  int64 `json:"profit_microcredits"`
+	ProfitMarginBPS     int64 `json:"profit_margin_bps"`
+	CostCoverageBPS     int64 `json:"cost_coverage_bps"`
 	// CostCurrencies is the sorted, deduplicated set of CostCurrency values on
 	// the orders that cleared the per-order cost check. It is empty when no
 	// order carries a verifiable cost currency.

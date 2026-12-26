@@ -3,10 +3,12 @@ package internal
 import (
 	"errors"
 	"math"
-	"math/big"
 
 	"bashart/backend/capability/providercatalog/api"
 )
+
+// maxMarkupBasisPoints is the ceiling of a validated markup (1000%).
+const maxMarkupBasisPoints = int64(100_000)
 
 // YuanToMicrocredits converts CNY to microcredits (1 CNY = 1e6 microcredits),
 // rounding to the nearest microcredit.
@@ -29,26 +31,55 @@ func MarkupBasisPoints(percent float64) (int64, error) {
 
 // ApplyMarkup computes sale = cost * (1 + bp/10000), rounding up to the next
 // microcredit so the realized markup is never below the requested percentage.
-func ApplyMarkup(cost api.CostMicrocredits, basisPoints int64) api.CostMicrocredits {
-	return api.CostMicrocredits{
-		Unit:       markupOne(cost.Unit, basisPoints),
-		Input:      markupOne(cost.Input, basisPoints),
-		Output:     markupOne(cost.Output, basisPoints),
-		Cached:     markupOne(cost.Cached, basisPoints),
-		CacheWrite: markupOne(cost.CacheWrite, basisPoints),
+func ApplyMarkup(cost api.CostMicrocredits, basisPoints int64) (api.CostMicrocredits, error) {
+	unit, err := markupOne(cost.Unit, basisPoints)
+	if err != nil {
+		return api.CostMicrocredits{}, err
 	}
+	input, err := markupOne(cost.Input, basisPoints)
+	if err != nil {
+		return api.CostMicrocredits{}, err
+	}
+	output, err := markupOne(cost.Output, basisPoints)
+	if err != nil {
+		return api.CostMicrocredits{}, err
+	}
+	cached, err := markupOne(cost.Cached, basisPoints)
+	if err != nil {
+		return api.CostMicrocredits{}, err
+	}
+	cacheWrite, err := markupOne(cost.CacheWrite, basisPoints)
+	if err != nil {
+		return api.CostMicrocredits{}, err
+	}
+	return api.CostMicrocredits{
+		Unit:       unit,
+		Input:      input,
+		Output:     output,
+		Cached:     cached,
+		CacheWrite: cacheWrite,
+	}, nil
 }
 
-func markupOne(cost, basisPoints int64) int64 {
+// markupOne computes ceil(cost * (10000+bp) / 10000) in int64 and fails
+// closed on overflow instead of truncating.
+func markupOne(cost, basisPoints int64) (int64, error) {
 	if cost <= 0 {
-		return 0
+		return 0, nil
 	}
-	numerator := new(big.Int).Mul(big.NewInt(cost), big.NewInt(10_000+basisPoints))
-	quotient, remainder := new(big.Int).QuoRem(numerator, big.NewInt(10_000), new(big.Int))
-	if remainder.Sign() > 0 {
-		quotient.Add(quotient, big.NewInt(1))
+	if basisPoints < 0 || basisPoints > maxMarkupBasisPoints {
+		return 0, errors.New("markup basis points must be within 0..100000")
 	}
-	return quotient.Int64()
+	factor := 10_000 + basisPoints
+	if cost > math.MaxInt64/factor {
+		return 0, errors.New("markup overflows int64 microcredits")
+	}
+	product := cost * factor
+	quotient := product / 10_000
+	if product%10_000 != 0 {
+		quotient++
+	}
+	return quotient, nil
 }
 
 // costFor converts one raw price tier to cost microcredits. Token tiers price

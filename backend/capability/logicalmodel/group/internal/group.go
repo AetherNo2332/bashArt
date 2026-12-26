@@ -2,7 +2,7 @@ package internal
 
 import (
 	"fmt"
-	"math/big"
+	"math"
 	"strings"
 
 	"bashart/backend/capability/logicalmodel/api"
@@ -96,13 +96,14 @@ func combine(left, right int64) int64 {
 	if left <= 0 || right <= 0 {
 		return max(left, right)
 	}
-	product := new(big.Int).Mul(big.NewInt(left), big.NewInt(right))
-	product.Add(product, big.NewInt(scaleBasisPoints-1))
-	product.Quo(product, big.NewInt(scaleBasisPoints))
-	if !product.IsInt64() {
+	if left > math.MaxInt64/right {
 		return api.MaxMultiplierBPS
 	}
-	value := product.Int64()
+	product := left * right
+	if product > math.MaxInt64-(scaleBasisPoints-1) {
+		return api.MaxMultiplierBPS
+	}
+	value := (product + scaleBasisPoints - 1) / scaleBasisPoints
 	if value > api.MaxMultiplierBPS {
 		return api.MaxMultiplierBPS
 	}
@@ -154,13 +155,27 @@ func (t *T) ConvertPrice(group api.UserGroup, priceMicrocredits int64, currency 
 	if multiplier > api.MaxMultiplierBPS {
 		multiplier = api.MaxMultiplierBPS
 	}
-	numerator := new(big.Int).Mul(big.NewInt(priceMicrocredits), big.NewInt(rate))
-	numerator.Mul(numerator, big.NewInt(multiplier))
-	denominator := big.NewInt(creditScale * scaleBasisPoints)
-	numerator.Add(numerator, new(big.Int).Sub(denominator, big.NewInt(1)))
-	numerator.Quo(numerator, denominator)
-	if !numerator.IsInt64() {
+	converted, err := convertCeil(priceMicrocredits, rate, multiplier)
+	if err != nil {
 		return 0, fmt.Errorf("%w: converted price overflows int64", api.ErrInvalid)
 	}
-	return numerator.Int64(), nil
+	return converted, nil
+}
+
+// convertCeil computes ceil(price * rate * multiplier / 1e6 / 1e4) entirely in
+// int64 and fails closed when any intermediate step overflows.
+func convertCeil(price, rate, multiplier int64) (int64, error) {
+	if price <= 0 {
+		return 0, nil
+	}
+	if rate <= 0 || rate > math.MaxInt64/price {
+		return 0, fmt.Errorf("overflow")
+	}
+	product := price * rate
+	denominator := creditScale * scaleBasisPoints
+	if multiplier <= 0 || multiplier > (math.MaxInt64-(denominator-1))/product {
+		return 0, fmt.Errorf("overflow")
+	}
+	numerator := product*multiplier + (denominator - 1)
+	return numerator / denominator, nil
 }

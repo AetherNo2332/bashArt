@@ -1,11 +1,13 @@
 // Package internal holds the pure query validation and the pure metrics
 // aggregation of the billing administrator reads. This file aggregates the
 // frozen order snapshots: no port, no IO, no catalog lookup, no second pricing
-// table.
+// table. Every money amount is int64 microcredits; arithmetic that can overflow
+// is checked and fails closed.
 package internal
 
 import (
-	"math/big"
+	"fmt"
+	"math"
 	"sort"
 	"strings"
 
@@ -29,37 +31,44 @@ const metricsStatusSettled = "settled"
 const metricsBPSDenominator = int64(10_000)
 
 // aggregateBucket accumulates one metrics bucket while the orders are walked.
-// The money members are big.Int zero values; an unknown-cost order never adds
-// a zero line to the cost total. currencies collects the CostCurrency values
-// of orders that cleared the per-order cost check; baseCurrency is the first
-// such currency, and any later order on a different currency is kept out of
-// the cost/profit totals instead of being silently mixed.
+// money members start at zero; an unknown-cost order never adds a zero line to
+// the cost total. currencies collects the CostCurrency values of orders that
+// cleared the per-order cost check; baseCurrency is the first such currency,
+// and any later order on a different currency is kept out of the cost/profit
+// totals instead of being silently mixed.
 type aggregateBucket struct {
 	orders           int64
 	settled          int64
-	revenue          big.Int
+	revenue          int64
 	knownCost        int64
 	unknownCost      int64
-	cost             big.Int
-	knownCostRevenue big.Int
+	cost             int64
+	knownCostRevenue int64
 	currencies       map[string]struct{}
 	baseCurrency     string
 }
 
 // add folds one order into the bucket following the income and cost
 // conventions documented on api.OrderMetricsBucket.
-func (b *aggregateBucket) add(order api.Order) {
+func (b *aggregateBucket) add(order api.Order) error {
 	b.orders++
 	if order.Status != metricsStatusSettled {
-		return
+		return nil
 	}
 	b.settled++
-	b.revenue.Add(&b.revenue, big.NewInt(order.ActualMicrocredits))
+	revenue, err := checkedAdd(b.revenue, order.ActualMicrocredits)
+	if err != nil {
+		return err
+	}
+	b.revenue = revenue
 
-	cost, known, currency := costFacts(order)
+	cost, known, currency, err := costFacts(order)
+	if err != nil {
+		return err
+	}
 	if !known {
 		b.unknownCost++
-		return
+		return nil
 	}
 	if b.currencies == nil {
 		b.currencies = make(map[string]struct{})
@@ -69,30 +78,48 @@ func (b *aggregateBucket) add(order api.Order) {
 	// order counts as unknown-cost and stays out of cost/profit totals.
 	if b.baseCurrency != "" && currency != b.baseCurrency {
 		b.unknownCost++
-		return
+		return nil
 	}
 	b.baseCurrency = currency
 	b.knownCost++
-	b.cost.Add(&b.cost, cost)
-	b.knownCostRevenue.Add(&b.knownCostRevenue, big.NewInt(order.ActualMicrocredits))
+	costTotal, err := checkedAdd(b.cost, cost)
+	if err != nil {
+		return err
+	}
+	b.cost = costTotal
+	knownRevenue, err := checkedAdd(b.knownCostRevenue, order.ActualMicrocredits)
+	if err != nil {
+		return err
+	}
+	b.knownCostRevenue = knownRevenue
+	return nil
 }
 
 // finalize derives the ratios and projects the accumulator onto the contract
 // bucket. A zero denominator yields BPS 0; the projection never panics on an
-// empty window.
-func (b *aggregateBucket) finalize() api.OrderMetricsBucket {
-	profit := new(big.Int).Sub(&b.knownCostRevenue, &b.cost)
+// empty window. Any int64 overflow fails closed.
+func (b *aggregateBucket) finalize() (api.OrderMetricsBucket, error) {
+	profit, err := checkedSub(b.knownCostRevenue, b.cost)
+	if err != nil {
+		return api.OrderMetricsBucket{}, err
+	}
 
 	profitMarginBPS := int64(0)
-	if b.knownCostRevenue.Sign() > 0 {
-		scaled := new(big.Int).Mul(profit, big.NewInt(metricsBPSDenominator))
-		profitMarginBPS = scaled.Quo(scaled, &b.knownCostRevenue).Int64()
+	if b.knownCostRevenue > 0 {
+		scaled, err := checkedMul(profit, metricsBPSDenominator)
+		if err != nil {
+			return api.OrderMetricsBucket{}, err
+		}
+		profitMarginBPS = scaled / b.knownCostRevenue
 	}
 
 	costCoverageBPS := int64(0)
 	if b.settled > 0 {
-		scaled := big.NewInt(b.knownCost * metricsBPSDenominator)
-		costCoverageBPS = scaled.Quo(scaled, big.NewInt(b.settled)).Int64()
+		scaled, err := checkedMul(b.knownCost, metricsBPSDenominator)
+		if err != nil {
+			return api.OrderMetricsBucket{}, err
+		}
+		costCoverageBPS = scaled / b.settled
 	}
 
 	currencies := make([]string, 0, len(b.currencies))
@@ -111,33 +138,37 @@ func (b *aggregateBucket) finalize() api.OrderMetricsBucket {
 		KnownCostOrders:     b.knownCost,
 		UnknownCostOrders:   b.unknownCost,
 		CostMicrocredits:    b.cost,
-		ProfitMicrocredits:  *profit,
+		ProfitMicrocredits:  profit,
 		ProfitMarginBPS:     profitMarginBPS,
 		CostCoverageBPS:     costCoverageBPS,
 		CostCurrencies:      currencies,
 		MixedCurrencies:     len(currencies) > 1,
-	}
+	}, nil
 }
 
 // AggregateMetrics walks the orders once, accumulating the total bucket, one
 // bucket per capability and one bucket per model key. Groups are sorted by
 // capability name; model groups are sorted by model key (an empty model key
 // forms its own group). An empty input yields a zero total and empty lists.
-func AggregateMetrics(orders []api.Order) api.OrderMetricsResult {
+func AggregateMetrics(orders []api.Order) (api.OrderMetricsResult, error) {
 	total := &aggregateBucket{}
 	byCapability := make(map[string]*aggregateBucket)
 	byModel := make(map[string]*aggregateBucket)
 	modelMeta := make(map[string]api.Order)
 
 	for _, order := range orders {
-		total.add(order)
+		if err := total.add(order); err != nil {
+			return api.OrderMetricsResult{}, err
+		}
 		capability := strings.TrimSpace(order.Capability)
 		group, ok := byCapability[capability]
 		if !ok {
 			group = &aggregateBucket{}
 			byCapability[capability] = group
 		}
-		group.add(order)
+		if err := group.add(order); err != nil {
+			return api.OrderMetricsResult{}, err
+		}
 
 		modelKey := strings.TrimSpace(order.ModelKey)
 		mgroup, ok := byModel[modelKey]
@@ -148,14 +179,20 @@ func AggregateMetrics(orders []api.Order) api.OrderMetricsResult {
 		} else if modelMeta[modelKey].ModelCode == "" && order.ModelCode != "" {
 			modelMeta[modelKey] = order
 		}
-		mgroup.add(order)
+		if err := mgroup.add(order); err != nil {
+			return api.OrderMetricsResult{}, err
+		}
 	}
 
 	groups := make([]api.OrderMetricsGroup, 0, len(byCapability))
 	for capability, group := range byCapability {
+		bucket, err := group.finalize()
+		if err != nil {
+			return api.OrderMetricsResult{}, err
+		}
 		groups = append(groups, api.OrderMetricsGroup{
 			Capability:         capability,
-			OrderMetricsBucket: group.finalize(),
+			OrderMetricsBucket: bucket,
 		})
 	}
 	sort.Slice(groups, func(i, j int) bool { return groups[i].Capability < groups[j].Capability })
@@ -163,38 +200,49 @@ func AggregateMetrics(orders []api.Order) api.OrderMetricsResult {
 	modelGroups := make([]api.OrderMetricsModelGroup, 0, len(byModel))
 	for modelKey, group := range byModel {
 		meta := modelMeta[modelKey]
+		bucket, err := group.finalize()
+		if err != nil {
+			return api.OrderMetricsResult{}, err
+		}
 		modelGroups = append(modelGroups, api.OrderMetricsModelGroup{
 			ModelKey:           modelKey,
 			ModelCode:          meta.ModelCode,
 			ModelName:          meta.ModelName,
-			OrderMetricsBucket: group.finalize(),
+			OrderMetricsBucket: bucket,
 		})
 	}
 	sort.Slice(modelGroups, func(i, j int) bool { return modelGroups[i].ModelKey < modelGroups[j].ModelKey })
 
+	totalBucket, err := total.finalize()
+	if err != nil {
+		return api.OrderMetricsResult{}, err
+	}
 	return api.OrderMetricsResult{
-		Total:       total.finalize(),
+		Total:       totalBucket,
 		Groups:      groups,
 		ModelGroups: modelGroups,
-	}
+	}, nil
 }
 
 // OrderCost recomputes the frozen upstream cost of one order following the
 // same per-order rules as the metrics aggregation: currency/rate gate then
 // mode dispatch. The second return is false when the order is unknown-cost
-// (missing currency/rate, cost line or usage fact); unknown returns nil and
+// (missing currency/rate, cost line or usage fact); unknown returns 0 and
 // never stands in for 0 or re-prices from the current catalog. This is the
 // single source of the per-order cost used both by AggregateMetrics and by the
 // single-order read projections.
-func OrderCost(order api.Order) (*big.Int, bool) {
+func OrderCost(order api.Order) (int64, bool, error) {
 	if !costCurrencyKnown(order) {
-		return nil, false
+		return 0, false, nil
 	}
-	cost, known := orderCost(order)
+	cost, known, err := orderCost(order)
+	if err != nil {
+		return 0, false, err
+	}
 	if !known {
-		return nil, false
+		return 0, false, nil
 	}
-	return cost, true
+	return cost, true, nil
 }
 
 // costFacts recomputes the frozen upstream cost of one order and returns the
@@ -202,12 +250,12 @@ func OrderCost(order api.Order) (*big.Int, bool) {
 // when the order clears the per-order cost check (see costCurrencyKnown and
 // orderCost); a missing currency or rate, a missing cost line or a missing
 // usage fact makes the order unknown-cost, never a zero-cost line.
-func costFacts(order api.Order) (cost *big.Int, known bool, currency string) {
-	cost, known = OrderCost(order)
-	if !known {
-		return nil, false, ""
+func costFacts(order api.Order) (cost int64, known bool, currency string, err error) {
+	cost, known, err = OrderCost(order)
+	if err != nil || !known {
+		return 0, false, "", err
 	}
-	return cost, true, strings.TrimSpace(order.CostCurrency)
+	return cost, true, strings.TrimSpace(order.CostCurrency), nil
 }
 
 // costCurrencyKnown verifies the cost currency/rate facts are present. The
@@ -232,7 +280,7 @@ func costCurrencyKnown(order api.Order) bool {
 // The sale multiplier (MultiplierBPS) is the platform markup and is not
 // reapplied to cost; any model-tier cost adjustment belongs to the CostSource
 // before the snapshot freezes.
-func orderCost(order api.Order) (cost *big.Int, known bool) {
+func orderCost(order api.Order) (cost int64, known bool, err error) {
 	mode := strings.TrimSpace(order.BillingMode)
 	if mode == "" {
 		mode = metricsModeToken
@@ -245,76 +293,115 @@ func orderCost(order api.Order) (cost *big.Int, known bool) {
 	case metricsModeFixed:
 		return fixedCost(order)
 	default:
-		return nil, false
+		return 0, false, nil
 	}
 }
 
 // tokenCost recomputes the token upstream cost. Video bills output tokens only;
 // every other capability uses all four tiers with the billable input floored
 // at zero. A tier that measured no usage does not need a price line.
-func tokenCost(order api.Order) (*big.Int, bool) {
+func tokenCost(order api.Order) (int64, bool, error) {
 	// A declared settlement (operator-declared settle or restore-charge) marks
 	// the usage snapshot untrusted: the token counts behind a bypassed formula
 	// must not drive a cost figure.
 	if !order.UsageAvailable {
-		return nil, false
+		return 0, false, nil
 	}
 
 	if order.Capability == "video" {
 		if order.OutputTokens == 0 {
-			return new(big.Int), true
+			return 0, true, nil
 		}
 		if order.CostOutputTokenPriceMicrocredits == nil {
-			return nil, false
+			return 0, false, nil
 		}
-		return mulTokens(big.NewInt(order.OutputTokens), big.NewInt(*order.CostOutputTokenPriceMicrocredits)), true
+		cost, err := mulTokens(order.OutputTokens, *order.CostOutputTokenPriceMicrocredits)
+		if err != nil {
+			return 0, false, err
+		}
+		return cost, true, nil
 	}
 
-	billableInput := order.InputTokens - order.CachedTokens - order.CacheWriteTokens
+	billableInput, err := checkedSub(order.InputTokens, order.CachedTokens)
+	if err != nil {
+		return 0, false, err
+	}
+	billableInput, err = checkedSub(billableInput, order.CacheWriteTokens)
+	if err != nil {
+		return 0, false, err
+	}
 	if billableInput < 0 {
 		billableInput = 0
 	}
 
-	total := new(big.Int)
+	var total int64
 	if order.OutputTokens > 0 {
 		if order.CostOutputTokenPriceMicrocredits == nil {
-			return nil, false
+			return 0, false, nil
 		}
-		total.Add(total, mulTokens(big.NewInt(order.OutputTokens), big.NewInt(*order.CostOutputTokenPriceMicrocredits)))
+		line, err := mulTokens(order.OutputTokens, *order.CostOutputTokenPriceMicrocredits)
+		if err != nil {
+			return 0, false, err
+		}
+		if total, err = checkedAdd(total, line); err != nil {
+			return 0, false, err
+		}
 	}
 	if billableInput > 0 {
 		if order.CostInputTokenPriceMicrocredits == nil {
-			return nil, false
+			return 0, false, nil
 		}
-		total.Add(total, mulTokens(big.NewInt(billableInput), big.NewInt(*order.CostInputTokenPriceMicrocredits)))
+		line, err := mulTokens(billableInput, *order.CostInputTokenPriceMicrocredits)
+		if err != nil {
+			return 0, false, err
+		}
+		if total, err = checkedAdd(total, line); err != nil {
+			return 0, false, err
+		}
 	}
 	if order.CachedTokens > 0 {
 		if order.CostCachedTokenPriceMicrocredits == nil {
-			return nil, false
+			return 0, false, nil
 		}
-		total.Add(total, mulTokens(big.NewInt(order.CachedTokens), big.NewInt(*order.CostCachedTokenPriceMicrocredits)))
+		line, err := mulTokens(order.CachedTokens, *order.CostCachedTokenPriceMicrocredits)
+		if err != nil {
+			return 0, false, err
+		}
+		if total, err = checkedAdd(total, line); err != nil {
+			return 0, false, err
+		}
 	}
 	if order.CacheWriteTokens > 0 {
 		if order.CostCacheWriteTokenPriceMicrocredits == nil {
-			return nil, false
+			return 0, false, nil
 		}
-		total.Add(total, mulTokens(big.NewInt(order.CacheWriteTokens), big.NewInt(*order.CostCacheWriteTokenPriceMicrocredits)))
+		line, err := mulTokens(order.CacheWriteTokens, *order.CostCacheWriteTokenPriceMicrocredits)
+		if err != nil {
+			return 0, false, err
+		}
+		if total, err = checkedAdd(total, line); err != nil {
+			return 0, false, err
+		}
 	}
-	return total, true
+	return total, true, nil
 }
 
 // perSecondCost recomputes the per-second upstream cost: billed seconds (ceil
 // of the millisecond duration) × the frozen cost unit price. A non-positive
 // duration is a missing usage fact, not a zero-second charge.
-func perSecondCost(order api.Order) (*big.Int, bool) {
+func perSecondCost(order api.Order) (int64, bool, error) {
 	if !order.UsageAvailable {
-		return nil, false
+		return 0, false, nil
 	}
 	if order.ActualDurationMillis <= 0 || order.CostUnitPriceMicrocredits == nil {
-		return nil, false
+		return 0, false, nil
 	}
 	seconds := ceilSeconds(order.ActualDurationMillis)
-	return mulTokens(big.NewInt(seconds), big.NewInt(*order.CostUnitPriceMicrocredits)), true
+	cost, err := mulTokens(seconds, *order.CostUnitPriceMicrocredits)
+	if err != nil {
+		return 0, false, err
+	}
+	return cost, true, nil
 }
 
 // fixedCost recomputes the fixed upstream cost: unit price × billable quantity.
@@ -325,9 +412,9 @@ func perSecondCost(order api.Order) (*big.Int, bool) {
 // Quantity. The order is unknown-cost when both are 0 (not provided / unknown) —
 // 0 must not stand in for one image, and the cost must not be inferred from the
 // sale amount. Token and per_second costs do not read either quantity.
-func fixedCost(order api.Order) (*big.Int, bool) {
+func fixedCost(order api.Order) (int64, bool, error) {
 	if order.CostUnitPriceMicrocredits == nil {
-		return nil, false
+		return 0, false, nil
 	}
 	if order.Capability == "image" {
 		qty := order.ActualQuantity
@@ -335,18 +422,80 @@ func fixedCost(order api.Order) (*big.Int, bool) {
 			qty = order.Quantity
 		}
 		if qty <= 0 {
-			return nil, false
+			return 0, false, nil
 		}
-		return mulTokens(big.NewInt(qty), big.NewInt(*order.CostUnitPriceMicrocredits)), true
+		cost, err := mulTokens(qty, *order.CostUnitPriceMicrocredits)
+		if err != nil {
+			return 0, false, err
+		}
+		return cost, true, nil
 	}
-	return big.NewInt(*order.CostUnitPriceMicrocredits), true
+	return *order.CostUnitPriceMicrocredits, true, nil
 }
 
-// mulTokens multiplies a token/quantity count by a frozen unit price. A nil
-// price must have been rejected by the caller; this helper keeps the product
-// allocation in one place.
-func mulTokens(count *big.Int, unitPrice *big.Int) *big.Int {
-	return new(big.Int).Mul(count, unitPrice)
+// mulTokens multiplies a token/quantity count by a frozen unit price, failing
+// closed on int64 overflow.
+func mulTokens(count, unitPrice int64) (int64, error) {
+	return checkedMul(count, unitPrice)
+}
+
+// metricsOverflowError wraps api.ErrInvalidRequest with a fail-closed overflow
+// classification: a value that cannot be represented as int64 is never silently
+// truncated.
+func metricsOverflowError(operation string) error {
+	return fmt.Errorf("%w: %s exceeds int64 microcredit range", api.ErrInvalidRequest, operation)
+}
+
+// checkedMul multiplies two int64 values and fails closed on overflow.
+func checkedMul(a, b int64) (int64, error) {
+	if a == 0 || b == 0 {
+		return 0, nil
+	}
+	if a == math.MinInt64 || b == math.MinInt64 {
+		return 0, metricsOverflowError("checked multiplication")
+	}
+	if (a > 0) == (b > 0) {
+		if a > 0 {
+			if b > math.MaxInt64/a {
+				return 0, metricsOverflowError("checked multiplication")
+			}
+		} else {
+			if (-a) > math.MaxInt64/(-b) {
+				return 0, metricsOverflowError("checked multiplication")
+			}
+		}
+	} else if a > 0 {
+		if b < math.MinInt64/a {
+			return 0, metricsOverflowError("checked multiplication")
+		}
+	} else {
+		if a < math.MinInt64/b {
+			return 0, metricsOverflowError("checked multiplication")
+		}
+	}
+	return a * b, nil
+}
+
+// checkedAdd adds two int64 values and fails closed on overflow.
+func checkedAdd(a, b int64) (int64, error) {
+	if b > 0 && a > math.MaxInt64-b {
+		return 0, metricsOverflowError("checked addition")
+	}
+	if b < 0 && a < math.MinInt64-b {
+		return 0, metricsOverflowError("checked addition")
+	}
+	return a + b, nil
+}
+
+// checkedSub subtracts b from a and fails closed on overflow.
+func checkedSub(a, b int64) (int64, error) {
+	if b > 0 && a < math.MinInt64+b {
+		return 0, metricsOverflowError("checked subtraction")
+	}
+	if b < 0 && a > math.MaxInt64+b {
+		return 0, metricsOverflowError("checked subtraction")
+	}
+	return a - b, nil
 }
 
 // ceilSeconds mirrors pricing.CeilSeconds: milliseconds rounded up to whole

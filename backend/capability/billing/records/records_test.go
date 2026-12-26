@@ -3,7 +3,6 @@ package records
 import (
 	"context"
 	"errors"
-	"math/big"
 	"strings"
 	"testing"
 
@@ -310,10 +309,10 @@ func TestOrderMetrics_ForwardsAndAggregates(t *testing.T) {
 			Capability: "text", Status: "settled", BillingMode: "token", UsageAvailable: true,
 			ActualMicrocredits: 1000,
 			InputTokens:        100, OutputTokens: 20,
-			CostInputTokenPriceMicrocredits: pi(2),
+			CostInputTokenPriceMicrocredits:  pi(2),
 			CostOutputTokenPriceMicrocredits: pi(8),
 			CostCurrency:                     "USD",
-			CostCurrencyRateMicrocredits: pi(720_000),
+			CostCurrencyRateMicrocredits:     pi(720_000),
 		},
 		{Capability: "text", Status: "refunded", ActualMicrocredits: 500},
 	}
@@ -334,8 +333,8 @@ func TestOrderMetrics_ForwardsAndAggregates(t *testing.T) {
 	if result.Total.KnownCostOrders != 1 || result.Total.UnknownCostOrders != 0 {
 		t.Fatalf("known/unknown = %d/%d", result.Total.KnownCostOrders, result.Total.UnknownCostOrders)
 	}
-	if result.Total.CostMicrocredits.Cmp(big.NewInt(360)) != 0 {
-		t.Fatalf("cost = %s, want 360", &result.Total.CostMicrocredits)
+	if result.Total.CostMicrocredits != 360 {
+		t.Fatalf("cost = %d, want 360", result.Total.CostMicrocredits)
 	}
 
 	// An invalid range never reaches the store.
@@ -474,7 +473,7 @@ func TestListBillingOrders_ProjectsCost(t *testing.T) {
 	inner, shop := newRecordsWithModels(t, nil)
 	shop.orderRows = []api.Order{
 		{ID: "ok", Status: "settled", BillingMode: "fixed", Capability: "image", Quantity: 3,
-			CostUnitPriceMicrocredits: pi(100),
+			CostUnitPriceMicrocredits:    pi(100),
 			CostCurrency:                 "USD",
 			CostCurrencyRateMicrocredits: pi(720_000)},
 		{ID: "no-currency", Status: "settled", BillingMode: "fixed", Capability: "image", Quantity: 3,
@@ -482,7 +481,7 @@ func TestListBillingOrders_ProjectsCost(t *testing.T) {
 		{ID: "no-rate", Status: "settled", BillingMode: "fixed", Capability: "image", Quantity: 3,
 			CostUnitPriceMicrocredits: pi(100), CostCurrency: "USD"},
 		{ID: "image-qty-zero", Status: "settled", BillingMode: "fixed", Capability: "image", Quantity: 0,
-			CostUnitPriceMicrocredits: pi(100),
+			CostUnitPriceMicrocredits:    pi(100),
 			CostCurrency:                 "USD",
 			CostCurrencyRateMicrocredits: pi(720_000)},
 		{ID: "token-no-price", Status: "settled", BillingMode: "token", UsageAvailable: true, OutputTokens: 5,
@@ -513,11 +512,11 @@ func TestOrdersByIDs_ProjectsCost(t *testing.T) {
 	inner, shop := newRecordsWithModels(t, nil)
 	shop.byIDRows = []api.Order{
 		{ID: "ok", Status: "settled", BillingMode: "fixed", Capability: "image", Quantity: 2,
-			CostUnitPriceMicrocredits: pi(50),
+			CostUnitPriceMicrocredits:    pi(50),
 			CostCurrency:                 "USD",
 			CostCurrencyRateMicrocredits: pi(720_000)},
 		{ID: "unknown", Status: "settled", BillingMode: "fixed", Capability: "image", Quantity: 0,
-			CostUnitPriceMicrocredits: pi(50),
+			CostUnitPriceMicrocredits:    pi(50),
 			CostCurrency:                 "USD",
 			CostCurrencyRateMicrocredits: pi(720_000)},
 	}

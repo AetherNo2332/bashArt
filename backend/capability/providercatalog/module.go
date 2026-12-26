@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	notModifiedStatus = http.StatusNotModified
-	okStatus          = http.StatusOK
+	notModifiedStatus   = http.StatusNotModified
+	okStatus            = http.StatusOK
 	maxChannelNameRunes = 80
 )
 
@@ -372,11 +372,15 @@ func (m *Module) Install(ctx context.Context, actor, providerID string, req api.
 		tiers := make([]api.ChannelPriceTier, 0, len(entry.PriceTiers))
 		for _, tier := range entry.PriceTiers {
 			cost := m.parser.CostOf(tier)
+			sale, err := m.parser.ApplyMarkup(cost, basisPoints)
+			if err != nil {
+				return api.InstallResult{}, fmt.Errorf("%w: %v", api.ErrInvalidInput, err)
+			}
 			tiers = append(tiers, api.ChannelPriceTier{
 				Selector:        tier.Selector,
 				BillingMode:     tier.BillingMode,
 				Cost:            cost,
-				Sale:            m.parser.ApplyMarkup(cost, basisPoints),
+				Sale:            sale,
 				PriceConfigured: true,
 				Enabled:         true,
 			})

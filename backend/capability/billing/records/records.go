@@ -122,16 +122,20 @@ func (t *T) projectModelNames(ctx context.Context, orders []api.Order) error {
 // rules (same per-order gate as OrderMetrics). Unknown orders leave the
 // projection nil; the projection never stands in for 0 or re-prices from the
 // current catalog.
-func projectOrderCost(orders []api.Order) {
+func projectOrderCost(orders []api.Order) error {
 	for i := range orders {
-		cost, known := internal.OrderCost(orders[i])
+		cost, known, err := internal.OrderCost(orders[i])
+		if err != nil {
+			return err
+		}
 		if !known {
 			orders[i].CostMicrocredits = nil
 			continue
 		}
-		costMicrocredits := cost.Int64()
+		costMicrocredits := cost
 		orders[i].CostMicrocredits = &costMicrocredits
 	}
+	return nil
 }
 
 // AdminLedger validates the cross-user ledger query and returns one page.
@@ -245,7 +249,9 @@ func (t *T) ListBillingOrders(ctx context.Context, query api.OrderQuery) (api.Or
 	if err := t.projectModelNames(ctx, orders); err != nil {
 		return api.OrderPage{}, err
 	}
-	projectOrderCost(orders)
+	if err := projectOrderCost(orders); err != nil {
+		return api.OrderPage{}, err
+	}
 	return api.OrderPage{
 		Orders:   orders,
 		Total:    total,
@@ -275,7 +281,9 @@ func (t *T) OrdersByIDs(ctx context.Context, ids []string) ([]api.Order, error) 
 	if err := t.projectModelNames(ctx, orders); err != nil {
 		return nil, err
 	}
-	projectOrderCost(orders)
+	if err := projectOrderCost(orders); err != nil {
+		return nil, err
+	}
 	return orders, nil
 }
 
@@ -312,5 +320,5 @@ func (t *T) OrderMetrics(ctx context.Context, query api.OrderMetricsQuery) (api.
 	if err := t.projectModelNames(ctx, all); err != nil {
 		return api.OrderMetricsResult{}, err
 	}
-	return internal.AggregateMetrics(all), nil
+	return internal.AggregateMetrics(all)
 }

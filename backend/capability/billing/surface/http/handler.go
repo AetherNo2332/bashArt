@@ -201,12 +201,12 @@ type orderWireOrder struct {
 	Status                               string    `json:"Status"`
 	BillingMode                          string    `json:"BillingMode"`
 	UsageAvailable                       bool      `json:"UsageAvailable"`
-	ReservedMicrocredits                 int64    `json:"ReservedMicrocredits"`
-	ActualMicrocredits                   int64    `json:"ActualMicrocredits"`
-	RefundedMicrocredits                 int64    `json:"RefundedMicrocredits"`
+	ReservedMicrocredits                 int64     `json:"ReservedMicrocredits"`
+	ActualMicrocredits                   int64     `json:"ActualMicrocredits"`
+	RefundedMicrocredits                 int64     `json:"RefundedMicrocredits"`
 	ChargeLimitSet                       bool      `json:"ChargeLimitSet"`
-	ChargeLimitMicrocredits              int64    `json:"ChargeLimitMicrocredits"`
-	MultiplierBPS                        int64    `json:"MultiplierBPS"`
+	ChargeLimitMicrocredits              int64     `json:"ChargeLimitMicrocredits"`
+	MultiplierBPS                        int64     `json:"MultiplierBPS"`
 	ProviderReqID                        string    `json:"ProviderReqID"`
 	IdempotencyKey                       string    `json:"IdempotencyKey"`
 	UncertainReason                      string    `json:"UncertainReason"`
@@ -215,22 +215,22 @@ type orderWireOrder struct {
 	PriceTierVersion                     int64     `json:"PriceTierVersion"`
 	UserGroup                            string    `json:"UserGroup"`
 	PriceCurrency                        string    `json:"PriceCurrency"`
-	CurrencyRateMicrocredits             int64    `json:"CurrencyRateMicrocredits"`
-	VideoFormulaTokens                   int64    `json:"VideoFormulaTokens"`
-	ReferenceVideoDurationMillis         int64    `json:"ReferenceVideoDurationMillis"`
-	ReferenceVideoPixels                 int64    `json:"ReferenceVideoPixels"`
-	InputTokenPriceMicrocredits          int64    `json:"InputTokenPriceMicrocredits"`
-	OutputTokenPriceMicrocredits         int64    `json:"OutputTokenPriceMicrocredits"`
-	CachedTokenPriceMicrocredits         int64    `json:"CachedTokenPriceMicrocredits"`
-	CacheWriteTokenPriceMicrocredits     int64    `json:"CacheWriteTokenPriceMicrocredits"`
-	UnitPriceMicrocredits                int64    `json:"UnitPriceMicrocredits"`
-	CostInputTokenPriceMicrocredits      *int64   `json:"CostInputTokenPriceMicrocredits"`
-	CostOutputTokenPriceMicrocredits     *int64   `json:"CostOutputTokenPriceMicrocredits"`
-	CostCachedTokenPriceMicrocredits     *int64   `json:"CostCachedTokenPriceMicrocredits"`
-	CostCacheWriteTokenPriceMicrocredits *int64   `json:"CostCacheWriteTokenPriceMicrocredits"`
-	CostUnitPriceMicrocredits            *int64   `json:"CostUnitPriceMicrocredits"`
+	CurrencyRateMicrocredits             int64     `json:"CurrencyRateMicrocredits"`
+	VideoFormulaTokens                   int64     `json:"VideoFormulaTokens"`
+	ReferenceVideoDurationMillis         int64     `json:"ReferenceVideoDurationMillis"`
+	ReferenceVideoPixels                 int64     `json:"ReferenceVideoPixels"`
+	InputTokenPriceMicrocredits          int64     `json:"InputTokenPriceMicrocredits"`
+	OutputTokenPriceMicrocredits         int64     `json:"OutputTokenPriceMicrocredits"`
+	CachedTokenPriceMicrocredits         int64     `json:"CachedTokenPriceMicrocredits"`
+	CacheWriteTokenPriceMicrocredits     int64     `json:"CacheWriteTokenPriceMicrocredits"`
+	UnitPriceMicrocredits                int64     `json:"UnitPriceMicrocredits"`
+	CostInputTokenPriceMicrocredits      *int64    `json:"CostInputTokenPriceMicrocredits"`
+	CostOutputTokenPriceMicrocredits     *int64    `json:"CostOutputTokenPriceMicrocredits"`
+	CostCachedTokenPriceMicrocredits     *int64    `json:"CostCachedTokenPriceMicrocredits"`
+	CostCacheWriteTokenPriceMicrocredits *int64    `json:"CostCacheWriteTokenPriceMicrocredits"`
+	CostUnitPriceMicrocredits            *int64    `json:"CostUnitPriceMicrocredits"`
 	CostCurrency                         string    `json:"CostCurrency"`
-	CostCurrencyRateMicrocredits         *int64   `json:"CostCurrencyRateMicrocredits"`
+	CostCurrencyRateMicrocredits         *int64    `json:"CostCurrencyRateMicrocredits"`
 	InputTokens                          int64     `json:"InputTokens"`
 	OutputTokens                         int64     `json:"OutputTokens"`
 	CachedTokens                         int64     `json:"CachedTokens"`
@@ -311,10 +311,9 @@ func orderWireFrom(order api.Order) orderWireOrder {
 	}
 }
 
-// metricsWireBucket is the read-only HTTP projection of one metrics bucket. The
-// capability layer keeps the money totals in big.Int; the surface projects them
-// to int64 microcredits for the wire (a settled order's total is several orders
-// of magnitude below int64 range). BPS figures are already whole int64 values.
+// metricsWireBucket is the read-only HTTP projection of one metrics bucket.
+// The capability layer and the wire share the single int64 microcredit unit;
+// BPS figures are already whole int64 values.
 type metricsWireBucket struct {
 	Orders              int64    `json:"orders"`
 	SettledOrders       int64    `json:"settled_orders"`
@@ -352,11 +351,11 @@ func metricsWireBucketFrom(b api.OrderMetricsBucket) metricsWireBucket {
 	return metricsWireBucket{
 		Orders:              b.Orders,
 		SettledOrders:       b.SettledOrders,
-		RevenueMicrocredits: b.RevenueMicrocredits.Int64(),
+		RevenueMicrocredits: b.RevenueMicrocredits,
 		KnownCostOrders:     b.KnownCostOrders,
 		UnknownCostOrders:   b.UnknownCostOrders,
-		CostMicrocredits:    b.CostMicrocredits.Int64(),
-		ProfitMicrocredits:  b.ProfitMicrocredits.Int64(),
+		CostMicrocredits:    b.CostMicrocredits,
+		ProfitMicrocredits:  b.ProfitMicrocredits,
 		ProfitMarginBPS:     b.ProfitMarginBPS,
 		CostCoverageBPS:     b.CostCoverageBPS,
 		CostCurrencies:      b.CostCurrencies,

@@ -61,8 +61,9 @@ func (t *T) MarkupBasisPoints(percent float64) (int64, error) {
 	return internal.MarkupBasisPoints(percent)
 }
 
-// ApplyMarkup computes the sale prices for a cost tuple using basis points.
-func (t *T) ApplyMarkup(cost api.CostMicrocredits, basisPoints int64) api.CostMicrocredits {
+// ApplyMarkup computes the sale prices for a cost tuple using basis points and
+// fails closed when a marked-up leg overflows int64.
+func (t *T) ApplyMarkup(cost api.CostMicrocredits, basisPoints int64) (api.CostMicrocredits, error) {
 	return internal.ApplyMarkup(cost, basisPoints)
 }
 

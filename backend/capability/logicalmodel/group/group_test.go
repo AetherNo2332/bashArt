@@ -2,6 +2,7 @@ package group
 
 import (
 	"errors"
+	"math"
 	"testing"
 
 	"bashart/backend/capability/logicalmodel/api"
@@ -65,6 +66,16 @@ func TestConvertPrice_UsesCurrencyRateAndOverride(t *testing.T) {
 	}
 }
 
+// TestConvertPrice_OverflowFailsClosed pins that a converted price past int64
+// is refused instead of wrapping or truncating.
+func TestConvertPrice_OverflowFailsClosed(t *testing.T) {
+	g, _ := New(Deps{})
+	base := api.UserGroup{Code: "vip", RatioBasisPoints: 10000, PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000}
+	if _, err := g.ConvertPrice(base, math.MaxInt64, "USD"); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("overflow conversion = %v, want ErrInvalid", err)
+	}
+}
+
 // TestValidate_RejectsDuplicateModelKey fails closed when the same model key
 // appears twice in the typed override list.
 func TestValidate_RejectsDuplicateModelKey(t *testing.T) {
@@ -95,7 +106,7 @@ func TestValidate_NormalizesEmptyOverrideSet(t *testing.T) {
 func TestValidate_RejectsOutOfRangeCurrencyPoints(t *testing.T) {
 	g, _ := New(Deps{})
 	base := api.UserGroup{Code: "x", RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1}
-	base.ModelOverrides = []api.GroupOverride{{ModelKey: "m", PointsPerUSD: 1_000_000 * 1_000_000 + 1}}
+	base.ModelOverrides = []api.GroupOverride{{ModelKey: "m", PointsPerUSD: 1_000_000*1_000_000 + 1}}
 	if _, err := g.Validate(base); !errors.Is(err, api.ErrInvalid) {
 		t.Fatalf("out-of-range currency points accepted: %v, want ErrInvalid", err)
 	}

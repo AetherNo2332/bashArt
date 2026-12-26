@@ -2,7 +2,6 @@ package http
 
 import (
 	"errors"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -43,11 +42,11 @@ func cannedMetricsResult() api.OrderMetricsResult {
 		Total: api.OrderMetricsBucket{
 			Orders:              6,
 			SettledOrders:       3,
-			RevenueMicrocredits: *big.NewInt(4500),
+			RevenueMicrocredits: 4500,
 			KnownCostOrders:     2,
 			UnknownCostOrders:   1,
-			CostMicrocredits:    *big.NewInt(560),
-			ProfitMicrocredits:  *big.NewInt(1940),
+			CostMicrocredits:    560,
+			ProfitMicrocredits:  1940,
 			ProfitMarginBPS:     7760,
 			CostCoverageBPS:     6666,
 			CostCurrencies:      []string{"USD"},
@@ -56,7 +55,7 @@ func cannedMetricsResult() api.OrderMetricsResult {
 			Capability: "text",
 			OrderMetricsBucket: api.OrderMetricsBucket{
 				Orders:              5,
-				RevenueMicrocredits: *big.NewInt(3000),
+				RevenueMicrocredits: 3000,
 			},
 		}},
 		ModelGroups: []api.OrderMetricsModelGroup{{
@@ -65,7 +64,7 @@ func cannedMetricsResult() api.OrderMetricsResult {
 			ModelName: "Model 1",
 			OrderMetricsBucket: api.OrderMetricsBucket{
 				Orders:              2,
-				RevenueMicrocredits: *big.NewInt(2000),
+				RevenueMicrocredits: 2000,
 			},
 		}},
 	}
