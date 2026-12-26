@@ -34,13 +34,6 @@ const messages = {
   'creation.home.modelPlaceholder': 'Select text model',
   'creation.home.modelUnavailable': 'Model catalog unavailable',
   'creation.home.reasoning': 'Reasoning level',
-  'creation.home.reasoning.off': 'Off',
-  'creation.home.reasoning.minimal': 'Minimal',
-  'creation.home.reasoning.low': 'Low',
-  'creation.home.reasoning.medium': 'Medium',
-  'creation.home.reasoning.high': 'High',
-  'creation.home.reasoning.xhigh': 'XHigh',
-  'creation.home.reasoning.max': 'Max',
 
   'creation.mode.image': 'Image',
   'creation.mode.video': 'Video',

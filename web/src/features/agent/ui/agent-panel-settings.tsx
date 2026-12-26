@@ -13,7 +13,7 @@ import { Tag } from '@/shared/ui/tag'
 import { Button } from '@/shared/ui/button'
 import { cn } from '@/shared/ui/cn'
 import { controlEnabled } from '../model/panel-config'
-import { reasoningOptionsForModel } from '../model/reasoning-options'
+import { reasoningOptionsForModel } from '@/lib/reasoning-levels'
 import type {
   AgentCapabilities,
   AgentPanelBindings,

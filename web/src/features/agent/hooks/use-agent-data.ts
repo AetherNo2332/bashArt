@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { useStore } from 'zustand'
 import { isUnavailableTransport } from '../api/unavailable-ports'
 import type { AgentPorts } from '../api/ports'
-import { reasoningLevelsForModel } from '../model/reasoning-options'
+import { resolveReasoningLevel } from '@/lib/reasoning-levels'
 import { applySessionSnapshot } from '../model/session-snapshot'
 import { useAgentStore, type AgentStoreApi } from '../model/store'
 import type { AgentPanelDeclaration } from '../model/types'
@@ -67,9 +67,8 @@ export function useAgentData(args: {
       current !== undefined ? list.find((model) => model.id === current) ?? list[0] : list[0]
     if (resolved && resolved.id !== current) setModelId(resolved.id)
     if (!state.reasoningExplicit && resolved) {
-      const allowed = reasoningLevelsForModel(resolved.reasoning) as string[]
-      const preferred = resolved.reasoning?.default
-      const next = typeof preferred === 'string' && allowed.includes(preferred) ? preferred : 'off'
+      // 未显式选档时优先模型声明的 default（合法），否则回落 off。
+      const next = resolveReasoningLevel(resolved.reasoning, '')
       if (next !== state.reasoningLevel) setReasoningLevel(next, { explicit: false })
     }
   }

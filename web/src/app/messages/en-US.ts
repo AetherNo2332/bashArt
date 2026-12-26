@@ -68,6 +68,13 @@ const messages = {
   'app.notFound.title': 'Page not found',
   'app.notFound.body': 'This address has no matching page.',
   'app.notFound.back': 'Back to home',
+  'app.reasoning.off': 'Off',
+  'app.reasoning.minimal': 'Minimal',
+  'app.reasoning.low': 'Low',
+  'app.reasoning.medium': 'Medium',
+  'app.reasoning.high': 'High',
+  'app.reasoning.xhigh': 'XHigh',
+  'app.reasoning.max': 'Max',
 } as const;
 
 export default messages;

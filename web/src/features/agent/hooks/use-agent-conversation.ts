@@ -12,7 +12,7 @@ import {
   visibleQueueEntries,
 } from '../model/queue'
 import { isActiveRunStatus, isTerminalRunStatus } from '../model/run-status'
-import { reasoningLevelsForModel } from '../model/reasoning-options'
+import { resolveReasoningLevel } from '@/lib/reasoning-levels'
 import { applySessionSnapshot } from '../model/session-snapshot'
 import {
   applyRunEvent,
@@ -353,12 +353,9 @@ export function useAgentConversation(args: {
   useEffect(() => {
     if (models.length === 0) return
     const model = models.find((item) => item.id === modelId) ?? models[0]
-    const allowed = reasoningLevelsForModel(model?.reasoning) as string[]
-    if (allowed.includes(reasoningLevel)) return
-    const preferred = model?.reasoning?.default
-    setReasoningLevel(typeof preferred === 'string' && allowed.includes(preferred) ? preferred : 'off', {
-      explicit: false,
-    })
+    const next = resolveReasoningLevel(model?.reasoning, reasoningLevel)
+    if (next === reasoningLevel) return
+    setReasoningLevel(next, { explicit: false })
   }, [models, modelId, reasoningLevel, setReasoningLevel])
 
   // 会话 / 声明范围变化：真实队列可用时读取服务端队列；旧队列读取随 effect 作废。

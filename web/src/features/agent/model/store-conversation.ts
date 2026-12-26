@@ -1,5 +1,5 @@
 import type { StateCreator } from 'zustand'
-import { DEFAULT_REASONING_LEVEL } from './reasoning-options'
+import { DEFAULT_REASONING_LEVEL } from '@/lib/reasoning-levels'
 import type {
   AgentApprovalSnapshot,
   AgentMessage,

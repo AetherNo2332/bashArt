@@ -72,6 +72,13 @@ const messages = {
   'app.notFound.title': '页面不存在',
   'app.notFound.body': '该地址没有对应页面。',
   'app.notFound.back': '返回首页',
+  'app.reasoning.off': '关闭',
+  'app.reasoning.minimal': '最小',
+  'app.reasoning.low': '精简',
+  'app.reasoning.medium': '中等',
+  'app.reasoning.high': '深入',
+  'app.reasoning.xhigh': '超高',
+  'app.reasoning.max': '极限',
 } as const;
 
 export default messages;

@@ -34,13 +34,6 @@ const messages = {
   'creation.home.modelPlaceholder': '选择文本模型',
   'creation.home.modelUnavailable': '模型目录未就绪',
   'creation.home.reasoning': '推理强度',
-  'creation.home.reasoning.off': '关闭',
-  'creation.home.reasoning.minimal': '最小',
-  'creation.home.reasoning.low': '精简',
-  'creation.home.reasoning.medium': '中等',
-  'creation.home.reasoning.high': '深入',
-  'creation.home.reasoning.xhigh': '超高',
-  'creation.home.reasoning.max': '极限',
 
   'creation.mode.image': '图片',
   'creation.mode.video': '视频',

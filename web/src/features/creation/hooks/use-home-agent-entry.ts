@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  DEFAULT_HOME_AGENT_REASONING_LEVEL,
-  homeAgentReasoningOptionsForModel,
-  resolveHomeAgentReasoningLevel,
-  type HomeAgentModelOption,
-  type HomeAgentReasoningOption,
-  type HomeAgentStartOptions,
-} from '../model/home-agent-model'
+  DEFAULT_REASONING_LEVEL,
+  reasoningOptionsForModel,
+  resolveReasoningLevel,
+  type ReasoningLevelOption,
+} from '@/lib/reasoning-levels'
+import type { HomeAgentModelOption, HomeAgentStartOptions } from '../model/home-agent-model'
 import { canSubmitDraft, normalizePrompt } from '../model/session'
 
 const EMPTY_MODELS: readonly HomeAgentModelOption[] = []
@@ -19,7 +18,7 @@ export interface HomeAgentEntry {
   setModelId: (id: string) => void
   reasoningLevel: string
   setReasoningLevel: (level: string) => void
-  reasoningOptions: readonly HomeAgentReasoningOption[]
+  reasoningOptions: readonly ReasoningLevelOption[]
   canSend: boolean
   sending: boolean
   submit: () => Promise<void>
@@ -38,9 +37,7 @@ export function useHomeAgentEntry(args: {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [selectedModelId, setSelectedModelId] = useState<string | undefined>(() => models[0]?.id)
-  const [reasoningLevel, setReasoningLevelState] = useState<string>(
-    DEFAULT_HOME_AGENT_REASONING_LEVEL,
-  )
+  const [reasoningLevel, setReasoningLevelState] = useState<string>(DEFAULT_REASONING_LEVEL)
 
   useEffect(() => {
     if (models.length === 0) {
@@ -59,17 +56,17 @@ export function useHomeAgentEntry(args: {
 
   useEffect(() => {
     if (models.length === 0) {
-      if (reasoningLevel !== DEFAULT_HOME_AGENT_REASONING_LEVEL) {
-        setReasoningLevelState(DEFAULT_HOME_AGENT_REASONING_LEVEL)
+      if (reasoningLevel !== DEFAULT_REASONING_LEVEL) {
+        setReasoningLevelState(DEFAULT_REASONING_LEVEL)
       }
       return
     }
-    const next = resolveHomeAgentReasoningLevel(selectedModel?.reasoning, reasoningLevel)
+    const next = resolveReasoningLevel(selectedModel?.reasoning, reasoningLevel)
     if (next !== reasoningLevel) setReasoningLevelState(next)
   }, [models.length, selectedModel, reasoningLevel])
 
   const reasoningOptions = useMemo(
-    () => homeAgentReasoningOptionsForModel(selectedModel?.reasoning),
+    () => reasoningOptionsForModel(selectedModel?.reasoning),
     [selectedModel],
   )
 
@@ -77,16 +74,14 @@ export function useHomeAgentEntry(args: {
     (id: string) => {
       setSelectedModelId(id)
       const nextModel = models.find((model) => model.id === id)
-      setReasoningLevelState((current) =>
-        resolveHomeAgentReasoningLevel(nextModel?.reasoning, current),
-      )
+      setReasoningLevelState((current) => resolveReasoningLevel(nextModel?.reasoning, current))
     },
     [models],
   )
 
   const setReasoningLevel = useCallback(
     (level: string) => {
-      setReasoningLevelState(resolveHomeAgentReasoningLevel(selectedModel?.reasoning, level))
+      setReasoningLevelState(resolveReasoningLevel(selectedModel?.reasoning, level))
     },
     [selectedModel],
   )
