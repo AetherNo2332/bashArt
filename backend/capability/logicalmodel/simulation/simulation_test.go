@@ -49,7 +49,7 @@ func newFixture(evaluations []api.RouteEvaluation, evaluateErr error) *T {
 func TestValidateChecksCapabilityOperationAndInputCounts(t *testing.T) {
 	svc := newFixture(nil, nil)
 	got, err := svc.Validate(api.SimulationIntent{
-		Capability: " VIDEO ", Operation: " text_to_video ", Input: map[string]any{"image": float64(2)},
+		Capability: " VIDEO ", Operation: " text_to_video ", Input: map[string]int{"image": 2},
 	})
 	if err != nil || got.Capability != "video" || got.Operation != "text_to_video" {
 		t.Fatalf("valid intent = %+v err=%v", got, err)
@@ -57,8 +57,7 @@ func TestValidateChecksCapabilityOperationAndInputCounts(t *testing.T) {
 	cases := []api.SimulationIntent{
 		{Capability: "other", Operation: "text_to_video"},
 		{Capability: "video", Operation: "  "},
-		{Capability: "video", Operation: "text_to_video", Input: map[string]any{"image": float64(-1)}},
-		{Capability: "video", Operation: "text_to_video", Input: map[string]any{"image": "two"}},
+		{Capability: "video", Operation: "text_to_video", Input: map[string]int{"image": -1}},
 	}
 	for _, intent := range cases {
 		if _, err := svc.Validate(intent); !errors.Is(err, api.ErrInvalid) {
@@ -74,7 +73,7 @@ func TestSimulateHitMissReasonsAndSelection(t *testing.T) {
 	}, nil)
 	model := api.LogicalModel{ID: "m1", Capability: "video", ActiveRevisionID: "r1"}
 	revision := api.Revision{ID: "r1", CapabilitySpec: json.RawMessage(`{"version":1,"capability":"video","operations":["text_to_video"],"inputs":{"image":{"min":0,"max":3}}}`)}
-	intent, err := svc.Validate(api.SimulationIntent{Capability: "video", Operation: "text_to_video", Input: map[string]any{"image": float64(1)}})
+	intent, err := svc.Validate(api.SimulationIntent{Capability: "video", Operation: "text_to_video", Input: map[string]int{"image": 1}})
 	if err != nil {
 		t.Fatal(err)
 	}

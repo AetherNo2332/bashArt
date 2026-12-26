@@ -115,6 +115,8 @@ type ModelNameProjection struct {
 
 // ModelDefault is one system/user default pointer to a logical model. It holds
 // only the stable logical model ID; no display string, channel key or snapshot.
+// This is the internal seam row: it never rides the wire. Surface consumers see
+// ModelDefaultRow / ModelDefaultResolve instead.
 type ModelDefault struct {
 	Scope      string
 	ScopeID    string
@@ -124,6 +126,26 @@ type ModelDefault struct {
 	UpdatedBy  string
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+}
+
+// ModelDefaultRow is the stored model-default row projected onto the wire.
+// It carries the CAS watermark Revision; no audit actor or timestamp rides along.
+type ModelDefaultRow struct {
+	ModelID    string `json:"model_id"`
+	Scope      string `json:"scope"`
+	ScopeID    string `json:"scope_id"`
+	Capability string `json:"capability"`
+	Revision   int64  `json:"revision"`
+}
+
+// ModelDefaultResolve is the resolved system/user default pointer. Found is
+// false when no default is set; Revision rides only when found and is the CAS
+// watermark a client can use for the next write.
+type ModelDefaultResolve struct {
+	ModelID  string `json:"model_id"`
+	Scope    string `json:"scope"`
+	Found    bool   `json:"found"`
+	Revision int64  `json:"revision,omitempty"`
 }
 
 // Revision is an immutable published model version.
@@ -405,11 +427,11 @@ type FrontendModelSummary struct {
 
 // SimulationIntent is an admin route-simulation request. Capability is one of
 // CapabilityText/Image/Video/Audio, operation is non-empty, and input is an
-// optional object of non-negative reference-input counts (or null).
+// optional object of non-negative reference-input counts.
 type SimulationIntent struct {
 	Capability string         `json:"capability"`
 	Operation  string         `json:"operation"`
-	Input      map[string]any `json:"input,omitempty"`
+	Input      map[string]int `json:"input,omitempty"`
 }
 
 // SimulationCandidate is the diagnostic view of one configured route. It
@@ -443,6 +465,59 @@ type SimulationResult struct {
 	SelectedRouteID     string                `json:"selected_route_id,omitempty"`
 	Candidates          []SimulationCandidate `json:"candidates"`
 	ErrorCategory       string                `json:"error_category,omitempty"`
+}
+
+// ActionStatusResult is the shared success receipt for a write that returns
+// only an action status. The empty-body 200 paths are unchanged.
+type ActionStatusResult struct {
+	Status string `json:"status"`
+}
+
+// FrontendModelDetail is the public model detail payload: the catalog row plus
+// the active revision and its routes when readable. Price SKUs never ride the
+// public wire; the admin editor detail (AdminModelDetail) is a separate payload.
+type FrontendModelDetail struct {
+	Model    LogicalModel `json:"model"`
+	Revision *Revision    `json:"revision,omitempty"`
+	Routes   []Route      `json:"routes,omitempty"`
+}
+
+// RevisionPublishInput is the publish-revision write body. capability_spec and
+// default_options are raw JSON; an empty capability spec is rejected by
+// catalog validation, empty options normalize to "{}" on the publish path.
+type RevisionPublishInput struct {
+	CapabilitySpec json.RawMessage `json:"capability_spec"`
+	DefaultOptions json.RawMessage `json:"default_options"`
+}
+
+// GroupChannelGrantInput replaces a group's explicit channel grants. An empty
+// grant set clears the recorded channels.
+type GroupChannelGrantInput struct {
+	ChannelIDs []string `json:"channel_ids"`
+}
+
+// GroupChannelGrantResult lists the explicit channel grants recorded for one
+// group; an empty grant set serializes as [] rather than null.
+type GroupChannelGrantResult struct {
+	ChannelIDs []string `json:"channel_ids"`
+}
+
+// UserModelDefaultInput is the signed-in user's model-default write body. The
+// scope is always forced to "user" by the surface; a client-supplied scope is
+// not accepted.
+type UserModelDefaultInput struct {
+	Capability       string `json:"capability"`
+	ModelID          string `json:"model_id"`
+	ExpectedRevision int64  `json:"expected_revision"`
+}
+
+// AdminModelDefaultInput is the system/admin model-default write body.
+type AdminModelDefaultInput struct {
+	Scope            string `json:"scope"`
+	ScopeID          string `json:"scope_id"`
+	Capability       string `json:"capability"`
+	ModelID          string `json:"model_id"`
+	ExpectedRevision int64  `json:"expected_revision"`
 }
 
 // Simulator is the admin read-only route simulation port. It reuses the
@@ -509,18 +584,27 @@ type Router interface {
 	Resolve(ctx context.Context, modelID, groupCode string, seed int64) (ResolvedRoute, error)
 }
 
-// Groups owns group CRUD, visibility policy and multiplier/currency rules.
+// Groups owns group CRUD, the read projection and channel grants on the admin
+// surface. Policy and multiplier/currency rules live on the internal GroupRules
+// seam: they are consumed by routing and assembly preflight, never by the HTTP
+// surface, so the GroupPolicy projection does not ride the generated wire.
 type Groups interface {
 	Create(ctx context.Context, actor string, group UserGroup) (UserGroup, error)
 	Update(ctx context.Context, actor string, group UserGroup) (UserGroup, error)
 	Delete(ctx context.Context, actor, id string) error
 	Group(ctx context.Context, code string) (UserGroup, error)
 	List(ctx context.Context) ([]UserGroup, error)
+	UpdateChannels(ctx context.Context, actor, groupID string, channelIDs []string) (UserGroup, error)
+	GroupChannels(ctx context.Context, groupID string) ([]string, error)
+}
+
+// GroupRules is the internal seam for group policy, multiplier and currency
+// rules. It is not a surface contract: assembly and routing call it directly,
+// and its GroupPolicy projection is excluded from the generated wire DTO set.
+type GroupRules interface {
 	Policy(ctx context.Context, code string) (GroupPolicy, error)
 	EffectiveMultiplier(ctx context.Context, code, modelKey string) (int64, error)
 	ConvertPrice(ctx context.Context, code string, priceMicrocredits int64, currency, modelKey string) (int64, error)
-	UpdateChannels(ctx context.Context, actor, groupID string, channelIDs []string) (UserGroup, error)
-	GroupChannels(ctx context.Context, groupID string) ([]string, error)
 }
 
 // Attempts owns the dispatch journal and the stale-worker uncertainty guard.
@@ -532,12 +616,13 @@ type Attempts interface {
 
 // Defaults owns the system/user default model pointers. Resolve applies the
 // user -> system -> unset priority; Set is a revision-CAS write that validates
-// the model before it lands.
+// the model before it lands. The wire DTOs ModelDefaultRow / ModelDefaultResolve
+// are projected at the api boundary; the internal seam row stays in store.
 type Defaults interface {
-	Resolve(ctx context.Context, capability, userID string) (ModelDefault, bool, error)
-	Get(ctx context.Context, scope, scopeID, capability string) (ModelDefault, bool, error)
-	List(ctx context.Context, scope, scopeID string) ([]ModelDefault, error)
-	Set(ctx context.Context, actor, scope, scopeID, capability, modelID string, expectedRevision int64) (ModelDefault, error)
+	Resolve(ctx context.Context, capability, userID string) (ModelDefaultResolve, bool, error)
+	Get(ctx context.Context, scope, scopeID, capability string) (ModelDefaultRow, bool, error)
+	List(ctx context.Context, scope, scopeID string) ([]ModelDefaultRow, error)
+	Set(ctx context.Context, actor, scope, scopeID, capability, modelID string, expectedRevision int64) (ModelDefaultRow, error)
 }
 
 // Audit is the narrow audit sink adapted by assembly to audit.Recorder.

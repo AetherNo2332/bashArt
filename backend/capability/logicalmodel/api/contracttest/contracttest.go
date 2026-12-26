@@ -25,6 +25,7 @@ type Bundle struct {
 	Admin     api.Admin
 	Router    api.Router
 	Groups    api.Groups
+	Rules     api.GroupRules
 	Attempts  api.Attempts
 	Defaults  api.Defaults
 }
@@ -651,15 +652,15 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 			ModelOverrides: []api.GroupOverride{{ModelKey: "video-x", RatioBasisPoints: 20000}}}); err != nil {
 			t.Fatal(err)
 		}
-		got, err := b.Groups.EffectiveMultiplier(ctx, "vip", "video-x")
+		got, err := b.Rules.EffectiveMultiplier(ctx, "vip", "video-x")
 		if err != nil || got != 30000 {
 			t.Fatalf("multiplier = %d err=%v", got, err)
 		}
-		usd, err := b.Groups.ConvertPrice(ctx, "vip", 1_000_000, "USD", "video-x")
+		usd, err := b.Rules.ConvertPrice(ctx, "vip", 1_000_000, "USD", "video-x")
 		if err != nil || usd != 21_000_000 {
 			t.Fatalf("usd conversion = %d err=%v", usd, err)
 		}
-		if _, err := b.Groups.EffectiveMultiplier(ctx, "vip", "none"); err != nil {
+		if _, err := b.Rules.EffectiveMultiplier(ctx, "vip", "none"); err != nil {
 			t.Fatal(err)
 		}
 		if err := b.Groups.Delete(ctx, "admin", def.ID); !errors.Is(err, api.ErrDefaultGroupProtected) {

@@ -100,9 +100,9 @@ func TestFacadeForwardsDefaults(t *testing.T) {
 	if err != nil || !found || got.ModelID != "m1" {
 		t.Fatalf("Resolve = (%+v, %v, %v)", got, found, err)
 	}
-	got, found, err = svc.Get(ctx, api.ScopeSystem, "ignored", api.CapabilityText)
-	if err != nil || !found || got.ScopeID != "" {
-		t.Fatalf("Get = (%+v, %v, %v)", got, found, err)
+	row, found, err := svc.Get(ctx, api.ScopeSystem, "ignored", api.CapabilityText)
+	if err != nil || !found || row.ScopeID != "" {
+		t.Fatalf("Get = (%+v, %v, %v)", row, found, err)
 	}
 	rows, err := svc.List(ctx, api.ScopeSystem, "ignored")
 	if err != nil || len(rows) != 1 {

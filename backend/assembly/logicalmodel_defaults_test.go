@@ -110,9 +110,10 @@ func TestModelDefaultsHTTPRoundTrip(t *testing.T) {
 		return out
 	}
 
-	// A user write ignores a client supplied scope and is keyed to the principal.
+	// A user write never carries a scope: the surface forces the principal's
+	// user scope and a client-supplied scope is not accepted by the input DTO.
 	rec := do(http.MethodPut, "/api/model-defaults",
-		`{"scope":"system","capability":"image","model_id":"`+image.ID+`","expected_revision":0}`)
+		`{"capability":"image","model_id":"`+image.ID+`","expected_revision":0}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("user put status=%d body=%s", rec.Code, rec.Body.String())
 	}

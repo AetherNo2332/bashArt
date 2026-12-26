@@ -62,9 +62,8 @@ func intentSpec(intent api.SimulationIntent) (string, error) {
 		Operations: []string{intent.Operation},
 		Inputs:     make(map[string]generationapi.InputConstraint, len(intent.Input)),
 	}
-	for name, raw := range intent.Input {
-		count, ok := internal.NonNegativeCount(raw)
-		if !ok {
+	for name, count := range intent.Input {
+		if count < 0 {
 			return "", fmt.Errorf("%w: input %q must be a non-negative integer count", api.ErrInvalid, name)
 		}
 		spec.Inputs[name] = generationapi.InputConstraint{Min: count, Max: count}

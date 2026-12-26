@@ -9,10 +9,13 @@ type (
 	Admin                = api.Admin
 	Router               = api.Router
 	Groups               = api.Groups
+	GroupRules           = api.GroupRules
 	Attempts             = api.Attempts
 	Defaults             = api.Defaults
 	LogicalModel         = api.LogicalModel
 	ModelDefault         = api.ModelDefault
+	ModelDefaultRow      = api.ModelDefaultRow
+	ModelDefaultResolve  = api.ModelDefaultResolve
 	ModelNameProjection  = api.ModelNameProjection
 	FrontendModelSummary = api.FrontendModelSummary
 	Revision             = api.Revision
@@ -32,6 +35,13 @@ type (
 	SimulationIntent     = api.SimulationIntent
 	SimulationResult     = api.SimulationResult
 	SimulationCandidate  = api.SimulationCandidate
+	ActionStatusResult   = api.ActionStatusResult
+	FrontendModelDetail  = api.FrontendModelDetail
+	RevisionPublishInput = api.RevisionPublishInput
+	GroupChannelGrantInput  = api.GroupChannelGrantInput
+	GroupChannelGrantResult = api.GroupChannelGrantResult
+	UserModelDefaultInput   = api.UserModelDefaultInput
+	AdminModelDefaultInput  = api.AdminModelDefaultInput
 	Simulator            = api.Simulator
 )
 

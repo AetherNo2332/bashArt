@@ -103,20 +103,20 @@ func defaultsUnavailable() error {
 	return fmt.Errorf("%w: model defaults are not configured", api.ErrInvalid)
 }
 
-func (unavailableDefaults) Resolve(context.Context, string, string) (api.ModelDefault, bool, error) {
-	return api.ModelDefault{}, false, defaultsUnavailable()
+func (unavailableDefaults) Resolve(context.Context, string, string) (api.ModelDefaultResolve, bool, error) {
+	return api.ModelDefaultResolve{}, false, defaultsUnavailable()
 }
 
-func (unavailableDefaults) Get(context.Context, string, string, string) (api.ModelDefault, bool, error) {
-	return api.ModelDefault{}, false, defaultsUnavailable()
+func (unavailableDefaults) Get(context.Context, string, string, string) (api.ModelDefaultRow, bool, error) {
+	return api.ModelDefaultRow{}, false, defaultsUnavailable()
 }
 
-func (unavailableDefaults) List(context.Context, string, string) ([]api.ModelDefault, error) {
+func (unavailableDefaults) List(context.Context, string, string) ([]api.ModelDefaultRow, error) {
 	return nil, defaultsUnavailable()
 }
 
-func (unavailableDefaults) Set(context.Context, string, string, string, string, string, int64) (api.ModelDefault, error) {
-	return api.ModelDefault{}, defaultsUnavailable()
+func (unavailableDefaults) Set(context.Context, string, string, string, string, string, int64) (api.ModelDefaultRow, error) {
+	return api.ModelDefaultRow{}, defaultsUnavailable()
 }
 
 func (m *Module) stamp() time.Time { return m.now().UTC() }

@@ -5,7 +5,6 @@ package http
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -116,22 +115,22 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeResultStatus(w, http.StatusOK, nil, err)
 			return
 		}
-		body := map[string]any{"model": model}
+		detail := api.FrontendModelDetail{Model: model}
 		if model.ActiveRevisionID != "" {
 			revision, err := h.directory.Revision(r.Context(), model.ActiveRevisionID)
 			if err != nil {
 				writeResultStatus(w, http.StatusOK, nil, err)
 				return
 			}
-			body["revision"] = revision
 			routes, err := h.directory.Routes(r.Context(), revision.ID)
 			if err != nil {
 				writeResultStatus(w, http.StatusOK, nil, err)
 				return
 			}
-			body["routes"] = routes
+			detail.Revision = &revision
+			detail.Routes = routes
 		}
-		writeResultStatus(w, http.StatusOK, body, nil)
+		writeResultStatus(w, http.StatusOK, detail, nil)
 		return
 	}
 	if path == "/api/model-defaults" {
@@ -160,32 +159,6 @@ func (h *Handler) frontendEnabled(ctx context.Context) (bool, error) {
 	return h.frontendGate.FrontendModelsEnabled(ctx)
 }
 
-// defaultResolveDTO is the wire shape of a resolved default. An unset default
-// is reported with found=false and an empty model_id, never as an error.
-// Revision is the stored row's CAS watermark so a client can write on the next
-// request after a reload without colliding at revision 0.
-type defaultResolveDTO struct {
-	ModelID  string `json:"model_id"`
-	Scope    string `json:"scope"`
-	Found    bool   `json:"found"`
-	Revision int64  `json:"revision,omitempty"`
-}
-
-// defaultRowDTO is the wire shape of a stored model-default row. api.ModelDefault
-// carries no JSON tags, so the surface projects it explicitly.
-type defaultRowDTO struct {
-	ModelID    string `json:"model_id"`
-	Scope      string `json:"scope"`
-	ScopeID    string `json:"scope_id"`
-	Capability string `json:"capability"`
-	Revision   int64  `json:"revision"`
-}
-
-func defaultRow(row api.ModelDefault) defaultRowDTO {
-	return defaultRowDTO{ModelID: row.ModelID, Scope: row.Scope, ScopeID: row.ScopeID,
-		Capability: row.Capability, Revision: row.Revision}
-}
-
 // userDefaults serves the signed-in user's read/write surface. The scope is
 // always forced to "user" with the resolved principal as its id; a client
 // supplied scope is never trusted.
@@ -201,23 +174,14 @@ func (h *Handler) userDefaults(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		row, found, err := h.defaults.Resolve(r.Context(), r.URL.Query().Get("capability"), userID)
+		out, _, err := h.defaults.Resolve(r.Context(), r.URL.Query().Get("capability"), userID)
 		if err != nil {
 			writeResult(w, nil, err)
 			return
 		}
-		out := defaultResolveDTO{}
-		if found {
-			out.ModelID, out.Scope, out.Found, out.Revision = row.ModelID, row.Scope, true, row.Revision
-		}
 		writeResult(w, out, nil)
 	case http.MethodPut:
-		var body struct {
-			Scope            string `json:"scope,omitempty"` // accepted for wire compatibility, never used
-			Capability       string `json:"capability"`
-			ModelID          string `json:"model_id"`
-			ExpectedRevision int64  `json:"expected_revision"`
-		}
+		var body api.UserModelDefaultInput
 		if !decode(w, r, &body) {
 			return
 		}
@@ -226,7 +190,7 @@ func (h *Handler) userDefaults(w http.ResponseWriter, r *http.Request) {
 			writeResult(w, nil, err)
 			return
 		}
-		writeResult(w, defaultRow(row), nil)
+		writeResult(w, row, nil)
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "logicalmodel.method", "method not allowed")
 	}
@@ -269,10 +233,7 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 		h.simulate(w, r, actor, id)
 	case strings.HasPrefix(path, "/admin/logical-models/") && strings.HasSuffix(path, "/revisions") && r.Method == http.MethodPost:
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/admin/logical-models/"), "/revisions")
-		var body struct {
-			Spec     json.RawMessage `json:"capability_spec"`
-			Defaults json.RawMessage `json:"default_options"`
-		}
+		var body api.RevisionPublishInput
 		if !decode(w, r, &body) {
 			return
 		}
@@ -280,7 +241,7 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 		// rejected by catalog validation (ErrInvalid family); an empty options
 		// object is normalized to "{}" on the single catalog publish path, so
 		// the surface keeps no second copy of that normalization.
-		item, err := h.admin.PublishRevision(r.Context(), actor, id, body.Spec, body.Defaults)
+		item, err := h.admin.PublishRevision(r.Context(), actor, id, body.CapabilitySpec, body.DefaultOptions)
 		writeResult(w, item, err)
 	case strings.HasPrefix(path, "/admin/logical-models/") && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
 		id := strings.TrimPrefix(path, "/admin/logical-models/")
@@ -289,7 +250,7 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 			return
 		}
 		if r.Method == http.MethodDelete {
-			writeResult(w, map[string]string{"status": "archived"}, h.admin.ArchiveModel(r.Context(), actor, id))
+			writeResult(w, api.ActionStatusResult{Status: "archived"}, h.admin.ArchiveModel(r.Context(), actor, id))
 			return
 		}
 		var body api.LogicalModel
@@ -312,7 +273,7 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 			writeError(w, http.StatusNotFound, "logicalmodel.not_found", "not found")
 			return
 		}
-		writeResult(w, map[string]string{"status": "deleted"}, h.admin.DeleteRoute(r.Context(), actor, id))
+		writeResult(w, api.ActionStatusResult{Status: "deleted"}, h.admin.DeleteRoute(r.Context(), actor, id))
 	case path == "/admin/logical-price-skus" && r.Method == http.MethodPost:
 		var body api.PriceSKU
 		if !decode(w, r, &body) {
@@ -326,7 +287,7 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 			writeError(w, http.StatusNotFound, "logicalmodel.not_found", "not found")
 			return
 		}
-		writeResult(w, map[string]string{"status": "deleted"}, h.admin.DeletePriceSKU(r.Context(), actor, id))
+		writeResult(w, api.ActionStatusResult{Status: "deleted"}, h.admin.DeletePriceSKU(r.Context(), actor, id))
 	case path == "/admin/user-groups" && r.Method == http.MethodGet:
 		groups, err := h.groups.List(r.Context())
 		writeResultStatus(w, http.StatusOK, groups, err)
@@ -351,12 +312,10 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 		if channels == nil {
 			channels = []string{}
 		}
-		writeResult(w, map[string]any{"channel_ids": channels}, nil)
+		writeResult(w, api.GroupChannelGrantResult{ChannelIDs: channels}, nil)
 	case strings.HasPrefix(path, "/admin/user-groups/") && strings.HasSuffix(path, "/channels") && r.Method == http.MethodPut:
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/admin/user-groups/"), "/channels")
-		var body struct {
-			ChannelIDs []string `json:"channel_ids"`
-		}
+		var body api.GroupChannelGrantInput
 		if !decode(w, r, &body) {
 			return
 		}
@@ -369,7 +328,7 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 			return
 		}
 		if r.Method == http.MethodDelete {
-			writeResult(w, map[string]string{"status": "deleted"}, h.groups.Delete(r.Context(), actor, id))
+			writeResult(w, api.ActionStatusResult{Status: "deleted"}, h.groups.Delete(r.Context(), actor, id))
 			return
 		}
 		var body api.UserGroup
@@ -389,23 +348,13 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 			writeResult(w, nil, err)
 			return
 		}
-		rows := make([]defaultRowDTO, 0, len(items))
-		for _, item := range items {
-			rows = append(rows, defaultRow(item))
-		}
-		writeResult(w, rows, nil)
+		writeResult(w, items, nil)
 	case path == "/admin/model-defaults" && r.Method == http.MethodPut:
 		if h.defaults == nil {
 			writeError(w, http.StatusInternalServerError, "logicalmodel.error", "model defaults are not configured")
 			return
 		}
-		var body struct {
-			Scope            string `json:"scope"`
-			ScopeID          string `json:"scope_id"`
-			Capability       string `json:"capability"`
-			ModelID          string `json:"model_id"`
-			ExpectedRevision int64  `json:"expected_revision"`
-		}
+		var body api.AdminModelDefaultInput
 		if !decode(w, r, &body) {
 			return
 		}
@@ -415,7 +364,7 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 			writeResult(w, nil, err)
 			return
 		}
-		writeResult(w, defaultRow(row), nil)
+		writeResult(w, row, nil)
 	default:
 		writeError(w, http.StatusNotFound, "logicalmodel.not_found", "not found")
 	}

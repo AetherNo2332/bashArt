@@ -2,10 +2,8 @@ package internal
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"strings"
 
 	"bashart/backend/capability/logicalmodel/api"
@@ -47,39 +45,12 @@ func (t *T) Validate(intent api.SimulationIntent) (api.SimulationIntent, error) 
 	if intent.Operation == "" {
 		return api.SimulationIntent{}, fmt.Errorf("%w: operation is required", api.ErrInvalid)
 	}
-	for name, raw := range intent.Input {
-		if _, ok := NonNegativeCount(raw); !ok {
+	for name, count := range intent.Input {
+		if count < 0 {
 			return api.SimulationIntent{}, fmt.Errorf("%w: input %q must be a non-negative integer count", api.ErrInvalid, name)
 		}
 	}
 	return intent, nil
-}
-
-// NonNegativeCount accepts the integral JSON number shapes produced by decode.
-func NonNegativeCount(raw any) (int, bool) {
-	var number float64
-	switch v := raw.(type) {
-	case float64:
-		number = v
-	case float32:
-		number = float64(v)
-	case int:
-		number = float64(v)
-	case int64:
-		number = float64(v)
-	case json.Number:
-		parsed, err := v.Int64()
-		if err != nil {
-			return 0, false
-		}
-		number = float64(parsed)
-	default:
-		return 0, false
-	}
-	if number < 0 || math.Trunc(number) != number || number > float64(math.MaxInt32) {
-		return 0, false
-	}
-	return int(number), true
 }
 
 // Simulate builds per-route diagnostics from the single routing evaluation and

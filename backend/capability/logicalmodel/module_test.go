@@ -13,7 +13,7 @@ import (
 )
 
 func bundle(m *Module) contracttest.Bundle {
-	return contracttest.Bundle{Directory: m, Admin: m, Router: m, Groups: m, Attempts: m}
+	return contracttest.Bundle{Directory: m, Admin: m, Router: m, Groups: m, Rules: m, Attempts: m}
 }
 
 func TestLogicalModelContractThroughModule(t *testing.T) {
@@ -39,6 +39,7 @@ func TestNewRejectsMissingPorts(t *testing.T) {
 }
 
 var _ api.Groups = (*Module)(nil)
+var _ api.GroupRules = (*Module)(nil)
 
 func TestLogicalModelWriteActorIsCheckedBeforeStore(t *testing.T) {
 	memory := contracttest.NewMemory()
@@ -399,7 +400,7 @@ func TestModuleSimulateAndAdminModelsShareRoutingFacts(t *testing.T) {
 
 	auditsBefore := memory.Audits()
 	result, err := module.Simulate(ctx, "admin", model.ID, api.SimulationIntent{
-		Capability: "video", Operation: "text_to_video", Input: map[string]any{},
+		Capability: "video", Operation: "text_to_video", Input: map[string]int{},
 	})
 	if err != nil {
 		t.Fatal(err)

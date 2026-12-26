@@ -112,7 +112,7 @@ func TestSlice2A_ContractSuites(t *testing.T) {
 	})
 	t.Run("logicalmodel", func(t *testing.T) {
 		logicalmodelcontract.Run(t, logicalmodel.New, func(m *logicalmodel.Module) logicalmodelcontract.Bundle {
-			return logicalmodelcontract.Bundle{Directory: m, Admin: m, Router: m, Groups: m, Attempts: m}
+			return logicalmodelcontract.Bundle{Directory: m, Admin: m, Router: m, Groups: m, Rules: m, Attempts: m}
 		})
 	})
 	t.Run("protocol", func(t *testing.T) {
