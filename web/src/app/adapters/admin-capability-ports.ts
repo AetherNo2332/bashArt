@@ -1381,16 +1381,8 @@ function logicalDetailFromDto(dto: AdminLogicalModelDetailDTO): LogicalModelDeta
   }
 }
 
-/** 台账条目 → AdminRow；登录方式 / 结果取自 metadata。 */
-function auditToRow(entry: {
-  id: string
-  actorUserId: string
-  action: string
-  summary: string
-  result: string
-  method: string
-  createdAt: string
-}): AdminRow {
+/** 台账条目 → AdminRow；登录方式 / 结果取自 metadata。投影字段均为条目已有字符串，空串原样保留。 */
+function auditToRow(entry: AuditEntry): AdminRow {
   return {
     id: entry.id,
     user: entry.actorUserId || entry.summary,
@@ -1398,6 +1390,15 @@ function auditToRow(entry: {
     device: entry.method,
     kind: entry.action,
     time: entry.createdAt,
+    reason: entry.reason,
+    ip: entry.ip,
+    userAgent: entry.userAgent,
+    sessionRef: entry.sessionRef,
+    requestId: entry.requestId,
+    traceId: entry.traceId,
+    snapshotUsername: entry.snapshotUsername,
+    snapshotDisplayName: entry.snapshotDisplayName,
+    snapshotAccount: entry.snapshotAccount,
   }
 }
 

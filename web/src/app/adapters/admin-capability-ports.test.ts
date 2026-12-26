@@ -854,6 +854,7 @@ describe('admin 适配器：login-logs 登录事件过滤与分页', () => {
     createdAt: string,
     result: string,
     method: string,
+    overrides: Partial<AuditEntry> = {},
   ): AuditEntry => ({
     id,
     actorUserId: 'u1',
@@ -874,6 +875,7 @@ describe('admin 适配器：login-logs 登录事件过滤与分页', () => {
     ip: '',
     userAgent: '',
     sessionRef: '',
+    ...overrides,
   })
 
   const LOGIN_ACTIONS = [
@@ -950,6 +952,70 @@ describe('admin 适配器：login-logs 登录事件过滤与分页', () => {
     expect(page?.page).toBe(1)
     // 行上的 kind/device/status 来自 audit 条目。
     expect(page?.rows[0]).toMatchObject({ kind: 'identity.login_success', status: 'success', device: 'password' })
+  })
+
+  test('条目上的 reason / IP / UA / 会话 / 追踪 / 快照三列原样透传到行；空串不造假', async () => {
+    const rich = entry('r1', 'identity.login_success', '2026-12-19T10:31:00Z', 'success', 'password', {
+      actorUserId: 'u-rich',
+      summary: '',
+      reason: 'password reset login',
+      ip: '203.0.113.9',
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+      sessionRef: 'sess-9f3c2',
+      requestId: 'req-1001',
+      traceId: 'trace-2002',
+      snapshotUsername: 'alice',
+      snapshotDisplayName: 'Alice Wang',
+      snapshotAccount: 'alice@example.com',
+    })
+    const plain = entry('r2', 'identity.login_success', '2026-12-19T10:30:00Z', 'failure', 'password')
+    const audit = fakeAudit([rich, plain])
+    const ports = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      audit.port,
+      fakeGroups().port,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      unusedWorkbench,
+      fakeProtocol, {} as AdminPorts,
+    )
+
+    const page = await ports.listLoginLogs({ action: 'identity.login_success' })
+    expect(page?.rows).toHaveLength(2)
+    // 非空投影字段完整透传。
+    expect(page?.rows[0]).toMatchObject({
+      id: 'r1',
+      user: 'u-rich',
+      status: 'success',
+      device: 'password',
+      kind: 'identity.login_success',
+      reason: 'password reset login',
+      ip: '203.0.113.9',
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+      sessionRef: 'sess-9f3c2',
+      requestId: 'req-1001',
+      traceId: 'trace-2002',
+      snapshotUsername: 'alice',
+      snapshotDisplayName: 'Alice Wang',
+      snapshotAccount: 'alice@example.com',
+    })
+    // 未记录字段保持空串，不填假值。
+    expect(page?.rows[1]).toMatchObject({
+      id: 'r2',
+      reason: '',
+      ip: '',
+      userAgent: '',
+      sessionRef: '',
+      requestId: '',
+      traceId: '',
+      snapshotUsername: '',
+      snapshotDisplayName: '',
+      snapshotAccount: '',
+    })
   })
 
   test('第二页合并切片正确；显式 action 时走单 action offset 分页', async () => {
