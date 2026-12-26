@@ -149,6 +149,57 @@ func TestApplyResultSucceededAndReplay(t *testing.T) {
 	}
 }
 
+// captureWriter 透传写核并留存最后一条命令，供断言回写侧组装的字段写入基线。
+type captureWriter struct {
+	inner api.Write
+	last  api.Command
+}
+
+func (w *captureWriter) Apply(ctx context.Context, p api.Principal, cmd api.Command) (api.Receipt, error) {
+	w.last = cmd
+	return w.inner.Apply(ctx, p, cmd)
+}
+
+// TestApplyResultOutputsWriteCarriesBaseline 固定回写侧口径：outputs 写入携带合并所依据的
+// 既有 outputs[] 行版本作为 BaseVersion（与指针写入同一基线口径），不再是无基线整体覆盖。
+func TestApplyResultOutputsWriteCarriesBaseline(t *testing.T) {
+	f := newFixture(t)
+	f.programApply("op-seed", api.FieldWrite{
+		NodeID: f.nodeID, Path: node.KeyOutputs,
+		Value: json.RawMessage(`[{"id":"pre-1","assetId":"asset-x","version":1,"taskId":"t8"}]`),
+	})
+	decl, _ := node.FieldOf("image", node.KeyOutputs)
+	seed, ok := f.store.Field(f.p.UserID, f.canvas, f.nodeID, decl.Path)
+	if !ok {
+		t.Fatal("既有 outputs 行缺失")
+	}
+
+	cap := &captureWriter{inner: f.writer}
+	svc, err := New(Deps{Store: f.store, Writer: cap})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ref := api.EncodeBusinessRef(f.canvas, f.nodeID, f.pointerVersion())
+	if _, err := svc.ApplyResult(f.ctx, f.p, api.TaskResult{
+		TaskID: "t9", BusinessRef: ref, Status: api.TaskStatusSucceeded,
+		Resources: []api.TaskResource{{ID: "asset-y", Kind: "image"}},
+	}); err != nil {
+		t.Fatalf("ApplyResult: %v", err)
+	}
+	var outputsWrite *api.FieldWrite
+	for i := range cap.last.FieldWrites {
+		if cap.last.FieldWrites[i].Path == node.KeyOutputs {
+			outputsWrite = &cap.last.FieldWrites[i]
+		}
+	}
+	if outputsWrite == nil {
+		t.Fatal("命令未携带 outputs 写入")
+	}
+	if outputsWrite.BaseVersion != seed.Version {
+		t.Fatalf("outputs BaseVersion = %d，期望既有行版本 %d", outputsWrite.BaseVersion, seed.Version)
+	}
+}
+
 func TestApplyResultFailedRecordsStatusAndError(t *testing.T) {
 	f := newFixture(t)
 	ref := api.EncodeBusinessRef(f.canvas, f.nodeID, 0)

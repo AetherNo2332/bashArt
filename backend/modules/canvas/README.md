@@ -41,7 +41,7 @@ go test ./node/... ./view/... ./read/... ./write/... ./internal/archguard/ .
 1. **`Command.CanvasID`**：§5.2 的命令体缺画布定位，而写门面 `Apply(ctx, p, cmd)` 不带画布参数。已在 `api.Command` 增加 `canvasId`（适配层从路径参数填入）；不新增门面方法。
 2. **`ChangeOp.NodeType`**：§5.4 的变更帧只有 `nodeId` + `fields`，客户端无法安装"新建节点"（不知道类型）。`node.upsert` 现必带 `nodeType`（节点身份不可变）。
 3. **幂等哈希只认意图**：`opId` 的体摘要包含面、新建、删除与字段值，**不含** `baseRevision` / `baseVersion`——后者被裁决为观测值，客户端重试时刷新基线不应变成"另一条命令"。
-4. **`superseded` 的落地语义**：写入永远生效（LWW），回执里的 `superseded` 表示"本写入覆盖了一个比 `BaseVersion` 更新的字段值"，带上 `serverVersion`（被覆盖的字段版本）与 `clientBaseVersion`。`BaseVersion=0`（未跟踪）不产生噪音。
+4. **`superseded` 的落地语义**：字段写入按 LWW 永远生效，回执里的 `superseded` 表示"本写入覆盖了一个比 `BaseVersion` 更新的字段值"（回写侧 `outputs[]` 追加同样携带合并所依据的行版本基线），带上 `serverVersion`（被覆盖的字段版本）与 `clientBaseVersion`。`BaseVersion=0`（未跟踪）不产生噪音。唯一硬性 CAS 拒绝是 `currentOutputId` 改指向（`pointer_cas`）。
 5. **结构冲突走分类错误**：`scopeId` 违规等阻止写入的冲突以 `*api.Error{Reason: conflict}` + `Conflicts[]` 返回（整条命令不落库），回执只在成功时出现——Go 的 `(Receipt, error)` 一次只交付一侧。
 
 ## 明确没做
