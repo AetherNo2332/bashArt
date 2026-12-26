@@ -87,12 +87,12 @@ func decodeAgentRequest(request map[string]any) (agentRequest, error) {
 }
 
 // openAIReasoningEffort maps one canonical Pi reasoning level onto the OpenAI
-// wire vocabulary for the two supported text protocols. P1 accepts only the
-// reasoning_effort subset (minimal/low/medium/high); "off"/absent omit the
+// wire vocabulary for the two supported text protocols. It forwards the full
+// canonical subset (minimal/low/medium/high/xhigh/max); "off"/absent omit the
 // field at the call site. Anything else fails closed — never silently clamped.
 func openAIReasoningEffort(kind, level string) (string, error) {
 	switch level {
-	case "minimal", "low", "medium", "high":
+	case "minimal", "low", "medium", "high", "xhigh", "max":
 		return level, nil
 	}
 	return "", fmt.Errorf("%w: reasoning level %q is not supported by the %s protocol", api.ErrInvalidRequest, level, kind)

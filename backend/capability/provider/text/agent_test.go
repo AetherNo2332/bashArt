@@ -398,8 +398,22 @@ func TestAgentAdaptersOpenAIReasoningWireShapes(t *testing.T) {
 			}
 		}
 
-		// Canonical levels outside the P1 OpenAI subset fail closed (no clamp).
-		for _, bad := range []string{"xhigh", "max", "balanced", "bogus"} {
+		// xhigh and max pass through verbatim for both OpenAI wire shapes.
+		for _, high := range []string{"xhigh", "max"} {
+			spec, err := aa.BuildAgent(context.Background(), api.AgentRequestContext{
+				BaseURL: "http://127.0.0.1", Model: "m", Request: reasoningAgentRequest(high),
+			})
+			if err != nil {
+				t.Fatalf("%s %s BuildAgent: %v", tc.kind, high, err)
+			}
+			body, _ := json.Marshal(spec.Body)
+			if !strings.Contains(string(body), `"`+high+`"`) {
+				t.Fatalf("%s %s body missing effort: %s", tc.kind, high, body)
+			}
+		}
+
+		// Non-canonical levels fail closed (no clamp).
+		for _, bad := range []string{"balanced", "bogus"} {
 			if _, err := aa.BuildAgent(context.Background(), api.AgentRequestContext{
 				BaseURL: "http://127.0.0.1", Model: "m", Request: reasoningAgentRequest(bad),
 			}); err == nil {
