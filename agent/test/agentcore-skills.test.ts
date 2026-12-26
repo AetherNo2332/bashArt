@@ -657,9 +657,21 @@ test("skills: prompt renders compact index (summary + entry) without files or bo
     surfaces: ["agent"],
     scopes: ["asset"],
   };
+  const skillListTool = {
+    name: "skill.file.list",
+    version: 1,
+    description: "list readable skill files",
+    input_schema: { type: "object" },
+    output_schema: null,
+    write: false,
+    approval: "none",
+    cost: {},
+    surfaces: ["agent"],
+    scopes: ["asset"],
+  };
   const fake = makePlatform(
     makeProfile({
-      tools: [skillReadTool],
+      tools: [skillListTool, skillReadTool],
       skills: [
         {
           id: "docs",
@@ -675,26 +687,30 @@ test("skills: prompt renders compact index (summary + entry) without files or bo
     }),
   );
 
-  // Empty selected skills -> no skill.file.read tool exposed.
+  // Empty selected skills -> no skill.file.{read,list} tools exposed.
   const noSkills = await buildInitialSnapshot(buildInput(fake.platform));
   assert.equal(noSkills.snapshot.tools.some((t) => t.name === "skill.file.read"), false);
+  assert.equal(noSkills.snapshot.tools.some((t) => t.name === "skill.file.list"), false);
   assert.equal("systemPrompt" in noSkills, false);
 
-  // Selected skill without a frozen version pin -> no skill.file.read tool exposed.
+  // Selected skill without a frozen version pin -> no skill.file.{read,list} tools exposed.
   const unpinned = await buildInitialSnapshot(
     buildInput(fake.platform, { message: { skillIdsJson: '["docs"]', skillVersionsJson: "{}" } }),
   );
   assert.equal(unpinned.snapshot.tools.some((t) => t.name === "skill.file.read"), false);
+  assert.equal(unpinned.snapshot.tools.some((t) => t.name === "skill.file.list"), false);
   assert.ok(unpinned.systemPrompt?.includes("- Docs (v1) [skill_id=docs, entry=SKILL.md]: READ_THE_DOCS_SUMMARY"));
   assert.equal(unpinned.systemPrompt?.includes("references/a.md"), false);
 
-  // Selected skill WITH a frozen version pin -> skill.file.read IS exposed; wire snapshot stays free of metadata.
+  // Selected skill WITH a frozen version pin -> skill.file.{read,list} ARE exposed; wire snapshot stays free of metadata.
   const pinned = await buildInitialSnapshot(
     buildInput(fake.platform, {
       message: { skillIdsJson: '["docs"]', skillVersionsJson: '{"docs":"ver_docs"}' },
     }),
   );
   assert.equal(pinned.snapshot.tools.some((t) => t.name === "skill.file.read"), true);
+  assert.equal(pinned.snapshot.tools.some((t) => t.name === "skill.file.list"), true);
+  assert.ok(pinned.systemPrompt?.includes("skill.file.list"));
   assert.ok(pinned.systemPrompt?.includes("- Docs (v1) [skill_id=docs, entry=SKILL.md]: READ_THE_DOCS_SUMMARY"));
   assert.equal(pinned.snapshotJson.includes("READ_THE_DOCS_SUMMARY"), false);
   assert.equal(pinned.snapshotJson.includes("references/a.md"), false);

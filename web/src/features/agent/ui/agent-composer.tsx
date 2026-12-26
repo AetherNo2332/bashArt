@@ -198,7 +198,7 @@ export function AgentComposer(props: AgentComposerProps) {
             {candidates.open ? (
               <div
                 data-composer-candidates
-                className="absolute bottom-full left-0 z-modal mb-2 flex max-h-40 w-full max-w-xs flex-col overflow-y-auto rounded-2xl bg-raised p-2 shadow-2xl"
+                className="absolute bottom-full left-0 z-modal mb-2 flex max-h-60 w-full max-w-sm flex-col overflow-y-auto rounded-2xl bg-raised p-2 shadow-2xl"
               >
                 {candidates.items.length === 0 ? (
                   <span className="px-2 py-1.5 text-caption text-faint">
@@ -216,16 +216,23 @@ export function AgentComposer(props: AgentComposerProps) {
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => candidates.onPick(index)}
                     className={cn(
-                      'flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left text-caption text-fg',
+                      'flex w-full min-w-0 flex-col gap-0.5 rounded-md px-2 py-2 text-left text-caption text-fg',
                       candidates.activeIndex === index && 'bg-control-surface-hover',
                     )}
                   >
-                    <span className="min-w-0 flex-1 truncate font-medium">{candidate.label}</span>
-                    <span className="shrink-0 text-label text-muted">
-                      {candidate.kind === 'skill'
-                        ? t('agent.composer.candidate.skill')
-                        : t('agent.composer.candidate.model')}
+                    <span className="flex w-full min-w-0 items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate font-medium">{candidate.label}</span>
+                      <span className="shrink-0 text-label text-muted">
+                        {candidate.kind === 'skill'
+                          ? t('agent.composer.candidate.skill')
+                          : t('agent.composer.candidate.model')}
+                      </span>
                     </span>
+                    {candidate.description ? (
+                      <span className="w-full truncate text-label text-faint">
+                        {candidate.description}
+                      </span>
+                    ) : null}
                   </button>
                 ))}
               </div>

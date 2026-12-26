@@ -40,4 +40,11 @@ describe('AgentMarkdown', () => {
     expect(html).toContain('<pre')
     expect(html).not.toContain('<table')
   })
+
+  test('does not emit blinking caret classes when streaming', () => {
+    const html = renderToStaticMarkup(<AgentMarkdown source="你好世界" streaming />)
+    expect(html).not.toContain('animate-agent-caret')
+    expect(html).toContain('animate-agent-delta-in')
+    expect(html).toContain('你好世界')
+  })
 })

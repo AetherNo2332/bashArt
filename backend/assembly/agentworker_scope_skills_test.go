@@ -102,9 +102,9 @@ func TestAgentWorkerScopeSkills_ProfileAndFileReadAcrossBusinessScopes(t *testin
 					t.Fatalf("tool %s scopes %v omit requested scope %q", tool.Name, tool.Scopes, tc.scopeType)
 				}
 			}
-			wantTools := []string{skillsagent.ToolFileRead}
+			wantTools := []string{skillsagent.ToolFileList, skillsagent.ToolFileRead}
 			if tc.wantDrama {
-				wantTools = append(append([]string{}, dramaTools...), skillsagent.ToolFileRead)
+				wantTools = append(append([]string{}, dramaTools...), skillsagent.ToolFileList, skillsagent.ToolFileRead)
 			}
 			if !reflect.DeepEqual(toolNames, wantTools) {
 				t.Fatalf("profile tools = %v, want %v", toolNames, wantTools)

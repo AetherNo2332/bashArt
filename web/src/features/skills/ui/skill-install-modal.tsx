@@ -292,24 +292,26 @@ export function SkillInstallModal(props: SkillInstallModalProps) {
                   </fieldset>
                 ) : null}
 
-                <div className="flex flex-col gap-1.5">
-                  <label className="flex flex-col gap-1.5">
-                    <span className="text-label text-muted">{t('skills.install.githubSubdir')}</span>
-                    <Input
-                      disabled={busy}
-                      placeholder="skills/example"
-                      aria-describedby="skill-install-zip-subdir-hint"
-                      value={draft.zipSubdir}
-                      onChange={(event) => install.patchDraft({ zipSubdir: event.target.value })}
-                    />
-                  </label>
-                  <p
-                    id="skill-install-zip-subdir-hint"
-                    className="text-caption leading-[var(--lh-body)] text-muted"
-                  >
-                    {t('skills.install.zipSubdirHint')}
-                  </p>
-                </div>
+                {zipPhase !== 'bundle' ? (
+                  <div className="flex flex-col gap-1.5">
+                    <label className="flex flex-col gap-1.5">
+                      <span className="text-label text-muted">{t('skills.install.githubSubdir')}</span>
+                      <Input
+                        disabled={busy}
+                        placeholder="skills/example"
+                        aria-describedby="skill-install-zip-subdir-hint"
+                        value={draft.zipSubdir}
+                        onChange={(event) => install.patchDraft({ zipSubdir: event.target.value })}
+                      />
+                    </label>
+                    <p
+                      id="skill-install-zip-subdir-hint"
+                      className="text-caption leading-[var(--lh-body)] text-muted"
+                    >
+                      {t('skills.install.zipSubdirHint')}
+                    </p>
+                  </div>
+                ) : null}
               </div>
             ) : null}
 

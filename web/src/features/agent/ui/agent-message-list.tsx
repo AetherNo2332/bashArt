@@ -129,9 +129,6 @@ function MessageBubble({ message, onRetry, canRetry, onFocusNode, onPickOption }
       ) : null}
 
       {message.text ? <AgentMarkdown source={message.text} streaming={message.streaming} /> : null}
-      {message.streaming && message.text ? (
-        <span aria-hidden className="animate-agent-caret ml-0.5 inline-block w-[0.42em] h-[1.05em] align-[-0.12em] bg-current opacity-55" />
-      ) : null}
 
       <AgentMessageAttachments attachments={message.attachments} />
 
@@ -182,7 +179,7 @@ export function AgentMessageList(props: AgentMessageListProps) {
   return (
     // 滚动由外层会话区（[data-agent-conversation]）承担；本组件只负责消息列排版，
     // 不做第二个滚动容器（避免嵌套滚动与高度塌陷）。
-    <div className="flex min-w-0 flex-col px-4 pt-6 pb-4">
+    <div className="flex min-w-0 flex-col px-4 pt-6 pb-8">
       <div className="mx-auto flex w-full min-w-0 max-w-[960px] flex-col gap-5">
         {props.messages.map((message) => (
           <MessageBubble

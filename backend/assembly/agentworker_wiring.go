@@ -61,7 +61,7 @@ func AgentWorkerWiringConfigFromEnv(lookup func(string) string) (AgentWorkerWiri
 		DelegationTTL:       agentgateway.DefaultDelegationTTL,
 		ApprovalTTL:         agentgateway.DefaultApprovalTTL,
 		MaxSteps:            12,
-		MaxTokensPerStep:    4096,
+		MaxTokensPerStep:    16_384,
 		MaxCostMicrocredits: 50000,
 		ContextWindow:       131072,
 		DefinitionID:        "platform.agent",

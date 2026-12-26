@@ -125,19 +125,23 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
   const lastMessageToolCount = lastDisplayMessage?.toolCalls.length ?? 0
   const lastMessageStreaming = lastDisplayMessage?.streaming === true
   const prevScrollAnchorRef = useRef('')
+  const prevStreamingRef = useRef(false)
 
-  // 新用户消息发出时平滑滚到底；流式输出时仅当用户接近底部才跟随，避免抢滚动条。
+  // 新用户消息发出时平滑滚到底；流式输出及终态收尾时仅当用户接近底部才跟随，避免抢滚动条或遮挡末行。
   useEffect(() => {
     const el = conversationScrollRef.current
     if (!el || displayMessages.length === 0) {
       prevScrollAnchorRef.current = ''
+      prevStreamingRef.current = false
       return
     }
     const isNewMessage = lastMessageKey !== '' && lastMessageKey !== prevScrollAnchorRef.current
     const wasEmpty = prevScrollAnchorRef.current === ''
+    const justFinishedStreaming = prevStreamingRef.current && !lastMessageStreaming
     prevScrollAnchorRef.current = lastMessageKey
+    prevStreamingRef.current = lastMessageStreaming
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-    const nearBottom = distanceFromBottom < 180
+    const nearBottom = distanceFromBottom < 260
 
     if (isNewMessage && !wasEmpty && lastMessageKind === 'user') {
       if (typeof el.scrollTo === 'function') {
@@ -147,7 +151,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
       }
       return
     }
-    if ((isNewMessage || lastMessageStreaming) && nearBottom) {
+    if ((isNewMessage || lastMessageStreaming || justFinishedStreaming) && nearBottom) {
       el.scrollTop = el.scrollHeight
     }
   }, [

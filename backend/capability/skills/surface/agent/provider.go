@@ -21,15 +21,22 @@ import (
 	"bashart/backend/foundation/toolapi"
 )
 
-// ToolFileRead is the fully qualified skill.file.read tool name.
-const ToolFileRead = "skill.file.read"
+// ToolFileRead and ToolFileList are the fully qualified read-only skills tool names.
+const (
+	ToolFileRead = "skill.file.read"
+	ToolFileList = "skill.file.list"
+)
 
-// Read limits for skill.file.read. Offset and limit are measured in Unicode
-// runes so a page never cuts a multi-byte character in half.
+// Read and list limits for skills tools. Offset and limit on skill.file.read
+// are measured in Unicode runes so a page never cuts a multi-byte character in half.
 const (
 	DefaultReadLimit  = 12_000
 	MaxReadLimit      = 12_000
 	MaxReadPathLength = 1000
+
+	DefaultListLimit  = 100
+	MaxListLimit      = 200
+	maxSoftSnapBack   = 512
 )
 
 const (
@@ -129,7 +136,36 @@ type FileReadResult struct {
 	Limit      int    `json:"limit"`
 	TotalRunes int    `json:"total_runes"`
 	HasMore    bool   `json:"has_more"`
+	NextOffset int    `json:"next_offset,omitempty"`
 	Content    string `json:"content"`
+}
+
+// FileListArgs is the model-controlled input of skill.file.list. A frozen
+// skill version is carried only by the trusted call envelope.
+type FileListArgs struct {
+	SkillID string `json:"skill_id"`
+	Prefix  string `json:"prefix,omitempty"`
+	Offset  int    `json:"offset,omitempty"`
+	Limit   int    `json:"limit,omitempty"`
+}
+
+// FileListEntry describes one readable file in a pinned skill version.
+type FileListEntry struct {
+	Path  string `json:"path"`
+	Runes int    `json:"runes"`
+}
+
+// FileListResult is the JSON payload returned by skill.file.list.
+type FileListResult struct {
+	SkillID    string          `json:"skill_id"`
+	VersionID  string          `json:"version_id"`
+	Prefix     string          `json:"prefix,omitempty"`
+	TotalFiles int             `json:"total_files"`
+	Offset     int             `json:"offset"`
+	Limit      int             `json:"limit"`
+	HasMore    bool            `json:"has_more"`
+	NextOffset int             `json:"next_offset,omitempty"`
+	Files      []FileListEntry `json:"files"`
 }
 
 // Tools returns the immutable read-only tool catalog of skills.
@@ -144,27 +180,37 @@ func (p *Provider) Tools() []toolapi.Spec {
 			// cross-scope or platform -> global mapping.
 			Scopes:       []string{"platform", "canvas", "drama", "drama_episode"},
 			InputSchema:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["skill_id","path"],"properties":{"skill_id":{"type":"string","minLength":1},"path":{"type":"string","minLength":1,"maxLength":1000},"offset":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":12000,"default":12000}}}`),
-			OutputSchema: json.RawMessage(`{"type":"object","required":["skill_id","version_id","path","offset","limit","total_runes","has_more","content"],"properties":{"skill_id":{"type":"string"},"version_id":{"type":"string"},"path":{"type":"string"},"offset":{"type":"integer"},"limit":{"type":"integer"},"total_runes":{"type":"integer"},"has_more":{"type":"boolean"},"content":{"type":"string"}}}`),
+			OutputSchema: json.RawMessage(`{"type":"object","required":["skill_id","version_id","path","offset","limit","total_runes","has_more","content"],"properties":{"skill_id":{"type":"string"},"version_id":{"type":"string"},"path":{"type":"string"},"offset":{"type":"integer"},"limit":{"type":"integer"},"total_runes":{"type":"integer"},"has_more":{"type":"boolean"},"next_offset":{"type":"integer"},"content":{"type":"string"}}}`),
+			Write:        false,
+			Approval:     toolapi.ApprovalNone,
+		},
+		{
+			Name:         toolapi.Name(ToolFileList),
+			Version:      1,
+			Surfaces:     []string{"agent"},
+			Scopes:       []string{"platform", "canvas", "drama", "drama_episode"},
+			InputSchema:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["skill_id"],"properties":{"skill_id":{"type":"string","minLength":1},"prefix":{"type":"string","maxLength":1000},"offset":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":200,"default":100}}}`),
+			OutputSchema: json.RawMessage(`{"type":"object","required":["skill_id","version_id","total_files","offset","limit","has_more","files"],"properties":{"skill_id":{"type":"string"},"version_id":{"type":"string"},"prefix":{"type":"string"},"total_files":{"type":"integer"},"offset":{"type":"integer"},"limit":{"type":"integer"},"has_more":{"type":"boolean"},"next_offset":{"type":"integer"},"files":{"type":"array","items":{"type":"object","required":["path","runes"],"properties":{"path":{"type":"string"},"runes":{"type":"integer"}}}}}}`),
 			Write:        false,
 			Approval:     toolapi.ApprovalNone,
 		},
 	}
 }
 
-// Invoke executes one read-only skill.file.read call against the pinned skill
-// version carried by the trusted call envelope. Model arguments are strictly
-// decoded; the caller principal is resolved live; the immutable file snapshot
-// is re-read and verified against the requested skill and version before any
-// content is paged by Unicode rune.
+// Invoke executes one read-only skill.file.read or skill.file.list call
+// against the pinned skill version carried by the trusted call envelope.
 func (p *Provider) Invoke(ctx context.Context, call toolapi.Call) (toolapi.Result, error) {
 	if p == nil || p.skills == nil || p.principals == nil {
-		return toolapi.Result{}, &toolapi.Error{Class: toolapi.ErrInternal, Message: "skill.file.read is not configured"}
+		return toolapi.Result{}, &toolapi.Error{Class: toolapi.ErrInternal, Message: "skills tool provider is not configured"}
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if cerr := ctx.Err(); cerr != nil {
 		return toolapi.Result{}, readUnavailableError(cerr)
+	}
+	if string(call.Name) == ToolFileList {
+		return p.invokeFileList(ctx, call)
 	}
 	if string(call.Name) != ToolFileRead {
 		return toolapi.Result{}, invalidArgsError("unknown skills tool %q", call.Name)
@@ -230,10 +276,28 @@ func (p *Provider) Invoke(ctx context.Context, call toolapi.Call) (toolapi.Resul
 		end = total
 		if args.Limit < total-args.Offset {
 			end = args.Offset + args.Limit
+			// Soft newline snap so large pages avoid splitting mid-line or mid-JSON.
+			window := end - args.Offset
+			snapLimit := window / 5
+			if snapLimit > maxSoftSnapBack {
+				snapLimit = maxSoftSnapBack
+			}
+			if snapLimit >= 2 {
+				for i := end - 1; i >= end-snapLimit && i > args.Offset; i-- {
+					if runes[i] == '\n' {
+						end = i + 1
+						break
+					}
+				}
+			}
 		}
 		page = string(runes[args.Offset:end])
 	}
 	hasMore := args.Offset < total && end < total
+	nextOffset := 0
+	if hasMore {
+		nextOffset = end
+	}
 	body, merr := json.Marshal(FileReadResult{
 		SkillID:    args.SkillID,
 		VersionID:  pin,
@@ -242,12 +306,157 @@ func (p *Provider) Invoke(ctx context.Context, call toolapi.Call) (toolapi.Resul
 		Limit:      args.Limit,
 		TotalRunes: total,
 		HasMore:    hasMore,
+		NextOffset: nextOffset,
 		Content:    page,
 	})
 	if merr != nil {
 		return toolapi.Result{}, &toolapi.Error{Class: toolapi.ErrInternal, Message: "skill file result could not be encoded"}
 	}
 	return toolapi.Result{Content: []toolapi.Content{{Kind: "json", Text: string(body)}}}, nil
+}
+
+func (p *Provider) invokeFileList(ctx context.Context, call toolapi.Call) (toolapi.Result, error) {
+	callerUserID := strings.TrimSpace(call.Caller.UserID)
+	if callerUserID == "" {
+		return toolapi.Result{}, &toolapi.Error{Class: toolapi.ErrDenied, Message: "caller is required"}
+	}
+	args, err := decodeFileListArgs(call.Args)
+	if err != nil {
+		return toolapi.Result{}, err
+	}
+	pin, err := cleanVersionPin(call.VersionPin)
+	if err != nil {
+		return toolapi.Result{}, err
+	}
+	principal, perr := p.principals.TaskPrincipal(ctx, callerUserID)
+	if perr != nil {
+		return toolapi.Result{}, classifyPrincipalError(ctx, perr)
+	}
+	if strings.TrimSpace(principal.UserID) == "" || principal.UserID != callerUserID {
+		return toolapi.Result{}, &toolapi.Error{Class: toolapi.ErrDenied, Message: "caller is not active"}
+	}
+	if principal.Status != "" && principal.Status != "active" {
+		return toolapi.Result{}, &toolapi.Error{Class: toolapi.ErrDenied, Message: "caller is not active"}
+	}
+	snapshot, rerr := p.skills.ReadSkillVersionFiles(ctx, principal, args.SkillID, pin)
+	if rerr != nil {
+		return toolapi.Result{}, classifySkillReadError(ctx, rerr)
+	}
+	if cerr := ctx.Err(); cerr != nil {
+		return toolapi.Result{}, readUnavailableError(cerr)
+	}
+	if snapshot.SkillID != args.SkillID || snapshot.VersionID != pin {
+		return toolapi.Result{}, &toolapi.Error{Class: toolapi.ErrInternal, Message: "skill version snapshot does not match the pinned version"}
+	}
+
+	seen := make(map[string]struct{}, len(snapshot.Files))
+	entries := make([]FileListEntry, 0, len(snapshot.Files))
+	for _, file := range snapshot.Files {
+		if !isReadableTextPath(file.Path) || !isReadableTextContent(file.Content) {
+			continue
+		}
+		if args.Prefix != "" && !strings.HasPrefix(file.Path, args.Prefix) {
+			continue
+		}
+		if _, dup := seen[file.Path]; dup {
+			continue
+		}
+		seen[file.Path] = struct{}{}
+		entries = append(entries, FileListEntry{
+			Path:  file.Path,
+			Runes: utf8.RuneCountInString(file.Content),
+		})
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
+
+	total := len(entries)
+	page := make([]FileListEntry, 0)
+	end := args.Offset
+	if args.Offset < total {
+		end = total
+		if args.Limit < total-args.Offset {
+			end = args.Offset + args.Limit
+		}
+		page = entries[args.Offset:end]
+	}
+	hasMore := args.Offset < total && end < total
+	nextOffset := 0
+	if hasMore {
+		nextOffset = end
+	}
+	body, merr := json.Marshal(FileListResult{
+		SkillID:    args.SkillID,
+		VersionID:  pin,
+		Prefix:     args.Prefix,
+		TotalFiles: total,
+		Offset:     args.Offset,
+		Limit:      args.Limit,
+		HasMore:    hasMore,
+		NextOffset: nextOffset,
+		Files:      page,
+	})
+	if merr != nil {
+		return toolapi.Result{}, &toolapi.Error{Class: toolapi.ErrInternal, Message: "skill file list could not be encoded"}
+	}
+	return toolapi.Result{Content: []toolapi.Content{{Kind: "json", Text: string(body)}}}, nil
+}
+
+type fileListArgPayload struct {
+	SkillID *string `json:"skill_id"`
+	Prefix  *string `json:"prefix"`
+	Offset  *int    `json:"offset"`
+	Limit   *int    `json:"limit"`
+}
+
+func decodeFileListArgs(raw json.RawMessage) (FileListArgs, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return FileListArgs{}, invalidArgsError("arguments are required")
+	}
+	var payload fileListArgPayload
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&payload); err != nil {
+		return FileListArgs{}, invalidArgsError("arguments are invalid: %v", err)
+	}
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); err != io.EOF {
+		return FileListArgs{}, invalidArgsError("arguments are invalid: trailing content")
+	}
+	if payload.SkillID == nil || strings.TrimSpace(*payload.SkillID) == "" {
+		return FileListArgs{}, invalidArgsError("skill_id is required")
+	}
+	prefix := ""
+	if payload.Prefix != nil && strings.TrimSpace(*payload.Prefix) != "" {
+		if !utf8.ValidString(*payload.Prefix) || utf8.RuneCountInString(*payload.Prefix) > MaxReadPathLength {
+			return FileListArgs{}, invalidArgsError("prefix is invalid")
+		}
+		cleaned, err := cleanReadPath(strings.TrimSuffix(strings.TrimSpace(*payload.Prefix), "/"))
+		if err != nil {
+			return FileListArgs{}, invalidArgsError("prefix is invalid: %v", err)
+		}
+		prefix = cleaned
+	}
+	offset := 0
+	if payload.Offset != nil {
+		if *payload.Offset < 0 {
+			return FileListArgs{}, invalidArgsError("offset must be non-negative")
+		}
+		offset = *payload.Offset
+	}
+	limit := DefaultListLimit
+	if payload.Limit != nil {
+		if *payload.Limit < 1 || *payload.Limit > MaxListLimit {
+			return FileListArgs{}, invalidArgsError("limit must be between 1 and %d", MaxListLimit)
+		}
+		limit = *payload.Limit
+	}
+	return FileListArgs{
+		SkillID: strings.TrimSpace(*payload.SkillID),
+		Prefix:  prefix,
+		Offset:  offset,
+		Limit:   limit,
+	}, nil
 }
 
 // fileReadArgPayload mirrors FileReadArgs with pointer offset/limit so an
@@ -428,7 +637,7 @@ func availableFilesHint(files []string) string {
 	}
 	if len(files) > maxAvailableFilesHint {
 		shown := files[:maxAvailableFilesHint]
-		return fmt.Sprintf("available readable files: %s (+%d more)", strings.Join(shown, ", "), len(files)-len(shown))
+		return fmt.Sprintf("available readable files: %s (+%d more; use skill.file.list to browse all files)", strings.Join(shown, ", "), len(files)-len(shown))
 	}
 	return "available readable files: " + strings.Join(files, ", ")
 }

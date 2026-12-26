@@ -60,6 +60,20 @@ const SKILL_READ_TOOL: ToolSpec = {
   approval: "none",
 };
 
+const SKILL_LIST_TOOL: ToolSpec = {
+  name: "skill.file.list",
+  version: 1,
+  description: "List readable files of a pinned skill version",
+  input_schema: {
+    type: "object",
+    properties: { skill_id: { type: "string" }, prefix: { type: "string" } },
+    required: ["skill_id"],
+  },
+  output_schema: null,
+  write: false,
+  approval: "none",
+};
+
 interface ToolSetup {
   runId: string;
   sessionId: string;
@@ -1173,6 +1187,65 @@ test("tool runtime preserves long available-files error hints up to 2400 chars",
     const res = await bridge.toolAdvance(setup.lease, "tb_hint", 0);
     assert.equal(res.results[0]?.status, "error");
     assert.equal(res.results[0]?.error?.message, longHint);
+  } finally {
+    await env.close();
+  }
+});
+
+test("skill.file.list shares pin gate and budget, and ok JSON results expose read_calls_used/limit/remaining", async () => {
+  const env = await createTestEnv();
+  try {
+    const fake = createFakePlatform({
+      async toolsInvoke(input) {
+        return {
+          status: "ok" as const,
+          content: [
+            {
+              kind: "json" as const,
+              text: JSON.stringify(
+                input.toolName === "skill.file.list"
+                  ? { skill_id: "skill-a", version_id: input.skillVersionId, total_files: 1, files: [{ path: "SKILL.md", runes: 5 }] }
+                  : { skill_id: "skill-a", version_id: input.skillVersionId, path: "SKILL.md", content: "hello" },
+              ),
+            },
+          ],
+        };
+      },
+    });
+    const setup = await setupToolRun(env, [SKILL_LIST_TOOL, SKILL_READ_TOOL], {
+      delegation: "deleg-skill-list-budget",
+      skillIdsJson: JSON.stringify(["skill-a"]),
+      skillVersionsJson: JSON.stringify({ "skill-a": "ver-a-1" }),
+    });
+    const { bridge } = bridgeFor(env, setup, fake.platform, { maxReadCallsPerRun: 2 });
+    await bridge.snapshot(setup.lease);
+
+    await bridge.toolBatch(setup.lease, "tb_l1", "ms_l1", [
+      { call_id: "l1", name: "skill.file.list", args: { skill_id: "skill-a", prefix: "" } },
+    ]);
+    const listRes = await bridge.toolAdvance(setup.lease, "tb_l1", 0);
+    assert.equal(listRes.results[0]?.status, "ok");
+    const listPayload = JSON.parse(listRes.results[0]!.content![0]!.text!) as Record<string, unknown>;
+    assert.equal(listPayload["read_calls_used"], 1);
+    assert.equal(listPayload["read_calls_limit"], 2);
+    assert.equal(listPayload["read_calls_remaining"], 1);
+    assert.equal(fake.calls.toolsInvoke[0]?.skillVersionId, "ver-a-1");
+
+    await bridge.toolBatch(setup.lease, "tb_r1", "ms_r1", [
+      { call_id: "r1", name: "skill.file.read", args: { skill_id: "skill-a", path: "SKILL.md" } },
+    ]);
+    const readRes = await bridge.toolAdvance(setup.lease, "tb_r1", 0);
+    const readPayload = JSON.parse(readRes.results[0]!.content![0]!.text!) as Record<string, unknown>;
+    assert.equal(readPayload["read_calls_used"], 2);
+    assert.equal(readPayload["read_calls_limit"], 2);
+    assert.equal(readPayload["read_calls_remaining"], 0);
+
+    await bridge.toolBatch(setup.lease, "tb_l2", "ms_l2", [
+      { call_id: "l2", name: "skill.file.list", args: { skill_id: "skill-a" } },
+    ]);
+    const blocked = await bridge.toolAdvance(setup.lease, "tb_l2", 0);
+    assert.equal(blocked.results[0]?.status, "error");
+    assert.match(blocked.results[0]?.error?.message ?? "", /read_calls_used=2 limit=2 remaining=0/);
   } finally {
     await env.close();
   }

@@ -502,6 +502,18 @@ func TestSkillsRemoteZipValidationErrors(t *testing.T) {
 		if got.Slug != "demo-slug" || got.VersionLabel != "v2" {
 			t.Fatalf("unexpected built package: %+v", got)
 		}
+
+		// When caller passes empty or default 1.0.0, frontmatter version wins.
+		verMD := "---\nname: \"Versioned Skill\"\nversion: \"3.3.1\"\n---\nBody."
+		gotVer := buildRemoteSkillPackage([]skillsapi.SkillFileInput{{Path: "SKILL.md", Content: verMD}}, verMD, "fallback", defaultRemoteVersionLabel)
+		if gotVer.VersionLabel != "3.3.1" {
+			t.Fatalf("frontmatter version = %q, want 3.3.1", gotVer.VersionLabel)
+		}
+		metaVerMD := "---\nname: \"Meta Version\"\nmetadata:\n  version: \"2.4.0\"\n---\nBody."
+		gotMetaVer := buildRemoteSkillPackage([]skillsapi.SkillFileInput{{Path: "SKILL.md", Content: metaVerMD}}, metaVerMD, "fallback", "")
+		if gotMetaVer.VersionLabel != "2.4.0" {
+			t.Fatalf("frontmatter version_label fallback = %q, want 2.4.0", gotMetaVer.VersionLabel)
+		}
 	})
 }
 

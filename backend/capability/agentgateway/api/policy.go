@@ -25,7 +25,7 @@ const (
 	MinMaxQueuePerUser     = 1
 	MaxMaxQueuePerUser     = 200
 
-	DefaultMaxTokensPerStep = 4096
+	DefaultMaxTokensPerStep = 16_384
 	MinMaxTokensPerStep     = 1
 	MaxMaxTokensPerStep     = 131_072
 

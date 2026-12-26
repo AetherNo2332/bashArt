@@ -246,11 +246,19 @@ func buildRemoteSkillPackage(files []skillsapi.SkillFileInput, entryContent, fal
 	if name == "" {
 		name = "imported-skill"
 	}
+	resolvedVersion := strings.TrimSpace(versionLabel)
+	metaVersion := strings.TrimSpace(meta.version)
+	if (resolvedVersion == "" || resolvedVersion == defaultRemoteVersionLabel) && metaVersion != "" && validateVersionLabel(metaVersion) == nil {
+		resolvedVersion = metaVersion
+	}
+	if resolvedVersion == "" {
+		resolvedVersion = defaultRemoteVersionLabel
+	}
 	return skillsapi.RemoteSkillPackage{
 		Name:         truncateRunes(name, maxRemoteNameRunes),
 		Summary:      truncateRunes(strings.TrimSpace(meta.summary), maxRemoteSummaryRunes),
 		Slug:         strings.TrimSpace(meta.slug),
-		VersionLabel: versionLabel,
+		VersionLabel: resolvedVersion,
 		Tags:         meta.tags,
 		Files:        files,
 	}
@@ -1045,6 +1053,7 @@ type parsedSkillMeta struct {
 	name    string
 	summary string
 	slug    string
+	version string
 	tags    []string
 }
 
@@ -1116,6 +1125,8 @@ func parseSkillFrontmatter(front string, out *parsedSkillMeta) {
 			out.summary = unquoteMetaValue(val)
 		case "slug":
 			out.slug = unquoteMetaValue(val)
+		case "version", "version_label":
+			out.version = unquoteMetaValue(val)
 		case "tags":
 			if val == "" {
 				inTagsList = true

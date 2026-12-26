@@ -37,7 +37,7 @@ func capabilityPolicySettingSpecs() []policysettingsapi.KeySpec {
 			Key:     agentgatewayapi.KeyAgentPolicy,
 			Kind:    "json",
 			Owner:   "agentgateway",
-			Default: json.RawMessage(`{"max_steps_per_turn":12,"max_tool_calls_per_step":8,"max_queue_per_session":10,"max_queue_per_user":20,"max_tokens_per_step":4096,"max_cost_microcredits":50000,"context_window":131072,"max_read_calls_per_run":20}`),
+			Default: json.RawMessage(`{"max_steps_per_turn":12,"max_tool_calls_per_step":8,"max_queue_per_session":10,"max_queue_per_user":20,"max_tokens_per_step":16384,"max_cost_microcredits":50000,"context_window":131072,"max_read_calls_per_run":20}`),
 			Validate: func(raw json.RawMessage) error {
 				trimmed := bytes.TrimSpace(raw)
 				if len(trimmed) == 0 || trimmed[0] != '{' {

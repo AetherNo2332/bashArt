@@ -114,12 +114,25 @@ func requireReadResult(t *testing.T, result toolapi.Result) FileReadResult {
 
 func TestProvider_ToolsContract(t *testing.T) {
 	specs := (&Provider{}).Tools()
-	if len(specs) != 1 {
-		t.Fatalf("Tools() = %d specs, want 1", len(specs))
+	if len(specs) != 2 {
+		t.Fatalf("Tools() = %d specs, want 2", len(specs))
 	}
 	spec := specs[0]
 	if spec.Name != toolapi.Name(ToolFileRead) || ToolFileRead != "skill.file.read" {
 		t.Fatalf("tool name = %q, want skill.file.read", spec.Name)
+	}
+	listSpec := specs[1]
+	if listSpec.Name != toolapi.Name(ToolFileList) || ToolFileList != "skill.file.list" {
+		t.Fatalf("list tool name = %q, want skill.file.list", listSpec.Name)
+	}
+	if listSpec.Version != 1 || listSpec.Write || listSpec.Approval != toolapi.ApprovalNone {
+		t.Fatalf("list spec version/write/approval = %d/%v/%v", listSpec.Version, listSpec.Write, listSpec.Approval)
+	}
+	if !reflect.DeepEqual(listSpec.Scopes, []string{"platform", "canvas", "drama", "drama_episode"}) {
+		t.Fatalf("list scopes = %v", listSpec.Scopes)
+	}
+	if !json.Valid(listSpec.InputSchema) || !json.Valid(listSpec.OutputSchema) {
+		t.Fatalf("list schemas are not valid JSON: %s / %s", listSpec.InputSchema, listSpec.OutputSchema)
 	}
 	if spec.Version != 1 || spec.Write || spec.Approval != toolapi.ApprovalNone {
 		t.Fatalf("spec version/write/approval = %d/%v/%v", spec.Version, spec.Write, spec.Approval)
@@ -484,7 +497,7 @@ func TestInvoke_AvailableHintIsBounded(t *testing.T) {
 	_, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "missing.md"}, "ver-1"))
 	te := requireToolAPIError(t, err, toolapi.ErrInvalid)
 	sort.Strings(nil)
-	if !strings.Contains(te.Message, "(+12 more)") {
+	if !strings.Contains(te.Message, "(+12 more; use skill.file.list to browse all files)") {
 		t.Fatalf("hint = %q, want bounded +12 more marker", te.Message)
 	}
 	if !strings.Contains(te.Message, "notes/00.txt") || strings.Contains(te.Message, "notes/59.txt") {
@@ -745,3 +758,113 @@ func TestInvoke_ReaderErrorClassification(t *testing.T) {
 		}
 	})
 }
+
+func TestInvoke_FileReadSoftNewlineSnapAndNextOffset(t *testing.T) {
+	line1 := strings.Repeat("甲", 18) + "\n"
+	line2 := strings.Repeat("乙", 18) + "\n"
+	line3 := strings.Repeat("丙", 10)
+	content := line1 + line2 + line3
+	provider, _, _ := newProviderFixture(t, []skillsapi.SkillPackageFile{
+		{Path: "long.md", Content: content},
+	})
+	res, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{
+		"skill_id": "sk-1", "path": "long.md", "offset": 0, "limit": 22,
+	}, "ver-1"))
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	page1 := requireReadResult(t, res)
+	if !page1.HasMore || page1.Content != line1 || page1.NextOffset != utf8.RuneCountInString(line1) {
+		t.Fatalf("page1 = %+v, want snapped at newline after line1 (%d runes)", page1, utf8.RuneCountInString(line1))
+	}
+	res2, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{
+		"skill_id": "sk-1", "path": "long.md", "offset": page1.NextOffset, "limit": 100,
+	}, "ver-1"))
+	if err != nil {
+		t.Fatalf("Invoke page2: %v", err)
+	}
+	page2 := requireReadResult(t, res2)
+	if page2.HasMore || page2.NextOffset != 0 || page2.Content != line2+line3 {
+		t.Fatalf("page2 = %+v", page2)
+	}
+	if page1.Content+page2.Content != content {
+		t.Fatalf("concatenated pages differ from content")
+	}
+}
+
+func TestInvoke_FileListPrefixPagingAndRunes(t *testing.T) {
+	provider, _, _ := newProviderFixture(t, []skillsapi.SkillPackageFile{
+		{Path: "SKILL.md", Content: "# 标题"},
+		{Path: "references/combat/01.md", Content: "甲乙丙"},
+		{Path: "references/combat/02.md", Content: "abcdef"},
+		{Path: "references/combat/03.md", Content: "x"},
+		{Path: "references/story/01.md", Content: "story"},
+		{Path: "assets/logo.png", Content: "\x89PNG"},
+		{Path: "credentials.json", Content: `{"k":"v"}`},
+	})
+	callList := func(args any, pin string) toolapi.Call {
+		raw, err := json.Marshal(args)
+		if err != nil {
+			t.Fatalf("marshal list args: %v", err)
+		}
+		return toolapi.Call{
+			Name:       ToolFileList,
+			Run:        toolapi.RunRef{RunID: "run-1", LeaseID: "lease-1", Surface: "agent", ScopeID: "platform"},
+			Caller:     toolapi.PrincipalView{UserID: "alice"},
+			Args:       raw,
+			VersionPin: pin,
+		}
+	}
+	decodeList := func(res toolapi.Result) FileListResult {
+		t.Helper()
+		var out FileListResult
+		if err := json.Unmarshal([]byte(res.Content[0].Text), &out); err != nil {
+			t.Fatalf("decode list %q: %v", res.Content[0].Text, err)
+		}
+		return out
+	}
+
+	res, err := provider.Invoke(context.Background(), callList(map[string]any{
+		"skill_id": "sk-1", "prefix": "references/combat", "limit": 2,
+	}, "ver-1"))
+	if err != nil {
+		t.Fatalf("list invoke: %v", err)
+	}
+	page1 := decodeList(res)
+	if page1.TotalFiles != 3 || !page1.HasMore || page1.NextOffset != 2 || page1.Prefix != "references/combat" {
+		t.Fatalf("page1 = %+v", page1)
+	}
+	want1 := []FileListEntry{{Path: "references/combat/01.md", Runes: 3}, {Path: "references/combat/02.md", Runes: 6}}
+	if !reflect.DeepEqual(page1.Files, want1) {
+		t.Fatalf("page1 files = %+v, want %+v", page1.Files, want1)
+	}
+
+	res2, err := provider.Invoke(context.Background(), callList(map[string]any{
+		"skill_id": "sk-1", "prefix": "references/combat", "offset": page1.NextOffset, "limit": 2,
+	}, "ver-1"))
+	if err != nil {
+		t.Fatalf("list page2 invoke: %v", err)
+	}
+	page2 := decodeList(res2)
+	if page2.TotalFiles != 3 || page2.HasMore || page2.NextOffset != 0 || len(page2.Files) != 1 || page2.Files[0].Path != "references/combat/03.md" {
+		t.Fatalf("page2 = %+v", page2)
+	}
+
+	// Unfiltered listing excludes binary and secret files.
+	allRes, err := provider.Invoke(context.Background(), callList(map[string]any{"skill_id": "sk-1"}, "ver-1"))
+	if err != nil {
+		t.Fatalf("list all: %v", err)
+	}
+	all := decodeList(allRes)
+	if all.TotalFiles != 5 || all.HasMore {
+		t.Fatalf("all = %+v, want 5 readable files", all)
+	}
+
+	// Invalid pin/args fail closed.
+	_, err = provider.Invoke(context.Background(), callList(map[string]any{"skill_id": "sk-1"}, ""))
+	requireToolAPIError(t, err, toolapi.ErrInvalid)
+	_, err = provider.Invoke(context.Background(), callList(map[string]any{"skill_id": "sk-1", "limit": MaxListLimit + 1}, "ver-1"))
+	requireToolAPIError(t, err, toolapi.ErrInvalid)
+}
+
+var _ toolapi.Provider = (*Provider)(nil)

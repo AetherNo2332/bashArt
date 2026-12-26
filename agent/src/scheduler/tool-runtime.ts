@@ -51,7 +51,7 @@ import type {
   PlatformToolResult,
 } from "../platform/index.js";
 import { bridgeErrorFromPlatform, bridgeErrorFromStore, isStopBridgeError } from "./error-mapping.js";
-import { DEFAULT_MAX_READ_CALLS_PER_RUN, SKILL_FILE_READ_TOOL } from "../agentcore/profile.js";
+import { DEFAULT_MAX_READ_CALLS_PER_RUN, isSkillVersionTool } from "../agentcore/profile.js";
 
 export { argsDigest, canonicalJson };
 
@@ -537,14 +537,14 @@ export class LocalToolRuntime implements ToolRuntime {
     const operationId = `${batchId}:${index}`;
     const idemKey = operationKeyFor(this.runId, operationId);
     const args = call.args ?? {};
-    const isSkillFileRead = call.name === SKILL_FILE_READ_TOOL;
+    const isSkillFileRead = isSkillVersionTool(call.name);
     const skillVersionId = isSkillFileRead ? this.frozenSkillVersion(args) : null;
     if (isSkillFileRead && skillVersionId === null) {
       // Model-correctable tool error: no crash, no dispatch, no budget charge.
       const detail =
         Object.keys(this.skillVersions).length === 0
-          ? "skill version is not available for this run; no skills are attached to this run, do not call skill.file.read again"
-          : "skill version is not available for this run; do not retry skill.file.read for this skill_id";
+          ? "skill version is not available for this run; no skills are attached to this run, do not call skill.file.read or skill.file.list again"
+          : "skill version is not available for this run; do not retry skill.file.read or skill.file.list for this skill_id";
       return {
         kind: "result",
         result: errorResult(call, "invalid", detail),
@@ -683,8 +683,12 @@ export class LocalToolRuntime implements ToolRuntime {
     }
 
     if (platformResult !== null) {
-      const result = platformResultToWire(call.call_id, platformResult);
+      let result = platformResultToWire(call.call_id, platformResult);
       if (platformResult.status === "ok") {
+        if (isSkillFileRead) {
+          const used = (await this.skillReadCallsUsed());
+          result = attachSkillReadBudget(result, used, this.maxReadCallsPerRun);
+        }
         await this.store.receipts.completeReceipt(this.ctx.guard, this.owner, idemKey, JSON.stringify(result));
       } else {
         await this.store.receipts.failReceipt(this.ctx.guard, this.owner, idemKey, JSON.stringify(result));
@@ -825,7 +829,7 @@ export class LocalToolRuntime implements ToolRuntime {
     const receipts = await this.store.receipts.listRunReceipts(this.owner, this.runId);
     let used = 0;
     for (const receipt of receipts) {
-      if (receipt.toolName === SKILL_FILE_READ_TOOL && receipt.status !== "failed") used += 1;
+      if (isSkillVersionTool(receipt.toolName) && receipt.status !== "failed") used += 1;
     }
     return used;
   }
@@ -866,6 +870,34 @@ function readBudgetExhaustedResult(call: ToolCall, used: number, limit: number):
     "invalid",
     `skill.file.read budget exhausted: read_calls_used=${used} limit=${limit} remaining=${remaining}. Do not call skill.file.read again in this run.`,
   );
+}
+
+function attachSkillReadBudget(result: ToolResult, used: number, limit: number): ToolResult {
+  if (!result.content || result.content.length === 0) return result;
+  const remaining = Math.max(0, limit - used);
+  let patched = false;
+  const content = result.content.map((part) => {
+    if (patched || part.kind !== "json" || typeof part.text !== "string") return part;
+    try {
+      const parsed = JSON.parse(part.text) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        patched = true;
+        return {
+          ...part,
+          text: JSON.stringify({
+            ...(parsed as Record<string, unknown>),
+            read_calls_used: used,
+            read_calls_limit: limit,
+            read_calls_remaining: remaining,
+          }),
+        };
+      }
+    } catch {
+      return part;
+    }
+    return part;
+  });
+  return patched ? { ...result, content } : result;
 }
 
 function platformResultToWire(callId: string, result: PlatformToolResult): ToolResult {

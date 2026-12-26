@@ -57,7 +57,7 @@ func TestAgentToolProviders_OfflineSchemaIncludesSkillFileReadAndStubsFailClosed
 	for _, spec := range catalog.Catalog() {
 		names = append(names, string(spec.Name))
 	}
-	wantNames := []string{"drama.episode.list", "drama.episode.read", "drama.shot.list", "drama.work.list", "skill.file.read"}
+	wantNames := []string{"drama.episode.list", "drama.episode.read", "drama.shot.list", "drama.work.list", "skill.file.list", "skill.file.read"}
 	if !reflect.DeepEqual(names, wantNames) {
 		t.Fatalf("offline catalog names = %v, want %v", names, wantNames)
 	}
@@ -77,8 +77,8 @@ func TestAgentToolProviders_OfflineSchemaIncludesSkillFileReadAndStubsFailClosed
 	if err != nil {
 		t.Fatalf("ExportAgentToolSchema: %v", err)
 	}
-	if count != 5 {
-		t.Fatalf("offline schema tool count = %d, want 5", count)
+	if count != 6 {
+		t.Fatalf("offline schema tool count = %d, want 6", count)
 	}
 	var decoded struct {
 		Tools []struct {
@@ -153,7 +153,7 @@ func TestAgentWorkerTools_SkillFileReadInvokePinAndReplay(t *testing.T) {
 	// Profile projects the resolved version_id and normalized file hint that
 	// the worker later pins.
 	wire := env.profile(agentWorkerTestOwner, "platform", "self")
-	if !wire.ScopeEnabled || len(wire.Tools) != 1 || wire.Tools[0].Name != skillsagent.ToolFileRead {
+	if !wire.ScopeEnabled || len(wire.Tools) != 2 || wire.Tools[0].Name != skillsagent.ToolFileList || wire.Tools[1].Name != skillsagent.ToolFileRead {
 		t.Fatalf("platform profile tools = %+v scope_enabled=%v", wire.Tools, wire.ScopeEnabled)
 	}
 	var profileRaw struct {
@@ -257,6 +257,28 @@ func TestAgentWorkerTools_SkillFileReadInvokePinAndReplay(t *testing.T) {
 	secondResult := decodeAgentWorkerResult(t, second)
 	if secondResult.Status != "ok" {
 		t.Fatalf("v2 read result = %+v body=%s", secondResult, second.Body.String())
+	}
+
+	// skill.file.list also requires the trusted pin and returns rune counts.
+	noPinList := agentWorkerInvokeBody(agentWorkerTestOwner, "op_skill_list_no_pin", skillsagent.ToolFileList)
+	noPinList["args"] = map[string]any{"skill_id": "sk-1"}
+	noPinList["scope"] = map[string]any{"type": "platform", "id": "self"}
+	requireAgentWorkerError(t, env.invoke(noPinList), http.StatusBadRequest, "invalid")
+
+	listBody := agentWorkerInvokeBody(agentWorkerTestOwner, "op_skill_list", skillsagent.ToolFileList)
+	listBody["args"] = map[string]any{"skill_id": "sk-1", "prefix": "refs/"}
+	listBody["scope"] = map[string]any{"type": "platform", "id": "self"}
+	listBody["skill_version_id"] = "ver-2"
+	listResult := decodeAgentWorkerResult(t, env.invoke(listBody))
+	if listResult.Status != "ok" || len(listResult.Content) != 1 || listResult.Content[0].Kind != "json" {
+		t.Fatalf("skill.file.list result = %+v", listResult)
+	}
+	var listed skillsagent.FileListResult
+	if err := json.Unmarshal([]byte(listResult.Content[0].Text), &listed); err != nil {
+		t.Fatalf("decode skill.file.list payload: %v", err)
+	}
+	if listed.TotalFiles != 1 || len(listed.Files) != 1 || listed.Files[0].Path != "refs/guide.md" || listed.Files[0].Runes != 4 {
+		t.Fatalf("skill.file.list payload = %+v", listed)
 	}
 	var readV2 skillsagent.FileReadResult
 	if err := json.Unmarshal([]byte(secondResult.Content[0].Text), &readV2); err != nil {

@@ -21,7 +21,7 @@ import { PROTOCOL_ID_RE, isPlainObject, isRecord, trimmed } from "./util.js";
 
 /** Default static Node profile system prompt (mirrors the old Go default definition). */
 export const DEFAULT_AGENT_SYSTEM_PROMPT =
-  "You are the bashArt agent. Use only the tools provided for the active scope.";
+  "You are the bashArt agent. Use only the tools provided for the active scope. If a skill references tools or external files unavailable in this scope, report the gap honestly and never claim side effects occurred.";
 
 /** Default per-step context token budget (mirrors the old Go assembly constant). */
 export const CONTEXT_TOKEN_BUDGET = 8192;
@@ -32,8 +32,13 @@ export const DEFAULT_SKILLS_PROMPT_MAX_CHARS = 16_000;
 /** Maximum characters one skill summary may occupy in the runtime skill index. */
 export const MAX_SKILL_SUMMARY_CHARS = 400;
 
-/** Tool that reads one file of an immutable, send-time pinned skill version. */
+/** Tools that read files or list manifests of an immutable, send-time pinned skill version. */
 export const SKILL_FILE_READ_TOOL = "skill.file.read";
+export const SKILL_FILE_LIST_TOOL = "skill.file.list";
+
+export function isSkillVersionTool(name: string): boolean {
+  return name === SKILL_FILE_READ_TOOL || name === SKILL_FILE_LIST_TOOL;
+}
 
 /** Default and hard bounds for the per-run skill.file.read call budget. */
 export const DEFAULT_MAX_READ_CALLS_PER_RUN = 20;
@@ -843,7 +848,7 @@ export function formatSkillsPromptSection(
   if (unique.length === 0) return "";
 
   const header =
-    `${SKILLS_BLOCK_OPEN}\nAvailable skills for this run. Before applying a skill, call \`skill.file.read\` with its \`skill_id\` and \`entry\` path to load its full SKILL.md instructions; skills grant no extra permissions.`;
+    `${SKILLS_BLOCK_OPEN}\nAvailable skills for this run. Before applying a skill, call \`skill.file.read\` with its \`skill_id\` and \`entry\` path to load its full SKILL.md instructions; use \`skill.file.list\` to browse files inside a skill. Skills grant no extra permissions.`;
   const close = `\n${SKILLS_BLOCK_CLOSE}`;
   const lines: string[] = [];
   for (const skill of unique) {
@@ -924,7 +929,7 @@ export function selectProfileTools(normalized: NormalizedProfile, options: Selec
     // Tools explicitly restricted to non-agent surfaces are not executable by
     // this worker; an empty surfaces declaration is scope-neutral.
     if (tool.surfaces.length > 0 && !tool.surfaces.includes("agent")) continue;
-    if (tool.name === SKILL_FILE_READ_TOOL && options.hasPinnedSkills === false) continue;
+    if (isSkillVersionTool(tool.name) && options.hasPinnedSkills === false) continue;
     selected.push(tool);
   }
   selected.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));

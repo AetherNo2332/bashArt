@@ -152,8 +152,8 @@ func TestAgentWorkerProfile_ToolCatalogParityWithOfflineSchema(t *testing.T) {
 	if err := json.Unmarshal(offlineBody, &offline); err != nil {
 		t.Fatalf("decode offline schema: %v", err)
 	}
-	if offlineCount != 5 || len(offline.Tools) != 5 {
-		t.Fatalf("offline schema tools = %d/%d, want 5", offlineCount, len(offline.Tools))
+	if offlineCount != 6 || len(offline.Tools) != 6 {
+		t.Fatalf("offline schema tools = %d/%d, want 6", offlineCount, len(offline.Tools))
 	}
 	offlineByName := map[string]int{}
 	for i, tool := range offline.Tools {
@@ -164,8 +164,8 @@ func TestAgentWorkerProfile_ToolCatalogParityWithOfflineSchema(t *testing.T) {
 	}
 
 	catalog := agentWorkerRealCatalog(t)
-	if got := len(catalog.Catalog()); got != 5 {
-		t.Fatalf("live catalog size = %d, want 5", got)
+	if got := len(catalog.Catalog()); got != 6 {
+		t.Fatalf("live catalog size = %d, want 6", got)
 	}
 	env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{catalog: catalog})
 
@@ -223,9 +223,9 @@ func TestAgentWorkerProfile_ToolCatalogParityWithOfflineSchema(t *testing.T) {
 			if !scopeAllowed {
 				t.Fatalf("tool %s scopes %v do not include requested scope %q", tool.Name, tool.Scopes, scope)
 			}
-			if tool.Name == "skill.file.read" {
+			if tool.Name == "skill.file.read" || tool.Name == "skill.file.list" {
 				if !reflect.DeepEqual(tool.Scopes, []string{"canvas", "drama", "drama_episode", "platform"}) {
-					t.Fatalf("skill.file.read scopes = %v, want explicit [canvas drama drama_episode platform]", tool.Scopes)
+					t.Fatalf("%s scopes = %v, want explicit [canvas drama drama_episode platform]", tool.Name, tool.Scopes)
 				}
 			} else if !reflect.DeepEqual(tool.Scopes, []string{"drama", "drama_episode"}) {
 				t.Fatalf("drama tool %s scopes = %v, want [drama drama_episode]", tool.Name, tool.Scopes)
@@ -235,20 +235,22 @@ func TestAgentWorkerProfile_ToolCatalogParityWithOfflineSchema(t *testing.T) {
 	}
 
 	dramaNames := []string{"drama.episode.list", "drama.episode.read", "drama.shot.list", "drama.work.list"}
-	dramaScopeNames := append(append([]string(nil), dramaNames...), "skill.file.read")
+	dramaScopeNames := append(append([]string(nil), dramaNames...), "skill.file.list", "skill.file.read")
 	sort.Strings(dramaNames)
 	sort.Strings(dramaScopeNames)
 
 	t.Run("asset_scope_discloses_no_drama_tools", func(t *testing.T) {
 		checkTools(t, "asset", nil)
 	})
-	t.Run("canvas_scope_discloses_only_skill_file_read", func(t *testing.T) {
-		checkTools(t, "canvas", []string{"skill.file.read"})
+	t.Run("canvas_scope_discloses_only_skill_file_tools", func(t *testing.T) {
+		checkTools(t, "canvas", []string{"skill.file.list", "skill.file.read"})
 	})
-	t.Run("platform_self_discloses_only_read_only_skill_file_read", func(t *testing.T) {
-		wire := checkTools(t, "platform", []string{"skill.file.read"})
-		if wire.Tools[0].Write {
-			t.Fatalf("platform disclosed a write tool: %+v", wire.Tools[0])
+	t.Run("platform_self_discloses_only_read_only_skill_file_tools", func(t *testing.T) {
+		wire := checkTools(t, "platform", []string{"skill.file.list", "skill.file.read"})
+		for _, tool := range wire.Tools {
+			if tool.Write {
+				t.Fatalf("platform disclosed a write tool: %+v", tool)
+			}
 		}
 	})
 	t.Run("drama_scope_is_exactly_all_four_tools", func(t *testing.T) {
@@ -276,7 +278,7 @@ func TestAgentWorkerProfile_ModelsLimitsAndOwnerState(t *testing.T) {
 		if !wire.OwnerActive || !wire.ScopeEnabled {
 			t.Fatalf("owner_active=%v scope_enabled=%v", wire.OwnerActive, wire.ScopeEnabled)
 		}
-		if want := (AgentWorkerLimits{MaxSteps: 12, MaxTokensPerStep: 4096, MaxCostMicrocredits: 50000, ContextWindow: 131072, MaxToolCallsPerStep: 8, MaxQueuePerSession: 10, MaxQueuePerUser: 20, MaxReadCallsPerRun: 20}); wire.Limits != want {
+		if want := (AgentWorkerLimits{MaxSteps: 12, MaxTokensPerStep: 16384, MaxCostMicrocredits: 50000, ContextWindow: 131072, MaxToolCallsPerStep: 8, MaxQueuePerSession: 10, MaxQueuePerUser: 20, MaxReadCallsPerRun: 20}); wire.Limits != want {
 			t.Fatalf("default limits = %+v, want %+v", wire.Limits, want)
 		}
 		if len(wire.Models) != 2 || wire.Models[0].ID != "model-a" || wire.Models[1].ID != "model-b" {
@@ -332,7 +334,7 @@ func TestAgentWorkerProfile_ModelsLimitsAndOwnerState(t *testing.T) {
 	t.Run("agent_policy_zero_and_out_of_range_fields_are_ignored", func(t *testing.T) {
 		env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{})
 		baseWant := AgentWorkerLimits{
-			MaxSteps: 12, MaxTokensPerStep: 4096, MaxCostMicrocredits: 50000, ContextWindow: 131072,
+			MaxSteps: 12, MaxTokensPerStep: 16384, MaxCostMicrocredits: 50000, ContextWindow: 131072,
 			MaxToolCallsPerStep: 8, MaxQueuePerSession: 10, MaxQueuePerUser: 20, MaxReadCallsPerRun: 20,
 		}
 		cases := []struct {
@@ -520,7 +522,7 @@ func TestNewAgentWorkerPlatform_ValidatesDeps(t *testing.T) {
 	if err != nil || handler == nil {
 		t.Fatalf("NewAgentWorkerPlatform valid: handler=%v err=%v", handler, err)
 	}
-	if handler.limits != (AgentWorkerLimits{MaxSteps: 12, MaxTokensPerStep: 4096, MaxCostMicrocredits: 50000, ContextWindow: 131072, MaxToolCallsPerStep: 8, MaxQueuePerSession: 10, MaxQueuePerUser: 20, MaxReadCallsPerRun: 20}) {
+	if handler.limits != (AgentWorkerLimits{MaxSteps: 12, MaxTokensPerStep: 16384, MaxCostMicrocredits: 50000, ContextWindow: 131072, MaxToolCallsPerStep: 8, MaxQueuePerSession: 10, MaxQueuePerUser: 20, MaxReadCallsPerRun: 20}) {
 		t.Fatalf("default limits = %+v", handler.limits)
 	}
 	if handler.definitionID != "platform.agent" || handler.definitionVersion != 1 {

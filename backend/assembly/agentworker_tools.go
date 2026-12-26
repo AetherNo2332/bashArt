@@ -296,7 +296,7 @@ func (h *AgentWorkerPlatform) serveAgentWorkerToolInvoke(w http.ResponseWriter, 
 	}
 	// Immutable-version tools require the trusted envelope pin; a missing pin
 	// fails closed before authorization, approval or the journal are touched.
-	if toolName == skillsagent.ToolFileRead && skillVersionID == "" {
+	if (toolName == skillsagent.ToolFileRead || toolName == skillsagent.ToolFileList) && skillVersionID == "" {
 		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "skill_version_id is required for this tool", false))
 		return
 	}
