@@ -975,9 +975,8 @@ test("skill.file.read budget: used/limit/remaining, non-fatal exhaustion, replay
     assert.equal(third.status, "complete", "the batch finishes; the run is not aborted");
     assert.equal(third.results[0]?.status, "error");
     assert.equal(third.results[0]?.error?.class, "invalid");
-    assert.match(third.results[0]?.error?.message ?? "", /read_calls_used=2/);
-    assert.match(third.results[0]?.error?.message ?? "", /limit=2/);
-    assert.match(third.results[0]?.error?.message ?? "", /remaining=0/);
+    assert.equal(third.results[0]?.error?.message, "budget exhausted");
+    assert.equal(third.results[0]?.calls, "2/2");
     assert.equal(fake.calls.toolsInvoke.length, 2);
     assert.equal((await env.store.runs.getRun("alice", setup.runId)).status, "running");
 
@@ -986,7 +985,8 @@ test("skill.file.read budget: used/limit/remaining, non-fatal exhaustion, replay
     assert.equal(replay.results[0]?.status, "ok");
     assert.equal(fake.calls.toolsInvoke.length, 2);
     const stillBlocked = await read(bridge, "tb_b4", "c4", "d.md");
-    assert.match(stillBlocked.results[0]?.error?.message ?? "", /read_calls_used=2 limit=2 remaining=0/);
+    assert.equal(stillBlocked.results[0]?.error?.message, "budget exhausted");
+    assert.equal(stillBlocked.results[0]?.calls, "2/2");
     assert.equal(fake.calls.toolsInvoke.length, 2);
 
     // A restarted bridge reads the same durable budget from the store.
@@ -1000,7 +1000,8 @@ test("skill.file.read budget: used/limit/remaining, non-fatal exhaustion, replay
     ]);
     const blockedAfterRestart = await restarted.toolAdvance(setup.lease, "tb_b5", 0);
     assert.equal(blockedAfterRestart.results[0]?.status, "error");
-    assert.match(blockedAfterRestart.results[0]?.error?.message ?? "", /read_calls_used=2 limit=2 remaining=0/);
+    assert.equal(blockedAfterRestart.results[0]?.error?.message, "budget exhausted");
+    assert.equal(blockedAfterRestart.results[0]?.calls, "2/2");
     assert.equal(fake.calls.toolsInvoke.length, 2);
     assert.equal((await env.store.runs.getRun("alice", setup.runId)).status, "running");
   } finally {
@@ -1066,7 +1067,8 @@ test("skill.file.read budget counts only durable non-failed receipts: failed rea
     const blocked = await bridge.toolAdvance(setup.lease, "tb_u2", 0);
     assert.equal(blocked.status, "complete");
     assert.equal(blocked.results[0]?.status, "error");
-    assert.match(blocked.results[0]?.error?.message ?? "", /read_calls_used=1 limit=1 remaining=0/);
+    assert.equal(blocked.results[0]?.error?.message, "budget exhausted");
+    assert.equal(blocked.results[0]?.calls, "1/1");
     assert.equal(fake.calls.toolsInvoke.length, 1);
     assert.equal((await env.store.runs.getRun("alice", setup.runId)).status, "running");
   } finally {
@@ -1159,18 +1161,16 @@ test("skill.file.read denied provider outcome does not consume the per-run budge
   }
 });
 
-test("tool runtime preserves compact available-files error hints up to 1024 chars", async () => {
+test("tool runtime clips error messages once at 512 chars and omits calls when quota is not low", async () => {
   const env = await createTestEnv();
   try {
-    const files = Array.from({ length: 12 }, (_, i) => `references/catalog/section-${String(i).padStart(2, "0")}/INDEX.md`);
-    const longHint = `file "references/missing.md" was not found in the pinned skill version; available readable files: ${files.join(", ")}`;
-    assert.ok(longHint.length > 400 && longHint.length < 1024);
+    const tooLong = `not found; ${"x".repeat(700)}`;
     const fake = createFakePlatform({
       async toolsInvoke() {
         return {
           status: "error" as const,
           content: [],
-          error: { class: "invalid", message: longHint, retryable: false },
+          error: { class: "invalid", message: tooLong, retryable: false },
         };
       },
     });
@@ -1179,21 +1179,21 @@ test("tool runtime preserves compact available-files error hints up to 1024 char
       skillIdsJson: JSON.stringify(["skill-a"]),
       skillVersionsJson: JSON.stringify({ "skill-a": "ver-a-1" }),
     });
-    const { bridge } = bridgeFor(env, setup, fake.platform);
+    const { bridge } = bridgeFor(env, setup, fake.platform, { maxReadCallsPerRun: 20 });
     await bridge.snapshot(setup.lease);
     await bridge.toolBatch(setup.lease, "tb_hint", "ms_hint", [
       { call_id: "h1", name: "skill.file.read", args: { skill_id: "skill-a", path: "references/missing.md" } },
     ]);
     const res = await bridge.toolAdvance(setup.lease, "tb_hint", 0);
     assert.equal(res.results[0]?.status, "error");
-    assert.ok(res.results[0]?.error?.message?.startsWith(longHint));
-    assert.match(res.results[0]?.error?.message ?? "", /\[0\/\d+ unbilled\]$/);
+    assert.ok((res.results[0]?.error?.message.length ?? 0) <= 512);
+    assert.equal(res.results[0]?.calls, undefined);
   } finally {
     await env.close();
   }
 });
 
-test("skill.file.list shares pin gate and budget, and ok JSON results expose read_calls_used/limit/remaining", async () => {
+test("skill.file.list shares pin gate and budget, leaving JSON body untouched and setting calls envelope when low", async () => {
   const env = await createTestEnv();
   try {
     const fake = createFakePlatform({
@@ -1226,27 +1226,26 @@ test("skill.file.list shares pin gate and budget, and ok JSON results expose rea
     ]);
     const listRes = await bridge.toolAdvance(setup.lease, "tb_l1", 0);
     assert.equal(listRes.results[0]?.status, "ok");
+    assert.equal(listRes.results[0]?.calls, "1/2");
     const listPayload = JSON.parse(listRes.results[0]!.content![0]!.text!) as Record<string, unknown>;
-    assert.equal(listPayload["read_calls_used"], 1);
-    assert.equal(listPayload["read_calls_limit"], 2);
-    assert.equal(listPayload["read_calls_remaining"], 1);
+    assert.equal("read_calls_used" in listPayload, false);
     assert.equal(fake.calls.toolsInvoke[0]?.skillVersionId, "ver-a-1");
 
     await bridge.toolBatch(setup.lease, "tb_r1", "ms_r1", [
       { call_id: "r1", name: "skill.file.read", args: { skill_id: "skill-a", path: "SKILL.md" } },
     ]);
     const readRes = await bridge.toolAdvance(setup.lease, "tb_r1", 0);
+    assert.equal(readRes.results[0]?.calls, "2/2");
     const readPayload = JSON.parse(readRes.results[0]!.content![0]!.text!) as Record<string, unknown>;
-    assert.equal(readPayload["read_calls_used"], 2);
-    assert.equal(readPayload["read_calls_limit"], 2);
-    assert.equal(readPayload["read_calls_remaining"], 0);
+    assert.equal("read_calls_used" in readPayload, false);
 
     await bridge.toolBatch(setup.lease, "tb_l2", "ms_l2", [
       { call_id: "l2", name: "skill.file.list", args: { skill_id: "skill-a" } },
     ]);
     const blocked = await bridge.toolAdvance(setup.lease, "tb_l2", 0);
     assert.equal(blocked.results[0]?.status, "error");
-    assert.match(blocked.results[0]?.error?.message ?? "", /read_calls_used=2 limit=2 remaining=0/);
+    assert.equal(blocked.results[0]?.error?.message, "budget exhausted");
+    assert.equal(blocked.results[0]?.calls, "2/2");
   } finally {
     await env.close();
   }

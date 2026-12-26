@@ -1285,9 +1285,7 @@ test("scheduler end-to-end: skill.file.read pins, budget exhaustion and non-fata
     }
     assert.equal(toolTexts[0]?.includes("CONTENT:SKILL.md"), true);
     assert.equal(toolTexts[1]?.includes("CONTENT:references/a.md"), true);
-    assert.equal(toolTexts[2]?.includes("read_calls_used=2"), true);
-    assert.equal(toolTexts[2]?.includes("limit=2"), true);
-    assert.equal(toolTexts[2]?.includes("remaining=0"), true);
+    assert.equal(toolTexts[2]?.includes("budget exhausted [2/2]"), true);
     assert.equal(
       fake.calls.modelStep[0]?.request.system?.includes("- Skill A (v1) [skill_id=skill-a, entry=SKILL.md]: READ_THE_FILES_SUMMARY"),
       true,

@@ -165,6 +165,8 @@ export interface ToolResult {
   content?: Array<{ kind: string; text?: string; ref?: string }>;
   error?: { class: string; message: string; retryable?: boolean };
   cost?: Array<{ unit: string; amount: number; ledger: string }>;
+  /** Compact run-level call counter (e.g. "16/20") emitted only when quota is low or exhausted. */
+  calls?: string;
 }
 
 export interface ToolAdvanceResult {

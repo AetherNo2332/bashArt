@@ -588,7 +588,7 @@ function validateFrameObject(m: Obj): void {
       int(m, "next_index", 0);
       for (const item of arr(m, "results")) {
         const r = objOf(item, "results[]");
-        verifyKeys(r, ["call_id", "status"], ["content", "error", "cost"]);
+        verifyKeys(r, ["call_id", "status"], ["content", "error", "cost", "calls"]);
         id(r, "call_id");
         enumOf(r, "status", ["ok", "error", "denied", "pending_approval"]);
         if ("content" in r) {
@@ -616,6 +616,7 @@ function validateFrameObject(m: Obj): void {
             str(c, "ledger");
           }
         }
+        if ("calls" in r) str(r, "calls");
       }
       if ("approval" in m) {
         const ap = objOf(m["approval"], "approval");

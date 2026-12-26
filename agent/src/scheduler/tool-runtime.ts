@@ -116,7 +116,8 @@ export function operationKeyFor(runId: string, operationId: string): string {
   return `op_${sha256Hex(`${runId}\u0000${operationId}`).slice(0, 32)}`;
 }
 
-const MAX_TOOL_ERROR_MESSAGE_CHARS = 1024;
+const MAX_TOOL_ERROR_MESSAGE_CHARS = 512;
+const SKILL_CALL_WARN_REMAINING = 5;
 
 function clip(value: string, max = 300): string {
   const flat = value.replace(/[\r\n\t]+/g, " ").trim();
@@ -686,21 +687,14 @@ export class LocalToolRuntime implements ToolRuntime {
       let result = platformResultToWire(call.call_id, platformResult);
       if (platformResult.status === "ok") {
         if (isSkillFileRead) {
-          const used = (await this.skillReadCallsUsed());
-          result = attachSkillReadBudget(result, used, this.maxReadCallsPerRun);
+          result = withSkillCalls(result, await this.skillReadCallsUsed(), this.maxReadCallsPerRun);
         }
         await this.store.receipts.completeReceipt(this.ctx.guard, this.owner, idemKey, JSON.stringify(result));
       } else {
         if (isSkillFileRead && result.error) {
           // The current receipt is still pending until failReceipt commits below.
           const usedExcludingCurrent = Math.max(0, (await this.skillReadCallsUsed()) - 1);
-          result = {
-            ...result,
-            error: {
-              ...result.error,
-              message: `${result.error.message} [${usedExcludingCurrent}/${this.maxReadCallsPerRun} unbilled]`,
-            },
-          };
+          result = withSkillCalls(result, usedExcludingCurrent, this.maxReadCallsPerRun);
         }
         await this.store.receipts.failReceipt(this.ctx.guard, this.owner, idemKey, JSON.stringify(result));
       }
@@ -863,7 +857,7 @@ function advanceResult(
 }
 
 function deniedResult(call: ToolCall, message: string): ToolResult {
-  return { call_id: call.call_id, status: "denied", error: { class: "denied", message: clip(message, 300) || "tool call was denied" } };
+  return { call_id: call.call_id, status: "denied", error: { class: "denied", message: clip(message, MAX_TOOL_ERROR_MESSAGE_CHARS) || "tool call was denied" } };
 }
 
 function errorResult(call: ToolCall, errorClass: string, message: string, retryable = false): ToolResult {
@@ -874,41 +868,14 @@ function errorResult(call: ToolCall, errorClass: string, message: string, retrya
   };
 }
 
-function readBudgetExhaustedResult(call: ToolCall, used: number, limit: number): ToolResult {
+function withSkillCalls(result: ToolResult, used: number, limit: number, force = false): ToolResult {
   const remaining = Math.max(0, limit - used);
-  return errorResult(
-    call,
-    "invalid",
-    `skill.file.read budget exhausted: read_calls_used=${used} limit=${limit} remaining=${remaining}. Do not call skill.file.read again in this run.`,
-  );
+  if (!force && remaining > SKILL_CALL_WARN_REMAINING) return result;
+  return { ...result, calls: `${used}/${limit}` };
 }
 
-function attachSkillReadBudget(result: ToolResult, used: number, limit: number): ToolResult {
-  if (!result.content || result.content.length === 0) return result;
-  const remaining = Math.max(0, limit - used);
-  let patched = false;
-  const content = result.content.map((part) => {
-    if (patched || part.kind !== "json" || typeof part.text !== "string") return part;
-    try {
-      const parsed = JSON.parse(part.text) as unknown;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        patched = true;
-        return {
-          ...part,
-          text: JSON.stringify({
-            ...(parsed as Record<string, unknown>),
-            read_calls_used: used,
-            read_calls_limit: limit,
-            read_calls_remaining: remaining,
-          }),
-        };
-      }
-    } catch {
-      return part;
-    }
-    return part;
-  });
-  return patched ? { ...result, content } : result;
+function readBudgetExhaustedResult(call: ToolCall, used: number, limit: number): ToolResult {
+  return withSkillCalls(errorResult(call, "invalid", "budget exhausted"), used, limit, true);
 }
 
 function platformResultToWire(callId: string, result: PlatformToolResult): ToolResult {

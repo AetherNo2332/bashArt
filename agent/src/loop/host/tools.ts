@@ -122,10 +122,15 @@ export function toolResultText(result: ToolResult): string {
       texts.push(JSON.stringify(part));
     }
   }
-  if (texts.length > 0) return texts.join("\n");
-  if (result.error) return result.error.message || "tool call failed";
-  if (result.status === "pending_approval") return "Tool call is awaiting approval.";
-  return "(empty tool result)";
+  const base =
+    texts.length > 0
+      ? texts.join("\n")
+      : result.error
+        ? result.error.message || "tool call failed"
+        : result.status === "pending_approval"
+          ? "Tool call is awaiting approval."
+          : "(empty tool result)";
+  return result.calls ? `${base} [${result.calls}]` : base;
 }
 
 /** Reason text for a call that was never dispatched because the batch stopped early. */

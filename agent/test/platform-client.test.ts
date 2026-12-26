@@ -774,9 +774,8 @@ test("toolsInvoke carries skill_version_id as a top-level envelope beside args, 
   }
 });
 
-test("toolsInvoke and toolsResult preserve tool error hints up to 1024 chars and clip beyond it", async () => {
-  const hint = `file "missing.md" was not found; available readable files: ${Array.from({ length: 12 }, (_, i) => `references/catalog/section-${String(i).padStart(2, "0")}/GUIDE.md`).join(", ")}; use skill.file.list to browse`;
-  assert.ok(hint.length > 450 && hint.length < 1024);
+test("toolsInvoke and toolsResult pass tool error messages through without transport clipping", async () => {
+  const hint = `file "missing.md" was not found; ${"x".repeat(600)}`;
   const server = await startFakeServer((req) => {
     if (req.url.endsWith("/tools/result")) {
       return {
@@ -786,9 +785,6 @@ test("toolsInvoke and toolsResult preserve tool error hints up to 1024 chars and
           result: { status: "error", content: [], error: { class: "invalid", message: hint, retryable: false } },
         },
       };
-    }
-    if (req.body && typeof req.body === "object" && (req.body as Record<string, unknown>)["idem_key"] === "op_too_long") {
-      return { body: { status: "error", content: [], error: { class: "invalid", message: "x".repeat(1500), retryable: false } } };
     }
     return { body: { status: "error", content: [], error: { class: "invalid", message: hint, retryable: false } } };
   });
@@ -808,21 +804,6 @@ test("toolsInvoke and toolsResult preserve tool error hints up to 1024 chars and
       delegation: DELEGATION,
     });
     assert.equal(invoked.error?.message, hint);
-
-    const clipped = await client.toolsInvoke({
-      ownerUserId: "alice",
-      runId: "run-1",
-      operationId: "tb_batch:1",
-      idemKey: "op_too_long",
-      control: { worker_id: "worker-1", lease_id: "task-1", fence: 7 },
-      toolName: "skill.file.read",
-      toolVersion: 1,
-      args: { skill_id: "s1", path: "missing.md" },
-      skillVersionId: "ver_1",
-      scope: SCOPE,
-      delegation: DELEGATION,
-    });
-    assert.ok((clipped.error?.message.length ?? 0) <= 1024);
 
     const lookedUp = await client.toolsResult({
       ownerUserId: "alice",
