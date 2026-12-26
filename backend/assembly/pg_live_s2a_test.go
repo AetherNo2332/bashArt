@@ -342,10 +342,10 @@ BEGIN RAISE EXCEPTION 's2a-pg-trigger-fail'; END; $$ LANGUAGE plpgsql`); err != 
 	}
 
 	// --- generation: immutable cache projection upsert (ON CONFLICT) ---
-	if err := genStore.Put(ctx, generationapi.CachedProfile{ID: "pg-p1", Capability: "video", CapabilityVersion: 1, SpecJSON: `{"operations":["text_to_video"]}`, CreatedAt: now}); err != nil {
+	if err := genStore.Put(ctx, generationapi.CachedProfile{ID: "pg-p1", Capability: "video", CapabilityVersion: 1, Spec: generationapi.CapabilitySpec{Capability: "video", Operations: []string{"text_to_video"}}, CreatedAt: now}); err != nil {
 		t.Fatalf("put profile 1: %v", err)
 	}
-	if err := genStore.Put(ctx, generationapi.CachedProfile{ID: "pg-p2", Capability: "video", CapabilityVersion: 2, SpecJSON: `{"operations":["image_to_video"]}`, CreatedAt: now.Add(time.Second)}); err != nil {
+	if err := genStore.Put(ctx, generationapi.CachedProfile{ID: "pg-p2", Capability: "video", CapabilityVersion: 2, Spec: generationapi.CapabilitySpec{Capability: "video", Operations: []string{"image_to_video"}}, CreatedAt: now.Add(time.Second)}); err != nil {
 		t.Fatalf("put profile 2: %v", err)
 	}
 	if got, err := genStore.Get(ctx, "video", 1); err != nil || got.ID != "pg-p1" {
@@ -357,13 +357,13 @@ BEGIN RAISE EXCEPTION 's2a-pg-trigger-fail'; END; $$ LANGUAGE plpgsql`); err != 
 	if _, err := genStore.Get(ctx, "image", 1); !errors.Is(err, generationapi.ErrCacheMiss) {
 		t.Fatalf("missing profile = %v, want ErrCacheMiss", err)
 	}
-	if err := genStore.Put(ctx, generationapi.CachedProfile{ID: "pg-p1-new", Capability: "video", CapabilityVersion: 1, SpecJSON: `{"operations":["reference_to_video"]}`, CreatedAt: now.Add(2 * time.Second)}); err != nil {
+	if err := genStore.Put(ctx, generationapi.CachedProfile{ID: "pg-p1-new", Capability: "video", CapabilityVersion: 1, Spec: generationapi.CapabilitySpec{Capability: "video", Operations: []string{"reference_to_video"}}, CreatedAt: now.Add(2 * time.Second)}); err != nil {
 		t.Fatalf("upsert profile: %v", err)
 	}
 	if got := s2aPGCount(t, db, `SELECT COUNT(*) FROM generation_capability_cache WHERE capability='video' AND capability_version=1`); got != 1 {
 		t.Fatalf("cache rows for one version = %d, want 1", got)
 	}
-	if got, _ := genStore.Get(ctx, "video", 1); got.SpecJSON != `{"operations":["reference_to_video"]}` {
+	if got, _ := genStore.Get(ctx, "video", 1); len(got.Spec.Operations) != 1 || got.Spec.Operations[0] != "reference_to_video" {
 		t.Fatalf("profile upsert did not update projection: %+v", got)
 	}
 

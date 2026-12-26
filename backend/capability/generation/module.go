@@ -85,6 +85,13 @@ func (m *Module) ShouldCreate(state api.PollState) bool { return m.polling.Shoul
 
 var _ api.Engine = (*Module)(nil)
 
+// specIsEmpty reports whether the cached profile spec carries no declared
+// capability facts.
+func specIsEmpty(spec api.CapabilitySpec) bool {
+	return spec.Capability == "" && len(spec.Operations) == 0 && len(spec.Inputs) == 0 &&
+		len(spec.Options) == 0 && len(spec.Resolutions) == 0
+}
+
 // CacheProfile persists one immutable capability profile copy when the
 // composition root wired the optional cache port.
 func (m *Module) CacheProfile(ctx context.Context, profile api.CachedProfile) error {
@@ -92,8 +99,8 @@ func (m *Module) CacheProfile(ctx context.Context, profile api.CachedProfile) er
 		return fmt.Errorf("%w: profile cache is not wired", api.ErrCapabilityUnavailable)
 	}
 	profile.Capability = strings.ToLower(strings.TrimSpace(profile.Capability))
-	if profile.ID == "" || profile.Capability == "" || strings.TrimSpace(profile.SpecJSON) == "" {
-		return fmt.Errorf("%w: cached profile needs id, capability and spec_json", api.ErrInvalidRequest)
+	if profile.ID == "" || profile.Capability == "" || specIsEmpty(profile.Spec) {
+		return fmt.Errorf("%w: cached profile needs id, capability and spec", api.ErrInvalidRequest)
 	}
 	return m.cache.Put(ctx, profile)
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -35,14 +36,17 @@ func TestStore_ProfileCacheRoundTripAndUniqueVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	if err := s.Put(ctx, api.CachedProfile{ID: "p1", Capability: "video", CapabilityVersion: 1, SpecJSON: `{"operations":["text_to_video"]}`, CreatedAt: now}); err != nil {
+	spec := func(operations ...string) api.CapabilitySpec {
+		return api.CapabilitySpec{Capability: "video", Operations: operations}
+	}
+	if err := s.Put(ctx, api.CachedProfile{ID: "p1", Capability: "video", CapabilityVersion: 1, Spec: spec("text_to_video"), CreatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Put(ctx, api.CachedProfile{ID: "p2", Capability: "video", CapabilityVersion: 2, SpecJSON: `{"operations":["image_to_video"]}`, CreatedAt: now.Add(time.Second)}); err != nil {
+	if err := s.Put(ctx, api.CachedProfile{ID: "p2", Capability: "video", CapabilityVersion: 2, Spec: spec("image_to_video"), CreatedAt: now.Add(time.Second)}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.Get(ctx, "video", 1)
-	if err != nil || got.ID != "p1" || got.SpecJSON == "" {
+	if err != nil || got.ID != "p1" || len(got.Spec.Operations) == 0 {
 		t.Fatalf("get = %+v err=%v", got, err)
 	}
 	latest, err := s.Latest(ctx, "video")
@@ -54,7 +58,7 @@ func TestStore_ProfileCacheRoundTripAndUniqueVersion(t *testing.T) {
 	}
 	// A replay for the same (capability, version) updates the cached projection
 	// instead of creating a second row.
-	if err := s.Put(ctx, api.CachedProfile{ID: "p1-new", Capability: "video", CapabilityVersion: 1, SpecJSON: `{"operations":["reference_to_video"]}`, CreatedAt: now.Add(2 * time.Second)}); err != nil {
+	if err := s.Put(ctx, api.CachedProfile{ID: "p1-new", Capability: "video", CapabilityVersion: 1, Spec: spec("reference_to_video"), CreatedAt: now.Add(2 * time.Second)}); err != nil {
 		t.Fatal(err)
 	}
 	var count int
@@ -62,7 +66,7 @@ func TestStore_ProfileCacheRoundTripAndUniqueVersion(t *testing.T) {
 		t.Fatalf("duplicate cache version: count=%d err=%v", count, err)
 	}
 	got, _ = s.Get(ctx, "video", 1)
-	if got.SpecJSON != `{"operations":["reference_to_video"]}` {
+	if !reflect.DeepEqual(got.Spec.Operations, []string{"reference_to_video"}) {
 		t.Fatalf("replay did not update projection: %+v", got)
 	}
 }

@@ -116,11 +116,11 @@ type PollObservation struct {
 // CachedProfile is one immutable capability-profile projection persisted by a
 // consumer. It is not a task snapshot and contains no credentials.
 type CachedProfile struct {
-	ID                string    `json:"id"`
-	Capability        string    `json:"capability"`
-	CapabilityVersion int64     `json:"capability_version"`
-	SpecJSON          string    `json:"spec_json"`
-	CreatedAt         time.Time `json:"created_at"`
+	ID                string         `json:"id"`
+	Capability        string         `json:"capability"`
+	CapabilityVersion int64          `json:"capability_version"`
+	Spec              CapabilitySpec `json:"spec"`
+	CreatedAt         time.Time      `json:"created_at"`
 }
 
 // ProfileCache is the optional persistence port for immutable profile copies.
