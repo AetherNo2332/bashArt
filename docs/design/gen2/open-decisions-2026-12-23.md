@@ -740,6 +740,7 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 - **关联提交**：`f59bed513`（billing 契约 + 上限常量 + 边界校验）。
 - **裁定（2026-12-27，用户拍板）**：**C** —— 登记 `billing wallet → pricing` 的 DAG 边（`backend/scripts/arch/dag.txt`），wallet 复用 `pricing` 已导出的边界校验（`CheckNonNegativeMicrocredits` / `CheckSignedMicrocredits`），删本包重复实现；不在 `api/` 导出函数、不新建 `foundation` 包。裁定正文见 `debt-rulings-2026-12-21.md` §7（2026-12-27 拍板段）；施工见波 2 槽 3（wallet 侧去重）与槽 4（DAG 边）；`admin-handoff-2026-12-24.md` H-FOLLOW-13 状态随裁定移交施工。
 - **结项条件（裁定后）**：DAG 边登记 + wallet 重复校验删除 + `go test ./capability/billing/... -count=1` 与 `go run ./scripts/arch --quiet` 绿。
+- **施工收口（2026-12-27 波 2）**：槽 3 `a8c34bc73` 删 wallet 重复校验改调 `pricing.CheckNonNegativeMicrocredits` / `CheckSignedMicrocredits`（`billing/wallet/internal/logic.go:282-283,297`）；槽 4 `b189c5a31` 加 `dag.txt:30` `billing wallet pricing`；`go test ./capability/billing/... -count=1`、`go run ./scripts/arch --quiet`（0 findings）、`--decl` 全绿。本条结项。
 
 ## OD-2026-12-23-20 · 波 1 施工回报：`runtime_policy` 退场后策略键「只登记不执行」的残余口径（R-06）——已裁定（2026-12-27）· 按口径 C 执行
 
@@ -758,6 +759,7 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 - **关联提交**：`7ce653664`（`runtime-policy-allowlist.txt` 清空）；`open-decisions-2026-12-23.md` OD-13 已结项记录。
 - **裁定（2026-12-27，用户拍板）**：**C 逐键裁** —— identity `email_code_per_hour` / `login_ip_per_ten_minutes` 按已有执行点测试转已收口（`backend/capability/identity/rate_policy_test.go:117,189`）；task `active_task_limit` 与 assets 运行时消费先复核执行点后分别定；只登记不执行者在目录 / 注释显式标注「只登记不执行」。裁定正文见 `debt-rulings-2026-12-21.md` §7；施工见波 2 槽 1（identity 证据）/ 槽 2（task 复核）+ 集成面（assets 复核）。
 - **结项条件（裁定后）**：identity 两键记录已收口；task / assets 执行点复核结论落账；只登记不执行项获标注。
+- **施工 / 复核收口（2026-12-27 波 2）**：三键逐键复核完毕，均有真实执行点，无「只登记不执行」项——identity `email_code_per_hour`（`identity/module.go:599,634`）、`login_ip_per_ten_minutes`（`module.go:520,715`），测试 `rate_policy_test.go:122,161,193,229`；task `active_task_limit`（`task/intake/intake.go:147,299-313`，`store/store.go:868` `ActiveCount`，测试 `intake_test.go:499,519,556,599`）；assets 运行时消费（`assembly/slice1.go:846,878-913` `StorageTuning`、`assembly/maintenance.go:405-423` recycle-bin retention、`assets/access/access.go:76-81,114` TTL 默认回落）。状态回写 `admin-handoff-2026-12-24.md` H-FOLLOW-12；本条结项。
 
 ## OD-2026-12-23-21 · OPT-I-06 声明式路由表 + assembly 薄包装（R-01）——已裁定（2026-12-27）· 不立项，只登记债务
 
