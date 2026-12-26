@@ -115,6 +115,31 @@ func (m *Module) projectCallLogs(ctx context.Context, entries []api.ApiCallLog, 
 	return entries, nil
 }
 
+// projectAnalyticsUserNames fills UserDisplayName on the analytics user rows
+// in one batch read, mirroring projectCallLogs failure semantics: a nil
+// optional port leaves every display name empty; a non-nil port error
+// propagates to the caller; a user without a resolved name stays empty and no
+// name is fabricated.
+func (m *Module) projectAnalyticsUserNames(ctx context.Context, users []api.CallLogUserStat) error {
+	if len(users) == 0 || m.userNames == nil {
+		return nil
+	}
+	rawIDs := make([]string, 0, len(users))
+	for _, user := range users {
+		rawIDs = append(rawIDs, user.UserID)
+	}
+	names, err := m.userNames.DisplayNamesByIDs(ctx, dedupNonEmpty(rawIDs))
+	if err != nil {
+		return err
+	}
+	for i := range users {
+		if name := names[users[i].UserID]; name != "" {
+			users[i].UserDisplayName = name
+		}
+	}
+	return nil
+}
+
 // channelNamesByIDs reads the local channel display names through the narrow
 // store extension. A store that does not implement the extension (the existing
 // in-memory fakes) yields an empty map rather than a failure.

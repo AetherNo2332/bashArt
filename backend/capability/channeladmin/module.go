@@ -724,7 +724,14 @@ func (m *Module) CallLogAnalytics(ctx context.Context, filter api.CallLogFilter)
 		return api.CallLogAnalytics{}, err
 	}
 	filter.From, filter.To = from, to
-	return store.CallLogAnalytics(ctx, filter)
+	out, err := store.CallLogAnalytics(ctx, filter)
+	if err != nil {
+		return api.CallLogAnalytics{}, err
+	}
+	if err := m.projectAnalyticsUserNames(ctx, out.Users); err != nil {
+		return api.CallLogAnalytics{}, err
+	}
+	return out, nil
 }
 
 // ExportChannels builds a credential-free portable envelope for the selected

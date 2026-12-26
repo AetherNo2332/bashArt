@@ -80,6 +80,9 @@ type CallLogUserStat struct {
 	SuccessRate *float64  `json:"success_rate"`
 	LastSeenAt  time.Time `json:"last_seen_at"`
 	TopModels   []string  `json:"top_models"`
+	// UserDisplayName is the read-time display name projected through the
+	// optional UserNames port; empty (omitted) when unknown or unwired.
+	UserDisplayName string `json:"user_display_name,omitempty"`
 }
 
 // CallLogFailureStat aggregates one failure (model, capability, errorType,

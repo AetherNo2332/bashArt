@@ -49,13 +49,23 @@ func TestAnalyticsDTOTags(t *testing.T) {
 		}
 	}
 
-	user := CallLogUserStat{UserID: "u1", TopModels: []string{"m1"}}
+	user := CallLogUserStat{UserID: "u1", TopModels: []string{"m1"}, UserDisplayName: "Alice"}
 	userRaw, err := json.Marshal(user)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !containsKey(string(userRaw), "top_models") {
-		t.Fatalf("user stat JSON missing top_models: %s", userRaw)
+	for _, key := range []string{"top_models", "user_display_name"} {
+		if !containsKey(string(userRaw), key) {
+			t.Fatalf("user stat JSON missing %s: %s", key, userRaw)
+		}
+	}
+
+	unnamedRaw, err := json.Marshal(CallLogUserStat{UserID: "u2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if containsKey(string(unnamedRaw), "user_display_name") {
+		t.Fatalf("empty user_display_name must be omitted: %s", unnamedRaw)
 	}
 }
 
