@@ -79,7 +79,7 @@ export function SettingsNav(props: {
       aria-label={t('account.nav.label')}
       className={cn(
         'flex shrink-0 gap-4 overflow-x-auto pb-2',
-        'md:sticky md:top-20 md:w-52 md:flex-col md:gap-5 md:self-start md:overflow-x-visible md:pb-0',
+        'md:sticky md:top-6 md:w-52 md:flex-col md:gap-5 md:self-start md:overflow-x-visible md:pb-0',
       )}
     >
       {SECTION_GROUPS.map((group) => {
