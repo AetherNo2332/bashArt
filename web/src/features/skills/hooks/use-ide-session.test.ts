@@ -958,4 +958,32 @@ describe('useIdeSession 历史版本预览与回滚', () => {
       await secondView.unmount()
     }
   })
+
+  test('普通保存成功后刷新历史版本列表而不覆盖 baseRevision 或在途草稿', async () => {
+    let detailCalls = 0
+    const harness = buildPorts({
+      getSkillDetail: async () => {
+        detailCalls += 1
+        return makeDetail({
+          versions: detailCalls > 1 ? [V4, V3_CURRENT, V2, V1] : [V3_CURRENT, V2, V1],
+        })
+      },
+      saveSkillFiles: async () => ({ revision: 'ver-4', conflict: false }),
+    })
+    const view = await renderSession(harness.ports)
+    try {
+      expect(view.ide.versions.map((v) => v.id)).toEqual(['ver-3', 'ver-2', 'ver-1'])
+      view.act(() => view.ide.updateContent('SKILL.md', '# Updated'))
+      await view.act(async () => {
+        expect(await view.ide.save()).toBe(true)
+      })
+      await view.flush()
+      expect(view.ide.currentVersionId).toBe('ver-4')
+      expect(view.ide.versions.map((v) => v.id)).toEqual(['ver-4', 'ver-3', 'ver-2', 'ver-1'])
+      expect(view.ide.activeContent).toBe('# Updated')
+      expect(detailCalls).toBe(2)
+    } finally {
+      await view.unmount()
+    }
+  })
 })

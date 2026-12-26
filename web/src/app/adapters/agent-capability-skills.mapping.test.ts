@@ -89,6 +89,87 @@ describe('createAgentCapabilityPorts listSkills 技能目录映射', () => {
     expect(items[1]?.category).toBe('')
   })
 
+  test('经 getCuration / listCategories 将分类 UUID 解析为可读名，无法解析的 UUID 置空不泄漏', async () => {
+    const curationCatId = '11111111-1111-4111-8111-111111111111'
+    const personalCatId = '22222222-2222-4222-8222-222222222222'
+    const unknownCatId = '33333333-3333-4333-8333-333333333333'
+    const skills = {
+      async resolveSkills(): Promise<ResolvedSkillsSnapshotDTO> {
+        return {
+          scope: 'platform',
+          items: [
+            {
+              skillId: 's-curation',
+              slug: 's-curation',
+              name: 'Curation Skill',
+              summary: 'Curated',
+              categoryId: curationCatId,
+              scope: 'marketplace',
+              source: 'user',
+              versionId: 'v1',
+              versionLabel: 'v1',
+              entryPath: 'SKILL.md',
+              instructions: 'a',
+              bytes: 1,
+              estimatedTokens: 1,
+              sortOrder: 0,
+            },
+            {
+              skillId: 's-personal',
+              slug: 's-personal',
+              name: 'Personal Skill',
+              summary: 'Personal',
+              categoryId: personalCatId,
+              scope: 'user',
+              source: 'user',
+              versionId: 'v1',
+              versionLabel: 'v1',
+              entryPath: 'SKILL.md',
+              instructions: 'b',
+              bytes: 1,
+              estimatedTokens: 1,
+              sortOrder: 1,
+            },
+            {
+              skillId: 's-unknown',
+              slug: 's-unknown',
+              name: 'Unknown Cat Skill',
+              summary: 'Other user category',
+              categoryId: unknownCatId,
+              scope: 'user',
+              source: 'user',
+              versionId: 'v1',
+              versionLabel: 'v1',
+              entryPath: 'SKILL.md',
+              instructions: 'c',
+              bytes: 1,
+              estimatedTokens: 1,
+              sortOrder: 2,
+            },
+          ],
+          totalBytes: 3,
+          estimatedTokens: 3,
+        }
+      },
+      async getCuration() {
+        return {
+          revision: 1,
+          roots: [],
+          categories: [{ id: curationCatId, rootTag: 'writing', name: '平台写作', sortOrder: 0, enabled: true }],
+          assignments: [],
+          updatedBy: '',
+          updatedAt: '',
+        }
+      },
+      async listCategories() {
+        return [{ id: personalCatId, userId: 'u1', name: '我的分镜', sortOrder: 0, createdAt: '', updatedAt: '' }]
+      },
+    }
+    const ports = createAgentCapabilityPorts({} as AgentManagementPort, { accountScope: 'u1', skills })
+    const items = await ports.transport.listSkills({ kind: 'platform', id: 'self' })
+    expect(items.map((item) => item.category)).toEqual(['平台写作', '我的分镜', ''])
+  })
+
   test('未注入 skills 端口时沿用 fallback 空目录，不伪造技能正文', async () => {
     const ports = createAgentCapabilityPorts({} as AgentManagementPort, { accountScope: 'u1' })
     expect(await ports.transport.listSkills({ kind: 'platform', id: 'self' })).toEqual([])

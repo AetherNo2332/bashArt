@@ -455,6 +455,13 @@ export function useIdeSession(ports: SkillsPorts, skillId: string): IdeSession {
       setCurrentVersionId(result.revision)
       setDoc((prev) => applySaveSuccess(prev, submittedFiles, submittedDirty))
       setConflict((prev) => settleSubmit(prev, true))
+      // 刷新历史版本清单；绝不用 detail 覆盖 baseRevision 或当前编辑草稿。
+      void ports
+        .getSkillDetail(skillId)
+        .then((detail) => {
+          if (sessionGenRef.current === gen && detail !== null) setVersions(detail.versions)
+        })
+        .catch(() => undefined)
       return true
     } catch {
       if (sessionGenRef.current !== gen) return false

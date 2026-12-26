@@ -14,7 +14,7 @@ import type {
   AgentSessionMessageToolCallDTO,
   AgentSessionTraceDTO,
 } from '@/capabilities/agent'
-import type { SkillsCatalogPort } from '@/capabilities/skills'
+import type { SkillsCatalogPort, SkillsLibraryPort } from '@/capabilities/skills'
 import {
   createUnavailableAgentPorts,
   isTerminalRunStatus,
@@ -61,7 +61,8 @@ import {
  * - 待发队列：读取 / CAS 暂停恢复插队 / 编辑 / 撤回（Node `/agent/sessions/{sid}/queue` 合同）；
  * - 模型目录：公共 `GET /api/models`（经能力包 `AgentPublicModelsPort`），按文本能力筛选。
  * - 技能目录 `listSkills`：经 `SkillsCatalogPort.resolveSkills`（`GET /api/skills/resolved?scope=…`）
- *   投影为域 SkillSummary，透传分类 `categoryId → category`、正文 `instructions` 与
+ *   投影为域 SkillSummary，并经可选 `getCuration` / `listCategories` 将分类 ID 解析为展示名
+ *   （无法解析的 UUID 一律置空，不向 UI 泄漏原始 UUID）；透传正文 `instructions` 与
  *   `bytes` / `estimatedTokens` 预算数据；
  *   未注入技能端口时沿用 fallback 的空实现。
  *
@@ -75,11 +76,25 @@ export interface AgentCapabilityPortsOptions {
   /** 当前登录账号 scope；变化时 Host 会关闭面板并清会话态。 */
   accountScope: string
   fallback?: AgentPorts
-  /** 可选技能目录端口（`GET /api/skills/resolved?scope=…`）；未注入时沿用 fallback 空实现。 */
-  skills?: Pick<SkillsCatalogPort, 'resolveSkills'>
+  /** 可选技能目录端口（`GET /api/skills/resolved?scope=…`）；可同时提供分类查询把 ID 解析为展示名。 */
+  skills?: Pick<SkillsCatalogPort, 'resolveSkills'> &
+    Partial<Pick<SkillsCatalogPort, 'getCuration'>> &
+    Partial<Pick<SkillsLibraryPort, 'listCategories'>>
   /** 提交幂等键生成器；测试可注入稳定实现。 */
   newId?: () => string
   now?: () => number
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function resolveSkillCategoryLabel(raw: string | undefined, labels: ReadonlyMap<string, string>): string {
+  const trimmed = (raw ?? '').trim()
+  if (trimmed === '') return ''
+  const matched = labels.get(trimmed)
+  if (matched) return matched
+  // 未能解析为可读名的 UUID 不泄漏到 UI 分类胶囊或徽标。
+  if (UUID_PATTERN.test(trimmed)) return ''
+  return trimmed
 }
 
 const EMPTY_CONTEXT = {
@@ -890,13 +905,26 @@ export function createAgentCapabilityPorts(
     listModels,
     listSkills: async (scope, signal) => {
       if (options.skills === undefined) return fallbackTransport.listSkills(scope, signal)
-      const snapshot = await options.skills.resolveSkills(scope.kind, signal)
+      const [snapshot, curation, categories] = await Promise.all([
+        options.skills.resolveSkills(scope.kind, signal),
+        options.skills.getCuration ? options.skills.getCuration(signal).catch(() => null) : Promise.resolve(null),
+        options.skills.listCategories ? options.skills.listCategories(signal).catch(() => null) : Promise.resolve(null),
+      ])
+      const categoryLabels = new Map<string, string>()
+      for (const cat of curation?.categories ?? []) {
+        const name = cat.name.trim()
+        if (cat.id && name) categoryLabels.set(cat.id, name)
+      }
+      for (const cat of categories ?? []) {
+        const name = cat.name.trim()
+        if (cat.id && name) categoryLabels.set(cat.id, name)
+      }
       return snapshot.items.map(
         (item): SkillSummary => ({
           id: item.skillId,
           label: item.name,
           description: item.summary,
-          category: item.categoryId,
+          category: resolveSkillCategoryLabel(item.categoryId, categoryLabels),
           locked: item.source === 'default',
           version: item.versionLabel,
           source: item.source === 'default' ? 'default' : 'installed',
