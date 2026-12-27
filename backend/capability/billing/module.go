@@ -931,7 +931,7 @@ func (m *Module) CreditTopup(ctx context.Context, entry api.TopupEntry) (api.Top
 		ReferenceKey: entry.ReferenceKey,
 		OrderID:      entry.OrderID,
 		Memo:         entry.Memo,
-		CreatedAt:    time.Now().UTC(),
+		CreatedAt:    m.now().UTC(),
 	}
 	ledgerEntry.AmountMicrocredits = entry.AmountMicrocredits
 	account, applied, err := m.ledger.Apply(ctx, ledgerEntry, ledgerEntry.AmountMicrocredits, 0)
