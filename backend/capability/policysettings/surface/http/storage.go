@@ -79,6 +79,11 @@ type StorageDeps struct {
 	Reconcile func(context.Context) error
 	// NewID mints the probe object key. Optional: a constant key is used when nil.
 	NewID func() (string, error)
+	// Now is the clock for the in-process self-check rate window. Optional: nil
+	// falls back to time.Now().UTC(). The counter is in-process only and the
+	// window is not persisted; the injected clock keeps the limit judgment
+	// deterministic in tests.
+	Now func() time.Time
 }
 
 // StorageHandler serves the platform storage configuration admin axis.
@@ -88,6 +93,7 @@ type StorageHandler struct {
 	probeBuilder ProbeBuilder
 	reconcile    func(context.Context) error
 	newID        func() (string, error)
+	now          func() time.Time
 	limiter      *limiter
 
 	// mu serializes saves and self-checks so two concurrent admin writes cannot
@@ -104,12 +110,17 @@ func NewStorageHandler(deps StorageDeps) (*StorageHandler, error) {
 	if deps.Authorize == nil {
 		return nil, errors.New("policysettings/http: StorageDeps.Authorize is required")
 	}
+	now := deps.Now
+	if now == nil {
+		now = func() time.Time { return time.Now().UTC() }
+	}
 	return &StorageHandler{
 		service:      deps.Service,
 		authorize:    deps.Authorize,
 		probeBuilder: deps.ProbeBuilder,
 		reconcile:    deps.Reconcile,
 		newID:        deps.NewID,
+		now:          now,
 		limiter:      newLimiter(),
 	}, nil
 }
@@ -189,7 +200,7 @@ func (h *StorageHandler) test(w http.ResponseWriter, r *http.Request, actor stri
 	if err := decodeStorageBody(w, r, &in); err != nil {
 		return
 	}
-	if !h.limiter.allow(actor, time.Now()) {
+	if !h.limiter.allow(actor, h.now()) {
 		writeError(w, http.StatusTooManyRequests, "policysettings.rate_limited", "too many storage probes, try again later")
 		return
 	}
