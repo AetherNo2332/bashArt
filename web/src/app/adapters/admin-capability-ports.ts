@@ -271,84 +271,23 @@ import type {
 type ChannelConfigImportResult = Awaited<ReturnType<AdminPorts['importChannelsConfig']>>
 
 /**
- * 管理端推广者 / 推广策略视图类型：与 features/admin 域端口结构兼容，
- * 只在本装配层声明，不深 import features 内部模块。
+ * 管理端推广者 / 推广策略视图：形状由门面 AffiliatePorts 端口签名派生，
+ * 字段清单归 features/admin 域类型所有，本装配层不另手抄字段表。
  */
-export interface AdminPromoterView {
-  code: string
-  rateBps: number
-  enabled: boolean
-  mode: string
-  referredCount: number
-  paidInviteeCount: number
-  commissionCount: number
-  totalCommissionMicrocredits: number
-  rechargeAmountCents: number
-}
-
-export interface AdminAffiliateSettingsView {
-  enabled: boolean
-  mode: string
-  rateBps: number
-}
+export type AdminPromoterView = NonNullable<Awaited<ReturnType<AffiliatePorts['getAdminPromoter']>>>
+export type AdminAffiliateSettingsView = NonNullable<Awaited<ReturnType<AffiliatePorts['getAffiliateSettings']>>>
 
 /**
- * 管理端用户维度只读视图：与 features/admin 域中的视图类型结构兼容，
- * 只在本装配层声明，不 import 另一子 agent 新增的 features 类型（§7.13 依赖方向）。
+ * 管理端用户维度只读视图：形状由门面 UserInspectionPorts 端口签名派生，
+ * 字段清单归 features/admin 域类型所有，本装配层不深 import features 内部模块（§7.13 依赖方向）。
  */
-export interface AdminUserCreditAccountView {
-  userId: string
-  availableMicrocredits: number
-  reservedMicrocredits: number
-}
-export interface AdminUserLedgerEntryView {
-  id: string
-  userId: string
-  entryType: string
-  amountMicrocredits: number
-  availableAfterMicrocredits: number
-  reservedAfterMicrocredits: number
-  memo: string
-  createdAt: string
-}
-export interface AdminUserLedgerPageView {
-  entries: AdminUserLedgerEntryView[]
-  total: number
-  page: number
-  pageSize: number
-}
-export interface AdminUserTaskItemView {
-  id: string
-  type: string
-  capability: string
-  status: string
-  stage: string
-  progress: number
-  model: string
-  error: string
-  createdAt: string
-  updatedAt: string
-}
-export interface AdminUserTaskPageView {
-  items: AdminUserTaskItemView[]
-  total: number
-  page: number
-  pageSize: number
-}
-export interface AdminUserAuditEntryView {
-  id: string
-  actorUserId: string
-  action: string
-  targetType: string
-  targetId: string
-  summary: string
-  reason: string
-  createdAt: string
-}
-export interface AdminUserAuditPageView {
-  entries: AdminUserAuditEntryView[]
-  total: number
-}
+export type AdminUserCreditAccountView = NonNullable<Awaited<ReturnType<UserInspectionPorts['getUserCreditAccounts']>>>[number]
+export type AdminUserLedgerPageView = NonNullable<Awaited<ReturnType<UserInspectionPorts['getUserLedger']>>>
+export type AdminUserLedgerEntryView = NonNullable<AdminUserLedgerPageView['entries']>[number]
+export type AdminUserTaskPageView = NonNullable<Awaited<ReturnType<UserInspectionPorts['getUserTasks']>>>
+export type AdminUserTaskItemView = NonNullable<AdminUserTaskPageView['items']>[number]
+export type AdminUserAuditPageView = NonNullable<Awaited<ReturnType<UserInspectionPorts['getUserAuditEvents']>>>
+export type AdminUserAuditEntryView = NonNullable<AdminUserAuditPageView['entries']>[number]
 
 /** 逻辑模型写 / 详情相关域类型：同样从门面 AdminPorts 签名派生，不在装配层深 import 子模块。 */
 type LogicalModelDraft = Parameters<AdminPorts['createLogicalModel']>[0]
