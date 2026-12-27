@@ -265,8 +265,8 @@ type Prepared struct {
 	ChannelID              string          `json:"channel_id"`
 	Model                  string          `json:"model"`
 	Protocol               string          `json:"protocol"`
-	InputJSON              string          `json:"input_json"`
-	PlanJSON               string          `json:"plan_json"`
+	InputJSON              json.RawMessage `json:"input_json"`
+	PlanJSON               json.RawMessage `json:"plan_json"`
 	ChargeMicrocredits     int64           `json:"charge_microcredits"`
 	MultiplierBPS          int64           `json:"multiplier_bps"`
 	Reserve                ReserveSnapshot `json:"reserve"`
@@ -456,39 +456,39 @@ type RetryAuthorization struct {
 // execution is valid only when the binding epoch equals the task epoch and the
 // worker owns the live lease.
 type ExecutionTask struct {
-	TaskID                 string    `json:"task_id"`
-	UserID                 string    `json:"user_id"`
-	OwnerKind              string    `json:"owner_kind"`
-	Capability             string    `json:"capability"`
-	Operation              string    `json:"operation"`
-	Model                  string    `json:"model"`
-	Protocol               string    `json:"protocol"`
-	ChannelID              string    `json:"channel_id"`
-	InputJSON              string    `json:"input_json"`
-	PlanJSON               string    `json:"plan_json"`
-	BillingOrderID         string    `json:"billing_order_id"`
-	ProviderRequestID      string    `json:"provider_request_id,omitempty"`
-	ConsumerKind           string    `json:"consumer_kind"`
-	TargetKind             string    `json:"target_kind"`
-	TargetID               string    `json:"target_id"`
-	TaskType               string    `json:"task_type"`
-	BusinessRef            string    `json:"business_ref,omitempty"`
-	Unbilled               bool      `json:"unbilled,omitempty"`
-	GrantID                string    `json:"grant_id"`
-	GrantSubject           string    `json:"grant_subject"`
-	Capabilities           []string  `json:"capabilities"`
-	GrantExpiresAt         time.Time `json:"grant_expires_at"`
-	BindingEpoch           int64     `json:"binding_epoch"`
-	TaskEpoch              int64     `json:"task_epoch"`
-	LeaseOwner             string    `json:"lease_owner"`
-	LeaseExpiresAt         time.Time `json:"lease_expires_at"`
-	Status                 string    `json:"status"`
-	Stage                  string    `json:"stage"`
-	Attempts               int       `json:"attempts"`
-	AuthorizedMicrocredits int64     `json:"authorized_microcredits"`
-	CancelRequestedAt      time.Time `json:"cancel_requested_at,omitempty"`
-	CancelReason           string    `json:"cancel_reason,omitempty"`
-	ProviderCancelStatus   string    `json:"provider_cancel_status,omitempty"`
+	TaskID                 string          `json:"task_id"`
+	UserID                 string          `json:"user_id"`
+	OwnerKind              string          `json:"owner_kind"`
+	Capability             string          `json:"capability"`
+	Operation              string          `json:"operation"`
+	Model                  string          `json:"model"`
+	Protocol               string          `json:"protocol"`
+	ChannelID              string          `json:"channel_id"`
+	InputJSON              json.RawMessage `json:"input_json"`
+	PlanJSON               json.RawMessage `json:"plan_json"`
+	BillingOrderID         string          `json:"billing_order_id"`
+	ProviderRequestID      string          `json:"provider_request_id,omitempty"`
+	ConsumerKind           string          `json:"consumer_kind"`
+	TargetKind             string          `json:"target_kind"`
+	TargetID               string          `json:"target_id"`
+	TaskType               string          `json:"task_type"`
+	BusinessRef            string          `json:"business_ref,omitempty"`
+	Unbilled               bool            `json:"unbilled,omitempty"`
+	GrantID                string          `json:"grant_id"`
+	GrantSubject           string          `json:"grant_subject"`
+	Capabilities           []string        `json:"capabilities"`
+	GrantExpiresAt         time.Time       `json:"grant_expires_at"`
+	BindingEpoch           int64           `json:"binding_epoch"`
+	TaskEpoch              int64           `json:"task_epoch"`
+	LeaseOwner             string          `json:"lease_owner"`
+	LeaseExpiresAt         time.Time       `json:"lease_expires_at"`
+	Status                 string          `json:"status"`
+	Stage                  string          `json:"stage"`
+	Attempts               int             `json:"attempts"`
+	AuthorizedMicrocredits int64           `json:"authorized_microcredits"`
+	CancelRequestedAt      time.Time       `json:"cancel_requested_at,omitempty"`
+	CancelReason           string          `json:"cancel_reason,omitempty"`
+	ProviderCancelStatus   string          `json:"provider_cancel_status,omitempty"`
 }
 
 // Lease is the only authority a claimed worker may present.
@@ -517,11 +517,11 @@ type Claim struct {
 // Completion is the terminal fact a worker delivers through a ResultSink. It
 // carries measured Usage, never a settled amount.
 type Completion struct {
-	Status     string     `json:"status"` // succeeded | failed | canceled
-	ResultJSON string     `json:"result_json,omitempty"`
-	Error      string     `json:"error,omitempty"`
-	Usage      Usage      `json:"usage"`
-	Resources  []Resource `json:"resources,omitempty"`
+	Status     string          `json:"status"` // succeeded | failed | canceled
+	ResultJSON json.RawMessage `json:"result_json,omitempty"`
+	Error      string          `json:"error,omitempty"`
+	Usage      Usage           `json:"usage"`
+	Resources  []Resource      `json:"resources,omitempty"`
 	// OwnerUserID and BusinessRef are the trusted routing identity rebuilt by
 	// Task from the durable snapshot at delivery time. Values on a caller's
 	// Completion are ignored; a registered ResultSink reads these facts only.
@@ -858,7 +858,7 @@ type RecoveryRecord struct {
 	AmountMicrocredits int64
 	Reason             string
 	Status             string // pending | recovered | failed
-	ResultJSON         string
+	ResultJSON         json.RawMessage
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 }

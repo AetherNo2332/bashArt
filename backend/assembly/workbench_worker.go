@@ -286,10 +286,10 @@ func (r *WorkerRuntime) RunOnce(ctx context.Context) (bool, error) {
 	}
 	var input preparedInput
 	var plan preparedPlan
-	if err := json.Unmarshal([]byte(rule.InputJSON), &input); err != nil {
+	if err := json.Unmarshal(rule.InputJSON, &input); err != nil {
 		return true, r.fail(ctx, lease, "stored input snapshot is malformed")
 	}
-	if err := json.Unmarshal([]byte(rule.PlanJSON), &plan); err != nil {
+	if err := json.Unmarshal(rule.PlanJSON, &plan); err != nil {
 		return true, r.fail(ctx, lease, "stored plan snapshot is malformed")
 	}
 	adapter, ok := r.protocol.Resolve(plan.Protocol)
@@ -876,7 +876,7 @@ func (r *WorkerRuntime) completeResult(ctx context.Context, lease taskapi.Lease,
 			return r.failAfterProviderSuccess(ctx, lease, "provider text result snapshot encode failed", true)
 		}
 		return r.tasks.CompleteClaimed(ctx, lease, taskapi.Completion{
-			Status: "succeeded", ResultJSON: string(encoded), Usage: usage,
+			Status: "succeeded", ResultJSON: encoded, Usage: usage,
 		})
 	}
 	resources, outputs, err := r.persistMedia(ctx, lease, result)
@@ -899,7 +899,7 @@ func (r *WorkerRuntime) completeResult(ctx context.Context, lease taskapi.Lease,
 		return r.failAfterProviderSuccess(ctx, lease, "provider result snapshot encode failed", true)
 	}
 	return r.tasks.CompleteClaimed(ctx, lease, taskapi.Completion{
-		Status: "succeeded", ResultJSON: string(encoded), Resources: resources,
+		Status: "succeeded", ResultJSON: encoded, Resources: resources,
 		Usage: usage,
 	})
 }

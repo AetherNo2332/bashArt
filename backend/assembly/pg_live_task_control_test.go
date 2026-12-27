@@ -11,6 +11,7 @@ package assembly_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"sync"
@@ -46,7 +47,7 @@ func pgTaskControlDraft(taskID, consumer, capability, taskType string, now, gran
 		},
 		Prepared: taskapi.Prepared{
 			TaskType: taskType, Capability: capability, Model: "pg-model", Protocol: "image.openai",
-			InputJSON: `{"prompt":"pg"}`, PlanJSON: `{}`, ChargeMicrocredits: 1000,
+			InputJSON: json.RawMessage(`{"prompt":"pg"}`), PlanJSON: json.RawMessage(`{}`), ChargeMicrocredits: 1000,
 			Reserve: taskapi.ReserveSnapshot{Capability: capability, BillingMode: "fixed", Microcredits: 1000},
 		},
 		Grant: taskapi.Grant{ID: "grant-" + taskID, Subject: "pg-user", OwnerUserID: "pg-user",

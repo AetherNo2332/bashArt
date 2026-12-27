@@ -87,7 +87,7 @@ func TestDeliverPending_ClaimsDispatchesAndMarksDelivered(t *testing.T) {
 	if router.calls != 1 || router.lastConsumer != "workbench" || router.lastTaskID != "task-1" {
 		t.Fatalf("router call = consumer %q task %q calls %d", router.lastConsumer, router.lastTaskID, router.calls)
 	}
-	if router.completion.Status != "succeeded" || router.completion.ResultJSON != `{"ok":true}` ||
+	if router.completion.Status != "succeeded" || string(router.completion.ResultJSON) != `{"ok":true}` ||
 		len(router.completion.Resources) != 1 || router.completion.OwnerUserID != "owner-1" ||
 		router.completion.BusinessRef != "business-1" {
 		t.Fatalf("completion = %+v", router.completion)

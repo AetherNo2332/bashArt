@@ -64,7 +64,7 @@ func (p *capabilityTaskPreparer) prepareRunControlLease(request taskapi.PrepareR
 	}
 	return taskapi.Prepared{
 		TaskType: task.TypeForCapability("agent.run"), Capability: "agent.run", Operation: operation,
-		InputJSON: string(input), PlanJSON: string(plan), Unbilled: true,
+		InputJSON: input, PlanJSON: plan, Unbilled: true,
 	}, nil
 }
 
@@ -277,7 +277,7 @@ func (p *capabilityTaskPreparer) prepareModelStep(ctx context.Context, request t
 		LogicalModelID: resolved.LogicalModel.ID, LogicalModelRevisionID: resolved.Revision.ID,
 		RouteID: resolved.Route.ID, ChannelModelID: resolved.ChannelModelID, ChannelID: resolved.ChannelID,
 		Model: providerModelKey, Protocol: channelModel.Protocol,
-		InputJSON: string(inputJSON), PlanJSON: string(planJSON),
+		InputJSON: inputJSON, PlanJSON: planJSON,
 		ChargeMicrocredits: amount, MultiplierBPS: quote.MultiplierBPS, Reserve: snapshot,
 	}, nil
 }

@@ -196,17 +196,17 @@ func ProtectText(value string) string {
 
 // ProtectJSON redacts sensitive map keys recursively and scrubs credentials in
 // surviving string values. Invalid JSON falls back to text scrubbing.
-func ProtectJSON(raw string) string {
+func ProtectJSON(raw json.RawMessage) json.RawMessage {
 	var decoded any
-	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
-		return ProtectText(raw)
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return json.RawMessage(ProtectText(string(raw)))
 	}
 	decoded = redactValue(decoded)
 	encoded, err := json.Marshal(decoded)
 	if err != nil {
-		return ProtectText(raw)
+		return json.RawMessage(ProtectText(string(raw)))
 	}
-	return string(encoded)
+	return json.RawMessage(encoded)
 }
 
 func redactValue(value any) any {

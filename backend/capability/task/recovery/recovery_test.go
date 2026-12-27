@@ -2,6 +2,7 @@ package recovery
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -159,7 +160,7 @@ func (s *fakeStore) InsertRecoveryPending(_ context.Context, rec api.RecoveryRec
 func (s *fakeStore) MarkRecoveryRecovered(_ context.Context, keyHash, resultJSON string, _ time.Time) error {
 	rec := s.recovery[keyHash]
 	rec.Status = "recovered"
-	rec.ResultJSON = resultJSON
+	rec.ResultJSON = json.RawMessage(resultJSON)
 	s.recovery[keyHash] = rec
 	return nil
 }

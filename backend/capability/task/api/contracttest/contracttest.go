@@ -5,6 +5,7 @@ package contracttest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -643,8 +644,8 @@ func defaultPrepared() api.Prepared {
 		TaskType: "canvas_image", Capability: "image", Operation: "text_to_image",
 		LogicalModelID: "model-1", LogicalModelRevisionID: "rev-1", RouteID: "route-1",
 		ChannelModelID: "cm-1", ChannelID: "channel-1", Model: "mock-image", Protocol: "image.openai",
-		InputJSON:          `{"prompt":"safe token=sk-secret-token-123","api_key":"hidden"}`,
-		PlanJSON:           `{"authorization":"Bearer supersecret"}`,
+		InputJSON:          json.RawMessage(`{"prompt":"safe token=sk-secret-token-123","api_key":"hidden"}`),
+		PlanJSON:           json.RawMessage(`{"authorization":"Bearer supersecret"}`),
 		ChargeMicrocredits: 1000, MultiplierBPS: 10000,
 		Reserve: api.ReserveSnapshot{
 			Capability: "image", BillingMode: "fixed", Microcredits: 1000,
@@ -863,10 +864,10 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 			len(draft.Grant.Capabilities) != 1 || draft.Grant.Capabilities[0] != "write" {
 			t.Fatalf("draft = %+v", draft)
 		}
-		if strings.Contains(draft.Prepared.InputJSON, "sk-secret") ||
-			strings.Contains(draft.Prepared.InputJSON, "hidden") ||
-			strings.Contains(draft.Prepared.PlanJSON, "supersecret") {
-			t.Fatalf("secret survived redaction: input=%s plan=%s", draft.Prepared.InputJSON, draft.Prepared.PlanJSON)
+		if strings.Contains(string(draft.Prepared.InputJSON), "sk-secret") ||
+			strings.Contains(string(draft.Prepared.InputJSON), "hidden") ||
+			strings.Contains(string(draft.Prepared.PlanJSON), "supersecret") {
+			t.Fatalf("secret survived redaction: input=%s plan=%s", string(draft.Prepared.InputJSON), string(draft.Prepared.PlanJSON))
 		}
 		request := f.billing.lastRequest
 		if request.UserID != "user-1" || request.OrderID != handle.OrderID ||

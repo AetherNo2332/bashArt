@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -24,7 +25,7 @@ func listDraft(id, userID, targetKind, targetID, consumer, capability, taskType,
 	d.Prepared.Operation = "op-" + capability
 	d.Prepared.LogicalModelID = logicalModelID
 	d.Prepared.Model = model
-	d.Prepared.InputJSON = `{"prompt":"prompt ` + id + `"}`
+	d.Prepared.InputJSON = json.RawMessage(`{"prompt":"prompt ` + id + `"}`)
 	d.Prepared.Reserve.Capability = capability
 	d.KeyHash = "kh-" + id
 	d.Fingerprint = "fp-" + id

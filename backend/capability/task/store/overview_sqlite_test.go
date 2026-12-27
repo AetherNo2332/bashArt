@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -46,7 +47,7 @@ func TestSQLite_OverviewCountsAndQueuedSnapshot(t *testing.T) {
 	// Control lease: internal control work, excluded from counts and snapshot.
 	control := sqliteDraft("task-control", "", now, "agent")
 	control.Prepared = api.Prepared{TaskType: "agent_run", Capability: "agent.run", Operation: "run",
-		Unbilled: true, InputJSON: `{}`, PlanJSON: `{}`}
+		Unbilled: true, InputJSON: json.RawMessage(`{}`), PlanJSON: json.RawMessage(`{}`)}
 	control.KeyHash = "keyhash-control"
 	control.Fingerprint = "fp-control"
 	if err := s.InsertControlTask(ctx, control); err != nil {

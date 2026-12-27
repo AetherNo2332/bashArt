@@ -2,6 +2,7 @@ package intake
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -133,8 +134,8 @@ func fakePrepared() api.Prepared {
 		TaskType: "canvas_image", Capability: "image", Operation: "text_to_image",
 		LogicalModelID: "model-1", LogicalModelRevisionID: "rev-1", RouteID: "route-1",
 		ChannelModelID: "cm-1", ChannelID: "channel-1", Model: "mock-image", Protocol: "image.openai",
-		InputJSON:          `{"prompt":"hello token=sk-secret-token-123","api_key":"hidden"}`,
-		PlanJSON:           `{"authorization":"Bearer supersecret"}`,
+		InputJSON:          json.RawMessage(`{"prompt":"hello token=sk-secret-token-123","api_key":"hidden"}`),
+		PlanJSON:           json.RawMessage(`{"authorization":"Bearer supersecret"}`),
 		ChargeMicrocredits: reserve.Microcredits, MultiplierBPS: reserve.MultiplierBPS, Reserve: reserve,
 	}
 }
@@ -303,11 +304,11 @@ func TestSubmit_CommitsInsideReserveCallbackAndProtectsSecrets(t *testing.T) {
 	if f.store.lastTxn == nil {
 		t.Fatal("InsertSubmitted did not receive the reserve callback transaction")
 	}
-	if strings.Contains(draft.Prepared.InputJSON, "sk-secret") || strings.Contains(draft.Prepared.InputJSON, "hidden") {
-		t.Fatalf("secret survived input redaction: %s", draft.Prepared.InputJSON)
+	if strings.Contains(string(draft.Prepared.InputJSON), "sk-secret") || strings.Contains(string(draft.Prepared.InputJSON), "hidden") {
+		t.Fatalf("secret survived input redaction: %s", string(draft.Prepared.InputJSON))
 	}
-	if strings.Contains(draft.Prepared.PlanJSON, "supersecret") {
-		t.Fatalf("bearer secret survived plan redaction: %s", draft.Prepared.PlanJSON)
+	if strings.Contains(string(draft.Prepared.PlanJSON), "supersecret") {
+		t.Fatalf("bearer secret survived plan redaction: %s", string(draft.Prepared.PlanJSON))
 	}
 	request := f.billing.lastRequest
 	if request.UserID != "user-1" || request.OrderID != handle.OrderID ||
@@ -825,8 +826,9 @@ func controlSubmission() api.Submission {
 
 func controlPrepared() api.Prepared {
 	return api.Prepared{TaskType: "agent_run", Capability: "agent.run", Operation: "run",
-		InputJSON: `{"run_id":"run-1","options":{"note":"token=sk-secret-token-123"}}`, PlanJSON: `{"kind":"control_lease"}`,
-		Unbilled: true}
+		InputJSON: json.RawMessage(`{"run_id":"run-1","options":{"note":"token=sk-secret-token-123"}}`),
+		PlanJSON:  json.RawMessage(`{"kind":"control_lease"}`),
+		Unbilled:  true}
 }
 
 func TestSubmitControlLease_CommitsWithoutBillingAndRedactsSecrets(t *testing.T) {
@@ -854,8 +856,8 @@ func TestSubmitControlLease_CommitsWithoutBillingAndRedactsSecrets(t *testing.T)
 	if draft.OrderID != "" || !draft.Prepared.Unbilled || draft.Prepared.Reserve.Microcredits != 0 {
 		t.Fatalf("control draft = %+v", draft)
 	}
-	if strings.Contains(draft.Prepared.InputJSON, "sk-secret-token-123") {
-		t.Fatalf("secret survived control lease redaction: %s", draft.Prepared.InputJSON)
+	if strings.Contains(string(draft.Prepared.InputJSON), "sk-secret-token-123") {
+		t.Fatalf("secret survived control lease redaction: %s", string(draft.Prepared.InputJSON))
 	}
 }
 

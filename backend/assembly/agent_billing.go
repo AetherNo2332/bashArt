@@ -277,9 +277,9 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 	var input modelStepInputSnapshot
 	var request modelStepRequestObject
 	var plan modelStepPlanObject
-	if err := json.Unmarshal([]byte(claim.Task.InputJSON), &input); err != nil ||
+	if err := json.Unmarshal(claim.Task.InputJSON, &input); err != nil ||
 		json.Unmarshal(input.Request, &request) != nil ||
-		json.Unmarshal([]byte(claim.Task.PlanJSON), &plan) != nil {
+		json.Unmarshal(claim.Task.PlanJSON, &plan) != nil {
 		return r.failMalformedModelStep(ctx, lease, "frozen model-step input or plan is malformed")
 	}
 	if plan.Capability != "agent.model_step" || strings.TrimSpace(plan.Protocol) == "" || strings.TrimSpace(plan.Model) == "" ||
@@ -492,7 +492,7 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 	var lastErr error
 	for attempt := 0; attempt < agentModelStepCompletionAttempts; attempt++ {
 		lastErr = r.completeModelStep(ctx, lease, taskapi.Completion{
-			Status: "succeeded", ResultJSON: string(body), Usage: usage,
+			Status: "succeeded", ResultJSON: body, Usage: usage,
 		})
 		if lastErr == nil {
 			return nil

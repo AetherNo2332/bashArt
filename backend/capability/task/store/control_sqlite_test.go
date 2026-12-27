@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -439,7 +440,7 @@ func TestSQLite_TerminalWriteEnqueuesDurableDelivery(t *testing.T) {
 		t.Fatalf("claim ok=%v err=%v", ok, err)
 	}
 	if err := s.FinishTask(ctx, "deliver-1", "worker-1", claim.Lease.Epoch,
-		api.Completion{Status: "succeeded", ResultJSON: `{"resources":[]}`}, base.Add(time.Second)); err != nil {
+		api.Completion{Status: "succeeded", ResultJSON: json.RawMessage(`{"resources":[]}`)}, base.Add(time.Second)); err != nil {
 		t.Fatalf("finish: %v", err)
 	}
 	snap, err := s.ReadTask(ctx, "deliver-1")

@@ -801,9 +801,9 @@ func (t *T) replayExistingURL(existing api.RecoveryRecord, fingerprint string) (
 	switch existing.Status {
 	case "recovered":
 		result := api.MediaRecoverURLResult{TaskID: existing.TaskID, Status: "replayed", Replayed: true}
-		if strings.TrimSpace(existing.ResultJSON) != "" {
+		if len(existing.ResultJSON) != 0 {
 			var stored api.MediaRecoverURLResult
-			if err := json.Unmarshal([]byte(existing.ResultJSON), &stored); err == nil {
+			if err := json.Unmarshal(existing.ResultJSON, &stored); err == nil {
 				stored.Replayed = true
 				stored.Status = "replayed"
 				return stored, nil
@@ -828,9 +828,9 @@ func (t *T) replayExistingQueryUpstream(existing api.RecoveryRecord, fingerprint
 	switch existing.Status {
 	case "recovered":
 		result := api.MediaQueryUpstreamResult{TaskID: existing.TaskID, UpstreamStatus: "succeeded", TaskStatus: "succeeded", Recovered: true, Replayed: true}
-		if strings.TrimSpace(existing.ResultJSON) != "" {
+		if len(existing.ResultJSON) != 0 {
 			var stored api.MediaQueryUpstreamResult
-			if err := json.Unmarshal([]byte(existing.ResultJSON), &stored); err == nil {
+			if err := json.Unmarshal(existing.ResultJSON, &stored); err == nil {
 				stored.Replayed = true
 				return stored, nil
 			}
@@ -1087,9 +1087,9 @@ func (t *T) replayExisting(existing api.RecoveryRecord, fingerprint string) (api
 	switch existing.Status {
 	case "recovered":
 		result := api.MediaRecoveryResult{TaskID: existing.TaskID, Status: "replayed", Replayed: true}
-		if strings.TrimSpace(existing.ResultJSON) != "" {
+		if len(existing.ResultJSON) != 0 {
 			var stored api.MediaRecoveryResult
-			if err := json.Unmarshal([]byte(existing.ResultJSON), &stored); err == nil {
+			if err := json.Unmarshal(existing.ResultJSON, &stored); err == nil {
 				stored.Replayed = true
 				stored.Status = "replayed"
 				return stored, nil

@@ -75,7 +75,7 @@ func TestSQLite_RecoveryRequestPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	loaded, found, err = s.LoadRecoveryRequest(ctx, "hash-1")
-	if err != nil || !found || loaded.Status != "recovered" || loaded.ResultJSON == "" {
+	if err != nil || !found || loaded.Status != "recovered" || len(loaded.ResultJSON) == 0 {
 		t.Fatalf("after recovered loaded=%+v found=%v err=%v", loaded, found, err)
 	}
 

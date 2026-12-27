@@ -11,6 +11,7 @@ package assembly_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"os"
 	"testing"
 	"time"
@@ -95,7 +96,7 @@ func TestPG_Live_S2BStores(t *testing.T) {
 		},
 		Prepared: taskapi.Prepared{
 			TaskType: "image", Capability: "image", Model: "pg-model", Protocol: "image.openai",
-			InputJSON: `{"prompt":"pg"}`, PlanJSON: `{}`, ChargeMicrocredits: 1000,
+			InputJSON: json.RawMessage(`{"prompt":"pg"}`), PlanJSON: json.RawMessage(`{}`), ChargeMicrocredits: 1000,
 			Reserve: taskapi.ReserveSnapshot{Capability: "image", BillingMode: "fixed", Microcredits: 1000},
 		},
 		Grant: taskapi.Grant{ID: "pg-grant-1", Subject: "pg-user", OwnerUserID: "pg-user",
@@ -149,7 +150,7 @@ func TestPG_Live_S2BStores(t *testing.T) {
 		t.Fatalf("MarkAccepted: %v", err)
 	}
 	if err := taskStore.FinishTask(ctx, "pg-task-1", "pg-worker", claim.Lease.Epoch,
-		taskapi.Completion{Status: "succeeded", ResultJSON: `{"resources":[]}`, Usage: taskapi.Usage{OutputTokens: 3}}, now.Add(2*time.Second)); err != nil {
+		taskapi.Completion{Status: "succeeded", ResultJSON: json.RawMessage(`{"resources":[]}`), Usage: taskapi.Usage{OutputTokens: 3}}, now.Add(2*time.Second)); err != nil {
 		t.Fatalf("FinishTask: %v", err)
 	}
 	snap, err := taskStore.ReadTask(ctx, "pg-task-1")

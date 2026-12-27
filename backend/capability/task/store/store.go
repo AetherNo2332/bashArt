@@ -164,7 +164,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 'queued', 0
 		draft.Prepared.Model, draft.Prepared.Protocol, draft.Prepared.Operation,
 		draft.Prepared.LogicalModelID, draft.Prepared.LogicalModelRevisionID, draft.Prepared.RouteID,
 		draft.Prepared.ChannelModelID, draft.Prepared.ChannelID, orderID, billingKind,
-		draft.Prepared.InputJSON, draft.Prepared.PlanJSON, sqldb.TimeText(now), sqldb.TimeText(now)); err != nil {
+		string(draft.Prepared.InputJSON), string(draft.Prepared.PlanJSON), sqldb.TimeText(now), sqldb.TimeText(now)); err != nil {
 		return fmt.Errorf("task/store: insert task: %w", err)
 	}
 	if _, err := txn.Exec(ctx, `INSERT INTO task_control_bindings
@@ -280,9 +280,10 @@ func scanExecution(scanner interface{ Scan(...any) error }) (api.ExecutionTask, 
 		grantExpires, leaseExpires, cancelRaw string
 		billingKind                           string
 		capsRaw                               string
+		inputRaw, planRaw                     string
 	)
 	if err := scanner.Scan(&task.TaskID, &task.UserID, &task.OwnerKind, &task.Capability,
-		&task.Operation, &task.Model, &task.Protocol, &task.ChannelID, &task.InputJSON, &task.PlanJSON,
+		&task.Operation, &task.Model, &task.Protocol, &task.ChannelID, &inputRaw, &planRaw,
 		&task.BillingOrderID, &billingKind, &task.ProviderRequestID, &task.ConsumerKind, &task.TargetKind,
 		&task.TargetID, &task.TaskType, &task.BusinessRef, &task.GrantID, &task.GrantSubject, &capsRaw, &grantExpires,
 		&task.BindingEpoch, &task.TaskEpoch, &task.LeaseOwner, &leaseExpires, &task.Status,
@@ -290,6 +291,8 @@ func scanExecution(scanner interface{ Scan(...any) error }) (api.ExecutionTask, 
 		&task.ProviderCancelStatus); err != nil {
 		return api.ExecutionTask{}, err
 	}
+	task.InputJSON = json.RawMessage(inputRaw)
+	task.PlanJSON = json.RawMessage(planRaw)
 	if capsRaw != "" && capsRaw != "null" {
 		if err := json.Unmarshal([]byte(capsRaw), &task.Capabilities); err != nil {
 			return api.ExecutionTask{}, fmt.Errorf("task/store: scan capabilities: %w", err)
@@ -590,14 +593,14 @@ func (s *S) FinishTask(ctx context.Context, taskID, workerID string, epoch int64
 		return fmt.Errorf("%w: terminal status %q is not allowed", api.ErrInvalid, completion.Status)
 	}
 	resultJSON := completion.ResultJSON
-	if strings.TrimSpace(resultJSON) == "" && len(completion.Resources) > 0 {
+	if strings.TrimSpace(string(resultJSON)) == "" && len(completion.Resources) > 0 {
 		encoded, err := json.Marshal(struct {
 			Resources []api.Resource `json:"resources"`
 		}{Resources: completion.Resources})
 		if err != nil {
 			return err
 		}
-		resultJSON = string(encoded)
+		resultJSON = json.RawMessage(encoded)
 	}
 	stage, progressExpr := "failed", "progress"
 	errorText := completion.Error
@@ -618,7 +621,7 @@ func (s *S) FinishTask(ctx context.Context, taskID, workerID string, epoch int64
  delivery_lease_expires_at = NULL, delivery_last_error = '', delivered_at = ''
  WHERE id = ? AND lease_owner = ? AND control_epoch = ? AND status = 'running'`
 	return s.db.Atomic(ctx, func(txn tx.Tx) error {
-		affected, err := txn.Exec(ctx, query, status, stage, resultJSON, errorText,
+		affected, err := txn.Exec(ctx, query, status, stage, string(resultJSON), errorText,
 			sqldb.TimeText(now), sqldb.TimeText(now), providerSucceeded, resultPersistenceFailed, sqldb.TimeText(now), taskID, workerID, epoch)
 		if err != nil {
 			return fmt.Errorf("task/store: finish task: %w", err)
@@ -1282,11 +1285,12 @@ FROM task_recovery_requests WHERE key_hash = ?`, keyHash)
 		return api.RecoveryRecord{}, false, nil
 	}
 	var rec api.RecoveryRecord
-	var createdRaw, updatedRaw string
+	var createdRaw, updatedRaw, resultRaw string
 	if err := rows.Scan(&rec.ID, &rec.IdempotencyKey, &rec.KeyHash, &rec.Fingerprint, &rec.TaskID, &rec.Actor,
-		&rec.Decision, &rec.AmountMicrocredits, &rec.Reason, &rec.Status, &rec.ResultJSON, &createdRaw, &updatedRaw); err != nil {
+		&rec.Decision, &rec.AmountMicrocredits, &rec.Reason, &rec.Status, &resultRaw, &createdRaw, &updatedRaw); err != nil {
 		return api.RecoveryRecord{}, false, fmt.Errorf("task/store: scan recovery request: %w", err)
 	}
+	rec.ResultJSON = json.RawMessage(resultRaw)
 	if err := rows.Err(); err != nil {
 		return api.RecoveryRecord{}, false, fmt.Errorf("task/store: load recovery request: %w", err)
 	}
@@ -1313,7 +1317,7 @@ func (s *S) InsertRecoveryPending(ctx context.Context, rec api.RecoveryRecord) (
  status, result_json, created_at, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			rec.ID, rec.IdempotencyKey, rec.KeyHash, rec.Fingerprint, rec.TaskID, rec.Actor,
-			rec.Decision, rec.AmountMicrocredits, rec.Reason, rec.Status, rec.ResultJSON,
+			rec.Decision, rec.AmountMicrocredits, rec.Reason, rec.Status, string(rec.ResultJSON),
 			sqldb.TimeText(rec.CreatedAt), sqldb.TimeText(rec.UpdatedAt))
 		return err
 	})

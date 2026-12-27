@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strconv"
@@ -62,7 +63,7 @@ func sqliteDraft(taskID, orderID string, now time.Time, prompt string) api.Draft
 		Prepared: api.Prepared{TaskType: "canvas_image", Capability: "image", Operation: "text_to_image",
 			LogicalModelID: "model-1", LogicalModelRevisionID: "rev-1", RouteID: "route-1",
 			ChannelModelID: "cm-1", ChannelID: "channel-1", Model: "mock-image",
-			Protocol: "image.openai", InputJSON: `{"prompt":"` + prompt + `"}`, PlanJSON: `{}`,
+			Protocol: "image.openai", InputJSON: json.RawMessage(`{"prompt":"` + prompt + `"}`), PlanJSON: json.RawMessage(`{}`),
 			ChargeMicrocredits: 1000, MultiplierBPS: 10000,
 			Reserve: api.ReserveSnapshot{Capability: "image", BillingMode: "fixed", Microcredits: 1000,
 				ChargeLimitSet: true, ChargeLimitMicrocredits: 1000, MultiplierBPS: 10000,

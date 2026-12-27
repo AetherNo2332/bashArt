@@ -212,7 +212,7 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 			MaxOutputTokens int64 `json:"max_output_tokens"`
 		} `json:"request"`
 	}
-	if err := json.Unmarshal([]byte(claim.Task.InputJSON), &frozen); err != nil {
+	if err := json.Unmarshal(claim.Task.InputJSON, &frozen); err != nil {
 		t.Fatalf("frozen input json: %v (%s)", err, claim.Task.InputJSON)
 	}
 	if frozen.RunID != "run-1" || frozen.StepID != "step-1" || frozen.Request.System != "be helpful" ||

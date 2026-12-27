@@ -2,6 +2,7 @@ package execution
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -144,7 +145,7 @@ func TestApply_CompleteSendsMeasuredUsageWithoutInjectingAmount(t *testing.T) {
 	usage := api.Usage{InputTokens: 120, OutputTokens: 30, CachedTokens: 10, CacheWriteTokens: 4, ActualDurationMillis: 4321}
 	err := svc.Apply(context.Background(), Command{
 		Kind: "complete", TaskID: "task-1", WorkerID: "worker-1",
-		Completion: api.Completion{Status: "succeeded", Usage: usage, ResultJSON: `{"ok":true}`},
+		Completion: api.Completion{Status: "succeeded", Usage: usage, ResultJSON: json.RawMessage(`{"ok":true}`)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -164,7 +165,7 @@ func TestApply_CompleteSendsQuantityToSettle(t *testing.T) {
 	usage := api.Usage{InputTokens: 120, OutputTokens: 30, Quantity: 3}
 	err := svc.Apply(context.Background(), Command{
 		Kind: "complete", TaskID: "task-1", WorkerID: "worker-1",
-		Completion: api.Completion{Status: "succeeded", Usage: usage, ResultJSON: `{"ok":true}`},
+		Completion: api.Completion{Status: "succeeded", Usage: usage, ResultJSON: json.RawMessage(`{"ok":true}`)},
 	})
 	if err != nil {
 		t.Fatal(err)
