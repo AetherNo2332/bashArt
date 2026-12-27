@@ -360,7 +360,11 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
                 />
               }
               submitAccessory={
-                <AgentContextRing usage={context} onOpenTrace={() => conversation.setActiveView('trace')} />
+                <AgentContextRing
+                  usage={context}
+                  compacting={conversation.runStatus === 'compacting'}
+                  onOpenTrace={() => conversation.setActiveView('trace')}
+                />
               }
             />
           </>
