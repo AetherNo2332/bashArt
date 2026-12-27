@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { FetchLike } from '@/foundation/http'
 import { createPaymentAdapter, type PaymentAdapter } from './adapter'
-import type { PaymentError, PaymentErrorCode } from './contracts'
+import type { PaymentError, PaymentErrorCode, ProductPage, ReconcileReport } from './contracts'
 
 interface Call {
   input: string
@@ -33,31 +33,31 @@ function makeAdapter(fetchImpl: FetchLike, baseUrl = ''): PaymentAdapter {
 }
 
 const ORDER_ROW = {
-  ID: 'order-1',
-  UserID: 'u1',
-  ProductID: 'credits-100',
-  ProductName: '100 积分',
-  Provider: 'testpay',
-  ProviderOrderID: 'po-1',
-  TradeNo: 'trade-1',
-  AmountCents: 1000,
-  PaidCents: 1000,
-  Currency: 'CNY',
-  Status: 'paid',
-  CreditedMicrocredits: 100000000,
-  StockReserved: false,
-  IdempotencyKey: 'idem-1',
-  PayURL: '',
-  CreatedAt: '2026-12-18T00:00:00Z',
-  UpdatedAt: '2026-12-18T00:01:00Z',
-  PaidAt: '2026-12-18T00:01:00Z',
-  CreditedAt: '2026-12-18T00:02:00Z',
+  id: 'order-1',
+  user_id: 'u1',
+  product_id: 'credits-100',
+  product_name: '100 积分',
+  provider: 'testpay',
+  provider_order_id: 'po-1',
+  trade_no: 'trade-1',
+  amount_cents: 1000,
+  paid_cents: 1000,
+  currency: 'CNY',
+  status: 'paid',
+  credited_microcredits: 100000000,
+  stock_reserved: false,
+  idempotency_key: 'idem-1',
+  pay_url: '',
+  created_at: '2026-12-18T00:00:00Z',
+  updated_at: '2026-12-18T00:01:00Z',
+  paid_at: '2026-12-18T00:01:00Z',
+  credited_at: '2026-12-18T00:02:00Z',
 }
 
 describe('capabilities/payment adapter', () => {
-  test('listOrders 编码筛选 / 分页参数并解码 PascalCase 订单页', async () => {
+  test('listOrders 编码筛选 / 分页参数并解码 snake_case 订单页', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
-      jsonResponse(200, { Orders: [ORDER_ROW], Total: 1, Page: 2, PageSize: 10 }),
+      jsonResponse(200, { orders: [ORDER_ROW], total: 1, page: 2, page_size: 10 }),
     )
     const adapter = makeAdapter(fetchImpl)
 
@@ -72,10 +72,10 @@ describe('capabilities/payment adapter', () => {
       page_size: 10,
     })
 
-    expect(page.Total).toBe(1)
-    expect(page.Page).toBe(2)
-    expect(page.PageSize).toBe(10)
-    expect(page.Orders?.[0]?.ID).toBe('order-1')
+    expect(page.total).toBe(1)
+    expect(page.page).toBe(2)
+    expect(page.page_size).toBe(10)
+    expect(page.orders?.[0]?.id).toBe('order-1')
     expect(calls[0]?.input).toBe(
       '/payment/admin/orders?status=paid&keyword=k1&provider=testpay&time_field=credited&from=2026-12-01&to=2026-12-18&page=2&page_size=10',
     )
@@ -85,7 +85,7 @@ describe('capabilities/payment adapter', () => {
 
   test('listOrders 空查询省略参数；空值字段不下发', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
-      jsonResponse(200, { Orders: [], Total: 0, Page: 0, PageSize: 0 }),
+      jsonResponse(200, { orders: [], total: 0, page: 0, page_size: 0 }),
     )
     const adapter = makeAdapter(fetchImpl)
 
@@ -96,57 +96,57 @@ describe('capabilities/payment adapter', () => {
   test('listReconciliations 打 /payment/admin/reconciliations 并解码批次页', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {
-        Runs: [
+        runs: [
           {
-            ID: 'run-1',
-            Day: '2026-12-17',
-            Status: 'done',
-            Checked: 3,
-            Mismatched: 0,
-            Provider: 'testpay',
-            AttemptCount: 1,
-            StartedAt: '2026-12-18T00:00:00Z',
-            LeaseExpiresAt: '2026-12-18T00:10:00:00Z',
-            FinishedAt: '2026-12-18T00:01:00Z',
-            FailureCode: '',
-            FailureSummary: '',
-            CreatedAt: '2026-12-18T00:00:00Z',
+            id: 'run-1',
+            day: '2026-12-17',
+            status: 'done',
+            checked: 3,
+            mismatched: 0,
+            provider: 'testpay',
+            attempt_count: 1,
+            started_at: '2026-12-18T00:00:00Z',
+            lease_expires_at: '2026-12-18T00:10:00:00Z',
+            finished_at: '2026-12-18T00:01:00Z',
+            failure_code: '',
+            failure_summary: '',
+            created_at: '2026-12-18T00:00:00Z',
           },
         ],
-        Total: 1,
-        Page: 1,
-        PageSize: 5,
+        total: 1,
+        page: 1,
+        page_size: 5,
       }),
     )
     const adapter = makeAdapter(fetchImpl)
 
     const page = await adapter.listReconciliations({ status: 'done', page: 1, page_size: 5 })
 
-    expect(page.Runs?.[0]?.ID).toBe('run-1')
-    expect(page.Runs?.[0]?.AttemptCount).toBe(1)
-    expect(page.Runs?.[0]?.StartedAt).toBe('2026-12-18T00:00:00Z')
-    expect(page.Runs?.[0]?.LeaseExpiresAt).toBe('2026-12-18T00:10:00:00Z')
-    expect(page.Runs?.[0]?.FinishedAt).toBe('2026-12-18T00:01:00Z')
-    expect(page.Runs?.[0]?.FailureCode).toBe('')
-    expect(page.Runs?.[0]?.FailureSummary).toBe('')
-    expect(page.Total).toBe(1)
+    expect(page.runs?.[0]?.id).toBe('run-1')
+    expect(page.runs?.[0]?.attempt_count).toBe(1)
+    expect(page.runs?.[0]?.started_at).toBe('2026-12-18T00:00:00Z')
+    expect(page.runs?.[0]?.lease_expires_at).toBe('2026-12-18T00:10:00:00Z')
+    expect(page.runs?.[0]?.finished_at).toBe('2026-12-18T00:01:00Z')
+    expect(page.runs?.[0]?.failure_code).toBe('')
+    expect(page.runs?.[0]?.failure_summary).toBe('')
+    expect(page.total).toBe(1)
     expect(calls[0]?.input).toBe('/payment/admin/reconciliations?status=done&page=1&page_size=5')
   })
 
   test('listReconciliationItems 携带 runId 路径段与 result 筛选', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {
-        Items: [{ ID: 'item-1', RunID: 'run-1', PaymentOrderID: 'order-1', Kind: 'matched', Detail: '', CreatedAt: '2026-12-18T00:00:00Z' }],
-        Total: 1,
-        Page: 1,
-        PageSize: 5,
+        items: [{ id: 'item-1', run_id: 'run-1', payment_order_id: 'order-1', kind: 'matched', detail: '', created_at: '2026-12-18T00:00:00Z' }],
+        total: 1,
+        page: 1,
+        page_size: 5,
       }),
     )
     const adapter = makeAdapter(fetchImpl)
 
     const page = await adapter.listReconciliationItems('run-1', { result: 'matched', page: 1, page_size: 5 })
 
-    expect(page.Items?.[0]?.ID).toBe('item-1')
+    expect(page.items?.[0]?.id).toBe('item-1')
     expect(calls[0]?.input).toBe('/payment/admin/reconciliations/run-1/items?result=matched&page=1&page_size=5')
   })
 
@@ -248,12 +248,12 @@ describe('capabilities/payment adapter', () => {
   test('runReconciliation POST JSON body {day} 到 /payment/admin/reconciliations 并解码回执', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {
-        Day: '2026-12-18',
-        RunID: 'run-1',
-        Checked: 5,
-        Mismatched: 1,
-        Provider: '',
-        Items: ['mismatched|order-1|amount diff'],
+        day: '2026-12-18',
+        run_id: 'run-1',
+        checked: 5,
+        mismatched: 1,
+        provider: '',
+        items: ['mismatched|order-1|amount diff'],
       }),
     )
     const adapter = makeAdapter(fetchImpl, '/api')
@@ -262,12 +262,12 @@ describe('capabilities/payment adapter', () => {
     const report = await adapter.runReconciliation('2026-12-18', undefined, controller.signal)
 
     expect(report).toEqual({
-      Day: '2026-12-18',
-      RunID: 'run-1',
-      Checked: 5,
-      Mismatched: 1,
-      Provider: '',
-      Items: ['mismatched|order-1|amount diff'],
+      day: '2026-12-18',
+      run_id: 'run-1',
+      checked: 5,
+      mismatched: 1,
+      provider: '',
+      items: ['mismatched|order-1|amount diff'],
     })
     expect(calls[0]?.input).toBe('/api/payment/admin/reconciliations')
     expect(calls[0]?.init.method).toBe('POST')
@@ -279,18 +279,19 @@ describe('capabilities/payment adapter', () => {
 
   test('runReconciliation 空 Items 保留 wire null', async () => {
     const { fetchImpl } = fakeFetch(() =>
-      jsonResponse(200, { Day: '2026-12-18', RunID: 'run-2', Checked: 0, Mismatched: 0, Provider: '', Items: null }),
+      jsonResponse(200, { day: '2026-12-18', run_id: 'run-2', checked: 0, mismatched: 0, provider: '', items: null }),
     )
     const adapter = makeAdapter(fetchImpl)
 
+    // O2: 生成物切片为非空数组，wire nil 仍可能编码为 null；此处局部 cast 保留 wire null 语义。
     await expect(adapter.runReconciliation('2026-12-18')).resolves.toEqual({
-      Day: '2026-12-18',
-      RunID: 'run-2',
-      Checked: 0,
-      Mismatched: 0,
-      Provider: '',
-      Items: null,
-    })
+      day: '2026-12-18',
+      run_id: 'run-2',
+      checked: 0,
+      mismatched: 0,
+      provider: '',
+      items: null,
+    } as unknown as ReconcileReport)
   })
 
   test('queryOrder POST 无 body 到 /orders/{id}/query，路径 id 编码并解码订单', async () => {
@@ -300,8 +301,8 @@ describe('capabilities/payment adapter', () => {
 
     const order = await adapter.queryOrder('order/1', controller.signal)
 
-    expect(order.ID).toBe('order-1')
-    expect(order.Status).toBe('paid')
+    expect(order.id).toBe('order-1')
+    expect(order.status).toBe('paid')
     expect(calls[0]?.input).toBe('/api/payment/admin/orders/order%2F1/query')
     expect(calls[0]?.init.method).toBe('POST')
     expect(calls[0]?.init.credentials).toBe('include')
@@ -311,14 +312,14 @@ describe('capabilities/payment adapter', () => {
 
   test('closeOrder POST 无 body 到 /orders/{id}/close 并解码订单', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
-      jsonResponse(200, { ...ORDER_ROW, Status: 'closed', PaidCents: 0, StockReserved: false }),
+      jsonResponse(200, { ...ORDER_ROW, status: 'closed', paid_cents: 0, stock_reserved: false }),
     )
     const adapter = makeAdapter(fetchImpl)
 
     const order = await adapter.closeOrder('order-1')
 
-    expect(order.Status).toBe('closed')
-    expect(order.StockReserved).toBe(false)
+    expect(order.status).toBe('closed')
+    expect(order.stock_reserved).toBe(false)
     expect(calls[0]?.input).toBe('/payment/admin/orders/order-1/close')
     expect(calls[0]?.init.method).toBe('POST')
     expect(calls[0]?.init.credentials).toBe('include')
@@ -462,18 +463,18 @@ const SETTINGS = {
 }
 
 const PRODUCT = {
-  ID: 'credits-100',
-  Name: '100 积分',
-  Kind: 'credits',
-  Microcredits: 100000000,
-  PriceCents: 1000,
-  Currency: 'CNY',
-  Stock: 100,
-  Active: true,
-  StorageBytes: 0,
-  StorageDays: 0,
-  DurationMode: 'days',
-  PerUserLimit: 0,
+  id: 'credits-100',
+  name: '100 积分',
+  kind: 'credits',
+  microcredits: 100000000,
+  price_cents: 1000,
+  currency: 'CNY',
+  stock: 100,
+  active: true,
+  storage_bytes: 0,
+  storage_days: 0,
+  duration_mode: 'days',
+  per_user_limit: 0,
 }
 
 describe('capabilities/payment 管理面四轴', () => {
@@ -510,6 +511,7 @@ describe('capabilities/payment 管理面四轴', () => {
     const adapter = makeAdapter(fetchImpl)
 
     const saved = await adapter.saveChannelConfig('alipay', {
+      channel_id: 'alipay',
       enabled: true,
       close_after_minutes: 30,
       values: { app_id: 'demo', private_key: '' },
@@ -523,6 +525,7 @@ describe('capabilities/payment 管理面四轴', () => {
     expect(calls[0]?.input).toBe('/payment/admin/channels/alipay/config')
     expect(calls[0]?.init.method).toBe('PUT')
     expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      channel_id: 'alipay',
       enabled: true,
       close_after_minutes: 30,
       values: { app_id: 'demo', private_key: '' },
@@ -554,19 +557,19 @@ describe('capabilities/payment 管理面四轴', () => {
     })
   })
 
-  test('PaymentProductAdminPort 分页读取商品目录：GET /payment/admin/products 解码 PascalCase 商品页', async () => {
+  test('PaymentProductAdminPort 分页读取商品目录：GET /payment/admin/products 解码商品页', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
-      jsonResponse(200, { Products: [PRODUCT], Total: 7, Page: 2, PageSize: 5 }),
+      jsonResponse(200, { products: [PRODUCT], total: 7, page: 2, page_size: 5 }),
     )
     const adapter = makeAdapter(fetchImpl, '/api')
 
     const page = await adapter.listProducts({ keyword: 'credits', active: true, page: 2, page_size: 5 })
 
-    expect(page.Total).toBe(7)
-    expect(page.Page).toBe(2)
-    expect(page.PageSize).toBe(5)
-    expect(page.Products?.[0]?.ID).toBe('credits-100')
-    expect(page.Products?.[0]?.Active).toBe(true)
+    expect(page.total).toBe(7)
+    expect(page.page).toBe(2)
+    expect(page.page_size).toBe(5)
+    expect(page.products?.[0]?.id).toBe('credits-100')
+    expect(page.products?.[0]?.active).toBe(true)
     expect(calls[0]?.input).toBe(
       '/api/payment/admin/products?keyword=credits&active=true&page=2&page_size=5',
     )
@@ -576,7 +579,7 @@ describe('capabilities/payment 管理面四轴', () => {
 
   test('listProducts 保留 active=false 精确过滤，空查询不下发任何参数', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
-      jsonResponse(200, { Products: [], Total: 0, Page: 1, PageSize: 30 }),
+      jsonResponse(200, { products: [], total: 0, page: 1, page_size: 30 }),
     )
     const adapter = makeAdapter(fetchImpl)
 
@@ -589,16 +592,17 @@ describe('capabilities/payment 管理面四轴', () => {
 
   test('listProducts 空 Products（wire null）原样保留，不伪造空目录为成功页', async () => {
     const { fetchImpl } = fakeFetch(() =>
-      jsonResponse(200, { Products: null, Total: 0, Page: 1, PageSize: 30 }),
+      jsonResponse(200, { products: null, total: 0, page: 1, page_size: 30 }),
     )
     const adapter = makeAdapter(fetchImpl)
 
+    // O2: 生成物切片为非空数组，wire nil 仍可能编码为 null；此处局部 cast 保留 wire null 语义。
     await expect(adapter.listProducts()).resolves.toEqual({
-      Products: null,
-      Total: 0,
-      Page: 1,
-      PageSize: 30,
-    })
+      products: null,
+      total: 0,
+      page: 1,
+      page_size: 30,
+    } as unknown as ProductPage)
   })
 
   test('listProducts 失败分类化：非法查询 400 invalid、越权 403、未接线 503 unavailable', async () => {
@@ -620,13 +624,13 @@ describe('capabilities/payment 管理面四轴', () => {
     }
   })
 
-  test('PaymentProductWritePort 新建 / 更新 / 启停的 PascalCase body 与路径', async () => {
+  test('PaymentProductWritePort 新建 / 更新 / 启停的 body 与路径', async () => {
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, PRODUCT))
     const adapter = makeAdapter(fetchImpl)
 
-    expect((await adapter.createProduct(PRODUCT)).ID).toBe('credits-100')
-    expect((await adapter.updateProduct('credits-100', PRODUCT)).Name).toBe('100 积分')
-    expect((await adapter.activateProduct('credits-100', false)).Active).toBe(true)
+    expect((await adapter.createProduct(PRODUCT)).id).toBe('credits-100')
+    expect((await adapter.updateProduct('credits-100', PRODUCT)).name).toBe('100 积分')
+    expect((await adapter.activateProduct('credits-100', false)).active).toBe(true)
 
     expect(calls[0]?.input).toBe('/payment/admin/products')
     expect(calls[0]?.init.method).toBe('POST')
@@ -659,7 +663,7 @@ describe('capabilities/payment 管理面四轴', () => {
       },
       {
         call: (adapter) =>
-          adapter.saveChannelConfig('alipay', { enabled: true, close_after_minutes: 0, values: {} }),
+          adapter.saveChannelConfig('alipay', { channel_id: 'alipay', enabled: true, close_after_minutes: 0, values: {} }),
         status: 400,
         code: 'payment.config_invalid',
         kind: 'invalid',
