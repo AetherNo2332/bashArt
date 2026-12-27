@@ -7,10 +7,10 @@ package assembly_test
 //     and the real identity sessions;
 //   - TestAffiliate_PaymentCommissionEndToEnd wires the real payment module,
 //     payment store, billing module, billing store, affiliate store and
-//     affiliate module the same way assembly does (billing Creditor adapter and
-//     payment CommissionSink adapter onto affiliate) and proves the paid
-//     callback credits the bound promoter's commission exactly once, heals on
-//     callback replay after a failed hook, and never double-credits.
+//     affiliate module the same way assembly does (billing module injected
+//     directly as Creditor; affiliate commission sink forwarded) and proves
+//     the paid callback credits the bound promoter's commission exactly once,
+//     heals on callback replay after a failed hook, and never double-credits.
 
 import (
 	"bytes"
@@ -159,46 +159,21 @@ func (l affiliateLedgerAdapter) CreditCommission(ctx context.Context, req affili
 	return affiliateapi.CreditResult{Applied: result.Applied}, nil
 }
 
-// affiliateCreditorAdapter mirrors assembly.billingCreditor: payment's
-// idempotent top-up credit lands on the billing ledger.
-type affiliateCreditorAdapter struct{ billing *billing.Module }
-
-func (c affiliateCreditorAdapter) CreditTopup(ctx context.Context, credit paymentapi.TopupCredit) (paymentapi.CreditResult, error) {
-	result, err := c.billing.CreditTopup(ctx, billingapi.TopupEntry{
-		UserID:             credit.UserID,
-		OrderID:            credit.OrderID,
-		ReferenceKey:       credit.ReferenceKey,
-		AmountMicrocredits: credit.AmountMicrocredits,
-		Memo:               credit.Memo,
-	})
-	if err != nil {
-		return paymentapi.CreditResult{}, err
-	}
-	return paymentapi.CreditResult{
-		AvailableMicrocredits: result.AvailableMicrocredits,
-		AlreadyCredited:       result.AlreadyCredited,
-	}, nil
-}
-
 // affiliateCommissionAdapter mirrors assembly.affiliateCommissionSink: payment
-// records the commission through the affiliate capability; failNext injects one
-// failure to prove callback replay heals.
+// records the commission through the affiliate capability over the contract
+// edge; failNext injects one failure to prove callback replay heals.
 type affiliateCommissionAdapter struct {
 	module   *affiliate.Module
 	failNext error
 }
 
-func (a *affiliateCommissionAdapter) RecordCommission(ctx context.Context, req paymentapi.CommissionRequest) error {
+func (a *affiliateCommissionAdapter) RecordCommission(ctx context.Context, req affiliateapi.CommissionForOrderRequest) error {
 	if a.failNext != nil {
 		err := a.failNext
 		a.failNext = nil
 		return err
 	}
-	_, err := a.module.CommissionForOrder(ctx, affiliateapi.CommissionForOrderRequest{
-		OrderID:          req.OrderID,
-		ReferredUserID:   req.ReferredUserID,
-		BaseMicrocredits: req.BaseMicrocredits,
-	})
+	_, err := a.module.CommissionForOrder(ctx, req)
 	return err
 }
 
@@ -272,8 +247,8 @@ func TestAffiliate_PaymentCommissionEndToEnd(t *testing.T) {
 		t.Fatalf("payment store: %v", err)
 	}
 	// Billing is built first, affiliate's ledger port points at billing, then
-	// payment is built over the billing creditor adapter and the affiliate
-	// commission adapter — the same order assembly uses.
+	// payment is built with the billing module injected directly as Creditor
+	// and the affiliate commission sink — the same order assembly uses.
 	billingDeps, _ := contracttest.NewDeps()
 	billingDeps.Ledger = bs
 	billingDeps.Orders = bs
@@ -307,7 +282,7 @@ func TestAffiliate_PaymentCommissionEndToEnd(t *testing.T) {
 		Shop:             ps,
 		Gateway:          affiliateTestGateway{},
 		Patrol:           ps,
-		Creditor:         affiliateCreditorAdapter{billing: billingMod},
+		Creditor:         billingMod,
 		Commissions:      commission,
 		Audit:            noopBillingAuditSink{},
 		ChannelConfigs:   ps,

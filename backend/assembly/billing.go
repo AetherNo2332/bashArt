@@ -158,28 +158,11 @@ func (b billingBackoff) Clear(ctx context.Context, key string) error {
 	return b.kv.Delete(ctx, key)
 }
 
-// billingCreditor adapts the payment idempotent ledger port onto the billing
-// ledger. The reference key is "payment:<orderID>"; a repeat call applies
-// nothing a second time. Payment owns the checkout and callback; billing owns
-// the wallet movement.
-type billingCreditor struct{ module *billing.Module }
-
-func (c billingCreditor) CreditTopup(ctx context.Context, credit paymentapi.TopupCredit) (paymentapi.CreditResult, error) {
-	result, err := c.module.CreditTopup(ctx, billingapi.TopupEntry{
-		UserID:             credit.UserID,
-		OrderID:            credit.OrderID,
-		ReferenceKey:       credit.ReferenceKey,
-		AmountMicrocredits: credit.AmountMicrocredits,
-		Memo:               credit.Memo,
-	})
-	if err != nil {
-		return paymentapi.CreditResult{}, err
-	}
-	return paymentapi.CreditResult{
-		AvailableMicrocredits: result.AvailableMicrocredits,
-		AlreadyCredited:       result.AlreadyCredited,
-	}, nil
-}
+// Compile-time alignment: the billing module itself satisfies payment's
+// Creditor contract edge with zero adapter. payment.New injects the
+// *billing.Module directly; no field mapping or payment-owned mirror DTO sits
+// between the two capabilities.
+var _ paymentapi.Creditor = (*billing.Module)(nil)
 
 // noEvidence reports no task/media evidence for any order.
 func noEvidence(context.Context, []string) ([]billingapi.Incident, error) { return nil, nil }

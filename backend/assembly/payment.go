@@ -25,10 +25,11 @@ import (
 )
 
 // wirePayment adapts the payment store, the fail-closed provider gateway and
-// the callback/reconciliation/administrator HTTP surface. The ledger landing and
-// the affiliate commission reach billing and affiliate through injected narrow
-// adapters: payment never imports either implementation. The future affiliate
-// capability only replaces the commission adapter, not the payment port.
+// the callback/reconciliation/administrator HTTP surface. The billing ledger
+// landing injects the *billing.Module directly over the contract edge; the
+// affiliate commission and storage-quota grant seams are thin assembly
+// forwards that pass the provider api DTOs through, so payment never imports
+// either implementation.
 //
 // The governance audit sink is the audit capability's own module: it already
 // satisfies foundation/audit.Sink, so an administrator write appends its entry
@@ -66,7 +67,7 @@ func wirePayment(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID 
 		Shop:                  store,
 		Gateway:               routing,
 		Patrol:                store,
-		Creditor:              billingCreditor{module: billingModule},
+		Creditor:              billingModule,
 		Commissions:           affiliateCommissionSink{module: affiliateModule},
 		StorageGrant:          paymentStorageGrant{quota: quotaModule},
 		StorageGrantReclaimer: paymentStorageGrant{quota: quotaModule},
@@ -100,25 +101,28 @@ func wirePayment(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID 
 	return module, handler, nil
 }
 
-// affiliateCommissionSink adapts the payment commission port onto affiliate.
-// The referral binding lookup and commission rule stay in affiliate; payment
-// never imports it, so assembly is the only place the two meet.
+// affiliateCommissionSink forwards the payment commission port onto affiliate
+// over the contract edge: the request is the affiliate api
+// CommissionForOrderRequest itself; only the computed CommissionAmount return
+// is ignored. The referral binding lookup and commission rule stay in
+// affiliate; payment never imports it, so assembly is the only place the two
+// meet.
 type affiliateCommissionSink struct{ module *affiliate.Module }
 
-func (s affiliateCommissionSink) RecordCommission(ctx context.Context, req paymentapi.CommissionRequest) error {
-	_, err := s.module.CommissionForOrder(ctx, affiliateapi.CommissionForOrderRequest{
-		OrderID:          req.OrderID,
-		ReferredUserID:   req.ReferredUserID,
-		BaseMicrocredits: req.BaseMicrocredits,
-	})
+func (s affiliateCommissionSink) RecordCommission(ctx context.Context, req affiliateapi.CommissionForOrderRequest) error {
+	_, err := s.module.CommissionForOrder(ctx, req)
 	return err
 }
 
-// paymentStorageGrant adapts the payment storage-grant port onto the storagequota
-// grant ledger. The reference key is "payment:<orderID>"; a repeat call applies
-// nothing a second time. Payment owns the checkout and callback; storagequota
-// owns the grant ledger. A reference-key conflict is the idempotent replay, not
-// a failure, so it normalizes to AlreadyIssued instead of propagating an error.
+// paymentStorageGrant forwards the payment storage-grant port onto the
+// storagequota grant ledger over the contract edge: the request is the quota
+// api IssueGrantRequest itself. The reference key is "payment:<orderID>"; a
+// repeat call applies nothing a second time. Payment owns the checkout and
+// callback; storagequota owns the grant ledger. A reference-key conflict is
+// the idempotent replay, not a failure, so it normalizes to AlreadyIssued
+// instead of propagating an error. The Source is fixed by payment as
+// GrantSourcePayment; a zero StartsAt means "now" at issuance, interpreted by
+// storagequota.
 type paymentStorageGrant struct{ quota *storagequota.Module }
 
 // Compile-time alignment: the adapter satisfies both halves of the
@@ -128,23 +132,8 @@ var (
 	_ paymentapi.StorageGrantReclaimer = paymentStorageGrant{}
 )
 
-func (a paymentStorageGrant) IssueStorageGrant(ctx context.Context, req paymentapi.StorageGrantRequest) (paymentapi.StorageGrantResult, error) {
-	source := req.Source
-	if source == "" {
-		source = storagequotaapi.GrantSourcePayment
-	}
-	_, err := a.quota.IssueGrant(ctx, storagequotaapi.IssueGrantRequest{
-		UserID:         req.UserID,
-		Source:         source,
-		PaymentOrderID: req.PaymentOrderID,
-		ProductID:      req.ProductID,
-		ProductName:    req.ProductName,
-		Bytes:          req.Bytes,
-		DurationDays:   int32(req.DurationDays),
-		Note:           req.Note,
-		ReferenceKey:   req.ReferenceKey,
-		CreatedBy:      req.CreatedBy,
-	})
+func (a paymentStorageGrant) IssueStorageGrant(ctx context.Context, req storagequotaapi.IssueGrantRequest) (paymentapi.StorageGrantResult, error) {
+	_, err := a.quota.IssueGrant(ctx, req)
 	if err != nil {
 		if errors.Is(err, storagequotaapi.ErrGrantReferenceKeyTaken) {
 			return paymentapi.StorageGrantResult{AlreadyIssued: true}, nil
