@@ -141,11 +141,11 @@ func TestReserveIdempotentAndSizeRefused(t *testing.T) {
 	rows := newFakeRows()
 	q := newTestQuota(t, rows)
 
-	first, err := q.ReserveUpload(ctx, api.ReserveRequest{UserID: "u1", UploadKey: "k1", SizeBytes: 100})
+	first, err := q.ReserveUpload(ctx, api.UploadReserveRequest{UserID: "u1", UploadKey: "k1", SizeBytes: 100})
 	if err != nil {
 		t.Fatalf("reserve: %v", err)
 	}
-	again, err := q.ReserveUpload(ctx, api.ReserveRequest{UserID: "u1", UploadKey: "k1", SizeBytes: 100})
+	again, err := q.ReserveUpload(ctx, api.UploadReserveRequest{UserID: "u1", UploadKey: "k1", SizeBytes: 100})
 	if err != nil {
 		t.Fatalf("idempotent reserve: %v", err)
 	}
@@ -153,7 +153,7 @@ func TestReserveIdempotentAndSizeRefused(t *testing.T) {
 		t.Fatal("same-size reservation should be returned unchanged")
 	}
 
-	if _, err := q.ReserveUpload(ctx, api.ReserveRequest{UserID: "u1", UploadKey: "k1", SizeBytes: 200}); !errors.Is(err, api.ErrInvalidInput) {
+	if _, err := q.ReserveUpload(ctx, api.UploadReserveRequest{UserID: "u1", UploadKey: "k1", SizeBytes: 200}); !errors.Is(err, api.ErrInvalidInput) {
 		t.Fatalf("different size = %v, want ErrInvalidInput", err)
 	}
 }
@@ -163,11 +163,11 @@ func TestExpiredReservationReplaced(t *testing.T) {
 	rows := newFakeRows()
 	q := newTestQuota(t, rows)
 
-	if _, err := q.ReserveUpload(ctx, api.ReserveRequest{UserID: "u1", UploadKey: "k1", SizeBytes: 100}); err != nil {
+	if _, err := q.ReserveUpload(ctx, api.UploadReserveRequest{UserID: "u1", UploadKey: "k1", SizeBytes: 100}); err != nil {
 		t.Fatalf("reserve: %v", err)
 	}
 	rows.now = rows.now.Add(api.ReservationTTL + time.Minute)
-	second, err := q.ReserveUpload(ctx, api.ReserveRequest{UserID: "u1", UploadKey: "k1", SizeBytes: 120})
+	second, err := q.ReserveUpload(ctx, api.UploadReserveRequest{UserID: "u1", UploadKey: "k1", SizeBytes: 120})
 	if err != nil {
 		t.Fatalf("replace expired: %v", err)
 	}
@@ -181,7 +181,7 @@ func TestCommitAndReclaim(t *testing.T) {
 	rows := newFakeRows()
 	q := newTestQuota(t, rows)
 
-	if _, err := q.ReserveUpload(ctx, api.ReserveRequest{UserID: "u1", UploadKey: "k1", SizeBytes: 100}); err != nil {
+	if _, err := q.ReserveUpload(ctx, api.UploadReserveRequest{UserID: "u1", UploadKey: "k1", SizeBytes: 100}); err != nil {
 		t.Fatalf("reserve: %v", err)
 	}
 	if err := q.CommitUpload(ctx, "u1", "k1", 100); err != nil {
@@ -255,10 +255,10 @@ func TestDailyBudgetRefused(t *testing.T) {
 		t.Fatalf("new quota: %v", err)
 	}
 	rows.used = 0
-	if _, err := q.ReserveUpload(ctx, api.ReserveRequest{UserID: "u1", UploadKey: "k1", SizeBytes: 90}); err != nil {
+	if _, err := q.ReserveUpload(ctx, api.UploadReserveRequest{UserID: "u1", UploadKey: "k1", SizeBytes: 90}); err != nil {
 		t.Fatalf("first reserve: %v", err)
 	}
-	if _, err := q.ReserveUpload(ctx, api.ReserveRequest{UserID: "u1", UploadKey: "k2", SizeBytes: 20}); !errors.Is(err, api.ErrDailyBudgetExceeded) {
+	if _, err := q.ReserveUpload(ctx, api.UploadReserveRequest{UserID: "u1", UploadKey: "k2", SizeBytes: 20}); !errors.Is(err, api.ErrDailyBudgetExceeded) {
 		t.Fatalf("second reserve = %v, want ErrDailyBudgetExceeded", err)
 	}
 }

@@ -219,8 +219,9 @@ type Reservation struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// ReserveRequest is the identity and size of one upload being reserved.
-type ReserveRequest struct {
+// UploadReserveRequest is the identity and size of one upload being reserved.
+// seam: storagequota / 上传准入字节配额预留请求，不出 HTTP wire
+type UploadReserveRequest struct {
 	UserID    string
 	UploadKey string
 	SizeBytes int64
@@ -275,7 +276,7 @@ type ReservationBooker interface {
 	// It is idempotent on (user_id, upload_key): a live reservation of the same
 	// size is returned unchanged, a live reservation of another size is
 	// ErrInvalidInput, and an expired one is released and replaced.
-	ReserveUpload(ctx context.Context, req ReserveRequest) (Reservation, error)
+	ReserveUpload(ctx context.Context, req UploadReserveRequest) (Reservation, error)
 	// ReleaseUpload releases the reservation of an upload that will not be
 	// completed (cancel, failure, expiry sweep). Releasing an absent
 	// reservation is a no-op.

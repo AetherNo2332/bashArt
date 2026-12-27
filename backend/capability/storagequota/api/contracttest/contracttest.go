@@ -523,7 +523,7 @@ func Run(t *testing.T, newModule func(Deps) (Contract, error)) {
 
 	t.Run("reserve_commit_release_lifecycle", func(t *testing.T) {
 		_, mod := fixture()
-		res, err := mod.ReserveUpload(ctx, api.ReserveRequest{UserID: "u1", UploadKey: "up-1", SizeBytes: 1024})
+		res, err := mod.ReserveUpload(ctx, api.UploadReserveRequest{UserID: "u1", UploadKey: "up-1", SizeBytes: 1024})
 		if err != nil {
 			t.Fatalf("reserve: %v", err)
 		}
@@ -541,7 +541,7 @@ func Run(t *testing.T, newModule func(Deps) (Contract, error)) {
 			t.Fatalf("used = %d, want 1024", status.UsedBytes)
 		}
 		// Cancelled upload releases its promise without touching used.
-		if _, err := mod.ReserveUpload(ctx, api.ReserveRequest{UserID: "u1", UploadKey: "up-2", SizeBytes: 512}); err != nil {
+		if _, err := mod.ReserveUpload(ctx, api.UploadReserveRequest{UserID: "u1", UploadKey: "up-2", SizeBytes: 512}); err != nil {
 			t.Fatalf("reserve 2: %v", err)
 		}
 		if err := mod.ReleaseUpload(ctx, "u1", "up-2"); err != nil {
@@ -567,7 +567,7 @@ func Run(t *testing.T, newModule func(Deps) (Contract, error)) {
 			t.Fatalf("status = %+v, want read-only", status)
 		}
 		// A new upload is refused once the grace window has expired.
-		if _, err := mod.ReserveUpload(ctx, api.ReserveRequest{UserID: "u1", UploadKey: "up-9", SizeBytes: 10}); !errors.Is(err, api.ErrOverLimit) {
+		if _, err := mod.ReserveUpload(ctx, api.UploadReserveRequest{UserID: "u1", UploadKey: "up-9", SizeBytes: 10}); !errors.Is(err, api.ErrOverLimit) {
 			t.Fatalf("admission = %v, want ErrOverLimit", err)
 		}
 		// Reclaim enough to get back inside the grant: the clock clears.

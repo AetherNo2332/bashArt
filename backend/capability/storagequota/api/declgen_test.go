@@ -93,7 +93,7 @@ func TestStorageQuotaContractsMappingShapes(t *testing.T) {
 	for _, forbidden := range []string{
 		"export interface IssueGrantRequest {",
 		"export interface Reservation {",
-		"export interface ReserveRequest {",
+		"export interface UploadReserveRequest {",
 		"export interface Deps {",
 	} {
 		if strings.Contains(got, forbidden) {

@@ -217,7 +217,7 @@ func (m *Module) RevokeGrantByReference(ctx context.Context, referenceKey, revok
 }
 
 // ReserveUpload records one admission promise before bytes move.
-func (m *Module) ReserveUpload(ctx context.Context, req api.ReserveRequest) (api.Reservation, error) {
+func (m *Module) ReserveUpload(ctx context.Context, req api.UploadReserveRequest) (api.Reservation, error) {
 	return m.quota.ReserveUpload(ctx, req)
 }
 
