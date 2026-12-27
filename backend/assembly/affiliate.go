@@ -135,21 +135,15 @@ type affiliateLedger struct {
 	billing *billing.Module
 }
 
+// affiliateapi.CreditRequest / CreditResult are aliases of billing's
+// CommissionCreditRequest / CommissionCreditResult: the port passes through
+// without re-encoding.
 func (l affiliateLedger) CreditCommission(ctx context.Context, req affiliateapi.CreditRequest) (affiliateapi.CreditResult, error) {
-	result, err := l.billing.CreditCommission(ctx, billingapi.CommissionCreditRequest{
-		EntryID:            req.EntryID,
-		UserID:             req.UserID,
-		OrderID:            req.OrderID,
-		ReferenceKey:       req.ReferenceKey,
-		ActorUserID:        req.ActorUserID,
-		Memo:               req.Memo,
-		AmountMicrocredits: req.AmountMicrocredits,
-		CreatedAt:          req.CreatedAt,
-	})
+	result, err := l.billing.CreditCommission(ctx, billingapi.CommissionCreditRequest(req))
 	if err != nil {
 		return affiliateapi.CreditResult{}, err
 	}
-	return affiliateapi.CreditResult{Applied: result.Applied}, nil
+	return affiliateapi.CreditResult(result), nil
 }
 
 // affiliateBonusLedger adapts billing's bonus-credit contract to the affiliate
