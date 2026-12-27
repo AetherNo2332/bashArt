@@ -52,3 +52,5 @@
 > **2026-12-27 波 4 登记（集成面；只登记债务，不升硬判、不设专用工程）**：OPT-D-04（A4-06）→ `admin-handoff-2026-12-24.md` **H-FOLLOW-22**（语义不变量清单 + 失败路径夹具，按 task / billing / generation / affiliate 链路拆，后续批次）；OPT-P-01（A4-07）→ **H-FOLLOW-23**（写面审计 / 事件覆盖清点，观测级缺口，后续批次）；OPT-I-01 / I-03 / D-01 / D-02 / D-03 / P-02 / P-03（A4-08）→ **H-FOLLOW-24**（7 条守卫/观测候选，维持只登记）。依据：`pending-dispatch-2026-12-26.md` §5 配比结论（守卫投入已在水位偏高区，7 条盲区降级为 advisory / 只登记债务）。
 
 > **2026-12-27 波 5 收口（集成面）**：OPT-I-02（A4-02 store 时钟注入）非 channel 部分已收口——canvas / mail / policysettings storage / assets 四处 `Deps.Now` 注入（`436683f14` / `c5355227e` / `f4f41ce90` / `8d3725c91`）+ assembly 接线（`4e528ab0c`）；残余仅 `H-EXCL-02` channel 专项 `logicalmodel/store` 8 处 + `channeladmin/store` 5 处（见 `admin-handoff-2026-12-24.md` H-FOLLOW-19）。
+
+> **2026-12-27 波 6 收口（账本 owner）**：X14–X19 定稿落账（payment 镜像 DTO 消除 / channel_id 端口形参 / 出参列表恒 `T[]` / storagequota int64 / protocol 尾巴 / 3b 其余定稿）；无新增 opt 债务变化，既有 20 条分诊结论与归属不变。
