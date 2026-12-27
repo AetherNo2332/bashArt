@@ -11,6 +11,7 @@ import type {
 } from '../model/home-agent-model'
 import type { InspirationPorts } from '../model/inspirations'
 import { HomeFooter } from './landing/home-footer'
+import { HeroDoodles } from './landing/hero-doodles'
 import { LandingHero } from './landing/hero-composer'
 import { InspirationGallery } from './landing/inspiration-gallery'
 import { RecentCanvases } from './landing/recent-canvases'
@@ -80,10 +81,13 @@ export function HomePage({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div ref={scrollRef} className="flex-1 overflow-y-auto">
-        <LandingHero entry={entry} greetingName={greetingName} />
+      <div ref={scrollRef} className="bc-home-scroll flex-1 overflow-y-auto">
+        <div className="bc-home-hero relative isolate">
+          <HeroDoodles />
+          <LandingHero entry={entry} greetingName={greetingName} />
+        </div>
 
-        <section className="mx-auto mt-8 flex w-full max-w-[1280px] flex-col gap-5 px-6 pb-12 sm:mt-10">
+        <section className="mx-auto flex w-full max-w-[1280px] flex-col gap-5 px-6 pb-12">
           <div
             role="tablist"
             aria-label={t('creation.home.showcaseTabs')}

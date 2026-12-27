@@ -273,6 +273,7 @@
   --bc-button-danger-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.16), 0 1px 2px rgb(127 29 29 / 0.22);
   --bc-button-disabled-opacity: 0.42;
+  --bc-home-doodle-opacity: 0.16;
   --bc-home-prompt-top: var(--bc-raised);
   --bc-home-prompt-bottom: #fafafc;
   /* 推理强度气泡选择器与精简上下文环（light） */
@@ -444,6 +445,7 @@
   --bc-button-secondary-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04);
   --bc-button-danger-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.12), 0 1px 2px rgb(0 0 0 / 0.32);
+  --bc-home-doodle-opacity: 0.21;
   --bc-home-prompt-top: #18181b;
   --bc-home-prompt-bottom: #121214;
   /* 推理强度气泡选择器与精简上下文环（dark） */
@@ -1455,6 +1457,68 @@ body {
     border-color: var(--bc-line-subtle);
     background-color: var(--bc-control-surface-disabled);
     box-shadow: none;
+  }
+
+  /* 首屏为标签、筛选栏和半张封面留位。高度不足时按内容自然撑开。 */
+  .bc-home-scroll {
+    --home-nav: 64px;
+    --hero-top: 6rem;
+    --gallery-columns: 1;
+    --canvas-columns: 2;
+    --gallery-tools: 158px;
+    --gallery-width: min(100vw, 1280px);
+    /* 网格两侧各 24px，列间距 16px。灵感封面 16:10，画布 16:9。 */
+    --gallery-preview: calc(((var(--gallery-width) - 32px) / var(--gallery-columns) - 16px) * 5 / 16);
+    --canvas-preview: calc(((var(--gallery-width) - 32px) / var(--canvas-columns) - 16px) * 4.5 / 16);
+    --showcase-space: calc(var(--gallery-tools) + var(--gallery-preview));
+  }
+
+  .bc-home-hero {
+    padding-top: var(--hero-top);
+    min-height: calc(100svh - var(--home-nav) - var(--showcase-space));
+  }
+
+  /* 共用相同的标签起点；画布缩略图较矮，差值留给“浏览全部”操作行。 */
+  .bc-home-scroll [data-recent-canvases] > :first-child {
+    min-height: calc(var(--showcase-space) - 78px - var(--canvas-preview));
+  }
+
+  @media (max-width: 620px) {
+    .bc-home-scroll { --home-nav: 56px; }
+  }
+
+  @media (max-width: 440px) {
+    .bc-home-scroll { --gallery-tools: 196px; }
+  }
+
+  @media (min-width: 640px) {
+    .bc-home-scroll {
+      --hero-top: clamp(9.5rem, 15svh + 2.5rem, 12.5rem);
+      --gallery-columns: 2;
+      --canvas-columns: 3;
+      --gallery-tools: 114px;
+    }
+  }
+
+  @media (min-width: 768px) {
+    .bc-home-scroll { --canvas-columns: 4; }
+  }
+
+  @media (min-width: 1024px) {
+    .bc-home-scroll { --gallery-columns: 3; --canvas-columns: 5; }
+  }
+
+  @media (min-width: 1280px) {
+    .bc-home-scroll { --gallery-columns: 4; }
+  }
+
+  /* 标题周围的留白跟随顶部间距，不随输入框增高而偏移。 */
+  .bc-home-doodles {
+    opacity: var(--bc-home-doodle-opacity);
+    mask-image:
+      radial-gradient(ellipse 64% 52% at 50% 51%, currentColor 48%, transparent 100%),
+      radial-gradient(ellipse 320px 112px at 50% calc(var(--hero-top) + 2rem), transparent 42%, currentColor 100%);
+    mask-composite: intersect;
   }
 
   /* 首页主输入框：一圈轮廓，渐变和阴影只落在外壳。 */

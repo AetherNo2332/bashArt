@@ -55,7 +55,7 @@ function greetingKeyForNow(now: Date) {
 }
 
 /**
- * 着陆主输入区：极简双层倒角质感框（外层柔和发丝槽 + 内层微高光雾面）。
+ * 首页创作区：问候语和输入框一起留出顶部空间。
  * 视图只收 hooks 投影与入口回调；提交与登录门禁规则不在本文件。
  */
 export function LandingHero({
@@ -72,7 +72,7 @@ export function LandingHero({
   const trimmedName = greetingName?.trim() ?? ''
 
   return (
-    <section className="mx-auto flex w-full max-w-[720px] flex-col items-center px-4 pb-6 pt-12 sm:pt-16">
+    <section className="mx-auto flex w-full max-w-[720px] flex-col items-center px-4 pb-8 sm:pb-10">
       <div className="mb-7 flex w-full flex-col items-center gap-2 text-center sm:mb-8">
         <h1 className="v0-home-greeting w-full break-words text-display font-semibold leading-tight tracking-[-0.025em] text-fg">
           <span>{t(greetingKey, { weekday: t(weekdayKey) })}</span>
