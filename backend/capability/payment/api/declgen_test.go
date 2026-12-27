@@ -95,6 +95,7 @@ func TestPaymentContractsMappingShapes(t *testing.T) {
 		"export interface ReconcileReport {",
 		"export interface ReconciliationRunRequest {",
 		"export interface ProductActiveRequest {",
+		"export interface RefundOrderRequest {",
 		"export interface ChannelCatalogView {",
 		"export interface ChannelConfigView {",
 		"export interface ChannelConfigWrite {",

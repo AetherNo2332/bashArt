@@ -310,6 +310,71 @@ func (s *S) advanceTx(ctx context.Context, tx tx.Tx, order api.PaymentOrder, exp
 	return order, nil
 }
 
+// AdvanceRefunded writes the refunded terminal state: status refunded plus the
+// refunded_at/by/reason facts, conditional on the row still being
+// expectedStatus. The then callback (the completion governance entry) runs last
+// inside the same transaction; its error rolls the terminal write back. A
+// conditional update that matched no row returns ErrIllegalTransition and runs
+// no callback.
+func (s *S) AdvanceRefunded(ctx context.Context, order api.PaymentOrder, expectedStatus string, then func(tx.Tx) error) (api.PaymentOrder, error) {
+	var stored api.PaymentOrder
+	err := s.db.Atomic(ctx, func(tx tx.Tx) error {
+		advanced, err := s.advanceRefundedTx(ctx, tx, order, expectedStatus, then)
+		if err != nil {
+			return err
+		}
+		stored = advanced
+		return nil
+	})
+	if err != nil {
+		return api.PaymentOrder{}, err
+	}
+	return stored, nil
+}
+
+// advanceRefundedTx is the terminal-write body: lock the row, verify it is still
+// expectedStatus, write the refunded facts, then run the completion callback.
+func (s *S) advanceRefundedTx(ctx context.Context, tx tx.Tx, order api.PaymentOrder, expectedStatus string, then func(tx.Tx) error) (api.PaymentOrder, error) {
+	stmt := selectPaymentOrderSQL + " WHERE id = ?"
+	rows, err := tx.Query(ctx, stmt+sqldb.LockRow(stmt, sqldb.DialectOf(tx)), order.ID)
+	if err != nil {
+		return api.PaymentOrder{}, err
+	}
+	previous, err := scanPaymentOrder(rows)
+	if err != nil {
+		return api.PaymentOrder{}, err
+	}
+	if previous.ID == "" {
+		return api.PaymentOrder{}, api.ErrNotFound
+	}
+	// A paid/credited timestamp and the already-stamped refund facts are never
+	// overwritten by a terminal write: the earlier facts win on a replay.
+	if !previous.PaidAt.IsZero() {
+		order.PaidAt = previous.PaidAt
+	}
+	if !previous.CreditedAt.IsZero() {
+		order.CreditedAt = previous.CreditedAt
+	}
+	if !previous.RefundedAt.IsZero() {
+		order.RefundedAt = previous.RefundedAt
+	}
+	affected, err := tx.Exec(ctx, s.sql(updateRefundedOrderSQL),
+		order.Status, sqldb.TimeText(order.RefundedAt), order.RefundedBy, order.RefundReason,
+		sqldb.TimeText(order.UpdatedAt), order.ID, expectedStatus)
+	if err != nil {
+		return api.PaymentOrder{}, err
+	}
+	if affected == 0 {
+		return api.PaymentOrder{}, api.ErrIllegalTransition
+	}
+	if then != nil {
+		if err := then(tx); err != nil {
+			return api.PaymentOrder{}, err
+		}
+	}
+	return order, nil
+}
+
 // PaidOn returns the paid orders whose paid_at falls on the business-day date
 // (parsed in the configured Location, UTC when none was supplied), oldest
 // first. The reconciliation uses it for the local-to-provider direction.
@@ -612,12 +677,21 @@ const (
 
 	selectPaymentOrderSQL = `SELECT id, user_id, product_id, product_name, provider, provider_order_id, amount_cents,
 	currency, status, credited_microcredits, stock_reserved, idempotency_key, created_at, updated_at,
-	trade_no, paid_cents, pay_url, paid_at, credited_at
+	trade_no, paid_cents, pay_url, paid_at, credited_at,
+	refunded_at, refunded_by, refund_reason
 	FROM payment_orders`
 
 	updatePaymentOrderSQL = `UPDATE payment_orders SET status = ?, provider_order_id = ?, credited_microcredits = ?,
 	stock_reserved = ?, updated_at = ?, trade_no = ?, paid_cents = ?, pay_url = ?,
 	paid_at = ?, credited_at = ? WHERE id = ? AND status = ?`
+
+	// updateRefundedOrderSQL closes a refunding order into the refunded terminal
+	// state: it writes only the refunded facts, conditional on the row still being
+	// expectedStatus. The ordinary advance statement never touches these columns,
+	// so a replay or a close cannot wipe a refunded row's terminal facts.
+	updateRefundedOrderSQL = `UPDATE payment_orders SET status = ?,
+	refunded_at = ?, refunded_by = ?, refund_reason = ?, updated_at = ?
+	WHERE id = ? AND status = ?`
 
 	reserveStockSQL = `UPDATE topup_products SET stock = stock - 1, updated_at = ?
 	WHERE id = ? AND active = TRUE AND stock > 0
@@ -675,17 +749,19 @@ func scanPaymentOrder(rows Rows) (api.PaymentOrder, error) {
 // handle, so list queries (PaidOn, Expired) can reuse the same scan.
 func scanPaymentOrderRow(rows Rows) (api.PaymentOrder, error) {
 	var (
-		order         api.PaymentOrder
-		credited      int64
-		stockReserved bool
-		created, up   string
-		paidAt        string
-		creditedAt    string
+		order          api.PaymentOrder
+		credited       int64
+		stockReserved  bool
+		created, up    string
+		paidAt         string
+		creditedAt     string
+		refundedAt     string
 	)
 	if err := rows.Scan(&order.ID, &order.UserID, &order.ProductID, &order.ProductName, &order.Provider,
 		&order.ProviderOrderID, &order.AmountCents, &order.Currency, &order.Status,
 		&credited, &stockReserved, &order.IdempotencyKey, &created, &up,
-		&order.TradeNo, &order.PaidCents, &order.PayURL, &paidAt, &creditedAt); err != nil {
+		&order.TradeNo, &order.PaidCents, &order.PayURL, &paidAt, &creditedAt,
+		&refundedAt, &order.RefundedBy, &order.RefundReason); err != nil {
 		return api.PaymentOrder{}, err
 	}
 	order.CreditedMicrocredits = credited
@@ -701,6 +777,9 @@ func scanPaymentOrderRow(rows Rows) (api.PaymentOrder, error) {
 		return api.PaymentOrder{}, err
 	}
 	if order.CreditedAt, err = sqldb.ParseTimeText(creditedAt); err != nil {
+		return api.PaymentOrder{}, err
+	}
+	if order.RefundedAt, err = sqldb.ParseTimeText(refundedAt); err != nil {
 		return api.PaymentOrder{}, err
 	}
 	return order, nil

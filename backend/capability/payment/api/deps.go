@@ -45,6 +45,11 @@ type Payments interface {
 	// of an administrator write rides here, so a state change and its audit row
 	// commit or roll back together.
 	AdvanceThen(ctx context.Context, order PaymentOrder, expectedStatus string, then func(tx.Tx) error) (PaymentOrder, error)
+	// AdvanceRefunded closes a refunding order into the refunded terminal state,
+	// writing the refunded_at/by/reason facts, conditional on the row still being
+	// expectedStatus. The then callback (the completion governance entry) rides the
+	// same transaction; a non-nil callback error rolls the terminal write back.
+	AdvanceRefunded(ctx context.Context, order PaymentOrder, expectedStatus string, then func(tx.Tx) error) (PaymentOrder, error)
 	// PaidOn returns the paid orders whose paid update falls on the UTC day
 	// (YYYY-MM-DD); the reconciliation compares them against the provider
 	// settlements for the same day.

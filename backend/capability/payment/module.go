@@ -14,6 +14,7 @@ import (
 	"bashart/backend/capability/payment/manifest"
 	"bashart/backend/capability/payment/manifests"
 	records "bashart/backend/capability/payment/records"
+	"bashart/backend/capability/payment/refund"
 	"bashart/backend/capability/payment/settings"
 )
 
@@ -27,6 +28,7 @@ type Module struct {
 	records  *records.T
 	channels *channels.T
 	settings *settings.T
+	refund   *refund.T
 }
 
 // Compile-time alignment: the module root is the single implementation of the
@@ -89,11 +91,22 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
+	rf, err := refund.New(refund.Deps{
+		Orders:    deps.Payments,
+		Shop:      deps.Shop,
+		Reclaimer: deps.StorageGrantReclaimer,
+		Audit:     deps.Audit,
+		Now:       deps.Now,
+		NewID:     deps.NewID,
+	})
+	if err != nil {
+		return nil, err
+	}
 	reads, err := records.New(records.Deps{Queries: deps.Payments, Products: deps.Shop})
 	if err != nil {
 		return nil, err
 	}
-	return &Module{checkout: t, records: reads, channels: ch, settings: set}, nil
+	return &Module{checkout: t, records: reads, channels: ch, settings: set, refund: rf}, nil
 }
 
 // channelCatalog is the single derivation of channel metadata: it parses the
@@ -224,6 +237,12 @@ func (m *Module) QueryOrder(ctx context.Context, actorUserID, orderID string) (a
 // CloseOrder closes one unpaid order after confirming its channel state.
 func (m *Module) CloseOrder(ctx context.Context, actorUserID, orderID string) (api.PaymentOrder, error) {
 	return m.checkout.AdminCloseOrder(ctx, actorUserID, orderID)
+}
+
+// RefundOrder reverses one fully paid order, reclaiming the storage entitlement
+// of a storage product order.
+func (m *Module) RefundOrder(ctx context.Context, actorUserID, orderID string, req api.RefundOrderRequest) (api.PaymentOrder, error) {
+	return m.refund.RefundOrder(ctx, actorUserID, orderID, req)
 }
 
 // ListChannelCatalog returns the manifest-derived channel declarations.

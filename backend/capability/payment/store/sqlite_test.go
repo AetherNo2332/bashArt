@@ -1184,6 +1184,83 @@ func TestSQLite_ProductDurationModeRoundTrips(t *testing.T) {
 	}
 }
 
+// TestSQLite_AdvanceRefundedPersistsRefundFacts proves the refund terminal
+// write: a paid order moves paid -> refunding -> refunded, the refunded_at/by/
+// reason facts persist and round-trip, the stored paid timestamp is preserved,
+// and a second terminal transition off the refunded row is an illegal
+// transition. This locks the 00097 columns' read/write mapping (data fact, not
+// a behavior count).
+func TestSQLite_AdvanceRefundedPersistsRefundFacts(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	seedProduct(t, db, "credits-100", 10)
+
+	order := api.PaymentOrder{
+		ID: "order-1", UserID: "u1", ProductID: "credits-100", Provider: "testpay",
+		AmountCents: 100, Currency: "CNY", Status: "pending", StockReserved: true,
+		CreatedAt: fixedClock, UpdatedAt: fixedClock,
+	}
+	if _, _, err := s.Create(ctx, order); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	paid := order
+	paid.Status = "paid"
+	paid.PaidCents = 100
+	paid.PaidAt = fixedClock
+	paid.StockReserved = false
+	paid.UpdatedAt = fixedClock
+	if _, err := s.Advance(ctx, paid, "pending"); err != nil {
+		t.Fatalf("advance paid: %v", err)
+	}
+
+	refunding := paid
+	refunding.Status = "refunding"
+	refunding.UpdatedAt = fixedClock.Add(time.Minute)
+	if _, err := s.AdvanceThen(ctx, refunding, "paid", nil); err != nil {
+		t.Fatalf("advance refunding: %v", err)
+	}
+
+	finished := refunding
+	finished.Status = "refunded"
+	finished.RefundedAt = fixedClock.Add(2 * time.Minute)
+	finished.RefundedBy = "admin-1"
+	finished.RefundReason = "operator reversal"
+	finished.UpdatedAt = fixedClock.Add(2 * time.Minute)
+	stored, err := s.AdvanceRefunded(ctx, finished, "refunding", nil)
+	if err != nil {
+		t.Fatalf("advance refunded: %v", err)
+	}
+	if stored.Status != "refunded" || stored.RefundedBy != "admin-1" ||
+		stored.RefundReason != "operator reversal" || stored.RefundedAt.IsZero() {
+		t.Fatalf("stored = %+v", stored)
+	}
+
+	found, err := s.FindByID(ctx, "order-1")
+	if err != nil {
+		t.Fatalf("find: %v", err)
+	}
+	if found.Status != "refunded" || found.RefundedBy != "admin-1" ||
+		found.RefundReason != "operator reversal" || found.PaidAt.IsZero() {
+		t.Fatalf("round-trip = %+v", found)
+	}
+
+	var refundedAt, refundedBy, refundReason string
+	if err := db.QueryRowContext(ctx,
+		`SELECT refunded_at, refunded_by, refund_reason FROM payment_orders WHERE id = 'order-1'`).
+		Scan(&refundedAt, &refundedBy, &refundReason); err != nil {
+		t.Fatalf("sql read: %v", err)
+	}
+	if refundedAt == "" || refundedBy != "admin-1" || refundReason != "operator reversal" {
+		t.Fatalf("sql refund facts = at %q by %q reason %q", refundedAt, refundedBy, refundReason)
+	}
+
+	// A second terminal transition off the refunded row is an illegal transition.
+	_, err = s.AdvanceRefunded(ctx, finished, "refunding", nil)
+	if !errors.Is(err, api.ErrIllegalTransition) {
+		t.Fatalf("second transition err = %v, want ErrIllegalTransition", err)
+	}
+}
+
 func stockOf(t *testing.T, db *sql.DB, productID string) int64 {
 	t.Helper()
 	var stock int64

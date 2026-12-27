@@ -89,6 +89,7 @@ type fakeAdminWrite struct {
 	reconProvider string
 	actor         string
 	orderID       string
+	refundReq     api.RefundOrderRequest
 	calls         int
 }
 
@@ -111,6 +112,14 @@ func (f *fakeAdminWrite) CloseOrder(_ context.Context, actorUserID, orderID stri
 	f.calls++
 	f.actor = actorUserID
 	f.orderID = orderID
+	return f.order, f.err
+}
+
+func (f *fakeAdminWrite) RefundOrder(_ context.Context, actorUserID, orderID string, req api.RefundOrderRequest) (api.PaymentOrder, error) {
+	f.calls++
+	f.actor = actorUserID
+	f.orderID = orderID
+	f.refundReq = req
 	return f.order, f.err
 }
 
@@ -471,6 +480,51 @@ func TestHTTP_AdminOrderActionsMapErrors(t *testing.T) {
 				t.Fatalf("status = %d, want %d (body=%s)", rec.Code, tc.wantStatus, rec.Body.String())
 			}
 		})
+	}
+}
+
+// TestHTTP_AdminOrderRefundRoute proves the refund action is admin-only,
+// POST-only, decodes the optional reason body, and passes the session actor and
+// path order id to the write port without trusting any body field.
+func TestHTTP_AdminOrderRefundRoute(t *testing.T) {
+	write := &fakeAdminWrite{order: api.PaymentOrder{ID: "order-1", Status: "refunded"}}
+	anonymous := newHandlerWithWrite(t, &fakePay{}, &fakeAdmin{}, write,
+		func(*http.Request) (string, error) { return "", errors.New("forbidden") })
+	if rec := serve(anonymous, httptest.NewRequest(http.MethodPost, "/payment/admin/orders/order-1/refund", nil)); rec.Code != http.StatusForbidden {
+		t.Fatalf("anonymous status = %d, want 403", rec.Code)
+	}
+	if write.calls != 0 {
+		t.Fatalf("anonymous request reached the write port (%d calls)", write.calls)
+	}
+
+	handler := newHandlerWithWrite(t, &fakePay{}, &fakeAdmin{}, write, adminAllowed)
+	if rec := serve(handler, httptest.NewRequest(http.MethodGet, "/payment/admin/orders/order-1/refund", nil)); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET status = %d, want 405", rec.Code)
+	}
+
+	// An empty body is acceptable: the reason is optional.
+	rec := serve(handler, httptest.NewRequest(http.MethodPost, "/payment/admin/orders/order-1/refund", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"id":"order-1"`) {
+		t.Fatalf("empty body status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	if write.actor != "admin-1" || write.orderID != "order-1" || write.refundReq.Reason != "" {
+		t.Fatalf("write got actor=%q order=%q req=%+v", write.actor, write.orderID, write.refundReq)
+	}
+
+	// A reason body is forwarded; an unknown field or trailing value is refused.
+	rec = serve(handler, httptest.NewRequest(http.MethodPost, "/payment/admin/orders/order-1/refund",
+		strings.NewReader(`{"reason":"operator reversal"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reason body status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	if write.refundReq.Reason != "operator reversal" {
+		t.Fatalf("refund reason = %q, want %q", write.refundReq.Reason, "operator reversal")
+	}
+	for _, body := range []string{`{"reason":"x","actor":"admin-2"}`, `{"reason":"x"}{"reason":"y"}`} {
+		rec := serve(handler, httptest.NewRequest(http.MethodPost, "/payment/admin/orders/order-1/refund", strings.NewReader(body)))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("body %q status = %d, want 400", body, rec.Code)
+		}
 	}
 }
 

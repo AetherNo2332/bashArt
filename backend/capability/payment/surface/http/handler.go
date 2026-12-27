@@ -14,6 +14,7 @@
 //	GET  /payment/admin/orders/export.csv
 //	POST /payment/admin/orders/{id}/query
 //	POST /payment/admin/orders/{id}/close
+//	POST /payment/admin/orders/{id}/refund
 //	GET  /payment/admin/reconciliations
 //	POST /payment/admin/reconciliations
 //	GET  /payment/admin/reconciliations/{run_id}/items
@@ -169,6 +170,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch action {
 		case orderActionQuery:
 			h.queryOrder(w, r, orderID)
+		case orderActionRefund:
+			h.refundOrder(w, r, orderID)
 		default:
 			h.closeOrder(w, r, orderID)
 		}
@@ -263,10 +266,11 @@ func validPathID(id string) bool {
 	return id != "" && !strings.ContainsAny(id, "/\"\\") && !hasControl(id)
 }
 
-// The two administrator order actions carried by the path.
+// The administrator order actions carried by the path.
 const (
 	orderActionQuery = "query"
 	orderActionClose = "close"
+	orderActionRefund = "refund"
 )
 
 // orderActionPath extracts {id} and the action segment of
@@ -282,7 +286,7 @@ func orderActionPath(path string) (orderID, action string, ok bool) {
 		return "", "", false
 	}
 	switch parts[1] {
-	case orderActionQuery, orderActionClose:
+	case orderActionQuery, orderActionClose, orderActionRefund:
 		return parts[0], parts[1], true
 	default:
 		return "", "", false
@@ -516,6 +520,47 @@ func (h *Handler) closeOrder(w http.ResponseWriter, r *http.Request, orderID str
 		return
 	}
 	writeJSON(w, http.StatusOK, &order)
+}
+
+// refundOrder serves POST /payment/admin/orders/{id}/refund.
+func (h *Handler) refundOrder(w http.ResponseWriter, r *http.Request, orderID string) {
+	actor, ok := h.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, "POST")
+		return
+	}
+	body, ok := decodeRefundBody(w, r)
+	if !ok {
+		return
+	}
+	order, err := h.adminWrite.RefundOrder(r.Context(), actor, orderID, body)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, &order)
+}
+
+// decodeRefundBody reads the optional refund body: only a free-form reason, so an
+// empty body is acceptable. A non-JSON, trailing-data or unknown-field body is
+// refused here; the reason's business validation stays in the capability.
+func decodeRefundBody(w http.ResponseWriter, r *http.Request) (api.RefundOrderRequest, bool) {
+	var body api.RefundOrderRequest
+	if err := httpx.DecodeJSON(w, r, &body, maxAdminWriteBodyBytes); err != nil {
+		if errors.Is(err, io.EOF) {
+			return api.RefundOrderRequest{}, true
+		}
+		if errors.Is(err, httpx.ErrTrailingData) {
+			writeError(w, http.StatusBadRequest, "payment.body", "body must carry exactly one JSON value")
+		} else {
+			writeError(w, http.StatusBadRequest, "payment.body", `body must be JSON {"reason":""} or empty`)
+		}
+		return api.RefundOrderRequest{}, false
+	}
+	return body, true
 }
 
 // decodeReconciliationBody reads the business day of a manual reconciliation

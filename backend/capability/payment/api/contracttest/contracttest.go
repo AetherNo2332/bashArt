@@ -491,6 +491,44 @@ func (m *Memory) AdvanceThen(_ context.Context, order api.PaymentOrder, expected
 	return order, nil
 }
 
+// AdvanceRefunded closes a refunding order into the refunded terminal state in
+// memory, applying the same conditional guard and same-transaction callback as
+// the store. A failed callback restores the previous row and writes no terminal
+// refund facts.
+func (m *Memory) AdvanceRefunded(_ context.Context, order api.PaymentOrder, expectedStatus string, then func(tx.Tx) error) (api.PaymentOrder, error) {
+	m.mu.Lock()
+	previous, ok := m.orders[order.ID]
+	if !ok {
+		m.mu.Unlock()
+		return api.PaymentOrder{}, api.ErrNotFound
+	}
+	if previous.Status != expectedStatus {
+		m.mu.Unlock()
+		return api.PaymentOrder{}, api.ErrIllegalTransition
+	}
+	if !previous.PaidAt.IsZero() {
+		order.PaidAt = previous.PaidAt
+	}
+	if !previous.CreditedAt.IsZero() {
+		order.CreditedAt = previous.CreditedAt
+	}
+	if !previous.RefundedAt.IsZero() {
+		order.RefundedAt = previous.RefundedAt
+	}
+	m.orders[order.ID] = order
+	m.mu.Unlock()
+
+	if then != nil {
+		if err := then(memoryTx{}); err != nil {
+			m.mu.Lock()
+			m.orders[order.ID] = previous
+			m.mu.Unlock()
+			return api.PaymentOrder{}, err
+		}
+	}
+	return order, nil
+}
+
 func (m *Memory) PaidOn(_ context.Context, _ string) ([]api.PaymentOrder, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

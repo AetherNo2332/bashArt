@@ -17,6 +17,16 @@ import (
 // MaxActiveOrdersPerUser is the per-user in-flight checkout cap.
 const MaxActiveOrdersPerUser = 5
 
+// Order reversal lifecycle statuses. The paid -> refunding -> refunded axis is
+// the administrator refund; the other checkout lifecycle states live with the
+// checkout invariant. refunding is the intermediate state while the issued
+// entitlement is being reclaimed: a reclaim failure leaves the order there so
+// a later retry resumes the reversal instead of starting over.
+const (
+	OrderStatusRefunding = "refunding"
+	OrderStatusRefunded  = "refunded"
+)
+
 // MaxNotifyBodyBytes is the callback body cap: anything above it is refused
 // before a signature is even checked.
 const MaxNotifyBodyBytes = 1 << 20
@@ -115,6 +125,14 @@ type AdminWrite interface {
 	// refuses the close (fail-closed) instead of dropping a payment. A terminal
 	// order is returned unchanged.
 	CloseOrder(ctx context.Context, actorUserID, orderID string) (PaymentOrder, error)
+	// RefundOrder reverses one fully paid order. A storage product order has its
+	// issued entitlement reclaimed through the storage seam; a credits product
+	// order is refused until the billing top-up reversal port exists. The paid ->
+	// refunding -> refunded state machine is idempotent: a refunded order replays
+	// as the original receipt without a second reclaim or audit entry; a retry of
+	// a failed reclaim resumes the order already in refunding. The whole order is
+	// refunded; no partial amount is accepted.
+	RefundOrder(ctx context.Context, actorUserID, orderID string, req RefundOrderRequest) (PaymentOrder, error)
 }
 
 // AdminChannelRead is the channel-configuration read axis: the manifest-derived
@@ -320,6 +338,13 @@ type PaymentOrder struct {
 	// CreditedAt is when the top-up credit landed in the ledger. It stays zero
 	// for a paid product that carries no credits.
 	CreditedAt time.Time `json:"credited_at"`
+	// RefundedAt is when the order reached the refunded terminal state; zero on a
+	// non-refunded order. RefundedBy records the administrator actor that ran the
+	// refund; RefundReason is the optional free-form audit note carried on the
+	// reversal. They stay empty while the order is refunding.
+	RefundedAt   time.Time `json:"refunded_at"`
+	RefundedBy   string    `json:"refunded_by"`
+	RefundReason string    `json:"refund_reason"`
 }
 
 // Product entitlement duration modes. The vocabulary lives here so the
@@ -426,6 +451,14 @@ type ReconciliationRunRequest struct {
 // active flag. The product id comes from the path, never from the body.
 type ProductActiveRequest struct {
 	Active bool `json:"active"`
+}
+
+// RefundOrderRequest is the administrator body that reverses one fully paid
+// order. The actor and the order id come from the live session and the route,
+// never from the body. Reason is an optional free-form audit note; the whole
+// order is refunded, so no amount field exists.
+type RefundOrderRequest struct {
+	Reason string `json:"reason,omitempty"`
 }
 
 // TopupCredit is the idempotent ledger landing point a paid top-up calls
