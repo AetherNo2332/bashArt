@@ -2581,6 +2581,7 @@ export const MESSAGE_KEYS = [
   'admin.users.detail.tab.creditLedger',
   'admin.users.detail.tab.overview',
   'admin.users.detail.tab.promoter',
+  'admin.users.detail.tab.storage',
   'admin.users.detail.tab.tasks',
   'admin.users.detail.title',
   'admin.users.detail.username',

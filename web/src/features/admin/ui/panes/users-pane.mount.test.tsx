@@ -6,6 +6,7 @@ import type {
   AdminCurrentActor,
   AdminPromoterView,
   AdminRow,
+  AdminStorageOverviewView,
   AdminUserCreditAccountView,
   AdminUserDetailView,
   AdminUserQuery,
@@ -134,6 +135,7 @@ async function mount(options: {
   getAdminPromoter?: AdminPorts['getAdminPromoter']
   getAffiliateSettings?: AdminPorts['getAffiliateSettings']
   getUserCreditAccounts?: AdminPorts['getUserCreditAccounts']
+  getUserStorageOverview?: AdminPorts['getUserStorageOverview']
   grantCredits?: AdminPorts['grantCredits']
   currentActor?: AdminCurrentActor
 } = {}) {
@@ -143,6 +145,7 @@ async function mount(options: {
   const updateCalls: Array<{ userId: string; req: unknown }> = []
   const bulkCalls: string[][] = []
   const creditAccountCalls: string[][] = []
+  const storageOverviewCalls: string[] = []
   const grantCalls: Array<{ userId: string; amountMicrocredits: number; memo?: string }> = []
 
   const ports: AdminPorts = {
@@ -178,6 +181,11 @@ async function mount(options: {
       creditAccountCalls.push([...userIds])
       if (options.getUserCreditAccounts !== undefined) return options.getUserCreditAccounts(userIds)
       return []
+    },
+    getUserStorageOverview: async (userId) => {
+      storageOverviewCalls.push(userId)
+      if (options.getUserStorageOverview !== undefined) return options.getUserStorageOverview(userId)
+      return null
     },
     grantCredits: async (userId, amountMicrocredits, memo) => {
       grantCalls.push({ userId, amountMicrocredits, memo })
@@ -239,6 +247,7 @@ async function mount(options: {
     updateCalls,
     bulkCalls,
     creditAccountCalls,
+    storageOverviewCalls,
     grantCalls,
     click,
     setInputValue,
@@ -725,6 +734,56 @@ describe('UsersPane：详情抽屉推广人区与 Tab 导航', () => {
       await view.click(view.buttonByText(t('admin.users.detail.tab.adminActions'), dialog)!)
       await _act(async () => undefined)
       expect(dialog.textContent).toContain(t('admin.action.adjustCredit'))
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('存储页签按抽屉用户自动取数，不渲染目标用户输入框', async () => {
+    const detail: AdminUserDetailView = {
+      userId: 'u1',
+      username: 'alice',
+      email: 'a@example.com',
+      displayName: 'Alice',
+      role: 'user',
+      status: 'active',
+      userGroup: 'vip',
+      isPromoter: false,
+      emailVerified: true,
+      phone: '',
+      createdAt: '2026-12-01T00:00:00Z',
+      lastLoginAt: '2026-12-20T00:00:00Z',
+      provider: '',
+      identities: [],
+    }
+    const overview: AdminStorageOverviewView = {
+      userId: 'u1',
+      usedBytes: 0,
+      reservedBytes: 0,
+      effectiveBytes: 0,
+      baseBytes: 0,
+      grants: [],
+    }
+    const view = await mount({
+      getUserDetail: async () => detail,
+      getUserStorageOverview: async () => overview,
+    })
+    try {
+      await view.click(view.buttonByText('详情', view.rows()[0]!))
+      await _act(async () => undefined)
+      const dialog = view.dialog()!
+      expect(dialog.textContent).toContain(t('admin.users.detail.tab.storage'))
+
+      await view.click(view.buttonByText(t('admin.users.detail.tab.storage'), dialog)!)
+      await _act(async () => undefined)
+      await _act(async () => undefined)
+
+      expect(view.storageOverviewCalls).toEqual(['u1'])
+      const targetInput = dialog.querySelector(
+        `input[aria-label="${t('admin.userStorage.targetUser.label')}"]`,
+      )
+      expect(targetInput).toBeNull()
+      expect(dialog.textContent).toContain(t('admin.userStorage.stats.used'))
     } finally {
       await view.cleanup()
     }

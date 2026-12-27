@@ -14,12 +14,14 @@ import { AuditEventsTab } from '../user-detail/audit-events-tab'
 import { CreditAdjustDialog } from '../user-detail/credit-adjust-dialog'
 import { CreditLedgerTab } from '../user-detail/credit-ledger-tab'
 import { UserTasksTab } from '../user-detail/user-tasks-tab'
+import { UserStoragePanel } from '../user-storage-panel'
 
 type DetailTab =
   | 'overview'
   | 'promoter'
   | 'creditLedger'
   | 'tasks'
+  | 'storage'
   | 'audit'
   | 'adminActions'
 
@@ -28,6 +30,7 @@ const TABS: ReadonlyArray<{ id: DetailTab; labelKey: MessageKey }> = [
   { id: 'promoter', labelKey: 'admin.users.detail.tab.promoter' },
   { id: 'creditLedger', labelKey: 'admin.users.detail.tab.creditLedger' },
   { id: 'tasks', labelKey: 'admin.users.detail.tab.tasks' },
+  { id: 'storage', labelKey: 'admin.users.detail.tab.storage' },
   { id: 'audit', labelKey: 'admin.users.detail.tab.audit' },
   { id: 'adminActions', labelKey: 'admin.users.detail.tab.adminActions' },
 ]
@@ -38,9 +41,9 @@ interface NoticeState {
 }
 
 /**
- * 用户详情抽屉：Tab 导航（概览 / 推广人 / 积分流水 / 生成任务 / 审计事件 / 管理操作）。
+ * 用户详情抽屉：Tab 导航（概览 / 推广人 / 积分流水 / 生成任务 / 存储 / 审计事件 / 管理操作）。
  *
- * 概览与联邦绑定保留，推广人继续消费既有子包；积分流水 / 任务 / 审计各自经 AdminPorts
+ * 概览与联邦绑定保留，推广人继续消费既有子包；积分流水 / 任务 / 存储 / 审计各自经 AdminPorts
  * 对应读端口取数，未接通显示明确不可用空态，不造假投影；管理操作提供两步调额与启停动作。
  */
 export function UserDetailDrawer(props: {
@@ -235,6 +238,7 @@ export function UserDetailDrawer(props: {
 
             {tab === 'creditLedger' ? <CreditLedgerTab userId={userId} ports={ports} /> : null}
             {tab === 'tasks' ? <UserTasksTab userId={userId} ports={ports} /> : null}
+            {tab === 'storage' ? <UserStoragePanel userId={userId} ports={ports} /> : null}
             {tab === 'audit' ? <AuditEventsTab userId={userId} ports={ports} /> : null}
 
             {tab === 'adminActions' ? (

@@ -1,3 +1,4 @@
+import { KNOWN_NODE_TYPE_SET } from './node-type-vocabulary'
 import type { CanvasNode, CanvasView, ChangeOp, FieldRecord, FieldValue, NodeType, Receipt, Slot, SlotRecord } from './types'
 
 /**
@@ -10,20 +11,8 @@ export interface CanvasDocument {
   nodes: Record<string, CanvasNode>
 }
 
-// D-CANVAS-09 KNOWN_TYPES 仍手写，字段表已收敛；见 docs/build/canvas-node-types-batch-2026-12-15.md §10
-const KNOWN_TYPES: ReadonlySet<string> = new Set([
-  'text',
-  'draw',
-  'image',
-  'video',
-  'audio',
-  'convert',
-  'frame',
-  'submap',
-])
-
 export function parseNodeType(raw: string): NodeType {
-  return KNOWN_TYPES.has(raw) ? (raw as NodeType) : 'unknown'
+  return KNOWN_NODE_TYPE_SET.has(raw) ? (raw as NodeType) : 'unknown'
 }
 
 export function emptyDocument(canvasId: string): CanvasDocument {

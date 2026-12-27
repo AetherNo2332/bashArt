@@ -16,14 +16,16 @@ export const NODE_TONE: Record<KnownNodeType, string> = {
   image: 'var(--node-tone-image)',
   video: 'var(--node-tone-video)',
   audio: 'var(--node-tone-audio)',
-  convert: 'var(--node-tone-script)',
   frame: 'var(--node-tone-frame)',
   submap: 'var(--node-tone-frame)',
 }
 
-/** 未知类型不猜测，退回文本色带（可观测：节点上会标出 rawType）。 */
+/** 未知 / 未登记类型不猜测，退回文本色带（可观测：节点上会标出 rawType）。 */
+const FALLBACK_TONE = 'var(--node-tone-text)'
+
 export function toneFor(type: NodeType): string {
-  return type === 'unknown' ? NODE_TONE.text : NODE_TONE[type]
+  if (type === 'unknown') return FALLBACK_TONE
+  return NODE_TONE[type] ?? FALLBACK_TONE
 }
 
 /**

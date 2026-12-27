@@ -22,7 +22,6 @@ import {
   type ChangeOp,
   type Command,
   type FieldRecord,
-  type KnownNodeType,
   type NodeCreate,
   type NodeType,
   type ReasonCode,
@@ -50,17 +49,6 @@ const REASONS: readonly ReasonCode[] = [
   'not_supported',
   'capability_unavailable',
   'unsupported_value',
-]
-
-const KNOWN_NODE_TYPES: readonly KnownNodeType[] = [
-  'text',
-  'draw',
-  'image',
-  'video',
-  'audio',
-  'convert',
-  'frame',
-  'submap',
 ]
 
 function parseSurface(value: string | undefined): Surface {

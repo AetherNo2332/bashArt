@@ -27,6 +27,9 @@ import type { AdminStorageGrantRow, AdminStorageGrantStatus } from '../model/typ
  *
  * 数据经 `AdminPorts` 注入；未接通 / 分类化失败时保持空态外壳，不造假回执。
  * 本文件只做渲染；取数 / 动作状态收敛在 `useUserStorage`，表单归一在 `grant-form`。
+ *
+ * 传 `userId` 时为抽屉固定用户场景：按该用户自动取数，不渲染目标用户输入与查询按钮；
+ * 不传则为独立查询场景（后台「用户存储」页），保留输入框与手动查询。
  */
 
 const STATUS_LABEL_KEY: Record<AdminStorageGrantStatus, MessageKey> = {
@@ -59,9 +62,10 @@ function validityLabel(row: AdminStorageGrantRow, t: ReturnType<typeof useT>): s
   })
 }
 
-export function UserStoragePanel(props: { ports: AdminPorts }) {
+export function UserStoragePanel(props: { ports: AdminPorts; userId?: string }) {
   const t = useT()
-  const storage = useUserStorage(props.ports)
+  const storage = useUserStorage(props.ports, { initialUserId: props.userId })
+  const fixedUser = props.userId !== undefined
 
   const [gb, setGb] = useState('10')
   const [days, setDays] = useState('30')
@@ -83,23 +87,25 @@ export function UserStoragePanel(props: { ports: AdminPorts }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <Input
-          value={storage.userId}
-          onChange={(event) => storage.setUserId(event.target.value)}
-          placeholder={t('admin.userStorage.targetUser.placeholder')}
-          aria-label={t('admin.userStorage.targetUser.label')}
-          className="max-w-64"
-        />
-        <Button
-          variant="default"
-          size="md"
-          disabled={storage.loading || storage.userId.trim().length === 0}
-          onClick={() => void storage.load(storage.userId)}
-        >
-          {t('admin.userStorage.targetUser.query')}
-        </Button>
-      </div>
+      {fixedUser ? null : (
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            value={storage.userId}
+            onChange={(event) => storage.setUserId(event.target.value)}
+            placeholder={t('admin.userStorage.targetUser.placeholder')}
+            aria-label={t('admin.userStorage.targetUser.label')}
+            className="max-w-64"
+          />
+          <Button
+            variant="default"
+            size="md"
+            disabled={storage.loading || storage.userId.trim().length === 0}
+            onClick={() => void storage.load(storage.userId)}
+          >
+            {t('admin.userStorage.targetUser.query')}
+          </Button>
+        </div>
+      )}
 
       {storage.loadFailed ? (
         <Notice tone="danger">{t('admin.userStorage.overview.loadFailed')}</Notice>

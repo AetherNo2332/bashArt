@@ -1531,6 +1531,7 @@ const messages = {
   'admin.users.detail.tab.promoter': 'Promoter',
   'admin.users.detail.tab.creditLedger': 'Credit ledger',
   'admin.users.detail.tab.tasks': 'Generation tasks',
+  'admin.users.detail.tab.storage': 'Storage',
   'admin.users.detail.tab.audit': 'Audit events',
   'admin.users.detail.tab.adminActions': 'Admin actions',
 

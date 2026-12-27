@@ -1531,6 +1531,7 @@ const messages = {
   'admin.users.detail.tab.promoter': '推广人',
   'admin.users.detail.tab.creditLedger': '积分流水',
   'admin.users.detail.tab.tasks': '生成任务',
+  'admin.users.detail.tab.storage': '存储',
   'admin.users.detail.tab.audit': '审计事件',
   'admin.users.detail.tab.adminActions': '管理操作',
 
