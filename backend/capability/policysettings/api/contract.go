@@ -13,6 +13,8 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	identityapi "bashart/backend/capability/identity/api"
 )
 
 // Store is the whole outward contract of the capability.
@@ -148,16 +150,11 @@ const (
 )
 
 // RegistrationPolicy is the fail-closed projection of the access registration
-// facts owned by this capability. Every field is a policy fact read from the
-// KV; an unset or malformed row fails closed instead of projecting a zero value.
-type RegistrationPolicy struct {
-	RequireEmail        bool
-	RequireVerification bool
-	LoginMode           string
-	AgreementTitle      string
-	AgreementContent    string
-	LinuxDOEnabled      bool
-}
+// facts onto the identity-owned public contract. Identity owns the policy
+// contract; policysettings only reads the KV facts and projects them onto this
+// shape (X13 ①: single owner declaration + alias, no same-shape copy). An
+// unset or malformed row fails closed instead of projecting a zero value.
+type RegistrationPolicy = identityapi.RegistrationPolicy
 
 // LinuxDOConfig is the administrator-safe projection of the Linux.do connection.
 // ClientSecret never leaves this capability: the snapshot reports only whether a

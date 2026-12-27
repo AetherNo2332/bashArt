@@ -78,6 +78,8 @@ go test -race -count=1 ./...                               # 全量（含真实 
 | **`runtime_policy` 引用冻结不增长**（hard · 存量冻结，退场中）：非 `scripts/` 包的生产 `.go`（测试文件不在扫描面）出现含 `RuntimePolicy` 的标识符或含 `runtime_policy` 的字符串字面量即红，除非文件已登记 allowlist；`runtime_policy` 按 OD-2026-12-23-13 退场，先迁后删、不得新增引用 | `capability/**`、`modules/**`、`assembly/**` 等非 `scripts/` 包的生产文件 | 注册表条目 `rule.go:81`；实现 `backend/scripts/arch/g5_policysettings.go:646`（`g5PSRuntimeFreeze`）；冻结 allowlist `backend/scripts/arch/runtime-policy-allowlist.txt`（4 个文件：`assembly/workbench.go`、`capability/policysettings/api/contract.go`、`capability/policysettings/module.go`、`capability/policysettings/policy/policy.go`）；夹具 `backend/scripts/arch/g5_subpackage_props_test.go:228` |
 | **策略 key 的跨包消费关系冻结**（hard · 存量冻结，台账双向校验）：由于 key 只能由属主 `api/` 常量引用（见上一条），`(key, 消费域)` 边可从 AST 计算——消费包对属主 `api/` 包的 selector 引用即一条边；算出的边未登记在台账即红（新增跨包消费必须显式改台账，即一次 review 门），台账里有但已无代码引用的行同样红（不得留死账）。属主自消费不算跨包关系、`_test.go` 不在扫描面、`scripts/` 包豁免 | `capability/**`、`modules/**`、`assembly/**`、`cmd/**` 的生产文件的 selector 引用 | 注册表条目 `rule.go:82`；实现 `backend/scripts/arch/g5_policysettings.go:753`（`g5PSConsumerIndex`）；冻结台账 `backend/scripts/arch/policysettings-consumers.txt`（`<key> <consumer-domain>` 逐条）；夹具 `backend/scripts/arch/g5_subpackage_props_test.go:255` |
 
+| **跨 api 包 wire DTO 同形镜像**（X13 ①）：仅限 capability/modules 的 `api/` 包生产文件（排除 `deps.go`、`contracttest`、类型别名声明 `type X = ...`）；带至少一个显式 `json` tag 的导出 struct（wire DTO）若在另一个 `api/` 包声明了完全相同的导出字段集合（字段名+类型，≥5 字段），每个参与声明各记一条 Finding。同一事实只保留一个 owner 声明，其余包用 `type X = ownerapi.X` 别名直引；零 tag 的 struct 属 seam 候选，不在此硬判，走 `contract-shape-advisory` observe | capability / modules `api/` 导出 wire DTO | 注册表条目（`rule.go` 的 `rules()`）；实现 `backend/scripts/arch/contract_shape_advisory.go`（`g5DuplicateWireShape`）；夹具 `backend/scripts/arch/contract_shape_advisory_test.go` |
+
 > 上述规则（其中 2026-12-23 追加的三条提交 `c26d158fa`，消费索引一条同日随后追加）与 G1–G8 走**同一条注册表**、同一套元测试夹具纪律（新增硬判规则缺「写错即红、删掉即绿」夹具即元测试红，见下节）。**它们不是可选检查**：命中即红，退出码非零。
 
 > **G2 已覆盖 policysettings 跨能力 import，不重复设规则**：`capability/policysettings` 引用其它能力包只能走 → 对方 `api/`（跨域边判定 `backend/scripts/arch/g2_import_graph.go:139-145`；注册表条目 `rule.go:62`）。上述四条只冻结 policysettings 导出契约、策略 key 来源、`runtime_policy` 引用与跨包消费索引，均为 hard · 存量冻结规则，台账只减不增。
@@ -109,6 +111,8 @@ go test -race -count=1 ./...                               # 全量（含真实 
 | `path-traversal-advisory` | capability/modules + `cmd/server/infra`（`cmd/server/infra/objectkey.go` 单一 helper 豁免） | 手写 `strings.Contains(key, "..")`、`seg == ".."` 等穿越校验 | 是否统一到 `cmd/server/infra` 的 `validateObjectKey` 单一 helper，防二次实现语义漂移；helper 文件自身豁免 |
 
 三条均配自测夹具（`advisory_guards_test.go`）：命中点必须能被 `arch: observe:` 观测到，豁免点必须静默；`TestAdvisories_NeverProduceFindings` 断言三条同时命中时硬判仍为 0 findings、退出码不变。
+
+**contract-shape advisory（2026-12-25 登记，2026-12-27 X13 改分类降噪）**：`scripts/arch` 额外运行一条不判红的观测（`contract_shape_advisory.go`），只扫 capability/modules 的 `api/` 生产文件（排除 `deps.go` 与 `contracttest`；类型别名声明不参与形状比较）：① wire DTO（带显式 `json` tag 的导出 struct）里缺显式 `json` tag 的导出字段报缺口提示；② 零 `json` tag 的导出 struct 视为 seam 候选——文档注释带 `// seam: <owner> / <原因>` 的静默，零 tag 无标注的报「未标注 seam 候选 (unannotated seam candidate)」observe；③ api DTO 的原始 JSON 文本字段（`*JSON string`）与 `big.Int` 字段提示不变；④ 跨 `api/` 包**同名不同形**的导出类型（struct / interface，非别名，X13 本轮实测 30 组，3 对镜像改别名后 28 组）只报 observe（`same-name api type ...`，X13 四类判定后续清理，本轮不判红）。同形 wire DTO 的硬判见上文「G1–G8 之外的同族硬判」表；夹具见 `advisory_guards_test.go` 与 `contract_shape_advisory_test.go`。
 
 ## Store 适配器归属与模板（2026-12-19 收口：`foundation/sqldb`）
 

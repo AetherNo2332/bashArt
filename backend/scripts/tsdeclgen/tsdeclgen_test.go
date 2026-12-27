@@ -477,6 +477,75 @@ type Entry struct {
 	}
 }
 
+// TestAliasToOtherDomainAPIStructFollowsTarget pins the X13 alias shape: an api
+// package aliases a big struct declared in ANOTHER domain's api/ package
+// (`type SharedAlias = otherapi.BigStruct`). The artifact must materialize the
+// alias name with the target's fields, never emit the target's own name, and
+// keep an alias to a zero-tag seam struct out of the artifact entirely.
+func TestAliasToOtherDomainAPIStructFollowsTarget(t *testing.T) {
+	files := map[string]string{
+		"go.mod": testGoMod,
+		"capability/other/api/contract.go": `package api
+
+type BigStruct struct {
+	ID       string ` + "`json:\"id\"`" + `
+	Title    string ` + "`json:\"title\"`" + `
+	Amount   int64  ` + "`json:\"amount\"`" + `
+	Status   string ` + "`json:\"status\"`" + `
+	Owner    string ` + "`json:\"owner\"`" + `
+	Revision int64  ` + "`json:\"revision\"`" + `
+}
+
+// SeamEntry has no json tags: an internal seam type, not a wire DTO.
+type SeamEntry struct {
+	OrderID string
+	Amount  int64
+}
+`,
+		"capability/demo/api/contract.go": `package api
+
+import otherapi "demo/capability/other/api"
+
+type SharedAlias = otherapi.BigStruct
+
+type SeamAlias = otherapi.SeamEntry
+
+type Root struct {
+	Shared SharedAlias ` + "`json:\"shared\"`" + `
+}
+`,
+		"capability/demo/surface/http/handler.go": handlerFile("Root", "SeamAlias"),
+	}
+	got, err := generateFixture(t, files, "capability/demo/api", "capability/demo/surface/http")
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	artifact := string(got)
+	for _, want := range []string{
+		"export interface SharedAlias {",
+		"  id: string",
+		"  title: string",
+		"  amount: number",
+		"  status: string",
+		"  owner: string",
+		"  revision: number",
+		"  shared: SharedAlias",
+	} {
+		if !strings.Contains(artifact, want) {
+			t.Fatalf("artifact missing %q:\n%s", want, artifact)
+		}
+	}
+	for _, forbidden := range []string{
+		"export interface BigStruct {",
+		"SeamAlias",
+		"SeamEntry",
+	} {
+		if strings.Contains(artifact, forbidden) {
+			t.Fatalf("artifact must not contain %q:\n%s", forbidden, artifact)
+		}
+	}
+}
+
 func TestInterfaceFollowThrough(t *testing.T) {
 	contract := `package api
 

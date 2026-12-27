@@ -8,24 +8,15 @@ import (
 )
 
 // policySource adapts the policysettings module to the narrow registration
-// policy port identity consumes. The projection maps one capability's DTO onto
-// the other's here at the composition root; neither capability imports the other.
+// policy port identity consumes. policysettings/api.RegistrationPolicy is an
+// alias of identityapi.RegistrationPolicy, so the projection returns the
+// policy facts directly at the composition root without a field-by-field
+// mapping.
 type policySource struct {
 	policy *policysettings.Module
 }
 
 // RegistrationPolicy reads the registration/login facts fail-closed.
 func (p policySource) RegistrationPolicy(ctx context.Context) (api.RegistrationPolicy, error) {
-	reg, err := p.policy.RegistrationPolicy(ctx)
-	if err != nil {
-		return api.RegistrationPolicy{}, err
-	}
-	return api.RegistrationPolicy{
-		RequireEmail:        reg.RequireEmail,
-		RequireVerification: reg.RequireVerification,
-		LoginMode:           reg.LoginMode,
-		AgreementTitle:      reg.AgreementTitle,
-		AgreementContent:    reg.AgreementContent,
-		LinuxDOEnabled:      reg.LinuxDOEnabled,
-	}, nil
+	return p.policy.RegistrationPolicy(ctx)
 }

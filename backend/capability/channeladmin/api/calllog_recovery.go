@@ -2,20 +2,25 @@
 
 package api
 
-import "context"
+import (
+	"context"
+
+	taskapi "bashart/backend/capability/task/api"
+)
 
 // ---- Media recovery (administrator manual rescue / re-run) -----------------
 //
 // The recovery write axis is owned by the task capability; channeladmin only
 // forwards an administrator's decision, reads the call log to resolve the task
-// and records the admin action. The injected port maps these channeladmin-owned
-// DTOs onto the task MediaRecoveryAdmin contract; this package never imports a
-// task implementation or table.
+// and records the admin action. The injected port maps the channeladmin
+// receipt/error vocabulary onto the task MediaRecoveryAdmin contract; this
+// package never imports a task implementation or table.
 //
 // The decision vocabulary (restore_charge / waive) and the batch-size cap are
-// owned by capability/task/api. G2 keeps a capability api/ contract out of other
-// capability api/ packages, so this package does not re-declare them; the
-// module seam references the taskapi constants directly.
+// owned by capability/task/api. A capability api/ referencing another
+// capability api/ type is a legal contract edge (X11); the request DTO below is
+// aliased to the task owner type (X13 ①), not re-declared. The module seam
+// references the taskapi constants directly.
 
 // Per-item receipt error codes. These are stable vocabulary strings carried in
 // CallLogMediaRecoveryReceipt.Error; the HTTP batch answer stays 200 whether
@@ -86,19 +91,14 @@ const (
 	AuditOutcomeUpstreamError = "upstream_error"
 )
 
-// CallLogMediaRecoveryRequest is one administrator media-recovery action bound
-// to one call log. The actor resolves from the admin gate and never travels in
-// the body. TaskID is resolved by the module from the stored log and is not a
-// wire input. Decision must be one of the task-owned recovery decisions
-// (restore_charge, AmountMicrocredits positive; or waive, AmountMicrocredits
-// zero); Reason is mandatory.
-type CallLogMediaRecoveryRequest struct {
-	TaskID             string `json:"-"`
-	Decision           string `json:"decision"`
-	AmountMicrocredits int64  `json:"amount_microcredits,omitempty"`
-	Reason             string `json:"reason"`
-	IdempotencyKey     string `json:"idempotency_key,omitempty"`
-}
+// CallLogMediaRecoveryRequest aliases the task-owned MediaRecoveryRequest (X13
+// ①): the shape is declared once on capability/task/api. The actor resolves
+// from the admin gate and never travels in the body. The task_id is resolved
+// by the module from the stored call log; a body-supplied task_id is ignored.
+// Decision must be one of the task-owned recovery decisions (restore_charge,
+// AmountMicrocredits positive; or waive, AmountMicrocredits zero); Reason is
+// mandatory.
+type CallLogMediaRecoveryRequest = taskapi.MediaRecoveryRequest
 
 // CallLogMediaRecoveryResult is the classified outcome of one recovery action,
 // projected onto the admin call-log surface. Replayed mirrors the task side's

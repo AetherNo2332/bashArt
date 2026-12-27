@@ -147,22 +147,16 @@ func (l affiliateLedger) CreditCommission(ctx context.Context, req affiliateapi.
 }
 
 // affiliateBonusLedger adapts billing's bonus-credit contract to the affiliate
-// BonusCreditor port. The two credit ports differ in their request DTO; this
-// adapter projects the seven fields one-for-one and keeps the Applied verdict.
+// BonusCreditor port. affiliateapi.BonusCreditRequest is an alias of
+// billingapi.BonusCreditRequest, so the request passes through without
+// re-encoding; only the applied verdict is projected onto the affiliate
+// CreditResult.
 type affiliateBonusLedger struct {
 	billing *billing.Module
 }
 
 func (l affiliateBonusLedger) CreditBonus(ctx context.Context, req affiliateapi.BonusCreditRequest) (affiliateapi.CreditResult, error) {
-	result, err := l.billing.CreditBonus(ctx, billingapi.BonusCreditRequest{
-		EntryID:            req.EntryID,
-		UserID:             req.UserID,
-		ReferenceKey:       req.ReferenceKey,
-		ActorUserID:        req.ActorUserID,
-		Memo:               req.Memo,
-		AmountMicrocredits: req.AmountMicrocredits,
-		CreatedAt:          req.CreatedAt,
-	})
+	result, err := l.billing.CreditBonus(ctx, req)
 	if err != nil {
 		return affiliateapi.CreditResult{}, err
 	}

@@ -447,6 +447,7 @@ var newHardRuleFixtures = map[string]func(*testing.T){
 	"G5-PS-WIRED-PORT":     TestG5PSWiredPort_RedsOnUnwiredKeyAndGoesGreenWhenWired,
 	"G5-AUDIT-VOCAB":       TestG5AuditVocab_RedsOnBareVocabLiteralAndGoesGreenWhenConstant,
 	"G5-ROUTE-AUTH":        TestG5RouteAuth_RedsOnUngatedHandlerAndGoesGreenWhenGated,
+	"G5-DUP-SHAPE":         TestG5DupShape_RedsOnDuplicatedWireDTOAndGoesGreenWhenAliased,
 }
 
 // TestHardRules_EveryHardRuleHasFixture is the meta guard of the guard

@@ -267,10 +267,11 @@ func (a callLogMediaRecovery) RecoverMedia(ctx context.Context, actor string, re
 	if err != nil {
 		return channeladminapi.CallLogMediaRecoveryResult{}, err
 	}
-	result, err := target.AdminRecoverMedia(ctx, actor, taskapi.MediaRecoveryRequest{
-		TaskID: req.TaskID, Decision: req.Decision, AmountMicrocredits: req.AmountMicrocredits,
-		Reason: req.Reason, IdempotencyKey: req.IdempotencyKey,
-	})
+	// channeladminapi.CallLogMediaRecoveryRequest is an alias of
+	// taskapi.MediaRecoveryRequest (X13 ①), so the request passes through without
+	// re-encoding; only the receipt facts are projected onto the channeladmin
+	// result type.
+	result, err := target.AdminRecoverMedia(ctx, actor, req)
 	if err != nil {
 		return channeladminapi.CallLogMediaRecoveryResult{}, err
 	}

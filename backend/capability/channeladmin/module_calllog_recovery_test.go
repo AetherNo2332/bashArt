@@ -139,6 +139,32 @@ func TestRecoverMediaSuccessRecordsAudit(t *testing.T) {
 	}
 }
 
+// TestRecoverMediaIgnoresBodyTaskID locks the X13 alias seam: the task_id on
+// the request DTO comes from the stored call log, and a body-supplied task_id
+// is never forwarded to the recovery port.
+func TestRecoverMediaIgnoresBodyTaskID(t *testing.T) {
+	ctx := context.Background()
+	recovery := &fakeRecoveryAdmin{singleR: api.CallLogMediaRecoveryResult{TaskID: "t1", Status: "recovered"}}
+	m, memory, _ := newRecoveryTestModule(t, recovery)
+	seedLog(t, memory, api.ApiCallLog{ID: "l1", TaskID: "t1", Status: "failed", CreatedAt: time.Now().UTC()})
+
+	_, err := m.RecoverMedia(ctx, "admin-1", "l1", api.CallLogMediaRecoveryRequest{
+		TaskID:             "forged-task-id",
+		Decision:           taskapi.MediaRecoveryDecisionWaive,
+		Reason:             "refunded video needs rerun",
+	})
+	if err != nil {
+		t.Fatalf("recover: %v", err)
+	}
+	if len(recovery.single) != 1 {
+		t.Fatalf("recovery requests = %d, want 1", len(recovery.single))
+	}
+	if recovery.single[0].TaskID != "t1" {
+		t.Fatalf("forwarded task_id = %q, want stored log task_id %q (body task_id must be ignored)",
+			recovery.single[0].TaskID, "t1")
+	}
+}
+
 func TestRecoverMediaValidationFailures(t *testing.T) {
 	ctx := context.Background()
 	recovery := &fakeRecoveryAdmin{}

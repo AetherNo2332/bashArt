@@ -5,6 +5,8 @@ package api
 import (
 	"context"
 	"time"
+
+	billingapi "bashart/backend/capability/billing/api"
 )
 
 // Bonus grant vocabulary. The reference keys are the billing ledger
@@ -50,17 +52,12 @@ type BonusGrantRecord struct {
 }
 
 // BonusCreditRequest is one bonus credit submitted to billing's ledger
-// contract. Billing owns the entry type, the account row and the ledger row;
-// affiliate supplies only the credit facts.
-type BonusCreditRequest struct {
-	EntryID            string
-	UserID             string
-	ReferenceKey       string
-	ActorUserID        string
-	Memo               string
-	AmountMicrocredits int64
-	CreatedAt          time.Time
-}
+// contract. Billing is the owner of the entry type, the account row and the
+// ledger row; affiliate supplies only the credit facts. The shape is declared
+// once on billing's public bonus-credit contract and aliased here so the
+// affiliate seam keeps its own export name (X13 ①: single owner declaration +
+// alias, no same-shape copy).
+type BonusCreditRequest = billingapi.BonusCreditRequest
 
 // BonusStatus is the user-side bonus view: which grants have already landed and
 // the current policy amounts. Empty names and zero amounts never fabricate a
