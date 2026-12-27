@@ -67,6 +67,7 @@ export interface PiSessionHandle {
   contextUsage?(): PiContextUsage | null;
   compact?(): Promise<PiCompactionOutcome>;
   branchEntryIds?(): string[];
+  branchEntries?(): Array<{ id: string; type: string }>;
 }
 
 export interface OpenPiSessionInput {
@@ -130,6 +131,9 @@ function wrapAgentSession(session: AgentSession): PiSessionHandle {
     },
     branchEntryIds(): string[] {
       return session.sessionManager.getBranch().map((entry) => entry.id);
+    },
+    branchEntries(): Array<{ id: string; type: string }> {
+      return session.sessionManager.getBranch().map((entry) => ({ id: entry.id, type: entry.type }));
     },
   };
 }
@@ -365,6 +369,7 @@ export class PiLoopProvider implements LoopProvider {
     if (!(percent >= threshold)) return outcome;
 
     const branchEntryIds = handle.branchEntryIds();
+    const branchEntries = handle.branchEntries?.();
     let result: PiCompactionOutcome;
     // The purpose is attached to the call itself and restored on every exit
     // path (success, provider failure, cancellation and host rejection). One
@@ -391,6 +396,7 @@ export class PiLoopProvider implements LoopProvider {
       tokensBefore: result.tokensBefore,
       ...(result.estimatedTokensAfter !== undefined ? { tokensAfter: result.estimatedTokensAfter } : {}),
       branchEntryIds,
+      ...(branchEntries !== undefined ? { branchEntries } : {}),
     });
     const ref: CompactionIdentityRef = {
       compaction_id: candidate.compactionId,

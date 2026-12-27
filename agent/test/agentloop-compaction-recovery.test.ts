@@ -7,6 +7,7 @@ import type { Lease, Recovery, Snapshot } from "../src/frames.js";
 import type { LoopCapabilities, LoopRunInput } from "../src/loop/contract/generated.js";
 import type { LoopHost, LoopProvider } from "../src/loop/contract/ports.js";
 import { HostLoopSession } from "../src/loop/host/run-session.js";
+import { candidateFromPiCompaction } from "../src/loop/pi/pi-compaction.js";
 import { assistantTurnsOnBranch, planRecovery } from "../src/loop/host/recovery.js";
 import { stepIdFor } from "../src/loop/host/model-stream.js";
 import { buildPiSessionEntriesFromLoopInput } from "../src/loop/pi/pi-recovery.js";
@@ -166,4 +167,52 @@ test("the first post-compaction step index counts only restored assistant turns"
     await session.dispose();
     await rm(base, { recursive: true, force: true });
   }
+});
+
+test("pi compaction replacesThroughIndex ignores non-message branch metadata entries", () => {
+  // Mirrors real Pi sessions: model_change + thinking_level_change precede the
+  // first restored message. Counting them shifts index:5 to index:7 and drops
+  // the kept turn verbatim (live acceptance session 16b90edc, turn 4).
+  const branchEntries = [
+    { id: "mc_0", type: "model_change" },
+    { id: "tl_0", type: "thinking_level_change" },
+    { id: "m_0", type: "message" },
+    { id: "m_1", type: "message" },
+    { id: "m_2", type: "message" },
+    { id: "m_3", type: "message" },
+    { id: "m_4", type: "message" },
+    { id: "m_5", type: "message" },
+    { id: "m_6", type: "message" },
+    { id: "m_7", type: "message" },
+  ];
+  const candidate = candidateFromPiCompaction({
+    runId: "run_cutpoint",
+    summary: "SUMMARY_WITHOUT_BATCH_B",
+    firstKeptEntryId: "m_6",
+    tokensBefore: 112201,
+    tokensAfter: 23374,
+    branchEntryIds: branchEntries.map((entry) => entry.id),
+    branchEntries,
+  });
+  assert.equal(candidate.replacesThroughIndex, 5);
+  assert.equal(candidate.throughEntryId, "m_5");
+
+  // Even when a metadata entry sits immediately before the kept turn, the
+  // replaced index still points at the last summarized message entry.
+  const withMidMeta = [
+    ...branchEntries.slice(0, 8),
+    { id: "mc_mid", type: "model_change" },
+    ...branchEntries.slice(8),
+  ];
+  const midCandidate = candidateFromPiCompaction({
+    runId: "run_cutpoint",
+    summary: "SUMMARY_WITHOUT_BATCH_B",
+    firstKeptEntryId: "mc_mid",
+    tokensBefore: 112201,
+    tokensAfter: 23374,
+    branchEntryIds: withMidMeta.map((entry) => entry.id),
+    branchEntries: withMidMeta,
+  });
+  assert.equal(midCandidate.replacesThroughIndex, 5);
+  assert.equal(midCandidate.throughEntryId, "m_5");
 });

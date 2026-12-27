@@ -13,6 +13,12 @@ export function candidateFromPiCompaction(input: {
   tokensBefore: number;
   tokensAfter?: number;
   branchEntryIds: readonly string[];
+  /**
+   * Raw Pi branch entries with type metadata. Non-message entries (such as
+   * `model_change`, `thinking_level_change`, or `compaction`) are not part of
+   * the host recovery ledger and must not shift `replacesThroughIndex`.
+   */
+  branchEntries?: ReadonlyArray<{ id: string; type: string }>;
   reason?: "budget" | "overflow" | "manual";
 }): CheckpointCandidate {
   if (input.summary.trim() === "") throw new RunFailure("invalid_value", "Pi compaction returned an empty summary");
@@ -23,15 +29,22 @@ export function candidateFromPiCompaction(input: {
   if (!Number.isSafeInteger(tokensAfter) || tokensAfter < 0) {
     throw new RunFailure("invalid_frame", "Pi compaction returned invalid tokensAfter");
   }
-  if (input.branchEntryIds.length === 0) {
+  const rawEntries = input.branchEntries ?? input.branchEntryIds.map((id) => ({ id, type: "message" }));
+  if (rawEntries.length === 0) {
     throw new RunFailure("invalid_frame", "Pi compaction has no branch entries to replace");
   }
-  const firstKeptIndex = input.branchEntryIds.indexOf(input.firstKeptEntryId);
+  const firstKeptIndex = rawEntries.findIndex((entry) => entry.id === input.firstKeptEntryId);
   if (firstKeptIndex < 0) {
     throw new RunFailure("invalid_frame", "Pi compaction firstKeptEntryId is not on the active branch");
   }
-  const lastReplacedIndex = firstKeptIndex > 0 ? firstKeptIndex - 1 : 0;
-  const throughEntryId = input.branchEntryIds[lastReplacedIndex];
+  const replacedMessages = input.branchEntries
+    ? rawEntries.slice(0, firstKeptIndex).filter((entry) => entry.type === "message")
+    : rawEntries.slice(0, firstKeptIndex > 0 ? firstKeptIndex : 1);
+  if (replacedMessages.length === 0) {
+    throw new RunFailure("invalid_frame", "Pi compaction replaced no message entries");
+  }
+  const lastReplacedIndex = replacedMessages.length - 1;
+  const throughEntryId = replacedMessages[lastReplacedIndex]?.id;
   if (!throughEntryId) throw new RunFailure("invalid_frame", "Pi compaction has no replaced entry");
   return {
     compactionId: compactionIdFor(input.runId, `${input.firstKeptEntryId}\u0000${input.tokensBefore}`),
