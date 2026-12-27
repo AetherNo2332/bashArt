@@ -695,15 +695,15 @@ type memoryBilling struct {
 	orderCalls        int
 	runningCalls      int
 	settleCalls       int
-	lastRequest       api.ReserveRequest
+	lastRequest       api.OrderReserveRequest
 	lastUsage         api.Usage
 	lastSettleOrderID string
 	reserveErr        error
 	settleErr         error
-	reserveOverride   func(ctx context.Context, request api.ReserveRequest, then func(tx.Tx) error) (string, bool, error)
+	reserveOverride   func(ctx context.Context, request api.OrderReserveRequest, then func(tx.Tx) error) (string, bool, error)
 }
 
-func (b *memoryBilling) Reserve(ctx context.Context, request api.ReserveRequest, then func(tx.Tx) error) (string, bool, error) {
+func (b *memoryBilling) Reserve(ctx context.Context, request api.OrderReserveRequest, then func(tx.Tx) error) (string, bool, error) {
 	b.log.add("reserve")
 	b.reserveCalls++
 	b.lastRequest = request
@@ -934,7 +934,7 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 	t.Run("reserve_replay_before_commit_returns_original_handle", func(t *testing.T) {
 		f := newFixture()
 		f.preparer.afterPrepare = func() { f.store.seedWinner("winner-task", "winner-order", "queued", f.store.lastFprint) }
-		f.billing.reserveOverride = func(context.Context, api.ReserveRequest, func(tx.Tx) error) (string, bool, error) {
+		f.billing.reserveOverride = func(context.Context, api.OrderReserveRequest, func(tx.Tx) error) (string, bool, error) {
 			return "winner-order", false, nil
 		}
 		svc := mustModule(t, f, newModule)
@@ -1013,7 +1013,7 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 		wantEvents(t, f2.log, "authorize", "check_idempotency", "prepare", "reserve", "insert_submitted", "check_idempotency")
 
 		f3 := newFixture()
-		f3.billing.reserveOverride = func(context.Context, api.ReserveRequest, func(tx.Tx) error) (string, bool, error) {
+		f3.billing.reserveOverride = func(context.Context, api.OrderReserveRequest, func(tx.Tx) error) (string, bool, error) {
 			return "", false, nil
 		}
 		svc3 := mustModule(t, f3, newModule)
@@ -1025,7 +1025,7 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 		}
 
 		f4 := newFixture()
-		f4.billing.reserveOverride = func(_ context.Context, request api.ReserveRequest, then func(tx.Tx) error) (string, bool, error) {
+		f4.billing.reserveOverride = func(_ context.Context, request api.OrderReserveRequest, then func(tx.Tx) error) (string, bool, error) {
 			f4.billing.thenCalls++
 			if err := then(memoryTx{}); err != nil {
 				return "", true, err

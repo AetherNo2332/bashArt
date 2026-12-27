@@ -42,7 +42,7 @@ type preparer interface {
 // same (user, idempotency key) returns the stored order id with wrote=false and
 // never calls then.
 type Orders interface {
-	Reserve(ctx context.Context, request ReserveRequest, then func(tx.Tx) error) (orderID string, wrote bool, err error)
+	Reserve(ctx context.Context, request OrderReserveRequest, then func(tx.Tx) error) (orderID string, wrote bool, err error)
 	Order(ctx context.Context, orderID string) (billingapi.Order, error)
 	MarkRunning(ctx context.Context, orderID, providerReqID string) error
 	Settle(ctx context.Context, orderID string, usage Usage) error

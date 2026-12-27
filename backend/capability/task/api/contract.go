@@ -133,8 +133,8 @@ type PrepareRequest struct {
 // ReserveSnapshot is the frozen billing reservation snapshot produced by
 // preflight. Every monetary field is an int64 microcredit value already
 // validated at billing's boundary; Capability/BillingMode/UserGroup/
-// PriceTier*/PriceCurrency are the rest of billing.ReserveRequest's price
-// snapshot.
+// PriceTier*/PriceCurrency are the rest of the billing-side ReserveRequest
+// seam's price snapshot.
 //
 // The four model/route facts below store key/id only, never a display name:
 // Model is the provider/model key, LogicalModelID/ChannelID/ChannelModelID are
@@ -186,52 +186,53 @@ type ReserveSnapshot struct {
 	UnitPriceMicrocredits            int64  `json:"unit_price_microcredits"`
 }
 
-// ReserveRequest is the task capability's request to the billing order seam.
-// It duplicates ReserveSnapshot's fields flat (rather than embedding it) so
-// callers can build the request with an ordinary struct literal; the Orders
+// OrderReserveRequest is the task capability's request to the billing order
+// seam. It duplicates ReserveSnapshot's fields flat (rather than embedding it)
+// so callers can build the request with an ordinary struct literal; the Orders
 // port receives the Then callback as a separate argument, never in this DTO.
-type ReserveRequest struct {
-	UserID         string `json:"user_id"`
-	OrderID        string `json:"order_id"`
-	IdempotencyKey string `json:"idempotency_key"`
-	Capability     string `json:"capability"`
-	BillingMode    string `json:"billing_mode"`
+// seam: task / 订单计费预留快照请求，映射 billingapi.ReserveRequest 在 assembly
+type OrderReserveRequest struct {
+	UserID         string
+	OrderID        string
+	IdempotencyKey string
+	Capability     string
+	BillingMode    string
 	// Model is the provider/model key carried from Prepared.Model; key/id only,
 	// no display name.
-	Model string `json:"model,omitempty"`
+	Model string
 	// LogicalModelID/ChannelID/ChannelModelID are the frozen routing ids carried
 	// from Prepared; key/id only, no display name.
-	LogicalModelID string `json:"logical_model_id,omitempty"`
-	ChannelID      string `json:"channel_id,omitempty"`
-	ChannelModelID string `json:"channel_model_id,omitempty"`
+	LogicalModelID string
+	ChannelID      string
+	ChannelModelID string
 	// Quantity duplicates the ReserveSnapshot count fact: billable usage count
 	// (image count for fixed image). 0 = not provided / unknown, never defaulted
 	// to 1; non-image fixed quantity=1 is decided on the billing side.
-	Quantity int64 `json:"quantity,omitempty"`
+	Quantity int64
 	// Resolution and VideoSeconds are copied flat from the ReserveSnapshot
 	// selector facts; task carries them through unchanged and fabricates no
 	// value. Empty / 0 means unknown.
-	Resolution string `json:"resolution,omitempty"`
+	Resolution string
 	// VideoSeconds is the requested video duration selector fact, in seconds; 0
 	// means unknown.
-	VideoSeconds                     int64  `json:"video_seconds,omitempty"`
-	Microcredits                     int64  `json:"microcredits"`
-	ChargeLimitSet                   bool   `json:"charge_limit_set"`
-	ChargeLimitMicrocredits          int64  `json:"charge_limit_microcredits"`
-	MultiplierBPS                    int64  `json:"multiplier_bps"`
-	PriceTierID                      string `json:"price_tier_id,omitempty"`
-	PriceTierVersion                 int64  `json:"price_tier_version,omitempty"`
-	UserGroup                        string `json:"user_group,omitempty"`
-	PriceCurrency                    string `json:"price_currency,omitempty"`
-	CurrencyRateMicrocredits         int64  `json:"currency_rate_microcredits"`
-	VideoFormulaTokens               int64  `json:"video_formula_tokens"`
-	ReferenceVideoDurationMillis     int64  `json:"reference_video_duration_millis"`
-	ReferenceVideoPixels             int64  `json:"reference_video_pixels"`
-	InputTokenPriceMicrocredits      int64  `json:"input_token_price_microcredits"`
-	OutputTokenPriceMicrocredits     int64  `json:"output_token_price_microcredits"`
-	CachedTokenPriceMicrocredits     int64  `json:"cached_token_price_microcredits"`
-	CacheWriteTokenPriceMicrocredits int64  `json:"cache_write_token_price_microcredits"`
-	UnitPriceMicrocredits            int64  `json:"unit_price_microcredits"`
+	VideoSeconds                     int64
+	Microcredits                     int64
+	ChargeLimitSet                   bool
+	ChargeLimitMicrocredits          int64
+	MultiplierBPS                    int64
+	PriceTierID                      string
+	PriceTierVersion                 int64
+	UserGroup                        string
+	PriceCurrency                    string
+	CurrencyRateMicrocredits         int64
+	VideoFormulaTokens               int64
+	ReferenceVideoDurationMillis     int64
+	ReferenceVideoPixels             int64
+	InputTokenPriceMicrocredits      int64
+	OutputTokenPriceMicrocredits     int64
+	CachedTokenPriceMicrocredits     int64
+	CacheWriteTokenPriceMicrocredits int64
+	UnitPriceMicrocredits            int64
 }
 
 // Usage is the measured usage a worker reports at completion. Task never sends

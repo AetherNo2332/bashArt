@@ -173,15 +173,15 @@ func (fakeTx) Query(context.Context, string, ...any) (tx.Rows, error) {
 type fakeBilling struct {
 	reserveCalls int
 	thenCalls    int
-	lastRequest  api.ReserveRequest
+	lastRequest  api.OrderReserveRequest
 	reserveErr   error
 	skipThen     bool
 	replayOrder  string
 	returnOrder  string
-	override     func(ctx context.Context, request api.ReserveRequest, then func(tx.Tx) error) (string, bool, error)
+	override     func(ctx context.Context, request api.OrderReserveRequest, then func(tx.Tx) error) (string, bool, error)
 }
 
-func (b *fakeBilling) Reserve(ctx context.Context, request api.ReserveRequest, then func(tx.Tx) error) (string, bool, error) {
+func (b *fakeBilling) Reserve(ctx context.Context, request api.OrderReserveRequest, then func(tx.Tx) error) (string, bool, error) {
 	b.reserveCalls++
 	b.lastRequest = request
 	if b.override != nil {
@@ -254,7 +254,7 @@ func intakeSubmission() api.Submission {
 	}
 }
 
-func reserveRequestSnapshot(request api.ReserveRequest) api.ReserveSnapshot {
+func reserveRequestSnapshot(request api.OrderReserveRequest) api.ReserveSnapshot {
 	return api.ReserveSnapshot{
 		Capability: request.Capability, BillingMode: request.BillingMode, Microcredits: request.Microcredits,
 		Model: request.Model, LogicalModelID: request.LogicalModelID, ChannelID: request.ChannelID,
@@ -326,7 +326,7 @@ func TestSubmit_CommitsInsideReserveCallbackAndProtectsSecrets(t *testing.T) {
 
 // The reserve request carries the Prepared top-level model/route facts, and the
 // Prepared top-level wins over any disagreeing fact pre-filled on the snapshot.
-func TestSubmit_ReserveRequestCarriesPreparedModelRouteFacts(t *testing.T) {
+func TestSubmit_OrderReserveRequestCarriesPreparedModelRouteFacts(t *testing.T) {
 	f := intakeFixture(t)
 	prepared := fakePrepared()
 	// Pre-fill disagreeing facts on the snapshot; the Prepared top-level must
@@ -346,7 +346,7 @@ func TestSubmit_ReserveRequestCarriesPreparedModelRouteFacts(t *testing.T) {
 
 // The reserve request carries the Prepared.Reserve Quantity count fact unchanged:
 // a non-zero image count reaches the billing seam, and the draft keeps it too.
-func TestSubmit_ReserveRequestCarriesQuantity(t *testing.T) {
+func TestSubmit_OrderReserveRequestCarriesQuantity(t *testing.T) {
 	f := intakeFixture(t)
 	prepared := fakePrepared()
 	prepared.Reserve.Quantity = 3
@@ -365,7 +365,7 @@ func TestSubmit_ReserveRequestCarriesQuantity(t *testing.T) {
 
 // Quantity 0 (not provided / unknown) is carried through as 0: intake does not
 // default or backfill a 1.
-func TestSubmit_ReserveRequestKeepsQuantityZeroWhenUnknown(t *testing.T) {
+func TestSubmit_OrderReserveRequestKeepsQuantityZeroWhenUnknown(t *testing.T) {
 	f := intakeFixture(t)
 	prepared := fakePrepared()
 	prepared.Reserve.Quantity = 0
@@ -381,7 +381,7 @@ func TestSubmit_ReserveRequestKeepsQuantityZeroWhenUnknown(t *testing.T) {
 
 // The reserve request carries the snapshot's request-side selector facts
 // (Resolution, VideoSeconds) unchanged, and the draft keeps them too.
-func TestSubmit_ReserveRequestCarriesSelectorFacts(t *testing.T) {
+func TestSubmit_OrderReserveRequestCarriesSelectorFacts(t *testing.T) {
 	f := intakeFixture(t)
 	prepared := fakePrepared()
 	prepared.Reserve.Resolution = "1080p"
@@ -403,7 +403,7 @@ func TestSubmit_ReserveRequestCarriesSelectorFacts(t *testing.T) {
 
 // Selector facts empty / 0 are carried through as empty / 0: intake does not
 // fabricate a value when the preparer leaves them unknown.
-func TestSubmit_ReserveRequestKeepsSelectorFactsZeroWhenUnknown(t *testing.T) {
+func TestSubmit_OrderReserveRequestKeepsSelectorFactsZeroWhenUnknown(t *testing.T) {
 	f := intakeFixture(t)
 	prepared := fakePrepared()
 	f.prep.out = prepared

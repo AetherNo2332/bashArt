@@ -32,7 +32,7 @@ type (
 	Draft                     = api.Draft
 	Grant                     = api.Grant
 	ReserveSnapshot           = api.ReserveSnapshot
-	ReserveRequest            = api.ReserveRequest
+	OrderReserveRequest       = api.OrderReserveRequest
 	Usage                     = api.Usage
 	AdminTaskQuery            = api.AdminTaskQuery
 	AdminUserTaskReader       = api.AdminUserTaskReader

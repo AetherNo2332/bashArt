@@ -47,7 +47,7 @@ type preparer interface {
 }
 
 type billing interface {
-	Reserve(ctx context.Context, request api.ReserveRequest, then func(tx.Tx) error) (orderID string, wrote bool, err error)
+	Reserve(ctx context.Context, request api.OrderReserveRequest, then func(tx.Tx) error) (orderID string, wrote bool, err error)
 }
 
 type wake interface {
@@ -449,9 +449,9 @@ func normalizePrepared(prepared *api.Prepared, capability string) error {
 	return nil
 }
 
-func reserveRequestOf(userID, taskID, orderID string, prepared api.Prepared) api.ReserveRequest {
+func reserveRequestOf(userID, taskID, orderID string, prepared api.Prepared) api.OrderReserveRequest {
 	snapshot := prepared.Reserve
-	return api.ReserveRequest{
+	return api.OrderReserveRequest{
 		UserID: userID, OrderID: orderID, IdempotencyKey: "task:" + taskID,
 		Capability: snapshot.Capability, BillingMode: snapshot.BillingMode,
 		// Model/route facts were copied from the Prepared top-level by
