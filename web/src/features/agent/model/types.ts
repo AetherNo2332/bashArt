@@ -153,7 +153,7 @@ export interface ReasoningEntry {
   streaming?: boolean
 }
 
-export type ToolCategory = 'vision' | 'read' | 'info' | 'create' | 'operate' | 'other'
+export type ToolCategory = 'imageGeneration' | 'videoGeneration' | 'vision' | 'read' | 'info' | 'create' | 'operate' | 'other'
 
 export type ToolCallStatus = 'running' | 'done' | 'failed' | 'noop' | 'rejected' | 'pending'
 

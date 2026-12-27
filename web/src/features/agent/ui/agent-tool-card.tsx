@@ -10,6 +10,8 @@ import {
   Plus,
   SlidersHorizontal,
   XCircle,
+  Film,
+  ImagePlus,
   LoaderCircle,
   type LucideIcon,
 } from 'lucide-react'
@@ -51,6 +53,8 @@ const STATUS_ICON_TONE: Record<ToolStatus, 'text-success' | 'text-danger' | 'tex
 }
 
 const CATEGORY_ICON: Record<ToolCategory, LucideIcon> = {
+  imageGeneration: ImagePlus,
+  videoGeneration: Film,
   read: ListTree,
   info: FileText,
   vision: Eye,
@@ -167,7 +171,7 @@ export function AgentToolCard({ call, mediaTasks, onFocusNode, readOnly = false 
             <CategoryIcon className="size-3" />
             {t(CATEGORY_KEY[category] as MessageKey)}
           </span>
-          {call.summary ? (
+          {call.summary && !call.mediaTask ? (
             <span className="min-w-0 flex-1 truncate text-muted">{call.summary}</span>
           ) : null}
           {!readOnly && !done ? (

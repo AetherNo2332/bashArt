@@ -6,6 +6,8 @@ import type { ToolCallEntry, ToolCategory } from './types'
  */
 
 const CATEGORY_BY_NAME: ReadonlyArray<readonly [RegExp, ToolCategory]> = [
+  [/^workbench\.image\.generate$/, 'imageGeneration'],
+  [/^workbench\.video\.generate$/, 'videoGeneration'],
   [/vision|image|picture|photo|screenshot|node_image/i, 'vision'],
   [/read|list|state|search|list_nodes|get_state/i, 'read'],
   [/note|memory|info|describe|summary/i, 'info'],
@@ -23,6 +25,8 @@ export function toolCategory(call: ToolCallEntry): ToolCategory {
 }
 
 export const CATEGORY_KEY: Record<ToolCategory, string> = {
+  imageGeneration: 'agent.mediaTask.image',
+  videoGeneration: 'agent.mediaTask.video',
   read: 'agent.message.tool.category.read',
   info: 'agent.message.tool.category.info',
   vision: 'agent.message.tool.category.vision',
