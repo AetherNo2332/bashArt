@@ -41,7 +41,7 @@ func openSQLiteStore(t *testing.T) *S {
 	if err != nil {
 		t.Fatalf("sqldb open: %v", err)
 	}
-	store, err := New(Deps{DB: handle})
+	store, err := New(Deps{DB: handle, Now: sqliteBaseTime})
 	if err != nil {
 		t.Fatalf("store: %v", err)
 	}

@@ -49,26 +49,28 @@ type S struct {
 // ErrMissingDB is returned when the store is built without a database port.
 var ErrMissingDB = errors.New("assets/store: Deps.DB is required")
 
-// New validates the port. The dialect is frozen by the injected sqldb handle
+// ErrMissingClock is returned when the store is built without a clock.
+var ErrMissingClock = errors.New("assets/store: Deps.Now is required")
+
+// New validates the ports. The dialect is frozen by the injected sqldb handle
 // (foundation/sqldb.Open), not stored here. NewID mints row identities; a nil
 // generator falls back to a UUIDv7 generator over crypto/rand bound to Now.
 func New(deps Deps) (*S, error) {
 	if deps.DB == nil {
 		return nil, ErrMissingDB
 	}
-	now := deps.Now
-	if now == nil {
-		now = func() time.Time { return time.Now().UTC() }
+	if deps.Now == nil {
+		return nil, ErrMissingClock
 	}
 	newID := deps.NewID
 	if newID == nil {
-		gen, err := id.New(id.Deps{Now: now, Rand: rand.Reader})
+		gen, err := id.New(id.Deps{Now: deps.Now, Rand: rand.Reader})
 		if err != nil {
 			return nil, err
 		}
 		newID = gen.UUIDv7
 	}
-	return &S{db: deps.DB, now: now, newID: newID}, nil
+	return &S{db: deps.DB, now: deps.Now, newID: newID}, nil
 }
 
 func (s *S) exec(ctx context.Context, statement string, args ...any) (int64, error) {

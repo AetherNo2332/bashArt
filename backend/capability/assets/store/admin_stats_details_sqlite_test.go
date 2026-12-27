@@ -42,18 +42,18 @@ func TestAdminStats_ProviderStatusAndOutboxSummaries(t *testing.T) {
 	}
 	// An open, non-expired chunk session counts as uploading; an expired one
 	// does not. The reservation ledger belongs to the storagequota capability.
-	now := time.Now()
+	// Expiry is evaluated against the store's injected fixed clock (base).
 	if err := s.InsertSession(ctx, api.ChunkState{
 		SessionID: "sess-open", UserID: "u1", UploadKey: "k-open",
 		TotalSize: 50, ChunkSize: 1 << 20, Status: "open",
-		ExpiresAt: now.Add(time.Hour),
+		ExpiresAt: base.Add(time.Hour),
 	}); err != nil {
 		t.Fatalf("insert open session: %v", err)
 	}
 	if err := s.InsertSession(ctx, api.ChunkState{
 		SessionID: "sess-expired", UserID: "u1", UploadKey: "k-expired",
 		TotalSize: 70, ChunkSize: 1 << 20, Status: "open",
-		ExpiresAt: now.Add(-time.Hour),
+		ExpiresAt: base.Add(-time.Hour),
 	}); err != nil {
 		t.Fatalf("insert expired session: %v", err)
 	}

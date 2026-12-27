@@ -127,12 +127,35 @@ func newTestModule(t *testing.T, settings *fakeSettings, locations *fakeLocation
 		Resolver:    resolver,
 		Codec:       codec,
 		AllowUserS3: allow,
-		Now:         time.Now,
+		Now:         testClock,
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	return m
+}
+
+// testClock is the fixed instant injected into every oss test construction.
+func testClock() time.Time { return time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC) }
+
+// TestNew_RejectsMissingSeams proves Settings, Locations and the clock fail
+// closed: a nil required seam is rejected at construction instead of degrading.
+func TestNew_RejectsMissingSeams(t *testing.T) {
+	settings := &fakeSettings{}
+	locations := &fakeLocations{}
+
+	if _, err := New(Deps{Locations: locations, Now: testClock}); err == nil {
+		t.Fatal("nil Settings accepted")
+	}
+	if _, err := New(Deps{Settings: settings, Now: testClock}); err == nil {
+		t.Fatal("nil Locations accepted")
+	}
+	if _, err := New(Deps{Settings: settings, Locations: locations}); err == nil {
+		t.Fatal("nil Now accepted")
+	}
+	if _, err := New(Deps{Settings: settings, Locations: locations, Now: testClock}); err != nil {
+		t.Fatalf("complete deps rejected: %v", err)
+	}
 }
 
 func completeUserRequest() api.SaveUserOSSRequest {

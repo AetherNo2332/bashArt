@@ -62,9 +62,9 @@ type Module struct {
 	deps Deps
 }
 
-// New validates the required seams and returns the module. A nil Now falls back
-// to the UTC clock; the resolver, codec and gate may be absent and degrade per
-// the axis fail-closed rules.
+// New validates the required seams and returns the module. Settings, Locations
+// and Now are required and fail closed; the resolver, codec and gate may be
+// absent and degrade per the axis fail-closed rules.
 func New(deps Deps) (*Module, error) {
 	if deps.Settings == nil {
 		return nil, errors.New("assets/oss: Deps.Settings is required")
@@ -73,7 +73,7 @@ func New(deps Deps) (*Module, error) {
 		return nil, errors.New("assets/oss: Deps.Locations is required")
 	}
 	if deps.Now == nil {
-		deps.Now = time.Now().UTC
+		return nil, errors.New("assets/oss: Deps.Now is required")
 	}
 	return &Module{deps: deps}, nil
 }
