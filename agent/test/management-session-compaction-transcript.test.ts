@@ -133,3 +133,16 @@ test("only one notice is restored for repeated status events of the same compact
   assert.equal(assistants.length, 1);
   assert.deepEqual(assistants[0]?.message.compaction, { status: "done" });
 });
+
+test("a compaction-only run without answer text still restores its notice metadata", () => {
+  const events = [
+    event("r1", 1, "status", { status: "compacting" }),
+    event("r1", 2, "status", { status: "compacted" }),
+    event("r1", 3, "terminal", { status: "succeeded" }),
+  ];
+  const entries = buildSessionTranscript([message()], [run("r1")], events);
+  const assistant = entries.find((entry) => entry.message.kind === "assistant")?.message;
+  assert.ok(assistant);
+  assert.equal(assistant.text, "");
+  assert.deepEqual(assistant.compaction, { status: "done" });
+});

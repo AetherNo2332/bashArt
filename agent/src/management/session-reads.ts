@@ -266,7 +266,14 @@ export function buildSessionTranscript(
   for (const run of runs) {
     const parts = aggregateAssistant(eventsByRun.get(run.id) ?? []);
     const error = runErrorDTO(run);
-    if (parts.text.trim() === '' && parts.toolCalls.length === 0 && error === undefined) continue;
+    if (
+      parts.text.trim() === '' &&
+      parts.toolCalls.length === 0 &&
+      error === undefined &&
+      parts.compaction === undefined
+    ) {
+      continue;
+    }
     const dto: SessionMessageDTO = {
       id: `run:${run.id}`,
       session_id: run.sessionId,
