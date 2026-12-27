@@ -527,6 +527,7 @@ const messages = {
   'admin.reconcile.notice.failed': '手动对账失败，请稍后重试。',
 
   // ── 对账明细结果词表（取值由生成物派生）──────────────────────────────────
+  'admin.reconciliation.result.filterLabel': '结果',
   'admin.reconciliation.result.matched': '一致',
   'admin.reconciliation.result.missingOrder': '本地订单缺失',
   'admin.reconciliation.result.missingLocal': '渠道记录缺失',

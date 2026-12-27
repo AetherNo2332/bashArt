@@ -4,15 +4,29 @@ import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
 import { ConfirmDialog } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
+import { Select } from '@/shared/ui/select'
+import { RADIX_PORTAL_SELECTOR, useDismissOnOutside } from '@/shared/hooks/use-dismiss-on-outside'
 import type { AdminActionController } from '../hooks/use-admin-action'
 import type { AdminPorts } from '../model/ports'
-import type { AdminConfig, AdminListPage, AdminRow } from '../model/types'
-import { reconciliationKindOption } from '../model/reconciliation-kind'
+import type {
+  AdminConfig,
+  AdminListPage,
+  AdminPaymentReconciliationItemQuery,
+  AdminRow,
+  ResultKind,
+} from '../model/types'
+import { RECONCILIATION_KIND_OPTIONS, reconciliationKindOption } from '../model/reconciliation-kind'
 import { EmptyState } from '@/shared/ui/empty-state'
 import { Tag } from '@/shared/ui/tag'
 import { StatusBadge } from './controls/status-badge'
 
-type SecondaryListPort = (id: string) => Promise<AdminListPage<AdminRow> | null>
+type SecondaryListPort = (
+  id: string,
+  query?: AdminPaymentReconciliationItemQuery,
+) => Promise<AdminListPage<AdminRow> | null>
+
+/** 抽屉本体 + Radix Select portal 浮层算作「内部」，点外部才收起。 */
+const DRAWER_INSIDE = `[data-admin-detail-drawer], ${RADIX_PORTAL_SELECTOR}`
 
 interface ConfirmState {
   kind: 'batch' | 'code'
@@ -24,9 +38,9 @@ interface ConfirmState {
  * 行次级抽屉：主表一行打开，按 `config.detail` 经端口拉取次级列表（对账明细 / 批次内兑换码）。
  *
  * - 加载 / 空态 / 错误态显式区分；端口未接通时落不可用空态，不造假数据；
- * - 对账抽屉：脚注导出当前批次明细 CSV；兑换码抽屉：头部禁用批次、行内禁用单码，
- *   二次确认弹窗原因可留空；写成功后由调用方重读父列表；
- * - 视图不直接访问 IO，读轴 / 写轴分别经 `ports` 与 `action` 注入。
+ * - 对账抽屉：结果下拉按词表派生选项，切换筛选重读明细；脚注导出当前批次明细 CSV；
+ *   兑换码抽屉：头部禁用批次、行内禁用单码，二次确认弹窗原因可留空；写成功后由调用方重读父列表；
+ * - 视图不直接访问 IO，读轴 / 写轴分别经 `ports` 与 `action` 注入；点浮层外部收起走统一 hook。
  */
 export function DetailDrawer(props: {
   config: AdminConfig
@@ -42,6 +56,7 @@ export function DetailDrawer(props: {
   const [rows, setRows] = useState<AdminRow[]>([])
   const [status, setStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading')
   const [confirm, setConfirm] = useState<ConfirmState | null>(null)
+  const [resultFilter, setResultFilter] = useState<ResultKind | undefined>(undefined)
 
   const load = useCallback(async () => {
     if (detail === undefined || parentRow === null) {
@@ -57,25 +72,38 @@ export function DetailDrawer(props: {
     }
     setStatus('loading')
     const method = ports[detail.port as keyof AdminPorts] as SecondaryListPort | undefined
+    const query: AdminPaymentReconciliationItemQuery | undefined =
+      resultFilter === undefined ? undefined : { result: resultFilter }
     let page: AdminListPage<AdminRow> | null = null
     try {
-      page = method === undefined ? null : await method(parentId)
+      page = method === undefined ? null : await method(parentId, query)
     } catch {
       page = null
     }
     setRows(page?.rows ?? [])
     setStatus(page === null ? 'unavailable' : 'ready')
-  }, [detail, parentRow, ports])
+  }, [detail, parentRow, ports, resultFilter])
 
   useEffect(() => {
     void load()
   }, [load])
+
+  const dismissDrawer = useCallback(() => onClose(), [onClose])
+  useDismissOnOutside({ active: confirm === null, inside: DRAWER_INSIDE, onDismiss: dismissDrawer })
 
   if (detail === undefined || parentRow === null) return null
 
   const parentId = String(parentRow[detail.rowIdKey] ?? '')
   const isReconciliation = config.id === 'payment-reconciliations'
   const isRedemption = config.id === 'redemption-codes'
+
+  const resultFilterOptions = [
+    { value: '', label: t('admin.filter.all') },
+    ...RECONCILIATION_KIND_OPTIONS.map((option) => ({
+      value: option.value,
+      label: t(option.labelKey),
+    })),
+  ]
 
   const confirmBatch = () => setConfirm({ kind: 'batch', targetId: parentId, note: '' })
 
@@ -105,10 +133,10 @@ export function DetailDrawer(props: {
   }
 
   return (
-    <div className="fixed inset-0 z-overlay" role="presentation" onClick={onClose}>
+    <div className="fixed inset-0 z-overlay" role="presentation">
       <aside
+        data-admin-detail-drawer
         className="fixed right-0 top-0 z-modal flex h-full w-[min(var(--drawer-width,28rem),100vw)] flex-col border-l border-line bg-app shadow-xl"
-        onClick={(event) => event.stopPropagation()}
         aria-label={t(detail.titleKey as MessageKey)}
       >
         <header className="flex items-center justify-between gap-2 border-b border-line-subtle px-4 py-3">
@@ -126,6 +154,20 @@ export function DetailDrawer(props: {
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          {isReconciliation ? (
+            <div className="mb-3 flex items-center gap-2">
+              <Select
+                aria-label={t('admin.reconciliation.result.filterLabel')}
+                className="w-48"
+                value={resultFilter ?? ''}
+                disabled={status === 'loading'}
+                options={resultFilterOptions}
+                onValueChange={(next) =>
+                  setResultFilter(next === '' ? undefined : (next as ResultKind))
+                }
+              />
+            </div>
+          ) : null}
           {status === 'loading' ? (
             <EmptyState variant="prominent" title={t('admin.common.loading')} />
           ) : status === 'unavailable' ? (

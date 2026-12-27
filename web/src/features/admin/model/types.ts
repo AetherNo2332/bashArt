@@ -19,6 +19,9 @@ import type {
 } from '@/capabilities/observability'
 import type { GroupOverrideWire } from '@/capabilities/logicalmodel'
 import type { PriceTierSelectorWire } from '@/capabilities/providercatalog'
+import type { ResultKind } from './payment-enums'
+
+export type { ResultKind } from './payment-enums'
 
 /** 七个配置对象组（侦察报告 §1 分组 A–H，E 电商配置已退役）。 */
 export type GroupId = 'A' | 'B' | 'C' | 'D' | 'F' | 'G' | 'H'
@@ -801,7 +804,7 @@ export interface AdminPaymentReconciliationQuery {
 
 /** 支付对账明细筛选（映射为 payment 能力包 ReconciliationItemQuery；runId 走路径）。 */
 export interface AdminPaymentReconciliationItemQuery {
-  result?: string
+  result?: ResultKind
   page?: number
   pageSize?: number
 }

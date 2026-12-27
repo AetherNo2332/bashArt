@@ -527,6 +527,7 @@ const messages = {
   'admin.reconcile.notice.failed': 'Manual reconciliation failed, please try again later.',
 
   // ── Reconciliation item result vocabulary (values derived from generated) ──
+  'admin.reconciliation.result.filterLabel': 'Result',
   'admin.reconciliation.result.matched': 'Matched',
   'admin.reconciliation.result.missingOrder': 'Local order missing',
   'admin.reconciliation.result.missingLocal': 'Provider record missing',

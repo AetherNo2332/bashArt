@@ -4,7 +4,7 @@ import type { ReactElement } from 'react'
 import type { FakeDevicePorts } from '@/foundation/device'
 import type { AdminPorts } from '../model/ports'
 import type { AdminConfigData } from '../hooks/use-admin-data'
-import type { AdminConfig } from '../model/types'
+import type { AdminConfig, AdminPaymentReconciliationItemQuery } from '../model/types'
 
 /**
  * 声明驱动列表挂载回归：动作按 `intent` 绑定（缺 intent 禁用）、导出对话框与日期校验、
@@ -18,6 +18,10 @@ scope.document = win.document
 scope.navigator = win.navigator
 scope.HTMLElement = win.HTMLElement
 scope.HTMLInputElement = win.HTMLInputElement
+scope.HTMLFormElement = win.HTMLFormElement
+scope.HTMLButtonElement = win.HTMLButtonElement
+scope.DocumentFragment = win.DocumentFragment
+scope.SVGElement = win.SVGElement
 scope.Element = win.Element
 scope.Node = win.Node
 scope.Event = win.Event
@@ -25,6 +29,8 @@ scope.MouseEvent = win.MouseEvent
 scope.KeyboardEvent = win.KeyboardEvent
 scope.CustomEvent = win.CustomEvent
 scope.NodeFilter = win.NodeFilter
+// Radix 内部经 EventTarget.prototype 取原生监听；对齐到 happy-dom，避免 Select 弹层 aria-hidden 报错。
+scope.EventTarget = win.EventTarget
 scope.getComputedStyle = win.getComputedStyle.bind(win)
 scope.requestAnimationFrame = (callback: (time: number) => void) =>
   setTimeout(() => callback(Date.now()), 0)
@@ -199,6 +205,73 @@ describe('ConfigList 声明驱动动作', () => {
       expect(win.document.querySelector('tbody tr')?.classList.contains('h-11')).toBe(true)
       // 顶部执行手动对账 + 导出批次 CSV + 行内明细入口三个按钮。
       expect(win.document.querySelectorAll('button')).toHaveLength(3)
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('payment-reconciliations：明细抽屉结果筛选下拉按值透传查询，切换筛选触发重读', async () => {
+    const zh = await loadMessages()
+    const itemCalls: Array<[string, AdminPaymentReconciliationItemQuery | undefined]> = []
+    const view = await mount(
+      configById('payment-reconciliations')!,
+      {
+        listPaymentReconciliationItems: async (runId, query) => {
+          itemCalls.push([runId, query])
+          return {
+            rows: [
+              {
+                order: 'o1',
+                kind: 'amount_mismatch',
+                reference: 'it-1',
+                time: '2026-12-18T01:00:00Z',
+                memo: '金额不一致',
+              },
+            ],
+            total: 1,
+            page: 1,
+          }
+        },
+      },
+      {
+        data: {
+          status: 'ready',
+          rows: [
+            { id: 'run-1', day: '2026-12-17', checked: 12, mismatched: 1, status: 'done', time: '2026-12-18T01:00:00Z' },
+          ],
+          record: null,
+          overview: null,
+          page: 1,
+          total: 1,
+        },
+      },
+    )
+    try {
+      const openDrawer = view.buttonByText(zh['admin.detail.view'])
+      expect(openDrawer).toBeDefined()
+      await view.click(openDrawer!)
+      await _act(async () => undefined)
+      // 首次加载不带结果筛选（undefined 不下发 result）。
+      expect(itemCalls).toEqual([['run-1', undefined]])
+
+      const trigger = win.document.querySelector(
+        `button[aria-label="${zh['admin.reconciliation.result.filterLabel']}"]`,
+      ) as HTMLButtonElement | null
+      expect(trigger).not.toBeNull()
+      await view.click(trigger!)
+      await _act(async () => undefined)
+
+      const option = Array.from(win.document.querySelectorAll('[role="option"]')).find(
+        (el) => el.textContent?.trim() === zh['admin.reconciliation.result.amountMismatch'],
+      ) as HTMLElement | undefined
+      expect(option).toBeDefined()
+      await view.click(option!)
+      await _act(async () => undefined)
+
+      expect(itemCalls).toEqual([
+        ['run-1', undefined],
+        ['run-1', { result: 'amount_mismatch' }],
+      ])
     } finally {
       await view.cleanup()
     }
