@@ -16,6 +16,7 @@ import (
 )
 
 // Drawing engine enum values.
+// tsdeclgen:vocab: drawingEngines
 const (
 	EngineTldraw     = "tldraw"
 	EngineExcalidraw = "excalidraw"

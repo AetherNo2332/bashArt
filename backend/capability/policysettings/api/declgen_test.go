@@ -120,9 +120,10 @@ func TestPolicysettingsContractsMappingShapes(t *testing.T) {
 
 // ---------------------------------------------------------------------------
 // Closed string vocabulary artifact (storage driver / CDN auth mode / S3
-// preset). The api const blocks marked "tsdeclgen:vocab: <key>" are the single
-// source of truth; web/src/capabilities/policysettings/generated/vocab.ts is
-// a pure artifact of them. The generator parses the const blocks by doc marker
+// preset / drawing engine). The api and policy const blocks marked
+// "tsdeclgen:vocab: <key>" are the single source of truth;
+// web/src/capabilities/policysettings/generated/vocab.ts is a pure artifact of
+// them. The generator parses the const blocks by doc marker
 // (not by constant name), extracts the exact string literals in declaration
 // order, and the stale check compares the artifact byte-for-byte.
 // ---------------------------------------------------------------------------
@@ -147,6 +148,7 @@ var vocabGroups = []vocabGroup{
 	{marker: "tsdeclgen:vocab: platformStorageDrivers", key: "platformStorageDrivers"},
 	{marker: "tsdeclgen:vocab: cdnAuthModes", key: "cdnAuthModes"},
 	{marker: "tsdeclgen:vocab: s3Presets", key: "s3Presets"},
+	{marker: "tsdeclgen:vocab: drawingEngines", key: "drawingEngines"},
 }
 
 type vocabEntry struct {
@@ -154,27 +156,32 @@ type vocabEntry struct {
 	Value []string
 }
 
-// loadVocabSources parses every non-test Go file in the api package directory.
+// loadVocabSources parses every non-test Go file in the api package directory
+// and in the sibling policy package directory.
 func loadVocabSources(t *testing.T) []*ast.File {
 	t.Helper()
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read api package directory: %v", err)
-	}
+	dirs := []string{".", filepath.Join("..", "policy")}
 	fset := token.NewFileSet()
 	var files []*ast.File
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(fset, e.Name(), nil, parser.ParseComments)
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
 		if err != nil {
-			t.Fatalf("parse %s: %v", e.Name(), err)
+			t.Fatalf("read vocabulary source directory %s: %v", dir, err)
 		}
-		files = append(files, file)
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+				continue
+			}
+			filePath := filepath.Join(dir, e.Name())
+			file, err := parser.ParseFile(fset, filePath, nil, parser.ParseComments)
+			if err != nil {
+				t.Fatalf("parse %s: %v", filePath, err)
+			}
+			files = append(files, file)
+		}
 	}
 	if len(files) == 0 {
-		t.Fatal("api package has no parseable source files")
+		t.Fatal("vocab source directories have no parseable source files")
 	}
 	return files
 }
