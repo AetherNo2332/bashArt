@@ -1481,39 +1481,15 @@ func (a *assetsQuotaAdapter) Status(ctx context.Context, userID string) (assetsa
 	if err != nil {
 		return assetsapi.QuotaStatus{}, err
 	}
-	return assetsapi.QuotaStatus{
-		UserID:           st.UserID,
-		UsedBytes:        st.UsedBytes,
-		ReservedBytes:    st.ReservedBytes,
-		EffectiveBytes:   st.EffectiveBytes,
-		BaseBytes:        st.BaseBytes,
-		DailyUsedBytes:   st.DailyUsedBytes,
-		DailyBudgetBytes: st.DailyBudgetBytes,
-		OverLimitSince:   st.OverLimitSince,
-		OverLimit:        st.OverLimit,
-		GraceExpired:     st.GraceExpired,
-		ReadOnly:         st.ReadOnly,
-	}, nil
+	return assetsapi.QuotaStatus(st), nil
 }
 
 func (a *assetsQuotaAdapter) ReserveUpload(ctx context.Context, req assetsapi.ReserveRequest) (assetsapi.Reservation, error) {
-	res, err := a.quota().ReserveUpload(ctx, storagequotaapi.ReserveRequest{
-		UserID:    req.UserID,
-		UploadKey: req.UploadKey,
-		SizeBytes: req.SizeBytes,
-	})
+	res, err := a.quota().ReserveUpload(ctx, storagequotaapi.ReserveRequest(req))
 	if err != nil {
 		return assetsapi.Reservation{}, err
 	}
-	return assetsapi.Reservation{
-		ID:        res.ID,
-		UserID:    res.UserID,
-		UploadKey: res.UploadKey,
-		Size:      res.Size,
-		Day:       res.Day,
-		ExpiresAt: res.ExpiresAt,
-		CreatedAt: res.CreatedAt,
-	}, nil
+	return assetsapi.Reservation(res), nil
 }
 
 func (a *assetsQuotaAdapter) ReleaseUpload(ctx context.Context, userID, uploadKey string) error {
