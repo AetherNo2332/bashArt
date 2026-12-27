@@ -135,6 +135,23 @@ canvas 节点字段表曾经有两份：后端 `modules/canvas/node` 的 `declar
 
 > **波 7 零 diff 记录（2026-12-27）**：波 7 未改任何 capability `api` 的 wire 字段集合或 tag（`ReserveRequest` 改名属 seam 无 tag；`taskapi.Order` 删除属端口类型直引），生成物均**未重生成、零 diff**：task `web/src/capabilities/task/generated/contracts.ts`（git blob `8db5319c188c0b311214e67169574d50af2dfe8e`，SHA256 `82D756841FF681949BFF8D0C39674AA7AA5F54889A2764D57BBCCD5EE954097E`，size 4849）、storage-quota `web/src/capabilities/storage-quota/generated/contracts.ts`（blob `3056596bbd9e6805db2a12de1d95466bf776243d`）、assets `web/src/capabilities/assets/generated/contracts.ts`（SHA256 `60AE3520CFD8FB6C855E56ABDBBB37FC0F9531FBFA6984EAD42D6BF8796D7CE9`）、policysettings `web/src/capabilities/policysettings/generated/contracts.ts`（SHA256 `AE8688565EAB0271F91CEB5938897E909E28F81320A95567750F96E8C9AC3706`，2354 字节；vocab `93D343B131518CF753815A8CCEEC1D0BD966525779ADE75266A2A97B3905F819`）；`declaration_stale.go` 登记 25 条未变，`arch --decl` 53 pass / 0 fail。各包 `Test*ContractsArtifactCurrent` 陈旧门控全绿。
 
+> **波 8 生成物记录（2026-12-27，HEAD `1b4221710`）**：波 8 含域限定改名（wire 字段名 / tag 不变）、mapping 收窄（seam 标记识别）与 A1-04 新字段；以下生成物门控 `UPDATE_<PKG>_CONTRACTS=1` 重生成或随改跟随，SHA256 为 2026-12-27 实读 `Get-FileHash -Algorithm SHA256`；陈旧检查 `Test*ContractsArtifactCurrent` 全绿，`go run ./scripts/arch --decl` 0 stale。
+
+| 生成物 | SHA256 | 变更原因 |
+| --- | --- | --- |
+| `web/src/capabilities/assets/generated/contracts.ts` | `28EBED6B23DB772AEB2BF64DE0495D99C58F0514437BA3B251B71D60C45521E9` | A1-04 新字段 `tested_at` / `tested_digest`（UserOSSConfig）+ `digest`（UserOSSTestResult）；旧 SHA `60AE3520CFD8FB6C855E56ABDBBB37FC0F9531FBFA6984EAD42D6BF8796D7CE9` |
+| `web/src/capabilities/storage-quota/generated/contracts.ts` | `DA28DBDC54F542C399CCB58E4A8620C40CBA213899D392E3FA4E41D55A14B44A` | 域限定改名 `Grant→StorageGrant`（两行） |
+| `web/src/capabilities/task/generated/contracts.ts` | `BE4CA29717BDE19AD117BE2B93F0148B7D715D8AA7A88C3DF3E851FDB0B4D451` | 域限定改名 `Resource→TaskResource` 进生成物；`TaskQuote` / `TaskControlGrant` / `TaskAdminOverviewReader` / `TaskPolicyAdmin` / `TaskSalvageRequest` 为端口名不进 wire；旧 SHA `82D756841FF681949BFF8D0C39674AA7AA5F54889A2764D57BBCCD5EE954097E` |
+| `web/src/capabilities/billing/generated/contracts.ts` | `7E61F2C2998295D8F70065825EE9F90FD9B2A805652CCF31F2A33E194EE1E393` | 域限定改名 `BillingAdminOverviewReader` / `BillingAdminRead` / `BillingOrderPage` / `BillingOrderQuery` / `BillingQuote`；旧 SHA `5717895255CD817D90559C390DA792EEEDCE8DFD937445E7E19659B516041876` |
+| `web/src/capabilities/payment/generated/contracts.ts` | `19CABA8236DBFB105FCE6736321F9CA9C45AFFFAD9BEB3493331D38C4C540D5C` | 域限定改名 `PaymentAdminRead` / `PaymentOrderPage` / `PaymentOrderQuery`；旧 SHA `AF6DD25D753F4CA52ABA82F2229E12C33221FDE7593D13CD3CEB9E3F28FC1F93` |
+| `web/src/capabilities/observability/generated/contracts.ts` | `B3548FD4A3D746AF6F616DCF1B4F55B773F8C01386F8F6FC6A38D01705FECE41` | 域限定改名 `Snapshot→ObservabilitySnapshot`；对外 wire 名 `SnapshotWire` 不变 |
+| `web/src/capabilities/policysettings/generated/contracts.ts` | `BA40397FAEB1A8BFA79871AC0FF5DB0E7D64F8B5BEF7EFF45C375666D2FFDF0B` | 域限定改名 `Snapshot→PolicysettingsSnapshot`；mapping 收窄：剔除 `PlatformStorageRuntime` / `ProviderCredentials`（前者原 present 断言改 forbidden）；旧 SHA `AE8688565EAB0271F91CEB5938897E909E28F81320A95567750F96E8C9AC3706` |
+| `web/src/capabilities/affiliate/generated/contracts.ts` | `3BBA2FD61A05F3D7A430880D3D2F56680656BF0A4FB5782F4D1B97CA90F9D380` | 零 diff：`BonusCreditor` / `BonusCreditResult` / `BonusCreditRequest` 别名归 billing owner，wire 不变 |
+| `web/src/capabilities/identity/generated/contracts.ts` | `D504FB80FAE050D1466B22991CE063ADD7B04EEE263F76317109F2B962B497A2` | 零 diff：`Provider→OAuthProvider` 为端口名，不进 wire |
+| `web/src/i18n/generated/registry.ts` | `55B8D8218DC5D2C68078F88E709CEBE22A58C4848279E9A3A1F4B561627954A9` | `node scripts/gen-i18n.mjs` 重生，+40 key（4547 keys × 2 locales）；`i18n:check` 一致 |
+
+> **一致性检查证据**：`go run ./scripts/arch --decl` 全绿（23 项 Go declen + mapping 0 stale；前端 i18n registry 一致、guard 自测 54 pass / 0 fail）；各包 `Test*ContractsArtifactCurrent` 陈旧门控窄测全 ok；`go test ./assembly -count=1` ok（99.480s）；前端 `bun run typecheck` 0 错、`node scripts/guard.mjs` 通过（1277 文件）、`bun test --isolate` 2328 pass / 0 fail。tsdeclgen 波 8 增量：识别 `// seam:` 声明标记（`isSeamDecl` / `hasSeamMarker` + 2 条夹具；声明驱动、无黑名单 / 豁免）；root 引用 seam 仍静默排除（既有口径不变）。
+
 **真正的欠账（DEBT-DECL-01）**：
 
 | 字段 | 内容 |
