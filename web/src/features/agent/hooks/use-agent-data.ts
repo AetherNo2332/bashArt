@@ -175,6 +175,13 @@ export function useAgentData(args: {
       .openSession(declaration, controller.signal)
       .then((snapshot) => {
         if (cancelled) return
+        // 恢复最近会话是异步读：若用户在这期间已经首发新消息 / 切到别的会话，迟到快照
+        // 不得覆盖当前的会话、消息或 active run（新发送自己的追踪优先）。
+        const live = dataStore.getState()
+        if (live.sessionId !== snapshot.sessionId) {
+          if (live.sessionId !== '') return
+          if (live.messages.length > 0 || live.runId !== null || live.approval !== null) return
+        }
         setDataLoading(false)
         applySessionSnapshot(dataStore, snapshot)
       })

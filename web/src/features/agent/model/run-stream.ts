@@ -87,6 +87,61 @@ export interface RunEventResult {
   needsApprovalRefresh: boolean
 }
 
+/**
+ * 原始事件级判重账本（每个 run 一份）。
+ *
+ * - SSE 的 snapshot 帧沿用恢复游标 seq（= afterSeq），不是存储事件序号，因此 snapshot
+ *   永远不按序号丢弃，只刷新当前 run 状态；
+ * - app 适配器会把同一帧拆成 approval + status/snapshot/terminal 等多个同 seq 域事件，
+ *   所以只按 seq 去重会误伤同帧的其它事件；判重身份取 (seq, kind)；
+ * - 文本永不做去重：模型有意重复的正文、工具后重复的片段都必须原样追加。
+ */
+export interface RunEventLedger {
+  runId: string | null
+  /** 已消费的最大存储事件序号（快照沿用该值，不参与推进）。 */
+  seq: number
+  seen: Set<string>
+}
+
+export function createRunEventLedger(runId: string | null = null): RunEventLedger {
+  return { runId, seq: 0, seen: new Set() }
+}
+
+function ledgerKey(seq: number, kind: AgentEvent['kind']): string {
+  return `${Number.isFinite(seq) ? seq : 0}:${kind}`
+}
+
+/** 把账本切到指定 run（不同 run 不共享已消费集合）。 */
+export function resetRunEventLedger(ledger: RunEventLedger, runId: string): void {
+  if (ledger.runId === runId) return
+  ledger.runId = runId
+  ledger.seq = 0
+  ledger.seen.clear()
+}
+
+/** 该事件是否已经消费过；snapshot 作为连接态刷新永远不判重。 */
+export function isRunEventConsumed(
+  ledger: RunEventLedger,
+  runId: string,
+  event: AgentEvent,
+): boolean {
+  if (ledger.runId !== runId) return false
+  if (event.kind === 'snapshot') return false
+  return ledger.seen.has(ledgerKey(event.seq, event.kind))
+}
+
+/** 记录已消费事件并推进恢复游标（重复事件不应调用）。 */
+export function markRunEventConsumed(
+  ledger: RunEventLedger,
+  runId: string,
+  event: AgentEvent,
+): void {
+  resetRunEventLedger(ledger, runId)
+  const seq = Number.isFinite(event.seq) ? event.seq : 0
+  if (event.kind !== 'snapshot') ledger.seen.add(ledgerKey(seq, event.kind))
+  if (seq > ledger.seq) ledger.seq = seq
+}
+
 export function createAssistantMessage(
   runId: string,
   now: number,
@@ -272,7 +327,8 @@ export function applyRunEvent(
       )
       return {
         messages: next,
-        afterTool: false,
+        // snapshot 只是连接态刷新：保留工具后的分隔标记，重连后首段正文仍与工具段落分开。
+        afterTool,
         terminal: false,
         runStatus: event.run.status,
         approval: event.run.approval ?? undefined,
