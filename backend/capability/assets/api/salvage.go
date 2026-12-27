@@ -27,6 +27,7 @@ const (
 // Kind is one of the closed media kinds; ReferenceKey is the idempotency key: a
 // repeat salvage under the same (OwnerUserID, ReferenceKey) returns the existing
 // resource without a second write.
+// seam: assets/salvage / 管理员打捞端口入参（Bytes []byte），不出 wire
 type SalvageRequest struct {
 	SourceURL   string
 	Bytes       []byte
@@ -38,6 +39,7 @@ type SalvageRequest struct {
 // SalvageResult is the outcome of an admin salvage. Existing reports whether the
 // resource was already registered under the reference key (replay) or created
 // by this call.
+// seam: assets/salvage / 打捞端口结果，不出 wire
 type SalvageResult struct {
 	Resource Resource
 	Existing bool

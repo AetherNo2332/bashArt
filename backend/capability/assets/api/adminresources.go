@@ -202,6 +202,7 @@ type AdminResourceStat struct {
 // overview aggregates. Both figures are aggregated on read from the resources
 // rows assets owns; there is no persisted usage or analytics table. A user with
 // no active resource contributes no entry rather than a fabricated zero row.
+// seam: assets/admin-resources / 按用户用量聚合读模型（端口 map 值），不出 wire
 type AdminUserStorageUsage struct {
 	// ResourceCount counts the active (not trashed/sealed) resources of the user.
 	ResourceCount int64

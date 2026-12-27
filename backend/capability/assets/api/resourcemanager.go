@@ -86,6 +86,7 @@ type ResourceManager interface {
 
 // UploadRequest is the identity of one upload. Mode selects direct, store or
 // chunk ingest; the same UploadKey always maps to one resource.
+// seam: assets/resource-manager / 上传准入端口入参（handler 由本地 wire 构造），不出 wire
 type UploadRequest struct {
 	UserID    string
 	UploadKey string
@@ -97,6 +98,7 @@ type UploadRequest struct {
 }
 
 // ChunkRequest carries one chunk. Data is nil on the completing call.
+// seam: assets/resource-manager / 分块端口入参（Data []byte），不出 wire
 type ChunkRequest struct {
 	UserID    string
 	UploadKey string
@@ -112,6 +114,7 @@ type ChunkRequest struct {
 // ChunkState keeps the session part sizes as an index-keyed map; the generator
 // only emits string-keyed maps, so this session state stays a hand-mirrored
 // seam projection rather than a generated artifact DTO.
+// seam: assets/resource-manager / 分块会话状态，不出 wire
 type ChunkState struct {
 	SessionID     string
 	UserID        string

@@ -88,6 +88,7 @@ type UserOSSTestResult struct {
 // UserOSSSetting is the persisted append-only version row. Each save inserts a
 // new row; existing rows are never updated or deleted. A resource bound to an
 // older revision keeps resolving against that revision's snapshot.
+// seam: assets/user-oss / 仅追加版本行投影，不出 wire
 type UserOSSSetting struct {
 	ID             string
 	UserID         string
