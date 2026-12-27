@@ -63,7 +63,7 @@ func newStorageAdminGraph(t *testing.T) *storageAdminGraph {
 				Objects: objects,
 				Local:   objects,
 				SealKey: bytes.Repeat([]byte("s"), 32),
-				ActiveStorageBuilder: func(_ assembly.PlatformStorageSnapshot, _ assembly.StorageTuning) (assembly.Objects, assembly.Local, error) {
+				ActiveStorageBuilder: func(_ assembly.PlatformStorageRuntime, _ assembly.StorageTuning) (assembly.Objects, assembly.Local, error) {
 					return objects, objects, nil
 				},
 				LocationDriverBuilder: func(_ assembly.PlacementDriverConfig, _ assembly.StorageTuning) (assembly.Objects, error) {

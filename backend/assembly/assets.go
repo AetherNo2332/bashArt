@@ -36,7 +36,7 @@ type (
 // wireAssets adapts the assets store, the injected storage adapters and the
 // bucket lookups, whose top level is the policysettings module, then builds the
 // assets HTTP surface and its write guard over the same module.
-func wireAssets(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID func() (string, error), policy *policysettings.Module, auth *identity.Module, audit *audit.Module, refs assetsapi.RefChecker, codec *storageCodec, snap PlatformStorageSnapshot, snapFound bool, tuning StorageTuning, quota assetsapi.StorageQuota) (*assets.Module, *assetssurface.Handler, *assetssurface.Guard, error) {
+func wireAssets(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID func() (string, error), policy *policysettings.Module, auth *identity.Module, audit *audit.Module, refs assetsapi.RefChecker, codec *storageCodec, snap policysettingsapi.PlatformStorageRuntime, snapFound bool, tuning StorageTuning, quota assetsapi.StorageQuota) (*assets.Module, *assetssurface.Handler, *assetssurface.Guard, error) {
 	if refs == nil {
 		return nil, nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.assets", "assets reference checker is required (fail-closed)")
 	}
@@ -256,18 +256,18 @@ func (r *locationBackendResolver) Backend(_ context.Context, snapshot assetsapi.
 	}, nil
 }
 
-// readPlatformStorage projects the persisted storage.system runtime onto the
-// neutral snapshot. A missing row reports ok=false; a corrupt row or an
-// unopenable sealed credential fails closed.
-func readPlatformStorage(ctx context.Context, policy *policysettings.Module) (PlatformStorageSnapshot, bool, error) {
+// readPlatformStorage reads the persisted storage.system runtime. A missing
+// row reports ok=false; a corrupt row or an unopenable sealed credential fails
+// closed.
+func readPlatformStorage(ctx context.Context, policy *policysettings.Module) (policysettingsapi.PlatformStorageRuntime, bool, error) {
 	if policy == nil {
-		return PlatformStorageSnapshot{}, false, nil
+		return policysettingsapi.PlatformStorageRuntime{}, false, nil
 	}
 	runtime, ok, err := policy.GetPlatformStorageConfig(ctx)
 	if err != nil || !ok {
-		return PlatformStorageSnapshot{}, false, err
+		return policysettingsapi.PlatformStorageRuntime{}, false, err
 	}
-	return projectPlatformRuntime(runtime), true, nil
+	return runtime, true, nil
 }
 
 // reconcilePlatformLocation mirrors the active persisted platform storage
@@ -363,8 +363,8 @@ func (a *assetsQuotaAdapter) Status(ctx context.Context, userID string) (assetsa
 	return assetsapi.QuotaStatus(st), nil
 }
 
-func (a *assetsQuotaAdapter) ReserveUpload(ctx context.Context, req assetsapi.ReserveRequest) (assetsapi.Reservation, error) {
-	res, err := a.quota().ReserveUpload(ctx, storagequotaapi.ReserveRequest(req))
+func (a *assetsQuotaAdapter) ReserveUpload(ctx context.Context, req assetsapi.UploadReserveRequest) (assetsapi.Reservation, error) {
+	res, err := a.quota().ReserveUpload(ctx, storagequotaapi.UploadReserveRequest(req))
 	if err != nil {
 		return assetsapi.Reservation{}, err
 	}

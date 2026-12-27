@@ -189,7 +189,7 @@ func run() error {
 					SealKey: descriptorKey(),
 					// ActiveStorageBuilder maps the persisted platform runtime onto
 					// the infra drivers; assembly owns the persisted-vs-env decision.
-					ActiveStorageBuilder: func(snap assembly.PlatformStorageSnapshot, tuning assembly.StorageTuning) (assembly.Objects, assembly.Local, error) {
+					ActiveStorageBuilder: func(snap assembly.PlatformStorageRuntime, tuning assembly.StorageTuning) (assembly.Objects, assembly.Local, error) {
 						built, err := infra.NewStorage(platformSnapshotToStorageConfig(snap, tuning), localRoot, freeBudget)
 						if err != nil {
 							return nil, nil, err
@@ -376,7 +376,7 @@ func checkStorageConsistency(ctx context.Context, graph *assembly.Platform) erro
 // platformSnapshotToStorageConfig maps the persisted platform runtime onto the
 // infra StorageConfig shape. It only projects fields; driver rules and
 // validation stay in infra.NewStorage.
-func platformSnapshotToStorageConfig(snap assembly.PlatformStorageSnapshot, tuning assembly.StorageTuning) infra.StorageConfig {
+func platformSnapshotToStorageConfig(snap assembly.PlatformStorageRuntime, tuning assembly.StorageTuning) infra.StorageConfig {
 	delivery := infra.Delivery{
 		Provider:          snap.Driver,
 		CDNBaseURL:        snap.CDNBaseURL,
@@ -399,8 +399,8 @@ func platformSnapshotToStorageConfig(snap assembly.PlatformStorageSnapshot, tuni
 			Region:            snap.Region,
 			Bucket:            snap.Bucket,
 			AccessKeyID:       snap.AccessKeyID,
-			SecretAccessKey:   snap.AccessKeySecret,
-			SessionToken:      snap.SessionToken,
+			SecretAccessKey:   snap.AccessKeySecretPlain,
+			SessionToken:      snap.SessionTokenPlain,
 			Preset:            snap.S3Preset,
 			PathStyle:         snap.PathStyle,
 			PathStyleExplicit: snap.PathStyle,
@@ -412,7 +412,7 @@ func platformSnapshotToStorageConfig(snap assembly.PlatformStorageSnapshot, tuni
 			Endpoint:        snap.Endpoint,
 			Bucket:          snap.Bucket,
 			AccessKeyID:     snap.AccessKeyID,
-			SecretAccessKey: snap.AccessKeySecret,
+			SecretAccessKey: snap.AccessKeySecretPlain,
 			CDNBaseURL:      snap.CDNBaseURL,
 		}, Delivery: delivery, Tuning: tuningOut}
 	case "tencent":
@@ -421,7 +421,7 @@ func platformSnapshotToStorageConfig(snap assembly.PlatformStorageSnapshot, tuni
 			Region:          snap.Region,
 			Bucket:          snap.Bucket,
 			AccessKeyID:     snap.AccessKeyID,
-			SecretAccessKey: snap.AccessKeySecret,
+			SecretAccessKey: snap.AccessKeySecretPlain,
 			CDNBaseURL:      snap.CDNBaseURL,
 		}, Delivery: delivery, Tuning: tuningOut}
 	case "volcengine":
@@ -430,7 +430,7 @@ func platformSnapshotToStorageConfig(snap assembly.PlatformStorageSnapshot, tuni
 			Region:          snap.Region,
 			Bucket:          snap.Bucket,
 			AccessKeyID:     snap.AccessKeyID,
-			SecretAccessKey: snap.AccessKeySecret,
+			SecretAccessKey: snap.AccessKeySecretPlain,
 			CDNBaseURL:      snap.CDNBaseURL,
 		}, Delivery: delivery, Tuning: tuningOut}
 	case "qiniu":
@@ -439,7 +439,7 @@ func platformSnapshotToStorageConfig(snap assembly.PlatformStorageSnapshot, tuni
 			Region:          snap.Region,
 			Bucket:          snap.Bucket,
 			AccessKeyID:     snap.AccessKeyID,
-			SecretAccessKey: snap.AccessKeySecret,
+			SecretAccessKey: snap.AccessKeySecretPlain,
 			CDNBaseURL:      snap.CDNBaseURL,
 		}, Delivery: delivery, Tuning: tuningOut}
 	default:
@@ -451,24 +451,26 @@ func platformSnapshotToStorageConfig(snap assembly.PlatformStorageSnapshot, tuni
 // StorageConfig shape. Fields the snapshot does not carry (region for some
 // drivers, s3 preset, path style, CDN auth mode) stay at infra defaults.
 func placementToStorageConfig(cfg assembly.PlacementDriverConfig, tuning assembly.StorageTuning) infra.StorageConfig {
-	snap := assembly.PlatformStorageSnapshot{
-		Driver:            cfg.Provider,
-		Bucket:            cfg.Bucket,
-		Endpoint:          cfg.Endpoint,
-		Region:            cfg.Region,
-		PathPrefix:        cfg.PathPrefix,
-		PublicBaseURL:     cfg.PublicBaseURL,
-		CDNBaseURL:        cfg.CDNBaseURL,
-		CDNAuthMode:       cfg.CDNAuthMode,
-		RequireCDN:        cfg.RequireCDN,
-		AllowPrivateProxy: cfg.AllowPrivateProxy,
-		AccessKeyID:       cfg.AccessKeyID,
-		AccessKeySecret:   cfg.AccessKeySecret,
-		SessionToken:      cfg.SessionToken,
-		S3Preset:          cfg.S3Preset,
-		PathStyle:         cfg.PathStyle,
+	rt := assembly.PlatformStorageRuntime{
+		PlatformStorageConfig: assembly.PlatformStorageConfig{
+			Driver:            cfg.Provider,
+			Bucket:            cfg.Bucket,
+			Endpoint:          cfg.Endpoint,
+			Region:            cfg.Region,
+			PathPrefix:        cfg.PathPrefix,
+			PublicBaseURL:     cfg.PublicBaseURL,
+			CDNBaseURL:        cfg.CDNBaseURL,
+			CDNAuthMode:       cfg.CDNAuthMode,
+			RequireCDN:        cfg.RequireCDN,
+			AllowPrivateProxy: cfg.AllowPrivateProxy,
+			AccessKeyID:       cfg.AccessKeyID,
+			S3Preset:          cfg.S3Preset,
+			PathStyle:         cfg.PathStyle,
+		},
+		AccessKeySecretPlain: cfg.AccessKeySecret,
+		SessionTokenPlain:    cfg.SessionToken,
 	}
-	return platformSnapshotToStorageConfig(snap, tuning)
+	return platformSnapshotToStorageConfig(rt, tuning)
 }
 
 func validateGrantKeyEnv(raw string, required bool) error {

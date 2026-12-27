@@ -192,7 +192,7 @@ type taskBillingAdapter struct{ billing *billing.Module }
 // billing transaction. wrote is true only when the callback actually ran: a
 // replay of (user, idempotency key) never runs Then, so the caller must answer
 // from its own idempotency record.
-func (a *taskBillingAdapter) Reserve(ctx context.Context, request taskapi.ReserveRequest, then func(tx.Tx) error) (string, bool, error) {
+func (a *taskBillingAdapter) Reserve(ctx context.Context, request taskapi.OrderReserveRequest, then func(tx.Tx) error) (string, bool, error) {
 	wrote := false
 	req := billingapi.ReserveRequest{
 		UserID: request.UserID, OrderID: request.OrderID, Capability: request.Capability,
@@ -232,15 +232,12 @@ func (a *taskBillingAdapter) Reserve(ctx context.Context, request taskapi.Reserv
 	return order.ID, wrote, nil
 }
 
-func (a *taskBillingAdapter) Order(ctx context.Context, orderID string) (taskapi.Order, error) {
+func (a *taskBillingAdapter) Order(ctx context.Context, orderID string) (billingapi.Order, error) {
 	order, err := a.billing.Order(ctx, orderID)
 	if err != nil {
-		return taskapi.Order{}, fmt.Errorf("%w: %w", taskapi.ErrBillingUnavailable, err)
+		return billingapi.Order{}, fmt.Errorf("%w: %w", taskapi.ErrBillingUnavailable, err)
 	}
-	return taskapi.Order{ID: order.ID, UserID: order.UserID, Capability: order.Capability,
-		Status: order.Status, ReservedMicrocredits: order.ReservedMicrocredits, ActualMicrocredits: order.ActualMicrocredits,
-		RefundedMicrocredits: order.RefundedMicrocredits, ProviderReqID: order.ProviderReqID,
-		ChargeLimitSet: order.ChargeLimitSet, ChargeLimitMicrocredits: order.ChargeLimitMicrocredits}, nil
+	return order, nil
 }
 
 func (a *taskBillingAdapter) MarkRunning(ctx context.Context, orderID, providerReqID string) error {

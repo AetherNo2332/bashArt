@@ -78,7 +78,7 @@ type AssetsDeps struct {
 	// injected Objects/Local adapters in place; a persisted row without a
 	// builder fails closed rather than silently keeping the env bootstrap
 	// backend.
-	ActiveStorageBuilder func(PlatformStorageSnapshot, StorageTuning) (Objects, Local, error)
+	ActiveStorageBuilder func(policysettingsapi.PlatformStorageRuntime, StorageTuning) (Objects, Local, error)
 
 	// LocationDriverBuilder builds one object driver from already-decoded
 	// placement facts plus the assets.policy tuning. The per-location resolver
@@ -288,7 +288,7 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	// configuration when a row exists. SkipPolicySeed wiring tests use a broken
 	// pool and never touch persisted state.
 	var (
-		platformSnap  PlatformStorageSnapshot
+		platformSnap  policysettingsapi.PlatformStorageRuntime
 		platformFound bool
 	)
 	if !deps.SkipPolicySeed {
@@ -497,7 +497,7 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 		if deps.Assets.ActiveStorageBuilder == nil {
 			return nil, errclass.NewError(errclass.ClassUnavailable, "assembly.assets", "active storage builder is not wired")
 		}
-		objects, _, err := deps.Assets.ActiveStorageBuilder(projectPlatformRuntime(rt), resolveStorageTuning(policyModule))
+		objects, _, err := deps.Assets.ActiveStorageBuilder(rt, resolveStorageTuning(policyModule))
 		if err != nil {
 			return nil, err
 		}

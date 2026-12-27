@@ -10,32 +10,17 @@ import (
 	policysettingsapi "bashart/backend/capability/policysettings/api"
 )
 
-// PlatformStorageSnapshot is the assembly-side projection of the persisted
-// platform storage runtime (the storage.system row). It is the neutral fact
-// set handed to the shell-supplied active-backend builder; assembly owns no
-// driver rule. Plaintext secrets ride here only on the wiring side, never on
-// an admin read axis.
-type PlatformStorageSnapshot struct {
-	Driver            string
-	Bucket            string
-	Endpoint          string
-	Region            string
-	PathPrefix        string
-	PublicBaseURL     string
-	CDNBaseURL        string
-	CDNAuthMode       string
-	AccessKeyID       string
-	AccessKeySecret   string
-	SessionToken      string
-	S3Preset          string
-	RequireCDN        bool
-	AllowPrivateProxy bool
-	PathStyle         bool
-}
+// PlatformStorageConfig and PlatformStorageRuntime are assembly aliases for the
+// policysettings-owned storage runtime DTOs (X13 ①). The owner and contract
+// stay in policysettingsapi; the alias keeps the cmd shell free of a direct
+// capability-api import.
+type PlatformStorageConfig = policysettingsapi.PlatformStorageConfig
+type PlatformStorageRuntime = policysettingsapi.PlatformStorageRuntime
 
 // PlacementDriverConfig is the decoded fact set the per-location backend
 // builder turns into one driver. Credentials arrive already decrypted by the
 // assembly factory; the shell builder must not open a sealed token itself.
+// seam: assets LocationSnapshot / 接线侧驱动事实集（assembly 内部 seam）
 type PlacementDriverConfig struct {
 	Provider          string
 	Bucket            string
@@ -52,29 +37,6 @@ type PlacementDriverConfig struct {
 	SessionToken      string
 	S3Preset          string
 	PathStyle         bool
-}
-
-// projectPlatformRuntime projects the policysettings runtime onto the neutral
-// snapshot. The secret fields stay plaintext for wiring only; the projection
-// never travels through a generic JSON response.
-func projectPlatformRuntime(rt policysettingsapi.PlatformStorageRuntime) PlatformStorageSnapshot {
-	return PlatformStorageSnapshot{
-		Driver:            rt.Driver,
-		Bucket:            rt.Bucket,
-		Endpoint:          rt.Endpoint,
-		Region:            rt.Region,
-		PathPrefix:        rt.PathPrefix,
-		PublicBaseURL:     rt.PublicBaseURL,
-		CDNBaseURL:        rt.CDNBaseURL,
-		CDNAuthMode:       rt.CDNAuthMode,
-		AccessKeyID:       rt.AccessKeyID,
-		AccessKeySecret:   rt.AccessKeySecretPlain,
-		SessionToken:      rt.SessionTokenPlain,
-		S3Preset:          rt.S3Preset,
-		RequireCDN:        rt.RequireCDN,
-		AllowPrivateProxy: rt.AllowPrivateProxy,
-		PathStyle:         rt.PathStyle,
-	}
 }
 
 // platformLocationDigest fingerprints the non-secret placement facts plus the
