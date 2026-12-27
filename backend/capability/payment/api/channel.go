@@ -118,6 +118,7 @@ type PaymentSettingsWrite struct {
 // It is a DTO (declared here rather than api/deps.go) so the store adapter can
 // name it without violating G3; the ChannelConfigs port in deps.go references
 // it by this package-local name.
+// seam: payment/channel / 不可变版本落库行（密封配置仅 store 可见），不出 wire
 type ChannelConfigRecord struct {
 	ChannelID         string
 	Version           int

@@ -134,6 +134,7 @@ type HandleFeedbackInput struct {
 // handling stamp. Only the mutable triage columns are carried; the submitted
 // title, content, kind and attachment ids are never rewritten here. RepliedAt is
 // nil exactly when Reply is empty.
+// seam: feedback/triage / 落库 triage 写投影（store 端口形状），不出 wire
 type HandlingUpdate struct {
 	ID        string
 	Status    string
@@ -148,6 +149,7 @@ type HandlingUpdate struct {
 // SubjectSnapshot is the resolved authenticated caller's identity facts as
 // minted by the identity capability. Feedback freezes a copy onto the row at
 // submit time; it never re-reads the identity directory on a later read.
+// seam: feedback/intake / identity 身份事实快照冻结投影，不出 wire
 type SubjectSnapshot struct {
 	UserID    string
 	UserName  string
@@ -158,6 +160,7 @@ type SubjectSnapshot struct {
 // owned by capability/assets. This capability stores only the opaque resource
 // id and never copies name / kind / size / URL onto its row; the metadata is
 // read at submit time only to prove existence, ownership and an admitted kind.
+// seam: feedback/intake / assets 附件元数据窄读投影，不出 wire
 type AttachmentMeta struct {
 	ResourceID string
 	Name       string

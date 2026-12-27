@@ -405,6 +405,7 @@ type ProductPage struct {
 // back from payment_notifications. They are zero on a notification as it
 // arrives from the provider; the maintenance retry reads a failed inbox row
 // into a Notification to replay the same callback body.
+// seam: payment/callback-inbox / provider 回调收件箱与重试状态，不出 wire
 type Notification struct {
 	Provider        string
 	EventID         string
@@ -464,6 +465,7 @@ type RefundOrderRequest struct {
 
 // StorageGrantResult reports whether the entitlement was already issued under
 // the same reference key.
+// seam: payment/storage-grant / 权益发放结果端口形状，不出 wire
 type StorageGrantResult struct {
 	AlreadyIssued bool
 }
@@ -473,6 +475,7 @@ type StorageGrantResult struct {
 // ("payment:<orderID>"); RevokedBy and Reason record the reclaim actor. This
 // DTO is payment-owned: the assembly adapter translates it onto the
 // storagequota by-reference revoke contract.
+// seam: payment/storage-grant / 跨域 storagequota 撤销请求 seam，映射在 assembly
 type StorageGrantReclaimRequest struct {
 	ReferenceKey string
 	RevokedBy    string

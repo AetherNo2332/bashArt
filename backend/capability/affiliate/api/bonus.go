@@ -41,6 +41,7 @@ type BonusPolicy struct {
 // ledger remains the only credit account writer; this row records which
 // affiliate grant has already landed so the user-side status and the signup
 // hook stay idempotent without reading another domain's ledger.
+// seam: affiliate/bonus / 落库记录投影（store 端口形状），不出 wire
 type BonusGrantRecord struct {
 	ID                 string
 	UserID             string

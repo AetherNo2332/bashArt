@@ -26,6 +26,7 @@ const (
 )
 
 // CommissionRequest records and credits one commission with an explicit rate.
+// seam: affiliate/commission / 自有费率端口入参，不出 wire
 type CommissionRequest struct {
 	ReferrerUserID   string
 	ReferredUserID   string
@@ -36,6 +37,7 @@ type CommissionRequest struct {
 
 // CommissionForOrderRequest resolves the binding of one paid user from the
 // affiliate tables and credits the promoter once for the order.
+// seam: affiliate/commission / 跨域佣金 sink 端口 DTO，不出 wire
 type CommissionForOrderRequest struct {
 	OrderID          string
 	ReferredUserID   string
@@ -44,6 +46,7 @@ type CommissionForOrderRequest struct {
 
 // CommissionAmount is the computed commission and whether this call applied it
 // (false on an idempotent replay of the same order).
+// seam: affiliate/commission / Commissioner 端口出参，不出 wire
 type CommissionAmount struct {
 	Microcredits int64
 	ReferenceKey string

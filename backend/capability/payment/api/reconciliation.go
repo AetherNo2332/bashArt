@@ -72,6 +72,7 @@ const (
 // must present this exact claim: a mismatched run id or attempt count means an
 // earlier claim's lease was taken over, and the terminal write must be refused
 // rather than overwrite the newer attempt.
+// seam: payment/reconciliation / 对账认领租约身份，内部端口
 type ReconciliationClaim struct {
 	RunID        string
 	Day          string

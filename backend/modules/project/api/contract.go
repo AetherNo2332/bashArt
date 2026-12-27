@@ -264,6 +264,7 @@ type AdminSummary struct {
 
 // EventRecord is the internal event payload the module builds for its store.
 // The store owns assigning it to the project/revision inside the transaction.
+// seam: project/store / store 构造的内部事件负载，不出 wire
 type EventRecord struct {
 	ID          string
 	ActorUserID string
@@ -283,6 +284,7 @@ const (
 )
 
 // ReleaseRecord is one durable asset-reference release row.
+// seam: project/store / 持久化资产引用释放行，不出 wire
 type ReleaseRecord struct {
 	ID          string
 	ProjectID   string

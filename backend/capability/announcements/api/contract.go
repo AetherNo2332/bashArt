@@ -110,6 +110,7 @@ const AssetOwnerAnnouncement = "announcement"
 // ImageResource is the narrow read projection of one assets resource used by
 // the announcement image gate. It carries only the facts the gate needs; the
 // assets capability owns the resource row, the bytes and any URL signing.
+// seam: announcements/announcement / 跨域 assets 资源窄读投影，不出 wire
 type ImageResource struct {
 	ID     string
 	Kind   string
@@ -117,6 +118,7 @@ type ImageResource struct {
 }
 
 // ImageReference is the narrow projection of one assets ledger binding.
+// seam: announcements/announcement / 跨域 assets 账本绑定窄读投影，不出 wire
 type ImageReference struct {
 	Kind string
 	ID   string

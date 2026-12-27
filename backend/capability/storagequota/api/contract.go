@@ -118,6 +118,7 @@ type Grant struct {
 // snapshot carried on a payment-issued grant (Source=payment): the order id
 // and the product id/name at settlement time. They are stored verbatim,
 // defaulting to the empty string on admin issuance.
+// seam: storagequota/grant / 账本发行请求（handler 由本地 wire body 投影构造），不出 wire
 type IssueGrantRequest struct {
 	UserID         string
 	Source         string

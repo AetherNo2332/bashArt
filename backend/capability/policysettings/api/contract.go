@@ -61,6 +61,7 @@ const MaxSnapshotKeys = 64
 // The built-in catalogue belongs to the capability; any other key, including a
 // product switch owned by a slice, is passed through Deps.Keys at construction
 // time. There is no runtime registration.
+// seam: policysettings / 装配期键目录声明（含 Validator 函数字段），不出 wire
 type KeySpec struct {
 	// Key is the exact setting key. When Prefix is true it is the namespace
 	// prefix (for example "storage.setting.").
@@ -159,6 +160,7 @@ type RegistrationPolicy = identityapi.RegistrationPolicy
 // LinuxDOConfig is the administrator-safe projection of the Linux.do connection.
 // ClientSecret never leaves this capability: the snapshot reports only whether a
 // secret is configured.
+// seam: policysettings / 管理员安全投影，管理面 wire 走独立视图族
 type LinuxDOConfig struct {
 	ClientAuthMethod string
 	ClientID         string

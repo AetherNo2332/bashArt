@@ -196,6 +196,7 @@ type AgentResult = struct {
 
 // FetchRequest is the transport-neutral upstream request handed to the injected
 // Fetch port. foundation/outbound is adapted to this shape only in assembly/.
+// seam: provider/transport / 出站 fetch 端口形状，不出 wire
 type FetchRequest struct {
 	Method  string
 	URL     string
@@ -204,6 +205,7 @@ type FetchRequest struct {
 }
 
 // FetchResponse is the neutral upstream response.
+// seam: provider/transport / 出站响应端口形状（Body []byte），不出 wire
 type FetchResponse struct {
 	Status  int
 	Headers map[string]string
@@ -211,6 +213,7 @@ type FetchResponse struct {
 }
 
 // ExecuteRequest is the trusted adapter's call to the neutral transport.
+// seam: provider/transport / 传输中性调用端口，不出 wire
 type ExecuteRequest struct {
 	BaseURL      string
 	Spec         RequestSpec
@@ -218,6 +221,7 @@ type ExecuteRequest struct {
 }
 
 // ExecuteResult is the bounded, redacted upstream response.
+// seam: provider/transport / 脱敏上游响应端口，不出 wire
 type ExecuteResult struct {
 	Status  int
 	Headers map[string]string
@@ -233,6 +237,7 @@ type Executor interface {
 // upstream protocol id and request identity from the durable task snapshot;
 // the provider capability never invents or re-derives them. Headers are extra
 // outbound headers injected by the trusted host, never by an adapter.
+// seam: provider/query / 上游任务查询端口，不出 wire
 type QueryTaskRequest struct {
 	// Protocol is the adapter metadata ID (legacy aliases are accepted as a
 	// fallback). It selects the adapter that owns the poll translation.
@@ -256,6 +261,7 @@ type QueryTaskRequest struct {
 // QueryTaskResult is the bounded, redacted projection of one upstream poll.
 // Media carries URL references only; large base64 data URLs, weights and free
 // metadata are not copied out of the adapter result.
+// seam: provider/query / 上游轮询脱敏投影端口，不出 wire
 type QueryTaskResult struct {
 	TaskID  string
 	Status  Status
