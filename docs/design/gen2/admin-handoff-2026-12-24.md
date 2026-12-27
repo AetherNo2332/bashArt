@@ -7,6 +7,24 @@
 
 ---
 
+## 派工与验证规范（2026-12-27 减负口径，rulings §1 X24）
+
+> 本节约束所有后续波次的派工、验证与登记口径；下列硬边界不因减负：int64 checked 金额、安全密钥、跨域 owner / 写域纪律、SQL 真 PG、禁兼容层 / 双字段、零 baseline 硬守卫、排除面 H-EXCL-02 / 03 / 10。
+
+| 轴 | A 档 · 机械变更 | B 档 · 契约 / 语义变更 | C 档 · 迁移 / 安全 / 钱 |
+| --- | --- | --- | --- |
+| 范围 | 纯改名 / 别名 / 注释 / 测试跟随，不改 wire 语义 | 跨包契约、端口形状、DTO 边界、语义映射 | 迁移、安全边界、计费 / 退款 / 权限 / 数据完整性 |
+| 派工 | 单 agent 直做 + 窄测 + 集成一笔提交，不设面控 | 保留面控复核（面控 checkpoint） | 全流程：分控 → 施工 → 面控复核 → 集成收口 |
+| 验证 | 槽内窄测（单文件 / 单包 / `-run`） | 槽内窄测 + 面控验收 | 槽内窄测 + 真实 PG `BASHART_TEST_PG_DSN`（涉 SQL / 迁移 / 事务 / 并发 / 回滚），保留 SQLite 测试 |
+
+- **验证频率**：槽内只跑窄测；`go build ./...`、`go run ./scripts/arch --quiet`、`arch --decl`、前端 `bun run typecheck` + `node scripts/guard.mjs`、`go test ./assembly/...` 只在波收口由集成面跑一次，施工槽不重复跑全仓。
+- **裁决默认**：低风险裁决按建议执行并记账（落本清单 / rulings 对应行）；只有改 wire 语义 / 钱 / 权限 / 数据模型的项留用户拍板。
+- **H-FOLLOW 登记标记**：每条新 H-FOLLOW 必须二选一——① **阻塞**：写明阻塞谁与解阻条件；② **冻结池 + 波次**：写明触发波次 / 条件。每波必须净收口：未收口项必须转「阻塞」或进「冻结池」，不留悬空条目。
+- **账本单一真源**：状态详述只在本文件（`admin-handoff-2026-12-24.md`）；`Current.md` 只留一行基线 / 指针；`pending-dispatch-2026-12-26.md`、rulings、`declaration-ledger` 等其余文档只放指针或各自 owner 范围，不复制第二份状态抄本。
+- **advisory 处理**：same-name / 投影观察等 advisory 不单开波，随集成槽顺手处理或只登记；不因 advisory 阻塞收口。
+
+---
+
 ## H-CHANNEL · 移交 channel 专项会话（channeladmin / logicalmodel / provider-catalog / model-defaults / 概览分析日志整面）
 
 | 编号 | 移交对象 | 现状 | 需求内容 | 证据（文件:行） | 验收 / 退出条件 | 状态 |
