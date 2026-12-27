@@ -123,7 +123,7 @@ function UsageBucketCard({
   bucket: AgentUsageBucket
 }) {
   const t = useT()
-  const unknown = t('agent.trace.unknown' as MessageKey)
+  const unknownText = (() => t('agent.trace.unknown' as MessageKey))()
   const fields: { labelKey: MessageKey; value: string }[] = [
     { labelKey: 'agent.trace.breakdown.steps' as MessageKey, value: String(bucket.steps) },
     { labelKey: 'agent.trace.breakdown.input' as MessageKey, value: formatTokenCount(bucket.inputTokens) },
@@ -146,11 +146,11 @@ function UsageBucketCard({
     value:
       bucket.cacheCountableInputTokens > 0
         ? formatTokenCount(bucket.cacheCountableInputTokens)
-        : unknown,
+        : unknownText,
   })
   fields.push({
     labelKey: 'agent.trace.breakdown.cacheHit' as MessageKey,
-    value: formatPercent(bucketCacheHitRatio(bucket), unknown),
+    value: formatPercent(bucketCacheHitRatio(bucket), unknownText),
   })
 
   return (
@@ -194,7 +194,7 @@ function TraceChart({
   mode: ChartMode
 }) {
   const t = useT()
-  const unknown = t('agent.trace.unknown' as MessageKey)
+  const unknownText = (() => t('agent.trace.unknown' as MessageKey))()
   // rows 为倒序（最新在前）；趋势图按时间升序从左到右排列。
   const ordered = useMemo(() => rows.slice().reverse(), [rows])
   const maxTotal = useMemo(() => {
@@ -225,7 +225,7 @@ function TraceChart({
           const tooltip =
             mode === 'tokens'
               ? `#${runNo} · ${row.modelId} · ${t('agent.trace.legend.input')} ${formatTokenCount(input)}${row.outputTokens !== undefined ? ` / ${t('agent.trace.legend.output')} ${formatTokenCount(output)}` : ''}`
-              : `#${runNo} · ${row.modelId} · ${formatPercent(rawCacheRatio, unknown)}`
+              : `#${runNo} · ${row.modelId} · ${formatPercent(rawCacheRatio, unknownText)}`
           const inputPct = Math.max(input > 0 ? 4 : 0, (input / maxTotal) * 100)
           const outputPct = Math.max(output > 0 ? 3 : 0, (output / maxTotal) * 100)
           const cachePct = cacheKnown ? Math.max(cacheRatio > 0 ? 4 : 0, cacheRatio * 100) : 0
@@ -353,7 +353,7 @@ export interface AgentContextTraceProps {
 
 export function AgentContextTrace({ stats, rows, onBack, loading = false }: AgentContextTraceProps) {
   const t = useT()
-  const unknown = t('agent.trace.unknown' as MessageKey)
+  const unknownText = (() => t('agent.trace.unknown' as MessageKey))()
   const [chartMode, setChartMode] = useState<ChartMode>('tokens')
   const [expandedId, setExpandedId] = useState<string | null>(null)
 
@@ -399,10 +399,10 @@ export function AgentContextTrace({ stats, rows, onBack, loading = false }: Agen
             />
             <TraceStat
               labelKey="agent.trace.stat.countableInput"
-              value={countableInput === null || countableInput <= 0 ? unknown : formatTokenCount(countableInput)}
+              value={countableInput === null || countableInput <= 0 ? unknownText : formatTokenCount(countableInput)}
               title={t('agent.trace.breakdown.hint')}
             />
-            <TraceStat labelKey="agent.trace.stats.cache" value={formatPercent(cacheRate, unknown)} />
+            <TraceStat labelKey="agent.trace.stats.cache" value={formatPercent(cacheRate, unknownText)} />
           </div>
 
           {stats.usageBreakdown !== undefined ? (
@@ -465,7 +465,7 @@ export function AgentContextTrace({ stats, rows, onBack, loading = false }: Agen
                       </span>
                     ) : null}
                     <span className="shrink-0 whitespace-nowrap text-right font-mono text-caption tabular-nums text-fg">
-                      {formatPercent(rowCacheHitRatio(row), unknown)}
+                      {formatPercent(rowCacheHitRatio(row), unknownText)}
                     </span>
                     <ChevronDown className={cn('size-4 shrink-0 text-faint transition-transform', expanded && 'rotate-180')} />
                   </button>
