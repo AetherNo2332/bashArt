@@ -48,3 +48,5 @@
 | OPT-P-03 | 部分成立 | P2 | 各域测试面 + G7 隔离构建 | [triage-04-platform-quality.md#OPT-P-03](triage-04-platform-quality.md#OPT-P-03) |
 | OPT-P-04 | 不成立 | — | — | [triage-04-platform-quality.md#OPT-P-04](triage-04-platform-quality.md#OPT-P-04) |
 | OPT-P-05 | 部分成立 | P2 | cmd/server 装配根 + assembly | [triage-04-platform-quality.md#OPT-P-05](triage-04-platform-quality.md#OPT-P-05) |
+
+> **2026-12-27 波 4 登记（集成面；只登记债务，不升硬判、不设专用工程）**：OPT-D-04（A4-06）→ `admin-handoff-2026-12-24.md` **H-FOLLOW-22**（语义不变量清单 + 失败路径夹具，按 task / billing / generation / affiliate 链路拆，后续批次）；OPT-P-01（A4-07）→ **H-FOLLOW-23**（写面审计 / 事件覆盖清点，观测级缺口，后续批次）；OPT-I-01 / I-03 / D-01 / D-02 / D-03 / P-02 / P-03（A4-08）→ **H-FOLLOW-24**（7 条守卫/观测候选，维持只登记）。依据：`pending-dispatch-2026-12-26.md` §5 配比结论（守卫投入已在水位偏高区，7 条盲区降级为 advisory / 只登记债务）。
