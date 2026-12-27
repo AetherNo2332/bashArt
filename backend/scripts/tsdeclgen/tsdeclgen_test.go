@@ -566,7 +566,8 @@ type Root struct {
 	}
 }
 
-func TestArtifactDeterministicAndFormatted(t *testing.T) {	contract := `package api
+func TestArtifactDeterministicAndFormatted(t *testing.T) {
+	contract := `package api
 
 type Nested struct {
 	Value string ` + "`json:\"value\"`" + `
@@ -645,6 +646,57 @@ type Root struct {
 		if strings.Contains(artifact, forbidden) {
 			t.Fatalf("internal seam must not appear in artifact %q:\n%s", forbidden, artifact)
 		}
+	}
+}
+
+// TestSeamStructFieldReferenceFailsClosed pins the H-FOLLOW-20 rule: a wire
+// DTO field whose type resolves to an internal seam struct (excluded from the
+// artifact) is refused instead of leaving a dangling TS reference behind.
+func TestSeamStructFieldReferenceFailsClosed(t *testing.T) {
+	contract := `package api
+
+type Expiry struct {
+	Seconds int64
+	Reason  string
+}
+
+type Root struct {
+	Name   string  ` + "`json:\"name\"`" + `
+	Expiry *Expiry ` + "`json:\"expiry,omitempty\"`" + `
+}
+`
+	_, err := generateFixture(t, defaultFiles(contract, "Root"), "capability/demo/api", "capability/demo/surface/http")
+	if err == nil {
+		t.Fatalf("expected a wire DTO field referencing a seam struct to fail closed")
+	}
+	if !strings.Contains(err.Error(), "internal seam struct") || !strings.Contains(err.Error(), "Expiry") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+// TestSeamStructAliasFieldReferenceFailsClosed covers the alias hop: the field
+// keeps the alias name while the concrete target is a seam struct.
+func TestSeamStructAliasFieldReferenceFailsClosed(t *testing.T) {
+	contract := `package api
+
+type Expiry struct {
+	Seconds int64
+	Reason  string
+}
+
+type ApprovalExpiry = Expiry
+
+type Root struct {
+	Name   string         ` + "`json:\"name\"`" + `
+	Expiry ApprovalExpiry ` + "`json:\"expiry\"`" + `
+}
+`
+	_, err := generateFixture(t, defaultFiles(contract, "Root"), "capability/demo/api", "capability/demo/surface/http")
+	if err == nil {
+		t.Fatalf("expected a wire DTO field referencing a seam struct through an alias to fail closed")
+	}
+	if !strings.Contains(err.Error(), "internal seam struct") || !strings.Contains(err.Error(), "ApprovalExpiry") {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }
 

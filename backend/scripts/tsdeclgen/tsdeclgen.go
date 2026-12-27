@@ -66,7 +66,7 @@ type interfaceMethod struct {
 type typeDecl struct {
 	name         string
 	kind         declKind
-	structType  *ast.StructType
+	structType   *ast.StructType
 	aliasExpr    ast.Expr
 	ifaceMethods []interfaceMethod
 	embeddedRefs []ast.Expr
@@ -75,10 +75,10 @@ type typeDecl struct {
 
 // pkgModel is the parsed view of one Go package directory.
 type pkgModel struct {
-	dir        string
-	imports    map[string]string // qualifier -> import path
-	decls      map[string]*typeDecl
-	order      []string // exported type names in file/declaration order
+	dir         string
+	imports     map[string]string // qualifier -> import path
+	decls       map[string]*typeDecl
+	order       []string            // exported type names in file/declaration order
 	constValues map[string][]string // defined string type -> literal constants
 }
 
@@ -1030,9 +1030,17 @@ func (g *generator) mapIdent(pm *pkgModel, id *ast.Ident) (string, string, bool,
 		return "", "", false, fmt.Errorf("unrecognized type %s", id.Name)
 	}
 	switch td.kind {
-	case declStruct, declEnum:
+	case declStruct:
+		if isSeamStruct(td.structType) {
+			return "", "", false, fmt.Errorf("wire DTO field references internal seam struct %s (seams are excluded from the artifact); add json tags to make it a wire DTO or drop the field with json:\"-\"", id.Name)
+		}
+		return id.Name, pm.dir + "/" + id.Name, false, nil
+	case declEnum:
 		return id.Name, pm.dir + "/" + id.Name, false, nil
 	case declAlias:
+		if err := g.rejectSeamAlias(pm, id.Name); err != nil {
+			return "", "", false, err
+		}
 		// The field reference keeps the api-side alias name; the dependency
 		// resolves through the alias declaration to its concrete struct.
 		return id.Name, pm.dir + "/" + id.Name, false, nil
@@ -1088,9 +1096,17 @@ func (g *generator) mapNamed(pm *pkgModel, name string) (string, string, bool, e
 		return "", "", false, fmt.Errorf("unrecognized type %s.%s", pm.dir, name)
 	}
 	switch td.kind {
-	case declStruct, declEnum:
+	case declStruct:
+		if isSeamStruct(td.structType) {
+			return "", "", false, fmt.Errorf("wire DTO field references internal seam struct %s.%s (seams are excluded from the artifact); add json tags to make it a wire DTO or drop the field with json:\"-\"", pm.dir, name)
+		}
+		return name, pm.dir + "/" + name, false, nil
+	case declEnum:
 		return name, pm.dir + "/" + name, false, nil
 	case declAlias:
+		if err := g.rejectSeamAlias(pm, name); err != nil {
+			return "", "", false, err
+		}
 		return name, pm.dir + "/" + name, false, nil
 	case declBasic:
 		bn, _ := basicUnderlyingName(td.aliasExpr)
@@ -1101,6 +1117,41 @@ func (g *generator) mapNamed(pm *pkgModel, name string) (string, string, bool, e
 		return ts, "", false, nil
 	default:
 		return "", "", false, fmt.Errorf("type %s.%s is not a wire DTO struct", pm.dir, name)
+	}
+}
+
+// rejectSeamAlias fails closed when an alias declaration (possibly chained)
+// resolves to an internal seam struct. The field would keep the alias name
+// while the seam target is never rendered, leaving a dangling TS reference in
+// the artifact; a wire DTO must instead reference a tagged struct directly.
+func (g *generator) rejectSeamAlias(pm *pkgModel, name string) error {
+	seen := map[string]bool{}
+	curPM, curName := pm, name
+	for {
+		key := curPM.dir + "/" + curName
+		if seen[key] {
+			return nil
+		}
+		seen[key] = true
+		td, ok := curPM.decls[curName]
+		if !ok {
+			return nil
+		}
+		switch td.kind {
+		case declAlias:
+			nextPM, nextName, err := g.followAlias(curPM, td.aliasExpr)
+			if err != nil {
+				return err
+			}
+			curPM, curName = nextPM, nextName
+		case declStruct:
+			if isSeamStruct(td.structType) {
+				return fmt.Errorf("wire DTO field references internal seam struct %s.%s via alias %s (seams are excluded from the artifact); add json tags to make it a wire DTO or drop the field with json:\"-\"", curPM.dir, curName, name)
+			}
+			return nil
+		default:
+			return nil
+		}
 	}
 }
 
