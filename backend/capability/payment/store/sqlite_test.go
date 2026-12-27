@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"bashart/backend/capability/payment/api"
-	"bashart/backend/foundation/sqltext"
 	"bashart/backend/foundation/sqldb"
+	"bashart/backend/foundation/sqltext"
 	"bashart/backend/migrations"
 
 	_ "modernc.org/sqlite"

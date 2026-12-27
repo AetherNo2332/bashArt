@@ -189,88 +189,88 @@ type PrincipalReader interface {
 // ("created" | "paid" | "credited", empty means "created"); From and To are
 // inclusive YYYY-MM-DD business-day bounds.
 type OrderQuery struct {
-	Status    string
-	Keyword   string
-	Provider  string
-	TimeField string
-	From      string
-	To        string
-	Page      int
-	PageSize  int
+	Status    string `json:"status,omitempty"`
+	Keyword   string `json:"keyword,omitempty"`
+	Provider  string `json:"provider,omitempty"`
+	TimeField string `json:"time_field,omitempty"`
+	From      string `json:"from,omitempty"`
+	To        string `json:"to,omitempty"`
+	Page      int    `json:"page,omitempty"`
+	PageSize  int    `json:"page_size,omitempty"`
 }
 
 // OrderPage is one page of payment orders.
 type OrderPage struct {
-	Orders   []PaymentOrder
-	Total    int64
-	Page     int
-	PageSize int
+	Orders   []PaymentOrder `json:"orders"`
+	Total    int64          `json:"total"`
+	Page     int            `json:"page"`
+	PageSize int            `json:"page_size"`
 }
 
 // ReconciliationQuery filters the reconciliation runs list. Status and Provider
 // are exact matches; From and To are inclusive YYYY-MM-DD bounds on the run day.
 type ReconciliationQuery struct {
-	Status   string
-	Provider string
-	From     string
-	To       string
-	Page     int
-	PageSize int
+	Status   string `json:"status,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	From     string `json:"from,omitempty"`
+	To       string `json:"to,omitempty"`
+	Page     int    `json:"page,omitempty"`
+	PageSize int    `json:"page_size,omitempty"`
 }
 
 // ReconciliationRun is one stored reconciliation run header. The day owns at
 // most one row; AttemptCount counts how many claims that row has absorbed, and
 // the lease/terminal/failure fields describe the current attempt.
 type ReconciliationRun struct {
-	ID             string
-	Day            string
-	Provider       string
-	Status         string
-	Checked        int64
-	Mismatched     int64
-	AttemptCount   int64
-	StartedAt      time.Time
-	LeaseExpiresAt time.Time
-	FinishedAt     time.Time
-	FailureCode    string
-	FailureSummary string
-	CreatedAt      time.Time
+	ID             string    `json:"id"`
+	Day            string    `json:"day"`
+	Provider       string    `json:"provider"`
+	Status         string    `json:"status"`
+	Checked        int64     `json:"checked"`
+	Mismatched     int64     `json:"mismatched"`
+	AttemptCount   int64     `json:"attempt_count"`
+	StartedAt      time.Time `json:"started_at"`
+	LeaseExpiresAt time.Time `json:"lease_expires_at"`
+	FinishedAt     time.Time `json:"finished_at"`
+	FailureCode    string    `json:"failure_code"`
+	FailureSummary string    `json:"failure_summary"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 // ReconciliationPage is one page of reconciliation runs.
 type ReconciliationPage struct {
-	Runs     []ReconciliationRun
-	Total    int64
-	Page     int
-	PageSize int
+	Runs     []ReconciliationRun `json:"runs"`
+	Total    int64               `json:"total"`
+	Page     int                 `json:"page"`
+	PageSize int                 `json:"page_size"`
 }
 
 // ReconciliationItem is one stored reconciliation item row. Kind is one of
 // the api.ResultKind closed vocabulary.
 type ReconciliationItem struct {
-	ID             string
-	RunID          string
-	PaymentOrderID string
-	Kind           string
-	Detail         string
-	CreatedAt      time.Time
+	ID             string    `json:"id"`
+	RunID          string    `json:"run_id"`
+	PaymentOrderID string    `json:"payment_order_id"`
+	Kind           string    `json:"kind"`
+	Detail         string    `json:"detail"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 // ReconciliationItemQuery filters the item rows of one run. RunID is required;
 // Result is an exact kind filter (empty means every kind), one of api.ResultKind.
 type ReconciliationItemQuery struct {
-	RunID    string
-	Result   string
-	Page     int
-	PageSize int
+	RunID    string `json:"run_id,omitempty"`
+	Result   string `json:"result,omitempty"`
+	Page     int    `json:"page,omitempty"`
+	PageSize int    `json:"page_size,omitempty"`
 }
 
 // ReconciliationItemPage is one page of reconciliation items.
 type ReconciliationItemPage struct {
-	Items    []ReconciliationItem
-	Total    int64
-	Page     int
-	PageSize int
+	Items    []ReconciliationItem `json:"items"`
+	Total    int64                `json:"total"`
+	Page     int                  `json:"page"`
+	PageSize int                  `json:"page_size"`
 }
 
 // Maintenance is the narrow operational surface the scheduler reaches. The
@@ -288,38 +288,38 @@ type Maintenance interface {
 
 // PaymentOrder is one top-up checkout.
 type PaymentOrder struct {
-	ID              string
-	UserID          string
-	ProductID       string
+	ID        string `json:"id"`
+	UserID    string `json:"user_id"`
+	ProductID string `json:"product_id"`
 	// ProductName is the catalogue product name copied onto the order line at
 	// checkout. It is a snapshot: a later catalogue rename never rewrites an
 	// existing order, so the order always shows the name the buyer saw.
-	ProductName     string
-	Provider        string
-	ProviderOrderID string
+	ProductName     string `json:"product_name"`
+	Provider        string `json:"provider"`
+	ProviderOrderID string `json:"provider_order_id"`
 	// TradeNo is the provider-side transaction number of a paid top-up. It is
 	// required for a paid callback and unique per provider while non-empty.
-	TradeNo string
+	TradeNo string `json:"trade_no"`
 	// AmountCents is the order price in cents. PaidCents is what the provider
 	// actually collected; a paid callback must report exactly AmountCents.
-	AmountCents int64
-	PaidCents   int64
-	Currency    string
-	Status      string
+	AmountCents int64  `json:"amount_cents"`
+	PaidCents   int64  `json:"paid_cents"`
+	Currency    string `json:"currency"`
+	Status      string `json:"status"`
 	// CreditedMicrocredits is the microcredit value granted on this product.
-	CreditedMicrocredits int64
-	StockReserved        bool
-	IdempotencyKey       string
-	PayURL               string
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
+	CreditedMicrocredits int64     `json:"credited_microcredits"`
+	StockReserved        bool      `json:"stock_reserved"`
+	IdempotencyKey       string    `json:"idempotency_key"`
+	PayURL               string    `json:"pay_url"`
+	CreatedAt            time.Time `json:"created_at"`
+	UpdatedAt            time.Time `json:"updated_at"`
 	// PaidAt is when the order reached the paid state. Zero on rows written
 	// before the column existed; the reconciliation PaidOn selector falls back
 	// to UpdatedAt for those rows.
-	PaidAt time.Time
+	PaidAt time.Time `json:"paid_at"`
 	// CreditedAt is when the top-up credit landed in the ledger. It stays zero
 	// for a paid product that carries no credits.
-	CreditedAt time.Time
+	CreditedAt time.Time `json:"credited_at"`
 }
 
 // Product entitlement duration modes. The vocabulary lives here so the
@@ -338,18 +338,18 @@ const (
 // the entitlement bytes, duration in days and the per-user purchase cap.
 // PerUserLimit 0 means no extra per-user cap beyond the stock.
 type Product struct {
-	ID           string
-	Name         string
-	Kind         string
-	DurationMode string
-	Microcredits int64
-	PriceCents   int64
-	Currency     string
-	Stock        int64
-	Active       bool
-	StorageBytes int64
-	StorageDays  int64
-	PerUserLimit int64
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Kind         string `json:"kind"`
+	DurationMode string `json:"duration_mode"`
+	Microcredits int64  `json:"microcredits"`
+	PriceCents   int64  `json:"price_cents"`
+	Currency     string `json:"currency"`
+	Stock        int64  `json:"stock"`
+	Active       bool   `json:"active"`
+	StorageBytes int64  `json:"storage_bytes"`
+	StorageDays  int64  `json:"storage_days"`
+	PerUserLimit int64  `json:"per_user_limit"`
 }
 
 // ProductQuery filters the administrator product list. Keyword is a literal
@@ -357,18 +357,18 @@ type Product struct {
 // means both the active and the inactive products. Page and PageSize follow the
 // shared admin pagination bounds.
 type ProductQuery struct {
-	Keyword  string
-	Active   *bool
-	Page     int
-	PageSize int
+	Keyword  string `json:"keyword,omitempty"`
+	Active   *bool  `json:"active,omitempty"`
+	Page     int    `json:"page,omitempty"`
+	PageSize int    `json:"page_size,omitempty"`
 }
 
 // ProductPage is one page of top-up products.
 type ProductPage struct {
-	Products []Product
-	Total    int64
-	Page     int
-	PageSize int
+	Products []Product `json:"products"`
+	Total    int64     `json:"total"`
+	Page     int       `json:"page"`
+	PageSize int       `json:"page_size"`
 }
 
 // Notification is a provider callback. Raw is the untouched body; Signature is
@@ -405,12 +405,27 @@ type Notification struct {
 // rows, already classified for the operator. Provider is the channel the run
 // compared; it is stored on the run header alongside the report.
 type ReconcileReport struct {
-	Day        string
-	Provider   string
-	RunID      string
-	Checked    int64
-	Mismatched int64
-	Items      []string
+	Day        string   `json:"day"`
+	Provider   string   `json:"provider"`
+	RunID      string   `json:"run_id"`
+	Checked    int64    `json:"checked"`
+	Mismatched int64    `json:"mismatched"`
+	Items      []string `json:"items"`
+}
+
+// ReconciliationRunRequest is the administrator body that runs one manual
+// reconciliation: the business day and an optional provider. The actor comes
+// from the live session, never from the request body. An empty provider falls
+// back to the configured active channel.
+type ReconciliationRunRequest struct {
+	Day      string `json:"day"`
+	Provider string `json:"provider,omitempty"`
+}
+
+// ProductActiveRequest is the administrator body that flips one product's
+// active flag. The product id comes from the path, never from the body.
+type ProductActiveRequest struct {
+	Active bool `json:"active"`
 }
 
 // TopupCredit is the idempotent ledger landing point a paid top-up calls
@@ -482,4 +497,3 @@ type StorageGrantReclaimRequest struct {
 	RevokedBy    string
 	Reason       string
 }
-

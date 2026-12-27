@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"bashart/backend/capability/payment/api"
-	"bashart/backend/foundation/sqltext"
 	"bashart/backend/foundation/sqldb"
+	"bashart/backend/foundation/sqltext"
 )
 
 // fixedUTCFormat is the fixed-width bound layout of the paid/created/credited

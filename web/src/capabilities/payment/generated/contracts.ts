@@ -73,5 +73,147 @@ export interface PaymentSettingsWrite {
   usd_cny_rate_micros: number
 }
 
+export interface OrderQuery {
+  status?: string
+  keyword?: string
+  provider?: string
+  time_field?: string
+  from?: string
+  to?: string
+  page?: number
+  page_size?: number
+}
+
+export interface PaymentOrder {
+  id: string
+  user_id: string
+  product_id: string
+  product_name: string
+  provider: string
+  provider_order_id: string
+  trade_no: string
+  amount_cents: number
+  paid_cents: number
+  currency: string
+  status: string
+  credited_microcredits: number
+  stock_reserved: boolean
+  idempotency_key: string
+  pay_url: string
+  created_at: string
+  updated_at: string
+  paid_at: string
+  credited_at: string
+}
+
+export interface OrderPage {
+  orders: PaymentOrder[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export interface ReconciliationQuery {
+  status?: string
+  provider?: string
+  from?: string
+  to?: string
+  page?: number
+  page_size?: number
+}
+
+export interface ReconciliationRun {
+  id: string
+  day: string
+  provider: string
+  status: string
+  checked: number
+  mismatched: number
+  attempt_count: number
+  started_at: string
+  lease_expires_at: string
+  finished_at: string
+  failure_code: string
+  failure_summary: string
+  created_at: string
+}
+
+export interface ReconciliationPage {
+  runs: ReconciliationRun[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export interface ReconciliationItemQuery {
+  run_id?: string
+  result?: string
+  page?: number
+  page_size?: number
+}
+
+export interface ReconciliationItem {
+  id: string
+  run_id: string
+  payment_order_id: string
+  kind: string
+  detail: string
+  created_at: string
+}
+
+export interface ReconciliationItemPage {
+  items: ReconciliationItem[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export interface Product {
+  id: string
+  name: string
+  kind: string
+  duration_mode: string
+  microcredits: number
+  price_cents: number
+  currency: string
+  stock: number
+  active: boolean
+  storage_bytes: number
+  storage_days: number
+  per_user_limit: number
+}
+
+export interface ProductQuery {
+  keyword?: string
+  active?: boolean
+  page?: number
+  page_size?: number
+}
+
+export interface ProductPage {
+  products: Product[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export interface ReconcileReport {
+  day: string
+  provider: string
+  run_id: string
+  checked: number
+  mismatched: number
+  items: string[]
+}
+
+export interface ReconciliationRunRequest {
+  day: string
+  provider?: string
+}
+
+export interface ProductActiveRequest {
+  active: boolean
+}
+
 export type ResultKind = 'matched' | 'missing_order' | 'missing_local' | 'missing_credit' | 'amount_mismatch' | 'currency_mismatch' | 'trade_no_mismatch' | 'status_mismatch'
 export const RESULT_KIND_OPERATIONS = ['matched', 'missing_order', 'missing_local', 'missing_credit', 'amount_mismatch', 'currency_mismatch', 'trade_no_mismatch', 'status_mismatch'] as const

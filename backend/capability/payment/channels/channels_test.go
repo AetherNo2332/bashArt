@@ -15,9 +15,9 @@ import (
 // memConfigs is a zero-IO in-memory ChannelConfigs fake: it keeps one record
 // per channel (the newest version) and records every audited then callback.
 type memConfigs struct {
-	records map[string]api.ChannelConfigRecord
+	records  map[string]api.ChannelConfigRecord
 	settings api.PaymentSettings
-	audits  int
+	audits   int
 }
 
 func newMemConfigs() *memConfigs {
@@ -155,7 +155,7 @@ func (emptyRows) Close() error      { return nil }
 
 func testCatalog() []api.ChannelCatalogView {
 	return []api.ChannelCatalogView{{
-		ID: "alipay-page-pay",
+		ID:           "alipay-page-pay",
 		ExpiryPolicy: api.ChannelExpiryPolicy{DefaultMinutes: 30, MinMinutes: 5, MaxMinutes: 1440},
 		Fields: []api.ChannelConfigField{
 			{Name: "appId", Type: "text", Required: true},

@@ -180,9 +180,9 @@ func newMemory() *Memory {
 		credits:  map[string]api.TopupCredit{},
 		grants:   map[string]api.StorageGrantRequest{},
 		reclaims: map[string]api.StorageGrantReclaimRequest{},
-		reports:      map[string]api.ReconcileReport{},
-		runs:         map[string]api.ReconciliationRun{},
-		runItems:     map[string][]api.ReconciliationItem{},
+		reports:  map[string]api.ReconcileReport{},
+		runs:     map[string]api.ReconciliationRun{},
+		runItems: map[string][]api.ReconciliationItem{},
 		configs:  map[string]api.ChannelConfigRecord{},
 		gateway:  &fakeGateway{},
 		audit:    &fakeAudit{},
@@ -192,22 +192,22 @@ func newMemory() *Memory {
 
 func (m *Memory) deps() api.Deps {
 	return api.Deps{
-		Payments:    m,
-		Shop:        m,
-		Gateway:     m.gateway,
-		Patrol:      m,
-		Creditor:    m,
-		Commissions: m,
-		StorageGrant: m,
+		Payments:              m,
+		Shop:                  m,
+		Gateway:               m.gateway,
+		Patrol:                m,
+		Creditor:              m,
+		Commissions:           m,
+		StorageGrant:          m,
 		StorageGrantReclaimer: m,
-		Audit:       m.audit,
-		ChannelConfigs: m,
-		ShopProductWrite: m,
-		Prober:      m.prober,
-		CredentialKey: []byte("0123456789abcdef0123456789abcdef"),
-		Now:         func() time.Time { return m.now },
-		NewID:       m.newID,
-		Provider:    "testpay",
+		Audit:                 m.audit,
+		ChannelConfigs:        m,
+		ShopProductWrite:      m,
+		Prober:                m.prober,
+		CredentialKey:         []byte("0123456789abcdef0123456789abcdef"),
+		Now:                   func() time.Time { return m.now },
+		NewID:                 m.newID,
+		Provider:              "testpay",
 	}
 }
 
@@ -990,16 +990,16 @@ func (m *Memory) storeReconciliation(report api.ReconcileReport, status string) 
 		delete(m.runItems, previous.ID)
 	}
 	run := api.ReconciliationRun{
-		ID:             report.RunID,
-		Day:            report.Day,
-		Provider:       report.Provider,
-		Status:         status,
-		Checked:        report.Checked,
-		Mismatched:    report.Mismatched,
-		CreatedAt:      m.now,
-		AttemptCount:  previous.AttemptCount,
-		StartedAt:     previous.StartedAt,
-		FinishedAt:    m.now,
+		ID:           report.RunID,
+		Day:          report.Day,
+		Provider:     report.Provider,
+		Status:       status,
+		Checked:      report.Checked,
+		Mismatched:   report.Mismatched,
+		CreatedAt:    m.now,
+		AttemptCount: previous.AttemptCount,
+		StartedAt:    previous.StartedAt,
+		FinishedAt:   m.now,
 	}
 	m.runs[report.Day] = run
 	items := make([]api.ReconciliationItem, 0, len(report.Items))
@@ -1293,13 +1293,13 @@ func (m *Memory) ConfigRecordDigest(channelID string) string {
 
 // bundle is one wired implementation over one fake.
 type bundle struct {
-	fake        *Memory
-	pay         api.Pay
-	main        api.Maintenance
-	admin       api.AdminRead
-	write       api.AdminWrite
-	export      api.AdminExport
-	channelRead api.AdminChannelRead
+	fake         *Memory
+	pay          api.Pay
+	main         api.Maintenance
+	admin        api.AdminRead
+	write        api.AdminWrite
+	export       api.AdminExport
+	channelRead  api.AdminChannelRead
 	channelWrite api.AdminChannelWrite
 	productWrite api.AdminProductWrite
 }

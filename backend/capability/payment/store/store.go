@@ -528,10 +528,10 @@ func (s *S) claimReconciliationTx(ctx context.Context, tx tx.Tx, day, provider, 
 
 // claimRun is the existing-row projection the claim read needs.
 type claimRun struct {
-	ID              string
-	Status          string
-	AttemptCount    int64
-	LeaseExpiresAt  string
+	ID             string
+	Status         string
+	AttemptCount   int64
+	LeaseExpiresAt string
 }
 
 // scanClaimRun reads the existing run row for one day, returning the zero value

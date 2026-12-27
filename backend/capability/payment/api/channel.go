@@ -46,19 +46,19 @@ type ChannelExpiryPolicy struct {
 // manifest. Fields carry declarations only (Value/Configured are empty); the
 // capability never keeps a second hand-written channel list.
 type ChannelCatalogView struct {
-	ID                    string                           `json:"id"`
-	Label                 string                           `json:"label"`
-	Icon                  string                           `json:"icon"`
-	CheckoutMode          string                           `json:"checkout_mode"`
-	CheckoutModeOptions   []string                         `json:"checkout_mode_options"`
-	Capabilities          ChannelCapabilities              `json:"capabilities"`
-	CapabilitiesByVersion map[string]ChannelCapabilities    `json:"capabilities_by_version"`
-	SettlementCurrencies  []string                         `json:"settlement_currencies"`
-	IdentityFields        []string                         `json:"identity_fields"`
-	ExpiryPolicy          ChannelExpiryPolicy              `json:"expiry_policy"`
-	Fields                []ChannelConfigField             `json:"fields"`
-	PaymentMethods        map[string]string                `json:"payment_methods"`
-	MethodsField          string                           `json:"methods_field"`
+	ID                    string                         `json:"id"`
+	Label                 string                         `json:"label"`
+	Icon                  string                         `json:"icon"`
+	CheckoutMode          string                         `json:"checkout_mode"`
+	CheckoutModeOptions   []string                       `json:"checkout_mode_options"`
+	Capabilities          ChannelCapabilities            `json:"capabilities"`
+	CapabilitiesByVersion map[string]ChannelCapabilities `json:"capabilities_by_version"`
+	SettlementCurrencies  []string                       `json:"settlement_currencies"`
+	IdentityFields        []string                       `json:"identity_fields"`
+	ExpiryPolicy          ChannelExpiryPolicy            `json:"expiry_policy"`
+	Fields                []ChannelConfigField           `json:"fields"`
+	PaymentMethods        map[string]string              `json:"payment_methods"`
+	MethodsField          string                         `json:"methods_field"`
 }
 
 // ChannelConfigView is one channel's persisted configuration, masked for

@@ -14,7 +14,7 @@ func TestValidateProduct_DurationModeRules(t *testing.T) {
 		ID:           "p-1",
 		Name:         "credits",
 		Microcredits: 1_000_000,
-		PriceCents:  100,
+		PriceCents:   100,
 		Stock:        5,
 		Kind:         "credits",
 	}

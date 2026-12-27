@@ -492,4 +492,3 @@ func TestExports_StoreErrorsAreClassified(t *testing.T) {
 		t.Fatalf("classified export store error = %v, want ErrNotFound preserved", err)
 	}
 }
-

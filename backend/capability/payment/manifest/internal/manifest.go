@@ -76,15 +76,15 @@ type ExpiryPolicy struct {
 
 // Notification is the callback vocabulary and response contract.
 type Notification struct {
-	SuccessValues               []string          `json:"success_values"`
-	ClosedValues                []string          `json:"closed_values"`
-	SignatureAlgorithm          string            `json:"signature_algorithm"`
+	SuccessValues                []string          `json:"success_values"`
+	ClosedValues                 []string          `json:"closed_values"`
+	SignatureAlgorithm           string            `json:"signature_algorithm"`
 	SignatureAlgorithmsByVersion map[string]string `json:"signature_algorithms_by_version"`
-	EncryptionAlgorithm         string            `json:"encryption_algorithm"`
-	ConstantTimeCompare         bool              `json:"constant_time_compare"`
-	TimestampTolerance          int               `json:"timestamp_tolerance"`
-	SuccessResponse             Response          `json:"success_response"`
-	FailureResponse             Response          `json:"failure_response"`
+	EncryptionAlgorithm          string            `json:"encryption_algorithm"`
+	ConstantTimeCompare          bool              `json:"constant_time_compare"`
+	TimestampTolerance           int               `json:"timestamp_tolerance"`
+	SuccessResponse              Response          `json:"success_response"`
+	FailureResponse              Response          `json:"failure_response"`
 }
 
 // Response is the HTTP response a callback must return.

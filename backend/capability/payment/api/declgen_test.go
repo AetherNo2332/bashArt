@@ -67,11 +67,10 @@ func TestPaymentContractsArtifactCurrent(t *testing.T) {
 		tsdeclgen.DiffSummary(got, want), paymentContractsEnv)
 }
 
-// TestPaymentContractsMappingShapes pins the generated surface: only the
-// tagged management DTOs and the gated closed-vocabulary enum reach the
-// artifact. The untagged PascalCase wire DTOs (PaymentOrder, ReconciliationRun,
-// ReconciliationItem, Product and their pages) are seam projections and must
-// not be materialized.
+// TestPaymentContractsMappingShapes pins the generated surface: only the tagged
+// management and wire DTOs reach the artifact. The untagged callback inbox,
+// port-seam and persisted-row structs stay seam projections and must not be
+// materialized.
 func TestPaymentContractsMappingShapes(t *testing.T) {
 	cfg := paymentConfig(t)
 	artifact, err := tsdeclgen.Generate(cfg)
@@ -81,9 +80,30 @@ func TestPaymentContractsMappingShapes(t *testing.T) {
 	got := string(artifact)
 
 	for _, present := range []string{
+		"export interface OrderQuery {",
+		"export interface OrderPage {",
+		"export interface ReconciliationQuery {",
+		"export interface ReconciliationRun {",
+		"export interface ReconciliationPage {",
+		"export interface ReconciliationItem {",
+		"export interface ReconciliationItemQuery {",
+		"export interface ReconciliationItemPage {",
+		"export interface PaymentOrder {",
+		"export interface Product {",
+		"export interface ProductQuery {",
+		"export interface ProductPage {",
+		"export interface ReconcileReport {",
+		"export interface ReconciliationRunRequest {",
+		"export interface ProductActiveRequest {",
 		"export interface ChannelCatalogView {",
 		"export interface ChannelConfigView {",
+		"export interface ChannelConfigWrite {",
+		"export interface ChannelProbeResult {",
 		"export interface PaymentSettings {",
+		"export interface PaymentSettingsWrite {",
+		"export interface ChannelConfigField {",
+		"export interface ChannelCapabilities {",
+		"export interface ChannelExpiryPolicy {",
 		"export type ResultKind =",
 	} {
 		if !strings.Contains(got, present) {
@@ -91,10 +111,16 @@ func TestPaymentContractsMappingShapes(t *testing.T) {
 		}
 	}
 	for _, forbidden := range []string{
-		"export interface PaymentOrder {",
-		"export interface ReconciliationRun {",
-		"export interface ReconciliationItem {",
-		"export interface Product {",
+		"export interface Notification {",
+		"export interface TopupCredit {",
+		"export interface CreditResult {",
+		"export interface CommissionRequest {",
+		"export interface StorageGrantRequest {",
+		"export interface StorageGrantResult {",
+		"export interface StorageGrantReclaimRequest {",
+		"export interface ChannelConfigRecord {",
+		"export interface ReconciliationClaim {",
+		"export interface Deps {",
 	} {
 		if strings.Contains(got, forbidden) {
 			t.Fatalf("artifact must not expose %s:\n%s", forbidden, got)

@@ -518,19 +518,13 @@ func (h *Handler) closeOrder(w http.ResponseWriter, r *http.Request, orderID str
 	writeJSON(w, http.StatusOK, &order)
 }
 
-// reconciliationBody is the whole request body of the manual reconciliation.
-type reconciliationBody struct {
-	Day      string `json:"day"`
-	Provider string `json:"provider"`
-}
-
 // decodeReconciliationBody reads the business day of a manual reconciliation
 // and its optional provider. An unreadable, oversized, non-JSON, unknown-field
 // or second-value body is refused here; the day's calendar shape is the
 // capability's own check, so a syntactically fine but impossible day still
 // reaches ValidateDay. An empty provider falls back to the configured channel.
 func decodeReconciliationBody(w http.ResponseWriter, r *http.Request) (string, string, bool) {
-	var body reconciliationBody
+	var body api.ReconciliationRunRequest
 	if err := httpx.DecodeJSON(w, r, &body, maxAdminWriteBodyBytes); err != nil {
 		if errors.Is(err, httpx.ErrTrailingData) {
 			writeError(w, http.StatusBadRequest, "payment.body", "body must carry exactly one JSON value")
@@ -941,22 +935,12 @@ func (h *Handler) setProductActive(w http.ResponseWriter, r *http.Request, produ
 	writeJSON(w, http.StatusOK, &product)
 }
 
-// configWriteBody is the JSON shape of a channel config write. Values is a
-// string map so a select/tags value and a secret both arrive verbatim.
-type configWriteBody struct {
-	Enabled           bool              `json:"enabled"`
-	CloseAfterMinutes int               `json:"close_after_minutes"`
-	Values            map[string]string `json:"values"`
-}
-
 func decodeConfigBody(w http.ResponseWriter, r *http.Request) (api.ChannelConfigWrite, bool) {
-	var body configWriteBody
+	var body api.ChannelConfigWrite
 	if !decodeManagementJSON(w, r, &body, `body must be a JSON channel config`) {
 		return api.ChannelConfigWrite{}, false
 	}
-	return api.ChannelConfigWrite{
-		Enabled: body.Enabled, CloseAfterMinutes: body.CloseAfterMinutes, Values: body.Values,
-	}, true
+	return body, true
 }
 
 func decodeSettingsBody(w http.ResponseWriter, r *http.Request) (api.PaymentSettingsWrite, bool) {
@@ -975,14 +959,10 @@ func decodeProductBody(w http.ResponseWriter, r *http.Request) (api.Product, boo
 	return body, true
 }
 
-type activeBody struct {
-	Active bool `json:"active"`
-}
-
-func decodeActiveBody(w http.ResponseWriter, r *http.Request) (activeBody, bool) {
-	var body activeBody
+func decodeActiveBody(w http.ResponseWriter, r *http.Request) (api.ProductActiveRequest, bool) {
+	var body api.ProductActiveRequest
 	if !decodeManagementJSON(w, r, &body, `body must be JSON {"active":true}`) {
-		return activeBody{}, false
+		return api.ProductActiveRequest{}, false
 	}
 	return body, true
 }

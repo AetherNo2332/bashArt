@@ -47,13 +47,13 @@ const GrantCreatedByPayment = "payment"
 // generated TypeScript union share one source.
 const (
 	KindMatched          = string(api.ResultKindMatched)
-	KindMissingOrder    = string(api.ResultKindMissingOrder)
-	KindMissingLocal    = string(api.ResultKindMissingLocal)
-	KindMissingCredit   = string(api.ResultKindMissingCredit)
-	KindAmountMismatch  = string(api.ResultKindAmountMismatch)
+	KindMissingOrder     = string(api.ResultKindMissingOrder)
+	KindMissingLocal     = string(api.ResultKindMissingLocal)
+	KindMissingCredit    = string(api.ResultKindMissingCredit)
+	KindAmountMismatch   = string(api.ResultKindAmountMismatch)
 	KindCurrencyMismatch = string(api.ResultKindCurrencyMismatch)
-	KindTradeNoMismatch = string(api.ResultKindTradeNoMismatch)
-	KindStatusMismatch  = string(api.ResultKindStatusMismatch)
+	KindTradeNoMismatch  = string(api.ResultKindTradeNoMismatch)
+	KindStatusMismatch   = string(api.ResultKindStatusMismatch)
 )
 
 // Notification retry contract: the payment worker retries a failed callback

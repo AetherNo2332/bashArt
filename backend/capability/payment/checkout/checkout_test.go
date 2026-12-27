@@ -256,20 +256,20 @@ func (s *fakeShop) Product(_ context.Context, productID string) (api.Product, er
 }
 
 type fakeGateway struct {
-	mu          sync.Mutex
-	scripted    *api.Notification
-	settlements  []api.PaymentOrder
+	mu             sync.Mutex
+	scripted       *api.Notification
+	settlements    []api.PaymentOrder
 	settlementsErr error
-	queryOrder  *api.PaymentOrder
-	queryErr    error
-	openErr     error
-	parseErr    error
-	closeErr    error
-	afterQuery  func()
-	openCalls   int
-	queryCalls  int
-	closeCalls  int
-	calls       *callLog
+	queryOrder     *api.PaymentOrder
+	queryErr       error
+	openErr        error
+	parseErr       error
+	closeErr       error
+	afterQuery     func()
+	openCalls      int
+	queryCalls     int
+	closeCalls     int
+	calls          *callLog
 }
 
 func (g *fakeGateway) Open(_ context.Context, order api.PaymentOrder) (string, string, error) {
@@ -379,8 +379,8 @@ type fakePatrol struct {
 }
 
 type fakeReconcileFailure struct {
-	claim  api.ReconciliationClaim
-	code   string
+	claim   api.ReconciliationClaim
+	code    string
 	summary string
 }
 
@@ -530,17 +530,17 @@ func newHarness(t *testing.T) *harness {
 		return "order-" + strconv.Itoa(seq), nil
 	}
 	facade, err := New(Deps{
-		Payments:    payments,
-		Shop:        shop,
-		Gateway:     gateway,
-		Patrol:      patrol,
-		Creditor:    creditor,
-		Commissions: commission,
+		Payments:     payments,
+		Shop:         shop,
+		Gateway:      gateway,
+		Patrol:       patrol,
+		Creditor:     creditor,
+		Commissions:  commission,
 		StorageGrant: storage,
-		Audit:       audit,
-		Now:         func() time.Time { return now },
-		NewID:       newID,
-		Provider:    "testpay",
+		Audit:        audit,
+		Now:          func() time.Time { return now },
+		NewID:        newID,
+		Provider:     "testpay",
 	})
 	if err != nil {
 		t.Fatalf("new checkout: %v", err)
@@ -894,17 +894,17 @@ func TestCreateOrder_StorageRefusedWithoutGrantPort(t *testing.T) {
 	creditor := &fakeCreditor{entries: map[string]api.TopupCredit{}}
 	commission := &fakeCommission{seen: map[string]bool{}}
 	facade, err := New(Deps{
-		Payments:    payments,
-		Shop:        shop,
-		Gateway:     gateway,
-		Patrol:      patrol,
-		Creditor:    creditor,
-		Commissions: commission,
+		Payments:     payments,
+		Shop:         shop,
+		Gateway:      gateway,
+		Patrol:       patrol,
+		Creditor:     creditor,
+		Commissions:  commission,
 		StorageGrant: nil,
-		Audit:       &fakeAudit{},
-		Now:         time.Now,
-		NewID:       func() (string, error) { return "order-1", nil },
-		Provider:    "testpay",
+		Audit:        &fakeAudit{},
+		Now:          time.Now,
+		NewID:        func() (string, error) { return "order-1", nil },
+		Provider:     "testpay",
 	})
 	if err != nil {
 		t.Fatalf("new checkout: %v", err)

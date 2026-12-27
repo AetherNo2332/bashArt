@@ -82,14 +82,14 @@ func (f *fakeAdmin) ListProducts(_ context.Context, query api.ProductQuery) (api
 // It records the actor it was handed so a test can prove the actor comes from
 // the session and never from the request.
 type fakeAdminWrite struct {
-	report   api.ReconcileReport
-	order    api.PaymentOrder
-	err      error
-	reconDay string
+	report        api.ReconcileReport
+	order         api.PaymentOrder
+	err           error
+	reconDay      string
 	reconProvider string
-	actor    string
-	orderID  string
-	calls    int
+	actor         string
+	orderID       string
+	calls         int
 }
 
 func (f *fakeAdminWrite) RunReconciliation(_ context.Context, actorUserID, day, provider string) (api.ReconcileReport, error) {
@@ -203,7 +203,7 @@ func TestHTTP_NotifyAcceptsTheRawCallback(t *testing.T) {
 	if pay.notify.ProviderOrderID != "prov-1" || pay.notify.EventID != "evt-1" || pay.notify.Signature != "sig-1" {
 		t.Fatalf("notify = %+v", pay.notify)
 	}
-	if !strings.Contains(rec.Body.String(), `"ID":"order-1"`) {
+	if !strings.Contains(rec.Body.String(), `"id":"order-1"`) {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
 }
@@ -249,7 +249,6 @@ func TestHTTP_NotifyMapsClassifiedErrors(t *testing.T) {
 	}
 }
 
-
 func TestHTTP_AdminOrdersListPassesFiltersAndPaging(t *testing.T) {
 	admin := &fakeAdmin{orderPage: api.OrderPage{
 		Orders:   []api.PaymentOrder{{ID: "order-1", Status: "paid"}},
@@ -281,7 +280,7 @@ func TestHTTP_AdminOrdersListPassesFiltersAndPaging(t *testing.T) {
 		got.From != "2026-12-01" || got.To != "2026-12-18" || got.Page != 2 || got.PageSize != 10 {
 		t.Fatalf("order query = %+v", got)
 	}
-	if !strings.Contains(rec.Body.String(), `"Total":1`) || !strings.Contains(rec.Body.String(), `"ID":"order-1"`) {
+	if !strings.Contains(rec.Body.String(), `"total":1`) || !strings.Contains(rec.Body.String(), `"id":"order-1"`) {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
 
@@ -312,7 +311,7 @@ func TestHTTP_AdminReconciliationsListAndItems(t *testing.T) {
 		gotRecon.Page != 1 || gotRecon.PageSize != 5 {
 		t.Fatalf("reconciliation query = %+v", gotRecon)
 	}
-	if !strings.Contains(rec.Body.String(), `"ID":"run-1"`) || !strings.Contains(rec.Body.String(), `"Total":1`) {
+	if !strings.Contains(rec.Body.String(), `"id":"run-1"`) || !strings.Contains(rec.Body.String(), `"total":1`) {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
 
@@ -325,7 +324,7 @@ func TestHTTP_AdminReconciliationsListAndItems(t *testing.T) {
 	if gotItem.RunID != "run-1" || gotItem.Result != "matched" || gotItem.Page != 1 || gotItem.PageSize != 5 {
 		t.Fatalf("item query = %+v", gotItem)
 	}
-	if !strings.Contains(rec.Body.String(), `"ID":"item-1"`) {
+	if !strings.Contains(rec.Body.String(), `"id":"item-1"`) {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
 
@@ -408,7 +407,7 @@ func TestHTTP_AdminReconciliationWriteRequiresAdminAndValidatesBody(t *testing.T
 		t.Fatalf("write got actor=%q day=%q provider=%q, want admin-1 / 2026-12-17 / testpay",
 			write.actor, write.reconDay, write.reconProvider)
 	}
-	if !strings.Contains(rec.Body.String(), `"RunID":"run-1"`) {
+	if !strings.Contains(rec.Body.String(), `"run_id":"run-1"`) {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
 
@@ -416,7 +415,7 @@ func TestHTTP_AdminReconciliationWriteRequiresAdminAndValidatesBody(t *testing.T
 	admin := &fakeAdmin{reconPage: api.ReconciliationPage{Runs: []api.ReconciliationRun{{ID: "run-9"}}, Total: 1}}
 	listing := newHandlerWithWrite(t, &fakePay{}, admin, write, adminAllowed)
 	rec = serve(listing, httptest.NewRequest(http.MethodGet, "/payment/admin/reconciliations", nil))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ID":"run-9"`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"id":"run-9"`) {
 		t.Fatalf("list status = %d, body=%s", rec.Code, rec.Body.String())
 	}
 	if write.calls != 1 {
@@ -445,7 +444,7 @@ func TestHTTP_AdminOrderActionsMapErrors(t *testing.T) {
 			t.Fatalf("%s GET status = %d, want 405", path, rec.Code)
 		}
 		rec := serve(handler, httptest.NewRequest(http.MethodPost, path, nil))
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ID":"order-1"`) {
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"id":"order-1"`) {
 			t.Fatalf("%s status = %d, body=%s", path, rec.Code, rec.Body.String())
 		}
 		if write.actor != "admin-1" || write.orderID != "order-1" {
@@ -718,7 +717,7 @@ func TestHTTP_AdminProductsListEmptyIsAnArray(t *testing.T) {
 		t.Fatalf("status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, `"Products":[]`) || !strings.Contains(body, `"Total":0`) {
+	if !strings.Contains(body, `"products":[]`) || !strings.Contains(body, `"total":0`) {
 		t.Fatalf("empty body = %s", body)
 	}
 	if admin.productQuery.Page != 0 || admin.productQuery.PageSize != 0 || admin.productQuery.Active != nil {
@@ -734,7 +733,7 @@ func TestHTTP_AdminProductsListMatchesTheWriteDTO(t *testing.T) {
 	handler := newProductHandler(t, admin, write)
 
 	created := serve(handler, httptest.NewRequest(http.MethodPost, "/payment/admin/products",
-		strings.NewReader(`{"Name":"credits 100","Kind":"credits","PriceCents":100,"Currency":"CNY","Stock":5,"Active":true}`)))
+		strings.NewReader(`{"name":"credits 100","kind":"credits","price_cents":100,"currency":"CNY","stock":5,"active":true}`)))
 	if created.Code != http.StatusOK {
 		t.Fatalf("create status = %d, want 200 (body=%s)", created.Code, created.Body.String())
 	}
@@ -835,4 +834,3 @@ func TestHTTP_AdminProductsListMapsStoreErrors(t *testing.T) {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
 }
-

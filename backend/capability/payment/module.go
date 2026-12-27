@@ -32,15 +32,15 @@ type Module struct {
 // Compile-time alignment: the module root is the single implementation of the
 // public contracts.
 var (
-	_ api.Pay              = (*Module)(nil)
-	_ api.Maintenance      = (*Module)(nil)
-	_ api.AdminRead        = (*Module)(nil)
-	_ api.AdminWrite       = (*Module)(nil)
-	_ api.AdminExport      = (*Module)(nil)
-	_ api.AdminChannelRead = (*Module)(nil)
+	_ api.Pay               = (*Module)(nil)
+	_ api.Maintenance       = (*Module)(nil)
+	_ api.AdminRead         = (*Module)(nil)
+	_ api.AdminWrite        = (*Module)(nil)
+	_ api.AdminExport       = (*Module)(nil)
+	_ api.AdminChannelRead  = (*Module)(nil)
 	_ api.AdminChannelWrite = (*Module)(nil)
 	_ api.AdminProductWrite = (*Module)(nil)
-	_ api.PrincipalReader    = (*Module)(nil)
+	_ api.PrincipalReader   = (*Module)(nil)
 )
 
 // New is the only constructor of the payment capability. It wires the api.Deps
@@ -74,17 +74,17 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, err
 	}
 	t, err := checkout.New(checkout.Deps{
-		Payments:    deps.Payments,
-		Shop:        deps.Shop,
-		Gateway:     deps.Gateway,
-		Patrol:      deps.Patrol,
-		Creditor:    deps.Creditor,
-		Commissions: deps.Commissions,
+		Payments:     deps.Payments,
+		Shop:         deps.Shop,
+		Gateway:      deps.Gateway,
+		Patrol:       deps.Patrol,
+		Creditor:     deps.Creditor,
+		Commissions:  deps.Commissions,
 		StorageGrant: deps.StorageGrant,
-		Audit:       deps.Audit,
-		Now:         deps.Now,
-		NewID:       deps.NewID,
-		Provider:    deps.Provider,
+		Audit:        deps.Audit,
+		Now:          deps.Now,
+		NewID:        deps.NewID,
+		Provider:     deps.Provider,
 	})
 	if err != nil {
 		return nil, err
