@@ -2525,7 +2525,7 @@ func TestAgentWorkerExecutionModelStep(t *testing.T) {
 					"call_id": "call_1", "name": "tool.name", "args": map[string]any{"value": "x"},
 				}},
 				Usage: agentWorkerModelUsage{
-					InputTokens: 12, OutputTokens: 5, CachedTokens: 2, CacheWriteTokens: 1,
+					InputTokens: 12, OutputTokens: 5, CachedTokens: int64Ptr(2), CacheWriteTokens: int64Ptr(1),
 				},
 				StopReason: "tool_use", CostMicrocredits: 17,
 			}, nil
@@ -2568,6 +2568,50 @@ func TestAgentWorkerExecutionModelStep(t *testing.T) {
 		}
 	})
 
+	t.Run("usage_cache_field_presence_survives_response_json", func(t *testing.T) {
+		cases := []struct {
+			name      string
+			usage     agentWorkerModelUsage
+			wantUsage map[string]any
+		}{
+			{"both_missing_is_omitted", agentWorkerModelUsage{InputTokens: 12, OutputTokens: 5},
+				map[string]any{"input_tokens": 12, "output_tokens": 5}},
+			{"explicit_zero_cached_tokens", agentWorkerModelUsage{InputTokens: 12, OutputTokens: 5, CachedTokens: int64Ptr(0)},
+				map[string]any{"input_tokens": 12, "output_tokens": 5, "cached_tokens": 0}},
+			{"explicit_zero_cache_write_tokens", agentWorkerModelUsage{InputTokens: 12, OutputTokens: 5, CacheWriteTokens: int64Ptr(0)},
+				map[string]any{"input_tokens": 12, "output_tokens": 5, "cache_write_tokens": 0}},
+			{"both_explicit_zero", agentWorkerModelUsage{InputTokens: 12, OutputTokens: 5, CachedTokens: int64Ptr(0), CacheWriteTokens: int64Ptr(0)},
+				map[string]any{"input_tokens": 12, "output_tokens": 5, "cached_tokens": 0, "cache_write_tokens": 0}},
+			{"positive_cache_tokens", agentWorkerModelUsage{InputTokens: 12, OutputTokens: 5, CachedTokens: int64Ptr(4), CacheWriteTokens: int64Ptr(3)},
+				map[string]any{"input_tokens": 12, "output_tokens": 5, "cached_tokens": 4, "cache_write_tokens": 3}},
+			{"positive_cached_missing_cache_write", agentWorkerModelUsage{InputTokens: 12, OutputTokens: 5, CachedTokens: int64Ptr(4)},
+				map[string]any{"input_tokens": 12, "output_tokens": 5, "cached_tokens": 4}},
+		}
+		for _, tc := range cases {
+			tc := tc
+			t.Run(tc.name, func(t *testing.T) {
+				env := newExecTestEnv(t)
+				primeModelStep(t, env)
+				env.steps.setFn(func(context.Context, agentWorkerModelStepInput) (agentWorkerModelStepOutput, error) {
+					return agentWorkerModelStepOutput{StepID: "ms_1", Text: "ok", Usage: tc.usage}, nil
+				})
+				rec := env.post(agentWorkerExecutionPathModelStep, env.signedHeaders(execTestOwner), execModelStepBody())
+				execRequireJSON(t, rec, map[string]any{
+					"step_id": "ms_1", "status": "completed",
+					"message":           map[string]any{"text": "ok", "tool_calls": []any{}},
+					"usage":             tc.wantUsage,
+					"stop_reason":       "stop",
+					"cost_microcredits": 0,
+				})
+				if len(env.steps.inputs()) != 1 {
+					t.Fatalf("model-step backend calls = %d, want 1", len(env.steps.inputs()))
+				}
+				execRequireTaskOrder(t, env, "fence", "snapshot")
+				execRequireIdentitySuccess(t, env, execTestOwner)
+			})
+		}
+	})
+
 	t.Run("canonical_request_sorts_keys_preserves_explicit_limit_and_forwards_step_index", func(t *testing.T) {
 		env := newExecTestEnv(t)
 		primeModelStep(t, env)
@@ -2585,7 +2629,7 @@ func TestAgentWorkerExecutionModelStep(t *testing.T) {
 		execRequireJSON(t, rec, map[string]any{
 			"step_id": "ms_1", "status": "completed",
 			"message":           map[string]any{"text": "ok", "tool_calls": []any{}},
-			"usage":             map[string]any{"input_tokens": 0, "output_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0},
+			"usage":             map[string]any{"input_tokens": 0, "output_tokens": 0},
 			"stop_reason":       "stop",
 			"cost_microcredits": 0,
 		})
@@ -2634,7 +2678,7 @@ func TestAgentWorkerExecutionModelStep(t *testing.T) {
 				execRequireJSON(t, rec, map[string]any{
 					"step_id": "ms_1", "status": "completed",
 					"message":           map[string]any{"text": "text", "tool_calls": tc.wantToolCalls},
-					"usage":             map[string]any{"input_tokens": 0, "output_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0},
+					"usage":             map[string]any{"input_tokens": 0, "output_tokens": 0},
 					"stop_reason":       tc.wantStop,
 					"cost_microcredits": 0,
 				})
