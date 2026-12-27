@@ -14,7 +14,7 @@
 # The ledger is fail-closed: a missing entry, or a key without a reason, clears
 # nothing. Triage record: docs/design/gen2/opt-ledger-2026-12-25/route-auth-triage-2026-12-25.md
 #
-route:assembly/slice1.go#/healthz 存活探针：内联体只写固定 {"status":"ok","slice":1}，无会话解析、无业务读取与 IO
+route:assembly/assembly.go#/healthz 存活探针：内联体只写固定 {"status":"ok","slice":1}，无会话解析、无业务读取与 IO
 branch:capability/affiliate/surface/http#Handler.readSettings 匿名可读的 affiliate 策略快照（enabled/mode/rate_bps），DTO 不含调用者身份；真实图测试断言匿名 200（affiliate_surface_test.go:54-56）
 branch:capability/announcements/surface/http#Handler.publicBanners 首页 active 横幅公共读轴（ActiveBanners），无调用者标识；前端适配器标注公开读端点
 branch:capability/identity/surface/http#Handler.publicSettings 匿名登录页配置投影（PublicSettings），方法体不解析会话（handler.go:178-181）
