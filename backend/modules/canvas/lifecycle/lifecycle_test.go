@@ -1,14 +1,19 @@
-package lifecycle
+package lifecycle_test
 
 import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"bashart/backend/foundation/identity"
 	"bashart/backend/modules/canvas/api"
 	"bashart/backend/modules/canvas/api/contracttest"
+	"bashart/backend/modules/canvas/lifecycle"
 )
+
+// fixedClock 是夹具注入的业务时钟：目录行时间戳可复现，不依赖墙钟。
+var fixedClock = time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC)
 
 func ownerPrincipal(userID string) api.Principal {
 	return identity.Principal{
@@ -20,13 +25,13 @@ func ownerPrincipal(userID string) api.Principal {
 	}
 }
 
-func newService(t *testing.T, authz api.Authorizer) (*Service, *contracttest.MemoryStore) {
+func newService(t *testing.T, authz api.Authorizer) (*lifecycle.Service, *contracttest.MemoryStore) {
 	t.Helper()
 	store := contracttest.NewMemoryStore()
 	if authz == nil {
 		authz = contracttest.AllowAll{}
 	}
-	svc, err := New(Deps{Directory: store, Authorizer: authz})
+	svc, err := lifecycle.New(lifecycle.Deps{Directory: store, Authorizer: authz, Now: func() time.Time { return fixedClock }})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -56,8 +61,13 @@ func TestLifecycle_DirectoryRoundTrip(t *testing.T) {
 	if len(items) != 1 || items[0].ID != created.CanvasID {
 		t.Fatalf("List = %+v", items)
 	}
-	if items[0].Title != "我的画布" || items[0].NodeCount != 1 || items[0].CreatedAt == "" || items[0].UpdatedAt == "" {
+	wantStamp := fixedClock.Format(time.RFC3339Nano)
+	if items[0].Title != "我的画布" || items[0].NodeCount != 1 {
 		t.Fatalf("摘要字段 = %+v", items[0])
+	}
+	// 时间戳必须来自注入的固定时钟（而非墙钟）：CreatedAt / UpdatedAt 均为夹具口径。
+	if items[0].CreatedAt != wantStamp || items[0].UpdatedAt != wantStamp {
+		t.Fatalf("时间戳 = %q/%q，期望均为 %q（固定时钟注入）", items[0].CreatedAt, items[0].UpdatedAt, wantStamp)
 	}
 
 	renamed, err := svc.Rename(ctx, alice, created.CanvasID, "新标题")
@@ -150,13 +160,16 @@ func TestLifecycle_AuthFailClosed(t *testing.T) {
 }
 
 func TestNewRejectsIncompleteDeps(t *testing.T) {
-	if _, err := New(Deps{}); err == nil {
+	if _, err := lifecycle.New(lifecycle.Deps{}); err == nil {
 		t.Fatal("缺端口必须拒绝构造")
 	}
-	if _, err := New(Deps{Directory: contracttest.NewMemoryStore()}); err == nil {
+	if _, err := lifecycle.New(lifecycle.Deps{Directory: contracttest.NewMemoryStore()}); err == nil {
 		t.Fatal("缺 Authorizer 必须拒绝构造")
 	}
-	if _, err := New(Deps{Authorizer: contracttest.AllowAll{}}); err == nil {
+	if _, err := lifecycle.New(lifecycle.Deps{Authorizer: contracttest.AllowAll{}}); err == nil {
 		t.Fatal("缺 Directory 必须拒绝构造")
+	}
+	if _, err := lifecycle.New(lifecycle.Deps{Directory: contracttest.NewMemoryStore(), Authorizer: contracttest.AllowAll{}}); err == nil {
+		t.Fatal("缺 Now 必须拒绝构造（业务时钟 fail-closed）")
 	}
 }

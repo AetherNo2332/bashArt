@@ -19,16 +19,19 @@ import (
 	"bashart/backend/modules/canvas/api"
 )
 
-// Deps 是生命周期门面的外部能力清单：目录持久化与授权各一条能力轴。
+// Deps 是生命周期门面的外部能力清单：目录持久化、授权与业务时钟各一条能力轴。
 type Deps struct {
 	Directory  api.Directory
 	Authorizer api.Authorizer
+	// Now 是业务时钟注入：目录行时间戳由域内经本端口生成，不在方法内直调 time.Now。
+	Now func() time.Time
 }
 
 // Service 是 api.Lifecycle 的实现；无跨请求状态，字段只持有注入端口。
 type Service struct {
 	directory  api.Directory
 	authorizer api.Authorizer
+	now        func() time.Time
 }
 
 // New 是唯一构造入口（fail-closed）：缺任一端口即拒绝构造。
@@ -39,7 +42,10 @@ func New(d Deps) (*Service, error) {
 	if d.Authorizer == nil {
 		return nil, errors.New("canvas/lifecycle: Deps.Authorizer 未注入（授权必须 fail-closed）")
 	}
-	return &Service{directory: d.Directory, authorizer: d.Authorizer}, nil
+	if d.Now == nil {
+		return nil, errors.New("canvas/lifecycle: Deps.Now 未注入（业务时钟必须 fail-closed）")
+	}
+	return &Service{directory: d.Directory, authorizer: d.Authorizer, now: d.Now}, nil
 }
 
 // List 列出当前账号下未删除的画布摘要。授权端口任何 error 都算拒绝。
@@ -70,7 +76,7 @@ func (s *Service) Create(ctx context.Context, p api.Principal, title string) (ap
 	if err != nil {
 		return api.CanvasCreated{}, err
 	}
-	summary, err := s.directory.Create(ctx, p.UserID, canvasID, title, nowStamp())
+	summary, err := s.directory.Create(ctx, p.UserID, canvasID, title, s.nowStamp())
 	if err != nil {
 		return api.CanvasCreated{}, fmt.Errorf("canvas/lifecycle: 创建画布失败: %w", err)
 	}
@@ -86,7 +92,7 @@ func (s *Service) Rename(ctx context.Context, p api.Principal, canvasID, title s
 	if title == "" {
 		return api.CanvasSummary{}, api.NewError(api.ReasonInvalidCommand, "画布标题不能为空")
 	}
-	summary, err := s.directory.Rename(ctx, p.UserID, canvasID, title, nowStamp())
+	summary, err := s.directory.Rename(ctx, p.UserID, canvasID, title, s.nowStamp())
 	if err != nil {
 		if errors.Is(err, api.ErrNotFound) {
 			return api.CanvasSummary{}, api.ErrEntityDeleted.Wrap(err)
@@ -101,7 +107,7 @@ func (s *Service) Delete(ctx context.Context, p api.Principal, canvasID string) 
 	if err := s.authorize(ctx, p, identity.CapWrite, canvasID); err != nil {
 		return err
 	}
-	if err := s.directory.Delete(ctx, p.UserID, canvasID, nowStamp()); err != nil {
+	if err := s.directory.Delete(ctx, p.UserID, canvasID, s.nowStamp()); err != nil {
 		if errors.Is(err, api.ErrNotFound) {
 			return api.ErrEntityDeleted.Wrap(err)
 		}
@@ -124,8 +130,10 @@ func (s *Service) authorize(ctx context.Context, p api.Principal, capability ide
 	return nil
 }
 
-func nowStamp() string {
-	return time.Now().UTC().Format(time.RFC3339Nano)
+// nowStamp 生成目录行业务时间戳（RFC3339Nano，UTC）；时钟来自注入端口，
+// 不在方法内直调 time.Now，测试可用固定时钟复现。
+func (s *Service) nowStamp() string {
+	return s.now().UTC().Format(time.RFC3339Nano)
 }
 
 func newCanvasID() (string, error) {

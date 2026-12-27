@@ -27,4 +27,15 @@ func TestNewRejectsIncompleteDeps(t *testing.T) {
 	if _, err := canvas.New(api.Deps{Store: contracttest.NewMemoryStore()}); err == nil {
 		t.Fatal("缺 Authorizer 必须拒绝构造")
 	}
+	store := contracttest.NewMemoryStore()
+	if _, err := canvas.New(api.Deps{
+		Store:        store,
+		Directory:    store,
+		References:   store,
+		Authorizer:   contracttest.AllowAll{},
+		ChangeSink:   &contracttest.RecordingSink{},
+		ChangeSource: contracttest.NeverWake{},
+	}); err == nil {
+		t.Fatal("缺 Now 必须拒绝构造（业务时钟 fail-closed）")
+	}
 }

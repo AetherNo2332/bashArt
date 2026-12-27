@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"bashart/backend/foundation/identity"
 )
@@ -178,6 +179,10 @@ type Deps struct {
 	Authorizer   Authorizer
 	ChangeSink   ChangeSink
 	ChangeSource ChangeSource
+	// Now 是业务时钟注入：目录行 CreatedAt / UpdatedAt 由域内经本端口生成，
+	// 存储层不自造时间；测试注入固定时钟以复现时间戳。装配层必须注入，
+	// nil 按 fail-closed 拒绝（wiring 错误，不保留 nil 回退）。
+	Now func() time.Time
 	// Catalog 是模型能力目录端口。装配层应始终注入；缺省时写核在遇到
 	// settings.model 变更时通过恒失败兜底返回 capability_unavailable（fail-closed）。
 	// 构造期不硬拒，是为兼容尚未接入生成能力的纯画布部署与其它构造点。
@@ -204,6 +209,9 @@ func (d Deps) Validate() error {
 	}
 	if d.ChangeSource == nil {
 		return errors.New("canvas: Deps.ChangeSource 未注入")
+	}
+	if d.Now == nil {
+		return errors.New("canvas: Deps.Now 未注入（业务时钟必须 fail-closed）")
 	}
 	// Catalog 不在构造期硬拒：缺它只影响"切模型归一"这一条能力轴，
 	// 写核在该轴被触发时 fail-closed（reason=capability_unavailable），
