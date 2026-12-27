@@ -76,6 +76,7 @@ export type {
   AgentRunDetail,
   AgentRunStatus,
   AgentQueueView,
+  AgentSessionEvent,
   AgentQueueUpdate,
   AgentQueueEditResult,
   AgentSessionDeleteResult,
