@@ -944,6 +944,7 @@ type Order struct {
 // operations surface only; a self-service user is never allowed to supply this
 // snapshot. Future task wiring builds the request from a trusted Quote on the
 // server and calls Reserve internally.
+// seam: billing / 受信服务端挂单输入（冻结价格快照 + 事务回调 Then），不出 HTTP wire
 type ReserveRequest struct {
 	UserID         string
 	Capability     string
