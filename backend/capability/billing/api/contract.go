@@ -442,6 +442,7 @@ type OrderPage struct {
 // OrderFilter is the normalized administrator order list filter the records
 // subpackage hands to the persistence port. FromDay/ToDay are inclusive
 // YYYY-MM-DD created_at bounds (empty means unbounded).
+// seam: billing/order-admin / 持久化过滤端口，不出 wire
 type OrderFilter struct {
 	UserID     string
 	Capability string
@@ -493,6 +494,7 @@ type LedgerQuery struct {
 // subpackage hands to the persistence port: EntryTypes nil means every type;
 // FromDay/ToDay are inclusive YYYY-MM-DD business-day bounds on created_at
 // (empty means unbounded).
+// seam: billing/ledger / 持久化过滤端口，不出 wire
 type LedgerFilter struct {
 	UserID     string
 	EntryTypes []string
@@ -559,6 +561,7 @@ type RedeemCode struct {
 // carries the amount plus the stored lookup digest and display suffix so the
 // wallet can build the ledger reference key and memo without ever handling the
 // plaintext again: ReferenceKey uses CodeHash, the memo uses CodeSuffix only.
+// seam: billing/redeem / store 认领回执（金额 + 码哈希），wallet→store 端口形状
 type RedeemClaim struct {
 	AmountMicrocredits int64
 	CodeHash           string
@@ -578,6 +581,7 @@ type RedeemCodePage struct {
 // credit_accounts / credit_ledger_entries: it stamps the ledger entry type
 // ("referral_commission") itself and idempotently applies the credit by
 // ReferenceKey (a replay returns Applied=false).
+// seam: billing/commission / affiliate 佣金记账跨域端口（billing 唯一账本写者）
 type CommissionCreditRequest struct {
 	EntryID            string
 	UserID             string
@@ -590,6 +594,7 @@ type CommissionCreditRequest struct {
 }
 
 // CommissionCreditResult reports whether this call applied a new ledger entry.
+// seam: billing/commission / 佣金记账是否落新账本行的端口结果
 type CommissionCreditResult struct {
 	Applied bool
 }
@@ -625,6 +630,7 @@ type RecoveryDecision interface {
 // selects the bonus entry type: "signup:" → EntryTypeSignupBonus, "checkin:" →
 // EntryTypeCheckinBonus. These grants are income for the balance chain but are
 // never part of the U5 recharge total, which sums only payment_topup.
+// seam: billing/bonus / 营销赠金记账跨域端口
 type BonusCreditRequest struct {
 	EntryID            string
 	UserID             string
@@ -636,6 +642,7 @@ type BonusCreditRequest struct {
 }
 
 // BonusCreditResult reports whether this call applied a new ledger entry.
+// seam: billing/bonus / 赠金记账端口结果
 type BonusCreditResult struct {
 	Applied bool
 }
@@ -657,6 +664,7 @@ type BonusCreditor interface {
 // convention as order.PlanSettle. UnitPriceMicrocredits is the final resolved
 // microcredit price: currency metadata is echoed for audit and never used to
 // convert an amount a second time.
+// seam: billing/pricing / 全量定价入参，内部 quoter 端口
 type QuoteRequest struct {
 	// Capability is one of "text", "image", "video" or "audio" (trimmed and
 	// lowercased). It is required: an empty or unknown capability is
@@ -752,6 +760,7 @@ type QuoteRequest struct {
 }
 
 // Quote is an auditable price: the total plus one line per formula component.
+// seam: billing/pricing / 内部报价结果（含 QuoteLine 切片）
 type Quote struct {
 	Capability string
 	// BillingMode is the canonical mode of this quote: "token", "fixed" or
@@ -783,6 +792,7 @@ type Quote struct {
 }
 
 // QuoteLine is one component of a Quote.
+// seam: billing/pricing / 报价行内部投影
 type QuoteLine struct {
 	Label            string
 	Quantity         int64
@@ -794,6 +804,7 @@ type QuoteLine struct {
 // its frozen upstream cost prices for. Billing owns no second pricing table:
 // the cost source looks up the channel / catalog cost, never the sale prices
 // echoed here for selector matching.
+// seam: billing/cost / 上游成本解析入参，内部 cost source 端口
 type CostSnapshotRequest struct {
 	Capability       string
 	BillingMode      string
@@ -819,6 +830,7 @@ type CostSnapshotRequest struct {
 // Every nil amount means that cost line is unknown (not configured): a nil
 // must never be read as a free zero cost (B8 zero-value semantics). Empty
 // Currency means the cost currency is unknown as well.
+// seam: billing/cost / 冻结上游成本价答案（*int64 未知语义）
 type CostSnapshot struct {
 	InputTokenPriceMicrocredits      *int64
 	OutputTokenPriceMicrocredits     *int64
@@ -833,6 +845,7 @@ type CostSnapshot struct {
 // resolves for one logical model id. It mirrors the logicalmodel directory
 // projection without importing that capability: assembly maps the injected
 // directory answer onto this DTO.
+// seam: billing/model-name / 逻辑模型 code/name 目录窄读投影
 type ModelNameProjection struct {
 	ID   string
 	Code string
@@ -1016,6 +1029,7 @@ type ReserveRequest struct {
 // usage, never money: the order's recorded price snapshot decides what the
 // usage costs. The token counts are used by token orders and
 // ActualDurationMillis by per_second orders; fixed orders ignore both.
+// seam: billing/order / worker 结算用量端口
 type SettleRequest struct {
 	OrderID              string
 	InputTokens          int64
@@ -1067,6 +1081,7 @@ type LedgerEntry struct {
 
 // WalletCommand multiplexes the wallet writes so the wallet facade keeps three
 // methods. Kind is "redeem", "grant" or "batch".
+// seam: billing/wallet / 钱包写多路复用命令（含 Then 回调）
 type WalletCommand struct {
 	Kind         string
 	UserID       string
@@ -1125,6 +1140,7 @@ type RedeemBatch struct {
 // automatic refund rule must exclude: a task that failed only because its
 // result could not be persisted, or one whose provider call actually succeeded,
 // must never be auto-refunded from failed/cancelled evidence alone.
+// seam: billing/incident / 内部对账证据快照
 type Incident struct {
 	OrderID                 string
 	TaskStatus              string // "failed", "canceled", "succeeded", "unknown"
@@ -1138,6 +1154,7 @@ type Incident struct {
 // applies nothing a second time and returns the already-credited result. The
 // payment capability owns the checkout, the callback and the reconciliation;
 // billing only owns the wallet ledger movement.
+// seam: billing/topup / 支付充值幂等账本落点（payment 跨域 seam）
 type TopupEntry struct {
 	UserID       string
 	OrderID      string
@@ -1149,6 +1166,7 @@ type TopupEntry struct {
 
 // TopupResult is the outcome of a top-up credit. AlreadyCredited is true when
 // the reference key was recorded by an earlier call.
+// seam: billing/topup / 充值记账结果端口
 type TopupResult struct {
 	AvailableMicrocredits int64
 	AlreadyCredited       bool
@@ -1160,6 +1178,7 @@ type TopupResult struct {
 // automatic refunds enabled so existing callers stay compatible, while the
 // assembly resolver sets it to true when the policysettings switch is missing,
 // false, or malformed.
+// seam: billing/operations / 运营时钟阈值（time.Duration），policy 配置端口
 type Thresholds struct {
 	// ReviewStaleAfter marks an order "stale" for the operations patrol.
 	ReviewStaleAfter time.Duration
@@ -1186,6 +1205,7 @@ func (t Thresholds) Normalized() Thresholds {
 // one account. Both totals are computed from the ledger on read: there is no
 // persisted totals table. RechargedMicrocredits sums declared paid top-ups;
 // ConsumedMicrocredits is the settle amount net of refunds.
+// seam: billing/admin-accounts / 单账户充值/消耗读模型（端口 map 值）
 type AdminUserTotals struct {
 	RechargedMicrocredits int64
 	ConsumedMicrocredits  int64
