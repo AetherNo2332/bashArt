@@ -3,6 +3,7 @@
 > 状态：**方案设计，只落文档，不改业务代码**（串行设计第 1 股）。
 > 口径：设计意图以本文件 + `docs/design/gen2/payment-admin-wiring-2026-12-18.md` + `AGENTS.md` 为准；架构守卫口径以 `backend/ARCHITECTURE.md`、`web/ARCHITECTURE.md` 为准。
 > 本文补齐 `payment-admin-wiring-2026-12-18.md §7` 债务台账四行：**订单 CSV / 对账批次 / 明细 CSV 导出、手工触发对账、订单查单 / 关单写面、对账明细第二轮 UI**。
+> **2026-12-27 口径注（X13）**：本文为历史设计记录；文中「子包声明同形本地接口 / `checkout` 只声明同形本地接口 / 本地接口与 `api.Payments` 方法集保持同形」等做法**已废止**——端口签名引用提供方 `api` DTO，或用 `type X = 提供方api.X` 别名，不得另声明同形类型。现行判定见 `admin-rulings-2026-12-24.md` §1 X13。
 
 ---
 

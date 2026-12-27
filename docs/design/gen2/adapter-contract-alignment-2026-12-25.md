@@ -26,7 +26,7 @@
 ## 3. 判据（已写入 AGENTS.md）
 
 - **§1.4**：对齐老项目只对齐可观察行为与能力，不复刻老仓表结构 / wire 命名 / 字段搬运；缺口以契约裁决进入，不预建无消费字段。
-- **§3.3**：跨能力纯值形状单一真源在 `foundation/`（如 `foundation/identity.Principal`）；能力包不得重定义同形 DTO；消费端口直接引用提供方 `api` DTO；只做同形字段搬运的适配层不算适配器。
+- **§3.3**：跨能力纯值形状单一真源在 `foundation/`（如 `foundation/identity.Principal`）；能力包不得重定义同形 DTO；消费端口直接引用提供方 `api` DTO（保留本域导出名用 `type X = 提供方api.X` 别名）；同形形状按 **X13 四类判定**（同一事实 → owner 别名 / 业务中立纯值 → `foundation` / 语义不同 → 换语义名另立 + 仅 `assembly` 语义映射 / 读面子集 → 边界派生）；只做同形字段搬运的投影 / 适配层禁止（必须有语义映射或错误映射）。
 - **§3.4**：契约演进顺序＝字段集合裁决 → 单一真源 DTO / 声明 → 守卫固化 → 实现重构；对外 HTTP DTO 显式 snake_case `json` tag；JSON 列领域层解析；金额口径统一；跨端 contracts 生成物禁手写。
 - **§10**：契约缺口必须回报并登记后裁决，不得在消费端私自补字段 / 搬运 / 兼容；派工按类：纯改名按写域整组、表结构按「表 + 全部消费方」一个纵向 owner、其他按写域切片、共享文件串行。
 
@@ -279,6 +279,9 @@
 | task api `big.Int` | 金额字段类型 | 保留 | 本仓 `task/api/contract.go`（2 处）、`task/api/deps.go:60`（`RestoreCharge` 金额入参）。随 §7.2 A 统一 `int64`。 | — |
 
 ### 8.6 跨能力同形 DTO 收敛（对照 §2 证据 + §3.3）
+
+> **2026-12-27 修订（`admin-rulings-2026-12-24.md` §1 X13，用户确认）**：本表「判别」列的「保留」是 2026-12-25 的**初始处置，不再代表现行口径**；不得据「保留」继续复制同形类型。现行判定按 X13 四类：① 同一事实同字段集 → 单一 owner 声明 + `type X = ownerapi.X` 别名（G2 契约边已放行，X11）；② 业务中立纯值 → `foundation/<轴>` 单源 + 双方别名；③ 语义不同（seam：事务回调 / 价格快照 / 解密值）→ 换语义名另立，映射只在 `assembly/` / `surface/`，禁同名或自称镜像；④ 读面子集 → 端口返 owner 全量类型，窄化只在边界派生。未收口行以行末「待裁 / 已收口」回填为准。**X13 存量清项**：直接别名 4 对（`paymentapi.TopupCredit`→`billingapi.TopupEntry`、`affiliateapi.BonusCreditRequest`→`billingapi.BonusCreditRequest`、`policysettingsapi.RegistrationPolicy`→`identityapi.RegistrationPolicy` 或退场、`channeladminapi.CallLogMediaRecoveryRequest`→`taskapi.MediaRecoveryRequest`）；先字段集合裁决再别名 3 项（`paymentapi.StorageGrantRequest`↔`storagequotaapi.IssueGrantRequest`：先统一 `DurationDays int64` + `StartsAt` 归 storagequota；`paymentapi.CommissionRequest`→ 更名 `CommissionForOrderRequest` 后别名 `affiliateapi.CommissionForOrderRequest`，affiliate 显式费率 `CommissionRequest` 保留不再同名；`taskapi.Order`→ 选项 A 直引 `billingapi.Order`，删 `taskapi.Order` 与 assembly 搬运）；接线投影（`PlatformStorageSnapshot` / `PlacementDriverConfig` / `PlatformStorageRuntime` 三份收敛为 policysettings 一份，删 `projectPlatformRuntime` 逐字段拷贝）；计费 seam（`ReserveRequest` 纯值部分别名，`Then` 回调留 billing 自有类型，task 侧按 task 语义命名）。
+> **守卫固化（下一批，本轮不改代码）**：`contract-shape-advisory` 的 duplicate-shape 仅对带显式 `json` tag 的导出 struct 升硬判（别名不命中；排除 `deps.go` / contracttest）；新增「跨 api 包同名不同形」观测；advisory 区分 seam（无 tag + 注释 `seam: <owner> / <原因>`）降噪；前端 G50 维持 advisory 至 20 个 adapter 本地 classify 清零（H-FOLLOW-07 前置）。
 
 | 项 | 形态 | 判别 | 理由与证据 | 预留 owner/里程碑 |
 | --- | --- | --- | --- | --- |

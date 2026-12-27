@@ -41,7 +41,7 @@ bashArt greenfield 重写的**稳定判据摘要 + 指针**。真相源 `docs/de
 
 **3.1 薄厚原则**：能力包提供泛化单次能力 + 自身单价 / 计价 / 扣减 / 退款与账本；业务域只做语义映射与编排。**顺序与补偿是本分，单价与账本是越界。** 三判据：第二个域也需要 → 回能力包；域内算钱 / 判权限 / 拼 URL / 做幂等键 / 推模型能力 → 违规；`deps.go` 与能力包同义接口 → 别名或删。`policysettings` 只做通用 KV（revision CAS + 同事务审计）+ 站点级只读 key 目录，**策略设定归各能力包自身**；包边界见 `backend/ARCHITECTURE.md`。
 **3.2 持久化**：唯一方言执行面 `foundation/sqldb`（自动 Rebind）；store 只声明 `Deps{DB tx.DB}`，写 `?`，多语句只用 `Atomic`；无本地 `WrapSQL` / `Rebind` / 方言分支（D4 注解除外）；DB 句柄只在装配根打开。细则 `store-adapter-onboarding-2026-12-16.md`。
-**3.3 对齐能力包**：消费端对齐能力包契约（不够先扩能力包 `api/`）→ 零适配器直注 + 编译期断言 → 薄转发端口（DTO 留能力包 `api/`）→ 反向消费。禁同义等价类型、`assembly/` 另造翻译 / 缓存、业务能力包 DTO 下沉 `foundation/`。跨能力纯值形状单一真源在 `foundation/`（如 `foundation/identity.Principal`），能力包不得重定义同形 DTO；消费端口直接引用提供方 `api` DTO。只做同形字段搬运的投影 / 适配层不算适配器（必须有语义映射或错误映射）。
+**3.3 对齐能力包**：消费端对齐能力包契约（不够先扩能力包 `api/`）→ 零适配器直注 + 编译期断言 → 别名转发端口（`type X = 提供方api.X`，DTO 留提供方 `api/`）→ 反向消费。禁同义等价类型、同形副本、`assembly/` 另造翻译 / 缓存、业务能力包 DTO 下沉 `foundation/`。**同形形状四类判定（X13）**：① 同一事实同字段集 → 单一 owner 声明 + 别处 `type X = ownerapi.X`（消费端口直接引用 owner `api` DTO）；② 业务中立纯值 → `foundation/<轴>` 单源 + 双方别名；③ 语义不同（seam：事务回调 / 价格快照 / 解密值）→ 换语义名另立类型，映射只在 `assembly/` / `surface/`，禁同名或自称镜像；④ 读面子集 → 端口返 owner 全量类型，窄化只在边界（HTTP 响应 / 前端从生成物派生）。禁跨 api 包同名不同形；禁只做同形字段搬运的投影 / 适配层（必须有语义映射或错误映射）。
 **3.4 契约演进顺序**：字段集合裁决 → 单一真源 DTO / 声明 → 守卫固化 → 实现重构（迁移 / store / 适配器）。未完成字段集合裁决不得先写搬运层；对外 HTTP DTO 字段必须有显式 snake_case `json` tag（旧导出信封例外须登记）；JSON 列在领域层解析，`api` 不出 `*JSON string`；金额口径裁决后统一，不扩大分裂；跨端 `contracts` 由后端声明生成，禁前端手写镜像（登记 `declaration-ledger.md`）。契约缺口与现状见 `adapter-contract-alignment-2026-12-25.md`。
 
 ## 4. 子包级 S1–S6 与目录形状
@@ -63,7 +63,7 @@ bashArt greenfield 重写的**稳定判据摘要 + 指针**。真相源 `docs/de
 - 契约边：A 只 import B 的 `api/`（跨域唯一合法边；同域子包之间不走）。
 - 注入边：装配层把 B 实现适配成 A 声明接口（只在 `assembly/`、本域 `surface/`、本域 `store/`）。
 - 实现边：直接 import B 实现或具体类型（**只有** `assembly/`、`surface/`、`store/`，不进业务代码）。
-端口只收自有类型；能力包业务 DTO 留 `api/`（业务中立纯值词汇可下沉 `foundation/`）；禁按消费方分支改变写语义。
+端口签名引用提供方 `api` DTO（跨域经契约边 `A → B/api`；保留本域导出名时用 `type X = 提供方api.X` 别名，不在消费端口另声明同形类型）；业务中立纯值词汇下沉 `foundation/`；禁按消费方分支改变写语义。
 
 ## 6. 守卫：零 baseline，规则清单只从注册表派生
 - **规则 id / 判据唯一真源＝两张注册表**：`backend/scripts/arch/rule.go` 的 `rules()`（`go run ./scripts/arch --list-rules`）与 `web/scripts/guard.mjs` 的 `HARD_RULES` / `ADVISORY_RULES`；AGENTS.md、docs、注释、测试都不写第二份 id 清单。

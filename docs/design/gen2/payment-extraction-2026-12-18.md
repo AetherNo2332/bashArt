@@ -14,6 +14,8 @@
 >   `CommissionForOrder` 承担，payment `CommissionSink` 在 assembly 适配到 affiliate；
 > - `assembly` 现同时接 mail/affiliate/payment，`payment` 仍不直接 import billing/affiliate；
 > - 本文 §5/§7/§8 的测试输出与 key 数（2204）为当时分支记录；合并后生成数为 2203 keys × 2 locales。
+>
+> **2026-12-27 口径注（X13）**：文中 `billingCreditor`（`TopupCredit`→`TopupEntry`）/ `billingCommissionSink` 的「薄转发适配器」是历史状态；现行口径为 `type X = 提供方api.X` 别名，不再维持同形副本（见 `admin-rulings-2026-12-24.md` §1 X13 存量清项）。
 > 合并冲突处理、最终验证与主工作区落位见 `affiliate-payment-integration-2026-12-18.md`。
 
 ## 1. 范围
