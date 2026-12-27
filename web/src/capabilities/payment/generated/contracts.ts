@@ -104,6 +104,9 @@ export interface PaymentOrder {
   updated_at: string
   paid_at: string
   credited_at: string
+  refunded_at: string
+  refunded_by: string
+  refund_reason: string
 }
 
 export interface OrderPage {
@@ -213,6 +216,10 @@ export interface ReconciliationRunRequest {
 
 export interface ProductActiveRequest {
   active: boolean
+}
+
+export interface RefundOrderRequest {
+  reason?: string
 }
 
 export type ResultKind = 'matched' | 'missing_order' | 'missing_local' | 'missing_credit' | 'amount_mismatch' | 'currency_mismatch' | 'trade_no_mismatch' | 'status_mismatch'

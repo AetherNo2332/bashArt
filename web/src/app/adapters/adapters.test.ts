@@ -1980,6 +1980,9 @@ describe('payment → admin 端口翻译', () => {
     updated_at: '2026-12-18T00:01:00Z',
     paid_at: '2026-12-18T00:01:00Z',
     credited_at: '2026-12-18T00:02:00Z',
+    refunded_at: '',
+    refunded_by: '',
+    refund_reason: '',
   }
 
   function makePayment(blob: Blob, listOrdersError?: unknown, listReconciliationsError?: unknown): PaymentAdminCapability {

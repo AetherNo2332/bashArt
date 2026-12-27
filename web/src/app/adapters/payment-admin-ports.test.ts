@@ -41,6 +41,9 @@ const PAYMENT_ORDER = {
   updated_at: '2026-12-18T00:01:00Z',
   paid_at: '2026-12-18T00:01:00Z',
   credited_at: '2026-12-18T00:02:00Z',
+  refunded_at: '',
+  refunded_by: '',
+  refund_reason: '',
 }
 
 function makeCapability(overrides: Partial<PaymentAdminCapability> = {}): PaymentAdminCapability {
