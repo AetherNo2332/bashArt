@@ -144,10 +144,10 @@ describe('生成物 ↔ 适配器（B3 收敛）', () => {
       const parsed: string = parseNodeType(entry.type)
       expect(parsed).toBe(entry.type)
     }
-    expect(declarationsFor('convert')).toEqual([])
+    expect(declarationsFor('convert' as NodeType)).toEqual([])
     expect(declarationsFor('unknown')).toEqual([])
     expect(isContainerType('unknown')).toBe(false)
-    expect(isContainerType('convert')).toBe(false)
+    expect(isContainerType('convert' as NodeType)).toBe(false)
   })
 
   test('⑦ 每条字段都声明了 control，且 control 与 kind 相容（v2 生成物）', () => {

@@ -11,7 +11,7 @@ import { DECLARED_NODE_TYPES } from './node-type-vocabulary'
 
 export type Surface = 'user' | 'program' | 'agent'
 
-/** 合同列出的节点类型（id 清单派生自生成物类型数组，见 node-type-vocabulary）。 */
+/** 合同列出的节点类型（字面量联合，派生自生成物元组；见 node-type-vocabulary）。 */
 export type KnownNodeType = (typeof DECLARED_NODE_TYPES)[number]
 
 /** 服务端返回未知类型时保留可观测性，不猜测。 */

@@ -9,7 +9,10 @@ import type { KnownNodeType, NodeType } from './types'
  * - 明暗切换由 CSS 变量完成，本文件没有任何 theme store 或运行时状态。
  */
 
-/** 节点类型色带 token（主题无关，只有色相差别）。 */
+/**
+ * 节点类型色带 token（主题无关，只有色相差别）。
+ * `Record` 键由 `KnownNodeType` 字面量联合穷尽检查：新增 / 收敛类型漏配即 typecheck 红。
+ */
 export const NODE_TONE: Record<KnownNodeType, string> = {
   text: 'var(--node-tone-text)',
   draw: 'var(--node-tone-drawing)',
@@ -20,7 +23,12 @@ export const NODE_TONE: Record<KnownNodeType, string> = {
   submap: 'var(--node-tone-frame)',
 }
 
-/** 未知 / 未登记类型不猜测，退回文本色带（可观测：节点上会标出 rawType）。 */
+/**
+ * 未知 / 未登记类型的回退色带。保留理由：`NodeType` 含真实业务语义 `unknown`
+ * （服务端回传未声明类型时保留可观测性，不猜类型），该分支不允许猜色，退回文本色带；
+ * 节点上另行标出 rawType。这不是 legacy 兼容兜底。`??` 同时承担 noUncheckedIndexedAccess
+ * 下的索引缺省防护。
+ */
 const FALLBACK_TONE = 'var(--node-tone-text)'
 
 export function toneFor(type: NodeType): string {
