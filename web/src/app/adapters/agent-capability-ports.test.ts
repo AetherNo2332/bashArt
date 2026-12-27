@@ -32,6 +32,7 @@ function run(overrides: Partial<AgentRunDTO> = {}): AgentRunDTO {
   return {
     id: 'r1',
     session_id: 's1',
+    message_id: 'm1',
     scope: { type: 'platform', id: 'self' },
     status: 'running',
     latest_seq: 3,

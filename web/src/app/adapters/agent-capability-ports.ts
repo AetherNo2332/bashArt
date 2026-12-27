@@ -223,6 +223,7 @@ function toRunSummary(run: AgentRunDTO): AgentRunSummary {
   return {
     runId: run.id,
     sessionId: run.session_id,
+    ...(run.message_id ? { messageId: run.message_id } : {}),
     status: toRunStatus(run.status),
     latestSeq: run.latest_seq,
     ...(run.error

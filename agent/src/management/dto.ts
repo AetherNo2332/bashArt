@@ -44,6 +44,8 @@ export interface ApprovalViewDTO {
 export interface RunDTO {
   id: string;
   session_id: string;
+  /** The user message this run was dispatched for (agent_runs.message_id). */
+  message_id: string;
   scope: ScopeRefDTO;
   status: string;
   model?: string;
@@ -327,6 +329,7 @@ export function runDTO(run: Run): RunDTO {
   const out = {
     id: run.id,
     session_id: run.sessionId,
+    message_id: run.messageId,
     scope: { type: run.scopeType, id: run.scopeId } as ScopeRefDTO,
     status: run.status as string,
   } as RunDTO;

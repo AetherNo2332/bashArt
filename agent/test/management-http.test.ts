@@ -862,6 +862,7 @@ test('runs: GET run DTO has no events/lease state, list by session, approvals vi
   assert.deepEqual(Object.keys(got.json.run), [
     'id',
     'session_id',
+    'message_id',
     'scope',
     'status',
     'latest_seq',
@@ -1027,6 +1028,7 @@ test('runs: GET run DTO has no events/lease state, list by session, approvals vi
   assert.deepEqual(Object.keys(rich.json.run), [
     'id',
     'session_id',
+    'message_id',
     'scope',
     'status',
     'model',

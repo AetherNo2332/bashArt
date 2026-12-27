@@ -365,6 +365,8 @@ export interface AgentRunRequest {
 export interface AgentRunSummary {
   runId: string
   sessionId: string
+  /** The user message this run was dispatched for, when the server returns it. */
+  messageId?: string
   /** 归一后的域运行状态（`succeeded → completed`，`canceled → cancelled`）。 */
   status: AgentRunStatus
   latestSeq: number

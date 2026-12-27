@@ -71,6 +71,8 @@ export interface AgentApprovalViewDTO {
 export interface AgentRunDTO {
   id: string
   session_id: string
+  /** The user message this run was dispatched for (`agent_runs.message_id`). */
+  message_id: string
   scope: AgentScopeRefDTO
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'canceled'
   model?: string

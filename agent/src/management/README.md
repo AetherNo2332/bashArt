@@ -97,7 +97,7 @@ route uses `{"error":{"code","message","retryable"}}` (`unauthorized`,
 
 - Timestamps are UTC RFC3339Nano strings with trailing fractional zeros trimmed
   (Go `time.Time.MarshalJSON`); store fixed-width stamps are never exposed raw.
-- `Run` omits `model`/`skill_ids`/`budget_microcredits` when empty/zero, omits
+- `Run` carries `message_id` (the user message it was dispatched for), omits `model`/`skill_ids`/`budget_microcredits` when empty/zero, omits
   `error` unless code/message is set, omits `started_at`/`completed_at` when
   null; it never embeds events or control-lease fields.
 - `ApprovalView` = `{id, run_id, tool_name, call_id, status, summary?, requested_at, decided_at?}`
