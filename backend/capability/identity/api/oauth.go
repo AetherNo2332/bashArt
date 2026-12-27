@@ -57,6 +57,7 @@ type Provider struct {
 }
 
 // OAuthBegin starts a federated login.
+// seam: identity/oauth / 联邦登录发起端口入参（handler 构造），不出 wire
 type OAuthBegin struct {
 	Provider        string
 	ReauthUserID    string
@@ -74,6 +75,7 @@ type AuthURL struct {
 
 // OAuthComplete finishes a federated login. Fingerprint is the request evidence
 // recorded on the resulting OAuth login event.
+// seam: identity/oauth / 联邦登录完成端口入参（handler 构造），不出 wire
 type OAuthComplete struct {
 	Provider    string
 	Code        string

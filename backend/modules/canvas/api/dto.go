@@ -26,6 +26,7 @@ type CanvasCreated struct {
 
 // Snapshot 是 Store.Snapshot 的返回值：一块画布的一致读。
 // 它是行级中性形状——字符串路径 + json.RawMessage 值，不含节点语义。
+// seam: canvas/store / Store.Snapshot 一致读返回值，内部形状
 type Snapshot struct {
 	Canvas CanvasRecord
 	// Nodes 含已软删的节点行（Deleted=true），由调用方决定如何用。
@@ -35,6 +36,7 @@ type Snapshot struct {
 }
 
 // CanvasRecord 是画布行。
+// seam: canvas/store / 画布行（OwnerScope/Revision），内部形状
 type CanvasRecord struct {
 	ID string
 	// OwnerScope 是归属范围，由 Authorizer 判定用（canvas 不自己比对 owner）。
@@ -44,6 +46,7 @@ type CanvasRecord struct {
 }
 
 // NodeRecord 是节点身份行。节点类型不可变，版本随字段变更单调递增。
+// seam: canvas/store / 节点身份行，内部形状
 type NodeRecord struct {
 	ID      string
 	Type    string
@@ -52,6 +55,7 @@ type NodeRecord struct {
 }
 
 // FieldRecord 是一条字段行——画布内容的唯一真源。
+// seam: canvas/store / 字段行（画布内容唯一真源），内部形状
 type FieldRecord struct {
 	NodeID  string
 	Path    string
@@ -60,6 +64,7 @@ type FieldRecord struct {
 }
 
 // Tx 是一次写事务的全部输入。写核负责语义，Store 只负责原子应用。
+// seam: canvas/write / 一次写事务输入，Store 原子应用
 type Tx struct {
 	CanvasID string
 	OpID     string
@@ -77,6 +82,7 @@ type Tx struct {
 }
 
 // NodeWrite 是一条节点行变更。新建时 Version=1；软删时 Deleted=true 且 Version 递增。
+// seam: canvas/write / 节点行变更，内部形状
 type NodeWrite struct {
 	ID      string
 	Type    string
@@ -85,6 +91,7 @@ type NodeWrite struct {
 }
 
 // FieldMutation 是一条字段行变更。Unset=true 时删除该行，Value 忽略。
+// seam: canvas/write / 字段行变更（unset 删行），内部形状
 type FieldMutation struct {
 	NodeID  string
 	Path    string
@@ -94,6 +101,7 @@ type FieldMutation struct {
 }
 
 // CommandRecord 是一条已记录命令，用于幂等判定与重放原回执。
+// seam: canvas/store / 已记录命令（幂等/重放回执），内部形状
 type CommandRecord struct {
 	Revision int64
 	BodyHash string

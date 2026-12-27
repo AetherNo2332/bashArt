@@ -16,6 +16,7 @@ import (
 // (the session reply is projected onto a response envelope at the surface), so
 // it carries no json tags and is excluded from the generated TypeScript
 // contract. The plaintext token and token hash are internal-only.
+// seam: identity/session / 服务端会话内部存储模型（含明文 token/hash），严禁出 wire
 type Session struct {
 	ID                string
 	UserID            string

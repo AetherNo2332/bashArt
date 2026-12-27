@@ -24,6 +24,7 @@ const (
 // UserActivityQuery selects the activity metric projection. TrendDays is the
 // number of recent natural days the trend series covers; 0 means
 // ActivityTrendDaysDefault.
+// seam: identity/activity / ActivityMetricsReader 端口查询参数（handler 由 query 构造），不出 wire
 type UserActivityQuery struct {
 	TrendDays int
 }

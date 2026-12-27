@@ -8,6 +8,7 @@ package api
 // hardcodes a registration or login policy fact. RequireVerification implies
 // RequireEmail (a verify_email code is bound to the address); a nil policy
 // source fails closed to both true.
+// seam: identity/registration / 注册策略源注入事实，不出 wire
 type RegistrationPolicy struct {
 	RequireEmail        bool
 	RequireVerification bool

@@ -11,6 +11,7 @@ import (
 // onto its own rows: the account handle, the display name and the account
 // address (username / email). The full values are the background projection;
 // Masked produces the user-facing redacted form.
+// seam: identity/admin-read / 跨包目录名窄读投影（DirectoryReader.DisplayNames 返回），不出 wire
 type NameProjection struct {
 	UserName    string
 	DisplayName string
