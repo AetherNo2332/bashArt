@@ -309,6 +309,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
                   <div className={cn(isPage && 'w-full')}>
                     <AgentMessageList
                       messages={displayMessages}
+                      skills={skills}
                       onRetryMessage={(message) => {
                         const retry = message.error?.retryText
                         if (retry !== undefined) {

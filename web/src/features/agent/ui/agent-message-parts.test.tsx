@@ -74,6 +74,34 @@ test('无效媒体报价禁用唯一的生成入口，保留跳过', async () =>
   }
 })
 
+test('阅读技能和查看目录使用名称与文件数，实时和历史记录均隐藏回执与文件正文', async () => {
+  const { AgentActivityGroup } = await import('./agent-activity-group')
+  const read = (path: string, offset = 0) =>
+    JSON.stringify({ skill_id: 'private-id', version_id: 'private-version', path, offset, content: 'private-body' })
+  for (const live of [true, false]) {
+    const part = await mount(<AgentActivityGroup reasoning={[]} live={live}
+      skills={[{ id: 'private-id', label: '影视技能合集', description: '', locked: false }]}
+      tools={[
+        { id: '1', toolName: 'skill.file.list', status: 'done', summary: '{"skill_id":"private-id","total_files":193}' },
+        { id: '2', toolName: 'skill.file.read', status: 'done', summary: read('SKILL.md') },
+        { id: '3', toolName: 'skill.file.read', status: 'done', summary: read('skills/ai-film-router/SKILL.md') },
+        { id: '4', toolName: 'skill.file.read', status: 'failed', error: 'not found; 193 files -> skill.file.list' },
+        { id: '5', toolName: 'skill.file.read', status: 'done', summary: '{"skill_id":"private-id"' },
+        { id: '6', toolName: 'skill.file.read', status: 'done', summary: read('references/source.md', 80) },
+      ]} />)
+    try {
+      const trigger = part.host.querySelector('button')
+      expect(trigger?.textContent).toContain('阅读技能')
+      if (!live) await actClick(trigger)
+      const text = part.host.textContent
+      for (const label of ['查看技能目录', '193 个文件', '影视技能合集', 'ai-film-router', '继续阅读', 'references/source.md', '找不到技能文件']) {
+        expect(text).toContain(label)
+      }
+      expect(text).not.toMatch(/private-|skill_id|skill\.file|读取清单/)
+    } finally { await part.cleanup() }
+  }
+})
+
 test('模型查询与报价只显示摘要，结果独立于轨迹折叠状态', async () => {
   const { AgentActivityGroup } = await import('./agent-activity-group')
   const part = await mount(<AgentActivityGroup reasoning={[]} live={false} tools={[

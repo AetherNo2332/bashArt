@@ -7,6 +7,8 @@ import {
   Eye,
   FileText,
   ListTree,
+  BookOpen,
+  FolderOpen,
   PenLine,
   Plus,
   SlidersHorizontal,
@@ -22,6 +24,9 @@ import type { MessageKey } from '@/i18n'
 import { Tag } from '@/shared/ui/tag'
 import {
   CATEGORY_KEY,
+  hasToolPresentation,
+  skillDetail,
+  skillFailureKey,
   workbenchDetail,
   ERROR_DETAIL_LIMIT,
   STATUS_KEY,
@@ -29,7 +34,7 @@ import {
   toolCategory,
   type ToolStatus,
 } from '../model/tool-presentation'
-import type { ToolCallEntry, ToolCategory, ToolNodeAction } from '../model/types'
+import type { SkillSummary, ToolCallEntry, ToolCategory, ToolNodeAction } from '../model/types'
 
 /**
  * 工具调用卡：类别 chip + 摘要 + 状态徽标；节点定位链接、错误折叠、任务 ID 与自动纠正分组。
@@ -55,6 +60,8 @@ const STATUS_ICON_TONE: Record<ToolStatus, 'text-success' | 'text-danger' | 'tex
 }
 
 const CATEGORY_ICON: Record<ToolCategory, LucideIcon> = {
+  skillRead: BookOpen,
+  skillList: FolderOpen,
   models: ListTree,
   quote: Coins,
   progress: ListChecks,
@@ -72,6 +79,7 @@ export { CATEGORY_ICON }
 
 interface AgentToolCardProps {
   call: ToolCallEntry
+  skills?: readonly SkillSummary[]
   onFocusNode?: (nodeId: string) => void
   /** 操作聚合段内的只读条目：隐藏状态列与状态徽标（与上游 operation-list 口径一致）。 */
   readOnly?: boolean
@@ -92,7 +100,7 @@ function ActionLink({ action, disabled, onFocus }: { action: ToolNodeAction; dis
   )
 }
 
-export function AgentToolCard({ call, onFocusNode, readOnly = false }: AgentToolCardProps) {
+export function AgentToolCard({ call, skills, onFocusNode, readOnly = false }: AgentToolCardProps) {
   const t = useT()
   const [expanded, setExpanded] = useState(false)
   const category = toolCategory(call)
@@ -103,20 +111,27 @@ export function AgentToolCard({ call, onFocusNode, readOnly = false }: AgentTool
   const visibleActions = listed ? actions.slice(0, 1) : actions
   const restActions = listed ? actions.slice(1) : []
   const longError = Boolean(call.error && call.error.length > ERROR_DETAIL_LIMIT)
-  if (call.toolName.startsWith('workbench.')) {
+  if (hasToolPresentation(call)) {
     const submitting = (category === 'imageGeneration' || category === 'videoGeneration') && call.status === 'running'
-    const detail = workbenchDetail(call)
+    const isSkill = category === 'skillRead' || category === 'skillList'
+    const skill = isSkill ? skillDetail(call, skills) : undefined
+    const detail = isSkill ? undefined : workbenchDetail(call)
+    const failureKey = isSkill ? skillFailureKey(call) : undefined
     return (
       <TaskItem className="flex flex-wrap items-center gap-2 py-1 text-caption">
         <CategoryIcon className="size-4" />
-        <span className="text-fg">{t(CATEGORY_KEY[category] as MessageKey)}</span>
+        <span className="text-fg">{t(skill?.continuation ? 'agent.activity.skillContinue' : CATEGORY_KEY[category] as MessageKey)}</span>
+        {skill?.target && <span className="min-w-0 truncate" title={skill.target}>{skill.target}</span>}
+        {skill?.count !== undefined && <span>{t('agent.activity.skillFiles', { n: skill.count })}</span>}
         {detail?.kind === 'count' && <span>{t('agent.activity.matches', { n: detail.value })}</span>}
         {detail?.kind === 'price' && <span>{t('agent.approval.generation.microcredits', { n: detail.value.toLocaleString() })}</span>}
         {detail?.kind === 'progress' && <span>{detail.value}%</span>}
-        <span className="ml-auto inline-flex items-center gap-1">
-          <StatusIcon className={`size-3.5 ${STATUS_ICON_TONE[call.status]}`} />
-          {t(submitting ? 'agent.message.tool.status.pending' : call.status === 'rejected' ? 'agent.activity.skip' : STATUS_KEY[call.status] as MessageKey)}
-        </span>
+        {(!isSkill || call.status !== 'done') && (
+          <span className="ml-auto inline-flex items-center gap-1">
+            <StatusIcon className={`size-3.5 ${STATUS_ICON_TONE[call.status]}`} />
+            {t(failureKey ?? (submitting ? 'agent.message.tool.status.pending' : call.status === 'rejected' ? 'agent.activity.skip' : STATUS_KEY[call.status] as MessageKey))}
+          </span>
+        )}
       </TaskItem>
     )
   }

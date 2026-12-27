@@ -1,4 +1,4 @@
-import type { ToolCallEntry, ToolCategory } from './types'
+import type { SkillSummary, ToolCallEntry, ToolCategory } from './types'
 
 /**
  * 工具卡片呈现投影：类别 / 状态文案映射，纯函数。
@@ -6,6 +6,8 @@ import type { ToolCallEntry, ToolCategory } from './types'
  */
 
 const CATEGORY_BY_NAME: ReadonlyArray<readonly [RegExp, ToolCategory]> = [
+  [/^skill\.file\.read$/, 'skillRead'],
+  [/^skill\.file\.list$/, 'skillList'],
   [/^workbench\.generation\.models$/, 'models'],
   [/^workbench\.generation\.quote$/, 'quote'],
   [/^workbench\.generation\.status$/, 'progress'],
@@ -28,6 +30,8 @@ export function toolCategory(call: ToolCallEntry): ToolCategory {
 }
 
 export const CATEGORY_KEY: Record<ToolCategory, string> = {
+  skillRead: 'agent.activity.skillRead',
+  skillList: 'agent.activity.skillList',
   models: 'agent.activity.models',
   quote: 'agent.activity.quote',
   progress: 'agent.activity.progress',
@@ -84,4 +88,39 @@ export function workbenchDetail(call: ToolCallEntry) {
   } catch {
     // Historical text-only summaries still show the localized operation and status.
   }
+}
+
+export function hasToolPresentation(call: ToolCallEntry): boolean {
+  return call.toolName.startsWith('workbench.') || call.toolName === 'skill.file.read' || call.toolName === 'skill.file.list'
+}
+
+/** 技能回执包含文件正文与版本信息。只投影可见的名称、相对路径和目录计数。 */
+export function skillDetail(call: ToolCallEntry, skills: readonly SkillSummary[] = []) {
+  if (call.status !== 'done' || !call.summary) return
+  try {
+    const row = JSON.parse(call.summary)
+    if (!row || typeof row.skill_id !== 'string') return
+    const label = skills.find(skill => skill.id === row.skill_id)?.label.trim()
+    const name = label && label !== row.skill_id ? label : ''
+    if (call.toolName === 'skill.file.list') {
+      return {
+        target: [name, typeof row.prefix === 'string' && row.prefix].filter(Boolean).join(' / '),
+        count: Number.isSafeInteger(row.total_files) && row.total_files >= 0 ? Number(row.total_files) : undefined,
+      }
+    }
+    if (call.toolName !== 'skill.file.read' || typeof row.path !== 'string') return
+    const path = row.path.trim()
+    const entry = /^(?:.*\/)?([^/]+)\/SKILL\.md$/i.exec(path)
+    const target = entry?.[1] || (/^SKILL\.md$/i.test(path) ? name || path : path)
+    return { target, continuation: Number.isSafeInteger(row.offset) && row.offset > 0 }
+  } catch {
+    // 早期或截断的回执只展示动作与状态。
+  }
+}
+
+export function skillFailureKey(call: ToolCallEntry) {
+  if (call.status !== 'failed') return
+  const error = call.error ?? call.summary ?? ''
+  if (error.includes('budget exhausted')) return 'agent.activity.skillLimit'
+  if (error.includes('not found;')) return 'agent.activity.skillMissing'
 }

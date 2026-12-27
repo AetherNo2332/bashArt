@@ -13,8 +13,8 @@ import {
   summarizeToolCategories,
 } from '../model/activity-summary'
 import { reasoningPreview } from '../model/reasoning-preview'
-import { CATEGORY_KEY, toolCategory } from '../model/tool-presentation'
-import type { ReasoningEntry, ToolCallEntry } from '../model/types'
+import { CATEGORY_KEY, hasToolPresentation, toolCategory } from '../model/tool-presentation'
+import type { ReasoningEntry, SkillSummary, ToolCallEntry } from '../model/types'
 import type { AgentMediaTaskPort } from '../api/ports'
 import { AgentToolCard, CATEGORY_ICON } from './agent-tool-card'
 
@@ -36,6 +36,7 @@ export interface AgentActivityGroupProps {
   completedAt?: number
   createdAt?: number
   onFocusNode?: (nodeId: string) => void
+  skills?: readonly SkillSummary[]
   mediaTasks?: AgentMediaTaskPort
 }
 
@@ -61,6 +62,7 @@ export function AgentActivityGroup({
   completedAt,
   createdAt,
   onFocusNode,
+  skills,
   mediaTasks,
 }: AgentActivityGroupProps) {
   const t = useT()
@@ -108,7 +110,7 @@ export function AgentActivityGroup({
     .join(t('agent.message.activity.listSeparator'))
 
   const preview = reasoningPreview(reasoning)
-  const liveToolLine = lastTool?.toolName.startsWith('workbench.')
+  const liveToolLine = lastTool && hasToolPresentation(lastTool)
     ? t(CATEGORY_KEY[toolCategory(lastTool)] as MessageKey)
     : latestToolSummary(tools)
 
@@ -231,7 +233,7 @@ export function AgentActivityGroup({
                     className="animate-agent-rise"
                     style={{ animationDelay: `${Math.min(index, 3) * 30}ms` }}
                   >
-                    <AgentToolCard call={tool} onFocusNode={onFocusNode} readOnly />
+                    <AgentToolCard call={tool} skills={skills} onFocusNode={onFocusNode} readOnly />
                   </div>
                 ))}
               </div>
