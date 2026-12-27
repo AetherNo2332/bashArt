@@ -321,7 +321,7 @@
       }
     },
     {
-      "description": "按类型查可用模型和规格，model 传 code。直接查询，已有结果可复用。规格不匹配时停下，用一句话说明实际可选范围，保留用户原要求。",
+      "description": "按类型选模型，已知分辨率或视频秒数就传入筛选。models 的键是 model 参数，seconds 是可选秒数或范围。复用已知结果。无匹配时说明限制，停止提交。",
       "name": "workbench.generation.models",
       "version": 1,
       "input_schema": {
@@ -337,6 +337,14 @@
               "image",
               "video"
             ]
+          },
+          "resolution": {
+            "type": "string",
+            "minLength": 1
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "minimum": 1
           }
         }
       },

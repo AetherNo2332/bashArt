@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
+	"slices"
 	"strings"
 
 	"bashart/backend/foundation/toolapi"
@@ -80,7 +82,7 @@ func (p *Provider) Tools() []toolapi.Spec {
 		return toolapi.Spec{Name: toolapi.Name(n), Description: description, Version: 1, Surfaces: []string{"agent"}, Scopes: []string{"home"}, InputSchema: generationSchema(kind), Write: true, Approval: toolapi.ApprovalAlways, Cost: toolapi.CostHint{Unit: "task", Note: "price shown in approval preview"}}
 	}
 	return []toolapi.Spec{
-		read(ToolModels, "按类型查可用模型和规格，model 传 code。直接查询，已有结果可复用。规格不匹配时停下，用一句话说明实际可选范围，保留用户原要求。", `{"type":"object","additionalProperties":false,"required":["kind"],"properties":{"kind":{"type":"string","enum":["image","video"]}}}`),
+		read(ToolModels, "按类型选模型，已知分辨率或视频秒数就传入筛选。models 的键是 model 参数，seconds 是可选秒数或范围。复用已知结果。无匹配时说明限制，停止提交。", `{"type":"object","additionalProperties":false,"required":["kind"],"properties":{"kind":{"type":"string","enum":["image","video"]},"resolution":{"type":"string","minLength":1},"duration_seconds":{"type":"integer","minimum":1}}}`),
 		read(ToolQuote, "仅用于用户询价。使用可用模型 code 和分辨率，视频必填 duration_seconds，图片不填。简短回答规格和 amount_microcredits 原值（微积分），无需换算。只询价时到此停止。", string(generationSchema(""))),
 		write(ToolImage, "图"),
 		write(ToolVideo, "视频"),
@@ -96,6 +98,55 @@ type args struct {
 	DurationSeconds int    `json:"duration_seconds,omitempty"`
 }
 
+type modelQuery struct {
+	Kind       string `json:"kind"`
+	Resolution string `json:"resolution"`
+	Duration   *int   `json:"duration_seconds"`
+}
+
+func (a modelQuery) menu(models []workbenchapi.AgentModel) map[string]any {
+	choices := make(map[string]workbenchapi.AgentModel)
+	for _, m := range models {
+		if a.Duration != nil && !acceptsDuration(m.Seconds, *a.Duration) {
+			continue
+		}
+		if r := strings.TrimSpace(a.Resolution); r != "" {
+			i := slices.IndexFunc(m.Resolutions, func(name string) bool { return strings.EqualFold(name, r) })
+			if i < 0 {
+				continue
+			}
+			m.Resolutions = m.Resolutions[i : i+1]
+		}
+		choices[m.Code] = m
+	}
+	out := map[string]any{"models": choices}
+	if len(choices) == 0 {
+		out["reason"] = "no matching model"
+		if len(models) == 0 {
+			out["reason"] = "no text-to-" + a.Kind + " model"
+		}
+	}
+	return out
+}
+
+func acceptsDuration(s *workbenchapi.AgentSeconds, n int) bool {
+	if s == nil {
+		return false
+	}
+	if len(s.Values) > 0 {
+		return slices.Contains(s.Values, n)
+	}
+	v := float64(n)
+	if (s.Min != nil && v < *s.Min) || (s.Max != nil && v > *s.Max) {
+		return false
+	}
+	if s.Step != nil && *s.Step > 0 && s.Min != nil {
+		steps := (v - *s.Min) / *s.Step
+		return math.Abs(steps-math.Round(steps)) <= 1e-9
+	}
+	return true
+}
+
 func decode(raw json.RawMessage, dst any) error {
 	if len(raw) == 0 {
 		return errors.New("args are required")
@@ -103,7 +154,7 @@ func decode(raw json.RawMessage, dst any) error {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	if e := d.Decode(dst); e != nil {
-		return e
+		return errors.New("invalid tool arguments")
 	}
 	var extra any
 	if e := d.Decode(&extra); e != io.EOF {
@@ -143,6 +194,9 @@ func parseArgs(raw json.RawMessage, kind string) (args, error) {
 	}
 	if kind == "" {
 		kind = strings.ToLower(strings.TrimSpace(a.Kind))
+		if kind != "image" && kind != "video" {
+			return args{}, errors.New("kind must be image or video")
+		}
 	} else if a.Kind != "" {
 		return args{}, errors.New("generation kind is fixed by the tool")
 	}
@@ -192,9 +246,7 @@ func (p *Provider) Invoke(ctx context.Context, c toolapi.Call) (toolapi.Result, 
 	var payload any
 	switch string(c.Name) {
 	case ToolModels:
-		var a struct {
-			Kind string `json:"kind"`
-		}
+		var a modelQuery
 		if e = decode(c.Args, &a); e != nil {
 			return toolapi.Result{}, invalid(e)
 		}
@@ -202,20 +254,20 @@ func (p *Provider) Invoke(ctx context.Context, c toolapi.Call) (toolapi.Result, 
 		if a.Kind != "image" && a.Kind != "video" {
 			return toolapi.Result{}, invalid(errors.New("kind must be image or video"))
 		}
+		if a.Duration != nil && (a.Kind != "video" || *a.Duration < 1) {
+			return toolapi.Result{}, invalid(errors.New("duration_seconds: positive video seconds only"))
+		}
 		v, x := p.deps.Workbench.AgentModels(ctx, a.Kind)
 		if x != nil {
 			return toolapi.Result{}, classify(x)
 		}
-		payload = map[string]any{"kind": a.Kind, "models": v}
+		payload = a.menu(v)
 	case ToolQuote:
 		a, e := parseArgs(c.Args, "")
 		if e != nil {
 			return toolapi.Result{}, invalid(e)
 		}
 		k := strings.ToLower(strings.TrimSpace(a.Kind))
-		if k != "image" && k != "video" {
-			return toolapi.Result{}, invalid(errors.New("kind must be image or video"))
-		}
 		v, x := p.deps.Workbench.AgentQuote(ctx, pr, req(k, a, 0))
 		if x != nil {
 			return toolapi.Result{}, classify(x)
@@ -254,7 +306,7 @@ func (p *Provider) Invoke(ctx context.Context, c toolapi.Call) (toolapi.Result, 
 		if x != nil {
 			return toolapi.Result{}, classify(x)
 		}
-		payload = map[string]any{"task_id": v.TaskID, "status": v.Status, "stage": v.Stage, "progress": v.Progress, "billing_status": v.BillingStatus}
+		payload = map[string]any{"status": v.Status, "progress": v.Progress, "billing_status": v.BillingStatus}
 	default:
 		return toolapi.Result{}, invalid(errors.New("unknown workbench agent tool"))
 	}
@@ -266,15 +318,13 @@ func (p *Provider) Invoke(ctx context.Context, c toolapi.Call) (toolapi.Result, 
 }
 func invalid(e error) error { return &toolapi.Error{Class: toolapi.ErrInvalid, Message: e.Error()} }
 func classify(e error) error {
-	var t *toolapi.Error
-	if errors.As(e, &t) {
-		return e
-	}
 	switch {
 	case errors.Is(e, workbenchapi.ErrInvalid):
-		return &toolapi.Error{Class: toolapi.ErrInvalid, Message: "invalid generation parameters"}
+		return &toolapi.Error{Class: toolapi.ErrInvalid, Message: "invalid settings; check generation.models"}
 	case errors.Is(e, workbenchapi.ErrChargeLimitExceeded):
 		return &toolapi.Error{Class: toolapi.ErrDenied, Message: "charge limit exceeded or insufficient credits"}
+	case errors.Is(e, workbenchapi.ErrConflict):
+		return &toolapi.Error{Class: toolapi.ErrDenied, Message: "task conflict or active limit"}
 	case errors.Is(e, workbenchapi.ErrDenied), errors.Is(e, workbenchapi.ErrNotFound):
 		return &toolapi.Error{Class: toolapi.ErrDenied, Message: "generation or task unavailable"}
 	default:

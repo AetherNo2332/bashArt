@@ -9,6 +9,7 @@ import (
 	"math"
 	"math/big"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -368,7 +369,7 @@ func (a *workbenchTasksAdapter) Quote(ctx context.Context, principal workbenchap
 	if err != nil {
 		return workbenchapi.AgentQuote{}, mapTaskToWorkbenchError(err)
 	}
-	return workbenchapi.AgentQuote{AmountMicrocredits: quote.AmountMicrocredits, MultiplierBPS: quote.MultiplierBPS, Lines: quote.Lines}, nil
+	return workbenchapi.AgentQuote{AmountMicrocredits: quote.AmountMicrocredits}, nil
 }
 
 type workbenchAgentModelDirectory struct{ logical logicalmodelapi.Directory }
@@ -391,17 +392,45 @@ func (d workbenchAgentModelDirectory) Models(ctx context.Context, kind string) (
 		if err := json.Unmarshal([]byte(revision.CapabilitySpecJSON), &profile); err != nil || profile.Capability != kind {
 			continue
 		}
-		item := workbenchapi.AgentModel{ID: model.ID, Code: model.Code, Name: model.Name, Capability: profile.Capability,
-			Operations: append([]string(nil), profile.Operations...)}
+		if !slices.Contains(profile.Operations, "text_to_"+kind) || len(profile.Resolutions) == 0 {
+			continue
+		}
+		needsReference := false
+		for _, input := range profile.Inputs {
+			if input.Min > 0 {
+				needsReference = true
+				break
+			}
+		}
+		if needsReference {
+			continue
+		}
+		item := workbenchapi.AgentModel{Code: model.Code}
+		if !strings.EqualFold(model.Name, model.Code) {
+			item.Name = model.Name
+		}
 		for _, resolution := range profile.Resolutions {
 			item.Resolutions = append(item.Resolutions, resolution.Name)
 		}
-		if seconds, ok := profile.Options["videoSeconds"]; ok {
-			if seconds.Min != nil {
-				item.DurationSecondsMin = int(*seconds.Min)
+		if kind == "video" {
+			seconds, ok := profile.Options["videoSeconds"]
+			if !ok {
+				continue
 			}
-			if seconds.Max != nil {
-				item.DurationSecondsMax = int(*seconds.Max)
+			item.Seconds = &workbenchapi.AgentSeconds{Min: seconds.Min, Max: seconds.Max, Step: seconds.Step}
+			if len(seconds.Values) > 0 {
+				item.Seconds = &workbenchapi.AgentSeconds{}
+				for _, v := range seconds.Values {
+					n, err := strconv.Atoi(fmt.Sprint(v))
+					if err == nil && n > 0 {
+						item.Seconds.Values = append(item.Seconds.Values, n)
+					}
+				}
+				if len(item.Seconds.Values) == 0 {
+					continue
+				}
+			} else if seconds.Step != nil && *seconds.Step == 1 && seconds.Min != nil && math.Trunc(*seconds.Min) == *seconds.Min {
+				item.Seconds.Step = nil
 			}
 		}
 		result = append(result, item)

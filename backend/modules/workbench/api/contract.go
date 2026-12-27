@@ -27,21 +27,23 @@ type Service interface {
 
 // AgentModel is the safe model-directory projection exposed to Home Agent.
 type AgentModel struct {
-	ID                 string   `json:"id"`
-	Code               string   `json:"code"`
-	Name               string   `json:"name"`
-	Capability         string   `json:"capability"`
-	Operations         []string `json:"operations,omitempty"`
-	Resolutions        []string `json:"resolutions,omitempty"`
-	DurationSecondsMin int      `json:"duration_seconds_min,omitempty"`
-	DurationSecondsMax int      `json:"duration_seconds_max,omitempty"`
+	Code        string        `json:"-"`
+	Name        string        `json:"name,omitempty"`
+	Resolutions []string      `json:"resolutions"`
+	Seconds     *AgentSeconds `json:"seconds,omitempty"`
 }
 
-// AgentQuote is the no-side-effect price projection used by Home Agent.
+// AgentSeconds preserves discrete choices or the published duration range.
+type AgentSeconds struct {
+	Values []int    `json:"values,omitempty"`
+	Min    *float64 `json:"min,omitempty"`
+	Max    *float64 `json:"max,omitempty"`
+	Step   *float64 `json:"step,omitempty"`
+}
+
+// AgentQuote exposes only the payable total.
 type AgentQuote struct {
-	AmountMicrocredits int64    `json:"amount_microcredits"`
-	MultiplierBPS      int64    `json:"multiplier_bps"`
-	Lines              []string `json:"lines"`
+	AmountMicrocredits int64 `json:"amount_microcredits"`
 }
 
 // Principal mirrors the resolved identity subject at the domain boundary.
