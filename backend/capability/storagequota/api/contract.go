@@ -36,7 +36,7 @@ const DailyUploadBudgetBytes int64 = 20 << 30
 const ReservationTTL = 90 * time.Minute
 
 // MaxGrantDays caps an issued grant's validity window; zero means permanent.
-const MaxGrantDays int32 = 3650
+const MaxGrantDays int64 = 3650
 
 // DefaultGracePeriodDays is the built-in over-limit grace window (days) when no
 // policy row is configured. It mirrors the legacy hard-coded 7-day window.
@@ -96,7 +96,7 @@ type Grant struct {
 	ProductID      string    `json:"product_id"`
 	ProductName    string    `json:"product_name"`
 	Bytes          int64     `json:"bytes"`
-	DurationDays   int32     `json:"duration_days"`
+	DurationDays   int64     `json:"duration_days"`
 	StartsAt       time.Time `json:"starts_at"`
 	ExpiresAt      time.Time `json:"expires_at"`
 	RevokedAt      time.Time `json:"revoked_at"`
@@ -125,7 +125,7 @@ type IssueGrantRequest struct {
 	ProductID      string
 	ProductName    string
 	Bytes          int64
-	DurationDays   int32
+	DurationDays   int64
 	// StartsAt optionally overrides the grant effective-from instant; the zero
 	// value means "now" at issuance.
 	StartsAt     time.Time

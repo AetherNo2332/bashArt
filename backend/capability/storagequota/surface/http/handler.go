@@ -213,7 +213,7 @@ func (h *Handler) issueGrant(w http.ResponseWriter, r *http.Request, userID stri
 		ProductID      string `json:"product_id"`
 		ProductName    string `json:"product_name"`
 		Bytes          int64  `json:"bytes"`
-		DurationDays   int32  `json:"duration_days"`
+		DurationDays   int64  `json:"duration_days"`
 		Note           string `json:"note"`
 		ReferenceKey   string `json:"reference_key"`
 	}
