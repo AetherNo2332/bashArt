@@ -27,7 +27,6 @@ type (
 	Lease                     = api.Lease
 	Claim                     = api.Claim
 	Completion                = api.Completion
-	Order                     = api.Order
 	ControlPlane              = api.ControlPlane
 	Prepared                  = api.Prepared
 	Draft                     = api.Draft

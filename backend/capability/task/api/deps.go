@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	billingapi "bashart/backend/capability/billing/api"
 	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/tx"
 )
@@ -42,7 +43,7 @@ type preparer interface {
 // never calls then.
 type Orders interface {
 	Reserve(ctx context.Context, request ReserveRequest, then func(tx.Tx) error) (orderID string, wrote bool, err error)
-	Order(ctx context.Context, orderID string) (Order, error)
+	Order(ctx context.Context, orderID string) (billingapi.Order, error)
 	MarkRunning(ctx context.Context, orderID, providerReqID string) error
 	Settle(ctx context.Context, orderID string, usage Usage) error
 }

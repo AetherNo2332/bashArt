@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	billingapi "bashart/backend/capability/billing/api"
 	providerapi "bashart/backend/capability/provider/api"
 	"bashart/backend/capability/task/api"
 	auditmodel "bashart/backend/foundation/audit"
@@ -58,7 +59,7 @@ type decision interface {
 // to learn whether the task's order was refunded. Billing keeps the status
 // fact; the task side never recomputes a price.
 type orderReader interface {
-	Order(ctx context.Context, orderID string) (api.Order, error)
+	Order(ctx context.Context, orderID string) (billingapi.Order, error)
 }
 
 // salvage is the narrow assets seam that re-seals the produced media back into
@@ -521,7 +522,7 @@ func (t *T) AdminQueryUpstreamTask(ctx context.Context, actor string, req api.Me
 	// The order status decides whether a billing decision is required: a
 	// refunded order must carry one explicit decision, a non-refunded order
 	// refuses any decision.
-	var order api.Order
+	var order billingapi.Order
 	if t.order == nil {
 		return api.MediaQueryUpstreamResult{}, errclass.Wrap(errclass.ClassUnavailable, "task.billing", "task recovery: billing order port not wired", api.ErrRecoveryUnavailable)
 	}

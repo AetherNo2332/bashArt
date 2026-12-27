@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/task/api"
 )
 
@@ -26,7 +27,7 @@ type store interface {
 type billing interface {
 	MarkRunning(ctx context.Context, orderID, providerReqID string) error
 	Settle(ctx context.Context, orderID string, usage api.Usage) error
-	Order(ctx context.Context, orderID string) (api.Order, error)
+	Order(ctx context.Context, orderID string) (billingapi.Order, error)
 }
 
 // Deps is the execution facade's complete dependency statement.

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/task/api"
 	"bashart/backend/foundation/identity"
 	"bashart/backend/foundation/tx"
@@ -688,7 +689,7 @@ func (memoryTx) Query(context.Context, string, ...any) (tx.Rows, error) {
 
 type memoryBilling struct {
 	log               *callLog
-	orders            map[string]api.Order
+	orders            map[string]billingapi.Order
 	reserveCalls      int
 	thenCalls         int
 	orderCalls        int
@@ -718,7 +719,7 @@ func (b *memoryBilling) Reserve(ctx context.Context, request api.ReserveRequest,
 		// order/hold and the callback rows roll back together.
 		return "", true, err
 	}
-	b.orders[request.OrderID] = api.Order{
+	b.orders[request.OrderID] = billingapi.Order{
 		ID: request.OrderID, UserID: request.UserID, Capability: request.Capability, Status: "reserved",
 		ReservedMicrocredits: request.Microcredits, ChargeLimitSet: request.ChargeLimitSet,
 		ChargeLimitMicrocredits: request.ChargeLimitMicrocredits,
@@ -726,12 +727,12 @@ func (b *memoryBilling) Reserve(ctx context.Context, request api.ReserveRequest,
 	return request.OrderID, true, nil
 }
 
-func (b *memoryBilling) Order(_ context.Context, orderID string) (api.Order, error) {
+func (b *memoryBilling) Order(_ context.Context, orderID string) (billingapi.Order, error) {
 	b.log.add("order")
 	b.orderCalls++
 	order, ok := b.orders[orderID]
 	if !ok {
-		return api.Order{}, errors.New("missing order")
+		return billingapi.Order{}, errors.New("missing order")
 	}
 	return order, nil
 }
@@ -779,7 +780,7 @@ func newFixture() *fixture {
 	store := newMemoryStore(log)
 	auth := &memoryAuthorizer{log: log, now: now}
 	prep := &memoryPreparer{log: log}
-	billing := &memoryBilling{log: log, orders: map[string]api.Order{}}
+	billing := &memoryBilling{log: log, orders: map[string]billingapi.Order{}}
 	wake := &memoryWake{log: log}
 	f := &fixture{now: now, log: log, store: store, auth: auth, preparer: prep, billing: billing, wake: wake}
 	seq := 0
@@ -1098,7 +1099,7 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f.billing.orders[handle.OrderID] = api.Order{ID: handle.OrderID, UserID: "user-1", Status: "settled",
+		f.billing.orders[handle.OrderID] = billingapi.Order{ID: handle.OrderID, UserID: "user-1", Status: "settled",
 			ReservedMicrocredits: 1000, ActualMicrocredits: 900, RefundedMicrocredits: 50}
 		snap, err := svc.Snapshot(ctx, principal(), handle.TaskID)
 		if err != nil {

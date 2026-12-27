@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"strings"
 
+	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/task/api"
 )
 
@@ -22,7 +23,7 @@ type store interface {
 }
 
 type billing interface {
-	Order(ctx context.Context, orderID string) (api.Order, error)
+	Order(ctx context.Context, orderID string) (billingapi.Order, error)
 }
 
 type snapshots interface {

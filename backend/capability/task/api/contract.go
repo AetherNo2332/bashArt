@@ -550,21 +550,6 @@ type Draft struct {
 	Now         time.Time
 }
 
-// Order is the billing evidence the task capability needs. Amounts are
-// microcredits already validated at billing's boundary.
-type Order struct {
-	ID                      string
-	UserID                  string
-	Capability              string
-	Status                  string
-	ReservedMicrocredits    int64
-	ActualMicrocredits      int64
-	RefundedMicrocredits    int64
-	ProviderReqID           string
-	ChargeLimitSet          bool
-	ChargeLimitMicrocredits int64
-}
-
 // AdminTaskQuery is the administrator's read filter over one user's tasks.
 type AdminTaskQuery struct {
 	Status   string

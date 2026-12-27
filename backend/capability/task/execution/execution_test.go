@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/task/api"
 )
 
@@ -51,7 +52,7 @@ type fakeBilling struct {
 	settleErr        error
 	lastOrderID      string
 	lastUsage        api.Usage
-	order            api.Order
+	order            billingapi.Order
 	orderErr         error
 }
 
@@ -63,7 +64,7 @@ func (b *fakeBilling) Settle(_ context.Context, orderID string, usage api.Usage)
 	return b.settleErr
 }
 
-func (b *fakeBilling) Order(context.Context, string) (api.Order, error) {
+func (b *fakeBilling) Order(context.Context, string) (billingapi.Order, error) {
 	return b.order, b.orderErr
 }
 
@@ -271,7 +272,7 @@ func TestClaimScoped_RequiresScopeConsumer(t *testing.T) {
 func TestApply_CompleteConvergesWhenOrderAlreadySettled(t *testing.T) {
 	svc, store, billing, _ := execFixture()
 	billing.settleErr = errors.New("order: already settled at 900; refusing a different actual 1000")
-	billing.order = api.Order{ID: "order-1", Status: "settled"}
+	billing.order = billingapi.Order{ID: "order-1", Status: "settled"}
 	err := svc.Apply(context.Background(), Command{
 		Kind: "complete", TaskID: "task-1", WorkerID: "worker-1",
 		Completion: api.Completion{Status: "succeeded", Usage: api.Usage{OutputTokens: 7}},
@@ -291,7 +292,7 @@ func TestApply_CompleteKeepsSettleErrorWhenOrderIsNotSettled(t *testing.T) {
 	svc, store, billing, _ := execFixture()
 	boom := errors.New("billing store unavailable")
 	billing.settleErr = boom
-	billing.order = api.Order{ID: "order-1", Status: "running"}
+	billing.order = billingapi.Order{ID: "order-1", Status: "running"}
 	err := svc.Apply(context.Background(), Command{
 		Kind: "complete", TaskID: "task-1", WorkerID: "worker-1",
 		Completion: api.Completion{Status: "succeeded"},

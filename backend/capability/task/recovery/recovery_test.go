@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	billingapi "bashart/backend/capability/billing/api"
 	providerapi "bashart/backend/capability/provider/api"
 	"bashart/backend/capability/task/api"
 	auditmodel "bashart/backend/foundation/audit"
@@ -72,11 +73,11 @@ func (a *fakeAudit) Append(_ context.Context, entry auditmodel.Entry) error {
 }
 
 type fakeOrder struct {
-	order api.Order
+	order billingapi.Order
 	err   error
 }
 
-func (o *fakeOrder) Order(_ context.Context, _ string) (api.Order, error) {
+func (o *fakeOrder) Order(_ context.Context, _ string) (billingapi.Order, error) {
 	return o.order, o.err
 }
 
@@ -239,7 +240,7 @@ func newFixture() *fixture {
 		decision: &fakeDecision{},
 		salvage:  &fakeSalvage{},
 		audit:    &fakeAudit{},
-		order:    &fakeOrder{order: api.Order{ID: "order-1", Status: "paid"}},
+		order:    &fakeOrder{order: billingapi.Order{ID: "order-1", Status: "paid"}},
 		upstream: &fakeUpstream{},
 	}
 	svc, err := New(Deps{
@@ -800,7 +801,7 @@ func seedQueryUpstream(fx *fixture, taskID, orderStatus, providerReqID string) {
 		Capability: "video", Operation: "generate", TaskType: "canvas_video",
 		ProviderRequestID: providerReqID, Status: "failed",
 	}
-	fx.order.order = api.Order{ID: "order-1", Status: orderStatus}
+	fx.order.order = billingapi.Order{ID: "order-1", Status: orderStatus}
 }
 
 func upstreamSuccess(mediaURL string) api.UpstreamQueryResult {

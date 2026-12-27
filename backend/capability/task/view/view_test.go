@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/task/api"
 )
 
@@ -41,11 +42,11 @@ func (s *fakeStore) ListTasks(_ context.Context, userID string, query api.TaskLi
 }
 
 type fakeBilling struct {
-	order api.Order
+	order billingapi.Order
 	err   error
 }
 
-func (b *fakeBilling) Order(context.Context, string) (api.Order, error) {
+func (b *fakeBilling) Order(context.Context, string) (billingapi.Order, error) {
 	return b.order, b.err
 }
 
@@ -55,7 +56,7 @@ func viewFixture() (*T, *fakeStore, *fakeBilling) {
 		Billing:   api.Billing{OrderID: "order-1"},
 		Resources: []api.Resource{{ID: "res-1", Kind: "image"}},
 	}}
-	billing := &fakeBilling{order: api.Order{ID: "order-1", UserID: "user-1", Status: "settled",
+	billing := &fakeBilling{order: billingapi.Order{ID: "order-1", UserID: "user-1", Status: "settled",
 		ReservedMicrocredits: 1000, ActualMicrocredits: 900}}
 	svc, err := New(Deps{Store: store, Billing: billing})
 	if err != nil {
