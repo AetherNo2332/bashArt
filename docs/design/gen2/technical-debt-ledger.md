@@ -68,7 +68,7 @@ outputs 字段写入是 LWW 整体覆盖；CAS 只覆盖指针 currentOutputId�
 - `backend/modules/canvas/api/contract.go` 仅注释更新（`BaseVersion` / `ConflictSuperseded` 口径），**契约形状未变**，前端生成物无需跟随。
 - 测试：`write/runtime_test.go` `TestRuntimeOutputsBaselineStaleReportsSuperseded`；`writeback/writeback_test.go` `TestApplyResultOutputsWriteCarriesBaseline`；既有指针 CAS 用例无回归。`go test ./modules/canvas/... -count=1` 全绿。
 
-遗留（未在本次裁定内，不自动扩口）：过期 outputs 仍是 LWW 追加生效（只补事后 superseded 通知，未做「过期即拒绝」硬 CAS 或 read-modify-write 重试）；基线取自回写瞬间快照，未像指针那样在 `BusinessRef` / `SubmissionView` 提交时冻结——如需硬拒绝或跨 task 生命周期冻结，须域负责人另裁。PG live 用例（`pg_live`）未在本机执行（`BASHART_TEST_PG_DSN` 未设）。
+遗留（未在本次裁定内，不自动扩口）：过期 outputs 仍是 LWW 追加生效（只补事后 superseded 通知，未做「过期即拒绝」硬 CAS 或 read-modify-write 重试）；基线取自回写瞬间快照，未像指针那样在 `BusinessRef` / `SubmissionView` 提交时冻结——如需硬拒绝或跨 task 生命周期冻结，须域负责人另裁。PG live 状态：2026-12-19 记录时本机 `BASHART_TEST_PG_DSN` 未设；2026-12-27 起本机 PG 17 + `BASHART_TEST_PG_DSN`（用户级环境变量）已就绪，U-01 已收口（`admin-handoff-2026-12-24.md` §H-USER-01），canvas 涉 SQL 改动按需以 `go test -tags pg_live -p 1` 补跑。
 
 **关联提交**
 

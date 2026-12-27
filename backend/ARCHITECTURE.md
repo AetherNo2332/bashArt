@@ -124,7 +124,7 @@ go test -race -count=1 ./...                               # 全量（含真实 
 - **事务只有一种形状**：`Deps.DB tx.DB`，多语句写一律 `s.db.Atomic(ctx, func(tx tx.Tx) error { ... })`；不暴露 `Begin`/`InTx`/`Commit`/`Rollback`，不嵌套 `Atomic`，`tx.Tx` 不逃出回调。业务 helper 需要事务时接 `tx.Tx`（跨能力回调 `Then`/`AppendTx` 仍收到中性 `tx.Tx`，实为 `*sqldb.Tx`，不得二次 Rebind）。
 - **装配根持有句柄**：`assembly/` 在 `BuildSlice1`/`BuildWorkbench`/`BuildPlatform` 根按配置方言 `sqldb.Open(db, dialect)` 打开并共享句柄给同池 store，错误按 `errclass` 内部错误包装；store 测试夹具用 `sqldb.Open(db, "sqlite")`，`pg_live` 用 `"postgres"`。
 - **能力归属**：capability 规则与表只归对应 `capability/*` 包；`modules/*` 是业务域/消费包，只留本域业务语义与编排，不自造通用 DB/存储抽象、不复制别的 capability 规则；模块自己的 `store/` 只写本域表并遵守同一规则。缺口改对应 capability 包的 `api/` 合同与实现，再由 `assembly/` 注入端口。
-- **当前验证状态（如实登记）**：19 个 store 已全部迁移，SQLite 实库测试、各域 race 测试与 assembly 装配测试通过；**本机未配置 `BASHART_TEST_PG_DSN`，`pg_live` 仅经 `go vet -tags pg_live` 编译验证，PG 实库路径（原生 bool 绑定、`$n` Rebind、`FOR UPDATE`、advisory lock、唯一冲突 SQLSTATE 23505）尚未实跑**，需在有 DSN 环境补验后方可宣告双库验收完成。详见 `docs/build/impl/2026-12-19-foundation-sink/README.md`。
+- **当前验证状态（2026-12-27 更新，U-01 已收口）**：本机 PostgreSQL 17 就绪（`127.0.0.1:5432`，专用测试库 `bashart_slice1_test`），`BASHART_TEST_PG_DSN` 已设为**用户级环境变量**（机器级 / CI 未设，新进程继承）；`pg_live` 用例带 `//go:build pg_live`，常规 `go test` 不会编译它们，按需显式运行：`go test -tags pg_live -p 1 <包> -run '^TestPG_Live' -count=1`（测试会重建 `public` schema，只能指向专用测试库；缺 DSN 时 `t.Fatal`，不静默跳过）。已实测 PASS：`./migrations`（含 00080/00081/00083/00097）、`./capability/feedback/...`、`./capability/storagequota/store`、`./capability/payment/store`（退款例）、`./assembly` 两例；其余包未逐一全量跑，涉 SQL 变更时按需补跑。证据见 `admin-handoff-2026-12-24.md` H-USER-01 与 `Current.md`；2026-12-19 首轮无 DSN 的登记见 `docs/build/impl/2026-12-19-foundation-sink/README.md`（历史记录）。
 
 ## HTTP surface 纯字节层：`foundation/httpx`（2026-12-19，D3）
 
