@@ -511,7 +511,6 @@ describe('capabilities/payment 管理面四轴', () => {
     const adapter = makeAdapter(fetchImpl)
 
     const saved = await adapter.saveChannelConfig('alipay', {
-      channel_id: 'alipay',
       enabled: true,
       close_after_minutes: 30,
       values: { app_id: 'demo', private_key: '' },
@@ -525,7 +524,6 @@ describe('capabilities/payment 管理面四轴', () => {
     expect(calls[0]?.input).toBe('/payment/admin/channels/alipay/config')
     expect(calls[0]?.init.method).toBe('PUT')
     expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
-      channel_id: 'alipay',
       enabled: true,
       close_after_minutes: 30,
       values: { app_id: 'demo', private_key: '' },
@@ -663,7 +661,7 @@ describe('capabilities/payment 管理面四轴', () => {
       },
       {
         call: (adapter) =>
-          adapter.saveChannelConfig('alipay', { channel_id: 'alipay', enabled: true, close_after_minutes: 0, values: {} }),
+          adapter.saveChannelConfig('alipay', { enabled: true, close_after_minutes: 0, values: {} }),
         status: 400,
         code: 'payment.config_invalid',
         kind: 'invalid',

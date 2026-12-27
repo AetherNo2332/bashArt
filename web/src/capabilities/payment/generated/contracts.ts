@@ -50,7 +50,6 @@ export interface ChannelConfigView {
 }
 
 export interface ChannelConfigWrite {
-  channel_id: string
   enabled: boolean
   close_after_minutes: number
   values: Record<string, string>

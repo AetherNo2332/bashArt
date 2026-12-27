@@ -476,7 +476,6 @@ export function createPaymentAdminPorts(
     ): Promise<AdminWriteResult> {
       if (payment.saveChannelConfig === undefined) return UNAVAILABLE_WRITE_RESULT
       const wire: ChannelConfigWrite = {
-        channel_id: channelId,
         enabled: write.enabled,
         close_after_minutes: write.closeAfterMinutes,
         values: write.values,

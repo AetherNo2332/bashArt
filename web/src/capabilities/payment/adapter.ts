@@ -374,11 +374,10 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
     write: ChannelConfigWrite,
     signal?: AbortSignal,
   ): Promise<ChannelConfigView> {
-    // channel_id 由路径段回填（后端 handler.go 同口径忽略 body 内 id），入参填入写体。
-    const body: ChannelConfigWrite = { ...write, channel_id: channelId }
+    // channel_id 只走路径段（后端 handler 以路径回填，body 不携带）；写体仅按 wire 形状下发。
     return putJson<ChannelConfigView>(
       `/payment/admin/channels/${encodeURIComponent(channelId)}/config`,
-      body,
+      write,
       signal,
     )
   }

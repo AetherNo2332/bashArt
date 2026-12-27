@@ -79,8 +79,11 @@ type ChannelConfigView struct {
 // ChannelConfigWrite is an administrator's configuration write. Values is the
 // field-name -> value map; a secret field with an empty string keeps its
 // previously sealed value. CloseAfterMinutes<=0 takes the manifest default.
+// ChannelID is sourced from the route path segment by the HTTP surface, not
+// from the request body; it rides along only on the in-process seam, so the
+// tag "-" keeps it off the wire DTO and the generated frontend shape.
 type ChannelConfigWrite struct {
-	ChannelID         string            `json:"channel_id"`
+	ChannelID         string            `json:"-"`
 	Enabled           bool              `json:"enabled"`
 	CloseAfterMinutes int               `json:"close_after_minutes"`
 	Values            map[string]string `json:"values"`
