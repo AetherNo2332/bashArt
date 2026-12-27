@@ -31,6 +31,7 @@ import type {
   AssetFolderPage as AssetFolderPageWire,
   AssetRepresentation as AssetRepresentationWire,
   AssetVersion as AssetVersionWire,
+  AssetsPolicy as AssetsPolicyWire,
   DeleteResult as DeleteResultWire,
   DeletionJob as AdminDeletionJobWire,
   DeletionJobPage as AdminDeletionJobPageWire,
@@ -75,6 +76,7 @@ export type {
   AssetFolderPageWire,
   AssetRepresentationWire,
   AssetVersionWire,
+  AssetsPolicyWire,
   DeleteResultWire,
   DeletionSummaryWire,
   JobFilterWire,
@@ -165,9 +167,11 @@ export interface AssetsResourceScope {
 }
 
 /**
- * 分片上传会话状态。后端 `ChunkState` 的 `PartSizes` 是分片号 → 字节数的 map 索引，
- * 生成物不导出非字符串键映射，因此该会话状态保留为本包手写投影（seam 镜像），
- * 不进入生成物合同。
+ * 分片上传会话状态（手写 seam 镜像）。后端 `ChunkState.PartSizes` 是分片号 → 字节数的
+ * `Record<number, number>` 索引；tsdeclgen（`backend/scripts/tsdeclgen/**`）当前只支持
+ * string 键 map，不导出非字符串键映射，因此该会话状态不能进生成物合同，保留为本包手写
+ * 投影。扩口点：生成器补齐非 string 键 map 支持后，再把本 seam 切生成物；在此之前不在
+ * 生成物侧手写化或搬运字段。
  */
 export interface AssetsChunkState {
   SessionID: string
