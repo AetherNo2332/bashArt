@@ -1,4 +1,9 @@
 import { describe, expect, test } from 'bun:test'
+import type {
+  OrderPage,
+  ProductPage,
+  ReconcileReport,
+} from '@/capabilities/payment'
 import {
   createUnavailableAdminPorts,
   type AdminPaymentOrderQuery,
@@ -17,25 +22,25 @@ import {
  */
 
 const PAYMENT_ORDER = {
-  ID: 'order-1',
-  UserID: 'u1',
-  ProductID: 'credits-100',
-  ProductName: '100 积分',
-  Provider: 'testpay',
-  ProviderOrderID: 'po-1',
-  TradeNo: 'trade-1',
-  AmountCents: 1000,
-  PaidCents: 1000,
-  Currency: 'CNY',
-  Status: 'paid',
-  CreditedMicrocredits: 100000000,
-  StockReserved: false,
-  IdempotencyKey: 'idem-1',
-  PayURL: '',
-  CreatedAt: '2026-12-18T00:00:00Z',
-  UpdatedAt: '2026-12-18T00:01:00Z',
-  PaidAt: '2026-12-18T00:01:00Z',
-  CreditedAt: '2026-12-18T00:02:00Z',
+  id: 'order-1',
+  user_id: 'u1',
+  product_id: 'credits-100',
+  product_name: '100 积分',
+  provider: 'testpay',
+  provider_order_id: 'po-1',
+  trade_no: 'trade-1',
+  amount_cents: 1000,
+  paid_cents: 1000,
+  currency: 'CNY',
+  status: 'paid',
+  credited_microcredits: 100000000,
+  stock_reserved: false,
+  idempotency_key: 'idem-1',
+  pay_url: '',
+  created_at: '2026-12-18T00:00:00Z',
+  updated_at: '2026-12-18T00:01:00Z',
+  paid_at: '2026-12-18T00:01:00Z',
+  credited_at: '2026-12-18T00:02:00Z',
 }
 
 function makeCapability(overrides: Partial<PaymentAdminCapability> = {}): PaymentAdminCapability {
@@ -50,22 +55,22 @@ function makeCapability(overrides: Partial<PaymentAdminCapability> = {}): Paymen
       return new Blob(['csv'])
     },
     async listOrders() {
-      return { Orders: [], Total: 0, Page: 1, PageSize: 20 }
+      return { orders: [], total: 0, page: 1, page_size: 20 }
     },
     async listReconciliations() {
-      return { Runs: [], Total: 0, Page: 1, PageSize: 20 }
+      return { runs: [], total: 0, page: 1, page_size: 20 }
     },
     async listReconciliationItems() {
-      return { Items: [], Total: 0, Page: 1, PageSize: 20 }
+      return { items: [], total: 0, page: 1, page_size: 20 }
     },
     async runReconciliation(day) {
-      return { Day: day, RunID: 'run-1', Checked: 0, Mismatched: 0, Provider: 'testpay', Items: [] }
+      return { day, run_id: 'run-1', checked: 0, mismatched: 0, provider: 'testpay', items: [] }
     },
     async queryOrder() {
       return PAYMENT_ORDER
     },
     async closeOrder() {
-      return { ...PAYMENT_ORDER, Status: 'closed' }
+      return { ...PAYMENT_ORDER, status: 'closed' }
     },
   }
   return { ...base, ...overrides }
@@ -82,7 +87,7 @@ describe('payment → admin 端口读轴 query 透传', () => {
       makeCapability({
         async listOrders(query, signal) {
           calls.push({ query, signal })
-          return { Orders: [PAYMENT_ORDER], Total: 11, Page: 2, PageSize: 10 }
+          return { orders: [PAYMENT_ORDER], total: 11, page: 2, page_size: 10 }
         },
       }),
     )
@@ -137,7 +142,7 @@ describe('payment → admin 端口读轴 query 透传', () => {
       makeCapability({
         async listOrders(query) {
           queries.push(query)
-          return { Orders: null, Total: 0, Page: 1, PageSize: 30 }
+          return { orders: null, total: 0, page: 1, page_size: 30 } as unknown as OrderPage
         },
       }),
     )
@@ -153,26 +158,26 @@ describe('payment → admin 端口读轴 query 透传', () => {
         async listReconciliations(query) {
           queries.push(query)
           return {
-            Runs: [
+            runs: [
               {
-                ID: 'run-1',
-                Day: '2026-12-17',
-                Status: 'done',
-                Checked: 3,
-                Mismatched: 0,
-                Provider: 'testpay',
-                AttemptCount: 1,
-                StartedAt: '2026-12-18T00:00:00Z',
-                LeaseExpiresAt: '2026-12-18T00:10:00:00Z',
-                FinishedAt: '2026-12-18T00:01:00:00Z',
-                FailureCode: '',
-                FailureSummary: '',
-                CreatedAt: '2026-12-18T00:00:00Z',
+                id: 'run-1',
+                day: '2026-12-17',
+                status: 'done',
+                checked: 3,
+                mismatched: 0,
+                provider: 'testpay',
+                attempt_count: 1,
+                started_at: '2026-12-18T00:00:00Z',
+                lease_expires_at: '2026-12-18T00:10:00:00Z',
+                finished_at: '2026-12-18T00:01:00:00Z',
+                failure_code: '',
+                failure_summary: '',
+                created_at: '2026-12-18T00:00:00Z',
               },
             ],
-            Total: 1,
-            Page: 3,
-            PageSize: 5,
+            total: 1,
+            page: 3,
+            page_size: 5,
           }
         },
       }),
@@ -214,19 +219,19 @@ describe('payment → admin 端口读轴 query 透传', () => {
         async listReconciliationItems(runId, query) {
           calls.push({ runId, query })
           return {
-            Items: [
+            items: [
               {
-                ID: 'item-1',
-                RunID: 'run-1',
-                PaymentOrderID: 'order-1',
-                Kind: 'amount_mismatch',
-                Detail: 'amount diff',
-                CreatedAt: '2026-12-18T00:00:00Z',
+                id: 'item-1',
+                run_id: 'run-1',
+                payment_order_id: 'order-1',
+                kind: 'amount_mismatch',
+                detail: 'amount diff',
+                created_at: '2026-12-18T00:00:00Z',
               },
             ],
-            Total: 1,
-            Page: 2,
-            PageSize: 5,
+            total: 1,
+            page: 2,
+            page_size: 5,
           }
         },
       }),
@@ -330,12 +335,12 @@ describe('payment → admin 写轴：手动对账 / 查单 / 关单', () => {
         async runReconciliation(day, provider, signal) {
           calls.push({ day, provider, signal })
           return {
-            Day: '2026-12-18',
-            RunID: 'run-1',
-            Checked: 6,
-            Mismatched: 1,
-            Provider: 'testpay',
-            Items: ['mismatched|order-1|amount diff'],
+            day: '2026-12-18',
+            run_id: 'run-1',
+            checked: 6,
+            mismatched: 1,
+            provider: 'testpay',
+            items: ['mismatched|order-1|amount diff'],
           }
         },
       }),
@@ -365,12 +370,12 @@ describe('payment → admin 写轴：手动对账 / 查单 / 关单', () => {
         async runReconciliation(day, provider) {
           calls.push({ day, provider })
           return {
-            Day: day,
-            RunID: 'r-9',
-            Checked: 0,
-            Mismatched: 0,
-            Provider: provider ?? '',
-            Items: [],
+            day,
+            run_id: 'r-9',
+            checked: 0,
+            mismatched: 0,
+            provider: provider ?? '',
+            items: [],
           }
         },
       }),
@@ -381,11 +386,18 @@ describe('payment → admin 写轴：手动对账 / 查单 / 关单', () => {
     expect(calls).toEqual([{ day: '2026-12-18', provider: 'stripe' }])
   })
 
-  test('runPaymentReconciliation 空 Items（wire null）归一为空数组', async () => {
+  test('runPaymentReconciliation 空 items（wire null）归一为空数组', async () => {
     const ports = makePorts(
       makeCapability({
         async runReconciliation(day) {
-          return { Day: day, RunID: 'run-2', Checked: 0, Mismatched: 0, Provider: '', Items: null }
+          return {
+            day,
+            run_id: 'run-2',
+            checked: 0,
+            mismatched: 0,
+            provider: '',
+            items: null,
+          } as unknown as ReconcileReport
         },
       }),
     )
@@ -406,7 +418,7 @@ describe('payment → admin 写轴：手动对账 / 查单 / 关单', () => {
         },
         async closeOrder(id, signal) {
           calls.push({ method: 'closeOrder', id, signal })
-          return { ...PAYMENT_ORDER, ID: id, Status: 'closed', PaidCents: 0, StockReserved: false }
+          return { ...PAYMENT_ORDER, id, status: 'closed', paid_cents: 0, stock_reserved: false }
         },
       }),
     )
@@ -524,32 +536,32 @@ describe('payment → admin 写轴：手动对账 / 查单 / 关单', () => {
 
 describe('payment → admin 商品目录读轴', () => {
   const PRODUCT = {
-    ID: 'credits-100',
-    Name: '100 积分',
-    Kind: 'credits',
-    Microcredits: 100000000,
-    PriceCents: 1000,
-    Currency: 'CNY',
-    Stock: 100,
-    Active: true,
-    StorageBytes: 0,
-    StorageDays: 0,
-    DurationMode: 'days',
-    PerUserLimit: 0,
+    id: 'credits-100',
+    name: '100 积分',
+    kind: 'credits',
+    microcredits: 100000000,
+    price_cents: 1000,
+    currency: 'CNY',
+    stock: 100,
+    active: true,
+    storage_bytes: 0,
+    storage_days: 0,
+    duration_mode: 'days',
+    per_user_limit: 0,
   }
   const STORAGE_PRODUCT = {
-    ID: 'storage-10g',
-    Name: '10GB 存储',
-    Kind: 'storage',
-    Microcredits: 0,
-    PriceCents: 500,
-    Currency: 'CNY',
-    Stock: 0,
-    Active: false,
-    StorageBytes: 10 * 1024 ** 3,
-    StorageDays: 30,
-    DurationMode: 'days',
-    PerUserLimit: 1,
+    id: 'storage-10g',
+    name: '10GB 存储',
+    kind: 'storage',
+    microcredits: 0,
+    price_cents: 500,
+    currency: 'CNY',
+    stock: 0,
+    active: false,
+    storage_bytes: 10 * 1024 ** 3,
+    storage_days: 30,
+    duration_mode: 'days',
+    per_user_limit: 1,
   }
 
   test('listPaymentProducts 映射 page/pageSize/keyword/active 并投影商品行', async () => {
@@ -558,7 +570,7 @@ describe('payment → admin 商品目录读轴', () => {
       makeCapability({
         async listProducts(query) {
           calls.push(query)
-          return { Products: [PRODUCT, STORAGE_PRODUCT], Total: 2, Page: 3, PageSize: 20 }
+          return { products: [PRODUCT, STORAGE_PRODUCT], total: 2, page: 3, page_size: 20 }
         },
       }),
     )
@@ -615,13 +627,13 @@ describe('payment → admin 商品目录读轴', () => {
     )
   })
 
-  test('listPaymentProducts 保留 active=false 精确过滤；空查询不下发筛选；null Products 归一为空行', async () => {
+  test('listPaymentProducts 保留 active=false 精确过滤；空查询不下发筛选；null products 归一为空行', async () => {
     const queries: unknown[] = []
     const ports = makePorts(
       makeCapability({
         async listProducts(query) {
           queries.push(query)
-          return { Products: null, Total: 0, Page: 1, PageSize: 30 }
+          return { products: null, total: 0, page: 1, page_size: 30 } as unknown as ProductPage
         },
       }),
     )

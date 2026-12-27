@@ -339,13 +339,11 @@ function draftFromRow(row: AdminRow): AdminPaymentProduct {
     const parsed = Number(value ?? 0)
     return Number.isFinite(parsed) ? parsed : 0
   }
-  const microcredits = row.microcredits
   return {
     id: text(row.id),
     name: text(row.name),
     kind: text(row.kind),
-    microcredits:
-      typeof microcredits === 'number' || typeof microcredits === 'string' ? microcredits : 0,
+    microcredits: num(row.microcredits),
     priceCents: num(row.priceCents),
     currency: text(row.currency),
     stock: num(row.stock),

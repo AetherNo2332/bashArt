@@ -1961,25 +1961,25 @@ describe('mail / announcements 写回执真实化：实体版本来自服务端�
 
 describe('payment → admin 端口翻译', () => {
   const orderRow = {
-    ID: 'order-1',
-    UserID: 'u1',
-    ProductID: 'credits-100',
-    ProductName: '100 积分',
-    Provider: 'testpay',
-    ProviderOrderID: 'po-1',
-    TradeNo: 'trade-1',
-    AmountCents: 1000,
-    PaidCents: 1000,
-    Currency: 'CNY',
-    Status: 'paid',
-    CreditedMicrocredits: 100000000,
-    StockReserved: false,
-    IdempotencyKey: 'idem-1',
-    PayURL: '',
-    CreatedAt: '2026-12-18T00:00:00Z',
-    UpdatedAt: '2026-12-18T00:01:00Z',
-    PaidAt: '2026-12-18T00:01:00Z',
-    CreditedAt: '2026-12-18T00:02:00Z',
+    id: 'order-1',
+    user_id: 'u1',
+    product_id: 'credits-100',
+    product_name: '100 积分',
+    provider: 'testpay',
+    provider_order_id: 'po-1',
+    trade_no: 'trade-1',
+    amount_cents: 1000,
+    paid_cents: 1000,
+    currency: 'CNY',
+    status: 'paid',
+    credited_microcredits: 100000000,
+    stock_reserved: false,
+    idempotency_key: 'idem-1',
+    pay_url: '',
+    created_at: '2026-12-18T00:00:00Z',
+    updated_at: '2026-12-18T00:01:00Z',
+    paid_at: '2026-12-18T00:01:00Z',
+    credited_at: '2026-12-18T00:02:00Z',
   }
 
   function makePayment(blob: Blob, listOrdersError?: unknown, listReconciliationsError?: unknown): PaymentAdminCapability {
@@ -1995,33 +1995,33 @@ describe('payment → admin 端口翻译', () => {
       },
       async listOrders() {
         if (listOrdersError) throw listOrdersError
-        return { Orders: [orderRow], Total: 1, Page: 1, PageSize: 20 }
+        return { orders: [orderRow], total: 1, page: 1, page_size: 20 }
       },
       async listReconciliations() {
         if (listReconciliationsError) throw listReconciliationsError
         return {
-          Runs: [
-            { ID: 'run-1', Day: '2026-12-17', Status: 'done', Checked: 3, Mismatched: 0, Provider: 'testpay', AttemptCount: 1, StartedAt: '2026-12-18T00:00:00Z', LeaseExpiresAt: '2026-12-18T00:10:00:00Z', FinishedAt: '2026-12-18T00:01:00Z', FailureCode: '', FailureSummary: '', CreatedAt: '2026-12-18T00:00:00Z' },
+          runs: [
+            { id: 'run-1', day: '2026-12-17', status: 'done', checked: 3, mismatched: 0, provider: 'testpay', attempt_count: 1, started_at: '2026-12-18T00:00:00Z', lease_expires_at: '2026-12-18T00:10:00:00Z', finished_at: '2026-12-18T00:01:00Z', failure_code: '', failure_summary: '', created_at: '2026-12-18T00:00:00Z' },
           ],
-          Total: 1,
-          Page: 1,
-          PageSize: 20,
+          total: 1,
+          page: 1,
+          page_size: 20,
         }
       },
       async listReconciliationItems() {
-        return { Items: [], Total: 0, Page: 1, PageSize: 20 }
+        return { items: [], total: 0, page: 1, page_size: 20 }
       },
       async runReconciliation(day: string) {
         if (listOrdersError) throw listOrdersError
-        return { Day: day, RunID: 'run-1', Checked: 1, Mismatched: 0, Provider: 'testpay', Items: [] }
+        return { day, run_id: 'run-1', checked: 1, mismatched: 0, provider: 'testpay', items: [] }
       },
       async queryOrder(id: string) {
         if (listOrdersError) throw listOrdersError
-        return { ...orderRow, ID: id }
+        return { ...orderRow, id }
       },
       async closeOrder(id: string) {
         if (listOrdersError) throw listOrdersError
-        return { ...orderRow, ID: id, Status: 'closed' }
+        return { ...orderRow, id, status: 'closed' }
       },
     }
   }

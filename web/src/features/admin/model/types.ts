@@ -832,7 +832,7 @@ export interface AdminPaymentOrderView {
   paidCents: number
   currency: string
   status: string
-  creditedMicrocredits: number | string
+  creditedMicrocredits: number
   stockReserved: boolean
   idempotencyKey: string
   payUrl: string
@@ -1509,14 +1509,14 @@ export interface AdminPaymentChannelCatalog {
   methodsField: string
 }
 
-/** 一个渠道的脱敏当前配置（status: available | disabled | unconfigured）。 */
+/** 一个渠道的脱敏当前配置（status 为后端 plain string 下发，前端不另立窄联合词表）。 */
 export interface AdminPaymentChannelConfig {
   channelId: string
   enabled: boolean
   version: number
   closeAfterMinutes: number
   fields: AdminPaymentChannelField[]
-  status: 'available' | 'disabled' | 'unconfigured'
+  status: string
   updatedAt: string
   updatedBy: string
 }
@@ -1559,7 +1559,7 @@ export interface AdminPaymentProduct {
   id: string
   name: string
   kind: string
-  microcredits: number | string
+  microcredits: number
   priceCents: number
   currency: string
   stock: number
