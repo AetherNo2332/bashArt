@@ -315,7 +315,7 @@ func (m *Module) ReserveUpload(ctx context.Context, req api.UploadRequest) (api.
 	} else if !errors.Is(err, api.ErrNotFound) {
 		return api.Reservation{}, storeError(err)
 	}
-	return m.quota.ReserveUpload(ctx, api.ReserveRequest{
+	return m.quota.ReserveUpload(ctx, api.UploadReserveRequest{
 		UserID:    req.UserID,
 		UploadKey: req.UploadKey,
 		SizeBytes: req.TotalSize,

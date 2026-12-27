@@ -15,5 +15,5 @@ import (
 // quota rule, grant ledger or used counter.
 type QuotaStatus = storagequotaapi.QuotaStatus
 
-// ReserveRequest is the identity and size of one upload being reserved.
-type ReserveRequest = storagequotaapi.ReserveRequest
+// UploadReserveRequest is the identity and size of one upload being reserved.
+type UploadReserveRequest = storagequotaapi.UploadReserveRequest

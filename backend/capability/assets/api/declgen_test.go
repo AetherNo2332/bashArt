@@ -127,7 +127,7 @@ func TestAssetsContractsMappingShapes(t *testing.T) {
 		"export interface UploadRequest {",
 		"export interface ChunkRequest {",
 		"export interface ChunkState {",
-		"export interface ReserveRequest {",
+		"export interface UploadReserveRequest {",
 		"export interface StorageLocation {",
 		"export interface UpsertLocationRequest {",
 		"export interface SalvageRequest {",

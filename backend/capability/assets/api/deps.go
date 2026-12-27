@@ -71,7 +71,7 @@ type StorageQuota interface {
 	Status(ctx context.Context, userID string) (QuotaStatus, error)
 	// ReserveUpload checks quota and records one reservation before bytes move.
 	// It is idempotent on (user_id, upload_key).
-	ReserveUpload(ctx context.Context, req ReserveRequest) (Reservation, error)
+	ReserveUpload(ctx context.Context, req UploadReserveRequest) (Reservation, error)
 	// ReleaseUpload releases the reservation of an upload that will not be
 	// completed (cancel, failure, expiry sweep). Releasing an absent reservation
 	// is a no-op.

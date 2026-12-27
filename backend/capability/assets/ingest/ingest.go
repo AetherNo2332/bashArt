@@ -58,7 +58,7 @@ type resources interface {
 // frees a reservation for a cancelled or failed upload.
 type quota interface {
 	Status(ctx context.Context, userID string) (api.QuotaStatus, error)
-	ReserveUpload(ctx context.Context, req api.ReserveRequest) (api.Reservation, error)
+	ReserveUpload(ctx context.Context, req api.UploadReserveRequest) (api.Reservation, error)
 	CommitUpload(ctx context.Context, userID, uploadKey string, sizeBytes int64) error
 	ReleaseUpload(ctx context.Context, userID, uploadKey string) error
 }
@@ -152,7 +152,7 @@ func New(deps Deps) (*T, error) {
 // idempotent on (user_id, upload_key) and owns the live-reservation accounting,
 // the grant check and the daily-budget check; ingest keeps no second arithmetic.
 func (t *T) admit(ctx context.Context, userID, uploadKey string, size int64) error {
-	_, err := t.quota.ReserveUpload(ctx, api.ReserveRequest{
+	_, err := t.quota.ReserveUpload(ctx, api.UploadReserveRequest{
 		UserID:    userID,
 		UploadKey: uploadKey,
 		SizeBytes: size,

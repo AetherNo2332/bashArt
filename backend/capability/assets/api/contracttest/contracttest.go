@@ -422,7 +422,7 @@ func (f *Fake) Status(_ context.Context, userID string) (api.QuotaStatus, error)
 }
 
 // ReserveUpload records one reservation idempotently on (user_id, upload_key).
-func (f *Fake) ReserveUpload(_ context.Context, req api.ReserveRequest) (api.Reservation, error) {
+func (f *Fake) ReserveUpload(_ context.Context, req api.UploadReserveRequest) (api.Reservation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	key := key(req.UserID, req.UploadKey)
