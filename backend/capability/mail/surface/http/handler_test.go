@@ -54,9 +54,13 @@ func denyAdmin(context.Context, *http.Request) (string, error) { return "", erro
 
 func allowAdmin(context.Context, *http.Request) (string, error) { return "admin", nil }
 
-func newHandler(t *testing.T, ports Ports) *Handler {
+func newHandler(t *testing.T, ports Ports, now ...func() time.Time) *Handler {
 	t.Helper()
-	handler, err := New(Deps{Ports: ports, Authorize: allowAdmin})
+	var clock func() time.Time
+	if len(now) > 0 {
+		clock = now[0]
+	}
+	handler, err := New(Deps{Ports: ports, Authorize: allowAdmin, Now: clock})
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
@@ -226,7 +230,8 @@ func TestSendTestEmail_UnavailableIs503(t *testing.T) {
 
 func TestSendTestEmail_RateLimited(t *testing.T) {
 	ports := &fakePorts{}
-	handler := newHandler(t, ports)
+	fixedNow := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+	handler := newHandler(t, ports, func() time.Time { return fixedNow })
 	for i := 0; i < testLimitPerWindow; i++ {
 		req := httptest.NewRequest(http.MethodPost, "/admin/settings/email/test", strings.NewReader(`{"recipient": "ops@example.com"}`))
 		rec := httptest.NewRecorder()

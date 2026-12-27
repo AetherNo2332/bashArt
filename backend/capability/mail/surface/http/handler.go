@@ -33,9 +33,12 @@ type Ports interface {
 }
 
 // Deps is the surface dependency statement. Authorize rejects non-administrators.
+// Now clocks the non-persisted test-mail rate window; it falls back to the
+// process UTC clock inside New only, never per request.
 type Deps struct {
 	Ports     Ports
 	Authorize func(context.Context, *http.Request) (string, error)
+	Now       func() time.Time
 }
 
 // Handler serves the mail admin routes: config read/write, the test-mail action
@@ -43,6 +46,7 @@ type Deps struct {
 type Handler struct {
 	ports     Ports
 	authorize func(context.Context, *http.Request) (string, error)
+	now       func() time.Time
 	limiter   *limiter
 }
 
@@ -51,7 +55,10 @@ func New(deps Deps) (*Handler, error) {
 	if deps.Ports == nil || deps.Authorize == nil {
 		return nil, errors.New("mail/http: Ports and Authorize are required")
 	}
-	return &Handler{ports: deps.Ports, authorize: deps.Authorize, limiter: newLimiter()}, nil
+	if deps.Now == nil {
+		deps.Now = time.Now().UTC
+	}
+	return &Handler{ports: deps.Ports, authorize: deps.Authorize, now: deps.Now, limiter: newLimiter()}, nil
 }
 
 // ServeHTTP dispatches the mail admin routes.
@@ -102,7 +109,7 @@ func (h *Handler) updateConfig(w http.ResponseWriter, r *http.Request, actor str
 }
 
 func (h *Handler) sendTest(w http.ResponseWriter, r *http.Request, actor string) {
-	if !h.limiter.allow(actor, time.Now()) {
+	if !h.limiter.allow(actor, h.now()) {
 		writeError(w, http.StatusTooManyRequests, "mail.rate_limited", "too many test mails, try again later")
 		return
 	}
