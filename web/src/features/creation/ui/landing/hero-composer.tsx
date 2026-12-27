@@ -152,7 +152,7 @@ export function LandingHero({
                   disabled={!entry.canSend}
                   aria-label={t('creation.home.send')}
                   title={t('creation.home.send')}
-                  className="size-8 shrink-0 rounded-full transition-transform duration-[var(--motion-dur-fast)] ease-out active:scale-90"
+                  className="size-8! min-h-0 min-w-0 shrink-0 rounded-full p-0 transition-transform duration-[var(--motion-dur-fast)] ease-out active:scale-90"
                   onClick={() => {
                     void entry.submit()
                   }}

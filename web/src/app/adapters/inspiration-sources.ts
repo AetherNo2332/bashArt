@@ -190,7 +190,7 @@ function parseText(csv: string) {
     const prompt = String(row[1] ?? '').trim()
     if (!act || !prompt || prompt.length < 40 || prompt.length > 1800) continue
     if (!TEXT_ROLE_ALLOW.some((role) => act.toLowerCase().includes(role.toLowerCase()))) continue
-    const key = act.toLowerCase()
+    const key = slugId(act) || act.toLowerCase()
     if (seen.has(key)) continue
     seen.add(key)
 
@@ -258,15 +258,27 @@ export async function loadInspirationCatalog(): Promise<InspirationCatalog> {
       request('YouMind-OpenLab/awesome-nano-banana-pro-prompts/main/README_zh.md', signal, parseYoumind),
       request('f/awesome-chatgpt-prompts/main/prompts.csv', signal, parseText),
     ])
+    // Keep source order stable while spacing out text cards in the mixed feed.
     const items: InspirationItem[] = []
     const seen = new Set<string>()
-    for (let i = 0; i < Math.max(cases.length, images.length, texts.length); i++) {
-      for (const item of [cases[i], images[i], texts[i]]) {
+    const textGaps = [5, 9, 6, 8, 11]
+    let textIndex = 0
+    let visualCount = 0
+    for (let i = 0; i < Math.max(cases.length, images.length); i++) {
+      for (const item of [cases[i], images[i]]) {
         if (!item || seen.has(item.id)) continue
         seen.add(item.id)
         items.push(item)
+        visualCount++
+        const text = texts[textIndex]
+        if (text && visualCount === textGaps[textIndex % textGaps.length]) {
+          items.push(text)
+          textIndex++
+          visualCount = 0
+        }
       }
     }
+    items.push(...texts.slice(textIndex))
     return { version: 1, generatedAt: new Date().toISOString(), sources: SOURCES, items }
   } finally {
     clearTimeout(timer)

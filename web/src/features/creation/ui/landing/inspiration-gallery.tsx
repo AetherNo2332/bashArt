@@ -13,6 +13,7 @@ import {
 import { INSPIRATION_CATEGORY_META as CATEGORY_META, INSPIRATION_CATEGORY_ORDER } from './inspiration-category-meta'
 import { InspirationDetailDialog } from './inspiration-detail-dialog'
 
+const PAGE_SIZE = 24
 const SKELETON_ITEMS = [0, 1, 2, 3, 4, 5, 6, 7] as const
 
 const CATEGORY_OPTIONS: readonly { value: InspirationCategoryFilter; labelKey: string }[] = [
@@ -24,39 +25,58 @@ const CATEGORY_OPTIONS: readonly { value: InspirationCategoryFilter; labelKey: s
   { value: 'favorites', labelKey: 'creation.inspiration.favoritesTab' },
 ]
 
-const CARD_GRID = 'grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
+const CARD_GRID = 'grid grid-cols-2 auto-rows-[4px] items-start gap-x-3 sm:gap-x-4 md:grid-cols-3 xl:grid-cols-4'
+const SKELETON_SHAPES = ['aspect-[3/4]', 'aspect-[4/5]', 'aspect-square', 'aspect-[2/3]', 'aspect-[5/6]', 'aspect-[3/4]', 'aspect-[4/5]']
+
+// Keep DOM and keyboard order stable. Each card reserves its actual height plus a gutter.
+function measureCard(node: HTMLElement | null) {
+  if (!node) return
+  const observer = new ResizeObserver(([entry]) => {
+    if (!entry) return
+    const height = entry.borderBoxSize?.[0]?.blockSize ?? node.offsetHeight
+    node.style.gridRowEnd = 'span ' + Math.ceil((height + 16) / 4)
+  })
+  observer.observe(node, { box: 'border-box' })
+  return () => observer.disconnect()
+}
 
 function InspirationCard({
   item,
+  index,
   favorited,
   onSelect,
   onToggleFavorite,
   onUsePrompt,
 }: {
   item: InspirationItem
+  index: number
   favorited: boolean
   onSelect: (item: InspirationItem) => void
   onToggleFavorite: (id: string) => void
   onUsePrompt: (prompt: string) => void
 }) {
   const t = useT()
-  const [imgFailed, setImgFailed] = useState(false)
+  const [coverState, setCoverState] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const imgFailed = coverState === 'failed'
   const meta = CATEGORY_META[item.category]
   const Icon = meta.Icon
   const showCover = Boolean(item.coverUrl && !imgFailed)
 
   return (
     <article
+      ref={measureCard}
       data-inspiration-card={item.id}
-      className="group relative flex flex-col overflow-hidden rounded-xl border border-line bg-surface transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:border-line-strong hover:bg-raised"
+      data-appended={index >= PAGE_SIZE || undefined}
+      style={index >= PAGE_SIZE ? { animationDelay: Math.min(index % PAGE_SIZE, 6) * 45 + 'ms' } : undefined}
+      className="group relative [grid-row-end:span_100] flex min-w-0 flex-col overflow-hidden rounded-2xl border border-line bg-surface transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:border-line-strong hover:bg-raised"
     >
       <button
         type="button"
         onClick={() => onSelect(item)}
-        className="flex h-full w-full flex-col text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bc-focus)]"
+        className="flex w-full flex-col text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bc-focus)]"
       >
         <div
-          className="relative aspect-[16/10] w-full overflow-hidden border-b border-line-subtle bg-sunken"
+          className="relative w-full bg-sunken"
           style={
             showCover
               ? undefined
@@ -72,37 +92,35 @@ function InspirationCard({
               referrerPolicy="no-referrer"
               loading="lazy"
               decoding="async"
-              onError={() => setImgFailed(true)}
-              className="h-full w-full object-cover transition-transform duration-[var(--motion-dur-slow)] ease-out-soft group-hover:scale-[1.03]"
+              onLoad={() => setCoverState('ready')}
+              onError={() => setCoverState('failed')}
+              className={cn(
+                'block h-auto w-full object-contain [aspect-ratio:auto_4/3] motion-safe:transition-opacity motion-safe:duration-[var(--motion-dur-slow)]',
+                coverState === 'loading' && 'opacity-0',
+              )}
             />
           ) : (
-            <div className="flex h-full w-full flex-col justify-between p-4">
-              <div className="flex justify-end">
-                <Icon className="size-6 text-faint" aria-hidden="true" />
-              </div>
-              <p className="line-clamp-3 font-mono text-label leading-relaxed text-muted">
+            <div className="px-3 pb-4 pt-12 sm:px-5 sm:pb-5">
+              <p className="line-clamp-6 break-words text-caption leading-relaxed text-fg sm:line-clamp-9 sm:text-ui">
                 {imgFailed ? t('creation.inspiration.coverError') : item.prompt}
               </p>
             </div>
           )}
 
-          <span className="absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded-full border border-line-subtle bg-glass px-2 py-0.5 text-label font-medium text-fg backdrop-blur-sm">
-            <Icon className="size-3" aria-hidden="true" />
+          <span className="absolute left-2 top-2 inline-flex max-[380px]:left-1 max-[380px]:px-1 max-[380px]:text-[10px] h-7 items-center gap-1 rounded-full bg-black/55 px-2 text-label font-medium text-white backdrop-blur-sm">
+            <Icon className="hidden size-3 sm:block" aria-hidden="true" />
             {t(meta.labelKey as Parameters<typeof t>[0])}
           </span>
         </div>
 
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5 px-3.5 py-3">
-          <h3 title={item.title} className="truncate text-ui font-medium text-fg">
+        <div className="flex w-full min-w-0 flex-col gap-2 px-3 py-3 sm:px-3.5">
+          <h3 title={item.title} className="line-clamp-2 break-words text-ui font-medium leading-snug text-fg">
             {item.title}
           </h3>
-          <p className="line-clamp-2 flex-1 text-caption leading-[var(--lh-body)] text-muted">
-            {item.summary}
-          </p>
-          <div className="mt-1 flex items-center justify-between gap-2 pt-1 text-label text-faint">
+          <div className="flex items-center justify-between gap-2 text-label text-muted">
             <span className="truncate">{item.author}</span>
-            {item.tags.length > 0 ? (
-              <span className="shrink-0 truncate rounded-sm border border-line-subtle bg-app px-1.5 py-0.5">
+            {item.tags[0] ? (
+              <span className="hidden max-w-[50%] truncate rounded-md bg-sunken px-1.5 py-0.5 sm:block">
                 {item.tags[0]}
               </span>
             ) : null}
@@ -112,8 +130,8 @@ function InspirationCard({
 
       <div
         className={cn(
-          'absolute right-2.5 top-2.5 flex items-center gap-1.5 transition-opacity duration-[var(--motion-dur-fast)]',
-          favorited ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
+          'absolute right-2 top-2 flex items-center max-[380px]:right-1 gap-1 transition-opacity duration-[var(--motion-dur-fast)]',
+          favorited ? 'opacity-100' : '[@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
         )}
       >
         <button
@@ -121,7 +139,7 @@ function InspirationCard({
           aria-label={favorited ? t('creation.gallery.unfavorite') : t('creation.gallery.favorite')}
           aria-pressed={favorited}
           onClick={() => onToggleFavorite(item.id)}
-          className="inline-flex size-7 items-center justify-center rounded-full border border-line-subtle bg-glass text-fg backdrop-blur-sm transition-colors hover:bg-raised"
+          className="inline-flex size-7 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition-colors hover:bg-black/80"
         >
           <Star className={cn('size-3.5', favorited && 'fill-current')} aria-hidden="true" />
         </button>
@@ -130,7 +148,7 @@ function InspirationCard({
           aria-label={t('creation.inspiration.usePrompt')}
           title={t('creation.inspiration.usePrompt')}
           onClick={() => onUsePrompt(item.prompt)}
-          className="inline-flex size-7 items-center justify-center rounded-full border border-line-subtle bg-glass text-fg backdrop-blur-sm transition-colors hover:bg-accent hover:text-accent-fg"
+          className="inline-flex size-7 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition-colors hover:bg-accent hover:text-accent-fg"
         >
           <ArrowUpRight className="size-3.5" aria-hidden="true" />
         </button>
@@ -153,7 +171,7 @@ export function InspirationGallery({
   const t = useT()
   const [selected, setSelected] = useState<InspirationItem | null>(null)
 
-  const [limit, setLimit] = useState(24)
+  const [limit, setLimit] = useState(PAGE_SIZE)
   const sourceMap = useMemo(
     () => new Map(api.catalog.sources.map((source) => [source.id, source])),
     [api.catalog.sources],
@@ -161,7 +179,7 @@ export function InspirationGallery({
 
   return (
     <div data-inspiration-gallery className="flex flex-col gap-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label={t('creation.inspiration.title')}>
           {CATEGORY_OPTIONS.map((option) => {
             const active = api.category === option.value
@@ -172,7 +190,7 @@ export function InspirationGallery({
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => { setLimit(24); api.setCategory(option.value) }}
+                onClick={() => { setLimit(PAGE_SIZE); api.setCategory(option.value) }}
                 className={cn(
                   'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-caption transition-colors duration-[var(--motion-dur-fast)]',
                   active
@@ -192,7 +210,7 @@ export function InspirationGallery({
 
         <div className="flex items-center gap-2">
           {api.loaded ? (
-            <Button type="button" variant="outline" size="sm" onClick={() => { setLimit(24); api.reload() }}>
+            <Button type="button" variant="outline" size="sm" onClick={() => { setLimit(PAGE_SIZE); api.reload() }}>
               <RefreshCw className="size-3.5" aria-hidden="true" />
               {t('creation.inspiration.refresh')}
             </Button>
@@ -204,7 +222,7 @@ export function InspirationGallery({
             />
             <Input
               value={api.keyword}
-              onChange={(event) => { setLimit(24); api.setKeyword(event.target.value) }}
+              onChange={(event) => { setLimit(PAGE_SIZE); api.setKeyword(event.target.value) }}
               placeholder={t('creation.gallery.searchPlaceholder')}
               aria-label={t('creation.gallery.searchPlaceholder')}
               className="h-8 rounded-full bg-surface pl-8 text-caption hover:bg-surface-hover focus:bg-raised"
@@ -219,13 +237,13 @@ export function InspirationGallery({
           {SKELETON_ITEMS.map((index) => (
             <div
               key={index}
+              ref={measureCard}
               aria-hidden="true"
-              className="flex flex-col overflow-hidden rounded-xl border border-line bg-surface"
+              className="[grid-row-end:span_100] flex flex-col overflow-hidden rounded-2xl border border-line bg-surface"
             >
-              <div className="aspect-[16/10] animate-pulse bg-sunken motion-reduce:animate-none" />
+              <div className={cn(SKELETON_SHAPES[index % SKELETON_SHAPES.length], 'animate-pulse bg-sunken motion-reduce:animate-none')} />
               <div className="flex flex-col gap-2 p-3.5">
                 <div className="h-4 w-3/4 animate-pulse rounded bg-sunken motion-reduce:animate-none" />
-                <div className="h-3 w-full animate-pulse rounded bg-sunken motion-reduce:animate-none" />
                 <div className="h-3 w-1/2 animate-pulse rounded bg-sunken motion-reduce:animate-none" />
               </div>
             </div>
@@ -263,10 +281,11 @@ export function InspirationGallery({
         </div>
       ) : (
         <div key={api.category} className={cn('bc-pane-enter', CARD_GRID)}>
-          {api.items.slice(0, limit).map((item) => (
+          {api.items.slice(0, limit).map((item, index) => (
             <InspirationCard
               key={item.id}
               item={item}
+              index={index}
               favorited={api.favoriteIds.has(item.id)}
               onSelect={setSelected}
               onToggleFavorite={api.toggleFavorite}
@@ -277,7 +296,7 @@ export function InspirationGallery({
       )}
 
       {api.items.length > limit ? (
-        <Button type="button" variant="outline" className="self-center" onClick={() => setLimit(limit + 24)}>
+        <Button type="button" variant="outline" className="self-center [overflow-anchor:none]" onClick={() => setLimit(limit + PAGE_SIZE)}>
           {t('creation.inspiration.more')}
         </Button>
       ) : null}

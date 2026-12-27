@@ -1732,6 +1732,10 @@ body {
       animation: bc-page-fade var(--motion-dur-base) var(--motion-ease-out) backwards;
     }
 
+    [data-inspiration-card][data-appended] {
+      animation: bc-inspiration-enter 440ms var(--motion-ease-out) backwards;
+    }
+
     .bc-pane-enter {
       animation: bc-pane-enter var(--motion-dur-base) var(--motion-ease-out) backwards;
     }
@@ -1755,6 +1759,17 @@ body {
   }
   to {
     opacity: 1;
+  }
+}
+
+@keyframes bc-inspiration-enter {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
   }
 }
 
