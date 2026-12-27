@@ -201,7 +201,17 @@ func documents() [][]byte {
             {"$map": {
               "from": {"$sortByOrder": {"$ref": "request.images"}},
               "as": "media",
-              "in": {"fileData": {"mimeType": {"$omitEmpty": {"$ref": "media.mimeType"}}, "fileUri": {"$ref": "media.value"}}}
+              "in": {"$if": {
+                "condition": {"$ref": "media.dataUrl"},
+                "then": {"inlineData": {
+                  "mimeType": {"$dataMime": {"$ref": "media.dataUrl"}},
+                  "data": {"$dataPayload": {"$ref": "media.dataUrl"}}
+                }},
+                "else": {"fileData": {
+                  "mimeType": {"$omitEmpty": {"$ref": "media.mimeType"}},
+                  "fileUri": {"$ref": "media.url"}
+                }}
+              }}
             }}
           ]}
         }
@@ -461,7 +471,33 @@ func documents() [][]byte {
       ]},
       "duration": {"$if": {"condition": {"$gt": [{"$ref": "request.duration"}, 0]}, "then": {"$ref": "request.duration"}, "else": 6}},
       "resolution": {"$coalesce": [{"$ref": "request.resolution"}, "768P"]},
-      "ratio": {"$coalesce": [{"$ref": "request.aspectRatio"}, "16:9"]},
+      "ratio": {"$if": {
+        "condition": {"$and": [
+          {"$gt": [{"$len": {"$filter": {
+            "from": {"$sortByOrder": {"$ref": "request.images"}},
+            "as": "media",
+            "where": {"$in": [{"$ref": "media.role"}, ["first_frame", "last_frame"]]}
+          }}}, 0]},
+          {"$eq": [
+            {"$len": {"$ref": "request.images"}},
+            {"$len": {"$filter": {
+              "from": {"$sortByOrder": {"$ref": "request.images"}},
+              "as": "media",
+              "where": {"$in": [{"$ref": "media.role"}, ["first_frame", "last_frame"]]}
+            }}}
+          ]}
+        ]},
+        "then": "adaptive",
+        "else": {"$coalesce": [{"$ref": "request.aspectRatio"}, {"$if": {
+          "condition": {"$gt": [{"$len": {"$filter": {
+            "from": {"$sortByOrder": {"$ref": "request.images"}},
+            "as": "media",
+            "where": {"$in": [{"$ref": "media.role"}, ["first_frame", "last_frame"]]}
+          }}}, 0]},
+          "then": "adaptive",
+          "else": "16:9"
+        }}]}
+      }},
       "aigc_watermark": {"$ref": "request.watermark"},
       "generate_audio": {"$ref": "request.generateAudio"}
     }
@@ -469,7 +505,7 @@ func documents() [][]byte {
   "poll": {"method": "GET", "path": "/v2/query/video_generation/{{taskId}}"},
   "response": {
     "statusMap": {"queueing": "pending", "queued": "pending", "processing": "processing", "running": "processing", "success": "succeeded", "succeeded": "succeeded", "completed": "succeeded", "fail": "failed", "failed": "failed", "cancel": "cancelled", "cancelled": "cancelled"},
-    "taskIdPaths": ["task.id", "task_id", "id"],
+    "taskIdPaths": ["task.id", "task.task_id", "task_id", "id"],
     "statusPaths": ["task.status", "status"],
     "videosPaths": ["task.content.url", "content.url", "video_url", "file.url"],
     "messagePaths": ["task.error.message", "task.message", "base_resp.status_msg", "message", "error.message"]

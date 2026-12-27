@@ -52,7 +52,17 @@
             {"$map": {
               "from": {"$sortByOrder": {"$ref": "request.images"}},
               "as": "media",
-              "in": {"fileData": {"mimeType": {"$omitEmpty": {"$ref": "media.mimeType"}}, "fileUri": {"$ref": "media.value"}}}
+              "in": {"$if": {
+                "condition": {"$ref": "media.dataUrl"},
+                "then": {"inlineData": {
+                  "mimeType": {"$dataMime": {"$ref": "media.dataUrl"}},
+                  "data": {"$dataPayload": {"$ref": "media.dataUrl"}}
+                }},
+                "else": {"fileData": {
+                  "mimeType": {"$omitEmpty": {"$ref": "media.mimeType"}},
+                  "fileUri": {"$ref": "media.url"}
+                }}
+              }}
             }}
           ]}
         }
