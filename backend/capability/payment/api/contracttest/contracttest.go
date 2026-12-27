@@ -22,7 +22,10 @@ import (
 	"testing"
 	"time"
 
+	affiliateapi "bashart/backend/capability/affiliate/api"
+	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/payment/api"
+	storagequotaapi "bashart/backend/capability/storagequota/api"
 	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/tx"
 )
@@ -37,9 +40,9 @@ type Memory struct {
 	orders   map[string]api.PaymentOrder
 	orderKey map[string]string
 	inbox    map[string]inboxRow
-	credits  map[string]api.TopupCredit
-	commits  []api.CommissionRequest
-	grants   map[string]api.StorageGrantRequest
+	credits  map[string]billingapi.TopupEntry
+	commits  []affiliateapi.CommissionForOrderRequest
+	grants   map[string]storagequotaapi.IssueGrantRequest
 	reclaims map[string]api.StorageGrantReclaimRequest
 	reports  map[string]api.ReconcileReport
 	runs     map[string]api.ReconciliationRun
@@ -177,8 +180,8 @@ func newMemory() *Memory {
 		orders:   map[string]api.PaymentOrder{},
 		orderKey: map[string]string{},
 		inbox:    map[string]inboxRow{},
-		credits:  map[string]api.TopupCredit{},
-		grants:   map[string]api.StorageGrantRequest{},
+		credits:  map[string]billingapi.TopupEntry{},
+		grants:   map[string]storagequotaapi.IssueGrantRequest{},
 		reclaims: map[string]api.StorageGrantReclaimRequest{},
 		reports:  map[string]api.ReconcileReport{},
 		runs:     map[string]api.ReconciliationRun{},
@@ -242,7 +245,7 @@ func (m *Memory) GrantCount() int {
 }
 
 // GrantByReference returns the stored grant under the reference key, if any.
-func (m *Memory) GrantByReference(referenceKey string) (api.StorageGrantRequest, bool) {
+func (m *Memory) GrantByReference(referenceKey string) (storagequotaapi.IssueGrantRequest, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	grant, ok := m.grants[referenceKey]
@@ -1108,19 +1111,19 @@ func (g *fakeGateway) Close(_ context.Context, _ api.PaymentOrder) error {
 
 // ---- api.Creditor ----
 
-func (m *Memory) CreditTopup(_ context.Context, credit api.TopupCredit) (api.CreditResult, error) {
+func (m *Memory) CreditTopup(_ context.Context, credit billingapi.TopupEntry) (billingapi.TopupResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if existing, ok := m.credits[credit.ReferenceKey]; ok {
-		return api.CreditResult{AvailableMicrocredits: existing.AmountMicrocredits, AlreadyCredited: true}, nil
+		return billingapi.TopupResult{AvailableMicrocredits: existing.AmountMicrocredits, AlreadyCredited: true}, nil
 	}
 	m.credits[credit.ReferenceKey] = credit
-	return api.CreditResult{AvailableMicrocredits: credit.AmountMicrocredits, AlreadyCredited: false}, nil
+	return billingapi.TopupResult{AvailableMicrocredits: credit.AmountMicrocredits, AlreadyCredited: false}, nil
 }
 
 // ---- api.CommissionSink ----
 
-func (m *Memory) RecordCommission(_ context.Context, request api.CommissionRequest) error {
+func (m *Memory) RecordCommission(_ context.Context, request affiliateapi.CommissionForOrderRequest) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, commit := range m.commits {
@@ -1134,7 +1137,7 @@ func (m *Memory) RecordCommission(_ context.Context, request api.CommissionReque
 
 // ---- api.StorageGrant ----
 
-func (m *Memory) IssueStorageGrant(_ context.Context, grant api.StorageGrantRequest) (api.StorageGrantResult, error) {
+func (m *Memory) IssueStorageGrant(_ context.Context, grant storagequotaapi.IssueGrantRequest) (api.StorageGrantResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.grants[grant.ReferenceKey]; ok {
@@ -2077,8 +2080,8 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 
 	t.Run("channel_config_save_is_versioned_masked_and_audited", func(t *testing.T) {
 		b := setup(t)
-		view, err := b.channelWrite.SaveChannelConfig(ctx, "admin-1", api.ChannelConfigWrite{
-			ChannelID: "alipay-page-pay", Enabled: false,
+		view, err := b.channelWrite.SaveChannelConfig(ctx, "admin-1", "alipay-page-pay", api.ChannelConfigWrite{
+			Enabled: false,
 			Values: map[string]string{
 				"publicBaseUrl": "https://shop.example", "appId": "app-1", "sellerId": "seller-1",
 				"merchantPrivateKey": "super-secret-key", "alipayPublicKey": "alipay-public",
@@ -2115,8 +2118,8 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 
 		// A second save with an empty secret keeps the old value and appends a
 		// new version; the digest stays stable.
-		second, err := b.channelWrite.SaveChannelConfig(ctx, "admin-1", api.ChannelConfigWrite{
-			ChannelID: "alipay-page-pay", Enabled: false,
+		second, err := b.channelWrite.SaveChannelConfig(ctx, "admin-1", "alipay-page-pay", api.ChannelConfigWrite{
+			Enabled: false,
 			Values: map[string]string{
 				"publicBaseUrl": "https://shop.example", "appId": "app-1", "sellerId": "seller-1",
 				"merchantPrivateKey": "", "alipayPublicKey": "alipay-public",
@@ -2148,8 +2151,8 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 			t.Fatalf("empty actor err = %v, want ErrConfigInvalid", err)
 		}
 		// A partial save (one required field missing) must be refused.
-		if _, err := b.channelWrite.SaveChannelConfig(ctx, "admin-1", api.ChannelConfigWrite{
-			ChannelID: "alipay-page-pay", Values: map[string]string{"appId": "app-1"},
+		if _, err := b.channelWrite.SaveChannelConfig(ctx, "admin-1", "alipay-page-pay", api.ChannelConfigWrite{
+			Values: map[string]string{"appId": "app-1"},
 		}); !errors.Is(err, api.ErrConfigInvalid) {
 			t.Fatalf("partial save err = %v, want ErrConfigInvalid", err)
 		}

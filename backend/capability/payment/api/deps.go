@@ -4,6 +4,9 @@ import (
 	"context"
 	"time"
 
+	affiliateapi "bashart/backend/capability/affiliate/api"
+	billingapi "bashart/backend/capability/billing/api"
+	storagequotaapi "bashart/backend/capability/storagequota/api"
 	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/tx"
 )
@@ -229,33 +232,33 @@ type Patrol interface {
 }
 
 // Creditor is the idempotent ledger landing point owned by billing. Payment
-// calls it through the contract edge; the billing adapter translates the
-// payment-owned TopupCredit onto the billing ledger entry. A repeat call with
-// the same ReferenceKey returns the already-credited result and never writes a
-// second row, so a callback retry or a reconciliation repair cannot double
-// credit.
+// calls it through the contract edge: the port passes the billing api TopupEntry
+// and TopupResult types directly, no payment-owned mirror DTO. A repeat call
+// with the same ReferenceKey returns the already-credited result and never
+// writes a second row, so a callback retry or a reconciliation repair cannot
+// double credit.
 type Creditor interface {
-	CreditTopup(ctx context.Context, credit TopupCredit) (CreditResult, error)
+	CreditTopup(ctx context.Context, credit billingapi.TopupEntry) (billingapi.TopupResult, error)
 }
 
 // CommissionSink records the affiliate commission after a paid credits order.
 // It is injected by assembly, which adapts this port onto the affiliate
-// capability (commission rule and idempotency stay in affiliate). Payment never
-// imports an affiliate package.
+// capability (commission rule and idempotency stay in affiliate). The port
+// passes the affiliate api CommissionForOrderRequest type directly over the
+// contract edge.
 type CommissionSink interface {
-	RecordCommission(ctx context.Context, request CommissionRequest) error
+	RecordCommission(ctx context.Context, request affiliateapi.CommissionForOrderRequest) error
 }
 
 // StorageGrant is the idempotent storage-capacity ledger seam owned by
-// capability/storagequota. Payment calls it through the contract edge; the
-// assembly seam maps the payment-owned StorageGrantRequest onto the storagequota
-// IssueGrantRequest contract. A repeat call with the same reference key returns
-// the already issued grant and never writes a second row. The port may stay nil
-// in a wiring that does not sell storage products: checkout then refuses
-// storage products fail-closed instead of charging for an entitlement nobody
-// grants.
+// capability/storagequota. Payment calls it through the contract edge: the port
+// passes the storagequota api IssueGrantRequest type directly, no payment-owned
+// mirror DTO. A repeat call with the same reference key returns the already
+// issued grant and never writes a second row. The port may stay nil in a wiring
+// that does not sell storage products: checkout then refuses storage products
+// fail-closed instead of charging for an entitlement nobody grants.
 type StorageGrant interface {
-	IssueStorageGrant(ctx context.Context, grant StorageGrantRequest) (StorageGrantResult, error)
+	IssueStorageGrant(ctx context.Context, grant storagequotaapi.IssueGrantRequest) (StorageGrantResult, error)
 }
 
 // StorageGrantReclaimer is the reclaim half of the storage-capacity ledger

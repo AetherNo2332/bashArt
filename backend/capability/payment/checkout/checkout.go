@@ -14,8 +14,11 @@ import (
 	"strings"
 	"time"
 
+	affiliateapi "bashart/backend/capability/affiliate/api"
+	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/payment/api"
 	"bashart/backend/capability/payment/checkout/internal"
+	storagequotaapi "bashart/backend/capability/storagequota/api"
 	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/tx"
 )
@@ -63,19 +66,19 @@ type patrol interface {
 
 // creditor is the idempotent ledger landing point owned by billing.
 type creditor interface {
-	CreditTopup(ctx context.Context, credit api.TopupCredit) (api.CreditResult, error)
+	CreditTopup(ctx context.Context, credit billingapi.TopupEntry) (billingapi.TopupResult, error)
 }
 
 // commissions records the affiliate commission after a paid credits order.
 type commissions interface {
-	RecordCommission(ctx context.Context, request api.CommissionRequest) error
+	RecordCommission(ctx context.Context, request affiliateapi.CommissionForOrderRequest) error
 }
 
 // storageGrant is the idempotent storage-capacity ledger seam owned by
 // capability/storagequota. A nil seam means storage products stay refused at
 // checkout.
 type storageGrant interface {
-	IssueStorageGrant(ctx context.Context, grant api.StorageGrantRequest) (api.StorageGrantResult, error)
+	IssueStorageGrant(ctx context.Context, grant storagequotaapi.IssueGrantRequest) (api.StorageGrantResult, error)
 }
 
 // Deps is the checkout facade's dependency statement: six narrow ports plus
@@ -736,7 +739,7 @@ func (t *T) credit(ctx context.Context, order api.PaymentOrder, parsed api.Notif
 			return api.PaymentOrder{}, err
 		}
 	} else {
-		credit := api.TopupCredit{
+		credit := billingapi.TopupEntry{
 			UserID:             order.UserID,
 			OrderID:            order.ID,
 			ReferenceKey:       internal.ReferencePayment + order.ID,
@@ -810,7 +813,7 @@ func (t *T) commission(ctx context.Context, order api.PaymentOrder, kind string)
 	if kind == internal.ProductKindStorage {
 		return nil
 	}
-	req := api.CommissionRequest{
+	req := affiliateapi.CommissionForOrderRequest{
 		ReferredUserID:   order.UserID,
 		OrderID:          order.ID,
 		BaseMicrocredits: order.CreditedMicrocredits,
@@ -831,9 +834,9 @@ func (t *T) commission(ctx context.Context, order api.PaymentOrder, kind string)
 // ledger rule (validity window, idempotency) stays in storagequota; this seam
 // only carries the payment-owned facts.
 func (t *T) issueStorageGrant(ctx context.Context, order api.PaymentOrder, product api.Product) error {
-	req := api.StorageGrantRequest{
+	req := storagequotaapi.IssueGrantRequest{
 		UserID:         order.UserID,
-		Source:         internal.GrantSourcePayment,
+		Source:         storagequotaapi.GrantSourcePayment,
 		PaymentOrderID: order.ID,
 		ProductID:      product.ID,
 		ProductName:    product.Name,

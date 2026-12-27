@@ -888,3 +888,147 @@ func TestHTTP_AdminProductsListMapsStoreErrors(t *testing.T) {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
 }
+
+// fakeChannelRead is the narrow AdminChannelRead seam the channel list routes
+// project onto. Its catalogue and config slices are left nil unless a test
+// fills them; the surface must still serialize them as arrays.
+type fakeChannelRead struct {
+	catalog []api.ChannelCatalogView
+	configs []api.ChannelConfigView
+	err     error
+}
+
+func (f *fakeChannelRead) ListChannelCatalog(_ context.Context) ([]api.ChannelCatalogView, error) {
+	return f.catalog, f.err
+}
+
+func (f *fakeChannelRead) ListChannelConfigs(_ context.Context) ([]api.ChannelConfigView, error) {
+	return f.configs, f.err
+}
+
+func (f *fakeChannelRead) GetChannelConfig(_ context.Context, _ string) (api.ChannelConfigView, error) {
+	return api.ChannelConfigView{}, f.err
+}
+
+func (f *fakeChannelRead) GetPaymentSettings(_ context.Context) (api.PaymentSettings, error) {
+	return api.PaymentSettings{}, f.err
+}
+
+func newChannelHandler(t *testing.T, read api.AdminChannelRead) *Handler {
+	t.Helper()
+	handler, err := New(Deps{
+		Pay:               &fakePay{},
+		Admin:             &fakeAdmin{},
+		AdminWrite:        &fakeAdminWrite{},
+		AdminExport:       &fakeAdminExport{},
+		AdminChannelRead:  read,
+		AdminProductWrite: &fakeProductWrite{},
+		UserID:            func(*http.Request) (string, bool) { return "u1", true },
+		AdminActor:        adminAllowed,
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	return handler
+}
+
+// assertWireListIsArray pins the boundary invariant: the named list field
+// decodes to an array (possibly empty) and the raw body never renders it as
+// null.
+func assertWireListIsArray(t *testing.T, body, field string) {
+	t.Helper()
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(body), &decoded); err != nil {
+		t.Fatalf("decode body %q: %v", body, err)
+	}
+	value, ok := decoded[field]
+	if !ok {
+		t.Fatalf("body missing %q: %s", field, body)
+	}
+	if _, ok := value.([]any); !ok {
+		t.Fatalf("%s = %#v, want an array", field, value)
+	}
+	if strings.Contains(body, `"`+field+`":null`) {
+		t.Fatalf("%s serialized as null: %s", field, body)
+	}
+}
+
+// TestHTTP_ListResponsesMarshalEmptySlicesAsArrays pins the surface-boundary
+// invariant: every wire list is modeled as T[], never T[] | null. A port
+// returning a nil slice (zero-value page, empty catalogue, empty report items)
+// reaches the HTTP body as []; this normalization lives at the surface only, the
+// capability and contracttest Memory keep their own nil-slice convention.
+func TestHTTP_ListResponsesMarshalEmptySlicesAsArrays(t *testing.T) {
+	t.Run("orders", func(t *testing.T) {
+		admin := &fakeAdmin{}
+		handler := newHandler(t, &fakePay{}, admin, adminAllowed)
+		rec := serve(handler, httptest.NewRequest(http.MethodGet, "/payment/admin/orders", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+		}
+		assertWireListIsArray(t, rec.Body.String(), "orders")
+	})
+
+	t.Run("reconciliation runs", func(t *testing.T) {
+		admin := &fakeAdmin{}
+		handler := newHandler(t, &fakePay{}, admin, adminAllowed)
+		rec := serve(handler, httptest.NewRequest(http.MethodGet, "/payment/admin/reconciliations", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+		}
+		assertWireListIsArray(t, rec.Body.String(), "runs")
+	})
+
+	t.Run("reconciliation items", func(t *testing.T) {
+		admin := &fakeAdmin{}
+		handler := newHandler(t, &fakePay{}, admin, adminAllowed)
+		rec := serve(handler, httptest.NewRequest(http.MethodGet, "/payment/admin/reconciliations/run-1/items", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+		}
+		assertWireListIsArray(t, rec.Body.String(), "items")
+	})
+
+	t.Run("products", func(t *testing.T) {
+		admin := &fakeAdmin{}
+		handler := newProductHandler(t, admin, &fakeProductWrite{})
+		rec := serve(handler, httptest.NewRequest(http.MethodGet, "/payment/admin/products", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+		}
+		assertWireListIsArray(t, rec.Body.String(), "products")
+	})
+
+	t.Run("reconciliation report items", func(t *testing.T) {
+		write := &fakeAdminWrite{}
+		handler := newHandlerWithWrite(t, &fakePay{}, &fakeAdmin{}, write, adminAllowed)
+		rec := serve(handler, httptest.NewRequest(http.MethodPost,
+			"/payment/admin/reconciliations", strings.NewReader(`{"day":"2026-12-17"}`)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+		}
+		assertWireListIsArray(t, rec.Body.String(), "items")
+	})
+
+	t.Run("channel catalogue", func(t *testing.T) {
+		handler := newChannelHandler(t, &fakeChannelRead{})
+		rec := serve(handler, httptest.NewRequest(http.MethodGet, "/payment/admin/channels/catalog", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+		}
+		if strings.TrimSpace(rec.Body.String()) != "[]" {
+			t.Fatalf("catalogue = %s, want []", rec.Body.String())
+		}
+	})
+
+	t.Run("channel configs", func(t *testing.T) {
+		handler := newChannelHandler(t, &fakeChannelRead{})
+		rec := serve(handler, httptest.NewRequest(http.MethodGet, "/payment/admin/channels", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+		}
+		if strings.TrimSpace(rec.Body.String()) != "[]" {
+			t.Fatalf("configs = %s, want []", rec.Body.String())
+		}
+	})
+}

@@ -113,10 +113,6 @@ func TestPaymentContractsMappingShapes(t *testing.T) {
 	}
 	for _, forbidden := range []string{
 		"export interface Notification {",
-		"export interface TopupCredit {",
-		"export interface CreditResult {",
-		"export interface CommissionRequest {",
-		"export interface StorageGrantRequest {",
 		"export interface StorageGrantResult {",
 		"export interface StorageGrantReclaimRequest {",
 		"export interface ChannelConfigRecord {",

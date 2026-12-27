@@ -11,7 +11,11 @@ import (
 	"testing"
 	"time"
 
+	affiliateapi "bashart/backend/capability/affiliate/api"
+	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/payment/api"
+	internal "bashart/backend/capability/payment/checkout/internal"
+	storagequotaapi "bashart/backend/capability/storagequota/api"
 	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/tx"
 )
@@ -24,7 +28,7 @@ type fakePayments struct {
 	mu          sync.Mutex
 	orders      map[string]api.PaymentOrder
 	ordersByKey map[string]string
-	entries     map[string]api.TopupCredit
+	entries     map[string]billingapi.TopupEntry
 	active      map[string]int64
 	attempts    map[string]int
 	inbox       map[string]api.Notification
@@ -63,7 +67,7 @@ func newFakePayments() *fakePayments {
 	return &fakePayments{
 		orders:      map[string]api.PaymentOrder{},
 		ordersByKey: map[string]string{},
-		entries:     map[string]api.TopupCredit{},
+		entries:     map[string]billingapi.TopupEntry{},
 		active:      map[string]int64{},
 		attempts:    map[string]int{},
 		inbox:       map[string]api.Notification{},
@@ -433,34 +437,34 @@ func (p *fakePatrol) FailReconciliation(_ context.Context, claim api.Reconciliat
 
 type fakeCreditor struct {
 	mu       sync.Mutex
-	entries  map[string]api.TopupCredit
+	entries  map[string]billingapi.TopupEntry
 	failNext int
 	calls    int
 }
 
-func (c *fakeCreditor) CreditTopup(_ context.Context, credit api.TopupCredit) (api.CreditResult, error) {
+func (c *fakeCreditor) CreditTopup(_ context.Context, credit billingapi.TopupEntry) (billingapi.TopupResult, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.calls++
 	if c.failNext > 0 {
 		c.failNext--
-		return api.CreditResult{}, api.ErrStoreUnavailable
+		return billingapi.TopupResult{}, api.ErrStoreUnavailable
 	}
 	if existing, ok := c.entries[credit.ReferenceKey]; ok {
-		return api.CreditResult{AvailableMicrocredits: existing.AmountMicrocredits, AlreadyCredited: true}, nil
+		return billingapi.TopupResult{AvailableMicrocredits: existing.AmountMicrocredits, AlreadyCredited: true}, nil
 	}
 	c.entries[credit.ReferenceKey] = credit
-	return api.CreditResult{AvailableMicrocredits: credit.AmountMicrocredits, AlreadyCredited: false}, nil
+	return billingapi.TopupResult{AvailableMicrocredits: credit.AmountMicrocredits, AlreadyCredited: false}, nil
 }
 
 type fakeCommission struct {
 	mu       sync.Mutex
-	requests []api.CommissionRequest
+	requests []affiliateapi.CommissionForOrderRequest
 	seen     map[string]bool
 	err      error
 }
 
-func (c *fakeCommission) RecordCommission(_ context.Context, request api.CommissionRequest) error {
+func (c *fakeCommission) RecordCommission(_ context.Context, request affiliateapi.CommissionForOrderRequest) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.err != nil {
@@ -475,13 +479,13 @@ func (c *fakeCommission) RecordCommission(_ context.Context, request api.Commiss
 
 type fakeStorageGrant struct {
 	mu       sync.Mutex
-	requests []api.StorageGrantRequest
+	requests []storagequotaapi.IssueGrantRequest
 	seen     map[string]bool
 	err      error
 	calls    int
 }
 
-func (g *fakeStorageGrant) IssueStorageGrant(_ context.Context, request api.StorageGrantRequest) (api.StorageGrantResult, error) {
+func (g *fakeStorageGrant) IssueStorageGrant(_ context.Context, request storagequotaapi.IssueGrantRequest) (api.StorageGrantResult, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.calls++
@@ -520,7 +524,7 @@ func newHarness(t *testing.T) *harness {
 	gateway := &fakeGateway{}
 	gateway.calls = calls
 	patrol := &fakePatrol{payments: payments}
-	creditor := &fakeCreditor{entries: map[string]api.TopupCredit{}}
+	creditor := &fakeCreditor{entries: map[string]billingapi.TopupEntry{}}
 	commission := &fakeCommission{seen: map[string]bool{}}
 	storage := &fakeStorageGrant{seen: map[string]bool{}}
 	audit := &fakeAudit{}
@@ -756,7 +760,8 @@ func TestHandleNotify_StorageProductGrantsOnceAndReplays(t *testing.T) {
 	grant := h.storage.requests[0]
 	if grant.UserID != "u1" || grant.PaymentOrderID != order.ID || grant.ProductID != "storage-100gb" ||
 		grant.ProductName != "storage-100gb" || grant.Bytes != 100<<30 || grant.DurationDays != 30 ||
-		grant.ReferenceKey != "payment:"+order.ID || grant.Source != "payment" || grant.CreatedBy != "payment" {
+		grant.ReferenceKey != "payment:"+order.ID || grant.Source != storagequotaapi.GrantSourcePayment ||
+		grant.CreatedBy != internal.GrantCreatedByPayment {
 		t.Fatalf("grant = %+v", grant)
 	}
 
@@ -891,7 +896,7 @@ func TestCreateOrder_StorageRefusedWithoutGrantPort(t *testing.T) {
 	}}
 	gateway := &fakeGateway{}
 	patrol := &fakePatrol{payments: payments}
-	creditor := &fakeCreditor{entries: map[string]api.TopupCredit{}}
+	creditor := &fakeCreditor{entries: map[string]billingapi.TopupEntry{}}
 	commission := &fakeCommission{seen: map[string]bool{}}
 	facade, err := New(Deps{
 		Payments:     payments,
@@ -1199,7 +1204,7 @@ func TestNew_RequiresAuditSink(t *testing.T) {
 		Shop:        &fakeShop{products: map[string]api.Product{}},
 		Gateway:     &fakeGateway{},
 		Patrol:      &fakePatrol{},
-		Creditor:    &fakeCreditor{entries: map[string]api.TopupCredit{}},
+		Creditor:    &fakeCreditor{entries: map[string]billingapi.TopupEntry{}},
 		Commissions: &fakeCommission{seen: map[string]bool{}},
 		Now:         time.Now,
 		NewID:       func() (string, error) { return "id", nil },

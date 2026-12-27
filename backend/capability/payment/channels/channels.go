@@ -159,12 +159,12 @@ func (t *T) GetChannelConfig(ctx context.Context, channelID string) (api.Channel
 // checked against the manifest policy, and a required field set is enforced
 // before an enable can be written. The audit entry rides the same transaction
 // as the new version row.
-func (t *T) SaveChannelConfig(ctx context.Context, actorUserID string, w api.ChannelConfigWrite) (api.ChannelConfigView, error) {
+func (t *T) SaveChannelConfig(ctx context.Context, actorUserID, channelID string, w api.ChannelConfigWrite) (api.ChannelConfigView, error) {
 	actor, err := internal.ValidateActor(actorUserID)
 	if err != nil {
 		return api.ChannelConfigView{}, err
 	}
-	entry, err := internal.FindCatalog(t.catalog, w.ChannelID)
+	entry, err := internal.FindCatalog(t.catalog, channelID)
 	if err != nil {
 		return api.ChannelConfigView{}, err
 	}

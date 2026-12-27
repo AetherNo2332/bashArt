@@ -162,9 +162,10 @@ type AdminChannelRead interface {
 // governance audit entry inside the same transaction as the state change.
 type AdminChannelWrite interface {
 	// SaveChannelConfig persists a new immutable version of one channel's
-	// configuration. Secret fields are sealed with a per-field association; an
+	// configuration. channelID is the route path segment (the body never
+	// carries it). Secret fields are sealed with a per-field association; an
 	// empty secret value keeps the previous version's sealed value.
-	SaveChannelConfig(ctx context.Context, actorUserID string, w ChannelConfigWrite) (ChannelConfigView, error)
+	SaveChannelConfig(ctx context.Context, actorUserID, channelID string, w ChannelConfigWrite) (ChannelConfigView, error)
 	// EnableChannel flips a channel's enabled flag in a new version. A
 	// channel whose required fields are not configured cannot be enabled.
 	EnableChannel(ctx context.Context, actorUserID, channelID string, enabled bool) (ChannelConfigView, error)
@@ -461,58 +462,6 @@ type RefundOrderRequest struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-// TopupCredit is the idempotent ledger landing point a paid top-up calls
-// through. The reference key is "payment:<orderID>": a repeat call with the
-// same key returns the already-credited result and never writes a second row.
-//
-// This DTO is payment-owned: the billing adapter translates it onto the
-// billing ledger entry. Payment does not reference billing api types.
-type TopupCredit struct {
-	UserID       string
-	OrderID      string
-	ReferenceKey string
-	// AmountMicrocredits is the credited microcredit value (product value).
-	AmountMicrocredits int64
-	Memo               string
-}
-
-// CreditResult is the outcome of a top-up credit. AlreadyCredited is true when
-// the reference key was recorded by an earlier call.
-type CreditResult struct {
-	AvailableMicrocredits int64
-	AlreadyCredited       bool
-}
-
-// CommissionRequest is one affiliate commission to record after a paid credits
-// order. The seam is injected by assembly, which adapts this port onto the
-// affiliate capability; payment never imports affiliate, and the affiliate
-// rule (binding lookup, rate, idempotency) stays there.
-type CommissionRequest struct {
-	ReferredUserID   string
-	OrderID          string
-	BaseMicrocredits int64
-}
-
-// StorageGrantRequest is one storage-capacity entitlement to land after a paid
-// storage product order. Its field vocabulary mirrors the storagequota
-// IssueGrantRequest contract; the assembly seam maps it onto the storagequota
-// grant ledger (payment does not import storagequota api types). The reference
-// key is "payment:<orderID>": a repeat call with the same key finds the
-// already issued grant and writes nothing a second time, so a callback retry or
-// a reconciliation repair cannot double-issue capacity.
-type StorageGrantRequest struct {
-	UserID         string
-	Source         string
-	PaymentOrderID string
-	ProductID      string
-	ProductName    string
-	Bytes          int64
-	DurationDays   int64
-	Note           string
-	ReferenceKey   string
-	CreatedBy      string
-}
-
 // StorageGrantResult reports whether the entitlement was already issued under
 // the same reference key.
 type StorageGrantResult struct {
@@ -523,8 +472,7 @@ type StorageGrantResult struct {
 // after a refund or order reversal. The reference key mirrors the issuance key
 // ("payment:<orderID>"); RevokedBy and Reason record the reclaim actor. This
 // DTO is payment-owned: the assembly adapter translates it onto the
-// storagequota by-reference revoke contract; payment does not import
-// storagequota api types.
+// storagequota by-reference revoke contract.
 type StorageGrantReclaimRequest struct {
 	ReferenceKey string
 	RevokedBy    string

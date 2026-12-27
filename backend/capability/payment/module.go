@@ -266,8 +266,8 @@ func (m *Module) GetPaymentSettings(ctx context.Context) (api.PaymentSettings, e
 }
 
 // SaveChannelConfig persists a new immutable, masked channel configuration.
-func (m *Module) SaveChannelConfig(ctx context.Context, actorUserID string, w api.ChannelConfigWrite) (api.ChannelConfigView, error) {
-	return m.channels.SaveChannelConfig(ctx, actorUserID, w)
+func (m *Module) SaveChannelConfig(ctx context.Context, actorUserID, channelID string, w api.ChannelConfigWrite) (api.ChannelConfigView, error) {
+	return m.channels.SaveChannelConfig(ctx, actorUserID, channelID, w)
 }
 
 // EnableChannel flips a channel's enabled flag in a new version.

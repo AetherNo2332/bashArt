@@ -389,6 +389,11 @@ func (h *Handler) listOrders(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
+	// Wire lists are always arrays, never null: a nil page slice serializes as
+	// [] at the surface boundary.
+	if pageResult.Orders == nil {
+		pageResult.Orders = []api.PaymentOrder{}
+	}
 	writeJSON(w, http.StatusOK, pageResult)
 }
 
@@ -436,6 +441,9 @@ func (h *Handler) listReconciliations(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
+	if pageResult.Runs == nil {
+		pageResult.Runs = []api.ReconciliationRun{}
+	}
 	writeJSON(w, http.StatusOK, pageResult)
 }
 
@@ -467,6 +475,9 @@ func (h *Handler) listItems(w http.ResponseWriter, r *http.Request, runID string
 		writeClassified(w, err)
 		return
 	}
+	if pageResult.Items == nil {
+		pageResult.Items = []api.ReconciliationItem{}
+	}
 	writeJSON(w, http.StatusOK, pageResult)
 }
 
@@ -482,6 +493,9 @@ func (h *Handler) runReconciliation(w http.ResponseWriter, r *http.Request, acto
 	if err != nil {
 		writeClassified(w, err)
 		return
+	}
+	if report.Items == nil {
+		report.Items = []string{}
 	}
 	writeJSON(w, http.StatusOK, &report)
 }
@@ -693,6 +707,9 @@ func (h *Handler) listChannelCatalog(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
+	if catalog == nil {
+		catalog = []api.ChannelCatalogView{}
+	}
 	writeJSON(w, http.StatusOK, catalog)
 }
 
@@ -713,6 +730,9 @@ func (h *Handler) listChannelConfigs(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeClassified(w, err)
 		return
+	}
+	if configs == nil {
+		configs = []api.ChannelConfigView{}
 	}
 	writeJSON(w, http.StatusOK, configs)
 }
@@ -739,8 +759,8 @@ func (h *Handler) getChannelConfig(w http.ResponseWriter, r *http.Request, chann
 }
 
 // saveChannelConfig serves PUT /payment/admin/channels/{id}/config. The channel
-// id comes from the path, never from the body; a body id that disagrees is
-// ignored so a caller cannot retarget a write by editing the payload.
+// id comes only from the path segment; the body never carries a channel id, so
+// a caller cannot retarget a write by editing the payload.
 func (h *Handler) saveChannelConfig(w http.ResponseWriter, r *http.Request, channelID string) {
 	actor, ok := h.requireAdmin(w, r)
 	if !ok {
@@ -758,8 +778,7 @@ func (h *Handler) saveChannelConfig(w http.ResponseWriter, r *http.Request, chan
 	if !ok {
 		return
 	}
-	body.ChannelID = channelID
-	view, err := h.adminChannelWrite.SaveChannelConfig(r.Context(), actor, body)
+	view, err := h.adminChannelWrite.SaveChannelConfig(r.Context(), actor, channelID, body)
 	if err != nil {
 		writeClassified(w, err)
 		return
@@ -904,6 +923,9 @@ func (h *Handler) listProducts(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeClassified(w, err)
 		return
+	}
+	if pageResult.Products == nil {
+		pageResult.Products = []api.Product{}
 	}
 	writeJSON(w, http.StatusOK, pageResult)
 }

@@ -147,13 +147,6 @@ export interface ReconciliationPage {
   page_size: number
 }
 
-export interface ReconciliationItemQuery {
-  run_id?: string
-  result?: string
-  page?: number
-  page_size?: number
-}
-
 export interface ReconciliationItem {
   id: string
   run_id: string
@@ -161,6 +154,13 @@ export interface ReconciliationItem {
   kind: string
   detail: string
   created_at: string
+}
+
+export interface ReconciliationItemQuery {
+  run_id?: string
+  result?: string
+  page?: number
+  page_size?: number
 }
 
 export interface ReconciliationItemPage {

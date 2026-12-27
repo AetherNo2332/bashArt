@@ -217,8 +217,8 @@ func TestSaveChannelConfig_VersionsAndMasksSecret(t *testing.T) {
 	svc, configs, _, audit := newTestT(t, nil)
 	ctx := context.Background()
 
-	view, err := svc.SaveChannelConfig(ctx, "admin-1", api.ChannelConfigWrite{
-		ChannelID: "alipay-page-pay", Enabled: false,
+	view, err := svc.SaveChannelConfig(ctx, "admin-1", "alipay-page-pay", api.ChannelConfigWrite{
+		Enabled: false,
 		Values: map[string]string{
 			"appId": "app-1", "merchantPrivateKey": "super-secret", "mode": "live",
 		},
@@ -252,9 +252,9 @@ func TestSaveChannelConfig_VersionsAndMasksSecret(t *testing.T) {
 
 	// A second save with an empty secret keeps the previous sealed value and
 	// appends a new version; the digest stays stable because plaintext is equal.
-	second, err := svc.SaveChannelConfig(ctx, "admin-1", api.ChannelConfigWrite{
-		ChannelID: "alipay-page-pay", Enabled: true,
-		Values: map[string]string{"appId": "app-1", "merchantPrivateKey": "", "mode": "live"},
+	second, err := svc.SaveChannelConfig(ctx, "admin-1", "alipay-page-pay", api.ChannelConfigWrite{
+		Enabled: true,
+		Values:  map[string]string{"appId": "app-1", "merchantPrivateKey": "", "mode": "live"},
 	})
 	if err != nil {
 		t.Fatalf("second save: %v", err)
@@ -270,24 +270,24 @@ func TestSaveChannelConfig_VersionsAndMasksSecret(t *testing.T) {
 func TestSaveChannelConfig_RejectsInvalidValuesAndExpiry(t *testing.T) {
 	svc, _, _, _ := newTestT(t, nil)
 	ctx := context.Background()
-	if _, err := svc.SaveChannelConfig(ctx, "admin-1", api.ChannelConfigWrite{
-		ChannelID: "alipay-page-pay", Values: map[string]string{"unknown": "x"},
+	if _, err := svc.SaveChannelConfig(ctx, "admin-1", "alipay-page-pay", api.ChannelConfigWrite{
+		Values: map[string]string{"unknown": "x"},
 	}); !errors.Is(err, api.ErrConfigInvalid) {
 		t.Fatalf("unknown field err = %v, want ErrConfigInvalid", err)
 	}
-	if _, err := svc.SaveChannelConfig(ctx, "admin-1", api.ChannelConfigWrite{
-		ChannelID: "alipay-page-pay", Values: map[string]string{"mode": "bogus"},
+	if _, err := svc.SaveChannelConfig(ctx, "admin-1", "alipay-page-pay", api.ChannelConfigWrite{
+		Values: map[string]string{"mode": "bogus"},
 	}); !errors.Is(err, api.ErrConfigInvalid) {
 		t.Fatalf("bad select value err = %v, want ErrConfigInvalid", err)
 	}
-	if _, err := svc.SaveChannelConfig(ctx, "admin-1", api.ChannelConfigWrite{
-		ChannelID: "alipay-page-pay", CloseAfterMinutes: 99999,
-		Values: map[string]string{"appId": "a", "merchantPrivateKey": "k"},
+	if _, err := svc.SaveChannelConfig(ctx, "admin-1", "alipay-page-pay", api.ChannelConfigWrite{
+		CloseAfterMinutes: 99999,
+		Values:            map[string]string{"appId": "a", "merchantPrivateKey": "k"},
 	}); !errors.Is(err, api.ErrConfigInvalid) {
 		t.Fatalf("expiry err = %v, want ErrConfigInvalid", err)
 	}
-	if _, err := svc.SaveChannelConfig(ctx, "admin-1", api.ChannelConfigWrite{
-		ChannelID: "missing", Values: map[string]string{},
+	if _, err := svc.SaveChannelConfig(ctx, "admin-1", "missing", api.ChannelConfigWrite{
+		Values: map[string]string{},
 	}); !errors.Is(err, api.ErrChannelNotFound) {
 		t.Fatalf("unknown channel err = %v, want ErrChannelNotFound", err)
 	}
@@ -303,8 +303,8 @@ func TestEnableChannel_RequiresConfiguredAndActor(t *testing.T) {
 		t.Fatalf("empty actor err = %v, want ErrConfigInvalid", err)
 	}
 	// Persist only one required field: enabling must fail closed.
-	if _, err := svc.SaveChannelConfig(ctx, "admin-1", api.ChannelConfigWrite{
-		ChannelID: "alipay-page-pay", Values: map[string]string{"appId": "app-1"},
+	if _, err := svc.SaveChannelConfig(ctx, "admin-1", "alipay-page-pay", api.ChannelConfigWrite{
+		Values: map[string]string{"appId": "app-1"},
 	}); !errors.Is(err, api.ErrConfigInvalid) {
 		t.Fatalf("partial save err = %v, want ErrConfigInvalid", err)
 	}
@@ -319,9 +319,8 @@ func TestProbeChannel_FailsClosedWithoutProberAndPassesDecryptedConfig(t *testin
 
 	prober := &memProber{result: api.ChannelProbeResult{OK: true, Message: "reachable"}}
 	svc2, _, _, _ := newTestT(t, prober)
-	if _, err := svc2.SaveChannelConfig(ctx, "admin-1", api.ChannelConfigWrite{
-		ChannelID: "alipay-page-pay",
-		Values:    map[string]string{"appId": "app-1", "merchantPrivateKey": "secret-x"},
+	if _, err := svc2.SaveChannelConfig(ctx, "admin-1", "alipay-page-pay", api.ChannelConfigWrite{
+		Values: map[string]string{"appId": "app-1", "merchantPrivateKey": "secret-x"},
 	}); err != nil {
 		t.Fatalf("save: %v", err)
 	}
@@ -365,9 +364,8 @@ func TestManagementWrite_AuditFailureRollsBack(t *testing.T) {
 	svc, configs, _, audit := newTestT(t, nil)
 	audit.err = errors.New("audit journal down")
 	ctx := context.Background()
-	if _, err := svc.SaveChannelConfig(ctx, "admin-1", api.ChannelConfigWrite{
-		ChannelID: "alipay-page-pay",
-		Values:    map[string]string{"appId": "app-1", "merchantPrivateKey": "k"},
+	if _, err := svc.SaveChannelConfig(ctx, "admin-1", "alipay-page-pay", api.ChannelConfigWrite{
+		Values: map[string]string{"appId": "app-1", "merchantPrivateKey": "k"},
 	}); !errors.Is(err, api.ErrStoreUnavailable) {
 		t.Fatalf("save with failing audit err = %v, want ErrStoreUnavailable", err)
 	}
