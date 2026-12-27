@@ -5,14 +5,17 @@ import {
   commissionRecordToRow,
   eligibilityWireToView,
   type AffiliateAdminPromoterWire,
+  type AffiliateBonusPolicySnapshotWire,
   type AffiliateCommissionRecordWire,
   type AffiliateEligibilityWire,
-  type AffiliateBonusPolicySnapshotWire,
 } from './affiliate'
 
 /**
  * 推广 / 返佣轴纯投影往返测试：wire 七列映射、名称兜底、数字 coercion、本金聚合与资格判定视图。
  * 不接真实后端；投影只做字段搬运与分类化换算，不重算单价 / 账本。
+ *
+ * wire 形状转发自 affiliate 能力包生成物派生类型；坏值 / 缺省 fixture 越过生成物的非空口径，
+ * 以 `as unknown as` 标注，所守不变量为：投影对 null / undefined / 坏字符串 / 空名不抛错并按兜底落。
  */
 
 const COMMISSION_WIRE: AffiliateCommissionRecordWire = {
@@ -44,12 +47,12 @@ describe('commissionRecordToRow 佣金七列投影', () => {
     })
   })
 
-  test('名称为空时回退用户 ID，不伪造空名；缺省数字按 0', () => {
+  test('名称为空时回退用户 ID，不伪造空名；缺省 / 坏值数字按 0', () => {
     const row = commissionRecordToRow({
       ...COMMISSION_WIRE,
       referrer_name: '',
       referred_name: null,
-      order_credits_microcredits: null,
+      order_credits_microcredits: 'not-a-number',
       amount_microcredits: undefined,
       recharge_cents: null,
     })
@@ -97,6 +100,34 @@ describe('adminPromoterWireToView 推广人投影', () => {
       rechargeAmountCents: 12_600,
     })
   })
+
+  test('缺省布尔按 false，比例 / 统计坏值按 0 落，空模式原样保留', () => {
+    const wire = {
+      user_id: 'u2',
+      code: 'PROMO-2',
+      rate_bps: 'not-a-number',
+      enabled: null,
+      mode: '',
+      stats: {
+        referred_count: 'bad',
+        paid_invitee_count: null,
+        commission_count: undefined,
+        total_commission_microcredits: null,
+        recharge_amount_cents: 'oops',
+      },
+    } as unknown as AffiliateAdminPromoterWire
+    expect(adminPromoterWireToView(wire)).toEqual({
+      code: 'PROMO-2',
+      rateBps: 0,
+      enabled: false,
+      mode: '',
+      referredCount: 0,
+      paidInviteeCount: 0,
+      commissionCount: 0,
+      totalCommissionMicrocredits: 0,
+      rechargeAmountCents: 0,
+    })
+  })
 })
 
 describe('eligibilityWireToView 资格判定投影', () => {
@@ -115,8 +146,14 @@ describe('eligibilityWireToView 资格判定投影', () => {
     })
   })
 
-  test('缺省布尔按 false，非数字比例按 0', () => {
-    expect(eligibilityWireToView({ available: null, enabled: null, mode: '', rate_bps: null })).toEqual({
+  test('缺省布尔按 false，非数字 / 空比例按 0', () => {
+    const wire = {
+      available: null,
+      enabled: null,
+      mode: '',
+      rate_bps: 'not-a-number',
+    } as unknown as AffiliateEligibilityWire
+    expect(eligibilityWireToView(wire)).toEqual({
       available: false,
       enabled: false,
       mode: '',

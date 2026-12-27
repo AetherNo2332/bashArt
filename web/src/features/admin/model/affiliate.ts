@@ -5,8 +5,19 @@
  * - 佣金行：`order_credits_microcredits` / `rate_bps` 为写入时快照，`recharge_cents` 为读时本金投影（不落 affiliate 账本列）；
  * - 名称由后端 identity 目录端口脱敏后下发，前端不造掩码；缺省回退用户 ID，不伪造空名；
  * - 金额单位微积分 / 分，视图层只做展示换算，不在此重算单价或账本。
+ *
+ * wire 形状唯一真源在 affiliate 能力包（后端声明生成物派生）：本文件只以 type 别名转发，
+ * 不再手写字段清单（G31：feature 侧只 type 引用能力包，不 import 实现值）。
  */
 
+import type {
+  AffiliateAdminPromoterWire as CapabilityAdminPromoterWire,
+  AffiliateBonusPolicySnapshotWire as CapabilityBonusPolicySnapshotWire,
+  AffiliateBonusPolicyWire as CapabilityBonusPolicyWire,
+  AffiliateCommissionRecord as CapabilityCommissionRecord,
+  AffiliateEligibilityView as CapabilityEligibilityView,
+  AffiliateReferralStats as CapabilityReferralStats,
+} from '@/capabilities/affiliate'
 import type {
   AdminAffiliateBonusPolicy,
   AdminAffiliateBonusPolicySnapshot,
@@ -15,60 +26,23 @@ import type {
   AdminRow,
 } from './types'
 
-/** 后端佣金行 wire（`api.CommissionRecord`，snake_case JSON 标签）。 */
-export interface AffiliateCommissionRecordWire {
-  id: string
-  referrer_user_id: string
-  referred_user_id: string
-  referrer_name: string | null | undefined
-  referred_name: string | null | undefined
-  order_id: string
-  order_credits_microcredits: number | string | null | undefined
-  rate_bps: number | null | undefined
-  amount_microcredits: number | string | null | undefined
-  recharge_cents: number | null | undefined
-  reference_key: string
-  created_at: string
-}
+/** 后端佣金行 wire（转发自能力包 `AffiliateCommissionRecord`）。 */
+export type AffiliateCommissionRecordWire = CapabilityCommissionRecord
 
-/** 后端推广人聚合统计 wire（`api.ReferralStats`）。 */
-export interface AffiliateReferralStatsWire {
-  referred_count: number | null | undefined
-  paid_invitee_count: number | null | undefined
-  commission_count: number | null | undefined
-  total_commission_microcredits: number | string | null | undefined
-  recharge_amount_cents: number | null | undefined
-}
+/** 后端推广人聚合统计 wire（转发自能力包 `AffiliateReferralStats`）。 */
+export type AffiliateReferralStatsWire = CapabilityReferralStats
 
-/** 后端管理端推广人投影 wire（`api.AdminPromoterSummary`）。 */
-export interface AffiliateAdminPromoterWire {
-  user_id: string
-  code: string
-  rate_bps: number | null | undefined
-  enabled: boolean | null | undefined
-  mode: string
-  stats: AffiliateReferralStatsWire
-}
+/** 后端管理端推广人投影 wire（转发自能力包 `AffiliateAdminPromoterWire`）。 */
+export type AffiliateAdminPromoterWire = CapabilityAdminPromoterWire
 
-/** 后端资格判定 wire（`api.EligibilityView`）。 */
-export interface AffiliateEligibilityWire {
-  available: boolean | null | undefined
-  enabled: boolean | null | undefined
-  mode: string
-  rate_bps: number | null | undefined
-}
+/** 后端资格判定 wire（转发自能力包 `AffiliateEligibilityView`）。 */
+export type AffiliateEligibilityWire = CapabilityEligibilityView
 
-/** 后端赠送策略 wire（`api.BonusPolicy`）。 */
-export interface AffiliateBonusPolicyWire {
-  signup_bonus_microcredits: number | null | undefined
-  checkin_bonus_microcredits: number | null | undefined
-}
+/** 后端赠送策略 wire（转发自能力包 `AffiliateBonusPolicyWire`）。 */
+export type AffiliateBonusPolicyWire = CapabilityBonusPolicyWire
 
-/** GET `/affiliate/admin/policy` 回执：策略文档 + CAS 修订号。 */
-export interface AffiliateBonusPolicySnapshotWire {
-  policy: AffiliateBonusPolicyWire
-  revision: number | null | undefined
-}
+/** GET `/affiliate/admin/policy` 回执：策略文档 + CAS 修订号（转发自能力包 `AffiliateBonusPolicySnapshotWire`）。 */
+export type AffiliateBonusPolicySnapshotWire = CapabilityBonusPolicySnapshotWire
 
 function toFiniteNumber(value: number | string | null | undefined): number {
   if (typeof value === 'number') return Number.isFinite(value) ? value : 0
