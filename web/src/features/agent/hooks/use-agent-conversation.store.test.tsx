@@ -8,6 +8,7 @@ import type {
   AgentQueueView,
   AgentRunStatus,
   AgentRunSummary,
+  AgentSessionEvent,
 } from '../model/types'
 
 async function waitFor(check: () => boolean, timeoutMs = 2000): Promise<void> {
@@ -394,7 +395,7 @@ describe('useAgentConversation store 注入', () => {
     }
   })
 
-  test('run 发现超时后清理 inFlightMessageId 并刷新队列，避免首发消息永久被隐藏', async () => {
+  test('降级端口（无 Session SSE）：一次性 listRuns 未命中后清理 inFlightMessageId 并展示真实排队项，不轮询', async () => {
     const { act, createElement } = await import('react')
     const { createRoot } = await import('react-dom/client')
     const { initI18n } = await import('@/i18n')
@@ -476,12 +477,18 @@ describe('useAgentConversation store 注入', () => {
       await act(async () => {
         current.startPrompt('stalled prompt', { idempotencyKey: 'k-stalled' })
       })
-      // 发现循环总计约 0+400+1000+1800 = 3200ms。
       await waitFor(
-        () => listRunsCalls === 4 && store.getState().queue.some((entry) => entry.id === 'm-stalled'),
-        5500,
+        () => store.getState().queue.some((entry) => entry.id === 'm-stalled'),
+        2000,
       )
-      expect(queueGets).toBeGreaterThanOrEqual(2)
+      expect(listRunsCalls).toBe(1)
+      expect(queueGets).toBeGreaterThanOrEqual(1)
+      expect(store.getState().runId).toBeNull()
+      // 不再有 [0,400,1000,1800] 固定延迟循环：等待后 listRuns 仍只有这一次。
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 150))
+      })
+      expect(listRunsCalls).toBe(1)
     } finally {
       await act(async () => {
         root.unmount()
@@ -875,8 +882,96 @@ async function mountConversation(
   }
 }
 
+type SessionEventInput = Omit<AgentSessionEvent, 'sessionId' | 'at'> & {
+  sessionId?: string
+  at?: number
+}
+
+/**
+ * 测试用 Session SSE 通道：模拟「一个长连接订阅内多次 snapshot/state」。
+ * abort 后迭代器立即结束；emit 只投递给仍存活的订阅。
+ */
+function createSessionSseFake(defaultSessionId = 's-sse') {
+  const subscriptions: Array<{ sessionId: string; signal: AbortSignal }> = []
+  const channels = new Set<{
+    queue: AgentSessionEvent[]
+    wake: (() => void) | null
+    closed: boolean
+  }>()
+  const closeChannel = (channel: { queue: AgentSessionEvent[]; wake: (() => void) | null; closed: boolean }) => {
+    channel.closed = true
+    channels.delete(channel)
+    channel.wake?.()
+    channel.wake = null
+  }
+  const emit = (input: SessionEventInput): void => {
+    const event = {
+      ...input,
+      sessionId: input.sessionId ?? defaultSessionId,
+      at: input.at ?? 1,
+    } as AgentSessionEvent
+    for (const channel of Array.from(channels)) {
+      channel.queue.push(event)
+      channel.wake?.()
+      channel.wake = null
+    }
+  }
+  const subscribeSessionEvents = (sessionId: string, signal: AbortSignal): AsyncIterable<AgentSessionEvent> => {
+    const channel = {
+      queue: [] as AgentSessionEvent[],
+      wake: null as (() => void) | null,
+      closed: false,
+    }
+    const onAbort = () => closeChannel(channel)
+    signal.addEventListener('abort', onAbort, { once: true })
+    subscriptions.push({ sessionId, signal })
+    channels.add(channel)
+    return {
+      [Symbol.asyncIterator]() {
+        return {
+          async next() {
+            for (;;) {
+              if (signal.aborted || channel.closed) {
+                signal.removeEventListener('abort', onAbort)
+                channels.delete(channel)
+                return { done: true as const, value: undefined }
+              }
+              const next = channel.queue.shift()
+              if (next) return { done: false as const, value: next }
+              await new Promise<void>((resolve) => {
+                channel.wake = resolve
+              })
+            }
+          },
+          async return() {
+            signal.removeEventListener('abort', onAbort)
+            closeChannel(channel)
+            return { done: true as const, value: undefined }
+          },
+        }
+      },
+    }
+  }
+  return { subscriptions, emit, subscribeSessionEvents }
+}
+
+function hangingRunEvents(calls: Array<{ runId?: string; afterSeq?: number | null }>) {
+  return async function* subscribeEvents(
+    _sessionId: string,
+    _cursor: string | null,
+    signal: AbortSignal,
+    options?: { runId?: string; afterSeq?: number | null },
+  ): AsyncIterable<never> {
+    calls.push({ runId: options?.runId, afterSeq: options?.afterSeq })
+    await new Promise<void>((resolve) => {
+      if (signal.aborted) resolve()
+      else signal.addEventListener('abort', () => resolve(), { once: true })
+    })
+  }
+}
+
 describe('useAgentConversation 运行追踪与真实队列接续', () => {
-  test('旧终态先返回时不误挂旧 run：按本轮回执 messageId 选中新 run 并重放收尾', async () => {
+  test('旧终态先返回时不误挂旧 run：按本轮回执 messageId 一次性选中新 run 并重放收尾', async () => {
     const { act } = await import('react')
     const oldRun: AgentRunSummary = {
       runId: 'r-old',
@@ -907,8 +1002,8 @@ describe('useAgentConversation 运行追踪与真实队列接续', () => {
       },
       async listRuns() {
         listRunsCalls += 1
-        // 第一轮只返回旧终态 run（旧实现会把它当本轮挂接 / 重放）；新 run 之后才出现且旧 run 仍排第一。
-        return listRunsCalls === 1 ? [{ ...oldRun }] : [{ ...oldRun }, { ...newRun }]
+        // 旧终态 run 排第一（不得被当成本轮挂接 / 重放）；新 run 按本轮 messageId 精确匹配。
+        return [{ ...oldRun }, { ...newRun }]
       },
       async *subscribeEvents(_sessionId, _cursor, _signal, options) {
         subscribeCalls.push({ runId: options?.runId, afterSeq: options?.afterSeq })
@@ -929,11 +1024,8 @@ describe('useAgentConversation 运行追踪与真实队列接续', () => {
       await act(async () => {
         mounted.current.startPrompt('新一轮', { idempotencyKey: 'k-new' })
       })
-      await waitFor(() => listRunsCalls === 1)
-      expect(mounted.store.getState().runId).toBeNull()
-      expect(mounted.store.getState().messages.some((message) => message.id === 'run:r-old')).toBe(false)
-
       await waitFor(() => mounted.store.getState().runStatus === 'completed', 2500)
+      expect(listRunsCalls).toBe(1)
       expect(sends).toEqual(['新一轮'])
       expect(subscribeCalls).toEqual([{ runId: 'r-new', afterSeq: null }])
       expect(mounted.store.getState().runId).toBe('r-new')
@@ -998,7 +1090,7 @@ describe('useAgentConversation 运行追踪与真实队列接续', () => {
     }
   })
 
-  test('有界发现耗尽后展示真实排队项；下一次真实队列回读出现 active 后按 messageId 接续，不重复提交也不无界轮询', async () => {
+  test('降级端口一次性 listRuns 未命中时展示真实排队项；队列回读出现 active 后按 messageId 接续，不重复提交也不轮询', async () => {
     const { act } = await import('react')
     const pausing = '迟到接单'
     let listRunsCalls = 0
@@ -1074,17 +1166,19 @@ describe('useAgentConversation 运行追踪与真实队列接续', () => {
       await act(async () => {
         mounted.current.startPrompt(pausing, { idempotencyKey: 'k-late' })
       })
-      // 有界发现共 4 轮 ≈3.2s，期间 listRuns 全部为空（尚未派发）。
-      await waitFor(() => listRunsCalls === 4, 5000)
-      await waitFor(() => mounted.store.getState().queue.some((entry) => entry.id === 'm-late'), 1500)
-      // 耗尽后清 inFlight，真实排队项可见；没有再次提交，也没有继续轮询。
+      // 发送回执触发一次 listRuns（返回空：尚未派发）；同一待匹配消息的队列回读不重复发起。
+      await waitFor(
+        () => listRunsCalls === 1 && mounted.store.getState().queue.some((entry) => entry.id === 'm-late'),
+        2000,
+      )
+      // 未命中后清 inFlight，真实排队项可见；没有再次提交，也没有继续轮询。
       expect(mounted.store.getState().runId).toBeNull()
       expect(mounted.store.getState().queue.map((entry) => entry.id)).toEqual(['m-late'])
       expect(sends).toEqual([pausing])
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 120))
       })
-      expect(listRunsCalls).toBe(4)
+      expect(listRunsCalls).toBe(1)
 
       // 暂停：只同步真实队列状态，不开启发现。
       await act(async () => {
@@ -1094,11 +1188,11 @@ describe('useAgentConversation 运行追踪与真实队列接续', () => {
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 60))
       })
-      expect(listRunsCalls).toBe(4)
+      expect(listRunsCalls).toBe(1)
       expect(mounted.store.getState().queue.some((entry) => entry.id === 'm-late')).toBe(true)
       expect(subscribeCalls).toEqual([])
 
-      // 恢复：回执视图里出现 active → 重新同步，按 messageId 匹配 r-late 并流式收尾。
+      // 恢复：回执视图里出现 active → 一次性 listRuns 按 messageId 匹配 r-late 并流式收尾。
       await act(async () => {
         mounted.current.toggleQueuePaused()
       })
@@ -1113,7 +1207,7 @@ describe('useAgentConversation 运行追踪与真实队列接续', () => {
       expect(mounted.store.getState().messages.some((message) => message.kind === 'error')).toBe(false)
       // 终态后无真实后续排队：不再继续发现 / 空转。
       const after = listRunsCalls
-      expect(after).toBe(5)
+      expect(after).toBe(2)
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 120))
       })
@@ -1555,6 +1649,787 @@ describe('useAgentConversation 运行追踪与真实队列接续', () => {
         await new Promise((resolve) => setTimeout(resolve, 120))
       })
       expect(listRunsCalls).toBe(2)
+    } finally {
+      await mounted.cleanup()
+    }
+  })
+
+  test('Session SSE 主源：snapshot 驱动 queue 与 active_run；同 revision 更新 active_run.status、旧 revision 丢弃、active_run=null 不伪造结束', async () => {
+    const { act } = await import('react')
+    const sse = createSessionSseFake('s-main')
+    const runSubscriptions: Array<{ runId?: string; afterSeq?: number | null }> = []
+    let listRunsCalls = 0
+    const transport = conversationTransport({
+      async sendMessage() {
+        throw new Error('unused')
+      },
+      subscribeEvents: hangingRunEvents(runSubscriptions),
+      subscribeSessionEvents: sse.subscribeSessionEvents,
+      async listRuns() {
+        listRunsCalls += 1
+        return []
+      },
+    })
+    const mounted = await mountConversation(transport, { sessionId: 's-main' })
+    try {
+      await waitFor(
+        () => sse.subscriptions.length === 1 && sse.subscriptions[0]?.sessionId === 's-main',
+      )
+      const queueView = (
+        revision: number,
+        options: { paused?: boolean; items?: AgentQueueEntry[]; active?: boolean } = {},
+      ): AgentQueueView => ({
+        paused: options.paused ?? true,
+        revision,
+        items: options.items ?? [{ id: 'm-q1', text: '排队一', mode: 'queue', status: 'pending' }],
+        ...(options.active
+          ? { activeRunId: 'r-1', activeRunMessageId: 'm-1' }
+          : {}),
+      })
+      const activeRun = (status: AgentRunStatus): AgentRunSummary => ({
+        runId: 'r-1',
+        sessionId: 's-main',
+        messageId: 'm-1',
+        status,
+        latestSeq: 3,
+      })
+
+      await act(async () => {
+        sse.emit({
+          kind: 'snapshot',
+          revision: 3,
+          queue: queueView(3, { active: true }),
+          activeRun: activeRun('running'),
+        })
+      })
+      await waitFor(
+        () => mounted.store.getState().runId === 'r-1' && mounted.store.getState().queuePaused === true,
+      )
+      expect(mounted.store.getState().runStatus).toBe('running')
+      expect(mounted.store.getState().queue.map((entry) => entry.id)).toEqual(['m-q1'])
+      expect(runSubscriptions).toEqual([{ runId: 'r-1', afterSeq: null }])
+      // active_run 非空 → 不需要 listRuns 兜底。
+      expect(listRunsCalls).toBe(0)
+
+      // 同 revision、仅 active_run.status 变化（running → waiting_approval）：必须更新，不重复挂接。
+      await act(async () => {
+        sse.emit({
+          kind: 'state',
+          revision: 3,
+          queue: queueView(3, { active: true }),
+          activeRun: activeRun('waiting_approval'),
+        })
+      })
+      await waitFor(() => mounted.store.getState().runStatus === 'waiting_approval')
+      expect(runSubscriptions).toHaveLength(1)
+      await act(async () => {
+        sse.emit({
+          kind: 'state',
+          revision: 3,
+          queue: queueView(3, { active: true }),
+          activeRun: activeRun('running'),
+        })
+      })
+      await waitFor(() => mounted.store.getState().runStatus === 'running')
+
+      // 旧 revision 的迟到 state：即使带终态 / 不同队列，也整体丢弃（不能改状态与队列）。
+      await act(async () => {
+        sse.emit({
+          kind: 'state',
+          revision: 2,
+          queue: queueView(2, { paused: false, items: [] }),
+          activeRun: activeRun('completed'),
+        })
+      })
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 30))
+      })
+      expect(mounted.store.getState().runStatus).toBe('running')
+      expect(mounted.store.getState().queuePaused).toBe(true)
+      expect(mounted.store.getState().queue.map((entry) => entry.id)).toEqual(['m-q1'])
+      expect(mounted.store.getState().runId).toBe('r-1')
+      expect(listRunsCalls).toBe(0)
+
+      // 新 revision 且 active_run=null：不伪造结束（Run SSE terminal 仍负责）；仅此新 revision 触发一次兜底。
+      await act(async () => {
+        sse.emit({
+          kind: 'state',
+          revision: 4,
+          queue: queueView(4, { paused: false }),
+          activeRun: null,
+        })
+      })
+      await waitFor(() => listRunsCalls === 1)
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 30))
+      })
+      expect(mounted.store.getState().runId).toBe('r-1')
+      expect(mounted.store.getState().runStatus).toBe('running')
+      expect(mounted.store.getState().queuePaused).toBe(false)
+      expect(mounted.store.getState().queue.map((entry) => entry.id)).toEqual(['m-q1'])
+      expect(listRunsCalls).toBe(1)
+
+      // 同 revision 重复 state：不重复兜底（同 revision 只尝试一次）。
+      await act(async () => {
+        sse.emit({
+          kind: 'state',
+          revision: 4,
+          queue: queueView(4, { paused: false }),
+          activeRun: null,
+        })
+      })
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 40))
+      })
+      expect(listRunsCalls).toBe(1)
+
+      // 再来新 revision：可再试一次（仍 active_run 空 + pending 未匹配）。
+      await act(async () => {
+        sse.emit({
+          kind: 'state',
+          revision: 5,
+          queue: queueView(5, { paused: false }),
+          activeRun: null,
+        })
+      })
+      await waitFor(() => listRunsCalls === 2)
+      expect(runSubscriptions).toHaveLength(1)
+    } finally {
+      await mounted.cleanup()
+    }
+  })
+
+  test('Session SSE 快完成兜底：同 revision 只尝试一次，新 revision 可再试；只按 messageId 精确挂接已终态 run（不取 runs[0]、不重复提交）', async () => {
+    const { act } = await import('react')
+    const sse = createSessionSseFake('s-fast')
+    const oldRun: AgentRunSummary = {
+      runId: 'r-old',
+      sessionId: 's-fast',
+      messageId: 'm-old',
+      status: 'completed',
+      latestSeq: 3,
+      createdAt: 1,
+    }
+    const fastRun: AgentRunSummary = {
+      runId: 'r-fast',
+      sessionId: 's-fast',
+      messageId: 'm-fast',
+      status: 'completed',
+      latestSeq: 2,
+      createdAt: 2,
+    }
+    let listRunsCalls = 0
+    const sends: string[] = []
+    const runSubscriptions: Array<{ runId?: string; afterSeq?: number | null }> = []
+    const transport = conversationTransport({
+      async sendMessage(_sessionId, request) {
+        sends.push(request.prompt)
+        return {
+          sessionId: 's-fast',
+          messageId: 'm-fast',
+          messages: [conversationUserMessage('m-fast', request.prompt)],
+          conflicts: [],
+        }
+      },
+      async listRuns() {
+        listRunsCalls += 1
+        // 第一轮只返回旧终态 run；新 run 在下一 revision 才可见且旧 run 仍排第一。
+        return listRunsCalls === 1 ? [{ ...oldRun }] : [{ ...oldRun }, { ...fastRun }]
+      },
+      async *subscribeEvents(_sessionId, _cursor, _signal, options) {
+        runSubscriptions.push({ runId: options?.runId, afterSeq: options?.afterSeq })
+        if (options?.runId !== 'r-fast') return
+        yield { seq: 0, kind: 'snapshot', run: { ...fastRun } }
+        yield { seq: 1, kind: 'text_delta', runId: 'r-fast', text: '秒回' }
+        yield { seq: 2, kind: 'terminal', runId: 'r-fast', status: 'succeeded', run: { ...fastRun } }
+      },
+      subscribeSessionEvents: sse.subscribeSessionEvents,
+    })
+    const mounted = await mountConversation(transport)
+    try {
+      await act(async () => {
+        mounted.current.startPrompt('快问', { idempotencyKey: 'k-fast' })
+      })
+      await waitFor(() => sse.subscriptions.some((sub) => sub.sessionId === 's-fast'))
+      // SSE 主源：发送回执本身不触发 listRuns，等 Session SSE 的 active_run / 新 revision 兜底。
+      expect(listRunsCalls).toBe(0)
+      const queue = (revision: number): AgentQueueView => ({
+        paused: false,
+        revision,
+        items: [{ id: 'm-fast', text: '快问', mode: 'queue', status: 'pending' }],
+      })
+
+      await act(async () => {
+        sse.emit({
+          kind: 'snapshot',
+          sessionId: 's-fast',
+          revision: 1,
+          queue: queue(1),
+          activeRun: null,
+        })
+      })
+      // 首帧 snapshot 是新 revision：pending m-fast 尚未匹配 → 只做一次 listRuns（返回旧 run，不误挂）。
+      await waitFor(
+        () => listRunsCalls === 1 && mounted.store.getState().queue.some((entry) => entry.id === 'm-fast'),
+      )
+      expect(mounted.store.getState().runId).toBeNull()
+      expect(mounted.store.getState().messages.some((message) => message.id === 'run:r-old')).toBe(false)
+      expect(runSubscriptions).toEqual([])
+
+      // 同 revision 的 state（如仅 active_run 投影变化）不得再次调用 listRuns。
+      await act(async () => {
+        sse.emit({
+          kind: 'state',
+          sessionId: 's-fast',
+          revision: 1,
+          queue: queue(1),
+          activeRun: null,
+        })
+      })
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 40))
+      })
+      expect(listRunsCalls).toBe(1)
+
+      // 新 revision：可再试一次；旧终态 run 排第一也不能被选中，按 m-fast 精确挂接已终态 r-fast。
+      await act(async () => {
+        sse.emit({
+          kind: 'state',
+          sessionId: 's-fast',
+          revision: 2,
+          queue: queue(2),
+          activeRun: null,
+        })
+      })
+      await waitFor(() => {
+        const assistant = mounted.store.getState().messages.find((message) => message.id === 'run:r-fast')
+        return (
+          assistant?.text === '秒回' &&
+          assistant.streaming === false &&
+          mounted.store.getState().runStatus === 'completed'
+        )
+      }, 2500)
+      expect(listRunsCalls).toBe(2)
+      expect(runSubscriptions).toEqual([{ runId: 'r-fast', afterSeq: null }])
+      expect(sends).toEqual(['快问'])
+      expect(mounted.store.getState().runId).toBe('r-fast')
+      expect(mounted.store.getState().messages.some((message) => message.id === 'run:r-old')).toBe(false)
+      expect(mounted.store.getState().messages.some((message) => message.kind === 'error')).toBe(false)
+    } finally {
+      await mounted.cleanup()
+    }
+  })
+
+  test('Session SSE 断线窗口内 hook 不轮询；同一订阅重连后由新 revision 恢复快完成兜底与 Run SSE 收尾', async () => {
+    const { act } = await import('react')
+    const sseCalls: string[] = []
+    const oldRun: AgentRunSummary = {
+      runId: 'r-old',
+      sessionId: 's-re',
+      messageId: 'm-old',
+      status: 'completed',
+      latestSeq: 1,
+      createdAt: 1,
+    }
+    const fastRun: AgentRunSummary = {
+      runId: 'r-fast',
+      sessionId: 's-re',
+      messageId: 'm-re',
+      status: 'completed',
+      latestSeq: 2,
+      createdAt: 2,
+    }
+    let listRunsCalls = 0
+    const runSubscriptions: Array<{ runId?: string; afterSeq?: number | null }> = []
+    const transport = conversationTransport({
+      async sendMessage(_sessionId, request) {
+        return {
+          sessionId: 's-re',
+          messageId: 'm-re',
+          messages: [conversationUserMessage('m-re', request.prompt)],
+          conflicts: [],
+        }
+      },
+      async listRuns() {
+        listRunsCalls += 1
+        return listRunsCalls === 1 ? [] : [{ ...oldRun }, { ...fastRun }]
+      },
+      async *subscribeEvents(_sessionId, _cursor, _signal, options) {
+        runSubscriptions.push({ runId: options?.runId, afterSeq: options?.afterSeq })
+        if (options?.runId !== 'r-fast') return
+        yield { seq: 0, kind: 'snapshot', run: { ...fastRun } }
+        yield { seq: 1, kind: 'text_delta', runId: 'r-fast', text: '恢复了' }
+        yield { seq: 2, kind: 'terminal', runId: 'r-fast', status: 'succeeded', run: { ...fastRun } }
+      },
+      subscribeSessionEvents(sessionId, signal) {
+        sseCalls.push(sessionId)
+        return (async function* () {
+          const view = (revision: number, items: AgentQueueEntry[]): AgentQueueView => ({
+            paused: false,
+            revision,
+            items,
+          })
+          const pending = [{ id: 'm-re', text: '断线恢复', mode: 'queue' as const, status: 'pending' as const }]
+          yield {
+            kind: 'snapshot' as const,
+            sessionId,
+            revision: 1,
+            at: 1,
+            queue: view(1, pending),
+            activeRun: null,
+          }
+          // 模拟适配器内部退避后重连（hook 只看到同一个迭代器继续产出）：重连首帧仍 snapshot（同 revision）。
+          await new Promise((resolve) => setTimeout(resolve, 180))
+          if (signal.aborted) return
+          yield {
+            kind: 'snapshot' as const,
+            sessionId,
+            revision: 1,
+            at: 2,
+            queue: view(1, pending),
+            activeRun: null,
+          }
+          // 重连后的新 revision：run 已在服务端极快完成并清空 active_run。
+          yield {
+            kind: 'state' as const,
+            sessionId,
+            revision: 2,
+            at: 3,
+            queue: view(2, []),
+            activeRun: null,
+          }
+        })()
+      },
+    })
+    const mounted = await mountConversation(transport)
+    try {
+      await act(async () => {
+        mounted.current.startPrompt('断线恢复', { idempotencyKey: 'k-re' })
+      })
+      await waitFor(
+        () => listRunsCalls === 1 && mounted.store.getState().queue.some((entry) => entry.id === 'm-re'),
+      )
+      // 断线退避窗口内没有任何新的 listRuns（hook 不轮询；重试只发生在 adapter 内部）。
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      })
+      expect(listRunsCalls).toBe(1)
+      await waitFor(() => mounted.store.getState().runStatus === 'completed', 3000)
+      expect(listRunsCalls).toBe(2)
+      expect(sseCalls).toEqual(['s-re'])
+      expect(runSubscriptions).toEqual([{ runId: 'r-fast', afterSeq: null }])
+      expect(mounted.store.getState().runId).toBe('r-fast')
+      expect(
+        mounted.store.getState().messages.find((message) => message.id === 'run:r-fast')?.text,
+      ).toBe('恢复了')
+      expect(mounted.store.getState().messages.some((message) => message.id === 'run:r-old')).toBe(false)
+      // 完成后不再有任何轮询。
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      })
+      expect(listRunsCalls).toBe(2)
+    } finally {
+      await mounted.cleanup()
+    }
+  })
+
+  test('Session SSE 切换会话 / 卸载立即 abort；旧会话迟到事件不得写当前会话', async () => {
+    const { act } = await import('react')
+    interface Channel {
+      sessionId: string
+      signal: AbortSignal
+      push: (event: AgentSessionEvent) => void
+      close: () => void
+    }
+    const channels: Channel[] = []
+    // 故意不响应 AbortSignal 的生成器：用来验证 hook 自己的 signal + sessionId + gen 守卫。
+    const subscribeSessionEvents = (sessionId: string, signal: AbortSignal): AsyncIterable<AgentSessionEvent> => {
+      const queue: AgentSessionEvent[] = []
+      let wake: (() => void) | null = null
+      let closed = false
+      const channel: Channel = {
+        sessionId,
+        signal,
+        push(event) {
+          queue.push(event)
+          wake?.()
+          wake = null
+        },
+        close() {
+          closed = true
+          wake?.()
+          wake = null
+        },
+      }
+      channels.push(channel)
+      return {
+        [Symbol.asyncIterator]() {
+          return {
+            async next() {
+              for (;;) {
+                if (queue.length > 0) return { done: false as const, value: queue.shift()! }
+                if (closed) return { done: true as const, value: undefined }
+                await new Promise<void>((resolve) => {
+                  wake = resolve
+                })
+              }
+            },
+            async return() {
+              closed = true
+              return { done: true as const, value: undefined }
+            },
+          }
+        },
+      }
+    }
+    let listRunsCalls = 0
+    const runSubscriptions: Array<{ runId?: string }> = []
+    const transport = conversationTransport({
+      async loadSession(sessionId) {
+        return makeSnapshot(sessionId, `msg-${sessionId}`)
+      },
+      async sendMessage() {
+        throw new Error('unused')
+      },
+      subscribeEvents: hangingRunEvents(runSubscriptions),
+      async listRuns() {
+        listRunsCalls += 1
+        return []
+      },
+      subscribeSessionEvents,
+    })
+    const mounted = await mountConversation(transport)
+    let cleaned = false
+    try {
+      await act(async () => {
+        mounted.current.switchSession('A')
+      })
+      await waitFor(
+        () => mounted.store.getState().sessionId === 'A' && channels.length === 1,
+      )
+      await waitFor(() => mounted.store.getState().messages.some((message) => message.id === 'm-A'))
+      const channelA = channels[0]!
+      await act(async () => {
+        channelA.push({
+          kind: 'snapshot',
+          sessionId: 'A',
+          revision: 1,
+          at: 1,
+          queue: {
+            paused: true,
+            revision: 1,
+            items: [{ id: 'q-A', text: 'A queue', mode: 'queue', status: 'pending' }],
+          },
+          activeRun: null,
+        })
+      })
+      await waitFor(() => mounted.store.getState().queue.some((entry) => entry.id === 'q-A'))
+      expect(mounted.store.getState().queuePaused).toBe(true)
+
+      await act(async () => {
+        mounted.current.switchSession('B')
+      })
+      // 切换立即 abort 旧会话 SSE（不等 effect cleanup）。
+      expect(channelA.signal.aborted).toBe(true)
+      await waitFor(
+        () => mounted.store.getState().sessionId === 'B' && channels.length === 2,
+      )
+      await waitFor(() => mounted.store.getState().messages.some((message) => message.id === 'm-B'))
+      expect(mounted.store.getState().queue).toEqual([])
+      const channelB = channels[1]!
+      await act(async () => {
+        channelB.push({
+          kind: 'snapshot',
+          sessionId: 'B',
+          revision: 1,
+          at: 1,
+          queue: {
+            paused: true,
+            revision: 1,
+            items: [{ id: 'q-B', text: 'B queue', mode: 'queue', status: 'pending' }],
+          },
+          activeRun: null,
+        })
+      })
+      await waitFor(() => mounted.store.getState().queue.some((entry) => entry.id === 'q-B'))
+
+      // A 的迟到 state（无视 abort 继续吐出）不得覆盖当前 B 的队列 / run / 消息。
+      await act(async () => {
+        channelA.push({
+          kind: 'state',
+          sessionId: 'A',
+          revision: 2,
+          at: 2,
+          queue: { paused: false, revision: 2, items: [] },
+          activeRun: {
+            runId: 'r-A-late',
+            sessionId: 'A',
+            messageId: 'm-active',
+            status: 'running',
+            latestSeq: 2,
+          },
+        })
+      })
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 40))
+      })
+      expect(mounted.store.getState().sessionId).toBe('B')
+      expect(mounted.store.getState().runId).toBeNull()
+      expect(mounted.store.getState().queuePaused).toBe(true)
+      expect(mounted.store.getState().queue.map((entry) => entry.id)).toEqual(['q-B'])
+      expect(mounted.store.getState().messages.some((message) => message.id === 'm-A')).toBe(false)
+      expect(runSubscriptions).toEqual([])
+
+      // 卸载立即 abort B；卸载后的迟到事件同样不得写 store。
+      const signalB = channelB.signal
+      await mounted.cleanup()
+      cleaned = true
+      expect(signalB.aborted).toBe(true)
+      await act(async () => {
+        channelB.push({
+          kind: 'state',
+          sessionId: 'B',
+          revision: 2,
+          at: 2,
+          queue: { paused: false, revision: 2, items: [] },
+          activeRun: {
+            runId: 'r-B-late',
+            sessionId: 'B',
+            messageId: 'm-B',
+            status: 'running',
+            latestSeq: 1,
+          },
+        })
+        await new Promise((resolve) => setTimeout(resolve, 30))
+      })
+      expect(mounted.store.getState().runId).toBeNull()
+      expect(mounted.store.getState().sessionId).toBe('B')
+      expect(mounted.store.getState().queue.map((entry) => entry.id)).toEqual(['q-B'])
+      expect(runSubscriptions).toEqual([])
+    } finally {
+      if (!cleaned) await mounted.cleanup()
+    }
+  })
+
+  test('Session SSE active_run 先到而本地旧 run 未收尾：先暂缓不抢接，旧 run terminal 后接管且两轮正文都保留', async () => {
+    const { act } = await import('react')
+    const { createAgentStore } = await import('../model/store')
+    const sse = createSessionSseFake('s-def')
+    let listRunsCalls = 0
+    const subscribeCalls: Array<{ runId?: string; afterSeq?: number | null }> = []
+    let releaseFirst!: () => void
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
+    const run1: AgentRunSummary = {
+      runId: 'r-1',
+      sessionId: 's-def',
+      messageId: 'm-1',
+      status: 'running',
+      latestSeq: 1,
+    }
+    const run2: AgentRunSummary = {
+      runId: 'r-2',
+      sessionId: 's-def',
+      messageId: 'm-2',
+      status: 'running',
+      latestSeq: 0,
+    }
+    const transport = conversationTransport({
+      async sendMessage() {
+        throw new Error('unused')
+      },
+      async listRuns() {
+        listRunsCalls += 1
+        return []
+      },
+      async *subscribeEvents(_sessionId, _cursor, signal, options) {
+        const runId = options?.runId ?? ''
+        subscribeCalls.push({ runId, afterSeq: options?.afterSeq })
+        if (runId === 'r-1') {
+          yield { seq: 0, kind: 'snapshot', run: { ...run1 } }
+          yield { seq: 1, kind: 'text_delta', runId: 'r-1', text: '第一答' }
+          await firstGate
+          if (signal.aborted) return
+          yield {
+            seq: 2,
+            kind: 'terminal',
+            runId: 'r-1',
+            status: 'succeeded',
+            run: { ...run1, status: 'completed', latestSeq: 2 },
+          }
+        } else if (runId === 'r-2') {
+          yield { seq: 0, kind: 'snapshot', run: { ...run2 } }
+          yield { seq: 1, kind: 'text_delta', runId: 'r-2', text: '第二答' }
+          yield {
+            seq: 2,
+            kind: 'terminal',
+            runId: 'r-2',
+            status: 'succeeded',
+            run: { ...run2, status: 'completed', latestSeq: 2 },
+          }
+        }
+      },
+      subscribeSessionEvents: sse.subscribeSessionEvents,
+    })
+    const store = createAgentStore()
+    store.getState().setSessionId('s-def')
+    store.getState().setRun('r-1', 'running')
+    const mounted = await mountConversation(transport, { store })
+    try {
+      await waitFor(
+        () =>
+          subscribeCalls.some((call) => call.runId === 'r-1') &&
+          store.getState().messages.some((message) => message.id === 'run:r-1' && message.text === '第一答'),
+      )
+      await waitFor(
+        () => sse.subscriptions.length === 1 && sse.subscriptions[0]?.sessionId === 's-def',
+      )
+      await act(async () => {
+        sse.emit({
+          kind: 'snapshot',
+          revision: 1,
+          queue: {
+            paused: false,
+            revision: 1,
+            activeRunId: 'r-1',
+            activeRunMessageId: 'm-1',
+            items: [],
+          },
+          activeRun: { ...run1 },
+        })
+      })
+      expect(listRunsCalls).toBe(0)
+
+      // 服务端已切到 r-2，但本地 r-1 的 Run SSE terminal 还没到：暂缓，不抢接。
+      await act(async () => {
+        sse.emit({
+          kind: 'state',
+          revision: 2,
+          queue: {
+            paused: false,
+            revision: 2,
+            activeRunId: 'r-2',
+            activeRunMessageId: 'm-2',
+            items: [],
+          },
+          activeRun: { ...run2 },
+        })
+      })
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 40))
+      })
+      expect(store.getState().runId).toBe('r-1')
+      expect(subscribeCalls.map((call) => call.runId)).toEqual(['r-1'])
+      expect(store.getState().messages.some((message) => message.id === 'run:r-2')).toBe(false)
+
+      // 旧 run 终态到达 → 立即接管暂缓的 r-2（两轮正文都在，旧 run 不被截断）。
+      releaseFirst()
+      await waitFor(
+        () => store.getState().runId === 'r-2' && store.getState().runStatus === 'completed',
+        2500,
+      )
+      expect(subscribeCalls.map((call) => call.runId)).toEqual(['r-1', 'r-2'])
+      expect(store.getState().messages.find((message) => message.id === 'run:r-1')?.text).toBe('第一答')
+      expect(store.getState().messages.find((message) => message.id === 'run:r-1')?.streaming).toBe(false)
+      expect(store.getState().messages.find((message) => message.id === 'run:r-2')?.text).toBe('第二答')
+      expect(store.getState().messages.some((message) => message.kind === 'error')).toBe(false)
+      expect(listRunsCalls).toBe(0)
+    } finally {
+      await mounted.cleanup()
+    }
+  })
+
+  test('SSE 与 HTTP 回包共用 revision/order 守卫：旧 snapshot 不覆盖已应用 HTTP 队列，更早发起的旧 HTTP 回执也不覆盖更新 SSE', async () => {
+    const { act } = await import('react')
+    const sse = createSessionSseFake('s-order')
+    const getResolvers: Array<(view: AgentQueueView) => void> = []
+    const updateResolvers: Array<(view: AgentQueueView) => void> = []
+    const transport = conversationTransport({
+      async sendMessage() {
+        throw new Error('unused')
+      },
+      subscribeEvents: hangingRunEvents([]),
+      subscribeSessionEvents: sse.subscribeSessionEvents,
+      getQueue() {
+        return new Promise<AgentQueueView>((resolve) => {
+          getResolvers.push(resolve)
+        })
+      },
+      updateQueue() {
+        return new Promise<AgentQueueView>((resolve) => {
+          updateResolvers.push(resolve)
+        })
+      },
+    })
+    const mounted = await mountConversation(transport, { sessionId: 's-order' })
+    try {
+      await waitFor(
+        () =>
+          sse.subscriptions.length === 1 &&
+          sse.subscriptions[0]?.sessionId === 's-order' &&
+          getResolvers.length === 1,
+      )
+      const view = (revision: number, paused: boolean, ids: string[]): AgentQueueView => ({
+        paused,
+        revision,
+        items: ids.map((id) => ({ id, text: id, mode: 'queue' as const, status: 'pending' as const })),
+      })
+
+      // HTTP 队列回读（先发起，order 更小）先落地 revision 5。
+      await act(async () => {
+        getResolvers[0]!(view(5, true, ['q-http']))
+      })
+      await waitFor(
+        () =>
+          mounted.store.getState().queuePaused === true &&
+          mounted.store.getState().queue.map((entry) => entry.id).join(',') === 'q-http',
+      )
+
+      // 更旧的 SSE snapshot（revision 4，后收到 / order 更大）：revision 守卫丢弃，不能覆盖新 HTTP 状态。
+      await act(async () => {
+        sse.emit({
+          kind: 'snapshot',
+          revision: 4,
+          queue: view(4, false, ['q-snap']),
+          activeRun: null,
+        })
+      })
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 30))
+      })
+      expect(mounted.store.getState().queuePaused).toBe(true)
+      expect(mounted.store.getState().queue.map((entry) => entry.id)).toEqual(['q-http'])
+
+      // 同 revision 5 的 SSE state（order 更大）：允许落地（幂等）。
+      await act(async () => {
+        sse.emit({ kind: 'state', revision: 5, queue: view(5, true, ['q-http']), activeRun: null })
+      })
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      })
+      expect(mounted.store.getState().queue.map((entry) => entry.id)).toEqual(['q-http'])
+
+      // 暂停 mutation 发起后、回执未返回时，更新的 SSE state（revision 6）先落地。
+      await act(async () => {
+        mounted.current.toggleQueuePaused()
+      })
+      await waitFor(() => updateResolvers.length === 1)
+      await act(async () => {
+        sse.emit({ kind: 'state', revision: 6, queue: view(6, true, ['q1', 'q2']), activeRun: null })
+      })
+      await waitFor(
+        () => mounted.store.getState().queue.map((entry) => entry.id).join(',') === 'q1,q2',
+      )
+      // 更早发起的旧 PATCH 回执（order 更小、同为 revision 6）晚到：不得覆盖新 SSE 的队列状态。
+      await act(async () => {
+        updateResolvers[0]!(view(6, true, ['q1']))
+      })
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 30))
+      })
+      expect(mounted.store.getState().queue.map((entry) => entry.id)).toEqual(['q1', 'q2'])
+      expect(mounted.store.getState().queuePaused).toBe(true)
     } finally {
       await mounted.cleanup()
     }

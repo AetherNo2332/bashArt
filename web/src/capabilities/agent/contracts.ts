@@ -74,7 +74,11 @@ export interface AgentRunDTO {
   /** The user message this run was dispatched for (`agent_runs.message_id`). */
   message_id: string
   scope: AgentScopeRefDTO
-  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'canceled'
+  /**
+   * Wire run status. Session SSE 的 `active_run` 还会投影等待审批的
+   * `pending_approval`（域内归一为 `waiting_approval`）。
+   */
+  status: 'queued' | 'running' | 'pending_approval' | 'succeeded' | 'failed' | 'canceled'
   model?: string
   skill_ids?: string[]
   budget_microcredits?: number
@@ -283,6 +287,26 @@ export interface AgentQueueDTO {
   active_run_id?: string
   active_run_message_id?: string
   items: AgentQueuedMessageDTO[]
+}
+
+/**
+ * `GET /agent/sessions/{id}/events` 的 Session SSE 帧（建连首帧 `snapshot`，
+ * 之后只在状态指纹变化时推 `state`）。
+ *
+ * - `id:` 行等于 `queue.revision`；同 revision 也可能因 `active_run.status`
+ *   变化（如 running → pending_approval → running）再推一帧；
+ * - `active_run` 是当前活跃 Run 的投影（可能处于 `pending_approval`），
+ *   无活跃 Run 时为 `null`。`null` 不代表本轮终态，消息终态仍由 Run SSE 的
+ *   `terminal` 收尾；
+ * - 心跳是 SSE 注释行 `: ping`，不是数据帧。
+ */
+export interface AgentSessionEventDTO {
+  kind: 'snapshot' | 'state'
+  session_id: string
+  revision: number
+  at: string
+  queue: AgentQueueDTO
+  active_run: AgentRunDTO | null
 }
 
 export interface AgentDeleteResultDTO {

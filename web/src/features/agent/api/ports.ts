@@ -14,6 +14,7 @@ import type {
   AgentRunStatus,
   AgentRunSummary,
   AgentScope,
+  AgentSessionEvent,
   AgentSessionDeleteResult,
   AgentSessionSummary,
   AgentTraceRow,
@@ -126,6 +127,12 @@ export interface AgentTransport {
   cancelRun?(runId: string, reason?: string, signal?: AbortSignal): Promise<{ runId: string; status: AgentRunStatus }>
   /** 读取真实待发队列。 */
   getQueue?(sessionId: string, signal?: AbortSignal): Promise<AgentQueueView>
+  /**
+   * 订阅会话级 SSE（`GET /agent/sessions/{sid}/events`）：`snapshot` + `state`，
+   * 作为 queue 与 active_run 的主源；重连 / 退避 / Last-Event-ID 由能力层 adapter 负责，
+   * 调用方只在切会话 / 卸载 / 重置时 abort。缺省（mock / demo / unavailable）保持诚实降级。
+   */
+  subscribeSessionEvents?(sessionId: string, signal: AbortSignal): AsyncIterable<AgentSessionEvent>
   /** 暂停 / 恢复 / 插队（revision CAS）。 */
   updateQueue?(sessionId: string, update: AgentQueueUpdate, signal?: AbortSignal): Promise<AgentQueueView>
   /** 编辑排队消息文本（revision CAS）。 */

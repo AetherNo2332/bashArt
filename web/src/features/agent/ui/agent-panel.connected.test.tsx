@@ -757,12 +757,12 @@ describe('AgentPanel 真实端口接线', () => {
     }
   })
 
-  test('发送回执无 run_id 时用有界 listRuns 发现调度器新建的 run 并接入 SSE', async () => {
+  test('发送回执无 run_id 时用一次性 listRuns 按 messageId 精确发现调度器新建的 run 并接入 SSE', async () => {
     const { useAgentStore } = await import('../model/store')
     const page = await mountPanel({
       models: [MODEL_A],
-      // 旧历史 run 先返回、新 run 的 messageId 与本轮回执 m-1 精确匹配：必须选中后者。
-      listRunsResponses: [[], [runSummary({ runId: 'r-old', status: 'completed', messageId: 'm-old' }), runSummary({ messageId: 'm-1' })]],
+      // 旧历史 run 排第一、新 run 的 messageId 与本轮回执 m-1 精确匹配：必须选中后者（不取 runs[0]）。
+      listRunsResponses: [[runSummary({ runId: 'r-old', status: 'completed', messageId: 'm-old' }), runSummary({ messageId: 'm-1' })]],
       firstEvents: [
         { seq: 0, kind: 'snapshot', run: runSummary() },
         { seq: 1, kind: 'text_delta', runId: 'r1', text: 'Later' },

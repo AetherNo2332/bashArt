@@ -1,4 +1,5 @@
-import type { AgentQueueEntry, AgentQueueView, AgentRunSummary, SendMode } from './types'
+import { isTerminalRunStatus } from './run-status'
+import type { AgentQueueEntry, AgentQueueView, AgentRunStatus, AgentRunSummary, SendMode } from './types'
 
 /**
  * 待发队列纯操作（不可变返回新数组）。
@@ -141,6 +142,31 @@ export function advanceQueueViewCursor(
     appliedOrder: Math.max(cursor.appliedOrder, order),
     revision: cursor.revision === null ? view.revision : Math.max(cursor.revision, view.revision),
   }
+}
+
+/**
+ * Session SSE 是否带来「上次已处理 SSE revision」之外的新 revision。
+ * 同 revision 仍可能推送 active_run.status 变化（不触发快完成兜底）；
+ * 只有新 revision 才允许做一次 listRuns 精确挂接。
+ */
+export function isNewSessionRevision(
+  previousSseRevision: number | null,
+  incomingRevision: number,
+): boolean {
+  return previousSseRevision === null || incomingRevision !== previousSseRevision
+}
+
+/**
+ * active_run 投影与本地当前 run 状态比较：
+ * - 同一 run 且本地已终态时，迟到的非终态投影不得把终态改回进行中；
+ * - 其余情况只在状态确实变化时写回（同 revision 的 running ↔ waiting_approval 也要更新）。
+ */
+export function shouldSyncActiveRunStatus(
+  currentStatus: AgentRunStatus | null | undefined,
+  projectedStatus: AgentRunStatus,
+): boolean {
+  if (isTerminalRunStatus(currentStatus) && !isTerminalRunStatus(projectedStatus)) return false
+  return currentStatus !== projectedStatus
 }
 
 /**

@@ -528,7 +528,7 @@ describe('AgentPageHost 整页工作区', () => {
     }
   })
 
-  test('整页重开、普通续聊与切换：恢复历史不重放旧 run；续聊按 messageId 发现本轮并流式回答；切会话清旧追踪', async () => {
+  test('整页重开、普通续聊与切换：恢复历史不重放旧 run；续聊按 messageId 一次性发现本轮并流式回答；切会话清旧追踪', async () => {
     const oldAssistant = {
       id: 'run:r-old',
       kind: 'assistant' as const,
@@ -565,7 +565,7 @@ describe('AgentPageHost 整页工作区', () => {
       }),
       listRuns: async () => {
         listRunsCalls += 1
-        // 第一轮只返回旧终态 run（旧实现会误挂 / 重放）；之后新 run 出现且旧 run 仍排第一。
+        // 旧终态 run 排第一（不得被误挂 / 重放）；新 run 按本轮 messageId 精确匹配。
         const oldRun: AgentRunSummary = {
           runId: 'r-old',
           sessionId: 's-page',
@@ -582,7 +582,7 @@ describe('AgentPageHost 整页工作区', () => {
           latestSeq: 2,
           createdAt: 2,
         }
-        return listRunsCalls === 1 ? [oldRun] : [oldRun, newRun]
+        return [oldRun, newRun]
       },
       subscribe: async function* (_sid, _cursor, _signal, options) {
         subscribeCalls.push({ runId: options?.runId, afterSeq: options?.afterSeq })

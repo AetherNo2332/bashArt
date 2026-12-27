@@ -8,11 +8,13 @@ import {
   advanceQueueViewCursor,
   addQueueEntry,
   editQueueEntry,
+  isNewSessionRevision,
   isQueueViewFresh,
   pendingQueueMessageIds,
   pickRunForQueuedMessages,
   promoteQueueEntry,
   removeQueueEntry,
+  shouldSyncActiveRunStatus,
   visibleQueueEntries,
 } from '../model/queue'
 import { isActiveRunStatus, isTerminalRunStatus } from '../model/run-status'
@@ -42,6 +44,7 @@ import type {
   AgentRunStatus,
   AgentRunSummary,
   AgentSelection,
+  AgentSessionEvent,
   MessageError,
   RefSelection,
   SendMode,
@@ -55,16 +58,21 @@ import type {
  * - 流式：发送后 / 面板挂载时对当前 run 订阅 run 级 SSE（afterSeq 从头重放），
  *   snapshot / text_delta / tool_call / tool_result / status / terminal 经纯归约进入消息流；
  *   unmount / 重置 / 切换 run 时 abort 订阅；断线先回读 getRun 对账，不伪造 terminal；
+ * - 会话级真源：对 `GET /agent/sessions/{sid}/events` 订阅 `snapshot` / `state`，以服务端
+ *   推送的 queue 与 active_run 驱动队列、run 挂接与状态（同 revision 的 active_run.status
+ *   变化也生效）；断线重连 / 退避 / Last-Event-ID 由能力层 adapter 负责，这里不轮询；
+ * - 快完成兜底：只有收到「新 revision」、仍有未匹配的发送 messageId、且 active_run_id
+ *   为空时，才做一次 listRuns 按 messageId 精确挂接（绝不 runs[0] 猜测、同 revision 只试一次）；
  * - 停止：调用真实 transport.cancelRun（POST /agent/runs/{rid}/cancel），失败展示错误卡；
  * - 队列：合同匹配时走真实 getQueue / updateQueue / editQueuedMessage / withdraw，
  *   revision CAS 冲突或失败展示错误并回读；无真实队列能力的 mock 保留本地 UI 降级；
  * - 没有真实端点的能力（技能 / 上下文 / 轨迹）不在此伪造。
  *
- * 运行 id 发现：发送回执只带 messageId（通常不带 run_id），调度器异步建 run。这里用
- * 有界的 listRuns（每次按 服务端队列项/active 消息 的 id 与 AgentRunSummary.messageId
- * 精确匹配，绝不取 runs[0]；已很快完成的本轮也照常挂接重放）发现本轮及其真实排队的
- * 后续派发，固定次数后停止；耗尽后由下一次真实队列读取 / 终态 / 重连重新同步，
- * 不周期轮询、不重复提交同一消息。
+ * 运行 id 发现：发送回执只带 messageId（通常不带 run_id），调度器异步建 run。Session SSE
+ * 的 active_run 是主源；极快完成导致 active_run 已清空时，才按上述一次性 listRuns 兜底。
+ * 不支持 Session SSE 的 mock / demo / unavailable 端口保留诚实降级：在发送回执 / 终态 /
+ * 队列回包等真实触发点做一次性 listRuns（同样按 messageId 精确匹配），不再有任何固定延迟
+ * 循环或定时轮询。
  */
 
 type Store = ReturnType<typeof useAgentStore.getState>
@@ -168,30 +176,9 @@ function errorDetail(error: unknown): string {
 }
 
 function isAbortLike(error: unknown): boolean {
-  return (
-    (typeof error === 'object' && error !== null && (error as { kind?: unknown }).kind === 'aborted') ||
-    (error instanceof Error && error.name === 'AbortError')
-  )
-}
-
-/** 单次有界等待（非周期定时器）：仅用于 run id 发现的退避，不用于状态轮询。 */
-function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal.aborted) {
-      resolve()
-      return
-    }
-    let settled = false
-    const finish = () => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      signal.removeEventListener('abort', finish)
-      resolve()
-    }
-    const timer = setTimeout(finish, ms)
-    signal.addEventListener('abort', finish, { once: true })
-  })
+  if (typeof error !== 'object' || error === null) return false
+  const record = error as { kind?: unknown; name?: unknown }
+  return record.kind === 'aborted' || record.name === 'AbortError'
 }
 
 export function useAgentConversation(args: {
@@ -300,12 +287,27 @@ export function useAgentConversation(args: {
   const queueLoadedForRef = useRef('')
   const inFlightMessageIdRef = useRef('')
   const entrySeqRef = useRef(0)
-  /** 有界发现的代次：新发现 / 切换会话 / 销毁时让旧的等待循环作废。 */
-  const discoveryTokenRef = useRef(0)
-  const discoveryActiveRef = useRef(false)
+  /** 最近一次被接受的 Session SSE revision（只用于判定「新 revision」兜底，不用于丢弃）。 */
+  const lastSseRevisionRef = useRef<number | null>(null)
+  /** 最近一次落地的完整队列视图（用于清 inFlight 后按同一事实重新计算可见项）。 */
+  const lastQueueViewRef = useRef<AgentQueueView | null>(null)
+  /** 一次性 listRuns 兜底的在途请求（新触发时中止旧请求）。 */
+  const fallbackAbortRef = useRef<AbortController | null>(null)
+  const fallbackInFlightRef = useRef<Promise<boolean> | null>(null)
+  /**
+   * 降级端口（无 Session SSE）下已完成的一次性 listRuns 触发签名（activeRunId + 待匹配消息集）。
+   * 发送回执与随后挂载的队列回读可能指向同一事实：同签名不重复发起第二次 listRuns；
+   * 任一成功响应后记录，listRuns 失败不记录（下一次真实触发可重试）。
+   */
+  const coalescedAttemptKeyRef = useRef<string | null>(null)
+  /**
+   * 服务端已宣告活跃、但本地当前 run 尚未终态（Run SSE terminal 未到）而不能立即接管的 run；
+   * 当前 run 收尾时再挂接，避免丢失上一个 run 的正文 / terminal。
+   */
+  const deferredRunRef = useRef<AgentRunSummary | null>(null)
 
   const sendAbortRef = useRef<AbortController | null>(null)
-  const discoveryAbortRef = useRef<AbortController | null>(null)
+  const sessionStreamAbortRef = useRef<AbortController | null>(null)
   const queueAbortRef = useRef<AbortController | null>(null)
   const cancelAbortRef = useRef<AbortController | null>(null)
   const approvalAbortRef = useRef<AbortController | null>(null)
@@ -319,7 +321,13 @@ export function useAgentConversation(args: {
     streamRef.current?.controller.abort()
     streamRef.current = null
     sendAbortRef.current?.abort()
-    discoveryAbortRef.current?.abort()
+    sessionStreamAbortRef.current?.abort()
+    sessionStreamAbortRef.current = null
+    fallbackAbortRef.current?.abort()
+    fallbackAbortRef.current = null
+    fallbackInFlightRef.current = null
+    coalescedAttemptKeyRef.current = null
+    deferredRunRef.current = null
     queueAbortRef.current?.abort()
     cancelAbortRef.current?.abort()
     approvalAbortRef.current?.abort()
@@ -339,8 +347,8 @@ export function useAgentConversation(args: {
     queueAppliedOrderRef.current = 0
     queueLoadedForRef.current = ''
     inFlightMessageIdRef.current = ''
-    discoveryTokenRef.current += 1
-    discoveryActiveRef.current = false
+    lastSseRevisionRef.current = null
+    lastQueueViewRef.current = null
     sendingRef.current = false
     stoppingRef.current = false
     if (mountedRef.current) {
@@ -370,7 +378,8 @@ export function useAgentConversation(args: {
       mountedRef.current = false
       streamRef.current?.controller.abort()
       sendAbortRef.current?.abort()
-      discoveryAbortRef.current?.abort()
+      sessionStreamAbortRef.current?.abort()
+      fallbackAbortRef.current?.abort()
       queueAbortRef.current?.abort()
       cancelAbortRef.current?.abort()
       approvalAbortRef.current?.abort()
@@ -406,7 +415,8 @@ export function useAgentConversation(args: {
     void requestQueueView(sid, controller.signal, gen).then((got) => {
       if (!got || controller.signal.aborted) return
       if (!applyQueueView(got.view, got.order, sid)) return
-      // 打开 / 恢复会话后，如果服务端队列里已有待发项或活跃 run，按真实队列接续（有界）。
+      // 打开 / 恢复会话后，如果服务端队列里已有待发项或活跃 run，按真实队列接续
+      // （Session SSE 由 state 接续；降级端口只做一次性精确挂接）。
       resyncFromQueueView(got.view, sid)
     })
     return () => {
@@ -444,6 +454,8 @@ export function useAgentConversation(args: {
     queueAppliedOrderRef.current = nextCursor.appliedOrder
     queueRevisionRef.current = nextCursor.revision
     queueLoadedForRef.current = sid
+    // 保存完整（未按可见性过滤的）服务端视图：清 inFlight 后可原地重算可见项。
+    lastQueueViewRef.current = { ...view, items: view.items.map((entry) => ({ ...entry })) }
     const currentInFlight = inFlightMessageIdRef.current
     if (currentInFlight !== '') {
       const serverItem = view.items.find((entry) => entry.id === currentInFlight)
@@ -535,8 +547,10 @@ export function useAgentConversation(args: {
 
   /**
    * 用刚回读的服务端队列重新同步当前 run：
-   * - 队列里出现 activeRunId / activeRunMessageId（例如有界发现耗尽后才被调度）→ 接入；
-   * - 未暂停且仍真实排队 → 有界发现下一条（终态后的真实后续派发）。
+   * - 队列里出现 activeRunId / activeRunMessageId（例如首次队列回读之后才被调度）→ 接入；
+   * - Session SSE 可用时这里不再做任何发现：active_run 由 SSE state 驱动，后续 run 由
+   *   新 revision 的一次性兜底接续；
+   * - 降级（无 Session SSE）时，未暂停且仍有真实排队 / active → 做一次 listRuns 精确挂接。
    */
   const resyncFromQueueView = (view: AgentQueueView, sid: string): void => {
     if (!mountedRef.current) return
@@ -551,10 +565,11 @@ export function useAgentConversation(args: {
       !handledRunIdsRef.current.has(view.activeRunId)
     const hasPending = view.items.some((entry) => entry.status !== 'failed')
     if (!activeNext && (view.paused || !hasPending)) return
-    // 同一会话已有发现在跑（例如首发拿到新 sessionId 后挂载 effect 再次回读队列）：
-    // 不重复开启，避免把一次有界发现拆成多轮 / 多出 listRuns 轮次。
-    if (discoveryActiveRef.current) return
-    void discoverAndAttach(sid)
+    if (typeof transportRef.current.subscribeSessionEvents === 'function') return
+    void attachFromRunsOnce(sid, {
+      coalesce: true,
+      ...(activeNext && view.activeRunId ? { activeRunId: view.activeRunId } : {}),
+    })
   }
 
   const sessionListRequest = useRef(0)
@@ -643,6 +658,8 @@ export function useAgentConversation(args: {
     }
     const sid = state.sessionId
     if (sid === '') return
+    // 服务端已宣告的下一活跃 run 若因当前 run 尚未收尾而被暂缓，现在可以接管。
+    attachDeferredRun()
     const scope = declarationRef.current?.scope
     if (state.runId === finishedRunId && state.runStatus === 'completed' && scope?.kind === 'home') {
       refreshSessions(scope)
@@ -651,13 +668,14 @@ export function useAgentConversation(args: {
     refreshTrace()
     const gen = sessionGenRef.current
     void (async () => {
-      // 先回读服务端真实队列：只有确有后续排队 / active run（或刚发出的消息仍在等 run）
-      // 才继续有界发现；不能凭本地痕迹无休止地寻找下一条。
+      // 回读服务端真实队列做对账；SSE 主源下后续 run 由 state / 新 revision 兜底接续。
       const view = await refreshQueue(sid, undefined, gen)
       if (!mountedRef.current || gen !== sessionGenRef.current) return
       const live = conversationStore.getState()
       if (live.sessionId !== sid) return
       if (live.runId !== null && isActiveRunStatus(live.runStatus)) return
+      if (typeof transportRef.current.subscribeSessionEvents === 'function') return
+      // 降级（无 Session SSE）：只做一次性精确挂接，不轮询 / 不递归重试。
       const activeNext =
         view !== null &&
         typeof view.activeRunId === 'string' &&
@@ -669,11 +687,14 @@ export function useAgentConversation(args: {
       if (view !== null) {
         if (!activeNext && !queued && !waiting) return
         if (view.paused && !activeNext) return
-        void discoverAndAttach(sid)
+        void attachFromRunsOnce(sid, {
+          coalesce: true,
+          ...(activeNext && view.activeRunId ? { activeRunId: view.activeRunId } : {}),
+        })
         return
       }
-      // 无真实队列能力 / 回读失败 / 回包过期：仅在确有尚未匹配的发送时继续有界发现。
-      if (waiting) void discoverAndAttach(sid)
+      // 无真实队列能力 / 回读失败 / 回包过期：仅在确有尚未匹配的发送时尝试一次。
+      if (waiting) void attachFromRunsOnce(sid, { coalesce: true })
     })()
   }
 
@@ -775,7 +796,7 @@ export function useAgentConversation(args: {
   const attachRun = (run: AgentRunSummary): boolean => {
     if (handledRunIdsRef.current.has(run.runId)) return false
     const state = conversationStore.getState()
-    // 已有另一条活跃 run 时不抢占：下一条 run 只在旧 run 终态后由发现 / 队列接续。
+    // 已有另一条活跃 run 时不抢占：下一条 run 只在旧 run 终态后由 Session SSE / 一次性兜底接续。
     if (state.runId !== null && state.runId !== run.runId && isActiveRunStatus(state.runStatus)) {
       return false
     }
@@ -791,104 +812,167 @@ export function useAgentConversation(args: {
   }
 
   /**
-   * 有界 run 发现：发送回执只带 messageId（通常无 run_id），调度器异步建 run。
-   * 每轮先回读真实队列（activeRunId / activeRunMessageId / items 顺序与 id），再用
-   * listRuns 按 messageId 精确匹配（绝不 runs[0] 猜测；已终态的本轮照样挂接重放）。
-   * 固定 [0, 400, 1000, 1800]≈3.2s 后停止；耗尽时清 inFlight 并回读一次真实队列，
-   * 但不再自动开启下一轮——之后的队列写入回执 / 终态 / 重连会再次触发同步。
+   * 清掉尚未被认领的 inFlight 并重算可见队列项：真实排队 / 失败项必须可见，不能被
+   * 一次性兜底失败或超时永久隐藏。只重放同一份最近视图（相同 revision、更高 order 可应用），
+   * 不重新发请求。
    */
-  const discoverAndAttach = async (sid: string): Promise<boolean> => {
-    const transport = transportRef.current
-    const gen = sessionGenRef.current
-    if (!sid || typeof transport.listRuns !== 'function') return false
-    discoveryAbortRef.current?.abort()
-    discoveryTokenRef.current += 1
-    const token = discoveryTokenRef.current
-    discoveryActiveRef.current = true
-    const controller = new AbortController()
-    discoveryAbortRef.current = controller
-    const signal = controller.signal
-    const alive = (): boolean =>
-      !signal.aborted && mountedRef.current && gen === sessionGenRef.current && token === discoveryTokenRef.current
-    try {
-      for (const delay of [0, 400, 1000, 1800]) {
-        if (delay > 0) await abortableDelay(delay, signal)
-        if (!alive()) return false
-        const live = conversationStore.getState()
-        if (live.sessionId !== sid) return false
-        // 当前 run 仍活跃：不猜测下一条；它终态后由 handleRunFinished 接续。
-        if (live.runId !== null && isActiveRunStatus(live.runStatus)) return false
-        let queueView: AgentQueueView | null = null
-        if (typeof transport.getQueue === 'function') {
-          const got = await requestQueueView(sid, signal, gen, { silent: true })
-          if (!alive()) return false
-          if (got && applyQueueView(got.view, got.order, sid)) queueView = got.view
-        }
-        let runs: AgentRunSummary[]
-        try {
-          runs = await transport.listRuns(sid, signal)
-        } catch (error) {
-          if (!alive() || isAbortLike(error)) return false
-          continue
-        }
-        if (!alive()) return false
-        const after = conversationStore.getState()
-        if (after.sessionId !== sid) return false
-        if (after.runId !== null && isActiveRunStatus(after.runStatus)) return false
-        const candidates = new Set<string>()
-        if (queueView) {
-          for (const id of pendingQueueMessageIds(queueView)) candidates.add(id)
-        } else {
-          for (const entry of after.queue) {
-            if (entry.status !== 'failed') candidates.add(entry.id)
-          }
-        }
-        for (const id of pendingMessageIdsRef.current) candidates.add(id)
-        const activeRunId = queueView?.activeRunId?.trim() ?? ''
-        let match = pickRunForQueuedMessages(runs, candidates, handledRunIdsRef.current, activeRunId)
-        if (
-          !match &&
-          activeRunId !== '' &&
-          !handledRunIdsRef.current.has(activeRunId) &&
-          typeof transport.getRun === 'function'
-        ) {
-          const detail = await transport.getRun(activeRunId, signal).catch(() => null)
-          if (!alive()) return false
-          if (detail && !handledRunIdsRef.current.has(detail.run.runId)) match = detail.run
-        }
-        if (match) {
-          if (attachRun(match)) return true
-          const now = conversationStore.getState()
-          if (now.runId !== null && isActiveRunStatus(now.runStatus)) return false
-        }
-      }
-      if (!alive()) return false
-      // 有界查询耗尽：清 inFlight（真实排队项保持可见），再做一次只读回读做最终对账。
-      // 这里的回读只应用队列状态、不再自动开启新一轮发现——避免超时后无界轮询。
-      const live = conversationStore.getState()
-      if (live.sessionId !== sid) return false
-      if (!(live.runId !== null && isActiveRunStatus(live.runStatus))) {
-        inFlightMessageIdRef.current = ''
-      }
-      if (typeof transport.getQueue === 'function') {
-        const got = await requestQueueView(sid, undefined, gen, { silent: true })
-        if (alive() && got && applyQueueView(got.view, got.order, sid)) {
-          const carried = new Set(pendingQueueMessageIds(got.view))
-          for (const id of Array.from(pendingMessageIdsRef.current)) {
-            if (carried.has(id)) continue
-            // 服务端队列里已没有、且没有任何已挂接 run 对应它：已撤回 / 已完成 / 过期。
-            const matchedRun = Array.from(runMessageIdsRef.current.values()).includes(id)
-            if (!matchedRun) pendingMessageIdsRef.current.delete(id)
-          }
-        }
-      }
-      return false
-    } finally {
-      if (discoveryTokenRef.current === token) discoveryActiveRef.current = false
-    }
+  const revealQueuedInFlight = (sid: string): void => {
+    if (!mountedRef.current) return
+    const state = conversationStore.getState()
+    if (state.sessionId !== sid) return
+    if (inFlightMessageIdRef.current === '') return
+    // 本地仍有活跃 run 时可见性由 activeRunMessageId 决定；不凭兜底结果改动它。
+    if (state.runId !== null && isActiveRunStatus(state.runStatus)) return
+    inFlightMessageIdRef.current = ''
+    const last = lastQueueViewRef.current
+    if (!last) return
+    const order = nextQueueOrder()
+    applyQueueView(last, order, sid)
   }
 
-  // runId 变化（发送后发现 / 打开会话恢复 / terminal 后的下一条 run）或手动重试重连时建立订阅；
+  /**
+   * 一次性精确挂接（替换旧的 [0, 400, 1000, 1800] 定时发现；不再有任何延迟循环 / 定时轮询）：
+   * 用 listRuns 的 AgentRunSummary 按 messageId（及已处理 run 集合）挑选本轮 run，
+   * 绝不回落 runs[0]；已终态的本轮也照常挂接重放。
+   *
+   * 调用方：
+   * - Session SSE 主源：仅在「新 revision + active_run_id 为空 + 仍有未匹配发送」时每
+   *   revision 调用一次（下一次新 revision 才可再试）；
+   * - 无 Session SSE 的降级端口：在发送回执 / 终态 / 队列回包 / retryRun 等触发点各调用一次。
+   *
+   * `coalesce` 让同一时刻多个降级触发共享一次在途 listRuns；SSE 新 revision 触发时不
+   * coalesce，而是中止旧请求并按最新 pending 再试。
+   */
+  const attachFromRunsOnce = (
+    sid: string,
+    options: { activeRunId?: string; coalesce?: boolean; force?: boolean } = {},
+  ): Promise<boolean> => {
+    if (options.coalesce && fallbackInFlightRef.current) return fallbackInFlightRef.current
+    const attemptKey = `${options.activeRunId?.trim() ?? ''}|${Array.from(pendingMessageIdsRef.current).sort().join(',')}`
+    if (options.coalesce && !options.force && coalescedAttemptKeyRef.current === attemptKey) {
+      return Promise.resolve(false)
+    }
+    const transport = transportRef.current
+    const listRuns = transport.listRuns
+    const gen = sessionGenRef.current
+    if (!sid || typeof listRuns !== 'function') return Promise.resolve(false)
+    const run = async (): Promise<boolean> => {
+      if (!mountedRef.current || gen !== sessionGenRef.current) return false
+      if (conversationStore.getState().sessionId !== sid) return false
+      fallbackAbortRef.current?.abort()
+      const controller = new AbortController()
+      fallbackAbortRef.current = controller
+      let runs: AgentRunSummary[]
+      try {
+        runs = await listRuns.call(transport, sid, controller.signal)
+        if (options.coalesce) coalescedAttemptKeyRef.current = attemptKey
+      } catch (error) {
+        if (fallbackAbortRef.current === controller) fallbackAbortRef.current = null
+        if (isAbortLike(error) || controller.signal.aborted) return false
+        if (!mountedRef.current || gen !== sessionGenRef.current) return false
+        if (conversationStore.getState().sessionId !== sid) return false
+        // 单次尝试失败不循环重试：清掉 inFlight 让真实排队项可见，等下一次状态变化。
+        revealQueuedInFlight(sid)
+        return false
+      }
+      if (fallbackAbortRef.current === controller) fallbackAbortRef.current = null
+      if (controller.signal.aborted || !mountedRef.current || gen !== sessionGenRef.current) return false
+      const after = conversationStore.getState()
+      if (after.sessionId !== sid) return false
+      const candidates = new Set<string>(pendingMessageIdsRef.current)
+      const lastView = lastQueueViewRef.current
+      if (lastView) {
+        for (const id of pendingQueueMessageIds(lastView)) candidates.add(id)
+      } else {
+        for (const entry of after.queue) {
+          if (entry.status !== 'failed') candidates.add(entry.id)
+        }
+      }
+      const activeRunId = options.activeRunId?.trim() ?? lastView?.activeRunId?.trim() ?? ''
+      const match = pickRunForQueuedMessages(runs, candidates, handledRunIdsRef.current, activeRunId)
+      const activeLocal = after.runId !== null && isActiveRunStatus(after.runStatus)
+      if (match) {
+        if (match.runId === after.runId) return false
+        if (activeLocal || !attachRun(match)) {
+          // 本地当前 run 尚未收尾（Run SSE terminal 未到）：先记住服务端已宣告的活跃 / 已完成 run，
+          // 等当前 run 收尾时再挂接，绝不抢占导致上一个 run 的正文 / terminal 丢失。
+          if (!handledRunIdsRef.current.has(match.runId)) deferredRunRef.current = match
+          return false
+        }
+        return true
+      }
+      if (!activeLocal) revealQueuedInFlight(sid)
+      return false
+    }
+    const promise = run()
+    fallbackInFlightRef.current = promise
+    void promise.finally(() => {
+      if (fallbackInFlightRef.current === promise) fallbackInFlightRef.current = null
+    })
+    return promise
+  }
+
+  /** 当前 run 已收尾后，挂接服务端已宣告但此前因本地仍有活跃 run 而暂缓的 run。 */
+  const attachDeferredRun = (): boolean => {
+    const deferred = deferredRunRef.current
+    if (!deferred) return false
+    if (handledRunIdsRef.current.has(deferred.runId)) {
+      deferredRunRef.current = null
+      return false
+    }
+    const state = conversationStore.getState()
+    if (state.runId === deferred.runId) {
+      deferredRunRef.current = null
+      return false
+    }
+    if (state.runId !== null && isActiveRunStatus(state.runStatus)) return false
+    const attached = attachRun(deferred)
+    if (attached) deferredRunRef.current = null
+    return attached
+  }
+
+  /**
+   * 消费 Session SSE 帧：queue 走 applyQueueView 的 revision / order 守卫（旧 revision 丢弃；
+   * 同 revision 带新 order 允许落地），active_run 驱动 Run 挂接与状态同步。
+   * 极快完成兜底只在新 SSE revision 且 active_run 已清空、仍有未匹配发送时触发一次 listRuns。
+   */
+  const consumeSessionEvent = (event: AgentSessionEvent, sid: string, gen: number): void => {
+    if (!mountedRef.current || gen !== sessionGenRef.current) return
+    if (event.sessionId !== sid) return
+    if (conversationStore.getState().sessionId !== sid) return
+    const order = nextQueueOrder()
+    const isNewRevision = isNewSessionRevision(lastSseRevisionRef.current, event.revision)
+    // revision 更旧 / order 更早的 SSE 帧与队列回包一样作废（无法覆盖更新的 HTTP 回执）。
+    if (!applyQueueView(event.queue, order, sid)) return
+    lastSseRevisionRef.current = event.revision
+    const activeRun = event.activeRun
+    if (activeRun) {
+      const messageId = activeRun.messageId?.trim() ?? ''
+      if (messageId !== '') runMessageIdsRef.current.set(activeRun.runId, messageId)
+      const state = conversationStore.getState()
+      if (state.runId === activeRun.runId) {
+        if (deferredRunRef.current?.runId === activeRun.runId) deferredRunRef.current = null
+        // 同 revision 的 running ↔ waiting_approval 变化要同步；终态不被迟到非终态回退。
+        if (shouldSyncActiveRunStatus(state.runStatus, activeRun.status)) {
+          setRunStatus(activeRun.status)
+        }
+      } else if (!handledRunIdsRef.current.has(activeRun.runId)) {
+        if (state.runId !== null && isActiveRunStatus(state.runStatus)) {
+          deferredRunRef.current = activeRun
+        } else if (!attachRun(activeRun)) {
+          deferredRunRef.current = activeRun
+        }
+      }
+      return
+    }
+    // active_run === null 不伪造结束；仅当确实出现新 revision 且还有未匹配发送时做一次精确兜底。
+    if (!isNewRevision) return
+    if ((event.queue.activeRunId?.trim() ?? '') !== '') return
+    if (pendingMessageIdsRef.current.size === 0) return
+    void attachFromRunsOnce(sid)
+  }
+
+  // runId 变化（发送后挂接 / 打开会话恢复 / terminal 后的下一条 run）或手动重试重连时建立订阅；
   // unmount、重置或切换 run 时 abort。终态历史 run 不在挂载时自动重放。
   useEffect(() => {
     if (!connected || !runId) return
@@ -925,6 +1009,38 @@ export function useAgentConversation(args: {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connected, runId, runRetryNonce])
+
+  // Session 级 SSE（queue + active_run 主源）：sessionId 非空、已连接且适配器具备该轴时订阅。
+  // 首发拿到新 sessionId 后靠 sessionId 变化自动重订阅（首帧 snapshot 即当下状态）；
+  // 切会话 / 重置 / 卸载 / transport 变化由 cleanup 立即 abort，旧事件按 signal + sid + gen 守卫丢弃。
+  // 断线重连、Last-Event-ID 与退避全在能力层 adapter；这里不安排任何定时器 / 轮询。
+  useEffect(() => {
+    if (!connected || sessionId === '') return
+    const transport = transportRef.current
+    const subscribe = transport.subscribeSessionEvents
+    if (typeof subscribe !== 'function') return
+    const sid = sessionId
+    const gen = sessionGenRef.current
+    const controller = new AbortController()
+    sessionStreamAbortRef.current = controller
+    void (async () => {
+      try {
+        for await (const event of subscribe.call(transport, sid, controller.signal)) {
+          if (controller.signal.aborted || !mountedRef.current || gen !== sessionGenRef.current) return
+          if (conversationStore.getState().sessionId !== sid) return
+          consumeSessionEvent(event, sid, gen)
+        }
+      } catch (error) {
+        // 403/404 等不可重连错误或已中止：停止消费，保留已有事实，不伪造状态。
+        if (controller.signal.aborted || isAbortLike(error)) return
+      }
+    })()
+    return () => {
+      controller.abort()
+      if (sessionStreamAbortRef.current === controller) sessionStreamAbortRef.current = null
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connected, sessionId, args.ports.transport])
 
   const resetConversation = (options?: { clearPreferences?: boolean }) => {
     abortSessionRequests()
@@ -1103,7 +1219,7 @@ export function useAgentConversation(args: {
   }
 
   /**
-   * 发送一条用户消息并落地回执：加入用户气泡、刷新队列/会话、挂接或发现 run。
+   * 发送一条用户消息并落地回执：加入用户气泡、刷新队列/会话、挂接 run。
    * 普通发送与「审批拒绝理由」共用，保证两条入口的回执语义一致。
    */
   const deliverRequest = async (
@@ -1118,9 +1234,14 @@ export function useAgentConversation(args: {
     const receipt = await transport.sendMessage(state.sessionId, request, signal)
     if (signal.aborted || !mountedRef.current || gen !== sessionGenRef.current) return
     if (receipt.sessionId && receipt.sessionId !== state.sessionId) {
-      // 首发 / 换会话：旧会话的 run 发现与追踪全部作废（刚发出的 messageId 在下面重新登记）。
-      discoveryAbortRef.current?.abort()
-      discoveryTokenRef.current += 1
+      // 首发 / 换会话：旧会话的 run 追踪全部作废（刚发出的 messageId 在下面重新登记）。
+      sessionStreamAbortRef.current?.abort()
+      sessionStreamAbortRef.current = null
+      fallbackAbortRef.current?.abort()
+      fallbackAbortRef.current = null
+      fallbackInFlightRef.current = null
+      coalescedAttemptKeyRef.current = null
+      deferredRunRef.current = null
       handledRunIdsRef.current.clear()
       runMessageIdsRef.current.clear()
       pendingMessageIdsRef.current.clear()
@@ -1131,10 +1252,16 @@ export function useAgentConversation(args: {
       queueActiveRunIdRef.current = ''
       queueLoadedForRef.current = ''
       inFlightMessageIdRef.current = ''
+      lastSseRevisionRef.current = null
+      lastQueueViewRef.current = null
       setSessionId(receipt.sessionId)
     }
     const latestState = conversationStore.getState()
-    const canTrackRun = Boolean(receipt.runId) || typeof transport.listRuns === 'function'
+    const supportsSessionEvents = typeof transport.subscribeSessionEvents === 'function'
+    const canTrackRun =
+      Boolean(receipt.runId) ||
+      typeof transport.listRuns === 'function' ||
+      supportsSessionEvents
     const messageId = receipt.messageId?.trim() ?? ''
     // 回执的 messageId 是本次发送的精确身份：在匹配到 run 之前一直保留追踪。
     if (messageId !== '' && canTrackRun) pendingMessageIdsRef.current.add(messageId)
@@ -1163,24 +1290,25 @@ export function useAgentConversation(args: {
     if (sid !== '') void refreshQueue(sid, undefined, gen, { silent: true })
     refreshSessions(declarationRef.current?.scope)
     if (receipt.runId) {
-      const attached = attachRun({
+      const receiptRun: AgentRunSummary = {
         runId: receipt.runId,
         sessionId: sid,
         ...(messageId !== '' ? { messageId } : {}),
         status: 'queued',
         latestSeq: 0,
-      })
-      if (!attached && sid !== '') {
-        // 已有另一条活跃 run 或该 run 已挂接：回读队列 / 终态接续，不重复提交。
-        const live = conversationStore.getState()
-        if (live.runId === null || !isActiveRunStatus(live.runStatus)) void discoverAndAttach(sid)
       }
-    } else if (sid !== '') {
+      const attached = attachRun(receiptRun)
+      if (!attached && !handledRunIdsRef.current.has(receiptRun.runId)) {
+        // 已有另一条本地活跃 run（其 terminal 未到）：记住真实 runId，等当前 run 收尾后接管。
+        deferredRunRef.current = receiptRun
+      }
+    } else if (sid !== '' && !supportsSessionEvents) {
+      // Session SSE 可用时由 snapshot / state（active_run 或新 revision 兜底）接续，不在回执处另起发现；
+      // 降级端口做一次精确 listRuns（不循环、不延迟重试）。
       const live = conversationStore.getState()
       const activeNow = live.runId !== null && isActiveRunStatus(live.runStatus)
-      // 当前 run 仍活跃时，本次消息是真实排队的后续；等它终态后由 handleRunFinished
-      // 回读服务端队列再按实际顺序接续，不在这里抢先猜测。
-      if (!activeNow) await discoverAndAttach(sid)
+      // 当前 run 仍活跃时，本次消息是真实排队的后续；等它终态后再按实际顺序接续。
+      if (!activeNow) await attachFromRunsOnce(sid, { coalesce: true })
     }
   }
 
@@ -1290,7 +1418,8 @@ export function useAgentConversation(args: {
       setRunRetryNonce((value) => value + 1)
       return
     }
-    // 没有已挂接 run（例如有界发现耗尽后服务端才接单）：重连时回读真实队列并只读重新同步。
+    // 没有已挂接 run：重连时回读真实队列做对账；SSE 主源下接续靠 state / 新 revision 兜底，
+    // 仅缺 Session SSE 的降级端口做一次性 listRuns 精确挂接（不轮询）。
     const sid = state.sessionId
     if (sid === '') return
     const gen = sessionGenRef.current
@@ -1300,6 +1429,7 @@ export function useAgentConversation(args: {
       const live = conversationStore.getState()
       if (live.sessionId !== sid) return
       if (live.runId !== null && isActiveRunStatus(live.runStatus)) return
+      if (typeof transportRef.current.subscribeSessionEvents === 'function') return
       const activeNext =
         view !== null &&
         typeof view.activeRunId === 'string' &&
@@ -1307,7 +1437,13 @@ export function useAgentConversation(args: {
         !handledRunIdsRef.current.has(view.activeRunId)
       const waiting = pendingMessageIdsRef.current.size > 0
       const queued = view !== null && view.items.some((entry) => entry.status !== 'failed')
-      if (activeNext || waiting || (queued && view !== null && !view.paused)) void discoverAndAttach(sid)
+      if (activeNext || waiting || (queued && view !== null && !view.paused)) {
+        void attachFromRunsOnce(sid, {
+          coalesce: true,
+          force: true,
+          ...(activeNext && view?.activeRunId ? { activeRunId: view.activeRunId } : {}),
+        })
+      }
     })()
   }
 

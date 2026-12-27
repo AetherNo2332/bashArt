@@ -394,6 +394,22 @@ export interface AgentQueueView {
   activeRunMessageId?: string
 }
 
+/**
+ * 会话级 SSE 投影（`GET /agent/sessions/{sid}/events`）：queue 与当前活跃 run 的
+ * 同一时刻服务端事实。服务端只在状态指纹变化时推 `state`；同 revision 也可能因
+ * `activeRun.status` 变化（如 running ↔ waiting_approval）再推一帧。
+ *
+ * `activeRun === null` 不是本轮终态：消息结束 / 收尾仍以 Run SSE 的 `terminal` 为准。
+ */
+export interface AgentSessionEvent {
+  kind: 'snapshot' | 'state'
+  sessionId: string
+  revision: number
+  at: number
+  queue: AgentQueueView
+  activeRun: AgentRunSummary | null
+}
+
 export interface AgentQueueUpdate {
   expectedRevision: number
   paused?: boolean

@@ -1658,4 +1658,137 @@ describe('agent usage breakdown and compaction metadata mapping', () => {
     // Only the progress state is allowed; no summary or prompt field survives.
     expect(Object.keys(assistant?.compaction ?? {}).sort()).toEqual(['automatic', 'status', 'text'])
   })
+
+  test('subscribeSessionEvents：snapshot/state 映射为域 queue + activeRun，pending_approval → waiting_approval，null 透传；未实现时保持降级', async () => {
+    const calls: Array<{ sessionId: string; lastEventId: string | null; signal: AbortSignal }> = []
+    const queue: AgentQueueDTO = {
+      session_id: 's1',
+      paused: true,
+      revision: 7,
+      active_run_id: 'r-pending',
+      active_run_message_id: 'm1',
+      items: [
+        { id: 'm1', session_id: 's1', text: 'running', status: 'claimed', mode: 'queue', revision: 2, created_at: '2026-12-27T00:00:00Z' },
+        { id: 'm2', session_id: 's1', text: 'queued', status: 'queued', mode: 'queue', revision: 3, created_at: '2026-12-27T00:00:01Z' },
+        { id: 'm-done', session_id: 's1', text: 'done', status: 'completed', mode: 'queue', revision: 1, created_at: '2026-12-26T00:00:00Z' },
+      ],
+    }
+    const management = makeManagement({
+      subscribeSessionEvents(sessionId, lastEventId, signal) {
+        calls.push({ sessionId, lastEventId, signal })
+        return (async function* () {
+          yield {
+            kind: 'snapshot' as const,
+            session_id: 's1',
+            revision: 7,
+            at: '2026-12-27T00:00:02Z',
+            queue,
+            active_run: run({
+              id: 'r-pending',
+              message_id: 'm1',
+              status: 'pending_approval',
+              approval: {
+                id: 'ap-1',
+                run_id: 'r-pending',
+                tool_name: 'canvas.write',
+                call_id: 'call-1',
+                status: 'pending',
+                summary: 'write node',
+                requested_at: '2026-12-27T00:00:01Z',
+              },
+            }),
+          }
+          yield {
+            kind: 'state' as const,
+            session_id: 's1',
+            revision: 7,
+            at: '2026-12-27T00:00:03Z',
+            queue: { ...queue, paused: false, active_run_id: undefined, active_run_message_id: undefined, items: [] },
+            active_run: null,
+          }
+        })()
+      },
+    })
+    const ports = createAgentCapabilityPorts(management, { accountScope: 'u1' })
+    expect(typeof ports.transport.subscribeSessionEvents).toBe('function')
+
+    const controller = new AbortController()
+    const events = []
+    for await (const event of ports.transport.subscribeSessionEvents!('s1', controller.signal)) {
+      events.push(event)
+    }
+    expect(calls).toEqual([{ sessionId: 's1', lastEventId: null, signal: controller.signal }])
+    expect(events[0]).toMatchObject({
+      kind: 'snapshot',
+      sessionId: 's1',
+      revision: 7,
+      at: Date.parse('2026-12-27T00:00:02Z'),
+      queue: {
+        paused: true,
+        revision: 7,
+        activeRunId: 'r-pending',
+        activeRunMessageId: 'm1',
+        items: [
+          { id: 'm1', text: 'running', status: 'sending', dispatching: true },
+          { id: 'm2', text: 'queued', status: 'pending' },
+        ],
+      },
+      activeRun: {
+        runId: 'r-pending',
+        sessionId: 's1',
+        messageId: 'm1',
+        status: 'waiting_approval',
+        approval: { approvalId: 'ap-1', title: 'canvas.write' },
+      },
+    })
+    expect(events[1]).toMatchObject({
+      kind: 'state',
+      revision: 7,
+      queue: { paused: false, revision: 7, items: [] },
+      activeRun: null,
+    })
+    // 已完成消息不进入待发托盘；active_run 为 null 时原样透传，不伪造 Run。
+    expect(events[1]?.queue.activeRunId).toBeUndefined()
+    expect(events[1]?.activeRun).toBeNull()
+
+    // 能力端口未实现该轴（旧 fake / unavailable）时不暴露 transport 方法，供 hook 诚实降级。
+    const legacy = createAgentCapabilityPorts(makeManagement(), { accountScope: 'u1' })
+    expect('subscribeSessionEvents' in legacy.transport).toBe(false)
+
+    // 取消后管理端口抛 aborted 错误不向调用方泄漏；非 abort 错误原样抛出。
+    const aborted = new AbortController()
+    aborted.abort()
+    const aborting = createAgentCapabilityPorts(
+      makeManagement({
+        async *subscribeSessionEvents() {
+          throw { kind: 'aborted', status: 0, code: '', message: 'aborted' }
+        },
+      }),
+      { accountScope: 'u1' },
+    )
+    const seen = []
+    for await (const event of aborting.transport.subscribeSessionEvents!('s1', aborted.signal)) {
+      seen.push(event)
+    }
+    expect(seen).toEqual([])
+
+    const broken = createAgentCapabilityPorts(
+      makeManagement({
+        async *subscribeSessionEvents() {
+          throw { kind: 'network', status: 0, code: '', message: 'down' }
+        },
+      }),
+      { accountScope: 'u1' },
+    )
+    await expect(
+      (async () => {
+        for await (const _event of broken.transport.subscribeSessionEvents!(
+          's1',
+          new AbortController().signal,
+        )) {
+          // consume
+        }
+      })(),
+    ).rejects.toMatchObject({ kind: 'network' })
+  })
 })

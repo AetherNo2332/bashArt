@@ -4,6 +4,7 @@ import {
   addQueueEntry,
   canPromoteQueueEntry,
   editQueueEntry,
+  isNewSessionRevision,
   isQueueViewFresh,
   pendingQueueMessageIds,
   pickRunForQueuedMessages,
@@ -12,6 +13,7 @@ import {
   queueShowsHeader,
   removeQueueEntry,
   setQueueEntryStatus,
+  shouldSyncActiveRunStatus,
   visibleQueueEntries,
 } from './queue'
 import type { AgentQueueEntry, AgentRunSummary } from './types'
@@ -223,5 +225,37 @@ describe('服务端队列候选与 Run 选择', () => {
     expect(isQueueViewFresh(afterSecond, { revision: 3 }, 3)).toBe(true)
     // 游标只前进不后退。
     expect(advanceQueueViewCursor(afterSecond, { revision: 2 }, 1)).toEqual({ revision: 3, appliedOrder: 2 })
+  })
+
+  test('isNewSessionRevision：首帧 / 新 revision 才算新；同 revision 仅是 active_run.status 更新', () => {
+    expect(isNewSessionRevision(null, 0)).toBe(true)
+    expect(isNewSessionRevision(null, 4)).toBe(true)
+    expect(isNewSessionRevision(4, 4)).toBe(false)
+    expect(isNewSessionRevision(4, 5)).toBe(true)
+  })
+
+  test('shouldSyncActiveRunStatus：同 revision 的 running ↔ waiting_approval 要同步，终态不被迟到非终态回退', () => {
+    // 同 revision 只改了 active_run.status：两个方向都要落到本地。
+    expect(shouldSyncActiveRunStatus('running', 'waiting_approval')).toBe(true)
+    expect(shouldSyncActiveRunStatus('waiting_approval', 'running')).toBe(true)
+    // 状态一致不重复写。
+    expect(shouldSyncActiveRunStatus('running', 'running')).toBe(false)
+    // 本地已终态（Run SSE terminal 已收尾）时，迟到的 active_run 非终态投影不得回退。
+    for (const terminal of ['completed', 'failed', 'cancelled', 'rejected'] as const) {
+      expect(shouldSyncActiveRunStatus(terminal, 'running')).toBe(false)
+      expect(shouldSyncActiveRunStatus(terminal, 'waiting_approval')).toBe(false)
+    }
+    // 本地仍是活跃 / 空状态时，服务端终态投影可以落地。
+    expect(shouldSyncActiveRunStatus('running', 'completed')).toBe(true)
+    expect(shouldSyncActiveRunStatus(null, 'running')).toBe(true)
+  })
+
+  test('isQueueViewFresh：Session SSE 同 revision 用递增 order 允许更新 active_run.status', () => {
+    // 当前已应用 revision 5 / order 3；SSE 帧同 revision、新 order 4 → 允许。
+    expect(isQueueViewFresh({ revision: 5, appliedOrder: 3 }, { revision: 5 }, 4)).toBe(true)
+    // 旧 revision 的 SSE 帧即使 order 更新也丢弃。
+    expect(isQueueViewFresh({ revision: 5, appliedOrder: 3 }, { revision: 4 }, 4)).toBe(false)
+    // 更早发起的旧 HTTP 回包（order 2）晚到：即使 revision 同为 5 也作废，不能覆盖更新的 SSE。
+    expect(isQueueViewFresh({ revision: 5, appliedOrder: 3 }, { revision: 5 }, 2)).toBe(false)
   })
 })

@@ -10,6 +10,7 @@ import type {
   AgentScopeRefDTO,
   AgentSessionContextDTO,
   AgentSessionDTO,
+  AgentSessionEventDTO,
   AgentSessionMessageDTO,
   AgentSessionMessageToolCallDTO,
   AgentSessionTraceDTO,
@@ -520,6 +521,30 @@ function toQueueView(dto: AgentQueueDTO): AgentQueueView {
 }
 
 /**
+ * Session SSE 帧 → 域事件。`queue` 复用 `/queue` 的 DTO 投影（过滤已完成消息），
+ * `active_run` 走 `toRunSummary`（`pending_approval` → `waiting_approval`），null 原样透传。
+ * 域事件类型与 `AgentTransport['subscribeSessionEvents']` 的产出结构一致（该类型未从
+ * feature 门面再导出，故用显式结构标注）。
+ */
+function toSessionEvent(dto: AgentSessionEventDTO): {
+  kind: 'snapshot' | 'state'
+  sessionId: string
+  revision: number
+  at: number
+  queue: AgentQueueView
+  activeRun: AgentRunSummary | null
+} {
+  return {
+    kind: dto.kind,
+    sessionId: dto.session_id,
+    revision: dto.revision,
+    at: toTimestamp(dto.at),
+    queue: toQueueView(dto.queue),
+    activeRun: dto.active_run ? toRunSummary(dto.active_run) : null,
+  }
+}
+
+/**
  * 公共模型目录 → 域 ModelOption。
  * - 只取 enabled 且 capability=text 的逻辑模型；模型 id 用 `code`（Node profile 按 code 选模型）；
  * - 公共列表不含 revision 能力规格；不在这里推导工具 / 视觉能力，仅保留文本对话基线；
@@ -902,6 +927,25 @@ export function createAgentCapabilityPorts(
     })()
   }
 
+  const subscribeSessionEvents: NonNullable<AgentTransport['subscribeSessionEvents']> = (
+    sessionId,
+    signal,
+  ) => {
+    const subscribe = management.subscribeSessionEvents
+    if (typeof subscribe !== 'function') return (async function* () {})()
+    return (async function* () {
+      try {
+        for await (const dto of subscribe.call(management, sessionId, null, signal)) {
+          if (signal.aborted) return
+          yield toSessionEvent(dto)
+        }
+      } catch (error) {
+        if (signal.aborted || isAbortLike(error)) return
+        throw error
+      }
+    })()
+  }
+
   const listRuns: NonNullable<AgentTransport['listRuns']> = async (sessionId, signal) => {
     const runs = await management.listRuns(sessionId, signal)
     return runs.map(toRunSummary)
@@ -1030,6 +1074,8 @@ export function createAgentCapabilityPorts(
     getRun,
     cancelRun,
     getQueue,
+    // 能力层真实 implement 时才暴露会话级 SSE 主源；旧 fake / 缺端点时保持诚实降级。
+    ...(typeof management.subscribeSessionEvents === 'function' ? { subscribeSessionEvents } : {}),
     updateQueue,
     editQueuedMessage,
     removeQueuedMessage,

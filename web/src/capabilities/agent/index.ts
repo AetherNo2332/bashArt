@@ -24,6 +24,7 @@ export type {
   AgentSessionContextDTO,
   AgentSessionContextModelDTO,
   AgentSessionDTO,
+  AgentSessionEventDTO,
   AgentSessionHistoryQuery,
   AgentSessionMessageCompactionDTO,
   AgentSessionMessageDTO,
