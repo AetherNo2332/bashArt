@@ -62,6 +62,7 @@ export interface CallLogAnalytics {
 }
 
 export interface CallLogMediaRecoveryRequest {
+  task_id: string
   decision: string
   amount_microcredits?: number
   reason: string

@@ -1926,4 +1926,26 @@ describe('架构守卫', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   }, 15000)
+
+  test('G50 装配层手写 Admin*View 字段清单观测：interface 手抄命中，派生类型后消失（advisory）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g50-admin-view-'))
+    const adminPorts = join(dir, 'app', 'adapters', 'admin-capability-ports.ts')
+    try {
+      mkdirSync(dirname(adminPorts), { recursive: true })
+      writeFileSync(adminPorts, 'export interface AdminPromoterView { id: string }\n')
+      const hit = runGuard(dir)
+      expect(hit.status, hit.stdout + hit.stderr).toBe(0)
+      const hitLines = observeLines(hit.stdout + hit.stderr, 'G50')
+      expect(hitLines.some((line) => line.includes('Admin*View') && line.includes('AdminPromoterView'))).toBe(true)
+
+      // 合规：视图形状从端口签名 / 生成物派生（Pick），词法上不再出现 interface 声明 → 观测消失。
+      writeFileSync(adminPorts, 'export type AdminPromoterView = Pick<SomePort, "id">\n')
+      const clean = runGuard(dir)
+      expect(clean.status, clean.stdout + clean.stderr).toBe(0)
+      const cleanLines = observeLines(clean.stdout + clean.stderr, 'G50')
+      expect(cleanLines.some((line) => line.includes('Admin*View'))).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 15000)
 })

@@ -251,7 +251,7 @@ const ADVISORY_RULES = new Map([
   ['G46', '管理员配置表单：clean 时保存禁用、凭证字段不计 dirty、dirty 离开拦截（行为态；gated 宽松观测，单测覆盖）'],
   ['G48', '生产文件超 800 行观测：web/src 手写生产文件 + 仓库脚本（生成物 / 测试 / spec 文件除外），只报告不判红'],
   ['G49', 'AGENTS.md 体积 / 历史标记观测：超 20KB 字节、40 位提交哈希、「旧·病灶」残留只报告不判红'],
-  ['G50', '契约形状观测：adapter 本地重复错误分类（classify/readErrorBody）；wire 契约须来自生成物 generated/contracts.ts（生成物缺 Code generated 标记、手写 contracts.ts 同名重复类型 / 未转发生成物），只观测不判红'],
+  ['G50', '契约形状观测：adapter 本地重复错误分类（classify/readErrorBody）；wire 契约须来自生成物 generated/contracts.ts（生成物缺 Code generated 标记、手写 contracts.ts 同名重复类型 / 未转发生成物）；装配层手写 Admin*View 字段清单（应从端口签名/生成物派生，X13 暂 observe），只观测不判红'],
 ])
 // A3-03 裁定（2026-12-26，见 docs/design/gen2/pending-dispatch-2026-12-26.md §5 A3-03）：
 // - G45 / G46 维持 advisory，不升硬判：二者的行为态纪律由 config-list / config-form 窄测覆盖，
@@ -1669,6 +1669,27 @@ for (const file of files) {
           )
         }
       }
+    }
+  }
+
+  // G50（X13 裁定，advisory，只 observe）：装配层不得手抄 Admin*View 字段清单——视图形状
+  // 应从端口签名 / 生成物类型派生（Parameters<...> / ReturnType<...> / Pick<...> / Omit<...>）。
+  if (rel === ADMIN_PORTS_REL) {
+    const viewRe = /\b(?:export\s+)?interface\s+(Admin[A-Za-z0-9_$]*View)\b/g
+    const viewNames = []
+    let firstLine = 0
+    let viewMatch
+    while ((viewMatch = viewRe.exec(code))) {
+      if (viewNames.length === 0) firstLine = lineOf(code, viewMatch.index)
+      viewNames.push(viewMatch[1])
+    }
+    if (viewNames.length > 0) {
+      observe(
+        file,
+        firstLine,
+        'G50',
+        `装配层手写 Admin*View 字段清单：${viewNames.join(', ')}（应从端口签名/生成物派生，X13 暂 observe）`,
+      )
     }
   }
 

@@ -226,8 +226,12 @@ export type CallLogQuery = CallLogQueryWire
 /** 恢复决策词表：`restore_charge` 重充后重排（金额必须为正）；`waive` 免款重排（金额必须为 0）。 */
 export type CallLogRecoveryDecision = 'restore_charge' | 'waive'
 
-/** 单条媒体恢复请求；actor 由后端管理门禁解析，不进入请求体。 */
-export type CallLogMediaRecoveryRequestDTO = CallLogMediaRecoveryRequestWire
+/**
+ * 单条媒体恢复请求；actor 由后端管理门禁解析，不进入请求体。
+ * `task_id` 由后端从存储日志解析（请求体自带的 task_id 被忽略），前端不必也不应发送，
+ * 因此在边界从 wire 收窄掉该字段（wire 别名来自 task 合同，仍带 task_id）。
+ */
+export type CallLogMediaRecoveryRequestDTO = Omit<CallLogMediaRecoveryRequestWire, 'task_id'>
 
 /** 单条恢复结果投影。 */
 export type CallLogMediaRecoveryResultDTO = CallLogMediaRecoveryResultWire
