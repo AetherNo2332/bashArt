@@ -147,6 +147,17 @@ func TestGeminiVeoMapsDoneBooleanToStatus(t *testing.T) {
 	if done.TaskID != "operations/op-1" || done.Status != api.StatusSucceeded {
 		t.Fatalf("done poll = %+v", done)
 	}
+	if done.Result == nil || len(done.Result.Videos) != 1 || done.Result.Videos[0].URL != "https://cdn.example/veo.mp4" {
+		t.Fatalf("videos = %+v", done.Result)
+	}
+	polledVideos, err := adapter.ParsePoll(context.Background(), api.PollContext{TaskID: "op-4"},
+		[]byte(`{"name":"operations/op-4","done":true,"response":{"generatedVideos":[{"video":{"uri":"https://cdn.example/veo-2.mp4"}}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if polledVideos.Result == nil || len(polledVideos.Result.Videos) != 1 || polledVideos.Result.Videos[0].URL != "https://cdn.example/veo-2.mp4" {
+		t.Fatalf("videos = %+v", polledVideos.Result)
+	}
 	pending, err := adapter.ParsePoll(context.Background(), api.PollContext{TaskID: "op-2"},
 		[]byte(`{"name":"operations/op-2","done":false}`))
 	if err != nil {
@@ -292,5 +303,76 @@ func TestMinimaxVideoRatioAdaptiveRulesAndParsesPoll(t *testing.T) {
 	}
 	if polled.Result == nil || len(polled.Result.Videos) != 1 || polled.Result.Videos[0].URL != "https://cdn.example/mm.mp4" {
 		t.Fatalf("videos = %+v", polled.Result)
+	}
+}
+
+func TestGeminiVeoSplitsURLAndInlineDataImageParts(t *testing.T) {
+	adapter, err := loadBuiltinManifest(t, "gemini-veo.json").Adapter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := adapter.BuildCreate(context.Background(), api.RequestContext{Request: api.GenerationRequest{
+		Model: "veo-3", Prompt: "a cat",
+		Images: []api.MediaReference{
+			{Kind: "image", Role: "reference_image", URL: "https://cdn.example/ext.png", Order: 1},
+			{Kind: "image", Role: "reference_image", DataURL: "data:image/png;base64,AAAA", Order: 2},
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := spec.Body.(map[string]any)
+	imageParts := body["instances"].([]any)[0].(map[string]any)["image"].([]any)
+	if len(imageParts) != 2 {
+		t.Fatalf("image parts length = %d, want 2: %#v", len(imageParts), imageParts)
+	}
+	fileData := imageParts[0].(map[string]any)["fileData"].(map[string]any)
+	if fileData["fileUri"] != "https://cdn.example/ext.png" {
+		t.Fatalf("fileData = %#v", fileData)
+	}
+	inline := imageParts[1].(map[string]any)["inlineData"].(map[string]any)
+	if inline["mimeType"] != "image/png" || inline["data"] != "AAAA" {
+		t.Fatalf("inlineData = %#v", inline)
+	}
+}
+
+func TestGeminiImageMapsResolutionAndQualityToImageSize(t *testing.T) {
+	adapter, err := loadBuiltinManifest(t, "gemini-image.json").Adapter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name       string
+		resolution string
+		quality    string
+		wantSize   string
+		omit       bool
+	}{
+		{"quality high maps to 4K", "", "high", "4K", false},
+		{"resolution 2k maps to 2K", "2k", "", "2K", false},
+		{"unmatched resolution omits imageSize", "720p", "", "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			spec, err := adapter.BuildCreate(context.Background(), api.RequestContext{Request: api.GenerationRequest{
+				Model: "gemini-image", Prompt: "poster",
+				Resolution: tc.resolution, Quality: tc.quality,
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := spec.Body.(map[string]any)
+			imageConfig := body["generationConfig"].(map[string]any)["imageConfig"].(map[string]any)
+			got, exists := imageConfig["imageSize"]
+			if tc.omit {
+				if exists {
+					t.Fatalf("imageSize should be omitted, got %#v", got)
+				}
+				return
+			}
+			if !exists || got != tc.wantSize {
+				t.Fatalf("imageSize = %#v, want %s", got, tc.wantSize)
+			}
+		})
 	}
 }

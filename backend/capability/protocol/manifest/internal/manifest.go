@@ -525,23 +525,27 @@ func extractMedia(value any, kind string) []api.MediaReference {
 			}
 			out = append(out, ref)
 		case map[string]any:
+			candidate := typed
+			if nested, ok := typed["video"].(map[string]any); ok {
+				candidate = nested
+			}
 			ref := api.MediaReference{Kind: kind}
-			for _, key := range []string{"url", "URL", "video_url", "videoUrl", "output_url", "outputUrl", "result_url", "resultUrl"} {
-				if text, ok := typed[key].(string); ok && strings.TrimSpace(text) != "" {
+			for _, key := range []string{"url", "URL", "video_url", "videoUrl", "output_url", "outputUrl", "result_url", "resultUrl", "uri", "videoUri", "fileUri"} {
+				if text, ok := candidate[key].(string); ok && strings.TrimSpace(text) != "" {
 					ref.URL = text
 				}
 			}
 			for _, key := range []string{"dataUrl", "data_url", "dataURL"} {
-				if text, ok := typed[key].(string); ok && strings.TrimSpace(text) != "" {
+				if text, ok := candidate[key].(string); ok && strings.TrimSpace(text) != "" {
 					ref.DataURL = text
 				}
 			}
 			for _, key := range []string{"b64_json", "b64Json", "base64"} {
-				if text, ok := typed[key].(string); ok && strings.TrimSpace(text) != "" {
+				if text, ok := candidate[key].(string); ok && strings.TrimSpace(text) != "" {
 					ref.DataURL = "data:" + defaultMIME(kind) + ";base64," + text
 				}
 			}
-			if inline, ok := typed["inlineData"].(map[string]any); ok {
+			if inline, ok := candidate["inlineData"].(map[string]any); ok {
 				if text, ok := inline["data"].(string); ok {
 					mime := "image/png"
 					if m, ok := inline["mimeType"].(string); ok && m != "" {
@@ -550,7 +554,7 @@ func extractMedia(value any, kind string) []api.MediaReference {
 					ref.DataURL = "data:" + mime + ";base64," + text
 				}
 			}
-			if inline, ok := typed["inline_data"].(map[string]any); ok {
+			if inline, ok := candidate["inline_data"].(map[string]any); ok {
 				if text, ok := inline["data"].(string); ok {
 					mime := "image/png"
 					if m, ok := inline["mime_type"].(string); ok && m != "" {

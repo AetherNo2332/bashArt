@@ -217,7 +217,22 @@ func documents() [][]byte {
         }
       ],
       "generationConfig": {
-        "imageConfig": {"aspectRatio": {"$omitEmpty": {"$ref": "request.aspectRatio"}}}
+        "imageConfig": {
+          "aspectRatio": {"$omitEmpty": {"$ref": "request.aspectRatio"}},
+          "imageSize": {"$omitEmpty": {"$if": {
+            "condition": {"$in": [{"$coalesce": [{"$ref": "request.resolution"}, {"$ref": "request.quality"}]}, ["low", "1k"]]},
+            "then": "1K",
+            "else": {"$if": {
+              "condition": {"$in": [{"$coalesce": [{"$ref": "request.resolution"}, {"$ref": "request.quality"}]}, ["medium", "2k"]]},
+              "then": "2K",
+              "else": {"$if": {
+                "condition": {"$in": [{"$coalesce": [{"$ref": "request.resolution"}, {"$ref": "request.quality"}]}, ["high", "4k"]]},
+                "then": "4K",
+                "else": ""
+              }}
+            }}
+          }}}
+        }
       }
     }
   },
@@ -281,7 +296,17 @@ func documents() [][]byte {
           "image": {"$omitEmpty": {"$map": {
             "from": {"$sortByOrder": {"$ref": "request.images"}},
             "as": "media",
-            "in": {"fileData": {"fileUri": {"$ref": "media.value"}}}
+            "in": {"$if": {
+              "condition": {"$ref": "media.dataUrl"},
+              "then": {"inlineData": {
+                "mimeType": {"$dataMime": {"$ref": "media.dataUrl"}},
+                "data": {"$dataPayload": {"$ref": "media.dataUrl"}}
+              }},
+              "else": {"fileData": {
+                "mimeType": {"$omitEmpty": {"$ref": "media.mimeType"}},
+                "fileUri": {"$ref": "media.url"}
+              }}
+            }}
           }}}
         }
       ]
