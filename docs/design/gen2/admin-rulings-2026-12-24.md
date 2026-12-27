@@ -4,6 +4,7 @@
 > **并行批次事实（2026-12-24 实核）**：仓库 HEAD 已前进到 `8683d25da`，且工作区存在未提交改动集中在 `web/src/features/admin/messages/{zh-CN,en-US}.ts`、`model/{capability-specs,logical-model-form}.ts`、`ui/logical-models/*` —— **channel / logicalmodel / provider-catalog / model-defaults 批次正在写 `web/src/features/admin/**` 共享文件**。本表所列「前端串行 agent」须等该批次提交后再派，或只碰与其不重叠的文件。
 > 纪律重申：greenfield 未上线，禁兼容层 / 双读 / deprecated 再导出 / 过渡开关；写域以包为界；共享文件（`backend/assembly/**`、`backend/cmd/**`、`docs/**`、`go.mod`、`AGENTS.md`、`backend/scripts/arch/**`、`web/scripts/**`、前端 `registry.ts` / `registry.test.ts` / `admin-capability-ports.ts` / i18n 生成物）只由集成者或唯一前端串行 agent 改。
 > **范围硬约束（2026-12-24 用户裁定）**：① `agent` / `skills` / `skill-edit` / `skill-curation` / `agent-lessons` 一律不碰（外部协作方开发）；② `model` / `logicalmodel` / `channel` / `provider-catalog` / `model-defaults` 整块不碰（另一专项会话在做），涵盖 channeladmin 及其 api-logs / analytics 写域；③「概览与分析日志」面整体移交该专项会话（见 §2.9、§6），仅 X6 通用前端框架项（通用筛选 / 分页 / query 贯通）不属该专项；④ 其余排除照旧：workbench、drama、ecommerce、ark-private-assets、plugins/pose-library/prompt-templates/system-update/LibTV/inspirations。
+> **2026-12-27 总控指令（立即生效，覆盖并扩大 ①，广播全部子 agent / 后续所有波次）**：**本项目 agent 相关一律不施工**——范围：顶层 `agent/`、`web/src/features/skills`、skills 族（`skill-edit` / `skill-curation` / `agent-lessons` 等）、memory 相关、`backend/capability/agentgateway`、agentworker（`assembly/agentworker_wiring.go` 等）、agent 模型选择（`agent/model/model-selection.ts` / B-06 `DEBT-PROTO-03`），以及一切名字或归属带 agent / skill / memory 的目录、能力包、文件与待办；**一律不改、不派、不补、不修、不排期，仅可只读参照**。落账：`admin-handoff-2026-12-24.md` H-EXCL-10；B-06 / DEBT-PROTO-03 由「挂起」改「排除·不施工（agent 相关）」；H-FOLLOW-20 的 agentgateway 部分封存不再推进（仅保留 eventbus / generation 不切链豁免记录）。
 
 ---
 
@@ -231,6 +232,8 @@
 | D-4 | **A2** 外观品牌素材是否开放「本仓上传 + 匿名公开投递边」 | **维持默认（2026-12-24 用户确认）**：维持 URL 字符串模型（admin 填外部 / 已发布 URL）；不建匿名投递边 | 不阻断其他外观项 |
 | — | 以下分面自报「拍板」项由集成者已裁定，**不再上抛**：U1 保留裁剪；U2 放宽 + last-admin 保护；S3 回环豁免保留仅 redirect；S5 单一保存；S7 精确 + 父域后缀保留并显式声明；S8 tencent 不自动推导；S10 本期仅前端提示；N2⑤ 重发布清已读按老仓复刻；A7 外链行暂缓；A6 tldraw 不迁 | — | — |
 
+> **2026-12-27 总控指令 · agent 相关整族排除（立即生效，用户口径）**：**本项目 agent 相关一律不施工**——顶层 `agent/`、`web/src/features/skills`、skills 族（`skill-edit` / `skill-curation` / `agent-lessons` 等）、memory 相关、`backend/capability/agentgateway`、agentworker（`assembly/agentworker_wiring.go` 等）、agent 模型选择（`agent/model/model-selection.ts` / B-06 `DEBT-PROTO-03`），以及一切名字或归属带 agent / skill / memory 的目录、能力包、文件与待办；一律不改、不派、不补、不修、不排期，仅可只读参照。**B-06 / DEBT-PROTO-03 由「挂起」改标「排除·不施工（agent 相关）」**；H-FOLLOW-20 的 agentgateway 部分封存不再推进（eventbus / generation 不切链豁免记录保留）；B-03 中 agentworker 部分（`DEBT-R02B-01`）同属排除，eventbus 背板（`DEBT-EVENTBUS-01`）仍挂起。正式条目见 `admin-handoff-2026-12-24.md` H-EXCL-10；波 4 暂不开工，待总控向用户确认清单后再派。
+
 ---
 
 ## 4. 迁移编号分配（当前最新 `00081_feedback.sql`；均按未上线口径可直接改列）
@@ -251,7 +254,7 @@
 ## 5. 阶段二 派工计划（写域 / 波次 / 依赖）
 
 > 原则：**后端按能力包并行（一包一子 agent）**，前端**唯一串行 agent** 一次做齐 X6 通用面 + 各面板接线。所有子 agent 禁 git 写操作、禁新建 `*.md`、不动 `.codegraph/` / `.mcode-src-probe/`；共享文件只在汇报里写接线点（文件:行）。
-> **范围硬约束（2026-12-24 用户裁定）**：agent / skills / skill-edit / skill-curation / agent-lessons 一律不碰；model / logicalmodel / channel / provider-catalog / model-defaults 整块不碰（含 channeladmin 及其 api-logs / analytics 写域）；概览与分析日志面整体移交 channel 专项会话（见 §6）。波次 1 名单与下表零文件重叠、一包一 agent。
+> **范围硬约束（2026-12-24 用户裁定）**：agent / skills / skill-edit / skill-curation / agent-lessons 一律不碰；model / logicalmodel / channel / provider-catalog / model-defaults 整块不碰（含 channeladmin 及其 api-logs / analytics 写域）；概览与分析日志面整体移交 channel 专项会话（见 §6）。波次 1 名单与下表零文件重叠、一包一 agent。**2026-12-27 总控指令（立即生效，覆盖并扩大首句，广播全部子 agent / 后续所有波次）**：agent 相关整族不施工（顶层 `agent/`、`web/src/features/skills`、skills 族、memory 相关、`backend/capability/agentgateway`、agentworker、agent 模型选择 / B-06 `DEBT-PROTO-03` 及一切名字或归属带 agent / skill / memory 的目录、能力包、文件与待办）——不改、不派、不补、不修、不排期，仅可只读参照（H-EXCL-10）；波 4 等后续波次待总控向用户确认清单后再派。
 > 验收：后端 `cd backend && go build ./... && go test ./<包>/... -count=1 && go run ./scripts/arch --quiet`（期望 `arch: OK`）；前端 `cd web && bun run i18n:gen && bun run verify && bun test scripts/guard.test.ts`；跨包收口（集成者）`cd backend && go test ./assembly/... -count=1`；涉迁移补 PG live（`BASHART_TEST_PG_DSN`）。
 
 ### 派工架构（2026-12-24 用户指令·硬约束）
