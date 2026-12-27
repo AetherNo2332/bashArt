@@ -1,5 +1,8 @@
+import { Confirmation, ConfirmationAction, ConfirmationActions, ConfirmationRequest, ConfirmationTitle } from '@/shared/ui/ai-elements/confirmation'
+import { ArtifactHeader, ArtifactContent, ArtifactActions } from '@/shared/ui/ai-elements/artifact'
+import { Textarea } from '@/shared/ui/textarea'
+import { Film, ImagePlus, LoaderCircle, MessageSquare, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
-import { LoaderCircle, ShieldCheck } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
@@ -46,14 +49,12 @@ export interface AgentApprovalCardProps {
 function ObjectRow({
   object,
   disabled,
-  allowDisabled,
   onAllow,
   onSkip,
   onFocusNode,
 }: {
   object: ApprovalObject
   disabled: boolean
-  allowDisabled: boolean
   onAllow: () => void
   onSkip: () => void
   onFocusNode?: (nodeId: string) => void
@@ -120,7 +121,7 @@ function ObjectRow({
 
       {object.decision === 'pending' ? (
         <div className="flex items-center justify-end gap-1.5">
-          <Button variant="ghost" size="sm" disabled={disabled || allowDisabled} onClick={onAllow}>
+          <Button variant="ghost" size="sm" disabled={disabled} onClick={onAllow}>
             {t('agent.approval.allowItem')}
           </Button>
           <Button variant="ghost" size="sm" disabled={disabled} onClick={onSkip}>
@@ -159,10 +160,60 @@ export function AgentApprovalCard({
   const [reason, setReason] = useState('')
   const [reasonOpen, setReasonOpen] = useState(false)
   const decidedCount = approvalDecidedCount(approval.objects)
-  const missingQuote = approval.generationRequired === true && !approval.generation
-  const canApprove = approvalCanApprove(approval.objects, connected, submitting) && !missingQuote
+  const canApprove = approvalCanApprove(approval.objects, connected, submitting)
   const allowAllLabel = decidedCount > 0 ? t('agent.approval.allowAll') : t('agent.approval.confirm')
   const reasonText = reason.trim()
+
+  if (approval.generationRequired || approval.generation) {
+    const item = approval.generation
+    const Icon = item?.kind === 'video' ? Film : ImagePlus
+    const busy = !connected || submitting
+    return (
+      <Confirmation state="approval-requested" approval={{ id: approval.approvalId }}
+        role="region" aria-label={t('agent.approval.badge')} data-agent-generation-confirmation>
+        <ConfirmationRequest>
+          <ArtifactHeader className="flex-wrap justify-start gap-2 border-0 p-0">
+            <Icon className="size-5 text-muted" />
+            <ConfirmationTitle className="text-body font-semibold">
+              {item ? t(item.kind === 'image' ? 'agent.mediaTask.image' : 'agent.mediaTask.video') : t('agent.activity.confirm')}
+            </ConfirmationTitle>
+            {item && <span className="ml-auto text-ui font-semibold tabular-nums text-fg">
+              {t('agent.approval.generation.microcredits', { n: item.amountMicrocredits.toLocaleString() })}
+            </span>}
+          </ArtifactHeader>
+          <ArtifactContent className="flex-none space-y-2 p-0">
+            {item ? <>
+              <p className="break-words text-caption text-muted">
+                {[item.model, item.resolution, item.durationSeconds && t('agent.approval.generation.seconds', { n: item.durationSeconds })].filter(Boolean).join(' · ')}
+              </p>
+              <p className="max-h-[22vh] overflow-auto whitespace-pre-wrap break-words text-ui leading-relaxed text-fg">{item.prompt}</p>
+            </> : <p role="alert" className="text-caption text-danger">{t('agent.approval.generationSummaryInvalid')}</p>}
+            {reasonOpen && <>
+              <Textarea value={reason} maxLength={REASON_MAX_LENGTH} disabled={busy}
+                onChange={(event) => setReason(event.target.value)}
+                placeholder={t('agent.approval.reasonPlaceholder')} aria-label={t('agent.approval.reasonLabel')} />
+              <p className="text-caption text-muted">{t('agent.approval.reasonHint')}</p>
+            </>}
+            {!connected && <p role="status">{t('agent.approval.disabled')}</p>}
+          </ArtifactContent>
+          <ArtifactActions className="flex-wrap gap-2">
+            <Button variant="ghost" size="sm" disabled={busy} aria-expanded={reasonOpen}
+              onClick={() => setReasonOpen(!reasonOpen)}>
+              <MessageSquare className="size-3.5" />{t('agent.activity.reason')}
+            </Button>
+            <ConfirmationActions className="ml-auto">
+              <ConfirmationAction variant="ghost" disabled={busy} onClick={() => onDecide('skip', reasonText)}>
+                {t('agent.activity.decline')}
+              </ConfirmationAction>
+              <ConfirmationAction variant="default" disabled={busy || !item} onClick={() => onDecide('allow', '')}>
+                {submitting ? t('agent.approval.submitting') : t('agent.activity.generate')}
+              </ConfirmationAction>
+            </ConfirmationActions>
+          </ArtifactActions>
+        </ConfirmationRequest>
+      </Confirmation>
+    )
+  }
 
   return (
     <section
@@ -183,29 +234,12 @@ export function AgentApprovalCard({
 
       <p className="text-ui leading-5 text-muted">{t('agent.approval.description')}</p>
 
-      {approval.generation ? (
-        <div className="grid gap-2 rounded-lg border border-line-subtle bg-surface px-3 py-3 text-caption" data-agent-generation-confirmation>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-fg">
-            <span className="font-semibold">{t(approval.generation.kind === 'image' ? 'agent.approval.generation.image' : 'agent.approval.generation.video')}</span>
-            <span>{approval.generation.model}</span>
-            <span>{approval.generation.resolution}</span>
-            {approval.generation.durationSeconds !== undefined ? <span>{t('agent.approval.generation.seconds', { n: approval.generation.durationSeconds })}</span> : null}
-            <span>{t('agent.approval.generation.microcredits', { n: approval.generation.amountMicrocredits.toLocaleString() })}</span>
-          </div>
-          <p className="whitespace-pre-wrap leading-5 text-muted">{approval.generation.prompt}</p>
-        </div>
-      ) : null}
-      {approval.generationRequired && !approval.generation ? (
-        <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-caption text-danger">{t('agent.approval.generationSummaryInvalid')}</p>
-      ) : null}
-
       <div className="mt-1 flex max-h-[min(360px,42vh)] flex-col gap-2 overflow-y-auto pr-0.5">
         {approval.objects.map((object) => (
           <ObjectRow
             key={object.opId}
             object={object}
             disabled={!connected || submitting}
-            allowDisabled={missingQuote}
             onAllow={() => onDecide('allow', '')}
             onSkip={() => onDecide('skip', reasonText)}
             onFocusNode={onFocusNode}

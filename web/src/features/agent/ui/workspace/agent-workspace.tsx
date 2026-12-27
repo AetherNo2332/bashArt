@@ -1,3 +1,4 @@
+import { useAgentMediaScroll } from '../../hooks/use-agent-media-scroll'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { useT } from '@/i18n/react'
@@ -126,6 +127,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
   const lastMessageTextLen = lastDisplayMessage?.text.length ?? 0
   const lastMessageToolCount = lastDisplayMessage?.toolCalls.length ?? 0
   const lastMessageStreaming = lastDisplayMessage?.streaming === true
+  const trackScroll = useAgentMediaScroll(conversationScrollRef, displayMessages.length > 0, sessionId)
   const prevScrollAnchorRef = useRef('')
   const prevStreamingRef = useRef(false)
 
@@ -268,6 +270,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
               <div
                 ref={conversationScrollRef}
                 data-agent-conversation
+                onScroll={trackScroll}
                 className={cn(
                   'thin-scrollbar flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto',
                   isPage && 'bc-agent-stage-enter',

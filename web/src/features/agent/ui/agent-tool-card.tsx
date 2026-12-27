@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { TaskItem } from '@/shared/ui/ai-elements/task'
 import {
   CheckCircle2,
   CircleAlert,
@@ -12,7 +13,8 @@ import {
   XCircle,
   Film,
   ImagePlus,
-  LoaderCircle,
+  Coins,
+  ListChecks,
   type LucideIcon,
 } from 'lucide-react'
 import { useT } from '@/i18n/react'
@@ -20,14 +22,14 @@ import type { MessageKey } from '@/i18n'
 import { Tag } from '@/shared/ui/tag'
 import {
   CATEGORY_KEY,
+  workbenchDetail,
   ERROR_DETAIL_LIMIT,
   STATUS_KEY,
   STATUS_TONE,
   toolCategory,
   type ToolStatus,
 } from '../model/tool-presentation'
-import type { AgentMediaTaskRef, ToolCallEntry, ToolCategory, ToolNodeAction } from '../model/types'
-import type { AgentMediaTaskPort } from '../api/ports'
+import type { ToolCallEntry, ToolCategory, ToolNodeAction } from '../model/types'
 
 /**
  * 工具调用卡：类别 chip + 摘要 + 状态徽标；节点定位链接、错误折叠、任务 ID 与自动纠正分组。
@@ -53,6 +55,9 @@ const STATUS_ICON_TONE: Record<ToolStatus, 'text-success' | 'text-danger' | 'tex
 }
 
 const CATEGORY_ICON: Record<ToolCategory, LucideIcon> = {
+  models: ListTree,
+  quote: Coins,
+  progress: ListChecks,
   imageGeneration: ImagePlus,
   videoGeneration: Film,
   read: ListTree,
@@ -65,17 +70,8 @@ const CATEGORY_ICON: Record<ToolCategory, LucideIcon> = {
 
 export { CATEGORY_ICON }
 
-const MEDIA_TASK_STATUS_KEY: Record<AgentMediaTaskRef['status'], MessageKey> = {
-  queued: 'agent.mediaTask.status.queued',
-  running: 'agent.mediaTask.status.running',
-  succeeded: 'agent.mediaTask.status.succeeded',
-  failed: 'agent.mediaTask.status.failed',
-  cancelled: 'agent.mediaTask.status.cancelled',
-}
-
 interface AgentToolCardProps {
   call: ToolCallEntry
-  mediaTasks?: AgentMediaTaskPort
   onFocusNode?: (nodeId: string) => void
   /** 操作聚合段内的只读条目：隐藏状态列与状态徽标（与上游 operation-list 口径一致）。 */
   readOnly?: boolean
@@ -96,7 +92,7 @@ function ActionLink({ action, disabled, onFocus }: { action: ToolNodeAction; dis
   )
 }
 
-export function AgentToolCard({ call, mediaTasks, onFocusNode, readOnly = false }: AgentToolCardProps) {
+export function AgentToolCard({ call, onFocusNode, readOnly = false }: AgentToolCardProps) {
   const t = useT()
   const [expanded, setExpanded] = useState(false)
   const category = toolCategory(call)
@@ -107,59 +103,24 @@ export function AgentToolCard({ call, mediaTasks, onFocusNode, readOnly = false 
   const visibleActions = listed ? actions.slice(0, 1) : actions
   const restActions = listed ? actions.slice(1) : []
   const longError = Boolean(call.error && call.error.length > ERROR_DETAIL_LIMIT)
-  const done = call.status === 'done'
-  const [media, setMedia] = useState<readonly { resourceId: string; kind: 'image' | 'video'; label: string; url: string }[]>([])
-  const [taskStatus, setTaskStatus] = useState<AgentMediaTaskRef['status']>(call.mediaTask?.status ?? 'queued')
-  const [refreshKey, setRefreshKey] = useState(0)
-  const [taskError, setTaskError] = useState('')
-  const [cancelling, setCancelling] = useState(false)
-
-  useEffect(() => {
-    const taskId = call.mediaTask?.taskId
-    if (!taskId || !mediaTasks) return
-    let stopped = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const refresh = async () => {
-      try {
-        const snapshot = await mediaTasks.get(taskId)
-        if (stopped) return
-        setTaskStatus(snapshot.status)
-        setTaskError('')
-        const resolved = await Promise.all(snapshot.media.map(async (item) => ({
-          ...item,
-          url: await mediaTasks.resolve(item.resourceId),
-        })))
-        if (stopped) return
-        if (snapshot.status === 'succeeded' && !resolved.some((item) => item.url)) {
-          setTaskError(t('agent.mediaTask.loadFailed'))
-        }
-        setMedia(resolved.filter((item) => item.url !== ''))
-        if (snapshot.status === 'queued' || snapshot.status === 'running') timer = setTimeout(() => void refresh(), 2500)
-      } catch {
-        if (!stopped) setTaskError(t('agent.mediaTask.loadFailed'))
-      }
-    }
-    void refresh()
-    return () => {
-      stopped = true
-      if (timer) clearTimeout(timer)
-    }
-  }, [call.mediaTask?.taskId, mediaTasks, t, refreshKey])
-
-  const cancelMediaTask = async () => {
-    const taskId = call.mediaTask?.taskId
-    if (!taskId || !mediaTasks || cancelling) return
-    setCancelling(true)
-    try {
-      await mediaTasks.cancel(taskId)
-      setRefreshKey((value) => value + 1)
-    } catch {
-      setTaskError(t('agent.mediaTask.cancelFailed'))
-    } finally {
-      setCancelling(false)
-    }
+  if (call.toolName.startsWith('workbench.')) {
+    const submitting = (category === 'imageGeneration' || category === 'videoGeneration') && call.status === 'running'
+    const detail = workbenchDetail(call)
+    return (
+      <TaskItem className="flex flex-wrap items-center gap-2 py-1 text-caption">
+        <CategoryIcon className="size-4" />
+        <span className="text-fg">{t(CATEGORY_KEY[category] as MessageKey)}</span>
+        {detail?.kind === 'count' && <span>{t('agent.activity.matches', { n: detail.value })}</span>}
+        {detail?.kind === 'price' && <span>{t('agent.approval.generation.microcredits', { n: detail.value.toLocaleString() })}</span>}
+        {detail?.kind === 'progress' && <span>{detail.value}%</span>}
+        <span className="ml-auto inline-flex items-center gap-1">
+          <StatusIcon className={`size-3.5 ${STATUS_ICON_TONE[call.status]}`} />
+          {t(submitting ? 'agent.message.tool.status.pending' : call.status === 'rejected' ? 'agent.activity.skip' : STATUS_KEY[call.status] as MessageKey)}
+        </span>
+      </TaskItem>
+    )
   }
-
+  const done = call.status === 'done'
   return (
     <div className="flex min-w-0 items-start gap-2.5 py-[5px] text-caption">
       {!readOnly ? (
@@ -232,45 +193,6 @@ export function AgentToolCard({ call, mediaTasks, onFocusNode, readOnly = false 
           <div className="break-all text-label text-faint">
             {t('agent.message.tool.taskId', { taskId: call.taskId })}
           </div>
-        ) : null}
-
-        {call.mediaTask ? (
-          <section className="mt-2 flex min-w-0 flex-col gap-2 rounded-lg border border-line-subtle bg-surface p-3" data-agent-media-task={call.mediaTask.taskId}>
-            <div className="flex items-center gap-2 text-caption">
-              {taskStatus === 'queued' || taskStatus === 'running' ? <LoaderCircle className="size-3.5 animate-spin text-info" /> : null}
-              <span className="font-medium text-fg">{t('agent.mediaTask.title', { kind: call.mediaTask.kind === 'image' ? t('agent.mediaTask.image') : t('agent.mediaTask.video') })}</span>
-              <Tag tone={taskStatus === 'failed' ? 'danger' : taskStatus === 'succeeded' ? 'success' : 'info'}>{t(MEDIA_TASK_STATUS_KEY[taskStatus])}</Tag>
-              {(taskStatus === 'queued' || taskStatus === 'running') && mediaTasks ? (
-                <button type="button" disabled={cancelling} onClick={() => void cancelMediaTask()} className="ml-auto rounded-md px-2 py-1 text-label text-muted hover:text-danger disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted">
-                  {cancelling ? t('agent.mediaTask.cancelling') : t('agent.mediaTask.cancel')}
-                </button>
-              ) : null}
-            </div>
-            {taskError ? (
-              <div role="alert" className="flex gap-2 text-label text-danger">
-                {taskError}
-                <button type="button" className="text-info" onClick={() => setRefreshKey((value) => value + 1)}>
-                  {t('agent.message.error.retry')}
-                </button>
-              </div>
-            ) : null}
-            {media.length > 0 ? (
-              <div className="flex flex-wrap gap-2">
-                {media.map((item) => (
-                  <div key={item.resourceId} className="flex min-w-0 flex-col gap-1">
-                    {item.kind === 'video' ? (
-                      <video controls preload="metadata" src={item.url} className="max-h-64 max-w-full rounded-md bg-sunken" />
-                    ) : (
-                      <a href={item.url} target="_blank" rel="noreferrer" aria-label={t('agent.mediaTask.preview', { label: item.label })}>
-                        <img src={item.url} alt={item.label} className="max-h-64 max-w-full rounded-md object-contain" />
-                      </a>
-                    )}
-                    <a href={item.url} download className="w-fit text-label text-info hover:underline">{t('agent.mediaTask.download', { label: item.label })}</a>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </section>
         ) : null}
 
         {call.retries && call.retries.length > 0 ? (

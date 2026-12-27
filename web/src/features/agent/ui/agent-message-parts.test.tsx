@@ -32,7 +32,27 @@ async function mount(element: ReactNode) {
   return { host, cleanup }
 }
 
-test('无效媒体报价同时禁用单项允许和整体确认，保留跳过', async () => {
+test('生成审批只提供一组决定按钮，确认只提交一次', async () => {
+  const { AgentApprovalCard } = await import('./agent-approval-card')
+  const decisions: string[] = []
+  const part = await mount(
+    <AgentApprovalCard connected approval={{
+      approvalId: 'a', title: 'workbench.image.generate', generationRequired: true,
+      generation: { kind: 'image', model: 'demo', resolution: '1024x1024', amountMicrocredits: 1000, prompt: '海边日落' },
+      objects: [{ opId: 'op', label: 'image generation', decision: 'pending' }], reason: '', decided: false,
+    }} onDecide={(decision) => decisions.push(decision)} />,
+  )
+  try {
+    const buttons = Array.from(part.host.querySelectorAll('button'))
+    expect(buttons.map((button) => button.textContent)).toEqual(['补充原因', '跳过', '开始生成'])
+    expect(part.host.textContent).toContain('海边日落')
+    expect(part.host.textContent).not.toContain('workbench.')
+    await actClick(buttons[2]!)
+    expect(decisions).toEqual(['allow'])
+  } finally { await part.cleanup() }
+})
+
+test('无效媒体报价禁用唯一的生成入口，保留跳过', async () => {
   const { AgentApprovalCard } = await import('./agent-approval-card')
   const part = await mount(
     <AgentApprovalCard
@@ -46,12 +66,29 @@ test('无效媒体报价同时禁用单项允许和整体确认，保留跳过',
   )
   try {
     const buttons = Array.from(part.host.querySelectorAll('button'))
-    expect(buttons.find((b) => b.textContent === '允许此项')?.disabled).toBe(true)
-    expect(buttons.find((b) => b.textContent === '跳过此项')?.disabled).toBe(false)
+    expect(buttons.find((b) => b.textContent === '开始生成')?.disabled).toBe(true)
+    expect(buttons.find((b) => b.textContent === '跳过')?.disabled).toBe(false)
     expect(buttons.at(-1)?.disabled).toBe(true)
   } finally {
     await part.cleanup()
   }
+})
+
+test('模型查询与报价只显示摘要，结果独立于轨迹折叠状态', async () => {
+  const { AgentActivityGroup } = await import('./agent-activity-group')
+  const part = await mount(<AgentActivityGroup reasoning={[]} live={false} tools={[
+    {id:'a', toolName:'workbench.generation.models', status:'done', summary:'{"models":{"internal-model":{}}}'},
+    {id:'b', toolName:'workbench.generation.quote', status:'done', summary:'{"amount_microcredits":1000}'},
+    {id:'c', toolName:'workbench.image.generate', status:'done', mediaTask:{kind:'image',taskId:'t1', status:'queued'}},
+  ]} />)
+  try {
+    expect(part.host.querySelector('[data-agent-media-task]')).not.toBeNull()
+    await actClick(part.host.querySelector('button'))
+    expect(part.host.textContent).toContain('1 个匹配模型')
+    expect(part.host.textContent).toContain('1,000 微积分')
+    expect(part.host.textContent).not.toContain('internal-model')
+    expect(part.host.textContent).not.toContain('workbench.')
+  } finally { await part.cleanup() }
 })
 
 describe('AgentActivityGroup 统一过程折叠与动效状态', () => {

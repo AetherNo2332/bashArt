@@ -6,6 +6,9 @@ import type { ToolCallEntry, ToolCategory } from './types'
  */
 
 const CATEGORY_BY_NAME: ReadonlyArray<readonly [RegExp, ToolCategory]> = [
+  [/^workbench\.generation\.models$/, 'models'],
+  [/^workbench\.generation\.quote$/, 'quote'],
+  [/^workbench\.generation\.status$/, 'progress'],
   [/^workbench\.image\.generate$/, 'imageGeneration'],
   [/^workbench\.video\.generate$/, 'videoGeneration'],
   [/vision|image|picture|photo|screenshot|node_image/i, 'vision'],
@@ -25,6 +28,9 @@ export function toolCategory(call: ToolCallEntry): ToolCategory {
 }
 
 export const CATEGORY_KEY: Record<ToolCategory, string> = {
+  models: 'agent.activity.models',
+  quote: 'agent.activity.quote',
+  progress: 'agent.activity.progress',
   imageGeneration: 'agent.mediaTask.image',
   videoGeneration: 'agent.mediaTask.video',
   read: 'agent.message.tool.category.read',
@@ -58,3 +64,24 @@ export const STATUS_TONE: Record<ToolStatus, 'success' | 'danger' | 'warning' | 
 
 /** 错误详情折叠阈值：超过该长度收进 `<details>`。 */
 export const ERROR_DETAIL_LIMIT = 180
+
+/** Tool payloads stay in the trace. Only verified display fields reach the activity list. */
+export function workbenchDetail(call: ToolCallEntry) {
+  if (!call.summary || call.status !== 'done') return
+  try {
+    const row = JSON.parse(call.summary)
+    if (!row || typeof row !== 'object') return
+    switch (call.toolName) {
+      case 'workbench.generation.models':
+        if (row.models && typeof row.models === 'object') return { kind: 'count', value: Object.keys(row.models).length } as const
+        break
+      case 'workbench.generation.quote':
+        if (Number.isSafeInteger(row.amount_microcredits) && row.amount_microcredits > 0) return { kind: 'price', value: Number(row.amount_microcredits) } as const
+        break
+      case 'workbench.generation.status':
+        if (typeof row.progress === 'number' && row.progress >= 0 && row.progress <= 100) return { kind: 'progress', value: row.progress } as const
+    }
+  } catch {
+    // Historical text-only summaries still show the localized operation and status.
+  }
+}

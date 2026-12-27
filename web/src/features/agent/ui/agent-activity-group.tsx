@@ -1,4 +1,6 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { Task, TaskTrigger, TaskContent } from '@/shared/ui/ai-elements/task'
+import { AgentMediaResult } from './agent-media-result'
+import { useEffect, useRef, useState } from 'react'
 import { Brain, ChevronDown } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
@@ -62,7 +64,6 @@ export function AgentActivityGroup({
   mediaTasks,
 }: AgentActivityGroupProps) {
   const t = useT()
-  const contentId = useId()
   const [manualExpanded, setManualExpanded] = useState<boolean | null>(null)
   const prevLiveRef = useRef(live)
 
@@ -76,8 +77,7 @@ export function AgentActivityGroup({
 
   const elapsedMs = useElapsedMs({ live, startedAt, completedAt, createdAt })
   const hasDetails = reasoning.length > 0 || tools.length > 0
-  const hasMediaTask = tools.some((tool) => tool.mediaTask !== undefined)
-  const expanded = hasMediaTask ? (manualExpanded ?? true) : resolveActivityExpanded(live, hasDetails, manualExpanded)
+  const expanded = resolveActivityExpanded(live, hasDetails, manualExpanded)
   const failed = hasActivityFailure(tools)
   const sheen = live && !failed
 
@@ -108,7 +108,9 @@ export function AgentActivityGroup({
     .join(t('agent.message.activity.listSeparator'))
 
   const preview = reasoningPreview(reasoning)
-  const liveToolLine = latestToolSummary(tools)
+  const liveToolLine = lastTool?.toolName.startsWith('workbench.')
+    ? t(CATEGORY_KEY[toolCategory(lastTool)] as MessageKey)
+    : latestToolSummary(tools)
 
   const summary = live
     ? liveToolLine || (!expanded ? preview : '')
@@ -171,76 +173,75 @@ export function AgentActivityGroup({
       data-agent-activity=""
       data-state={live ? 'live' : failed ? 'failed' : 'completed'}
     >
-      {hasDetails ? (
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-controls={contentId}
-          onClick={() => setManualExpanded(!expanded)}
-          className={`inline-flex min-h-[30px] w-fit max-w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-caption text-muted transition-colors hover:text-fg ${
-            failed ? 'bg-danger-soft/40' : ''
-          }`}
-        >
-          {headerContent}
-        </button>
-      ) : (
-        <div
-          className={`inline-flex min-h-[28px] w-fit max-w-full items-center gap-2 rounded-md px-1.5 py-1 text-caption text-muted ${
-            failed ? 'bg-danger-soft/40' : ''
-          }`}
-        >
-          {headerContent}
-        </div>
-      )}
+      <Task open={expanded} onOpenChange={setManualExpanded}>
+        {hasDetails ? (
+          <TaskTrigger title={title}>
+            <button
+              type="button"
+              className={`inline-flex min-h-[30px] w-fit max-w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-caption text-muted transition-colors hover:text-fg ${
+                failed ? 'bg-danger-soft/40' : ''
+              }`}
+            >
+              {headerContent}
+            </button>
+          </TaskTrigger>
+        ) : (
+          <div
+            className={`inline-flex min-h-[28px] w-fit max-w-full items-center gap-2 rounded-md px-1.5 py-1 text-caption text-muted ${
+              failed ? 'bg-danger-soft/40' : ''
+            }`}
+          >
+            {headerContent}
+          </div>
+        )}
 
-      {expanded && hasDetails ? (
-        <div
-          id={contentId}
-          role="region"
-          aria-label={t('agent.message.activity.aria')}
-          className="ml-2.5 flex min-w-0 flex-col gap-1.5 border-l border-line-subtle pl-3"
-        >
-          {reasoning.length > 0 ? (
-            <div className="flex max-h-[min(200px,26vh)] flex-col gap-1.5 overflow-y-auto">
-              {reasoning.map((entry) => {
-                const entryLive = entry.streaming === true || (live && !entry.text)
-                const emptyText = entryLive
-                  ? t('agent.message.reasoningActive')
-                  : t('agent.message.reasoning.previewFallback')
-                return entry.text ? (
-                  <div
-                    key={entry.id}
-                    className="whitespace-pre-wrap text-caption leading-[1.7] text-muted"
-                  >
-                    {entry.text}
-                  </div>
-                ) : (
-                  <div
-                    key={entry.id}
-                    className="text-caption leading-[1.7] text-faint"
-                  >
-                    {emptyText}
-                  </div>
-                )
-              })}
-            </div>
-          ) : null}
+        {expanded && hasDetails ? (
+          <TaskContent role="region" aria-label={t('agent.message.activity.aria')}>
+            {reasoning.length > 0 ? (
+              <div className="flex max-h-[min(200px,26vh)] flex-col gap-1.5 overflow-y-auto">
+                {reasoning.map((entry) => {
+                  const entryLive = entry.streaming === true || (live && !entry.text)
+                  const emptyText = entryLive
+                    ? t('agent.message.reasoningActive')
+                    : t('agent.message.reasoning.previewFallback')
+                  return entry.text ? (
+                    <div
+                      key={entry.id}
+                      className="whitespace-pre-wrap text-caption leading-[1.7] text-muted"
+                    >
+                      {entry.text}
+                    </div>
+                  ) : (
+                    <div
+                      key={entry.id}
+                      className="text-caption leading-[1.7] text-faint"
+                    >
+                      {emptyText}
+                    </div>
+                  )
+                })}
+              </div>
+            ) : null}
 
-          {tools.length > 0 ? (
-            <div className="flex min-w-0 flex-col gap-1">
-              {tools.map((tool, index) => (
-                <div
-                  key={tool.id}
-                  className="animate-agent-rise"
-                  style={{ animationDelay: `${Math.min(index, 3) * 30}ms` }}
-                >
-                  <AgentToolCard call={tool} mediaTasks={mediaTasks} onFocusNode={onFocusNode} readOnly />
-                </div>
-              ))}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+            {tools.length > 0 ? (
+              <div className="flex min-w-0 flex-col gap-1">
+                {tools.map((tool, index) => (
+                  <div
+                    key={tool.id}
+                    className="animate-agent-rise"
+                    style={{ animationDelay: `${Math.min(index, 3) * 30}ms` }}
+                  >
+                    <AgentToolCard call={tool} onFocusNode={onFocusNode} readOnly />
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </TaskContent>
+        ) : null}
+      </Task>
+      {tools.map((tool) => tool.mediaTask ? (
+        <AgentMediaResult key={tool.mediaTask.taskId} task={tool.mediaTask} mediaTasks={mediaTasks} />
+      ) : null)}
     </div>
   )
 }
