@@ -25,6 +25,11 @@ import type {
   PublicAppearance as PublicAppearanceWireGen,
   Setting as SettingWireGen,
 } from './generated/contracts'
+import {
+  cdnAuthModes,
+  platformStorageDrivers,
+  s3Presets,
+} from './generated/vocab'
 
 type SettingWire = SettingWireGen
 type PublicAppearanceWire = PublicAppearanceWireGen
@@ -113,27 +118,17 @@ export interface FeaturesProjection {
 // 平台存储配置（B9b 管理面：masked 读 / CAS 保存 / 草稿自检）
 // ---------------------------------------------------------------------------
 
-/** 平台存储驱动枚举；与后端 `policy.Driver*` 常量对齐。 */
-export const PLATFORM_STORAGE_DRIVERS = [
-  'local',
-  'aliyun',
-  'tencent',
-  'qiniu',
-  'volcengine',
-  's3',
-] as const
+/** 平台存储驱动枚举；取值来自后端生成物 `./generated/vocab.ts`（真源 `api/contract.go`）。 */
+export const PLATFORM_STORAGE_DRIVERS = platformStorageDrivers
+export type PlatformStorageDriver = (typeof platformStorageDrivers)[number]
 
-export type PlatformStorageDriver = (typeof PLATFORM_STORAGE_DRIVERS)[number]
+/** CDN 鉴权模式枚举；取值来自后端生成物 `./generated/vocab.ts`（真源 `api/contract.go`）。 */
+export const CDN_AUTH_MODES = cdnAuthModes
+export type CdnAuthMode = (typeof cdnAuthModes)[number]
 
-/** CDN 鉴权模式枚举；与后端 `policy.CDNAuth*` 常量对齐。 */
-export const CDN_AUTH_MODES = ['public', 'qiniu'] as const
-
-export type CdnAuthMode = (typeof CDN_AUTH_MODES)[number]
-
-/** S3 兼容预设枚举；与后端 `policy.Preset*` 常量对齐。 */
-export const S3_PRESETS = ['aws', 'r2', 'b2', 'rustfs', 'custom'] as const
-
-export type S3Preset = (typeof S3_PRESETS)[number]
+/** S3 兼容预设枚举；取值来自后端生成物 `./generated/vocab.ts`（真源 `api/contract.go`）。 */
+export const S3_PRESETS = s3Presets
+export type S3Preset = (typeof s3Presets)[number]
 
 /**
  * 平台存储配置提交草稿（前端 camelCase；适配器在边界翻译成 wire snake_case）。

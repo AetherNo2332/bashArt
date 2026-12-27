@@ -192,6 +192,7 @@ type LinuxDOConnection struct {
 // Platform storage drivers accepted by the storage.system configuration. The
 // local driver serves the local volume; the other five map to the object-storage
 // providers wired in the infrastructure layer.
+// tsdeclgen:vocab: platformStorageDrivers
 const (
 	DriverLocal      = "local"
 	DriverAliyun     = "aliyun"
@@ -202,12 +203,14 @@ const (
 )
 
 // CDN authentication modes accepted on a platform storage configuration.
+// tsdeclgen:vocab: cdnAuthModes
 const (
 	CDNAuthPublic = "public"
 	CDNAuthQiniu  = "qiniu"
 )
 
 // S3-compatible presets accepted on the s3 driver.
+// tsdeclgen:vocab: s3Presets
 const (
 	PresetAWS    = "aws"
 	PresetR2     = "r2"
@@ -337,4 +340,3 @@ type PublicAppearance struct {
 	IcpNumber        string `json:"icp_number,omitempty"`
 	PurchaseLink     string `json:"purchase_link,omitempty"`
 }
-

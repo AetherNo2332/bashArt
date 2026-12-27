@@ -23,7 +23,15 @@ func declStaleFixture(t *testing.T) map[string]string {
 		if c.Pkg == "" {
 			continue
 		}
-		files[c.Pkg+"/stale_test.go"] = "package x\n\nimport \"testing\"\n\nfunc " + c.Test + "(t *testing.T) {}\n"
+		key := c.Pkg + "/stale_test.go"
+		body, ok := files[key]
+		if !ok {
+			body = "package x\n\nimport \"testing\"\n\n"
+		}
+		// Two checks may guard different declaration lists in the same package
+		// (e.g. capability DTO contracts and a vocab artifact); accumulate
+		// their test functions instead of overwriting the earlier one.
+		files[key] = body + "func " + c.Test + "(t *testing.T) {}\n"
 	}
 	return files
 }
