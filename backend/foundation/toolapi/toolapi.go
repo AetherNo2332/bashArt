@@ -43,6 +43,7 @@ type CostHint struct {
 
 // Spec is one tool declaration in the assembly catalog.
 type Spec struct {
+	Description  string          `json:"description,omitempty"`
 	Name         Name            `json:"name"`
 	Version      int             `json:"version"`
 	Surfaces     []string        `json:"surfaces,omitempty"`

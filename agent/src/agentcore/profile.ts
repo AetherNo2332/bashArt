@@ -914,7 +914,7 @@ function toolScopeMatches(scopes: readonly string[], scopeType: string): boolean
 
 /**
  * Narrow the validated platform tools to the run's static profile and scope.
- * The frozen Snapshot tool shape is the Go `toolDoc`: name, version,
+ * The frozen Snapshot carries name, version, optional provider instructions,
  * input_schema, output_schema (when present), write, approval. Tools are
  * ordered by name for a deterministic snapshot.
  */
@@ -937,6 +937,7 @@ export function selectProfileTools(normalized: NormalizedProfile, options: Selec
     const spec: ToolSpec = {
       name: tool.name,
       version: tool.version,
+      ...(tool.description ? { description: tool.description } : {}),
       input_schema: tool.inputSchema,
       ...(tool.outputSchema !== undefined ? { output_schema: tool.outputSchema } : {}),
       write: tool.write,

@@ -321,6 +321,7 @@
       }
     },
     {
+      "description": "按类型查可用模型和规格，model 传 code。直接查询，已有结果可复用。规格不匹配时停下，用一句话说明实际可选范围，保留用户原要求。",
       "name": "workbench.generation.models",
       "version": 1,
       "input_schema": {
@@ -347,6 +348,7 @@
       }
     },
     {
+      "description": "仅用于用户询价。使用可用模型 code 和分辨率，视频必填 duration_seconds，图片不填。简短回答规格和 amount_microcredits 原值（微积分），无需换算。只询价时到此停止。",
       "name": "workbench.generation.quote",
       "version": 1,
       "input_schema": {
@@ -392,6 +394,7 @@
       }
     },
     {
+      "description": "用户追问进度时，从本会话对应回执取 task_id 查询一次。仅任务不明确时追问。根据返回状态用一句话回答，例如成功时“做好了，可以在任务卡里预览或下载。”",
       "name": "workbench.generation.status",
       "version": 1,
       "input_schema": {
@@ -415,6 +418,7 @@
       }
     },
     {
+      "description": "用户明确要求创作时，提交一次文生图。沿用已选模型 code 和规格，缺少时先查模型。审批卡自动报价并确认，直接调用即可。用用户的语言只回答本次结果。用户跳过时结束，例如“已跳过，这次没有生成。”收到 queued 时结束，例如“已提交，进度和结果会显示在任务卡里。”",
       "name": "workbench.image.generate",
       "version": 1,
       "input_schema": {
@@ -449,6 +453,7 @@
       }
     },
     {
+      "description": "用户明确要求创作时，提交一次文生视频。沿用已选模型 code 和规格，缺少时先查模型。审批卡自动报价并确认，直接调用即可。用用户的语言只回答本次结果。用户跳过时结束，例如“已跳过，这次没有生成。”收到 queued 时结束，例如“已提交，进度和结果会显示在任务卡里。”",
       "name": "workbench.video.generate",
       "version": 1,
       "input_schema": {

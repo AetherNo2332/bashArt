@@ -300,8 +300,7 @@ type agentWorkerModelView struct {
 }
 
 // agentWorkerToolView projects a live catalog spec into the profile response.
-// The toolapi.Spec has no description field, so description stays empty; the
-// name/version/schema/write/approval/cost fields match the offline export.
+// Tool instructions come from the same provider as the offline export.
 type agentWorkerToolView struct {
 	Name         string           `json:"name"`
 	Version      int              `json:"version"`
@@ -474,7 +473,7 @@ func agentWorkerToolViewFromSpec(spec toolapi.Spec, scopeType string) agentWorke
 	view := agentWorkerToolView{
 		Name:         string(spec.Name),
 		Version:      spec.Version,
-		Description:  "",
+		Description:  spec.Description,
 		Write:        spec.Write,
 		Approval:     spec.Approval.String(),
 		Cost:         spec.Cost,

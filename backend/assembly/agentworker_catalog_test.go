@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"bashart/backend/capability/agentgateway"
@@ -140,6 +141,7 @@ func TestAgentWorkerProfile_ToolCatalogParityWithOfflineSchema(t *testing.T) {
 	}
 	var offline struct {
 		Tools []struct {
+			Description  string           `json:"description"`
 			Name         string           `json:"name"`
 			Version      int              `json:"version"`
 			InputSchema  json.RawMessage  `json:"input_schema"`
@@ -199,8 +201,12 @@ func TestAgentWorkerProfile_ToolCatalogParityWithOfflineSchema(t *testing.T) {
 			if tool.Version != off.Version || tool.Write != off.Write || tool.Approval != off.Approval || tool.Cost != off.Cost {
 				t.Fatalf("tool %s metadata drift vs offline schema: profile=%+v offline=%+v", tool.Name, tool, off)
 			}
-			if tool.Description != "" {
-				t.Fatalf("tool %s description = %q, want empty (catalog has no description field)", tool.Name, tool.Description)
+			resolved, err := resolveModelStepTools(catalog, []string{tool.Name})
+			if err != nil || len(resolved) != 1 || (tool.Description != "" && resolved[0]["description"] != tool.Description) {
+				t.Fatalf("model-step description drift for %s: %v", tool.Name, err)
+			}
+			if tool.Description != off.Description || (scope == "home" && strings.HasPrefix(tool.Name, "workbench.") && tool.Description == "") {
+				t.Fatalf("tool %s description missing or differs from schema: %q", tool.Name, tool.Description)
 			}
 			if !reflect.DeepEqual(normalizeAgentWorkerJSON(t, tool.InputSchema), normalizeAgentWorkerJSON(t, off.InputSchema)) {
 				t.Fatalf("tool %s input_schema drift:\nprofile=%s\noffline=%s", tool.Name, tool.InputSchema, off.InputSchema)

@@ -21,6 +21,7 @@ import (
 	textadapter "bashart/backend/capability/provider/text"
 	"bashart/backend/capability/task"
 	taskapi "bashart/backend/capability/task/api"
+	"bashart/backend/foundation/toolapi"
 	"bashart/backend/foundation/toolcatalog"
 )
 
@@ -100,9 +101,9 @@ func resolveModelStepTools(catalog *toolcatalog.T, names []string) ([]map[string
 		return nil, errors.New("model-step tool catalog is not wired")
 	}
 	specs := catalog.Catalog()
-	byName := make(map[string]json.RawMessage, len(specs))
+	byName := make(map[string]toolapi.Spec, len(specs))
 	for _, spec := range specs {
-		byName[string(spec.Name)] = spec.InputSchema
+		byName[string(spec.Name)] = spec
 	}
 	out := make([]map[string]any, 0, len(names))
 	seen := make(map[string]bool, len(names))
@@ -111,13 +112,16 @@ func resolveModelStepTools(catalog *toolcatalog.T, names []string) ([]map[string
 		if name == "" || seen[name] {
 			continue
 		}
-		schema, ok := byName[name]
+		spec, ok := byName[name]
 		if !ok {
 			return nil, errors.New("model-step requested unknown tool: " + name)
 		}
 		seen[name] = true
 		entry := map[string]any{"name": name}
-		if len(schema) > 0 {
+		if spec.Description != "" {
+			entry["description"] = spec.Description
+		}
+		if schema := spec.InputSchema; len(schema) > 0 {
 			entry["input_schema"] = json.RawMessage(schema)
 		}
 		out = append(out, entry)

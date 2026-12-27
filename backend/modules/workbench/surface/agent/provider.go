@@ -71,14 +71,21 @@ func generationSchema(kind string) json.RawMessage {
 }
 
 func (p *Provider) Tools() []toolapi.Spec {
-	read := func(n, s string) toolapi.Spec {
-		return toolapi.Spec{Name: toolapi.Name(n), Version: 1, Surfaces: []string{"agent"}, Scopes: []string{"home"}, InputSchema: json.RawMessage(s), Write: false, Approval: toolapi.ApprovalNone, Cost: toolapi.CostHint{Unit: "none"}}
+	read := func(n, description, s string) toolapi.Spec {
+		return toolapi.Spec{Name: toolapi.Name(n), Description: description, Version: 1, Surfaces: []string{"agent"}, Scopes: []string{"home"}, InputSchema: json.RawMessage(s), Write: false, Approval: toolapi.ApprovalNone, Cost: toolapi.CostHint{Unit: "none"}}
 	}
-	write := func(n string) toolapi.Spec {
+	write := func(n, medium string) toolapi.Spec {
 		kind, _ := generationKind(n)
-		return toolapi.Spec{Name: toolapi.Name(n), Version: 1, Surfaces: []string{"agent"}, Scopes: []string{"home"}, InputSchema: generationSchema(kind), Write: true, Approval: toolapi.ApprovalAlways, Cost: toolapi.CostHint{Unit: "task", Note: "price shown in approval preview"}}
+		description := "用户明确要求创作时，提交一次文生" + medium + "。沿用已选模型 code 和规格，缺少时先查模型。审批卡自动报价并确认，直接调用即可。用用户的语言只回答本次结果。用户跳过时结束，例如“已跳过，这次没有生成。”收到 queued 时结束，例如“已提交，进度和结果会显示在任务卡里。”"
+		return toolapi.Spec{Name: toolapi.Name(n), Description: description, Version: 1, Surfaces: []string{"agent"}, Scopes: []string{"home"}, InputSchema: generationSchema(kind), Write: true, Approval: toolapi.ApprovalAlways, Cost: toolapi.CostHint{Unit: "task", Note: "price shown in approval preview"}}
 	}
-	return []toolapi.Spec{read(ToolModels, `{"type":"object","additionalProperties":false,"required":["kind"],"properties":{"kind":{"type":"string","enum":["image","video"]}}}`), read(ToolQuote, string(generationSchema(""))), write(ToolImage), write(ToolVideo), read(ToolStatus, `{"type":"object","additionalProperties":false,"required":["task_id"],"properties":{"task_id":{"type":"string","minLength":1}}}`)}
+	return []toolapi.Spec{
+		read(ToolModels, "按类型查可用模型和规格，model 传 code。直接查询，已有结果可复用。规格不匹配时停下，用一句话说明实际可选范围，保留用户原要求。", `{"type":"object","additionalProperties":false,"required":["kind"],"properties":{"kind":{"type":"string","enum":["image","video"]}}}`),
+		read(ToolQuote, "仅用于用户询价。使用可用模型 code 和分辨率，视频必填 duration_seconds，图片不填。简短回答规格和 amount_microcredits 原值（微积分），无需换算。只询价时到此停止。", string(generationSchema(""))),
+		write(ToolImage, "图"),
+		write(ToolVideo, "视频"),
+		read(ToolStatus, "用户追问进度时，从本会话对应回执取 task_id 查询一次。仅任务不明确时追问。根据返回状态用一句话回答，例如成功时“做好了，可以在任务卡里预览或下载。”", `{"type":"object","additionalProperties":false,"required":["task_id"],"properties":{"task_id":{"type":"string","minLength":1}}}`),
+	}
 }
 
 type args struct {
