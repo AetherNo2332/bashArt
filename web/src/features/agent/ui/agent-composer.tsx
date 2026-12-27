@@ -177,8 +177,8 @@ export function AgentComposer(props: AgentComposerProps) {
           </div>
         ) : null}
 
-        <div className="bc-bezel-shell">
-        <div className="bc-bezel-core relative flex flex-col gap-2 p-3 pb-2.5">
+        <div className="relative rounded-2xl border border-line bg-raised p-1.5 shadow-sm transition-colors hover:not-focus-within:border-control-border-hover focus-within:border-control-border-focus motion-reduce:transition-none">
+        <div className="relative flex flex-col gap-2 p-3 pb-2.5">
           <div className="relative">
             {candidates.open ? (
               <div

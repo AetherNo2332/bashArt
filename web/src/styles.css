@@ -67,12 +67,13 @@
   --ls-title: -0.015em;
   --ls-caps: 0.04em;
 
-  /* --- 圆角：4 徽章 / 6 小内嵌 / 8 按钮输入 / 10 工具条组 / 12 卡片浮层 / 16 大容器与倒角内芯 / 20 倒角外壳 --- */
+  /* --- 圆角：4 徽章 / 6 小内嵌 / 8 按钮输入 / 10 工具条组 / 12 卡片浮层 / 14 中型容器 / 16 大容器 / 20 首页倒角外壳 --- */
   --r-xs: 4px;
   --r-sm: 6px;
   --r-md: 8px;
   --r-chip: 10px;
   --r-lg: 12px;
+  --r-xl: 14px;
   --r-2xl: 16px;
   --r-shell: 20px;
   --r-full: 9999px;
@@ -119,7 +120,7 @@
   --canvas-grid-size: 24px;
 
   /* --- 节点尺寸（外观常量，不是主题）--- */
-  --node-radius: 12px;
+  --node-radius: var(--r-lg);
   --node-header-height: 24px;
   --node-title-fs: 12px;
   --node-badge-fs: 10px;
@@ -130,8 +131,8 @@
   --node-title-opacity-dim: 0.78;
 
   /* --- 面板 / 弹窗尺寸 --- */
-  --panel-radius: 16px;
-  --modal-radius: 12px;
+  --panel-radius: var(--r-2xl);
+  --modal-radius: var(--r-lg);
   --modal-width-compact: 480px;
   --modal-width-standard: 640px;
   --modal-width-wide: 920px;
@@ -178,8 +179,8 @@
   --bc-fg-muted: #3f3f46;
   --bc-fg-faint: #5c606a;
   --bc-fg-inverse: #ffffff;
-  --bc-line: rgb(24 24 27 / 0.14);
-  --bc-line-subtle: rgb(24 24 27 / 0.09);
+  --bc-line: rgb(24 24 27 / 0.085);
+  --bc-line-subtle: rgb(24 24 27 / 0.055);
   --bc-line-strong: rgb(24 24 27 / 0.24);
   --bc-accent: #17171a;
   --bc-accent-hover: #2a2a2e;
@@ -203,11 +204,9 @@
   --bc-info: #1d4ed8;
   --bc-info-soft: rgb(37 99 235 / 0.12);
   --bc-focus: rgb(17 17 17 / 0.55);
-  --bc-shadow-xs: 0 1px 2px rgb(20 20 32 / 0.06);
-  --bc-shadow-sm:
-    0 1px 2px rgb(20 20 32 / 0.06), 0 2px 8px rgb(20 20 32 / 0.04);
-  --bc-shadow-md:
-    0 1px 2px rgb(20 20 32 / 0.06), 0 4px 16px rgb(20 20 32 / 0.06);
+  --bc-shadow-xs: 0 1px 2px rgb(20 20 32 / 0.035);
+  --bc-shadow-sm: 0 2px 6px rgb(20 20 32 / 0.055);
+  --bc-shadow-md: 0 4px 16px rgb(20 20 32 / 0.08);
   --bc-shadow-lg:
     0 1px 3px rgb(20 20 32 / 0.07), 0 8px 24px rgb(20 20 32 / 0.08);
   --bc-shadow-xl:
@@ -236,21 +235,21 @@
   --bc-control-surface-hover: rgb(17 17 17 / 0.1);
   --bc-control-surface-active: rgb(17 17 17 / 0.12);
   --bc-control-surface-disabled: rgb(17 17 17 / 0.05);
-  --bc-control-border: rgb(24 24 27 / 0.18);
-  --bc-control-border-hover: rgb(24 24 27 / 0.3);
+  --bc-control-border: rgb(24 24 27 / 0.12);
+  --bc-control-border-hover: rgb(24 24 27 / 0.2);
   --bc-control-border-focus: rgb(24 24 27 / 0.48);
   /* 浮层 / 面板（老 globals.css:9751-9802） */
   --bc-elevated-bg: var(--bc-raised);
   --bc-rim: inset 0 1px 0 rgb(255 255 255 / 0.72);
-  --bc-inset: inset 0 1px 0 rgb(255 255 255 / 0.86);
-  --bc-overlay-shadow: 0 12px 32px rgb(20 20 32 / 0.1);
+  --bc-inset: inset 0 1px 0 rgb(255 255 255 / 0.4);
+  --bc-overlay-shadow: 0 12px 36px rgb(20 20 32 / 0.085);
   /* 实体键纹理（老 studio-theme.css / studio-primitives.css，light 用同义高光面） */
   --bc-texture-top: #ffffff;
   --bc-texture-bottom: #ededf0;
   --bc-texture-hover-top: #ffffff;
   --bc-texture-hover-bottom: #f5f5f7;
   /* Tag（老 globals.css:18397-18401：border fg 18% / bg fg 7% / fg fg 76%） */
-  --bc-tag-border: rgb(17 17 17 / 0.18);
+  --bc-tag-border: var(--bc-line);
   --bc-tag-bg: rgb(17 17 17 / 0.07);
   --bc-tag-fg: rgb(17 17 17 / 0.76);
   /* Button 次要 / 幽灵 / 浅底（老 button-tokens.css:31-46） */
@@ -258,8 +257,8 @@
   --bc-button-secondary-hover: #f4f4f6;
   --bc-button-secondary-active: #ebebef;
   --bc-button-secondary-fg: #141417;
-  --bc-button-secondary-border: rgb(24 24 27 / 0.16);
-  --bc-button-secondary-border-hover: rgb(24 24 27 / 0.26);
+  --bc-button-secondary-border: var(--bc-line);
+  --bc-button-secondary-border-hover: var(--bc-control-border-hover);
   --bc-button-ghost-fg: rgb(24 24 27 / 0.78);
   --bc-button-ghost-hover-fg: #18181b;
   --bc-button-ghost-hover-bg: rgb(24 24 27 / 0.055);
@@ -274,25 +273,8 @@
   --bc-button-danger-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.16), 0 1px 2px rgb(127 29 29 / 0.22);
   --bc-button-disabled-opacity: 0.42;
-  /* 双层倒角输入框（外暗凹槽 + 内亮抬升 + 上缘柔和顺光高光） */
-  --bc-bezel-shell-bg: #e9e9ee;
-  --bc-bezel-shell-edge-top: rgb(24 24 27 / 0.13);
-  --bc-bezel-shell-edge-bottom: rgb(24 24 27 / 0.07);
-  --bc-bezel-shell-edge-top-focus: rgb(24 24 27 / 0.22);
-  --bc-bezel-shell-shadow: inset 0 1px 2px rgb(24 24 27 / 0.05), 0 1px 2px rgb(24 24 27 / 0.04);
-  --bc-bezel-core-top: #ffffff;
-  --bc-bezel-core-bottom: #f7f7f9;
-  --bc-bezel-core-edge-top: rgb(24 24 27 / 0.08);
-  --bc-bezel-core-edge-mid: rgb(24 24 27 / 0.13);
-  --bc-bezel-core-edge-bottom: rgb(24 24 27 / 0.18);
-  --bc-bezel-core-edge-top-focus: rgb(24 24 27 / 0.18);
-  --bc-bezel-core-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.96),
-    inset 0 1px 3px rgb(255 255 255 / 0.55),
-    0 1px 3px rgb(24 24 27 / 0.07);
-  --bc-bezel-core-glow:
-    inset 0 1px 0 rgb(255 255 255 / 1),
-    inset 0 6px 14px -10px rgb(24 24 27 / 0.08);
+  --bc-home-prompt-top: var(--bc-raised);
+  --bc-home-prompt-bottom: #fafafc;
   /* 推理强度气泡选择器与精简上下文环（light） */
   --bc-reasoning-surface: var(--bc-raised);
   --bc-reasoning-border: var(--bc-line);
@@ -324,19 +306,19 @@
   --canvas-selection-fill: rgb(17 17 17 / 0.1);
   --canvas-selection-stroke: #111827;
   --canvas-node-fill: #ffffff;
-  --canvas-node-stroke: #e2e4e8;
+  --canvas-node-stroke: rgb(17 24 39 / 0.085);
   --canvas-node-active-stroke: #111827;
   --canvas-node-label: #4b5563;
   --canvas-node-text: #111827;
   --canvas-node-muted: #6b7280;
   --canvas-node-placeholder: #9ca3af;
-  --canvas-node-shadow: 0 6px 18px rgb(15 23 42 / 0.08);
+  --canvas-node-shadow: 0 4px 16px rgb(15 23 42 / 0.065);
   --canvas-node-hover-shadow: 0 10px 24px rgb(15 23 42 / 0.12);
   --canvas-panel-fill: rgb(255 255 255 / 0.94);
-  --canvas-panel-stroke: rgb(17 24 39 / 0.1);
-  --canvas-panel-shadow: 0 12px 30px rgb(15 23 42 / 0.16);
+  --canvas-panel-stroke: var(--bc-line);
+  --canvas-panel-shadow: var(--bc-overlay-shadow);
   --canvas-toolbar-fill: rgb(255 255 255 / 0.94);
-  --canvas-toolbar-stroke: rgb(17 24 39 / 0.1);
+  --canvas-toolbar-stroke: var(--bc-line);
   --canvas-toolbar-item: #4b5563;
   --canvas-toolbar-item-hover: rgb(17 24 39 / 0.06);
   --canvas-toolbar-active-bg: rgb(17 24 39 / 0.1);
@@ -348,9 +330,8 @@
     0 1px 2px rgb(15 23 42 / 0.12), 0 1px 1px rgb(15 23 42 / 0.06);
   /* 顶栏视图切换（老 canvas-theme.ts:22,40-47 + globals.css:2249-2322） */
   --canvas-topbar-cluster-fill: rgb(255 255 255 / 0.53);
-  --canvas-topbar-cluster-border: rgb(17 24 39 / 0.08);
-  --canvas-topbar-cluster-shadow:
-    0 1px 2px rgb(0 0 0 / 0.08), 0 10px 28px rgb(0 0 0 / 0.16);
+  --canvas-topbar-cluster-border: var(--bc-line-subtle);
+  --canvas-topbar-cluster-shadow: var(--bc-shadow-md);
   --canvas-view-switch-active-bg: #111827;
   --canvas-view-switch-active-fg: #f0f0f0;
   --canvas-view-switch-active-shadow: 0 1px 2px rgb(0 0 0 / 0.24);
@@ -373,8 +354,8 @@
   --bc-fg-muted: #a1a1aa;
   --bc-fg-faint: #8a8a8a;
   --bc-fg-inverse: #131313;
-  --bc-line: #27272a;
-  --bc-line-subtle: rgb(255 255 255 / 0.06);
+  --bc-line: rgb(255 255 255 / 0.07);
+  --bc-line-subtle: rgb(255 255 255 / 0.045);
   --bc-line-strong: #3f3f46;
   --bc-accent: #f5f5f7;
   --bc-accent-hover: #ffffff;
@@ -398,9 +379,9 @@
   --bc-info: #60a5fa;
   --bc-info-soft: rgb(96 165 250 / 0.16);
   --bc-focus: rgb(245 245 245 / 0.6);
-  --bc-shadow-xs: 0 1px 2px rgb(0 0 0 / 0.32);
-  --bc-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.32), 0 2px 8px rgb(0 0 0 / 0.2);
-  --bc-shadow-md: 0 1px 2px rgb(0 0 0 / 0.34), 0 4px 16px rgb(0 0 0 / 0.26);
+  --bc-shadow-xs: 0 1px 2px rgb(0 0 0 / 0.2);
+  --bc-shadow-sm: 0 2px 8px rgb(0 0 0 / 0.24);
+  --bc-shadow-md: 0 4px 16px rgb(0 0 0 / 0.3);
   --bc-shadow-lg: 0 1px 3px rgb(0 0 0 / 0.36), 0 8px 24px rgb(0 0 0 / 0.32);
   --bc-shadow-xl: 0 2px 4px rgb(0 0 0 / 0.38), 0 16px 40px rgb(0 0 0 / 0.4);
 
@@ -426,21 +407,21 @@
   --bc-control-surface-hover: rgb(255 255 255 / 0.1);
   --bc-control-surface-active: rgb(255 255 255 / 0.12);
   --bc-control-surface-disabled: rgb(255 255 255 / 0.06);
-  --bc-control-border: #27272a;
-  --bc-control-border-hover: #3f3f46;
+  --bc-control-border: rgb(255 255 255 / 0.1);
+  --bc-control-border-hover: rgb(255 255 255 / 0.17);
   --bc-control-border-focus: #52525b;
   /* 浮层 / 面板（老 globals.css:9751-9802） */
   --bc-elevated-bg: var(--bc-raised);
   --bc-rim: inset 0 1px 0 rgb(255 255 255 / 0.04);
-  --bc-inset: inset 0 1px 0 rgb(255 255 255 / 0.04);
-  --bc-overlay-shadow: 0 20px 64px rgb(0 0 0 / 0.48);
+  --bc-inset: inset 0 1px 0 rgb(255 255 255 / 0.02);
+  --bc-overlay-shadow: 0 16px 48px rgb(0 0 0 / 0.4);
   /* 实体键纹理（老 studio-primitives.css / studio-theme.css） */
   --bc-texture-top: #1b1b1e;
   --bc-texture-bottom: #111113;
   --bc-texture-hover-top: #242427;
   --bc-texture-hover-bottom: #18181b;
   /* Tag（fg 18% / 7% / 76%） */
-  --bc-tag-border: rgb(255 255 255 / 0.18);
+  --bc-tag-border: var(--bc-line);
   --bc-tag-bg: rgb(255 255 255 / 0.07);
   --bc-tag-fg: rgb(255 255 255 / 0.76);
   /* Button 次要 / 幽灵 / 浅底（老 button-tokens.css:61-81） */
@@ -448,8 +429,8 @@
   --bc-button-secondary-hover: rgb(255 255 255 / 0.085);
   --bc-button-secondary-active: rgb(255 255 255 / 0.065);
   --bc-button-secondary-fg: #f4f4f5;
-  --bc-button-secondary-border: rgb(255 255 255 / 0.1);
-  --bc-button-secondary-border-hover: rgb(255 255 255 / 0.16);
+  --bc-button-secondary-border: var(--bc-line);
+  --bc-button-secondary-border-hover: var(--bc-control-border-hover);
   --bc-button-ghost-fg: rgb(244 244 245 / 0.7);
   --bc-button-ghost-hover-fg: #f4f4f5;
   --bc-button-ghost-hover-bg: rgb(255 255 255 / 0.07);
@@ -463,26 +444,8 @@
   --bc-button-secondary-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04);
   --bc-button-danger-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.12), 0 1px 2px rgb(0 0 0 / 0.32);
-  /* 双层倒角输入框（外暗凹槽 + 内亮抬升 + 上缘圆角柔和顺光过渡） */
-  --bc-bezel-shell-bg: #08080a;
-  --bc-bezel-shell-edge-top: rgb(255 255 255 / 0.09);
-  --bc-bezel-shell-edge-bottom: rgb(255 255 255 / 0.035);
-  --bc-bezel-shell-edge-top-focus: rgb(255 255 255 / 0.15);
-  --bc-bezel-shell-shadow: inset 0 1px 2px rgb(0 0 0 / 0.72), 0 12px 32px rgb(0 0 0 / 0.48);
-  --bc-bezel-core-top: #1a1a1e;
-  --bc-bezel-core-bottom: #121215;
-  --bc-bezel-core-edge-top: rgb(255 255 255 / 0.22);
-  --bc-bezel-core-edge-mid: rgb(255 255 255 / 0.09);
-  --bc-bezel-core-edge-bottom: rgb(255 255 255 / 0.035);
-  --bc-bezel-core-edge-top-focus: rgb(255 255 255 / 0.34);
-  --bc-bezel-core-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.12),
-    inset 0 1px 2px rgb(255 255 255 / 0.05),
-    inset 0 8px 16px -10px rgb(255 255 255 / 0.06),
-    0 2px 8px rgb(0 0 0 / 0.48);
-  --bc-bezel-core-glow:
-    inset 0 1px 0 rgb(255 255 255 / 0.16),
-    inset 0 10px 22px -12px rgb(255 255 255 / 0.1);
+  --bc-home-prompt-top: #18181b;
+  --bc-home-prompt-bottom: #121214;
   /* 推理强度气泡选择器与精简上下文环（dark） */
   --bc-reasoning-surface: var(--bc-raised);
   --bc-reasoning-border: var(--bc-line);
@@ -514,19 +477,19 @@
   --canvas-selection-fill: rgb(255 255 255 / 0.12);
   --canvas-selection-stroke: #f1f1f1;
   --canvas-node-fill: #181818;
-  --canvas-node-stroke: rgb(255 255 255 / 0.12);
+  --canvas-node-stroke: rgb(255 255 255 / 0.085);
   --canvas-node-active-stroke: #f1f1f1;
   --canvas-node-label: #a3a3a3;
   --canvas-node-text: #ededed;
   --canvas-node-muted: #a3a3a3;
   --canvas-node-placeholder: #737373;
-  --canvas-node-shadow: 0 8px 24px rgb(0 0 0 / 0.34);
+  --canvas-node-shadow: 0 6px 20px rgb(0 0 0 / 0.26);
   --canvas-node-hover-shadow: 0 12px 30px rgb(0 0 0 / 0.46);
   --canvas-panel-fill: rgb(15 15 15 / 0.97);
-  --canvas-panel-stroke: rgb(255 255 255 / 0.1);
-  --canvas-panel-shadow: 0 12px 30px rgb(0 0 0 / 0.6);
+  --canvas-panel-stroke: var(--bc-line);
+  --canvas-panel-shadow: var(--bc-overlay-shadow);
   --canvas-toolbar-fill: rgb(20 20 20 / 0.97);
-  --canvas-toolbar-stroke: rgb(255 255 255 / 0.1);
+  --canvas-toolbar-stroke: var(--bc-line);
   --canvas-toolbar-item: #d4d4d4;
   --canvas-toolbar-item-hover: rgb(255 255 255 / 0.07);
   --canvas-toolbar-active-bg: rgb(255 255 255 / 0.1);
@@ -536,9 +499,8 @@
   --canvas-toolbar-thumb-shadow:
     0 1px 2px rgb(15 23 42 / 0.12), 0 1px 1px rgb(15 23 42 / 0.06);
   --canvas-topbar-cluster-fill: rgb(18 18 18 / 0.55);
-  --canvas-topbar-cluster-border: rgb(237 237 237 / 0.08);
-  --canvas-topbar-cluster-shadow:
-    0 1px 2px rgb(0 0 0 / 0.08), 0 10px 28px rgb(0 0 0 / 0.16);
+  --canvas-topbar-cluster-border: var(--bc-line-subtle);
+  --canvas-topbar-cluster-shadow: var(--bc-shadow-md);
   --canvas-view-switch-active-bg: #ededed;
   --canvas-view-switch-active-fg: #000000;
   --canvas-view-switch-active-shadow: 0 1px 2px rgb(0 0 0 / 0.24);
@@ -672,6 +634,7 @@
   --radius-md: var(--r-md);
   --radius-chip: var(--r-chip);
   --radius-lg: var(--r-lg);
+  --radius-xl: var(--r-xl);
   --radius-2xl: var(--r-2xl);
   --radius-shell: var(--r-shell);
   --radius-full: var(--r-full);
@@ -776,7 +739,7 @@
   backdrop-filter: blur(var(--canvas-dock-blur)) saturate(140%);
 }
 
-/* 画布顶栏浮簇材质（老 .canvas-topbar-cluster）：半透 dock 表面 + 发丝边 + 双层阴影 + 22px 模糊。 */
+/* 画布顶栏浮簇材质（老 .canvas-topbar-cluster）：半透 dock 表面 + 发丝边 + 柔和阴影 + 22px 模糊。 */
 @utility surface-topbar-cluster {
   background: var(--canvas-topbar-cluster-fill);
   border: 1px solid var(--canvas-topbar-cluster-border);
@@ -1494,98 +1457,27 @@ body {
     box-shadow: none;
   }
 
-  /* 双层倒角输入外壳：外层柔和发丝槽 + 内层微高光雾面面板（首页、会话、PromptInput 共用）。 */
+  /* 首页主输入框：一圈轮廓，渐变和阴影只落在外壳。 */
   .bc-bezel-shell {
     position: relative;
-    border: 1px solid transparent;
+    border: 1px solid var(--bc-line);
     border-radius: var(--r-shell);
-    background:
-      linear-gradient(var(--bc-bezel-shell-bg), var(--bc-bezel-shell-bg)) padding-box,
-      linear-gradient(180deg, var(--bc-bezel-shell-edge-top), var(--bc-bezel-shell-edge-bottom)) border-box;
-    padding: 4px;
-    box-shadow: var(--bc-bezel-shell-shadow);
-    transition: box-shadow var(--motion-dur-base) var(--motion-ease-out);
+    padding: 5px;
+    background: linear-gradient(to bottom, var(--bc-home-prompt-top), var(--bc-home-prompt-bottom)) padding-box;
+    box-shadow: var(--bc-shadow-sm);
+    transition: border-color var(--motion-dur-fast) var(--motion-ease-out);
   }
 
-  .bc-bezel-shell::before {
-    content: "";
-    position: absolute;
-    inset: -1px;
-    border-radius: inherit;
-    border: 1px solid transparent;
-    background: linear-gradient(180deg, var(--bc-bezel-shell-edge-top-focus), var(--bc-bezel-shell-edge-bottom)) border-box;
-    -webkit-mask: linear-gradient(#000 0 0) padding-box, linear-gradient(#000 0 0);
-    -webkit-mask-composite: xor;
-    mask-composite: exclude;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity var(--motion-dur-base) var(--motion-ease-out);
+  .bc-bezel-shell:hover {
+    border-color: var(--bc-control-border-hover);
   }
 
-  .bc-bezel-shell:hover::before {
-    opacity: 0.45;
-  }
-
-  .bc-bezel-shell:focus-within::before {
-    opacity: 1;
-  }
-
-  .bc-bezel-core {
-    position: relative;
-    border: 1px solid transparent;
-    border-radius: var(--r-2xl);
-    background:
-      linear-gradient(180deg, var(--bc-bezel-core-top), var(--bc-bezel-core-bottom)) padding-box,
-      linear-gradient(
-          180deg,
-          var(--bc-bezel-core-edge-top) 0%,
-          var(--bc-bezel-core-edge-mid) 36%,
-          var(--bc-bezel-core-edge-bottom) 100%
-        )
-        border-box;
-    box-shadow: var(--bc-bezel-core-shadow);
-    transition: box-shadow var(--motion-dur-base) var(--motion-ease-out);
-  }
-
-  /* 单独一层可插值 opacity 的高光描边，避免线性渐变无法平滑过渡。 */
-  .bc-bezel-core::before {
-    content: "";
-    position: absolute;
-    inset: -1px;
-    border-radius: inherit;
-    border: 1px solid transparent;
-    background: linear-gradient(
-        180deg,
-        var(--bc-bezel-core-edge-top-focus) 0%,
-        var(--bc-bezel-core-edge-mid) 44%,
-        transparent 88%
-      )
-      border-box;
-    -webkit-mask: linear-gradient(#000 0 0) padding-box, linear-gradient(#000 0 0);
-    -webkit-mask-composite: xor;
-    mask-composite: exclude;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity var(--motion-dur-base) var(--motion-ease-out);
-  }
-
-  .bc-bezel-shell:hover .bc-bezel-core::before {
-    opacity: 0.5;
-  }
-
-  .bc-bezel-shell:focus-within .bc-bezel-core {
-    box-shadow: var(--bc-bezel-core-glow);
-  }
-
-  .bc-bezel-shell:focus-within .bc-bezel-core::before {
-    opacity: 1;
+  .bc-bezel-shell:focus-within {
+    border-color: var(--bc-control-border-focus);
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .bc-bezel-shell,
-    .bc-bezel-shell::before,
-    .bc-bezel-core,
-    .bc-bezel-core::before {
+    .bc-bezel-shell {
       transition: none;
     }
   }
