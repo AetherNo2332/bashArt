@@ -43,6 +43,7 @@ import {
   type RunRuntimePolicy,
   type RunSessionFactory,
 } from "../worker/run.js";
+import type { RunEvents } from "../worker/event-scheduler.js";
 import type { LoopProvider } from "../loop/contract/ports.js";
 import { bridgeErrorFromPlatform, createControlReleasePort, createRuntimeBridge } from "./runtime-bridge.js";
 import type { ToolRuntimeFactory } from "./tool-runtime.js";
@@ -81,6 +82,12 @@ export interface NodeSchedulerOptions {
   /** Milliseconds clock for the bridge/store; default Date.now. */
   now?: () => number;
   log?: (line: string) => void;
+  /**
+   * Session-state wake hub shared with the management handler. Wakes are only
+   * hints for Session SSE (`GET /agent/sessions/{sid}/events`); readers always
+   * re-read the store and still converge on their fallback poll without it.
+   */
+  sessionEvents?: RunEvents;
 }
 
 interface ActiveRun {
@@ -184,6 +191,7 @@ export class NodeScheduler {
   private readonly drainGraceMs: number;
   private readonly now: () => number;
   private readonly log: (line: string) => void;
+  private readonly sessionEvents: RunEvents | undefined;
   private readonly active = new Map<string, ActiveRun>();
   private readonly submitted = new Map<string, string>();
   private readonly runRuntimePolicies = new Map<string, RunRuntimePolicy>();
@@ -225,12 +233,18 @@ export class NodeScheduler {
     this.drainGraceMs = options.drainGraceMs ?? 30_000;
     this.now = options.now ?? Date.now;
     this.log = options.log ?? (() => {});
+    this.sessionEvents = options.sessionEvents;
     this.releasePort = createControlReleasePort(this.platform);
     // E2: the first sweep runs immediately (zero delay) at startup.
     this.maintenance = startMaintenanceLoop(this.store.maintenance, {
       intervalMs: this.maintenanceIntervalMs,
       releaseControl: this.releasePort,
-      onReport: (report: MaintenanceReport) => this.logMaintenance(report),
+      onReport: (report: MaintenanceReport) => {
+        this.logMaintenance(report);
+        // Approval expiry reverts the projected active-run status; session
+        // cleanup removes rows. Both can change what open streams should show.
+        if (report.expiredApprovals > 0 || report.cleanedSessions > 0) this.notifyAllSessions();
+      },
       onError: (error: unknown) => this.log(`maintenance sweep failed: ${errorLabel(error)}`),
       now: () => new Date(this.now()),
     });
@@ -242,6 +256,24 @@ export class NodeScheduler {
 
   get activeRunIds(): string[] {
     return [...this.active.keys()];
+  }
+
+  /** Wake one session's stream readers (hint only; errors never affect work). */
+  private notifySessionChanged(sessionId: string): void {
+    if (sessionId === "") return;
+    try {
+      this.sessionEvents?.wake(sessionId);
+    } catch {
+      // Notifications are hints; durable state is always read from the store.
+    }
+  }
+
+  private notifyAllSessions(): void {
+    try {
+      this.sessionEvents?.wakeAll();
+    } catch {
+      // Notifications are hints; durable state is always read from the store.
+    }
   }
 
   /** Start (or restart after a wake) the dispatch loop. Maintenance already ran its first sweep in the constructor. */
@@ -513,6 +545,8 @@ export class NodeScheduler {
       if (mustClaim) {
         try {
           await this.store.sessions.claimQueuedMessage(item.ownerUserId, item.sessionId, item.messageId, item.queueRevision);
+          // Queue revision + message revision changed (claimed).
+          this.notifySessionChanged(item.sessionId);
         } catch (error) {
           if (isAgentStoreError(error)) {
             if (error.code === "owner_inactive") this.logLimited("dispatch skipped: owner is not active", `owner-inactive:${item.ownerUserId}`);
@@ -542,6 +576,8 @@ export class NodeScheduler {
         return;
       }
       this.setRunRuntimePolicy(runId, runtimePolicy);
+      // The active run binding is now durable on the queue.
+      this.notifySessionChanged(item.sessionId);
       this.wake(0);
     } catch (error) {
       this.logLimited(`dispatch failed: ${errorLabel(error)}`, `dispatch:${item.messageId}`);
@@ -719,6 +755,8 @@ export class NodeScheduler {
       this.logLimited(`run ${claim.run_id} not started: status is ${fresh.status}`, `run-status:${claim.run_id}`);
       return "skip";
     }
+    // The run is durably running (or adopted already-running) before launch.
+    this.notifySessionChanged(fresh.sessionId);
     this.launch(fresh, claim, guard, registration.writeExpiresAt);
     return "launched";
   }
@@ -757,6 +795,8 @@ export class NodeScheduler {
       onStop: (reason: unknown) => {
         if (!stop.signal.aborted) stop.abort(reason);
       },
+      // toolBatch/toolAdvance/terminal/cancel wake Session SSE readers.
+      onSessionChanged: () => this.notifySessionChanged(run.sessionId),
     });
     const claimFrames: Claim = {
       run_id: run.id,
@@ -842,6 +882,9 @@ export class NodeScheduler {
         // Always re-resolve policy on a later claim/takeover: the ceiling must
         // reflect the current platform policy, not the value cached at launch.
         this.runRuntimePolicies.delete(run.id);
+        // The execution promise has settled; wake readers once more so a
+        // terminal/release write done by an injected runner is observed.
+        this.notifySessionChanged(run.sessionId);
         if (!this.stopping) this.wake(0);
       });
     this.active.set(run.id, { runId: run.id, claim, guard, stop, promise });
@@ -909,6 +952,7 @@ export class NodeScheduler {
     } catch (error) {
       this.logLimited(`terminal claim release for run ${claim.run_id} could not be recorded: ${errorLabel(error)}`, `release-record:${claim.run_id}`);
     }
+    this.notifySessionChanged(run.sessionId);
   }
 
   private logMaintenance(report: MaintenanceReport): void {
@@ -940,6 +984,9 @@ export class NodeScheduler {
           `skipped failing rejected message ${item.messageId}: queue state changed concurrently`,
           `fail-msg-conflict:${item.messageId}`,
         );
+      } else {
+        // The rejected message failed and the queue revision advanced.
+        this.notifySessionChanged(item.sessionId);
       }
     } catch (failErr) {
       this.logLimited(

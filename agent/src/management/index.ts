@@ -31,8 +31,25 @@ export type {
   UpdateQueueManagementInput,
 } from './service.js';
 export { httpStatusForError, platformErrorCodeFor } from './errors.js';
-export { parseAfterCursor, streamRunEvents } from './sse.js';
-export type { RunStreamPort, StreamRunEventsOptions } from './sse.js';
+export {
+  DEFAULT_SESSION_EVENTS_FALLBACK_POLL_MS,
+  DEFAULT_SESSION_EVENTS_HEARTBEAT_MS,
+  parseAfterCursor,
+  sessionEventsFingerprint,
+  streamRunEvents,
+  streamSessionEvents,
+} from './sse.js';
+export type {
+  RunStreamPort,
+  SessionEventDTO,
+  SessionEventsHub,
+  SessionEventsPort,
+  SessionEventsState,
+  SessionEventsWakeHub,
+  SessionEventsWakeSource,
+  StreamRunEventsOptions,
+  StreamSessionEventsOptions,
+} from './sse.js';
 export { goJsonString, sendFingerprint, sendFingerprintBody } from './fingerprint.js';
 export type { SendFingerprintInput } from './fingerprint.js';
 export {

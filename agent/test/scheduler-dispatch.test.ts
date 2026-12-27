@@ -6,6 +6,7 @@ import type { PlatformClaim } from "../src/platform/index.js";
 import { PlatformError } from "../src/platform/index.js";
 import { stamp } from "../src/store/index.js";
 import { executeClaimedRun, type ExecuteClaimedRunOptions } from "../src/worker/run.js";
+import { RunEvents } from "../src/worker/event-scheduler.js";
 import type { LoopProvider } from "../src/loop/contract/ports.js";
 import {
   DEFAULT_PROFILE,
@@ -1357,3 +1358,70 @@ for (const renamed of [false, true]) {
     }
   });
 }
+
+test("session wake hub: claim/create, running, terminal bridge write and promise settlement wake the session key", async () => {
+  const env = await createTestEnv();
+  try {
+    const seeded = await seedQueuedMessage(env, "alice", "hello wake", { delegation: "deleg-wake-1" });
+    const probe = createSnapshotBuilder();
+    const fake = createFakePlatform({
+      async controlClaim() {
+        const claim = await claimFromRun(env, seeded.sessionId, { fence: 7 });
+        return { claim, retry_after_ms: claim ? 0 : 1000 };
+      },
+    });
+    const events = new RunEvents();
+    const woke: string[] = [];
+    const originalWake = events.wake.bind(events);
+    events.wake = (key: string) => {
+      woke.push(key);
+      originalWake(key);
+    };
+    const wakesFor = (): number => woke.filter((key) => key === seeded.sessionId).length;
+    const observed: Array<{ atExecution: number; afterTerminal: number; runStatus: string; activeRunId: string; queueRevision: number }> = [];
+
+    const executeRun = async (options: ExecuteClaimedRunOptions): Promise<void> => {
+      // startRunFromMessage + claimQueuedMessage + running claim already woke.
+      const atExecution = wakesFor();
+      const run = await env.store.runs.getRun("alice", options.claim.run_id);
+      const queue = await env.store.sessions.getQueue("alice", seeded.sessionId);
+      await options.bridge.terminal(
+        { run_id: options.claim.run_id, lease_id: options.claim.lease_id, fence: options.claim.fence },
+        { status: "succeeded", final_text: "done" },
+      );
+      const afterTerminal = wakesFor();
+      observed.push({
+        atExecution,
+        afterTerminal,
+        runStatus: run.status,
+        activeRunId: queue.queue.activeRunId,
+        queueRevision: queue.queue.revision,
+      });
+    };
+
+    const { scheduler } = makeScheduler(env, fake.platform, probe.buildSnapshot, executeRun, {
+      sessionEvents: events,
+    });
+    await scheduler.maintenance.firstSweep.catch(() => undefined);
+    await scheduler.tick();
+    await scheduler.whenIdle();
+    const afterIdle = wakesFor();
+    await scheduler.stop();
+
+    assert.equal(observed.length, 1);
+    const seen = observed[0]!;
+    assert.equal(seen.runStatus, "running", "the run was marked running before execution");
+    assert.equal(seen.activeRunId.length > 0, true, "the queue active run binding existed before execution");
+    assert.ok(seen.atExecution >= 3, `claim, run creation and running each wake the session (got ${seen.atExecution})`);
+    assert.equal(seen.afterTerminal, seen.atExecution + 1, "the terminal bridge write wakes the session exactly once");
+    assert.equal(afterIdle, seen.afterTerminal + 1, "the executeRun promise settlement/finally wakes once more");
+    assert.ok(woke.every((key) => key === seeded.sessionId), "wakes target the dispatched session key");
+    const runs = await env.store.runs.listSessionRuns("alice", seeded.sessionId, 10);
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0]!.status, "succeeded");
+    const finalQueue = await env.store.sessions.getQueue("alice", seeded.sessionId);
+    assert.equal(finalQueue.queue.activeRunId, "", "terminal release cleared the active run");
+  } finally {
+    await env.close();
+  }
+});

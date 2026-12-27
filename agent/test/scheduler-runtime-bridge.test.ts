@@ -117,6 +117,7 @@ function makeBridge(
     run?: Run;
     guard?: LeaseGuard;
     claim?: PlatformClaim;
+    onSessionChanged?: () => void;
   } = {},
 ): { bridge: ReturnType<typeof createRuntimeBridge>; stops: unknown[] } {
   const stops: unknown[] = [];
@@ -131,6 +132,7 @@ function makeBridge(
     now: () => env.clock.value.getTime(),
     ...(options.snapshotProvider ? { snapshotProvider: options.snapshotProvider } : {}),
     ...(options.approvalTtlMs !== undefined ? { approvalTtlMs: options.approvalTtlMs } : {}),
+    ...(options.onSessionChanged ? { onSessionChanged: options.onSessionChanged } : {}),
     onStop: (reason: unknown) => stops.push(reason),
   });
   return { bridge, stops };
@@ -714,5 +716,64 @@ test("a snapshot provider error classifies lease_lost and stops local work; a mi
     assert.equal(err.retryable, false);
   } finally {
     await env2.close();
+  }
+});
+
+test("session wake hint fires after a committed cancel and after terminal, and a failed/stale write does not wake", async () => {
+  const env = await createTestEnv();
+  try {
+    const setup = await setupRunning(env);
+    const fake = createFakePlatform();
+    let wakes = 0;
+    const { bridge } = makeBridge(env, setup, fake.platform, {
+      onSessionChanged: () => {
+        wakes += 1;
+      },
+    });
+    assert.equal(wakes, 0);
+    const result = await bridge.cancel(setup.lease, "user pressed stop");
+    assert.deepEqual(result, { type: "cancel.result", protocol: "agentprotocol/v1", status: "canceled" });
+    assert.equal(wakes, 1, "cancel wakes after its terminal transition + release attempt");
+
+    // Idempotent replay still reports the settled state, so it wakes again (hint only).
+    const again = await bridge.cancel(setup.lease, "duplicate cancel");
+    assert.equal(again.status, "canceled");
+    assert.equal(wakes, 2);
+  } finally {
+    await env.close();
+  }
+
+  const env2 = await createTestEnv();
+  try {
+    const setup = await setupRunning(env2);
+    const fake = createFakePlatform();
+    let wakes = 0;
+    const { bridge } = makeBridge(env2, setup, fake.platform, {
+      onSessionChanged: () => {
+        wakes += 1;
+      },
+    });
+    await bridge.terminal(setup.lease, { status: "succeeded", final_text: "finished" });
+    assert.equal(wakes, 1, "terminal wakes after the terminal + release write");
+  } finally {
+    await env2.close();
+  }
+
+  const env3 = await createTestEnv();
+  try {
+    const setup = await setupRunning(env3);
+    const fake = createFakePlatform();
+    let wakes = 0;
+    const { bridge } = makeBridge(env3, setup, fake.platform, {
+      onSessionChanged: () => {
+        wakes += 1;
+      },
+    });
+    // Past the local write deadline: nothing commits, so there is nothing to wake.
+    env3.clock.advance(116_000);
+    await expectBridgeError(bridge.cancel(setup.lease, "late cancel"), "lease_lost");
+    assert.equal(wakes, 0, "a stale-holder failure does not wake readers");
+  } finally {
+    await env3.close();
   }
 });

@@ -140,6 +140,7 @@ function bridgeFor(
     approvalTtlMs?: number;
     maxReadCallsPerRun?: number;
     skillVersions?: Readonly<Record<string, string>>;
+    onSessionChanged?: () => void;
   } = {},
 ): { bridge: ReturnType<typeof createRuntimeBridge>; stops: unknown[]; runId: string } {
   const stops: unknown[] = [];
@@ -155,6 +156,7 @@ function bridgeFor(
     ...(options.approvalTtlMs !== undefined ? { approvalTtlMs: options.approvalTtlMs } : {}),
     ...(options.maxReadCallsPerRun !== undefined ? { maxReadCallsPerRun: options.maxReadCallsPerRun } : {}),
     ...(options.skillVersions !== undefined ? { skillVersions: options.skillVersions } : {}),
+    ...(options.onSessionChanged ? { onSessionChanged: options.onSessionChanged } : {}),
     onStop: (reason: unknown) => stops.push(reason),
   });
   return { bridge, stops, runId: setup.runId };
@@ -1274,6 +1276,53 @@ test("skill.file.list shares pin gate and budget, leaving JSON body untouched an
     assert.equal(blocked.results[0]?.status, "error");
     assert.equal(blocked.results[0]?.error?.message, "budget exhausted");
     assert.equal(blocked.results[0]?.calls, "2/2");
+  } finally {
+    await env.close();
+  }
+});
+
+test("session wake hint fires after approval suspension/resumption (toolBatch/toolAdvance) and terminal", async () => {
+  const env = await createTestEnv();
+  try {
+    const fake = createFakePlatform({
+      async toolsInvoke() {
+        return toolOk("review canceled");
+      },
+    });
+    const setup = await setupToolRun(env, [WRITE_TOOL]);
+    let wakes = 0;
+    const { bridge } = bridgeFor(env, setup, fake.platform, {
+      onSessionChanged: () => {
+        wakes += 1;
+      },
+    });
+    await bridge.snapshot(setup.lease);
+    assert.equal(wakes, 0, "read-only setup does not wake the session");
+
+    // Classification creates the pending approval -> projected status changes.
+    const batch = await bridge.toolBatch(setup.lease, "tb_wake", "ms_wake", [
+      { call_id: "w1", name: WRITE_TOOL.name, args: { review_id: "rv-1" } },
+    ]);
+    const approvalId = approvalIdFor(setup.runId, "tb_wake", 0, "w1");
+    assert.deepEqual(batch.decisions, [{ call_id: "w1", status: "pending_approval", approval_id: approvalId }]);
+    assert.equal(wakes, 1, "toolBatch wakes after creating the pending approval");
+
+    // Paused advance keeps pending_approval (same state is only re-read, never re-pushed).
+    const pending = await bridge.toolAdvance(setup.lease, "tb_wake", 0);
+    assert.equal(pending.status, "pending_approval");
+    assert.equal(wakes, 2, "toolAdvance wakes after re-checking the pending approval");
+
+    // Approval decision (management write) followed by the resumed advance.
+    await decide(env, setup.runId, approvalId, "approve");
+    const executed = await bridge.toolAdvance(setup.lease, "tb_wake", 0);
+    assert.equal(executed.status, "complete");
+    assert.equal(executed.results[0]?.status, "ok");
+    assert.equal(wakes, 3, "the resumed toolAdvance (approval consumed) wakes");
+
+    // Terminal settles running -> succeeded and releases the queue binding.
+    await bridge.terminal(setup.lease, { status: "succeeded", final_text: "done" });
+    assert.equal(wakes, 4, "terminal wakes after the terminal + release write");
+    assert.equal(fake.calls.toolsInvoke.length, 1);
   } finally {
     await env.close();
   }

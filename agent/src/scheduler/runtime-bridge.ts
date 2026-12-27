@@ -94,6 +94,12 @@ export interface RuntimeBridgeInput {
   log?: (line: string) => void;
   /** Abort the run-local work without writing a terminal outcome. */
   onStop?: (reason: unknown) => void;
+  /**
+   * Session-state wake hint (Session SSE): called after a tool batch/advance or
+   * terminal/cancel write commits, so approval suspension/resumption and queue
+   * release are read promptly. Hints never carry state and never fail the write.
+   */
+  onSessionChanged?: () => void;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -199,6 +205,14 @@ export class LocalRuntimeBridge implements RunBridge {
       this.input.onStop?.(reason);
     } catch {
       // Aborting local work is best effort; the classified error still propagates.
+    }
+  }
+
+  private notifySessionChanged(): void {
+    try {
+      this.input.onSessionChanged?.();
+    } catch {
+      // Wakeups are hints; readers always re-read the durable store.
     }
   }
 
@@ -625,22 +639,31 @@ export class LocalRuntimeBridge implements RunBridge {
     this.assertClaimShape(lease);
     this.assertLocalTime();
     const runtime = await this.getToolRuntime();
+    let result: ToolBatchResult;
     try {
-      return await runtime.toolBatch(lease, batchId, stepId, calls, signal);
+      result = await runtime.toolBatch(lease, batchId, stepId, calls, signal);
     } catch (error) {
       this.fail(error, "tool batch", signal);
     }
+    // Classification may have created pending approval rows; the projected
+    // active-run status (running -> pending_approval) changed.
+    this.notifySessionChanged();
+    return result;
   }
 
   async toolAdvance(lease: Lease, batchId: string, afterIndex: number, signal?: AbortSignal): Promise<ToolAdvanceResult> {
     this.assertClaimShape(lease);
     this.assertLocalTime();
     const runtime = await this.getToolRuntime();
+    let result: ToolAdvanceResult;
     try {
-      return await runtime.toolAdvance(lease, batchId, afterIndex, signal);
+      result = await runtime.toolAdvance(lease, batchId, afterIndex, signal);
     } catch (error) {
       this.fail(error, "tool advance", signal);
     }
+    // A resumed advance may have consumed an approval or settled tool results.
+    this.notifySessionChanged();
+    return result;
   }
 
   // -- terminal + release ----------------------------------------------------
@@ -762,6 +785,8 @@ export class LocalRuntimeBridge implements RunBridge {
       this.fail(error, "finish run terminal", signal);
     }
     await this.attemptRelease(result.run, input.status, reason);
+    // Terminal state and queue/message release are now durable.
+    this.notifySessionChanged();
     return {
       type: "terminal.result",
       protocol: PROTOCOL,
@@ -808,6 +833,8 @@ export class LocalRuntimeBridge implements RunBridge {
       }
     }
     await this.attemptRelease(run, "canceled", run.control.cancelReason || reason || "canceled");
+    // Cancel settled the terminal transition and released the queue binding.
+    this.notifySessionChanged();
     return { type: "cancel.result", protocol: PROTOCOL, status };
   }
 

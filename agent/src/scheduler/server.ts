@@ -33,6 +33,7 @@ import type {
 } from "./types.js";
 import type { ToolRuntimeFactory } from "./tool-runtime.js";
 import type { LoopProvider } from "../loop/contract/ports.js";
+import { RunEvents } from "../worker/event-scheduler.js";
 
 export interface PrivateServerInfo {
   server: Server;
@@ -167,6 +168,12 @@ export interface NodeRuntimeOptions {
   log?: (line: string) => void;
   /** Override the bind address/port (tests use port 0 for an ephemeral port). */
   listen?: { host: string; port: number };
+  /**
+   * Session wake hub shared by the management handler and the scheduler.
+   * Supplied by an injector that wants an injected management handler to share
+   * the scheduler's hub; otherwise the runtime creates one for its own handler.
+   */
+  sessionEvents?: RunEvents;
   onStarted?: (info: {
     host: string;
     port: number;
@@ -175,6 +182,7 @@ export interface NodeRuntimeOptions {
     scheduler: NodeScheduler;
     store: AgentStore;
     platform: PlatformPort;
+    sessionEvents: RunEvents;
   }) => void;
 }
 
@@ -196,6 +204,7 @@ export interface NodeRuntimeWiring {
   newId?: () => string;
   now?: () => number;
   log?: (line: string) => void;
+  sessionEvents?: RunEvents;
   onStarted?: NodeRuntimeOptions["onStarted"];
 }
 
@@ -219,6 +228,10 @@ export async function runNodeRuntime(
   if (typeof options.buildSnapshot !== "function") {
     throw new SchedulerConfigError("Node runtime requires an injected buildSnapshot implementation (B09/B10)");
   }
+  // One hub per runtime: committed writes from the management handler and the
+  // scheduler wake Session SSE readers. Wakes are hints; the stream still
+  // re-reads the store on every wake and on its 5s fallback poll.
+  const sessionEvents = options.sessionEvents ?? new RunEvents();
   const rawManagementHandler = options.managementHandler;
   const injectedManagementHandler: ManagementHandler | undefined =
     typeof rawManagementHandler === "function"
@@ -281,6 +294,7 @@ export async function runNodeRuntime(
         store,
         config: readManagementConfigFromEnv(env, options.now ? { now: () => new Date(options.now!()) } : {}),
         platform,
+        sessionEvents,
       });
       managementHandler = (req, res) => handler.handle(req, res);
     } catch (error) {
@@ -313,6 +327,7 @@ export async function runNodeRuntime(
       ...(config.leaseRenewMs !== undefined ? { leaseRenewMs: config.leaseRenewMs } : {}),
       approvalTtlMs: config.approvalTtlMs,
       drainGraceMs: config.drainGraceMs,
+      sessionEvents,
       ...(options.now ? { now: options.now } : {}),
       log,
     });
@@ -364,6 +379,7 @@ export async function runNodeRuntime(
       scheduler,
       store,
       platform,
+      sessionEvents,
     });
     if (options.signal?.aborted) stopRuntime("external stop");
     if (!shutdown.signal.aborted) {
