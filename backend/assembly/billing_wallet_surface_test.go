@@ -249,10 +249,10 @@ func TestBilling_AdminReadHTTPRoutes(t *testing.T) {
 		t.Fatalf("admin ledger status = %d body=%s", rec.Code, rec.Body.String())
 	}
 	var ledger struct {
-		Entries  []billingapi.LedgerEntry
-		Total    int64
-		Page     int
-		PageSize int
+		Entries  []billingapi.LedgerEntry `json:"entries"`
+		Total    int64                    `json:"total"`
+		Page     int                      `json:"page"`
+		PageSize int                      `json:"page_size"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &ledger); err != nil {
 		t.Fatalf("decode admin ledger: %v (body=%s)", err, rec.Body.String())
@@ -274,10 +274,10 @@ func TestBilling_AdminReadHTTPRoutes(t *testing.T) {
 		t.Fatalf("filtered admin ledger status = %d body=%s", rec.Code, rec.Body.String())
 	}
 	ledger = struct {
-		Entries  []billingapi.LedgerEntry
-		Total    int64
-		Page     int
-		PageSize int
+		Entries  []billingapi.LedgerEntry `json:"entries"`
+		Total    int64                    `json:"total"`
+		Page     int                      `json:"page"`
+		PageSize int                      `json:"page_size"`
 	}{}
 	if err := json.Unmarshal(rec.Body.Bytes(), &ledger); err != nil {
 		t.Fatalf("decode filtered admin ledger: %v", err)
@@ -312,10 +312,10 @@ func TestBilling_AdminReadHTTPRoutes(t *testing.T) {
 		t.Fatalf("admin batches status = %d body=%s", rec.Code, rec.Body.String())
 	}
 	var batches struct {
-		Batches  []billingapi.RedeemBatch
-		Total    int64
-		Page     int
-		PageSize int
+		Batches  []billingapi.RedeemBatch `json:"batches"`
+		Total    int64                    `json:"total"`
+		Page     int                      `json:"page"`
+		PageSize int                      `json:"page_size"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &batches); err != nil {
 		t.Fatalf("decode admin batches: %v (body=%s)", err, rec.Body.String())
@@ -329,7 +329,7 @@ func TestBilling_AdminReadHTTPRoutes(t *testing.T) {
 		t.Fatalf("listed batch = %+v", listed)
 	}
 	rec = serveSlice1(g.graph, cookieRequest(http.MethodGet, "/billing/admin/redeem-batches?status=redeemed", "", &g.admin))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"Total":0`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"total":0`) {
 		t.Fatalf("redeemed batches status = %d body=%s", rec.Code, rec.Body.String())
 	}
 	for _, target := range []string{
@@ -349,10 +349,10 @@ func TestBilling_AdminReadHTTPRoutes(t *testing.T) {
 		t.Fatalf("admin codes status = %d body=%s", rec.Code, rec.Body.String())
 	}
 	var codes struct {
-		Codes    []billingapi.RedeemCode
-		Total    int64
-		Page     int
-		PageSize int
+		Codes    []billingapi.RedeemCode `json:"codes"`
+		Total    int64                   `json:"total"`
+		Page     int                     `json:"page"`
+		PageSize int                     `json:"page_size"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &codes); err != nil {
 		t.Fatalf("decode admin codes: %v (body=%s)", err, rec.Body.String())
@@ -384,7 +384,7 @@ func TestBilling_AdminReadHTTPRoutes(t *testing.T) {
 		}
 	}
 	rec = serveSlice1(g.graph, cookieRequest(http.MethodGet, "/billing/admin/redeem-batches/unknown-batch/codes", "", &g.admin))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"Total":0`) || !strings.Contains(rec.Body.String(), `"Codes":[]`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"total":0`) || !strings.Contains(rec.Body.String(), `"codes":[]`) {
 		t.Fatalf("unknown batch codes status = %d body=%s", rec.Code, rec.Body.String())
 	}
 	if rec := serveSlice1(g.graph, cookieRequest(http.MethodGet, codesURL+"?status=active", "", &g.admin)); rec.Code != http.StatusBadRequest {

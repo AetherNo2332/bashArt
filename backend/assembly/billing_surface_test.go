@@ -37,9 +37,9 @@ func decodeBillingLedger(t *testing.T, rec *httptest.ResponseRecorder) billingLe
 
 // billingOrderResponse is the part of the api.Order wire shape the tests read.
 type billingOrderResponse struct {
-	ID     string
-	UserID string
-	Status string
+	ID     string `json:"id"`
+	UserID string `json:"user_id"`
+	Status string `json:"status"`
 }
 
 func decodeBillingOrder(t *testing.T, rec *httptest.ResponseRecorder) billingOrderResponse {
