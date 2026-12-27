@@ -19,6 +19,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	identityapi "bashart/backend/capability/identity/api"
 	taskapi "bashart/backend/capability/task/api"
 	taskstore "bashart/backend/capability/task/store"
 	"bashart/backend/foundation/sqldb"
@@ -38,7 +39,7 @@ func pgTaskControlCount(t *testing.T, db *sql.DB, query string, args ...any) int
 func pgTaskControlDraft(taskID, consumer, capability, taskType string, now, grantExpiry time.Time) taskapi.Draft {
 	return taskapi.Draft{
 		TaskID: taskID, OrderID: "order-" + taskID,
-		Principal: taskapi.Principal{UserID: "pg-user", OwnerKind: "user", Actor: "user", Capabilities: []string{"write"}},
+		Principal: taskapi.Principal{UserID: "pg-user", OwnerKind: "user", Actor: "user", Capabilities: []identityapi.Capability{"write"}},
 		Submission: taskapi.Submission{
 			Target: taskapi.Target{Kind: "workbench", ID: "pg-user"}, ConsumerKind: consumer,
 			IdempotencyKey: "key-" + taskID, Intent: taskapi.Intent{Capability: capability, Model: "pg-model", Prompt: taskID},

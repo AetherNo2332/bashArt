@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/task/api"
+	"bashart/backend/foundation/identity"
 	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 	"bashart/backend/migrations"
@@ -53,7 +54,7 @@ func sqliteDraft(taskID, orderID string, now time.Time, prompt string) api.Draft
 	return api.Draft{
 		TaskID:    taskID,
 		OrderID:   orderID,
-		Principal: api.Principal{UserID: "user-1", OwnerKind: "user", Actor: "user", Capabilities: []string{"write"}},
+		Principal: api.Principal{UserID: "user-1", OwnerKind: "user", Actor: "user", Capabilities: []identity.Capability{"write"}},
 		Submission: api.Submission{
 			Target: api.Target{Kind: "workbench", ID: "user-1"}, ConsumerKind: "workbench",
 			IdempotencyKey: "key-1", Intent: api.Intent{Capability: "image", Model: "image-logical", Prompt: prompt},

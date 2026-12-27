@@ -85,13 +85,9 @@ func e2eTaskPrincipal(t *testing.T, identity *identityapi.Principal) taskapi.Pri
 	if identity == nil {
 		t.Fatal("nil identity principal")
 	}
-	capabilities := make([]string, 0, len(identity.Capabilities))
-	for _, capability := range identity.Capabilities {
-		capabilities = append(capabilities, string(capability))
-	}
-	return taskapi.Principal{UserID: identity.UserID, SessionID: identity.SessionID,
-		OwnerKind: identity.OwnerKind, Actor: identity.Actor, Role: identity.Role,
-		Status: identity.Status, Capabilities: capabilities, IssuedAt: identity.IssuedAt, ExpiresAt: identity.ExpiresAt}
+	// taskapi.Principal and identityapi.Principal are the same alias
+	// (foundation/identity.Principal): no projection needed.
+	return *identity
 }
 
 func TestWorkbench_RealHTTP_SQLite_EndToEnd(t *testing.T) {

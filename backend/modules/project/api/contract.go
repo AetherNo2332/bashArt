@@ -8,6 +8,8 @@ package api
 import (
 	"context"
 	"time"
+
+	"bashart/backend/foundation/identity"
 )
 
 // Project statuses. Only active and archived are externally observable; the
@@ -61,20 +63,9 @@ const (
 	WriteLeaseTTL = 10 * time.Minute
 )
 
-// Principal is the resolved identity subject at the domain boundary. Populated
-// by the transport/assembly from the authenticated session; Project never mints
-// or widens it.
-type Principal struct {
-	UserID       string    `json:"user_id"`
-	SessionID    string    `json:"session_id,omitempty"`
-	OwnerKind    string    `json:"owner_kind"`
-	Actor        string    `json:"actor"`
-	Role         string    `json:"role,omitempty"`
-	Status       string    `json:"status,omitempty"`
-	Capabilities []string  `json:"capabilities,omitempty"`
-	IssuedAt     time.Time `json:"issued_at"`
-	ExpiresAt    time.Time `json:"expires_at"`
-}
+// Principal is the resolved identity subject at the domain boundary. Its shape
+// is declared once in foundation/identity; project never mints or widens it.
+type Principal = identity.Principal
 
 // Project is the project head.
 type Project struct {

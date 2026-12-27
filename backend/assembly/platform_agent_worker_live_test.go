@@ -760,14 +760,8 @@ func TestAgentWorkerBoundaryApprovedToolContinuation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("identity principal for E3 probe: %v", err)
 	}
-	caps := make([]string, 0, len(ip.Capabilities))
-	for _, capability := range ip.Capabilities {
-		caps = append(caps, string(capability))
-	}
-	taskPrincipal := taskapi.Principal{
-		UserID: ip.UserID, SessionID: ip.SessionID, OwnerKind: ip.OwnerKind, Actor: ip.Actor,
-		Role: ip.Role, Status: ip.Status, Capabilities: caps, IssuedAt: ip.IssuedAt, ExpiresAt: ip.ExpiresAt,
-	}
+	// taskapi.Principal is foundation/identity.Principal: same type as ip.
+	taskPrincipal := ip
 	probeHandle, err := g.graph.Workbench.Task.SubmitControlLease(ctx, taskPrincipal, taskapi.Submission{
 		Target: taskapi.Target{Kind: "agent", ID: userID}, ConsumerKind: "agent",
 		BusinessRef: runID, OperationID: "e3-cleanup-probe", IdempotencyKey: "agent.run:e3-cleanup-probe:" + runID,

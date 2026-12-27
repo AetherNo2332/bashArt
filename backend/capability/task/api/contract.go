@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"bashart/backend/foundation/identity"
 	"bashart/backend/foundation/submission"
 )
 
@@ -27,19 +28,10 @@ type ControlPlane interface {
 	TypeForCapability(capability string) string
 }
 
-// Principal is the resolved user subject. The adapter in assembly converts the
-// identity capability's principal into this value at the contract boundary.
-type Principal struct {
-	UserID       string    `json:"user_id"`
-	SessionID    string    `json:"session_id,omitempty"`
-	OwnerKind    string    `json:"owner_kind"`
-	Actor        string    `json:"actor"`
-	Role         string    `json:"role,omitempty"`
-	Status       string    `json:"status,omitempty"`
-	Capabilities []string  `json:"capabilities,omitempty"`
-	IssuedAt     time.Time `json:"issued_at"`
-	ExpiresAt    time.Time `json:"expires_at"`
-}
+// Principal is the resolved authorization subject. Its shape is declared once
+// in foundation/identity so a consumer domain can name it without an api→api
+// import edge; task never mints or widens it.
+type Principal = identity.Principal
 
 // Target is the object a submission acts on.
 type Target struct {

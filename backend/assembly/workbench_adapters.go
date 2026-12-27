@@ -25,6 +25,7 @@ import (
 	"bashart/backend/capability/task"
 	taskapi "bashart/backend/capability/task/api"
 	"bashart/backend/foundation/errclass"
+	"bashart/backend/foundation/identity"
 	"bashart/backend/foundation/outbound"
 	"bashart/backend/foundation/tx"
 	workbenchapi "bashart/backend/modules/workbench/api"
@@ -534,20 +535,23 @@ func identityPrincipalFromWorkbench(p workbenchapi.Principal) identityapi.Princi
 	return out
 }
 
+// taskapi.Principal is foundation/identity.Principal; workbenchapi.Principal
+// keeps its own []string copy until H-EXCL-09 is lifted, so only the
+// capability list is re-encoded here.
 func taskPrincipalFromWorkbench(p workbenchapi.Principal) taskapi.Principal {
-	return taskapi.Principal{UserID: p.UserID, SessionID: p.SessionID, OwnerKind: p.OwnerKind,
-		Actor: p.Actor, Role: p.Role, Status: p.Status, Capabilities: append([]string(nil), p.Capabilities...),
+	out := taskapi.Principal{UserID: p.UserID, SessionID: p.SessionID, OwnerKind: p.OwnerKind,
+		Actor: p.Actor, Role: p.Role, Status: p.Status,
 		IssuedAt: p.IssuedAt, ExpiresAt: p.ExpiresAt}
+	for _, capability := range p.Capabilities {
+		out.Capabilities = append(out.Capabilities, identity.Capability(capability))
+	}
+	return out
 }
 
+// taskapi.Principal and identityapi.Principal are the same type alias
+// (foundation/identity.Principal): no projection needed.
 func taskPrincipalFromIdentity(p identityapi.Principal) taskapi.Principal {
-	capabilities := make([]string, 0, len(p.Capabilities))
-	for _, capability := range p.Capabilities {
-		capabilities = append(capabilities, string(capability))
-	}
-	return taskapi.Principal{UserID: p.UserID, SessionID: p.SessionID, OwnerKind: p.OwnerKind,
-		Actor: p.Actor, Role: p.Role, Status: p.Status, Capabilities: capabilities,
-		IssuedAt: p.IssuedAt, ExpiresAt: p.ExpiresAt}
+	return p
 }
 
 // strconvInt parses a JSON number or string into an int64 for option projection.

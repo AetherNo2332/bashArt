@@ -182,14 +182,8 @@ func identityFailure(err error) error {
 	return fmt.Errorf("%w: %w", taskapi.ErrDenied, err)
 }
 
+// taskapi.Principal and identityapi.Principal are the same alias
+// (foundation/identity.Principal): no projection needed.
 func identitySubject(principal taskapi.Principal) identityapi.Principal {
-	subject := identityapi.Principal{
-		UserID: principal.UserID, SessionID: principal.SessionID, OwnerKind: principal.OwnerKind,
-		Actor: principal.Actor, Role: principal.Role, Status: principal.Status,
-		IssuedAt: principal.IssuedAt, ExpiresAt: principal.ExpiresAt,
-	}
-	for _, item := range principal.Capabilities {
-		subject.Capabilities = append(subject.Capabilities, identityapi.Capability(item))
-	}
-	return subject
+	return principal
 }

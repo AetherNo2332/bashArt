@@ -10,6 +10,7 @@ import (
 
 	"bashart/backend/capability/task/api"
 	internalrules "bashart/backend/capability/task/intake/internal"
+	"bashart/backend/foundation/identity"
 	"bashart/backend/foundation/tx"
 )
 
@@ -242,7 +243,7 @@ func intakeFixture(t *testing.T) *intakeFakes {
 }
 
 func intakePrincipal() api.Principal {
-	return api.Principal{UserID: "user-1", OwnerKind: "user", Actor: "user", Capabilities: []string{"write"}}
+	return api.Principal{UserID: "user-1", OwnerKind: "user", Actor: "user", Capabilities: []identity.Capability{"write"}}
 }
 
 func intakeSubmission() api.Submission {

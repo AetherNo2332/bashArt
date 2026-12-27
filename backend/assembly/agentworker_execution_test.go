@@ -100,7 +100,7 @@ func execTestActivePrincipal(userID string, now time.Time) identityapi.Principal
 func execTestTaskPrincipal(userID string, now time.Time) taskapi.Principal {
 	return taskapi.Principal{
 		UserID: userID, SessionID: "session-" + userID, OwnerKind: "user", Actor: "user",
-		Role: "user", Status: "active", Capabilities: []string{"read", "write"},
+		Role: "user", Status: "active", Capabilities: []identityapi.Capability{"read", "write"},
 		IssuedAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Hour),
 	}
 }

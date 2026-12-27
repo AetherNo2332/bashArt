@@ -4,9 +4,9 @@ export interface Principal {
   session_id?: string
   owner_kind: string
   actor: string
-  role?: string
-  status?: string
-  capabilities?: string[]
+  role: string
+  status: string
+  capabilities: string[]
   issued_at: string
   expires_at: string
 }

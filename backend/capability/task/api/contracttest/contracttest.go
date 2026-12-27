@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/task/api"
+	"bashart/backend/foundation/identity"
 	"bashart/backend/foundation/tx"
 )
 
@@ -801,7 +802,7 @@ func newFixture() *fixture {
 }
 
 func principal() api.Principal {
-	return api.Principal{UserID: "user-1", OwnerKind: "user", Actor: "user", Capabilities: []string{"write"}}
+	return api.Principal{UserID: "user-1", OwnerKind: "user", Actor: "user", Capabilities: []identity.Capability{"write"}}
 }
 
 func submission() api.Submission {
@@ -1129,7 +1130,7 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 		f := newFixture()
 		svc := mustModule(t, f, newModule)
 		userPrincipal := func(userID string) api.Principal {
-			return api.Principal{UserID: userID, OwnerKind: "user", Actor: "user", Capabilities: []string{"write"}}
+			return api.Principal{UserID: userID, OwnerKind: "user", Actor: "user", Capabilities: []identity.Capability{"write"}}
 		}
 		seq := 0
 		submit := func(userID string) api.Handle {
@@ -1249,7 +1250,7 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 		f := newFixture()
 		svc := mustModule(t, f, newModule)
 		userPrincipal := func(userID string) api.Principal {
-			return api.Principal{UserID: userID, OwnerKind: "user", Actor: "user", Capabilities: []string{"write"}}
+			return api.Principal{UserID: userID, OwnerKind: "user", Actor: "user", Capabilities: []identity.Capability{"write"}}
 		}
 		seq := 0
 		submit := func(userID string, mutate func(*api.Submission), prepare func(*api.Prepared)) api.Handle {
@@ -1457,7 +1458,7 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 		f := newFixture()
 		svc := mustModule(t, f, newModule)
 		userPrincipal := func(userID string) api.Principal {
-			return api.Principal{UserID: userID, OwnerKind: "user", Actor: "user", Capabilities: []string{"write"}}
+			return api.Principal{UserID: userID, OwnerKind: "user", Actor: "user", Capabilities: []identity.Capability{"write"}}
 		}
 		seq := 0
 		submit := func(userID string) api.Handle {
@@ -1641,7 +1642,7 @@ func RunOverview[T overviewSeam](t *testing.T, newModule func(api.Deps) (T, erro
 		f := newFixture()
 		svc := mustModule(t, f, newModule)
 		userPrincipal := func(userID string) api.Principal {
-			return api.Principal{UserID: userID, OwnerKind: "user", Actor: "user", Capabilities: []string{"write"}}
+			return api.Principal{UserID: userID, OwnerKind: "user", Actor: "user", Capabilities: []identity.Capability{"write"}}
 		}
 		seq := 0
 		submit := func(userID, status string) api.Handle {

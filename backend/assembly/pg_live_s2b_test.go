@@ -17,6 +17,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	identityapi "bashart/backend/capability/identity/api"
 	taskapi "bashart/backend/capability/task/api"
 	taskstore "bashart/backend/capability/task/store"
 	"bashart/backend/foundation/sqldb"
@@ -87,7 +88,7 @@ func TestPG_Live_S2BStores(t *testing.T) {
 	// --- task: InsertSubmitted writes all three rows inside the caller tx ---
 	draft := taskapi.Draft{
 		TaskID: "pg-task-1", OrderID: "pg-order-1",
-		Principal: taskapi.Principal{UserID: "pg-user", OwnerKind: "user", Actor: "user", Capabilities: []string{"write"}},
+		Principal: taskapi.Principal{UserID: "pg-user", OwnerKind: "user", Actor: "user", Capabilities: []identityapi.Capability{"write"}},
 		Submission: taskapi.Submission{
 			Target: taskapi.Target{Kind: "workbench", ID: "pg-user"}, ConsumerKind: "workbench",
 			WorkbenchKind: "image", IdempotencyKey: "pg-idem-1",
