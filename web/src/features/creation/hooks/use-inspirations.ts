@@ -14,7 +14,7 @@ export interface InspirationsApi {
   items: InspirationItem[]
   loading: boolean
   loaded: boolean
-  error: boolean
+  error: string | null
   category: InspirationCategoryFilter
   setCategory: (category: InspirationCategoryFilter) => void
   keyword: string
@@ -36,7 +36,7 @@ export function useInspirations(ports?: InspirationPorts): InspirationsApi {
   const [catalog, setCatalog] = useState<InspirationCatalog>(EMPTY_INSPIRATION_CATALOG)
   const [loading, setLoading] = useState(false)
   const [loaded, setLoaded] = useState(false)
-  const [error, setError] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const [loadTrigger, setLoadTrigger] = useState(0)
   const [requested, setRequested] = useState(false)
   const [category, setCategory] = useState<InspirationCategoryFilter>('all')
@@ -51,16 +51,18 @@ export function useInspirations(ports?: InspirationPorts): InspirationsApi {
     if (!requested || !loadCatalogFn) return
     let active = true
     setLoading(true)
-    setError(false)
+    setLoaded(false)
+    setCatalog(EMPTY_INSPIRATION_CATALOG)
+    setError(null)
     loadCatalogFn()
       .then((next) => {
         if (!active) return
         setCatalog(next)
         setLoaded(true)
       })
-      .catch(() => {
+      .catch((failure: unknown) => {
         if (!active) return
-        setError(true)
+        setError(failure instanceof Error && failure.message ? failure.message : 'GitHub')
       })
       .finally(() => {
         if (active) setLoading(false)

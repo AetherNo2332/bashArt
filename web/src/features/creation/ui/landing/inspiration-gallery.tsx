@@ -69,6 +69,7 @@ function InspirationCard({
             <img
               src={item.coverUrl}
               alt={item.title}
+              referrerPolicy="no-referrer"
               loading="lazy"
               decoding="async"
               onError={() => setImgFailed(true)}
@@ -80,7 +81,7 @@ function InspirationCard({
                 <Icon className="size-6 text-faint" aria-hidden="true" />
               </div>
               <p className="line-clamp-3 font-mono text-label leading-relaxed text-muted">
-                {item.prompt}
+                {imgFailed ? t('creation.inspiration.coverError') : item.prompt}
               </p>
             </div>
           )}
@@ -139,7 +140,7 @@ function InspirationCard({
 }
 
 /**
- * 首页纯前端灵感大厅：按需加载静态目录与本地 WebP 缩略图，
+ * 首页纯前端灵感大厅：按需读取公开提示词和远程封面，
  * 支持四类 + 收藏筛选、关键词检索、详情预览与一键填入顶部主输入框。
  */
 export function InspirationGallery({
@@ -152,6 +153,7 @@ export function InspirationGallery({
   const t = useT()
   const [selected, setSelected] = useState<InspirationItem | null>(null)
 
+  const [limit, setLimit] = useState(24)
   const sourceMap = useMemo(
     () => new Map(api.catalog.sources.map((source) => [source.id, source])),
     [api.catalog.sources],
@@ -170,7 +172,7 @@ export function InspirationGallery({
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => api.setCategory(option.value)}
+                onClick={() => { setLimit(24); api.setCategory(option.value) }}
                 className={cn(
                   'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-caption transition-colors duration-[var(--motion-dur-fast)]',
                   active
@@ -188,18 +190,26 @@ export function InspirationGallery({
           })}
         </div>
 
-        <div className="relative w-full sm:w-60">
-          <Search
-            aria-hidden="true"
-            className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-faint"
-          />
-          <Input
-            value={api.keyword}
-            onChange={(event) => api.setKeyword(event.target.value)}
-            placeholder={t('creation.gallery.searchPlaceholder')}
-            aria-label={t('creation.gallery.searchPlaceholder')}
-            className="h-8 rounded-full bg-surface pl-8 text-caption hover:bg-surface-hover focus:bg-raised"
-          />
+        <div className="flex items-center gap-2">
+          {api.loaded ? (
+            <Button type="button" variant="outline" size="sm" onClick={() => { setLimit(24); api.reload() }}>
+              <RefreshCw className="size-3.5" aria-hidden="true" />
+              {t('creation.inspiration.refresh')}
+            </Button>
+          ) : null}
+          <div className="relative w-full sm:w-60">
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-faint"
+            />
+            <Input
+              value={api.keyword}
+              onChange={(event) => { setLimit(24); api.setKeyword(event.target.value) }}
+              placeholder={t('creation.gallery.searchPlaceholder')}
+              aria-label={t('creation.gallery.searchPlaceholder')}
+              className="h-8 rounded-full bg-surface pl-8 text-caption hover:bg-surface-hover focus:bg-raised"
+            />
+          </div>
         </div>
       </div>
 
@@ -225,6 +235,7 @@ export function InspirationGallery({
         <div role="alert" data-inspiration-error className="flex flex-col items-center gap-2 py-12 text-center">
           <Sparkles aria-hidden="true" className="size-8 text-faint" />
           <p className="text-ui font-medium text-fg">{t('creation.inspiration.errorTitle')}</p>
+          <p className="max-w-full break-all text-caption text-muted">{api.error}</p>
           <p className="max-w-md text-caption text-muted">{t('creation.inspiration.errorHint')}</p>
           <Button type="button" variant="outline" size="sm" onClick={api.reload}>
             <RefreshCw className="size-3.5" aria-hidden="true" />
@@ -252,7 +263,7 @@ export function InspirationGallery({
         </div>
       ) : (
         <div key={api.category} className={cn('bc-pane-enter', CARD_GRID)}>
-          {api.items.map((item) => (
+          {api.items.slice(0, limit).map((item) => (
             <InspirationCard
               key={item.id}
               item={item}
@@ -264,6 +275,12 @@ export function InspirationGallery({
           ))}
         </div>
       )}
+
+      {api.items.length > limit ? (
+        <Button type="button" variant="outline" className="self-center" onClick={() => setLimit(limit + 24)}>
+          {t('creation.inspiration.more')}
+        </Button>
+      ) : null}
 
       {api.catalog.sources.length > 0 ? (
         <p className="pt-2 text-center text-label text-faint">

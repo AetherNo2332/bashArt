@@ -42,6 +42,13 @@ class StubResizeObserver {
 scope.ResizeObserver = StubResizeObserver
 
 const originalFetch = globalThis.fetch
+const homeRequests = [
+  'GET /api/models',
+  'GET https://raw.githubusercontent.com/LearnPrompt/awesome-seedance/main/data/case-taxonomy.json',
+  'GET https://raw.githubusercontent.com/LearnPrompt/awesome-seedance/main/data/cases.json',
+  'GET https://raw.githubusercontent.com/YouMind-OpenLab/awesome-nano-banana-pro-prompts/main/README_zh.md',
+  'GET https://raw.githubusercontent.com/f/awesome-chatgpt-prompts/main/prompts.csv',
+]
 let fetchCalls: string[] = []
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input)
@@ -72,6 +79,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       { status: 200, headers: { 'Content-Type': 'application/json' } },
     )
   }
+  if (url.startsWith('https://raw.githubusercontent.com/')) return new Response(null, { status: 503 })
   throw new Error(`unexpected fetch in CreationHomeRoute test: ${method} ${url}`)
 }) as unknown as typeof fetch
 
@@ -237,7 +245,7 @@ async function mountRoute(initialProfile: IdentityProfile | null = profile('u-1'
 }
 
 describe('CreationHomeRoute 首页入口跳 /agent/new', () => {
-  test('已登录发送 → 只请求公开 GET /api/models，并携带 { prompt, idempotencyKey, accountScope, modelId, reasoningLevel }', async () => {
+  test('已登录发送 → 仅请求公开模型与灵感来源，并携带 { prompt, idempotencyKey, accountScope, modelId, reasoningLevel }', async () => {
     const page = await mountRoute(profile('u-1'))
     try {
       await waitFor(() => {
@@ -257,13 +265,13 @@ describe('CreationHomeRoute 首页入口跳 /agent/new', () => {
       const start = page.state() as { idempotencyKey?: string }
       expect(typeof start.idempotencyKey).toBe('string')
       expect((start.idempotencyKey ?? '').length).toBeGreaterThan(0)
-      expect([...fetchCalls].sort()).toEqual(['GET /api/models', 'GET /inspirations/catalog.json'])
+      expect([...fetchCalls].sort()).toEqual(homeRequests)
     } finally {
       await page.cleanup()
     }
   })
 
-  test('未登录发送 → 停留 / 并保留草稿，仅允许公开 GET /api/models（不发起会话请求）', async () => {
+  test('未登录发送 → 停留 / 并保留草稿，仅请求公开模型与灵感来源（不发起会话请求）', async () => {
     const page = await mountRoute(null)
     try {
       await waitFor(() => page.host.querySelector('textarea') !== null)
@@ -273,7 +281,9 @@ describe('CreationHomeRoute 首页入口跳 /agent/new', () => {
       expect(page.path()).toBe('/')
       const textarea = page.host.querySelector('textarea') as HTMLTextAreaElement | null
       expect(textarea?.value).toBe('游客草稿')
-      expect([...fetchCalls].sort()).toEqual(['GET /api/models', 'GET /inspirations/catalog.json'])
+      expect(page.host.querySelector('[data-inspiration-error]')?.textContent).toContain('HTTP 503')
+      expect(page.host.querySelector('[data-inspiration-card]')).toBeNull()
+      expect([...fetchCalls].sort()).toEqual(homeRequests)
     } finally {
       await page.cleanup()
     }

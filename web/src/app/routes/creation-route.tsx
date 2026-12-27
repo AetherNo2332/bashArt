@@ -6,7 +6,7 @@ import { useT } from '@/i18n/react'
 import { useDevice } from '@/shared/device/device-context'
 import { useToast } from '@/shared/ui/toast'
 import {
-  loadStaticInspirationCatalog,
+  loadInspirationCatalog,
   readStoredInspirationFavorites,
   writeStoredInspirationFavorites,
 } from '../adapters/inspirations-loader'
@@ -56,7 +56,7 @@ export function CreationHomeRoute() {
 
   const inspirations = useMemo<InspirationPorts>(
     () => ({
-      loadCatalog: loadStaticInspirationCatalog,
+      loadCatalog: loadInspirationCatalog,
       readFavorites: readStoredInspirationFavorites,
       writeFavorites: writeStoredInspirationFavorites,
       copyText: async (text) => {

@@ -250,7 +250,11 @@ export function createAccountCapabilityPorts(
   storageQuota: AccountStorageQuotaCapability,
   assets: AccountOssCapability,
   fallback: AccountPorts,
-  options: { now?: () => number; redirect?: (url: string) => void } = {},
+  options: {
+    now?: () => number
+    redirect?: (url: string) => void
+    refreshIdentity?: () => Promise<void>
+  } = {},
   feedback?: FeedbackUserPort,
 ): AccountPorts {
   const now = options.now ?? (() => Date.now())
@@ -364,6 +368,7 @@ export function createAccountCapabilityPorts(
           code,
           current_password: currentPassword,
         })
+        void options.refreshIdentity?.()
         return { ok: true }
       } catch (err) {
         return failure(err)
@@ -373,6 +378,7 @@ export function createAccountCapabilityPorts(
     async updateAvatar(bytes: Uint8Array): Promise<AccountProfile | null> {
       try {
         await identity.updateAvatar(bytes)
+        void options.refreshIdentity?.()
         const profile = await identity.getProfile()
         return projectProfile(profile)
       } catch {

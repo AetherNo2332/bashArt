@@ -41,6 +41,7 @@ const messages = {
   'app.account.register': '创建账号',
   'app.account.logout': '退出登录',
   'app.account.loading': '正在读取账号',
+  'app.account.noEmail': '未绑定邮箱',
   'app.account.guest': '访客',
   'app.account.wallet': '钱包',
   'app.account.referral': '推广中心',

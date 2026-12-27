@@ -170,13 +170,11 @@ function CanvasSessionFallback({ error }: { error: string | null }) {
       role="status"
       aria-live="polite"
       aria-busy="true"
-      className="grid h-full place-items-center"
+      aria-label={t('app.loading.boot')}
+      className="loading-strip"
       style={style}
     >
-      <div className="flex flex-col items-center gap-[var(--space-3)]">
-        <LoadingSignal />
-        <span className="text-ui text-fg">{t('app.loading.boot')}</span>
-      </div>
+      <LoadingSignal />
     </div>
   )
 }

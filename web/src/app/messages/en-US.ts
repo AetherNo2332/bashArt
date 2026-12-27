@@ -37,6 +37,7 @@ const messages = {
   'app.account.register': 'Create account',
   'app.account.logout': 'Sign out',
   'app.account.loading': 'Loading account',
+  'app.account.noEmail': 'No email linked',
   'app.account.guest': 'Guest',
   'app.account.wallet': 'Wallet',
   'app.account.referral': 'Referral center',

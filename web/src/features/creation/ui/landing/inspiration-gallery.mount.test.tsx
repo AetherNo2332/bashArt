@@ -93,6 +93,7 @@ describe('HomePage 灵感大厅切换与交互', () => {
     const ports: InspirationPorts = {
       loadCatalog: async () => {
         loadCalls += 1
+        if (loadCalls === 2) throw new Error('cases.json · HTTP 503')
         return SAMPLE_CATALOG
       },
       readFavorites: () => savedFavorites,
@@ -123,6 +124,18 @@ describe('HomePage 灵感大厅切换与交互', () => {
       })
 
       expect(loadCalls).toBe(1)
+      expect(host.querySelectorAll('[data-inspiration-card]').length).toBe(2)
+
+      const refresh = Array.from(host.querySelectorAll('[data-inspiration-gallery] button')).find(
+        (el) => el.textContent?.trim() === '刷新',
+      ) as { click: () => void } | undefined
+      await act(async () => { refresh?.click() })
+      expect(host.querySelector('[data-inspiration-error]')?.textContent).toContain('cases.json · HTTP 503')
+      expect(host.querySelector('[data-inspiration-card]')).toBeNull()
+      const retry = host.querySelector('[data-inspiration-error] button') as { click: () => void } | null
+      await act(async () => { retry?.click() })
+      expect(loadCalls).toBe(3)
+      expect(host.querySelector('[data-inspiration-error]')).toBeNull()
       expect(host.querySelectorAll('[data-inspiration-card]').length).toBe(2)
 
       // 收藏第一张卡片

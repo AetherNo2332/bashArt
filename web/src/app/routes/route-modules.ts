@@ -8,7 +8,7 @@ import { createBillingAdminPorts } from '../adapters/billing-admin-ports'
 import { createCreationCapabilityPorts } from '../adapters/creation-capability-ports'
 import { createPaymentAdminPorts } from '../adapters/payment-admin-ports'
 import { createWorkbenchCapabilityPorts } from '../adapters/workbench-capability-ports'
-import { useIdentitySession } from '../providers/identity-session'
+import { useIdentitySession, useRefreshIdentitySession } from '../providers/identity-session'
 import type {
   AgentPageHostProps,
   AgentPanelBindings,
@@ -287,18 +287,21 @@ export const SettingsPage = componentFrom<'account', Record<string, never>>('acc
     import('../adapters/assets-runtime'),
     import('../adapters/feedback-runtime'),
   ])
-  const ports = createAccountCapabilityPorts(
-    identityRuntime.appIdentityAdapter,
-    billingRuntime.appBillingAdapter,
-    policyRuntime.appPolicySettingsAdapter,
-    logicalModelRuntime.appLogicalModelAdapter,
-    storageQuotaRuntime.appStorageQuotaAdapter,
-    assetsRuntime.appAssetsAdapter,
-    module.createUnavailableAccountPorts(),
-    undefined,
-    feedbackRuntime.appFeedbackAdapter,
-  )
-  return () => createElement(module.SettingsPage, { ports })
+  return function SettingsPageWithPorts() {
+    const refreshIdentity = useRefreshIdentitySession()
+    const ports = useMemo(() => createAccountCapabilityPorts(
+      identityRuntime.appIdentityAdapter,
+      billingRuntime.appBillingAdapter,
+      policyRuntime.appPolicySettingsAdapter,
+      logicalModelRuntime.appLogicalModelAdapter,
+      storageQuotaRuntime.appStorageQuotaAdapter,
+      assetsRuntime.appAssetsAdapter,
+      module.createUnavailableAccountPorts(),
+      { refreshIdentity },
+      feedbackRuntime.appFeedbackAdapter,
+    ), [refreshIdentity])
+    return createElement(module.SettingsPage, { ports })
+  }
 })
 export const ReferralPage = componentFrom<'affiliate', Record<string, never>>('affiliate', async (module) => {
   const [runtime, { createAffiliateFeaturePorts }] = await Promise.all([
