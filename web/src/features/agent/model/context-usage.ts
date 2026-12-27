@@ -1,6 +1,6 @@
 import type {
   AgentContextUsage,
-  ContextPhase as SharedContextPhase,
+  ContextPhase,
   ModelRequirements,
 } from './types'
 
@@ -15,8 +15,7 @@ import type {
  *   绝不按 ratio 阈值推导。接近上限只提示“接近上限”，不宣称即将压缩。
  */
 
-/** 领域相位：共享七档 + UI 估算态（估算期不按比例分档）。 */
-export type ContextPhase = SharedContextPhase | 'estimated'
+export type { ContextPhase } from './types'
 
 export interface ContextPhaseOptions {
   /** 真实运行状态是否正在压缩；由 workspace 传 `conversation.runStatus === 'compacting'`。 */

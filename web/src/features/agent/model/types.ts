@@ -92,7 +92,7 @@ export interface AgentContextUsage {
   lastCompaction?: string
 }
 
-export type ContextPhase = 'idle' | 'unknown' | 'ok' | 'watch' | 'compress' | 'compacting' | 'stale'
+export type ContextPhase = 'idle' | 'unknown' | 'estimated' | 'ok' | 'watch' | 'compress' | 'compacting' | 'stale'
 
 /** 审批对象（逐项 opId 决定允许 / 跳过）。 */
 export interface ApprovalObject {

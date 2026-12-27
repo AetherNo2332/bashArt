@@ -1551,3 +1551,111 @@ describe('createAgentCapabilityPorts', () => {
     })
   })
 })
+
+describe('agent usage breakdown and compaction metadata mapping', () => {
+  test('trace maps the persisted per-purpose usage breakdown and keeps absent legacy fields absent', async () => {
+    const breakdown = {
+      chat: {
+        steps: 2,
+        input_tokens: 115698,
+        output_tokens: 500,
+        cached_tokens: 0,
+        cache_countable_input_tokens: 57348,
+      },
+      compaction: {
+        steps: 2,
+        input_tokens: 54569,
+        output_tokens: 400,
+        cache_write_tokens: 12,
+        cache_countable_input_tokens: 0,
+      },
+    }
+    const ports = createAgentCapabilityPorts(
+      makeManagement({
+        getSessionTrace: async () => ({
+          session_id: 's-trace-usage',
+          scope: 'run_total',
+          rows: [
+            {
+              id: 'run:r1',
+              run_id: 'r1',
+              model_id: 'text-a',
+              used: 170267,
+              input_tokens: 170267,
+              output_tokens: 900,
+              cache_hit_ratio: 0,
+              usage_breakdown: breakdown,
+              at: '2026-12-27T10:00:00Z',
+              phase: 'after',
+            },
+          ],
+          stats: {
+            requests: 1,
+            total_used: 170267,
+            cache_hit_ratio: 0,
+            usage_breakdown: breakdown,
+          },
+        }),
+      }),
+      { accountScope: 'u1' },
+    )
+    const trace = await ports.transport.getTrace?.('s-trace-usage')
+    expect(trace?.rows[0]?.usageBreakdown).toEqual({
+      chat: {
+        steps: 2,
+        inputTokens: 115698,
+        outputTokens: 500,
+        cached: 0,
+        cacheCountableInputTokens: 57348,
+      },
+      compaction: {
+        steps: 2,
+        inputTokens: 54569,
+        outputTokens: 400,
+        cacheWriteTokens: 12,
+        cacheCountableInputTokens: 0,
+      },
+    })
+    expect(trace?.stats.usageBreakdown?.compaction.steps).toBe(2)
+    expect(trace?.stats.cacheHitRatio).toBe(0)
+  })
+
+  test('a stored terminal assistant turn restores only the allowed compaction progress metadata', async () => {
+    const ports = createAgentCapabilityPorts(
+      makeManagement({
+        getSession: async () => session({ id: 's-compaction' }),
+        sessionMessages: async () => ({
+          messages: [
+            {
+              id: 'm1',
+              session_id: 's-compaction',
+              kind: 'user',
+              author: 'user',
+              text: 'hello',
+              created_at: '2026-12-27T10:00:00Z',
+              status: 'completed',
+            },
+            {
+              id: 'run:r1',
+              session_id: 's-compaction',
+              kind: 'assistant',
+              author: 'agent',
+              text: 'real answer',
+              created_at: '2026-12-27T10:00:01Z',
+              run_id: 'r1',
+              run_status: 'succeeded',
+              compaction: { status: 'done' },
+            },
+          ],
+        }),
+      }),
+      { accountScope: 'u1' },
+    )
+    const snapshot = await ports.transport.loadSession?.('s-compaction')
+    const assistant = snapshot?.messages.find((message) => message.id === 'run:r1')
+    expect(assistant?.text).toBe('real answer')
+    expect(assistant?.compaction).toEqual({ status: 'done', automatic: true, text: '' })
+    // Only the progress state is allowed; no summary or prompt field survives.
+    expect(Object.keys(assistant?.compaction ?? {}).sort()).toEqual(['automatic', 'status', 'text'])
+  })
+})

@@ -6,6 +6,7 @@ import type {
   AgentMessage,
   AgentRunStatus,
   AgentToolResultEvent,
+  CompactionState,
   MessageError,
   ToolCallEntry,
   ToolCallStatus,
@@ -268,8 +269,32 @@ function removeEmptyAssistant(messages: readonly AgentMessage[], runId: string):
       message.id !== id ||
       message.text.trim() !== '' ||
       message.toolCalls.length > 0 ||
-      message.reasoning.length > 0,
+      message.reasoning.length > 0 ||
+      message.compaction !== undefined,
   )
+}
+
+/**
+ * Public compaction progress (`compacting` / `compacted` /
+ * `compaction_failed`) projected into the single notice owned by the run's
+ * assistant message. Only progress metadata is accepted; no summary text.
+ */
+function compactionFromStatus(status: string | undefined): CompactionState | undefined {
+  if (status === 'compacting') return { status: 'running', automatic: true, text: '' }
+  if (status === 'compacted') return { status: 'done', automatic: true, text: '' }
+  if (status === 'compaction_failed') return { status: 'failed', automatic: true, text: '' }
+  return undefined
+}
+
+function settleCompaction(
+  compaction: CompactionState | undefined,
+  finalStatus: AgentRunStatus,
+): CompactionState | undefined {
+  if (compaction?.status !== 'running') return compaction
+  return {
+    ...compaction,
+    status: finalStatus === 'completed' ? 'done' : finalStatus === 'cancelled' ? 'cancelled' : 'failed',
+  }
 }
 
 function appendRunError(messages: readonly AgentMessage[], runId: string, runError: MessageError | undefined, now: number): AgentMessage[] {
@@ -392,6 +417,7 @@ export function applyRunEvent(
 
     case 'status': {
       const normalized = normalizeRunStatus(event.status) ?? event.run?.status ?? null
+      const compact = compactionFromStatus(event.status)
       const waitingApproval =
         event.status === 'pending_approval' ||
         event.status === 'waiting_approval' ||
@@ -402,7 +428,13 @@ export function applyRunEvent(
         event.status === undefined
           ? normalized !== null
           : normalizeRunStatus(event.status) !== null || event.run?.status !== undefined
-      const nextStatus = waitingApproval ? 'waiting_approval' : knownRunStatus ? normalized : runStatus
+      let nextStatus = waitingApproval ? 'waiting_approval' : knownRunStatus ? normalized : runStatus
+      if (compact !== undefined && compact.status !== 'running' && normalized === null && runStatus === 'compacting') {
+        // `compacted`/`compaction_failed` settle the compaction phase but are
+        // not run-status words; the conversation continues (or terminates)
+        // from the ordinary running state.
+        nextStatus = 'running'
+      }
       const next = patchAssistant(
         messages,
         event.runId,
@@ -411,6 +443,7 @@ export function applyRunEvent(
           ...message,
           streaming: true,
           ...(nextStatus ? { status: nextStatus } : {}),
+          ...(compact !== undefined ? { compaction: compact } : {}),
         }),
         nextStatus ?? undefined,
       )
@@ -441,11 +474,13 @@ export function applyRunEvent(
             typeof event.run?.startedAt === 'number' && Number.isFinite(event.run.startedAt) && event.run.startedAt > 0
               ? event.run.startedAt
               : message.startedAt
+          const compact = settleCompaction(message.compaction, finalStatus)
           return {
             ...message,
             text: message.text.trim() === '' && event.text && event.text.trim() !== '' ? event.text : message.text,
             streaming: false,
             status: finalStatus,
+            ...(compact !== undefined ? { compaction: compact } : {}),
             ...(startedAt !== undefined ? { startedAt } : {}),
             ...(typeof completedAt === 'number' && Number.isFinite(completedAt) && completedAt > 0
               ? { completedAt }
@@ -493,14 +528,18 @@ export function finalizeRunMessages(
   if (!messages.some((message) => message.id === id)) return messages as AgentMessage[]
   const next = messages.map((message) =>
     message.id === id
-      ? {
-          ...message,
-          streaming: false,
-          status,
-          ...(typeof completedAt === 'number' && Number.isFinite(completedAt) && completedAt > 0
-            ? { completedAt }
-            : {}),
-        }
+      ? (() => {
+          const compact = settleCompaction(message.compaction, status)
+          return {
+            ...message,
+            streaming: false,
+            status,
+            ...(compact !== undefined ? { compaction: compact } : {}),
+            ...(typeof completedAt === 'number' && Number.isFinite(completedAt) && completedAt > 0
+              ? { completedAt }
+              : {}),
+          }
+        })()
       : message,
   )
   return removeEmptyAssistant(next, runId)

@@ -336,7 +336,7 @@ function toAgentMessages(dto: AgentSessionMessageDTO): AgentMessage[] {
       streaming: false,
       ...(runStatus !== undefined ? { status: runStatus } : {}),
       ...(dto.compaction !== undefined
-        ? { compaction: { status: dto.compaction.status, text: '' } }
+        ? { compaction: { status: dto.compaction.status, automatic: true, text: '' } }
         : {}),
     })
   }
