@@ -26,6 +26,9 @@ const messages = {
   'tasks.status.running': '生成中',
   'tasks.status.cancelled': '已取消',
 
+  'tasks.stats.total': '总数',
+  'tasks.stats.today': '今日',
+
   'tasks.view.list': '列表',
   'tasks.view.grid': '网格',
   'tasks.view.groupByCanvas': '按画布分组',
@@ -89,6 +92,7 @@ const messages = {
   'tasks.detail.promptUnavailable': '任务快照不包含提示词文本',
   'tasks.detail.noLogs': '暂无运行日志',
   'tasks.detail.logsUnavailable': '后端未提供任务日志接口',
+  'tasks.detail.loadMoreLogs': '加载更多',
   'tasks.detail.noRawResult': '暂无原始结果',
   'tasks.detail.noGallery': '暂无结果资源',
 

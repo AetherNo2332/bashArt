@@ -99,8 +99,8 @@ func TestPG_Live_S2BStores(t *testing.T) {
 			InputJSON: json.RawMessage(`{"prompt":"pg"}`), PlanJSON: json.RawMessage(`{}`), ChargeMicrocredits: 1000,
 			Reserve: taskapi.ReserveSnapshot{Capability: "image", BillingMode: "fixed", Microcredits: 1000},
 		},
-		Grant: taskapi.Grant{ID: "pg-grant-1", Subject: "pg-user", OwnerUserID: "pg-user",
-			Capabilities: []string{"write"}, ExpiresAt: now.Add(time.Hour)},
+		Grant: taskapi.TaskControlGrant{ID: "pg-grant-1", Subject: "pg-user", OwnerUserID: "pg-user",
+			Capabilities: []identityapi.Capability{"write"}, ExpiresAt: now.Add(time.Hour)},
 		KeyHash: "pg-key-1", Fingerprint: "pg-fp-1", Now: now,
 	}
 	if err := taskDB.Atomic(ctx, func(txn tx.Tx) error {

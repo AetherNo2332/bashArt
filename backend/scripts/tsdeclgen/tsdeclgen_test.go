@@ -769,6 +769,62 @@ type Root struct {
 	}
 }
 
+// TestMarkedSeamStructExcluded pins the declared seam marker: a tagged struct
+// whose doc comment carries the seam: marker is an internal seam even though it
+// carries json tags, so it is skipped as a root instead of materialized.
+func TestMarkedSeamStructExcluded(t *testing.T) {
+	contract := `package api
+
+// seam: demo / 标记 seam 接线视图，不出 wire
+type MarkedSeam struct {
+	Secret string ` + "`json:\"secret\"`" + `
+}
+
+type Root struct {
+	Name string ` + "`json:\"name\"`" + `
+}
+`
+	files := defaultFiles(contract, "Root")
+	files["capability/demo/surface/http/handler.go"] = handlerFile("Root", "MarkedSeam")
+	got, err := generateFixture(t, files, "capability/demo/api", "capability/demo/surface/http")
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	artifact := string(got)
+	if !strings.Contains(artifact, "  name: string") {
+		t.Fatalf("wire root missing:\n%s", artifact)
+	}
+	for _, forbidden := range []string{"MarkedSeam", "secret"} {
+		if strings.Contains(artifact, forbidden) {
+			t.Fatalf("marked seam must not appear in artifact %q:\n%s", forbidden, artifact)
+		}
+	}
+}
+
+// TestMarkedSeamStructFieldReferenceFailsClosed pins that a wire DTO field
+// pointing at a marker-declared seam struct is refused, like a shape seam.
+func TestMarkedSeamStructFieldReferenceFailsClosed(t *testing.T) {
+	contract := `package api
+
+// seam: demo / 标记 seam，不出 wire
+type MarkedSeam struct {
+	Secret string ` + "`json:\"secret\"`" + `
+}
+
+type Root struct {
+	Name string       ` + "`json:\"name\"`" + `
+	Seam *MarkedSeam ` + "`json:\"seam,omitempty\"`" + `
+}
+`
+	_, err := generateFixture(t, defaultFiles(contract, "Root"), "capability/demo/api", "capability/demo/surface/http")
+	if err == nil {
+		t.Fatalf("expected a marked seam field reference to fail closed")
+	}
+	if !strings.Contains(err.Error(), "internal seam struct") || !strings.Contains(err.Error(), "MarkedSeam") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
 func TestEnumUnionAndConstArray(t *testing.T) {
 	contract := `package api
 

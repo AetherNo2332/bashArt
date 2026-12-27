@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { emptyLogQuery } from '../model/log-query'
 import type { AdminPorts } from '../model/ports'
 import type { AdminStorageResourceQuery } from '../model/axes/asset-resource'
+import type { AdminAnnouncementQuery, AdminBannerQuery } from '../model/axes/announcement'
 import type {
   AdminConfig,
   AdminDataStatus,
@@ -86,6 +87,10 @@ async function invokeList(
       return ports.listStorageResources({ page, pageSize, ...filters } as AdminStorageResourceQuery)
     case 'listPaymentProducts':
       return ports.listPaymentProducts({ page, pageSize, ...filters } as AdminPaymentProductQuery)
+    case 'listAnnouncements':
+      return ports.listAnnouncements({ page, pageSize, ...filters } as AdminAnnouncementQuery)
+    case 'listBannerAnnouncements':
+      return ports.listBannerAnnouncements({ page, pageSize, ...filters } as AdminBannerQuery)
     default: {
       const method = ports[port as keyof AdminPorts] as
         | (() => Promise<NullablePage>)

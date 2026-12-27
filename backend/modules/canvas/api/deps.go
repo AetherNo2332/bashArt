@@ -45,7 +45,7 @@ var (
 //   - 实现方不得把 ORM 类型、DB 句柄或 DDL 暴露给 canvas。
 type Store interface {
 	// Snapshot 一次读出 (ownerScope, canvasID) 的一致快照（含已软删的节点行，由调用方决定如何用）。
-	Snapshot(ctx context.Context, ownerScope, canvasID string) (Snapshot, error)
+	Snapshot(ctx context.Context, ownerScope, canvasID string) (CanvasSnapshot, error)
 	// Commit 在一个事务内应用 tx：校验画布 revision 与 tx.BaseRevision 一致（否则 ErrStaleRevision）、
 	// 校验 op_id 未被占用（否则 ErrOpIDTaken）、写节点与字段行、推进画布 revision、记录命令日志与回执。
 	// 全部写只在 ownerScope 边界内定位；越界或空 scope 必须拒绝。

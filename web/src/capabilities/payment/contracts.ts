@@ -51,9 +51,9 @@ export type {
   ChannelProbeResult,
   PaymentSettings,
   PaymentSettingsWrite,
-  OrderQuery,
+  PaymentOrderQuery as OrderQuery,
   PaymentOrder,
-  OrderPage,
+  PaymentOrderPage as OrderPage,
   ReconciliationQuery,
   ReconciliationRun,
   ReconciliationPage,
@@ -66,6 +66,7 @@ export type {
   ReconcileReport,
   ReconciliationRunRequest,
   ProductActiveRequest,
+  RefundOrderRequest,
 } from './generated/contracts'
 
 // ---------------------------------------------------------------------------

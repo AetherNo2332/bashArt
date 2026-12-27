@@ -102,7 +102,7 @@ func TestAdminTasksRoute_ForwardsPagedQuery(t *testing.T) {
 	fake := &fakeTasks{adminPage: api.TaskListPage{
 		Items: []api.TaskListItem{{
 			ID: "task-1", Status: "failed", ConsumerKind: "canvas",
-			TargetKind: "canvas", TargetID: "canvas-1", Resources: []api.Resource{},
+			TargetKind: "canvas", TargetID: "canvas-1", Resources: []api.TaskResource{},
 		}},
 		Total: 1, Page: 2, PageSize: 5,
 	}}

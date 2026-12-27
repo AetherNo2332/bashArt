@@ -60,39 +60,39 @@ func New(deps Deps) (*TargetAuthorizer, error) {
 // resolved target owner and epoch. A control grant only carries read/write; the
 // task binding never delegates manage or admin.
 func (a *TargetAuthorizer) Authorize(ctx context.Context, principal taskapi.Principal, taskID string, target taskapi.Target,
-	consumerKind, workbenchKind, capability string) (taskapi.Grant, error) {
+	consumerKind, workbenchKind, capability string) (taskapi.TaskControlGrant, error) {
 	if a == nil || a.targets == nil || a.resolver == nil {
-		return taskapi.Grant{}, fmt.Errorf("%w: authorizer is not wired", taskapi.ErrDenied)
+		return taskapi.TaskControlGrant{}, fmt.Errorf("%w: authorizer is not wired", taskapi.ErrDenied)
 	}
 	if strings.TrimSpace(principal.UserID) == "" || principal.OwnerKind != "user" {
-		return taskapi.Grant{}, fmt.Errorf("%w: a user principal is required", taskapi.ErrDenied)
+		return taskapi.TaskControlGrant{}, fmt.Errorf("%w: a user principal is required", taskapi.ErrDenied)
 	}
 	if strings.TrimSpace(taskID) == "" || strings.TrimSpace(target.Kind) == "" || strings.TrimSpace(target.ID) == "" {
-		return taskapi.Grant{}, fmt.Errorf("%w: task, target kind and target id are required", taskapi.ErrDenied)
+		return taskapi.TaskControlGrant{}, fmt.Errorf("%w: task, target kind and target id are required", taskapi.ErrDenied)
 	}
 	permission, err := identityPermission(capability)
 	if err != nil {
-		return taskapi.Grant{}, err
+		return taskapi.TaskControlGrant{}, err
 	}
 	owner, epoch, err := a.resolver.ResolveTarget(ctx, principal, target)
 	if err != nil {
-		return taskapi.Grant{}, fmt.Errorf("%w: target owner resolution failed: %w", taskapi.ErrDenied, err)
+		return taskapi.TaskControlGrant{}, fmt.Errorf("%w: target owner resolution failed: %w", taskapi.ErrDenied, err)
 	}
 	owner = strings.TrimSpace(owner)
 	if owner == "" || epoch <= 0 {
-		return taskapi.Grant{}, fmt.Errorf("%w: target owner or epoch is missing", taskapi.ErrDenied)
+		return taskapi.TaskControlGrant{}, fmt.Errorf("%w: target owner or epoch is missing", taskapi.ErrDenied)
 	}
 	// Control grants are self-owned: identity refuses issuing a grant whose
 	// owner is not the acting principal, so fail before consulting pricing.
 	if owner != principal.UserID {
-		return taskapi.Grant{}, fmt.Errorf("%w: target is not owned by the acting principal", taskapi.ErrDenied)
+		return taskapi.TaskControlGrant{}, fmt.Errorf("%w: target is not owned by the acting principal", taskapi.ErrDenied)
 	}
 	subject := identitySubject(principal)
 	access := identityapi.AccessRequest{
 		Kind: target.Kind, Capability: permission, Owners: []string{owner},
 	}
 	if err := a.targets.Authorize(ctx, subject, access); err != nil {
-		return taskapi.Grant{}, identityFailure(err)
+		return taskapi.TaskControlGrant{}, identityFailure(err)
 	}
 	grant, err := a.targets.IssueControlGrant(ctx, subject, identityapi.AccessRequest{
 		Kind: target.Kind, Capability: permission, Owners: []string{owner},
@@ -100,21 +100,17 @@ func (a *TargetAuthorizer) Authorize(ctx context.Context, principal taskapi.Prin
 		Capabilities: []identityapi.Capability{permission},
 	})
 	if err != nil {
-		return taskapi.Grant{}, identityFailure(err)
+		return taskapi.TaskControlGrant{}, identityFailure(err)
 	}
 	if strings.TrimSpace(grant.ID) == "" || strings.TrimSpace(grant.Subject) == "" || !grant.ExpiresAt.After(a.now()) {
-		return taskapi.Grant{}, fmt.Errorf("%w: minted control grant is missing or expired", taskapi.ErrDenied)
+		return taskapi.TaskControlGrant{}, fmt.Errorf("%w: minted control grant is missing or expired", taskapi.ErrDenied)
 	}
-	capabilities := make([]string, 0, len(grant.Capabilities))
-	for _, item := range grant.Capabilities {
-		capabilities = append(capabilities, string(item))
+	if len(grant.Capabilities) == 0 {
+		return taskapi.TaskControlGrant{}, fmt.Errorf("%w: minted control grant carries no capabilities", taskapi.ErrDenied)
 	}
-	if len(capabilities) == 0 {
-		return taskapi.Grant{}, fmt.Errorf("%w: minted control grant carries no capabilities", taskapi.ErrDenied)
-	}
-	return taskapi.Grant{
+	return taskapi.TaskControlGrant{
 		ID: grant.ID, ExpiresAt: grant.ExpiresAt, Subject: grant.Subject,
-		OwnerUserID: grant.OwnerUserID, Capabilities: capabilities,
+		OwnerUserID: grant.OwnerUserID, Capabilities: grant.Capabilities,
 	}, nil
 }
 

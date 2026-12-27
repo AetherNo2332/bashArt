@@ -84,11 +84,11 @@ type QuotaStatus struct {
 	ReadOnly         bool      `json:"read_only"`
 }
 
-// Grant is one row of the multi-row storage-grant ledger. Effective account
+// StorageGrant is one row of the multi-row storage-grant ledger. Effective account
 // capacity is the base grant plus the bytes of every active row: revoked_at
 // is NULL, starts_at has passed, and expires_at is NULL (permanent) or in the
 // future. A zero ExpiresAt means permanent; a zero RevokedAt means active.
-type Grant struct {
+type StorageGrant struct {
 	ID             string    `json:"id"`
 	UserID         string    `json:"user_id"`
 	Source         string    `json:"source"`
@@ -164,7 +164,7 @@ type AdminStorageOverview struct {
 	// zero when there is no expiring active grant.
 	NextExpiresAt time.Time `json:"next_expires_at"`
 
-	Grants []Grant `json:"grants"`
+	Grants []StorageGrant `json:"grants"`
 }
 
 // PlanCapacity is one plan tier in the capacity policy: the plan code maps to
@@ -239,7 +239,7 @@ type QuotaReader interface {
 // only read its own ledger; administrator reads go through GrantAdmin.
 type GrantReader interface {
 	// ListMyGrants lists the caller's own ledger rows, newest first.
-	ListMyGrants(ctx context.Context, userID string) ([]Grant, error)
+	ListMyGrants(ctx context.Context, userID string) ([]StorageGrant, error)
 }
 
 // GrantAdmin owns the administrator storage-grant ledger writes and the
@@ -253,7 +253,7 @@ type GrantAdmin interface {
 	// IssueGrant writes one ledger row. The source is GrantSourceAdmin on the
 	// admin path; payment issuance reuses the same port with
 	// GrantSourcePayment and an idempotency ReferenceKey.
-	IssueGrant(ctx context.Context, req IssueGrantRequest) (Grant, error)
+	IssueGrant(ctx context.Context, req IssueGrantRequest) (StorageGrant, error)
 	// RevokeGrant revokes one active row owned by userID. A missing/foreign
 	// row is ErrNotFound; an already-revoked row is an idempotent no-op.
 	RevokeGrant(ctx context.Context, userID, grantID, revokedBy, reason string) error
@@ -293,11 +293,11 @@ type ReservationBooker interface {
 	ReclaimUsed(ctx context.Context, userID string, sizeBytes int64) error
 }
 
-// PolicyAdmin owns the administrator read/write path for the capacity policy
+// StorageQuotaPolicyAdmin owns the administrator read/write path for the capacity policy
 // document. Reads return the policy plus its revision; writes are CAS: a
 // stale expected revision is ErrRevisionConflict, an out-of-range document is
 // ErrInvalidPolicy.
-type PolicyAdmin interface {
+type StorageQuotaPolicyAdmin interface {
 	// GetPolicy reads the current policy document and its revision.
 	GetPolicy(ctx context.Context) (StorageQuotaPolicy, int64, error)
 	// SavePolicy validates, normalizes and persists one policy document under

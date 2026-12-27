@@ -6,6 +6,8 @@ import { Notice, type NoticeTone } from '@/shared/ui/notice'
 import { Select } from '@/shared/ui/select'
 import { Switch } from '@/shared/ui/switch'
 import { Tag } from '@/shared/ui/tag'
+import { formatStorageDateTime } from '../../model/format'
+import { isStorageZeroTime } from '../../model/storage-grant'
 import { useOssSettings } from '../../hooks/use-oss-settings'
 import type { AccountPorts } from '../../model/ports'
 import type { AccountUserOSSDraft } from '../../model/types'
@@ -50,8 +52,26 @@ export function OssConfigCard({ ports }: { ports: AccountPorts }) {
   const patch = <K extends keyof AccountUserOSSDraft>(
     key: K,
     value: AccountUserOSSDraft[K],
-  ) => ctrl.patch(key, value)
+  ) => {
+    if (key === 'provider') {
+      // 切换提供方时清空 S3 专属草稿字段，避免残留旧厂商取值。
+      ctrl.patch('s3Preset', '')
+      ctrl.patch('pathStyle', false)
+    }
+    ctrl.patch(key, value)
+  }
   const configured = settings.config?.credentialConfigured === true
+  const persistedTestedAt =
+    settings.config !== null && !isStorageZeroTime(settings.config.testedAt)
+      ? settings.config.testedAt
+      : ''
+  const persistedTestedDigest = settings.config?.testedDigest ?? ''
+  const history = settings.history
+
+  const providerLabel = (value: string): string => {
+    const match = PROVIDERS.find((option) => option.value === value)
+    return match ? t(match.labelKey) : value
+  }
 
   return (
     <SettingsCard title={t('account.oss.title')} description={t('account.oss.description')}>
@@ -183,6 +203,14 @@ export function OssConfigCard({ ports }: { ports: AccountPorts }) {
 
       <div className="flex flex-wrap items-center gap-2">
         {configured ? <Tag tone="success">{t('account.oss.credentialConfigured')}</Tag> : null}
+        {persistedTestedAt ? (
+          <Tag tone="success">
+            {t('account.oss.testedAt')}: {formatStorageDateTime(persistedTestedAt)}
+          </Tag>
+        ) : null}
+        {persistedTestedDigest ? (
+          <Tag tone="default">{t('account.oss.testedDigest')}: {persistedTestedDigest}</Tag>
+        ) : null}
         {probe ? (
           <Tag tone={probe.ok ? 'success' : 'danger'}>
             {probe.ok
@@ -191,6 +219,31 @@ export function OssConfigCard({ ports }: { ports: AccountPorts }) {
           </Tag>
         ) : null}
       </div>
+
+      {history.length > 0 ? (
+        <div className="flex flex-col gap-2">
+          <span className="text-caption text-muted">{t('account.oss.historyTitle')}</span>
+          <ul className="flex flex-col gap-2">
+            {history.map((item) => (
+              <li
+                key={item.version}
+                className="flex items-center gap-3 rounded-md border border-line-subtle bg-control-surface px-3 py-2"
+              >
+                <Tag tone="default">v{item.version}</Tag>
+                <span className="min-w-0 flex-1 truncate text-ui text-fg">
+                  {providerLabel(item.provider)}
+                </span>
+                <Tag tone={item.enabled ? 'success' : 'default'}>
+                  {item.enabled ? t('account.oss.enabled') : t('account.oss.disabled')}
+                </Tag>
+                <span className="shrink-0 text-caption text-muted">
+                  {formatStorageDateTime(item.createdAt)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       {notice ? (
         <Notice tone={notice.tone as NoticeTone}>

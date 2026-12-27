@@ -46,6 +46,6 @@ func (m *Module) ProcessSnapshot() api.ProcessSnapshot {
 }
 
 // Snapshot returns the full read-only snapshot.
-func (m *Module) Snapshot(ctx context.Context) (api.Snapshot, error) {
+func (m *Module) Snapshot(ctx context.Context) (api.ObservabilitySnapshot, error) {
 	return m.snapshots.Snapshot(ctx)
 }

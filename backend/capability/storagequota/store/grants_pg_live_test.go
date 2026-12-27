@@ -81,7 +81,7 @@ func TestPG_Live_GrantDurationDaysRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatalf("list grants: %v", err)
 			}
-			var got *api.Grant
+			var got *api.StorageGrant
 			for i := range grants {
 				if grants[i].ID == grant.ID {
 					got = &grants[i]

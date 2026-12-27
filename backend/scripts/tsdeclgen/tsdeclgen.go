@@ -71,6 +71,7 @@ type typeDecl struct {
 	ifaceMethods []interfaceMethod
 	embeddedRefs []ast.Expr
 	enumValues   []string
+	seamMarked   bool
 }
 
 // pkgModel is the parsed view of one Go package directory.
@@ -258,6 +259,7 @@ func (g *generator) loadPkg(dir string) (*pkgModel, error) {
 					continue
 				}
 				td := &typeDecl{name: ts.Name.Name}
+				td.seamMarked = hasSeamMarker(ts, gd)
 				switch t := ts.Type.(type) {
 				case *ast.StructType:
 					td.kind = declStruct
@@ -572,7 +574,7 @@ func (g *generator) resolveStruct(pm *pkgModel, name string) (*resolvedStruct, [
 	}
 	switch td.kind {
 	case declStruct:
-		if isSeamStruct(td.structType) {
+		if isSeamDecl(td) {
 			return nil, nil, true, nil
 		}
 		fields, depKeys, err := g.structFields(pm, td.structType, name)
@@ -600,10 +602,10 @@ func (g *generator) resolveStruct(pm *pkgModel, name string) (*resolvedStruct, [
 	}
 }
 
-// isSeamStruct reports whether a struct is an internal seam: it has exported
-// fields but none of them carries an explicit json tag. Such shapes are port
-// seams (credentials, internal refs, read-time projections), never wire DTOs,
-// and are excluded from the artifact.
+// isSeamStruct reports whether a struct is an internal seam by shape: it has
+// exported fields but none of them carries an explicit json tag. Such shapes
+// are port seams (credentials, internal refs, read-time projections), never
+// wire DTOs, and are excluded from the artifact.
 func isSeamStruct(st *ast.StructType) bool {
 	exported, tagged := false, false
 	for _, field := range st.Fields.List {
@@ -617,6 +619,38 @@ func isSeamStruct(st *ast.StructType) bool {
 		}
 	}
 	return exported && !tagged
+}
+
+// isSeamDecl reports whether a struct declaration is an internal seam: either
+// the shape rule above holds, or the declaration carries the explicit seam
+// marker in its doc comment. The marker is the declared seam classification
+// (X13③), not a name blacklist: the type owns its own classification and the
+// generator does not enumerate type names.
+func isSeamDecl(td *typeDecl) bool {
+	return td.seamMarked || isSeamStruct(td.structType)
+}
+
+// seamMarker marks a struct as an internal seam in its declaration doc comment.
+const seamMarker = "seam:"
+
+// hasSeamMarker reports whether the type's own doc comment (or its GenDecl doc)
+// carries the seamMarker. Prose mentions elsewhere do not classify a type.
+func hasSeamMarker(ts *ast.TypeSpec, gd *ast.GenDecl) bool {
+	groups := []*ast.CommentGroup{}
+	if ts.Doc != nil {
+		groups = append(groups, ts.Doc)
+	}
+	if gd.Doc != nil {
+		groups = append(groups, gd.Doc)
+	}
+	for _, doc := range groups {
+		for _, c := range doc.List {
+			if strings.Contains(c.Text, seamMarker) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // followAlias resolves an alias RHS (ident or selector) to its owning package
@@ -1031,7 +1065,7 @@ func (g *generator) mapIdent(pm *pkgModel, id *ast.Ident) (string, string, bool,
 	}
 	switch td.kind {
 	case declStruct:
-		if isSeamStruct(td.structType) {
+		if isSeamDecl(td) {
 			return "", "", false, fmt.Errorf("wire DTO field references internal seam struct %s (seams are excluded from the artifact); add json tags to make it a wire DTO or drop the field with json:\"-\"", id.Name)
 		}
 		return id.Name, pm.dir + "/" + id.Name, false, nil
@@ -1097,7 +1131,7 @@ func (g *generator) mapNamed(pm *pkgModel, name string) (string, string, bool, e
 	}
 	switch td.kind {
 	case declStruct:
-		if isSeamStruct(td.structType) {
+		if isSeamDecl(td) {
 			return "", "", false, fmt.Errorf("wire DTO field references internal seam struct %s.%s (seams are excluded from the artifact); add json tags to make it a wire DTO or drop the field with json:\"-\"", pm.dir, name)
 		}
 		return name, pm.dir + "/" + name, false, nil
@@ -1145,7 +1179,7 @@ func (g *generator) rejectSeamAlias(pm *pkgModel, name string) error {
 			}
 			curPM, curName = nextPM, nextName
 		case declStruct:
-			if isSeamStruct(td.structType) {
+			if isSeamDecl(td) {
 				return fmt.Errorf("wire DTO field references internal seam struct %s.%s via alias %s (seams are excluded from the artifact); add json tags to make it a wire DTO or drop the field with json:\"-\"", curPM.dir, curName, name)
 			}
 			return nil

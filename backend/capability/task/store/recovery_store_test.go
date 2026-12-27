@@ -126,7 +126,7 @@ func TestSQLite_CompleteRecoveredSealsFailedTaskWithResource(t *testing.T) {
 	seedFailedTask(ctx, s, now)
 
 	hookCalled := false
-	moved, err := s.CompleteRecovered(ctx, "task-1", "admin-1", api.Resource{ID: "asset-1", Kind: "video"}, now, func(txn tx.Tx) error {
+	moved, err := s.CompleteRecovered(ctx, "task-1", "admin-1", api.TaskResource{ID: "asset-1", Kind: "video"}, now, func(txn tx.Tx) error {
 		hookCalled = true
 		return nil
 	})
@@ -156,7 +156,7 @@ func TestSQLite_CompleteRecoveredSkipsNonTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	hookCalled := false
-	moved, err := s.CompleteRecovered(ctx, "task-1", "admin-1", api.Resource{ID: "asset-1"}, now, func(txn tx.Tx) error {
+	moved, err := s.CompleteRecovered(ctx, "task-1", "admin-1", api.TaskResource{ID: "asset-1"}, now, func(txn tx.Tx) error {
 		hookCalled = true
 		return nil
 	})
@@ -178,7 +178,7 @@ func TestSQLite_CompleteRecoveredSkipsCanceledTask(t *testing.T) {
 	seedCanceledTask(ctx, s, now)
 
 	hookCalled := false
-	moved, err := s.CompleteRecovered(ctx, "task-1", "admin-1", api.Resource{ID: "asset-1", Kind: "video"}, now, func(txn tx.Tx) error {
+	moved, err := s.CompleteRecovered(ctx, "task-1", "admin-1", api.TaskResource{ID: "asset-1", Kind: "video"}, now, func(txn tx.Tx) error {
 		hookCalled = true
 		return nil
 	})
@@ -200,7 +200,7 @@ func TestSQLite_CompleteRecoveredSkipsCanceledTask(t *testing.T) {
 func TestSQLite_CompleteRecoveredMissingTask(t *testing.T) {
 	ctx := context.Background()
 	s, _, now := newSQLiteStore(t)
-	moved, err := s.CompleteRecovered(ctx, "missing", "admin-1", api.Resource{ID: "asset-1"}, now, func(txn tx.Tx) error {
+	moved, err := s.CompleteRecovered(ctx, "missing", "admin-1", api.TaskResource{ID: "asset-1"}, now, func(txn tx.Tx) error {
 		return nil
 	})
 	if err != nil || moved {
@@ -360,7 +360,7 @@ func TestSQLite_CompleteRecoveredClearsRecoveryLease(t *testing.T) {
 	if claimed, err := s.ClaimRecovery(ctx, "task-1", "admin-a", now, 5*time.Minute); err != nil || !claimed {
 		t.Fatalf("claimed=%v err=%v", claimed, err)
 	}
-	moved, err := s.CompleteRecovered(ctx, "task-1", "admin-a", api.Resource{ID: "asset-1", Kind: "video"}, now, func(txn tx.Tx) error { return nil })
+	moved, err := s.CompleteRecovered(ctx, "task-1", "admin-a", api.TaskResource{ID: "asset-1", Kind: "video"}, now, func(txn tx.Tx) error { return nil })
 	if err != nil || !moved {
 		t.Fatalf("moved=%v err=%v", moved, err)
 	}

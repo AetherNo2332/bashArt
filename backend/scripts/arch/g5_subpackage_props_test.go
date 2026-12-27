@@ -160,7 +160,7 @@ func TestG5GenMark_RedsOnUnmarkedGeneratedFileAndGoesGreenWhenMarked(t *testing.
 func TestG5PSAPIFreeze_RedsOnNewConsumerSurfaceAndGoesGreenWhenFrozen(t *testing.T) {
 	files := map[string]string{
 		"scripts/arch/policysettings-consumer-legacy.txt": "# stock freeze\ntype StockDTO # owner: identity; batch: B3\nconst KeyStock # owner: identity; batch: B3\n",
-		"capability/policysettings/api/contract.go": "package api\n\ntype Deps struct{}\ntype Store interface{}\ntype Values interface{}\ntype Snapshot struct{}\ntype CredentialCodec interface{}\ntype KeySpec struct{}\ntype Setting struct{}\ntype KeyDescriptor struct{}\ntype StockDTO struct{}\n\nconst KeyStock = \"stock.key\"\nconst MaxSnapshotKeys = 64\n",
+		"capability/policysettings/api/contract.go":       "package api\n\ntype Deps struct{}\ntype Store interface{}\ntype Values interface{}\ntype PolicysettingsSnapshot struct{}\ntype CredentialCodec interface{}\ntype KeySpec struct{}\ntype Setting struct{}\ntype KeyDescriptor struct{}\ntype StockDTO struct{}\n\nconst KeyStock = \"stock.key\"\nconst MaxSnapshotKeys = 64\n",
 	}
 	wantClean(t, runRule(t, "G5-PS-API-FREEZE", files))
 
@@ -183,9 +183,9 @@ func psKeySourceFixture() map[string]string {
 		"scripts/arch/policysettings-key-legacy.txt": "# freeze\nbuiltin foreign.key # owner: foo; batch: B3\nliteral assembly/slice1.go storage.system # legacy\n",
 		"capability/foo/api/policy.go":               "package api\n\nconst KeyFoo = \"foo.key\"\n",
 		"modules/bar/api/contract.go":                "package api\n\nconst SettingKeyBar = \"bar.key\"\n",
-		"assembly/specs.go": "package assembly\n\nimport (\n\tfooapi \"example.test/backend/capability/foo/api\"\n\tbarapi \"example.test/backend/modules/bar/api\"\n\tpolicysettingsapi \"example.test/backend/capability/policysettings/api\"\n)\n\nfunc specs() []policysettingsapi.KeySpec {\n\treturn []policysettingsapi.KeySpec{\n\t\t{Key: fooapi.KeyFoo},\n\t\t{Key: barapi.SettingKeyBar},\n\t}\n}\n",
-		"assembly/slice1.go": "package assembly\n\nconst systemKey = \"storage.system\"\n",
-		"capability/policysettings/module.go": "package policysettings\n\nfunc builtinKeySpecs() []KeySpec {\n\treturn []KeySpec{\n\t\t{Key: \"foreign.key\", Kind: \"bool\", Owner: \"foo\"},\n\t}\n}\n",
+		"assembly/specs.go":                          "package assembly\n\nimport (\n\tfooapi \"example.test/backend/capability/foo/api\"\n\tbarapi \"example.test/backend/modules/bar/api\"\n\tpolicysettingsapi \"example.test/backend/capability/policysettings/api\"\n)\n\nfunc specs() []policysettingsapi.KeySpec {\n\treturn []policysettingsapi.KeySpec{\n\t\t{Key: fooapi.KeyFoo},\n\t\t{Key: barapi.SettingKeyBar},\n\t}\n}\n",
+		"assembly/slice1.go":                         "package assembly\n\nconst systemKey = \"storage.system\"\n",
+		"capability/policysettings/module.go":        "package policysettings\n\nfunc builtinKeySpecs() []KeySpec {\n\treturn []KeySpec{\n\t\t{Key: \"foreign.key\", Kind: \"bool\", Owner: \"foo\"},\n\t}\n}\n",
 	}
 }
 

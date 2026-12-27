@@ -1,4 +1,4 @@
-import type { BillingSelfReadPort } from '@/capabilities/billing'
+import type { BillingSelfReadPort, BillingSelfWritePort } from '@/capabilities/billing'
 import type {
   AssetIngestPort,
   SaveUserOSSRequest,
@@ -52,7 +52,8 @@ import {
  * - `POST /identity/email`：改邮箱；
  * - `POST /identity/avatar`：头像上传；
  * - `POST /identity/oauth/begin`：第三方重绑定跳转；
- * - billing `GET /billing/account`（本人余额）与 `GET /billing/ledger`（本人流水）。
+ * - billing `GET /billing/account`（本人余额）、`GET /billing/ledger`（本人流水）、
+ *   `POST /billing/redeem`（自助兑换码核销）。
  *
  * 其余账号能力（偏好 / 模型默认 / 提示词模板 / Agent 记忆 / 反馈 / 推广 / 诊断）在
  * identity 合同无对应端点，保持 fallback（不伪造成功）。
@@ -69,7 +70,8 @@ export type AccountIdentityCapability = Pick<
   | 'changeEmail'
   | 'begin'
 >
-export type AccountBillingCapability = Pick<BillingSelfReadPort, 'account' | 'ledger'>
+export type AccountBillingCapability = Pick<BillingSelfReadPort, 'account' | 'ledger'> &
+  Pick<BillingSelfWritePort, 'redeem'>
 export type AccountPolicyCapability = Pick<PolicySettingsPublicPort, 'getFeatures'>
 /** 模型默认设定所需能力：公共目录候选 + 当前用户默认值读写；只取真实能力包门面方法。 */
 export type AccountLogicalModelCapability = Pick<LogicalModelCatalogPort, 'listCatalog'> &
@@ -174,6 +176,8 @@ function ossConfigToDomain(wire: UserOSSConfig): AccountUserOSSConfig {
     locationID: wire.location_id,
     version: wire.version,
     createdAt: wire.created_at,
+    testedAt: wire.tested_at,
+    testedDigest: wire.tested_digest,
   }
 }
 
@@ -217,6 +221,7 @@ function ossProbeToDomain(wire: UserOSSTestResult): AccountUserOSSProbe {
     message: wire.message,
     reason: wire.reason,
     testedAt: wire.tested_at,
+    digest: wire.digest,
   }
 }
 
@@ -410,6 +415,14 @@ export function createAccountCapabilityPorts(
         orderId: entry.order_id,
         createdAt: entry.created_at ? Date.parse(entry.created_at) : 0,
       }))
+    },
+    async redeemWalletCode(code: string): Promise<AccountWriteResult> {
+      try {
+        await billing.redeem(code)
+        return { ok: true }
+      } catch (err) {
+        return failure(err)
+      }
     },
     async getStorageUsage(): Promise<AccountStorageUsage | null> {
       try {

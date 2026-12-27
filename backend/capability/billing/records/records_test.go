@@ -370,7 +370,7 @@ func TestListBillingOrders_ProjectsModelNamesInOneBatch(t *testing.T) {
 		{ID: "o4", LogicalModelID: ""}, // empty id: never looked up
 	}
 
-	page, err := inner.ListBillingOrders(ctx, api.OrderQuery{})
+	page, err := inner.ListBillingOrders(ctx, api.BillingOrderQuery{})
 	if err != nil {
 		t.Fatalf("list orders: %v", err)
 	}
@@ -414,7 +414,7 @@ func TestListBillingOrders_NilModelNamesLeavesProjectionEmpty(t *testing.T) {
 	inner, shop := newRecordsWithModels(t, nil)
 	shop.orderRows = []api.Order{{ID: "o1", LogicalModelID: "lm-1", ModelKey: "mk-1"}}
 
-	page, err := inner.ListBillingOrders(ctx, api.OrderQuery{})
+	page, err := inner.ListBillingOrders(ctx, api.BillingOrderQuery{})
 	if err != nil {
 		t.Fatalf("list orders: %v", err)
 	}
@@ -437,7 +437,7 @@ func TestListBillingOrders_MissingProjectionStaysEmpty(t *testing.T) {
 	inner, shop := newRecordsWithModels(t, spy)
 	shop.orderRows = []api.Order{{ID: "o1", LogicalModelID: "lm-unknown"}}
 
-	page, err := inner.ListBillingOrders(ctx, api.OrderQuery{})
+	page, err := inner.ListBillingOrders(ctx, api.BillingOrderQuery{})
 	if err != nil {
 		t.Fatalf("list orders: %v", err)
 	}
@@ -489,7 +489,7 @@ func TestListBillingOrders_ProjectsCost(t *testing.T) {
 			CostCurrencyRateMicrocredits: pi(720_000)},
 	}
 
-	page, err := inner.ListBillingOrders(ctx, api.OrderQuery{})
+	page, err := inner.ListBillingOrders(ctx, api.BillingOrderQuery{})
 	if err != nil {
 		t.Fatalf("list orders: %v", err)
 	}

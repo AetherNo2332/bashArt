@@ -216,14 +216,6 @@ type WriteReceipt struct {
 	CommittedAt time.Time `json:"committed_at"`
 }
 
-// AssetVersion is the assets-owned pinned version projection.
-type AssetVersion struct {
-	ID         string `json:"id"`
-	AssetID    string `json:"asset_id"`
-	Version    int32  `json:"version"`
-	ResourceID string `json:"resource_id"`
-}
-
 // AssetReference is one durable reference owned by the assets ledger. RefID is
 // the project asset-link id, so releasing one link never touches another link
 // that happens to point at the same resource.

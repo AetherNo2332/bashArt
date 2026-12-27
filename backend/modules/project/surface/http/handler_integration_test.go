@@ -15,6 +15,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	assetsapi "bashart/backend/capability/assets/api"
 	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 	project "bashart/backend/modules/project"
@@ -40,11 +41,11 @@ type realHTTPFixture struct {
 
 type httpFakeAssets struct{}
 
-func (*httpFakeAssets) Pin(_ context.Context, ownerUserID, assetID string, version int32) (api.AssetVersion, error) {
+func (*httpFakeAssets) Pin(_ context.Context, ownerUserID, assetID string, version int32) (assetsapi.AssetVersion, error) {
 	if ownerUserID != "user-a" || assetID != "asset-1" || version != 2 {
-		return api.AssetVersion{}, errors.New("asset version not found")
+		return assetsapi.AssetVersion{}, errors.New("asset version not found")
 	}
-	return api.AssetVersion{ID: "ver-2", AssetID: "asset-1", Version: 2, ResourceID: "res-1"}, nil
+	return assetsapi.AssetVersion{ID: "ver-2", AssetID: "asset-1", Version: 2, ResourceID: "res-1"}, nil
 }
 
 type httpFakeReferences struct{ refs map[string]api.AssetReference }

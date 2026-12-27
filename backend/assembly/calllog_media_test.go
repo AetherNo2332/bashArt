@@ -52,7 +52,7 @@ func newMediaSource(tasks *fakeCallLogTasks, assets *fakeCallLogAssets) callLogM
 
 func TestCallLogMediaLocatePrefersOutputRole(t *testing.T) {
 	tasks := &fakeCallLogTasks{snapshots: map[string]taskapi.TaskSnapshot{
-		"t1": {UserID: "u1", Resources: []taskapi.Resource{
+		"t1": {UserID: "u1", Resources: []taskapi.TaskResource{
 			{ID: "r1", Kind: "image", Role: "input", Name: "input.png"},
 			{ID: "r2", Kind: "image", Role: "output", Name: "output.png"},
 		}},
@@ -77,7 +77,7 @@ func TestCallLogMediaLocatePrefersOutputRole(t *testing.T) {
 
 func TestCallLogMediaLocateFallsBackToFirstMedia(t *testing.T) {
 	tasks := &fakeCallLogTasks{snapshots: map[string]taskapi.TaskSnapshot{
-		"t1": {UserID: "u1", Resources: []taskapi.Resource{
+		"t1": {UserID: "u1", Resources: []taskapi.TaskResource{
 			{ID: "r3", Kind: "audio", Role: "input", Name: "voice.mp3"},
 			{ID: "r1", Kind: "image", Role: "input", Name: "image.png"},
 		}},
@@ -98,7 +98,7 @@ func TestCallLogMediaLocateFallsBackToFirstMedia(t *testing.T) {
 
 func TestCallLogMediaLocateRejectsOwnerMismatch(t *testing.T) {
 	tasks := &fakeCallLogTasks{snapshots: map[string]taskapi.TaskSnapshot{
-		"t1": {UserID: "u2", Resources: []taskapi.Resource{{ID: "r1", Kind: "image", Role: "output"}}},
+		"t1": {UserID: "u2", Resources: []taskapi.TaskResource{{ID: "r1", Kind: "image", Role: "output"}}},
 	}}
 	assets := &fakeCallLogAssets{resources: map[string]assetsapi.Resource{
 		"r1": {ID: "r1", UserID: "u2", Kind: "image"},
@@ -135,7 +135,7 @@ func TestCallLogMediaLocateRejectsNonMediaCapability(t *testing.T) {
 
 func TestCallLogMediaLocateRejectsNoMediaResource(t *testing.T) {
 	tasks := &fakeCallLogTasks{snapshots: map[string]taskapi.TaskSnapshot{
-		"t1": {UserID: "u1", Resources: []taskapi.Resource{
+		"t1": {UserID: "u1", Resources: []taskapi.TaskResource{
 			{ID: "r9", Kind: "document", Role: "input", Name: "spec.pdf"},
 		}},
 	}}

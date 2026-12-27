@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"time"
 
+	identityapi "bashart/backend/capability/identity/api"
 	"bashart/backend/foundation/identity"
 	"bashart/backend/foundation/submission"
 )
@@ -20,7 +21,7 @@ import (
 type ControlPlane interface {
 	SubmitForPrincipal(ctx context.Context, principal Principal, submission Submission) (Handle, error)
 	SubmitControlLease(ctx context.Context, principal Principal, submission Submission) (Handle, error)
-	QuoteTask(ctx context.Context, principal Principal, target Target, intent Intent) (Quote, error)
+	QuoteTask(ctx context.Context, principal Principal, target Target, intent Intent) (TaskQuote, error)
 	Snapshot(ctx context.Context, principal Principal, taskID string) (TaskSnapshot, error)
 	ListTasks(ctx context.Context, principal Principal, query TaskListQuery) (TaskListPage, error)
 	CancelTask(ctx context.Context, principal Principal, taskID, reason string) (Handle, error)
@@ -98,8 +99,8 @@ type Handle struct {
 	ProviderCancelStatus string `json:"provider_cancel_status,omitempty"`
 }
 
-// Quote is a no-side-effect price and route answer.
-type Quote struct {
+// TaskQuote is a no-side-effect price and route answer.
+type TaskQuote struct {
 	AmountMicrocredits     int64    `json:"amount_microcredits"`
 	MultiplierBPS          int64    `json:"multiplier_bps"`
 	Lines                  []string `json:"lines"`
@@ -278,15 +279,15 @@ type Prepared struct {
 	Unbilled bool `json:"unbilled,omitempty"`
 }
 
-// Grant is the minted task control grant projection. Only its opaque id and
-// expiry are persisted in the binding; the bearer token never enters SQL. The
-// store binds exactly Subject and Capabilities from this value.
-type Grant struct {
-	ID           string    `json:"id"`
-	ExpiresAt    time.Time `json:"expires_at"`
-	Subject      string    `json:"subject"`
-	OwnerUserID  string    `json:"owner_user_id"`
-	Capabilities []string  `json:"capabilities"`
+// TaskControlGrant is the minted task control grant projection. Only its opaque
+// id and expiry are persisted in the binding; the bearer token never enters SQL.
+// The store binds exactly Subject and Capabilities from this value.
+type TaskControlGrant struct {
+	ID           string                   `json:"id"`
+	ExpiresAt    time.Time                `json:"expires_at"`
+	Subject      string                   `json:"subject"`
+	OwnerUserID  string                   `json:"owner_user_id"`
+	Capabilities []identityapi.Capability `json:"capabilities"`
 }
 
 // TaskSnapshot is the unified read model: execution, billing, produced
@@ -303,7 +304,7 @@ type TaskSnapshot struct {
 	BusinessRef   string          `json:"business_ref,omitempty"`
 	Execution     Execution       `json:"execution"`
 	Billing       Billing         `json:"billing"`
-	Resources     []Resource      `json:"resources"`
+	Resources     []TaskResource  `json:"resources"`
 	Actions       []Action        `json:"actions"`
 	Result        json.RawMessage `json:"result,omitempty"`
 	CreatedAt     time.Time       `json:"created_at"`
@@ -351,8 +352,8 @@ type Billing struct {
 	Refunded int64  `json:"refunded"`
 }
 
-// Resource is one media output registered in the assets capability.
-type Resource struct {
+// TaskResource is one media output registered in the assets capability.
+type TaskResource struct {
 	ID   string `json:"id"`
 	Kind string `json:"kind"`
 	Role string `json:"role,omitempty"`
@@ -407,30 +408,30 @@ type TaskListQuery struct {
 // record: the live billing projection and the raw result stay in TaskSnapshot
 // (the detail read).
 type TaskListItem struct {
-	ID                     string     `json:"id"`
-	Type                   string     `json:"type"`
-	Capability             string     `json:"capability"`
-	Operation              string     `json:"operation,omitempty"`
-	ConsumerKind           string     `json:"consumer_kind"`
-	TargetKind             string     `json:"target_kind"`
-	TargetID               string     `json:"target_id"`
-	WorkbenchKind          string     `json:"workbench_kind,omitempty"`
-	Application            string     `json:"application,omitempty"`
-	BusinessRef            string     `json:"business_ref,omitempty"`
-	LogicalModelID         string     `json:"logical_model_id,omitempty"`
-	Model                  string     `json:"model,omitempty"`
-	Status                 string     `json:"status"`
-	Stage                  string     `json:"stage"`
-	Progress               int        `json:"progress"`
-	Attempts               int        `json:"attempts"`
-	Error                  string     `json:"error,omitempty"`
-	CancelRequested        bool       `json:"cancel_requested,omitempty"`
-	ProviderCancelStatus   string     `json:"provider_cancel_status,omitempty"`
-	AuthorizedMicrocredits int64      `json:"authorized_microcredits,omitempty"`
-	Resources              []Resource `json:"resources"`
-	CreatedAt              time.Time  `json:"created_at"`
-	UpdatedAt              time.Time  `json:"updated_at"`
-	CompletedAt            time.Time  `json:"completed_at,omitempty"`
+	ID                     string         `json:"id"`
+	Type                   string         `json:"type"`
+	Capability             string         `json:"capability"`
+	Operation              string         `json:"operation,omitempty"`
+	ConsumerKind           string         `json:"consumer_kind"`
+	TargetKind             string         `json:"target_kind"`
+	TargetID               string         `json:"target_id"`
+	WorkbenchKind          string         `json:"workbench_kind,omitempty"`
+	Application            string         `json:"application,omitempty"`
+	BusinessRef            string         `json:"business_ref,omitempty"`
+	LogicalModelID         string         `json:"logical_model_id,omitempty"`
+	Model                  string         `json:"model,omitempty"`
+	Status                 string         `json:"status"`
+	Stage                  string         `json:"stage"`
+	Progress               int            `json:"progress"`
+	Attempts               int            `json:"attempts"`
+	Error                  string         `json:"error,omitempty"`
+	CancelRequested        bool           `json:"cancel_requested,omitempty"`
+	ProviderCancelStatus   string         `json:"provider_cancel_status,omitempty"`
+	AuthorizedMicrocredits int64          `json:"authorized_microcredits,omitempty"`
+	Resources              []TaskResource `json:"resources"`
+	CreatedAt              time.Time      `json:"created_at"`
+	UpdatedAt              time.Time      `json:"updated_at"`
+	CompletedAt            time.Time      `json:"completed_at,omitempty"`
 }
 
 // TaskListPage is one owner-scoped page of task summaries. Items is never nil
@@ -522,7 +523,7 @@ type Completion struct {
 	ResultJSON json.RawMessage `json:"result_json,omitempty"`
 	Error      string          `json:"error,omitempty"`
 	Usage      Usage           `json:"usage"`
-	Resources  []Resource      `json:"resources,omitempty"`
+	Resources  []TaskResource  `json:"resources,omitempty"`
 	// OwnerUserID and BusinessRef are the trusted routing identity rebuilt by
 	// Task from the durable snapshot at delivery time. Values on a caller's
 	// Completion are ignored; a registered ResultSink reads these facts only.
@@ -546,7 +547,7 @@ type Draft struct {
 	Principal   Principal
 	Submission  Submission
 	Prepared    Prepared
-	Grant       Grant
+	Grant       TaskControlGrant
 	KeyHash     string
 	Fingerprint string
 	Now         time.Time
@@ -594,12 +595,12 @@ type AdminQueueQuery struct {
 	PageSize int
 }
 
-// AdminOverviewReader is the platform-wide read axis for the admin overview.
+// TaskAdminOverviewReader is the platform-wide read axis for the admin overview.
 // It reads only task-owned rows; user existence, roles and other capabilities'
 // facts stay in their own ports. The actor gate lives at the surface, never in
 // this capability. It is a separate narrow interface from AdminUserTaskReader
 // so the frozen per-user read shape stays untouched.
-type AdminOverviewReader interface {
+type TaskAdminOverviewReader interface {
 	// TaskCounts returns the platform-wide status buckets of generation tasks.
 	TaskCounts(ctx context.Context) (AdminTaskCounts, error)
 	// QueuedTasks returns one page of the current non-terminal (queued/running)
@@ -736,11 +737,11 @@ type MediaRecoverByURLRequest struct {
 // Replayed is true when a stored idempotency record or an already succeeded
 // task answered the call without a second decision, salvage or task write.
 type MediaRecoverURLResult struct {
-	TaskID   string   `json:"task_id"`
-	OrderID  string   `json:"order_id,omitempty"`
-	Status   string   `json:"status"` // recovered | replayed
-	Replayed bool     `json:"replayed"`
-	Resource Resource `json:"resource,omitempty"`
+	TaskID   string       `json:"task_id"`
+	OrderID  string       `json:"order_id,omitempty"`
+	Status   string       `json:"status"` // recovered | replayed
+	Replayed bool         `json:"replayed"`
+	Resource TaskResource `json:"resource,omitempty"`
 }
 
 // MediaQueryUpstreamRequest is one administrator query-upstream action: the
@@ -766,13 +767,13 @@ type MediaQueryUpstreamRequest struct {
 // stored idempotency record or an already succeeded task answered without a
 // second query, salvage or task write.
 type MediaQueryUpstreamResult struct {
-	TaskID         string    `json:"task_id"`
-	OrderID        string    `json:"order_id,omitempty"`
-	UpstreamStatus string    `json:"upstream_status"`
-	TaskStatus     string    `json:"task_status"`
-	Recovered      bool      `json:"recovered"`
-	Replayed       bool      `json:"replayed"`
-	Resource       *Resource `json:"resource,omitempty"`
+	TaskID         string        `json:"task_id"`
+	OrderID        string        `json:"order_id,omitempty"`
+	UpstreamStatus string        `json:"upstream_status"`
+	TaskStatus     string        `json:"task_status"`
+	Recovered      bool          `json:"recovered"`
+	Replayed       bool          `json:"replayed"`
+	Resource       *TaskResource `json:"resource,omitempty"`
 }
 
 // UpstreamQueryRequest is the frozen task identity the injected provider query
@@ -812,15 +813,15 @@ type UpstreamQueryResult struct {
 	Media   []UpstreamQueryMedia
 }
 
-// SalvageRequest carries the durable task facts the assets salvage seam needs
-// to re-seal the produced media back into object storage. The task capability
-// owns no storage rule; assets validate the kind, size and location. The
-// source mirrors the assets SalvageRequest: SourceURL or Bytes supplies the
+// TaskSalvageRequest carries the durable task facts the assets salvage seam
+// needs to re-seal the produced media back into object storage. The task
+// capability owns no storage rule; assets validate the kind, size and location.
+// The source mirrors the assets SalvageRequest: SourceURL or Bytes supplies the
 // salvaged payload; ResourceID names the produced asset already on the
 // snapshot, which the assembly adapter resolves through the assets read seam
 // when SourceURL/Bytes are empty.
 // seam: task/salvage / assets 打捞 seam 端口入参（Bytes []byte），不出 wire
-type SalvageRequest struct {
+type TaskSalvageRequest struct {
 	ResourceID   string
 	SourceURL    string
 	Bytes        []byte
@@ -834,7 +835,7 @@ type SalvageRequest struct {
 // reference key (replay) or created by this call.
 // seam: task/salvage / assets 打捞 seam 结果，不出 wire
 type SalvageResult struct {
-	Resource Resource
+	Resource TaskResource
 	Existing bool
 }
 

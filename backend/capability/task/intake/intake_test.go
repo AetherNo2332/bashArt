@@ -91,22 +91,22 @@ func (l *fakeLimits) ActiveTaskLimit(context.Context) (int, error) {
 type fakeAuthorizer struct {
 	calls          int
 	err            error
-	grant          *api.Grant
+	grant          *api.TaskControlGrant
 	now            time.Time
 	lastCapability string
 }
 
-func (a *fakeAuthorizer) Authorize(_ context.Context, principal api.Principal, _ string, _ api.Target, _, _, capability string) (api.Grant, error) {
+func (a *fakeAuthorizer) Authorize(_ context.Context, principal api.Principal, _ string, _ api.Target, _, _, capability string) (api.TaskControlGrant, error) {
 	a.calls++
 	a.lastCapability = capability
 	if a.err != nil {
-		return api.Grant{}, a.err
+		return api.TaskControlGrant{}, a.err
 	}
 	if a.grant != nil {
 		return *a.grant, nil
 	}
-	return api.Grant{ID: "grant-1", ExpiresAt: a.now.Add(time.Hour), Subject: principal.UserID,
-		OwnerUserID: principal.UserID, Capabilities: []string{"write"}}, nil
+	return api.TaskControlGrant{ID: "grant-1", ExpiresAt: a.now.Add(time.Hour), Subject: principal.UserID,
+		OwnerUserID: principal.UserID, Capabilities: []identity.Capability{"write"}}, nil
 }
 
 type fakePreparer struct {
@@ -456,9 +456,9 @@ func TestSubmit_DeniedTargetNeverReachesPreflightOrStore(t *testing.T) {
 
 func TestSubmit_GrantMustBeCompleteAndLive(t *testing.T) {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	valid := api.Grant{ID: "grant-1", ExpiresAt: now.Add(time.Hour), Subject: "user-1",
-		OwnerUserID: "user-1", Capabilities: []string{"write"}}
-	cases := map[string]api.Grant{
+	valid := api.TaskControlGrant{ID: "grant-1", ExpiresAt: now.Add(time.Hour), Subject: "user-1",
+		OwnerUserID: "user-1", Capabilities: []identity.Capability{"write"}}
+	cases := map[string]api.TaskControlGrant{
 		"missing_id":           {ExpiresAt: valid.ExpiresAt, Subject: valid.Subject, Capabilities: valid.Capabilities},
 		"missing_subject":      {ID: valid.ID, ExpiresAt: valid.ExpiresAt, Capabilities: valid.Capabilities},
 		"missing_capabilities": {ID: valid.ID, ExpiresAt: valid.ExpiresAt, Subject: valid.Subject},

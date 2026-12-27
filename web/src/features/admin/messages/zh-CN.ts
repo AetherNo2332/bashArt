@@ -358,6 +358,11 @@ const messages = {
   'admin.column.stage': '阶段',
   'admin.column.durationMs': '耗时（毫秒）',
   'admin.column.smtpHost': 'SMTP 主机',
+  'admin.column.noticeType': '类型',
+  'admin.column.link': '链接',
+  'admin.column.sortOrder': '排序',
+  'admin.column.startsAt': '生效时间',
+  'admin.column.endsAt': '失效时间',
 
   // ── 渠道 / 模型写轴 ─────────────────────────────────────────────────────
   'admin.channel.toggle.done': '渠道模型已更新。',
@@ -545,9 +550,17 @@ const messages = {
   'admin.payment.close.confirmTitle': '关闭未支付订单',
   'admin.payment.close.confirmBody': '将先查询支付渠道：仅当渠道确认未支付或已关闭时才会本地关单并释放占用库存；渠道不可用时拒绝关单。此操作不可撤销。',
   'admin.payment.close.confirm': '确认关单',
+  'admin.payment.refund.confirmTitle': '退款该订单',
+  'admin.payment.refund.confirmBody': '将整单退回并收回已发放的权益；退款中可重试，已退款订单幂等回放。此操作不可撤销。',
+  'admin.payment.refund.confirm': '确认退款',
+  'admin.payment.refund.reasonLabel': '退款备注',
+  'admin.payment.refund.reasonPlaceholder': '可选，审计备注（如：误充值 / 重复支付）',
+  'admin.payment.refund.refundedAtLabel': '退款时间',
+  'admin.payment.refund.refundedByLabel': '退款操作者',
   'admin.payment.submitting': '正在处理…',
   'admin.payment.notice.queryDone': '查单完成：订单 {order} 当前状态 {status}，实付 {paid}。',
   'admin.payment.notice.closeDone': '关单请求已处理：订单 {order} 当前状态 {status}。',
+  'admin.payment.notice.refundDone': '退款请求已处理：订单 {order} 当前状态 {status}。',
   'admin.payment.notice.failed': '订单操作失败，请稍后重试。',
 
   // ── 配置对象：H 分析看板 ─────────────────────────────────────────────────
@@ -791,6 +804,7 @@ const messages = {
   'admin.platformStorage.driver.s3': 'S3 兼容',
   'admin.platformStorage.cdnAuthMode.public': '公开（免鉴权）',
   'admin.platformStorage.cdnAuthMode.qiniu': '七牛鉴权',
+  'admin.platformStorage.cdnAuthMode.none': '未配置',
   'admin.platformStorage.s3Preset.aws': 'AWS S3',
   'admin.platformStorage.s3Preset.r2': 'Cloudflare R2',
   'admin.platformStorage.s3Preset.b2': 'Backblaze B2',
@@ -803,6 +817,12 @@ const messages = {
   'admin.platformStorage.notice.probeFailed': '连接自检未通过',
   'admin.platformStorage.notice.probeSkipped': '本地驱动跳过自检',
   'admin.platformStorage.notice.probeUnavailable': '连接自检暂不可用，请核对后端接入状态',
+  'admin.platformStorage.notice.invalid': '草稿存在非法字段，请先修正后再保存或自检。',
+  'admin.platformStorage.error.empty': '必填项不能为空',
+  'admin.platformStorage.error.invalid_url': '请输入合法的 http(s) 根地址',
+  'admin.platformStorage.error.invalid_endpoint': '请输入合法的接入地址（http(s) URL）',
+  'admin.platformStorage.error.akid_required': '全新远端配置需填写 AccessKey ID',
+  'admin.platformStorage.error.path_style_locked': '该驱动强制关闭 Path Style',
 
   // ── 存储配额策略面板（storagequota 能力包）───────────────────────────────
   'admin.storageQuotaPolicy.unavailable': '存储配额策略暂不可用',
@@ -1409,6 +1429,7 @@ const messages = {
   'admin.field.status': '状态',
   'admin.status.active': '启用',
   'admin.status.inactive': '停用',
+  'admin.status.closed': '已关闭',
   'admin.field.link': '跳转链接',
   'admin.field.link.placeholder': 'https:// 开头的链接（可选）',
   'admin.field.sortOrder': '排序',

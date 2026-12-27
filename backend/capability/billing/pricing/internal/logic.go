@@ -256,17 +256,17 @@ func CombineMultiplier(baseBPS, extraBPS int64) (int64, error) {
 //   - token: text and video, the default for both when BillingMode is empty.
 //   - fixed: text, image, video and audio; the default for image.
 //   - per_second: video and audio only; audio has no default mode.
-func Quote(req api.QuoteRequest) (api.Quote, error) {
+func Quote(req api.QuoteRequest) (api.BillingQuote, error) {
 	capability, err := normalizeCapability(req.Capability)
 	if err != nil {
-		return api.Quote{}, err
+		return api.BillingQuote{}, err
 	}
 	mode, err := resolveBillingMode(req.BillingMode, capability)
 	if err != nil {
-		return api.Quote{}, err
+		return api.BillingQuote{}, err
 	}
 	if err := validateMoney(req); err != nil {
-		return api.Quote{}, err
+		return api.BillingQuote{}, err
 	}
 	switch mode {
 	case BillingModeToken:
@@ -276,7 +276,7 @@ func Quote(req api.QuoteRequest) (api.Quote, error) {
 		case "video":
 			return quoteVideo(req)
 		}
-		return api.Quote{}, fmt.Errorf("%w: token billing prices only text and video, not %q", api.ErrInvalidRequest, capability)
+		return api.BillingQuote{}, fmt.Errorf("%w: token billing prices only text and video, not %q", api.ErrInvalidRequest, capability)
 	case BillingModeFixed:
 		return quoteFixed(req, capability)
 	case BillingModePerSecond:
@@ -284,7 +284,7 @@ func Quote(req api.QuoteRequest) (api.Quote, error) {
 	default:
 		// resolveBillingMode never returns another mode; keep the switch total
 		// so a future mode cannot silently fall through to a token price.
-		return api.Quote{}, fmt.Errorf("%w: billing mode %q has no pricing formula", api.ErrInvalidRequest, mode)
+		return api.BillingQuote{}, fmt.Errorf("%w: billing mode %q has no pricing formula", api.ErrInvalidRequest, mode)
 	}
 }
 
@@ -340,14 +340,14 @@ func resolveBillingMode(raw, capability string) (string, error) {
 // quoteText prices prompt + completion tokens and records both components. The
 // text formula is unchanged: prompt tokens seed the estimate, output tokens are
 // resolved and both are multiplied once by the fused multiplier.
-func quoteText(req api.QuoteRequest) (api.Quote, error) {
+func quoteText(req api.QuoteRequest) (api.BillingQuote, error) {
 	output, err := ResolveOutputTokens(req.MaxOutputTokens)
 	if err != nil {
-		return api.Quote{}, err
+		return api.BillingQuote{}, err
 	}
 	multiplier, err := CombineMultiplier(req.BaseMultiplierBPS, req.MultiplierBPS)
 	if err != nil {
-		return api.Quote{}, err
+		return api.BillingQuote{}, err
 	}
 
 	prompt := TextTokens(req.Text)
@@ -359,7 +359,7 @@ func quoteText(req api.QuoteRequest) (api.Quote, error) {
 		inputUnit = req.InputTokenPriceMicrocredits
 		outputUnit = req.OutputTokenPriceMicrocredits
 	}
-	quote := api.Quote{
+	quote := api.BillingQuote{
 		Capability:               "text",
 		BillingMode:              BillingModeToken,
 		OutputTokens:             output,
@@ -370,15 +370,15 @@ func quoteText(req api.QuoteRequest) (api.Quote, error) {
 	}
 	promptLine, err := line("prompt_tokens", prompt, inputUnit)
 	if err != nil {
-		return api.Quote{}, err
+		return api.BillingQuote{}, err
 	}
 	outputLine, err := line("output_tokens", output, outputUnit)
 	if err != nil {
-		return api.Quote{}, err
+		return api.BillingQuote{}, err
 	}
 	quote.Lines = append(quote.Lines, promptLine, outputLine)
 	if err := finish(&quote, multiplier); err != nil {
-		return api.Quote{}, err
+		return api.BillingQuote{}, err
 	}
 	return quote, nil
 }
@@ -386,14 +386,14 @@ func quoteText(req api.QuoteRequest) (api.Quote, error) {
 // quoteVideo prices the Seedance formula plus its headroom. The video formula
 // is unchanged: formula tokens and the 10% headroom are billed at the flat or
 // output tier price and multiplied once by the fused multiplier.
-func quoteVideo(req api.QuoteRequest) (api.Quote, error) {
+func quoteVideo(req api.QuoteRequest) (api.BillingQuote, error) {
 	formula, headroom, err := VideoTokens(req.VideoMillis, req.VideoPixels)
 	if err != nil {
-		return api.Quote{}, err
+		return api.BillingQuote{}, err
 	}
 	multiplier, err := CombineMultiplier(req.BaseMultiplierBPS, req.MultiplierBPS)
 	if err != nil {
-		return api.Quote{}, err
+		return api.BillingQuote{}, err
 	}
 
 	unit := req.TokenMicrocredits
@@ -403,9 +403,9 @@ func quoteVideo(req api.QuoteRequest) (api.Quote, error) {
 	}
 	extra, err := CheckedSub(headroom, formula)
 	if err != nil {
-		return api.Quote{}, err
+		return api.BillingQuote{}, err
 	}
-	quote := api.Quote{
+	quote := api.BillingQuote{
 		Capability:               "video",
 		BillingMode:              BillingModeToken,
 		OutputTokens:             headroom,
@@ -416,15 +416,15 @@ func quoteVideo(req api.QuoteRequest) (api.Quote, error) {
 	}
 	formulaLine, err := line("video_formula_tokens", formula, unit)
 	if err != nil {
-		return api.Quote{}, err
+		return api.BillingQuote{}, err
 	}
 	headroomLine, err := line("video_headroom_tokens", extra, unit)
 	if err != nil {
-		return api.Quote{}, err
+		return api.BillingQuote{}, err
 	}
 	quote.Lines = append(quote.Lines, formulaLine, headroomLine)
 	if err := finish(&quote, multiplier); err != nil {
-		return api.Quote{}, err
+		return api.BillingQuote{}, err
 	}
 	return quote, nil
 }
@@ -434,20 +434,20 @@ func quoteVideo(req api.QuoteRequest) (api.Quote, error) {
 // is one request. Quantity, DurationMillis and ImageCount on a non-image
 // capability belong to another mode or capability and are ignored, matching
 // how the text and video token formulas ignore each other's fields.
-func quoteFixed(req api.QuoteRequest, capability string) (api.Quote, error) {
+func quoteFixed(req api.QuoteRequest, capability string) (api.BillingQuote, error) {
 	quantity := int64(1)
 	if capability == "image" {
 		count, err := resolveImageCount(req.ImageCount)
 		if err != nil {
-			return api.Quote{}, err
+			return api.BillingQuote{}, err
 		}
 		quantity = count
 	}
 	multiplier, err := CombineMultiplier(req.BaseMultiplierBPS, req.MultiplierBPS)
 	if err != nil {
-		return api.Quote{}, err
+		return api.BillingQuote{}, err
 	}
-	quote := api.Quote{
+	quote := api.BillingQuote{
 		Capability:               capability,
 		BillingMode:              BillingModeFixed,
 		Quantity:                 quantity,
@@ -458,11 +458,11 @@ func quoteFixed(req api.QuoteRequest, capability string) (api.Quote, error) {
 	}
 	fixedLine, err := line("fixed", quantity, req.UnitPriceMicrocredits)
 	if err != nil {
-		return api.Quote{}, err
+		return api.BillingQuote{}, err
 	}
 	quote.Lines = append(quote.Lines, fixedLine)
 	if err := finish(&quote, multiplier); err != nil {
-		return api.Quote{}, err
+		return api.BillingQuote{}, err
 	}
 	return quote, nil
 }
@@ -471,19 +471,19 @@ func quoteFixed(req api.QuoteRequest, capability string) (api.Quote, error) {
 // Quantity when it is positive, otherwise ceil(DurationMillis/1000) without
 // overflowing near MaxInt64. ImageCount belongs to fixed image pricing and is
 // ignored here.
-func quotePerSecond(req api.QuoteRequest, capability string) (api.Quote, error) {
+func quotePerSecond(req api.QuoteRequest, capability string) (api.BillingQuote, error) {
 	if capability != "video" && capability != "audio" {
-		return api.Quote{}, fmt.Errorf("%w: per_second billing prices only video and audio, not %q", api.ErrInvalidRequest, capability)
+		return api.BillingQuote{}, fmt.Errorf("%w: per_second billing prices only video and audio, not %q", api.ErrInvalidRequest, capability)
 	}
 	seconds, err := resolveBillingSeconds(req)
 	if err != nil {
-		return api.Quote{}, err
+		return api.BillingQuote{}, err
 	}
 	multiplier, err := CombineMultiplier(req.BaseMultiplierBPS, req.MultiplierBPS)
 	if err != nil {
-		return api.Quote{}, err
+		return api.BillingQuote{}, err
 	}
-	quote := api.Quote{
+	quote := api.BillingQuote{
 		Capability:               capability,
 		BillingMode:              BillingModePerSecond,
 		Quantity:                 seconds,
@@ -494,11 +494,11 @@ func quotePerSecond(req api.QuoteRequest, capability string) (api.Quote, error) 
 	}
 	perSecondLine, err := line("per_second", seconds, req.UnitPriceMicrocredits)
 	if err != nil {
-		return api.Quote{}, err
+		return api.BillingQuote{}, err
 	}
 	quote.Lines = append(quote.Lines, perSecondLine)
 	if err := finish(&quote, multiplier); err != nil {
-		return api.Quote{}, err
+		return api.BillingQuote{}, err
 	}
 	return quote, nil
 }
@@ -587,7 +587,7 @@ func validateMoney(req api.QuoteRequest) error {
 // finish sums the component lines, applies the multiplier and appends the
 // multiplier row so the breakdown always adds up to the total. Sums and
 // products are checked for overflow.
-func finish(quote *api.Quote, multiplierBPS int64) error {
+func finish(quote *api.BillingQuote, multiplierBPS int64) error {
 	subtotal := int64(0)
 	for i := range quote.Lines {
 		next, err := CheckedAdd(subtotal, quote.Lines[i].Microcredits)

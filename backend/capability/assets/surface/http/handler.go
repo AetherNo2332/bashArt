@@ -101,7 +101,7 @@ type Deps struct {
 	// Policy is the assets runtime policy read/write port (satisfied by
 	// assets.Module). A nil port fails closed on the policy routes instead of
 	// serving a fabricated document.
-	Policy api.PolicyAdmin
+	Policy api.AssetsPolicyAdmin
 	// UserID resolves the authenticated caller from the request (session cookie
 	// or bearer token). It is required: a nil port fails closed in New.
 	UserID func(*http.Request) (string, bool)
@@ -120,7 +120,7 @@ type Handler struct {
 	admin       AdminResources
 	migration   MigrationAdmin
 	userOSS     UserOSS
-	policy      api.PolicyAdmin
+	policy      api.AssetsPolicyAdmin
 	userID      func(*http.Request) (string, bool)
 	adminActor  func(*http.Request) (string, error)
 }

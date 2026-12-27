@@ -93,7 +93,7 @@ var (
 	_ api.PrincipalIssuer       = (*Module)(nil)
 	_ api.TargetAuthorizer      = (*Module)(nil)
 	_ api.WorkerGrantManager    = (*Module)(nil)
-	_ api.PolicyAdmin           = (*Module)(nil)
+	_ api.IdentityPolicyAdmin   = (*Module)(nil)
 	_ api.DirectoryReader       = (*Module)(nil)
 	_ api.ActivityMetricsReader = (*Module)(nil)
 	_ api.UserOverviewReader    = (*Module)(nil)

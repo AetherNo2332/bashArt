@@ -93,7 +93,7 @@ func TestObservabilityContractsMappingShapes(t *testing.T) {
 		"  collected_at: string",
 		"  process: ProcessRuntime",
 		"  build: BuildSummary",
-		"export interface Snapshot {",
+		"export interface ObservabilitySnapshot {",
 		"  status: string",
 		"  database: DatabaseStats",
 		"  redis: RedisStats",

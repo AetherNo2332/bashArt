@@ -118,8 +118,8 @@ type oauthProviderConfig struct {
 	JWKSURL          string `json:"jwks_url"`
 }
 
-func (c oauthProviderConfig) provider() identityapi.Provider {
-	return identityapi.Provider{
+func (c oauthProviderConfig) provider() identityapi.OAuthProvider {
+	return identityapi.OAuthProvider{
 		Name:             c.Name,
 		AuthorizeURL:     c.AuthorizeURL,
 		TokenURL:         c.TokenURL,
@@ -176,14 +176,14 @@ func (c oauthProviderConfig) GoString() string { return c.String() }
 // returns the reserved .invalid provider, which can never resolve: OAuth stays
 // wired but fail-closed instead of silently guessing a provider.
 //
-// The returned rows are identityapi.Provider values (ClientSecret json:"-"), so
+// The returned rows are identityapi.OAuthProvider values (ClientSecret json:"-"), so
 // a caller that marshals them or logs them cannot expose the secret. Provider
 // validity (HTTPS endpoints, complete OIDC issuer/JWKS pair, client id) is
 // enforced fail-closed by identity.New at construction: a malformed table makes
 // BuildSlice1 fail instead of starting with a silently broken provider.
-func OAuthProviders(rawJSON string) ([]identityapi.Provider, string, error) {
+func OAuthProviders(rawJSON string) ([]identityapi.OAuthProvider, string, error) {
 	if strings.TrimSpace(rawJSON) == "" {
-		return []identityapi.Provider{{
+		return []identityapi.OAuthProvider{{
 			Name:         "disabled",
 			AuthorizeURL: "https://oauth.invalid/authorize",
 			TokenURL:     "https://oauth.invalid/token",
@@ -201,7 +201,7 @@ func OAuthProviders(rawJSON string) ([]identityapi.Provider, string, error) {
 	if len(configs) == 0 {
 		return nil, "", errclass.NewError(errclass.ClassInvalid, "assembly.identity.providers", "provider table is empty")
 	}
-	providers := make([]identityapi.Provider, 0, len(configs))
+	providers := make([]identityapi.OAuthProvider, 0, len(configs))
 	for _, config := range configs {
 		providers = append(providers, config.provider())
 	}

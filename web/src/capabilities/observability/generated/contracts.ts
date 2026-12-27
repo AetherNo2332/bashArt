@@ -67,7 +67,7 @@ export interface RedisStats {
   evicted_keys: number
 }
 
-export interface Snapshot {
+export interface ObservabilitySnapshot {
   collected_at: string
   process: ProcessRuntime
   build: BuildSummary

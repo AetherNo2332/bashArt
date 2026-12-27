@@ -42,7 +42,7 @@ func OrdersCSV(orders []api.PaymentOrder) []byte {
 	rows = append(rows, []string{
 		"id", "user_id", "product_id", "product_name", "provider", "provider_order_id", "trade_no",
 		"amount_cents", "paid_cents", "currency", "status", "credited_microcredits",
-		"created_at", "paid_at", "credited_at",
+		"created_at", "paid_at", "credited_at", "refunded_at", "refunded_by", "refund_reason",
 	})
 	for _, order := range orders {
 		rows = append(rows, []string{
@@ -50,6 +50,7 @@ func OrdersCSV(orders []api.PaymentOrder) []byte {
 			strconv.FormatInt(order.AmountCents, 10), strconv.FormatInt(order.PaidCents, 10), order.Currency,
 			order.Status, strconv.FormatInt(order.CreditedMicrocredits, 10),
 			formatCSVTime(order.CreatedAt), formatCSVTime(order.PaidAt), formatCSVTime(order.CreditedAt),
+			formatCSVTime(order.RefundedAt), order.RefundedBy, order.RefundReason,
 		})
 	}
 	return encodeCSV(rows)

@@ -89,7 +89,7 @@ func newFlowHarness(t *testing.T) *flowHarness {
 
 // newFlowHarnessWith builds the same real module + SQLite + HTTP graph with a
 // caller-selected provider row (the OIDC tests add issuer/JWKS fields).
-func newFlowHarnessWith(t *testing.T, provider api.Provider) *flowHarness {
+func newFlowHarnessWith(t *testing.T, provider api.OAuthProvider) *flowHarness {
 	t.Helper()
 	ctx := context.Background()
 	conn, err := sql.Open("sqlite", ":memory:")
@@ -129,7 +129,7 @@ func newFlowHarnessWith(t *testing.T, provider api.Provider) *flowHarness {
 // wire builds the module and HTTP surface over the harness's existing store and
 // mail port. It can be called again after changing h.policy so one test can
 // exercise more than one effective policy against the same database.
-func (h *flowHarness) wire(t *testing.T, provider api.Provider) {
+func (h *flowHarness) wire(t *testing.T, provider api.OAuthProvider) {
 	t.Helper()
 	h.audit = &flowAudit{}
 	deps := contracttest.Deps{
@@ -150,7 +150,7 @@ func (h *flowHarness) wire(t *testing.T, provider api.Provider) {
 			return nil, errors.New("flow test: no outbound egress")
 		},
 		Rand:      &flowRand{},
-		Providers: []api.Provider{provider},
+		Providers: []api.OAuthProvider{provider},
 		Scopes:    []string{"run"},
 		GrantKeys: [][]byte{flowGrantKey()},
 		Policy:    flowPolicy{harness: h},
@@ -272,8 +272,8 @@ func (r *flowRand) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func flowProvider() api.Provider {
-	return api.Provider{
+func flowProvider() api.OAuthProvider {
+	return api.OAuthProvider{
 		Name: "oidc", AuthorizeURL: "https://idp.example.com/authorize",
 		TokenURL: "https://idp.example.com/token", UserInfoURL: "https://idp.example.com/userinfo",
 		RedirectURL: "https://app.example.com/cb", ClientID: "client-1", Scopes: "openid email",

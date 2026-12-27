@@ -695,6 +695,9 @@ describe('identity → account 端口翻译', () => {
             total: 1,
           }
         },
+        async redeem() {
+          throw new Error('unused')
+        },
       },
       {
         async getFeatures() {
@@ -778,6 +781,9 @@ describe('identity → account 端口翻译', () => {
         throw new Error('unused')
       },
       ledger: async () => {
+        throw new Error('unused')
+      },
+      redeem: async () => {
         throw new Error('unused')
       },
     }
@@ -1795,14 +1801,33 @@ describe('mail / announcements 写回执真实化：实体版本来自服务端�
     created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z',
   }
   const banner = {
-    id: 'b1', title: '横幅', title_runs: [], notice_type: 'notice', link: '', status: 'active',
-    sort_order: 0, starts_at: null, ends_at: null, created_by: 'admin', revision: 2,
-    created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z',
+    id: 'b1',
+    title: '横幅',
+    title_runs: [{ text: '横幅', font_size: 16, font_weight: '600', font_family: 'sans', color: '#ffffff' }],
+    notice_type: 'notice',
+    link: 'https://example.com/b1',
+    status: 'active',
+    sort_order: 3,
+    starts_at: '2026-12-19T00:00:00Z',
+    ends_at: '2026-12-31T23:59:59Z',
+    created_by: 'admin',
+    revision: 2,
+    created_at: '2026-12-19T00:00:00Z',
+    updated_at: '2026-12-19T00:00:00Z',
   }
   const announcementRevisionCalls: number[] = []
+  const announcementListCalls: unknown[] = []
+  const bannerListCalls: unknown[] = []
+  const bannerWriteCalls: unknown[] = []
   const announcementsFake = {
-    listAnnouncements: async () => ({ items: [announcement], total: 1, page: 1, page_size: 20 }),
-    listBanners: async () => ({ items: [banner], total: 1, page: 1, page_size: 20 }),
+    listAnnouncements: async (query?: unknown) => {
+      announcementListCalls.push(query)
+      return { items: [announcement], total: 1, page: 1, page_size: 20 }
+    },
+    listBanners: async (query?: unknown) => {
+      bannerListCalls.push(query)
+      return { items: [banner], total: 1, page: 1, page_size: 20 }
+    },
     createAnnouncement: async () => announcement,
     updateAnnouncement: async (_id: string, _input: unknown, expectedRevision: number) => {
       announcementRevisionCalls.push(expectedRevision)
@@ -1812,8 +1837,12 @@ describe('mail / announcements 写回执真实化：实体版本来自服务端�
       announcementRevisionCalls.push(expectedRevision)
       return announcement
     },
-    createBanner: async () => banner,
-    updateBanner: async (_id: string, _input: unknown, expectedRevision: number) => {
+    createBanner: async (input: unknown) => {
+      bannerWriteCalls.push(input)
+      return banner
+    },
+    updateBanner: async (_id: string, input: unknown, expectedRevision: number) => {
+      bannerWriteCalls.push(input)
       announcementRevisionCalls.push(expectedRevision)
       return banner
     },
@@ -1957,6 +1986,57 @@ describe('mail / announcements 写回执真实化：实体版本来自服务端�
     const ban = await ports.listBannerAnnouncements()
     expect(ban?.rows[0]?.revision).toBe(2)
   })
+
+  test('公告/横幅列表 query 透传 keyword/status/page/pageSize；横幅行投影分段/类型/排序/起止窗口，写回保留既有分段样式', async () => {
+    const ports = portsFor()
+    await ports.listAnnouncements({ keyword: 'x', status: 'active', page: 2, pageSize: 50 })
+    expect(announcementListCalls[announcementListCalls.length - 1]).toEqual({
+      keyword: 'x',
+      status: 'active',
+      page: 2,
+      page_size: 50,
+    })
+    await ports.listBannerAnnouncements({ keyword: 'y', status: 'inactive', page: 3, pageSize: 100 })
+    expect(bannerListCalls[bannerListCalls.length - 1]).toEqual({
+      keyword: 'y',
+      status: 'inactive',
+      page: 3,
+      page_size: 100,
+    })
+
+    const ban = await ports.listBannerAnnouncements()
+    const row = ban?.rows[0]
+    expect(row?.noticeType).toBe('notice')
+    expect(row?.link).toBe('https://example.com/b1')
+    expect(row?.sortOrder).toBe(3)
+    expect(row?.startsAt).toBe('2026-12-19T00:00:00Z')
+    expect(row?.endsAt).toBe('2026-12-31T23:59:59Z')
+    expect(row?.titleRuns).toEqual([
+      { text: '横幅', font_size: 16, font_weight: '600', font_family: 'sans', color: '#ffffff' },
+    ])
+
+    const styledInput = {
+      title: '横幅',
+      titleRuns: [{ text: '横幅', font_size: 16, font_weight: '600', font_family: 'sans', color: '#ffffff' }],
+      noticeType: 'notice',
+      link: 'https://example.com/b1',
+      status: 'active',
+      sortOrder: 3,
+      startsAt: '2026-12-19T00:00:00Z',
+      endsAt: '2026-12-31T23:59:59Z',
+    }
+    await ports.createBanner(styledInput)
+    expect(bannerWriteCalls[bannerWriteCalls.length - 1]).toEqual({
+      title: '横幅',
+      title_runs: [{ text: '横幅', font_size: 16, font_weight: '600', font_family: 'sans', color: '#ffffff' }],
+      notice_type: 'notice',
+      link: 'https://example.com/b1',
+      status: 'active',
+      sort_order: 3,
+      starts_at: '2026-12-19T00:00:00Z',
+      ends_at: '2026-12-31T23:59:59Z',
+    })
+  })
 })
 
 describe('payment → admin 端口翻译', () => {
@@ -2026,6 +2106,10 @@ describe('payment → admin 端口翻译', () => {
         if (listOrdersError) throw listOrdersError
         return { ...orderRow, id, status: 'closed' }
       },
+      async refundOrder(id: string) {
+        if (listOrdersError) throw listOrdersError
+        return { ...orderRow, id, status: 'refunded' }
+      },
     }
   }
 
@@ -2036,7 +2120,7 @@ describe('payment → admin 端口翻译', () => {
 
     const payments = await ports.listPayments()
     expect(payments).toEqual({
-      rows: [{ order: 'order-1', user: 'u1', productName: '100 积分', provider: 'testpay', amount: '1000 CNY', status: 'paid', time: '2026-12-18T00:00:00Z' }],
+      rows: [{ order: 'order-1', user: 'u1', productName: '100 积分', provider: 'testpay', amount: '1000 CNY', status: 'paid', time: '2026-12-18T00:00:00Z', refundedAt: '', refundedBy: '', refundReason: '' }],
       total: 1,
       page: 1,
     })

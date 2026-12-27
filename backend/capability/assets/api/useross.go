@@ -37,6 +37,10 @@ type UserOSSConfig struct {
 	LocationID           string    `json:"location_id"`
 	Version              int32     `json:"version"`
 	CreatedAt            time.Time `json:"created_at"`
+	// TestedAt/TestedDigest carry the last successful connectivity test on the
+	// bound snapshot; both stay zero/empty when the placement was never tested.
+	TestedAt     time.Time `json:"tested_at"`
+	TestedDigest string    `json:"tested_digest"`
 }
 
 // UserOSSVersionMeta is the non-secret history record of one saved revision.
@@ -83,6 +87,9 @@ type UserOSSTestResult struct {
 	Message  string    `json:"message"`
 	Reason   string    `json:"reason"`
 	TestedAt time.Time `json:"tested_at"`
+	// Digest is the SHA-256 hex of the probe sample, aligned with the platform
+	// StorageProbeResult.Digest semantics; empty when the probe could not run.
+	Digest string `json:"digest"`
 }
 
 // UserOSSSetting is the persisted append-only version row. Each save inserts a

@@ -227,10 +227,10 @@ func (t *T) GetRedeemCode(ctx context.Context, codeID string) (api.RedeemCode, e
 }
 
 // ListBillingOrders validates the order list query and returns one page.
-func (t *T) ListBillingOrders(ctx context.Context, query api.OrderQuery) (api.OrderPage, error) {
+func (t *T) ListBillingOrders(ctx context.Context, query api.BillingOrderQuery) (api.BillingOrderPage, error) {
 	normalized, err := internal.NormalizeOrderQuery(query)
 	if err != nil {
-		return api.OrderPage{}, err
+		return api.BillingOrderPage{}, err
 	}
 	orders, total, err := t.orders.ListOrders(ctx, api.OrderFilter{
 		UserID:     normalized.UserID,
@@ -241,18 +241,18 @@ func (t *T) ListBillingOrders(ctx context.Context, query api.OrderQuery) (api.Or
 		ToDay:      normalized.To,
 	}, normalized.PageSize, (normalized.Page-1)*normalized.PageSize)
 	if err != nil {
-		return api.OrderPage{}, internal.StoreError(err)
+		return api.BillingOrderPage{}, internal.StoreError(err)
 	}
 	if orders == nil {
 		orders = []api.Order{}
 	}
 	if err := t.projectModelNames(ctx, orders); err != nil {
-		return api.OrderPage{}, err
+		return api.BillingOrderPage{}, err
 	}
 	if err := projectOrderCost(orders); err != nil {
-		return api.OrderPage{}, err
+		return api.BillingOrderPage{}, err
 	}
-	return api.OrderPage{
+	return api.BillingOrderPage{
 		Orders:   orders,
 		Total:    total,
 		Page:     normalized.Page,

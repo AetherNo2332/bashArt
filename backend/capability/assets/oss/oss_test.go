@@ -47,10 +47,13 @@ func (f *fakeSettings) InsertUserOSSSetting(_ context.Context, setting api.UserO
 
 // fakeLocations holds the in-memory placement snapshots.
 type fakeLocations struct {
-	platform   api.LocationSnapshot
-	platformOK bool
-	userByID   map[string]api.LocationSnapshot
-	upserts    []api.UpsertLocationRequest
+	platform      api.LocationSnapshot
+	platformOK    bool
+	userByID      map[string]api.LocationSnapshot
+	locationByID  map[string]api.StorageLocation
+	upserts       []api.UpsertLocationRequest
+	recordedTests  []api.RecordLocationTestRequest
+	recordErr     error
 }
 
 func (f *fakeLocations) ActivePlatformSnapshot(_ context.Context) (api.LocationSnapshot, bool, error) {
@@ -73,6 +76,21 @@ func (f *fakeLocations) ResolveSnapshotByID(_ context.Context, locationID string
 		return snap, nil
 	}
 	return api.LocationSnapshot{}, api.ErrNotFound
+}
+
+func (f *fakeLocations) ResolveLocationByID(_ context.Context, locationID string) (api.StorageLocation, error) {
+	if loc, ok := f.locationByID[locationID]; ok {
+		return loc, nil
+	}
+	return api.StorageLocation{}, api.ErrNotFound
+}
+
+func (f *fakeLocations) RecordLocationTest(_ context.Context, req api.RecordLocationTestRequest) error {
+	if f.recordErr != nil {
+		return f.recordErr
+	}
+	f.recordedTests = append(f.recordedTests, req)
+	return nil
 }
 
 type fakeObjects struct {
@@ -345,5 +363,120 @@ func TestTestConnection_VerifyRoundTrip(t *testing.T) {
 	}
 	if !result.OK || result.Reason != api.StorageProbeOK {
 		t.Fatalf("result = %+v", result)
+	}
+}
+
+// TestCurrent_ProjectsLastTestedFacts proves the masked read model surfaces the
+// bound snapshot's last successful-test digest and instant.
+func TestCurrent_ProjectsLastTestedFacts(t *testing.T) {
+	ctx := context.Background()
+	testedAt := time.Date(2026, 12, 26, 8, 30, 0, 0, time.UTC)
+	settings := &fakeSettings{rows: map[string][]api.UserOSSSetting{
+		"usr-1": {{ID: "s1", UserID: "usr-1", Version: 1, Provider: api.UserOSSProviderAliyun, Enabled: true, LocationID: "loc-user", CredentialsEnc: "enc:v1:token"}},
+	}}
+	locations := &fakeLocations{
+		userByID: map[string]api.LocationSnapshot{"loc-user": {LocationID: "loc-user", Provider: api.UserOSSProviderAliyun, Bucket: "media", Endpoint: "https://oss.example.com", Credentials: "enc:v1:token"}},
+		locationByID: map[string]api.StorageLocation{"loc-user": {ID: "loc-user", TestedDigest: "abc123", TestedAt: testedAt}},
+	}
+	m := newTestModule(t, settings, locations, &fakeResolver{objects: &fakeObjects{}}, &fakeCodec{}, true)
+
+	view, err := m.Current(ctx, "usr-1")
+	if err != nil {
+		t.Fatalf("current: %v", err)
+	}
+	if view.Config == nil {
+		t.Fatal("config is nil")
+	}
+	if view.Config.TestedDigest != "abc123" || !view.Config.TestedAt.Equal(testedAt) {
+		t.Fatalf("tested facts = %+v", view.Config)
+	}
+}
+
+// TestCurrent_MissingLocationRowDegradesToZero proves a location row that has
+// disappeared degrades to zero tested facts instead of fabricating a verdict.
+func TestCurrent_MissingLocationRowDegradesToZero(t *testing.T) {
+	ctx := context.Background()
+	settings := &fakeSettings{rows: map[string][]api.UserOSSSetting{
+		"usr-1": {{ID: "s1", UserID: "usr-1", Version: 1, Provider: api.UserOSSProviderAliyun, Enabled: true, LocationID: "loc-user", CredentialsEnc: "enc:v1:token"}},
+	}}
+	locations := &fakeLocations{userByID: map[string]api.LocationSnapshot{}}
+	m := newTestModule(t, settings, locations, &fakeResolver{objects: &fakeObjects{}}, &fakeCodec{}, true)
+
+	view, err := m.Current(ctx, "usr-1")
+	if err != nil {
+		t.Fatalf("current: %v", err)
+	}
+	if view.Config == nil {
+		t.Fatal("config is nil")
+	}
+	if view.Config.TestedDigest != "" || !view.Config.TestedAt.IsZero() {
+		t.Fatalf("missing row must degrade to zero facts: %+v", view.Config)
+	}
+}
+
+// TestTestConnection_RecordsVerdictOnOK proves a successful round-trip stamps
+// the location row with the probe digest and instant through the record port.
+func TestTestConnection_RecordsVerdictOnOK(t *testing.T) {
+	ctx := context.Background()
+	settings := &fakeSettings{rows: map[string][]api.UserOSSSetting{
+		"usr-1": {{ID: "s1", UserID: "usr-1", Version: 1, Provider: api.UserOSSProviderAliyun, Enabled: true, LocationID: "loc-user", CredentialsEnc: "enc:v1:token"}},
+	}}
+	locations := &fakeLocations{userByID: map[string]api.LocationSnapshot{"loc-user": {LocationID: "loc-user", Provider: api.UserOSSProviderAliyun, Bucket: "media", Endpoint: "https://oss.example.com", Credentials: "enc:v1:token"}}}
+	m := newTestModule(t, settings, locations, &fakeResolver{objects: &fakeObjects{verifyOK: true}}, &fakeCodec{}, true)
+
+	result, err := m.TestConnection(ctx, "usr-1")
+	if err != nil {
+		t.Fatalf("test: %v", err)
+	}
+	if !result.OK || result.Reason != api.StorageProbeOK || result.Digest != "digest" {
+		t.Fatalf("result = %+v", result)
+	}
+	if len(locations.recordedTests) != 1 {
+		t.Fatalf("record calls = %d, want 1", len(locations.recordedTests))
+	}
+	rec := locations.recordedTests[0]
+	if rec.LocationID != "loc-user" || rec.TestedDigest != "digest" || rec.TestedAt.IsZero() {
+		t.Fatalf("record request = %+v", rec)
+	}
+}
+
+// TestTestConnection_MismatchDoesNotRecord proves a read-back mismatch leaves
+// any previously stored digest/instant on the row untouched.
+func TestTestConnection_MismatchDoesNotRecord(t *testing.T) {
+	ctx := context.Background()
+	settings := &fakeSettings{rows: map[string][]api.UserOSSSetting{
+		"usr-1": {{ID: "s1", UserID: "usr-1", Version: 1, Provider: api.UserOSSProviderAliyun, Enabled: true, LocationID: "loc-user", CredentialsEnc: "enc:v1:token"}},
+	}}
+	locations := &fakeLocations{userByID: map[string]api.LocationSnapshot{"loc-user": {LocationID: "loc-user", Provider: api.UserOSSProviderAliyun, Bucket: "media", Endpoint: "https://oss.example.com", Credentials: "enc:v1:token"}}}
+	m := newTestModule(t, settings, locations, &fakeResolver{objects: &fakeObjects{verifyOK: false}}, &fakeCodec{}, true)
+
+	result, err := m.TestConnection(ctx, "usr-1")
+	if err != nil {
+		t.Fatalf("test: %v", err)
+	}
+	if result.OK || result.Reason != api.StorageProbeReadBackMismatch {
+		t.Fatalf("result = %+v", result)
+	}
+	if len(locations.recordedTests) != 0 {
+		t.Fatalf("mismatch must not record a verdict: %+v", locations.recordedTests)
+	}
+}
+
+// TestTestConnection_VerifyErrorDoesNotRecord proves a backing-store probe
+// failure surfaces as an error and never writes a test verdict.
+func TestTestConnection_VerifyErrorDoesNotRecord(t *testing.T) {
+	ctx := context.Background()
+	probeErr := api.ErrStorageConnectionFailed
+	settings := &fakeSettings{rows: map[string][]api.UserOSSSetting{
+		"usr-1": {{ID: "s1", UserID: "usr-1", Version: 1, Provider: api.UserOSSProviderAliyun, Enabled: true, LocationID: "loc-user", CredentialsEnc: "enc:v1:token"}},
+	}}
+	locations := &fakeLocations{userByID: map[string]api.LocationSnapshot{"loc-user": {LocationID: "loc-user", Provider: api.UserOSSProviderAliyun, Bucket: "media", Endpoint: "https://oss.example.com", Credentials: "enc:v1:token"}}}
+	m := newTestModule(t, settings, locations, &fakeResolver{objects: &fakeObjects{verifyErr: probeErr}}, &fakeCodec{}, true)
+
+	if _, err := m.TestConnection(ctx, "usr-1"); !errors.Is(err, probeErr) {
+		t.Fatalf("test = %v, want %v", err, probeErr)
+	}
+	if len(locations.recordedTests) != 0 {
+		t.Fatalf("probe failure must not record a verdict: %+v", locations.recordedTests)
 	}
 }

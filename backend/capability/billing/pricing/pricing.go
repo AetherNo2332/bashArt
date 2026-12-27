@@ -58,7 +58,7 @@ func New(deps Deps) (*T, error) { return &T{}, nil }
 // Quote is the single pricing entry: it dispatches on the request capability
 // and billing mode to the token (text/video), fixed or per_second formula. The
 // returned BillingMode is canonical ("token", "fixed" or "per_second").
-func (t *T) Quote(req api.QuoteRequest) (api.Quote, error) {
+func (t *T) Quote(req api.QuoteRequest) (api.BillingQuote, error) {
 	return internal.Quote(req)
 }
 

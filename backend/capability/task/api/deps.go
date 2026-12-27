@@ -9,12 +9,12 @@ import (
 	"bashart/backend/foundation/tx"
 )
 
-// authorizer is the TargetAuthorizer + control Grant seam. Assembly adapts the
+// authorizer is the TargetAuthorizer + control TaskControlGrant seam. Assembly adapts the
 // identity capability into it; the task capability never reimplements owner
 // checks or grant signing. It is reachable through Deps.Authorizer (the api
 // export budget is full at 40 names).
 type authorizer interface {
-	Authorize(ctx context.Context, principal Principal, taskID string, target Target, consumerKind, workbenchKind, capability string) (Grant, error)
+	Authorize(ctx context.Context, principal Principal, taskID string, target Target, consumerKind, workbenchKind, capability string) (TaskControlGrant, error)
 }
 
 // cancelAuthorizer verifies that the acting principal still owns the task
@@ -66,7 +66,7 @@ type RecoveryDecision interface {
 // the produced media for the task back into object storage and register the
 // resulting resources. Storage location, size and format rules stay in assets.
 type MediaSalvage interface {
-	Salvage(ctx context.Context, req SalvageRequest) (SalvageResult, error)
+	Salvage(ctx context.Context, req TaskSalvageRequest) (SalvageResult, error)
 }
 
 // UpstreamQuery is the narrow provider read seam the administrator
@@ -181,7 +181,7 @@ type Store interface {
 	// failed/canceled rows; moved is false when a concurrent recovery or worker
 	// claimed the task first. then runs inside the same transaction (audit
 	// write).
-	CompleteRecovered(ctx context.Context, taskID, actor string, resource Resource, now time.Time, then func(tx.Tx) error) (bool, error)
+	CompleteRecovered(ctx context.Context, taskID, actor string, resource TaskResource, now time.Time, then func(tx.Tx) error) (bool, error)
 	// ClaimRecovery takes the administrator query-upstream recovery lease on a
 	// failed task. The guarded UPDATE migrates only failed rows whose previous
 	// recovery lease is free or expired; claimed is false when a concurrent

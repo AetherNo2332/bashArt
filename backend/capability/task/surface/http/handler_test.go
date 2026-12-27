@@ -237,7 +237,7 @@ func TestListRouteForwardsSessionAndFilters(t *testing.T) {
 		Items: []api.TaskListItem{{
 			ID: "task-1", Type: "canvas_image", Capability: "image", ConsumerKind: "canvas",
 			TargetKind: "canvas", TargetID: "canvas-1", LogicalModelID: "model-1", Model: "mock-image",
-			Status: "failed", Stage: "failed", AuthorizedMicrocredits: 1000, Resources: []api.Resource{},
+			Status: "failed", Stage: "failed", AuthorizedMicrocredits: 1000, Resources: []api.TaskResource{},
 		}},
 		Total: 1, Page: 2, PageSize: 5,
 	}}
@@ -376,7 +376,7 @@ func TestDetailRouteReturnsOwnerSnapshot(t *testing.T) {
 		ID: "task-1", UserID: "user-1", Type: "canvas_image",
 		Execution: api.Execution{Status: "failed", Stage: "failed", Error: "upstream error"},
 		Billing:   api.Billing{OrderID: "order-1", Status: "reserved", Amount: 1000},
-		Resources: []api.Resource{{ID: "res-1", Kind: "image"}},
+		Resources: []api.TaskResource{{ID: "res-1", Kind: "image"}},
 	}}
 	handler := newTestHandler(t, fake, "user-1")
 	for _, path := range []string{"/api/tasks/task-1", "/api/tasks/task-1/"} {

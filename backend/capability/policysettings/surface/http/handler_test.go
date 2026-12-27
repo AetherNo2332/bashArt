@@ -50,11 +50,11 @@ func (f *fakeStore) Set(_ context.Context, actorID, key string, rawJSON json.Raw
 	return api.Setting{Key: key, Value: rawJSON, UpdatedBy: actorID, Revision: expectedRevision + 1}, nil
 }
 
-func (f *fakeStore) Snapshot(_ context.Context, _ []string) (api.Snapshot, error) {
+func (f *fakeStore) Snapshot(_ context.Context, _ []string) (api.PolicysettingsSnapshot, error) {
 	if f.snapErr != nil {
-		return api.Snapshot{}, f.snapErr
+		return api.PolicysettingsSnapshot{}, f.snapErr
 	}
-	return api.Snapshot{Values: map[string]json.RawMessage{}}, nil
+	return api.PolicysettingsSnapshot{Values: map[string]json.RawMessage{}}, nil
 }
 
 // allowAdmin is the authorization port for tests: the session is already

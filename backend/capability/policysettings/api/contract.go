@@ -28,7 +28,7 @@ type Store interface {
 	// revision is ErrRevisionConflict.
 	Set(ctx context.Context, actorID, key string, rawJSON json.RawMessage, expectedRevision int64) (Setting, error)
 	// Snapshot reads several keys in one round trip.
-	Snapshot(ctx context.Context, keys []string) (Snapshot, error)
+	Snapshot(ctx context.Context, keys []string) (PolicysettingsSnapshot, error)
 }
 
 // Setting is one system_settings row with its JSON left undecoded. Decoding is
@@ -44,11 +44,11 @@ type Setting struct {
 	Revision int64 `json:"revision"`
 }
 
-// Snapshot is the frozen multi-key read. Values holds the raw JSON of every
-// requested key that actually has a row; a requested key missing from Values is
-// a configuration hole, and the typed readers fail closed on it instead of
-// handing back a zero value (false / 0 / nil).
-type Snapshot struct {
+// PolicysettingsSnapshot is the frozen multi-key read. Values holds the raw JSON
+// of every requested key that actually has a row; a requested key missing from
+// Values is a configuration hole, and the typed readers fail closed on it instead
+// of handing back a zero value (false / 0 / nil).
+type PolicysettingsSnapshot struct {
 	Values map[string]json.RawMessage `json:"values"`
 }
 
@@ -312,6 +312,7 @@ type MaskedPlatformStorageConfig struct {
 // PlatformStorageRuntime is the composition-root view: the decrypted active
 // credentials, handed only to wiring. It never travels through generic JSON on
 // the admin read axis; the plaintext fields carry json:"-".
+// seam: policysettings / 装配期探针运行时接线视图（含明文凭证），不出 wire
 type PlatformStorageRuntime struct {
 	PlatformStorageConfig
 	AccessKeySecretPlain string `json:"-"`

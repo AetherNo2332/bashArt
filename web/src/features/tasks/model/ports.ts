@@ -56,6 +56,15 @@ export interface TaskListPage {
   hasNext: boolean
 }
 
+/** 一页运行日志（后端最新在前；`hasNext` 由已加载条数与服务端 total 比较得出）。 */
+export interface TaskLogPage {
+  items: TaskLogEntry[]
+  total: number
+  page: number
+  pageSize: number
+  hasNext: boolean
+}
+
 export interface TaskCancelRequest {
   reason?: string
 }
@@ -85,8 +94,8 @@ export interface TaskRetryGateResult {
 export interface TaskCatalogPort {
   list(filters: TaskFilters, page: TaskPageRequest, signal?: AbortSignal): Promise<TaskListPage>
   get(taskId: string, signal?: AbortSignal): Promise<TaskItem>
-  /** 运行日志第一页（后端最新在前，最多 100 条）；未接线时返回空数组，页面按 availability.logs 区分缺口。 */
-  logs(taskId: string, signal?: AbortSignal): Promise<TaskLogEntry[]>
+  /** 运行日志读页（后端最新在前，1..200 条/页）；未接线时返回空页，页面按 availability.logs 区分缺口。 */
+  logs(taskId: string, request?: TaskPageRequest, signal?: AbortSignal): Promise<TaskLogPage>
 }
 
 /** 任务写动作：重试授权门禁 / 取消 / 缺口动作（保持诚实拒绝或空结果）。 */

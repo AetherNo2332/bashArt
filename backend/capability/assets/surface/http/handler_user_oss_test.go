@@ -55,6 +55,8 @@ func TestUserOSS_GETReturnsMaskedConfigWithoutSecret(t *testing.T) {
 				LocationID:           "loc-1",
 				Version:              2,
 				CreatedAt:            time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC),
+				TestedAt:             time.Date(2026, 12, 26, 8, 30, 0, 0, time.UTC),
+				TestedDigest:         "abc123",
 			},
 			History: []api.UserOSSVersionMeta{
 				{Version: 2, Provider: api.UserOSSProviderAliyun, Enabled: true, LocationID: "loc-1"},
@@ -84,6 +86,9 @@ func TestUserOSS_GETReturnsMaskedConfigWithoutSecret(t *testing.T) {
 	if body.Settings.Config.Bucket != "my-bucket" || body.Settings.Config.LocationID != "loc-1" ||
 		!body.Settings.Config.CredentialConfigured || body.Settings.Config.Version != 2 {
 		t.Fatalf("config = %+v", body.Settings.Config)
+	}
+	if body.Settings.Config.TestedDigest != "abc123" || body.Settings.Config.TestedAt.IsZero() {
+		t.Fatalf("tested facts = %+v", body.Settings.Config)
 	}
 	if len(body.Settings.History) != 2 {
 		t.Fatalf("history = %+v", body.Settings.History)
@@ -140,7 +145,7 @@ func TestUserOSS_PUTPreservesBlankCredentials(t *testing.T) {
 
 func TestUserOSS_POSTRunsSavedConfigProbe(t *testing.T) {
 	fake := &fakeUserOSS{
-		testOut: api.UserOSSTestResult{OK: true, Reason: api.StorageProbeOK, Message: "connected"},
+		testOut: api.UserOSSTestResult{OK: true, Reason: api.StorageProbeOK, Message: "connected", Digest: "abc123", TestedAt: time.Date(2026, 12, 26, 8, 30, 0, 0, time.UTC)},
 	}
 	services := &libraryServices{fakeAdminServices: &fakeAdminServices{}}
 	services.ossUserOSS = fake
@@ -162,6 +167,9 @@ func TestUserOSS_POSTRunsSavedConfigProbe(t *testing.T) {
 	}
 	if !out.Probe.OK || out.Probe.Reason != api.StorageProbeOK {
 		t.Fatalf("probe = %+v", out.Probe)
+	}
+	if out.Probe.Digest != "abc123" || out.Probe.TestedAt.IsZero() {
+		t.Fatalf("probe digest/at = %+v", out.Probe)
 	}
 }
 

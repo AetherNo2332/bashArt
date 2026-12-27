@@ -163,7 +163,7 @@ func TestPlatform_CanvasSubmitAndWritebackSQLite(t *testing.T) {
 	// Completion → canvas TaskResult and applies one Surface=program command.
 	completion := taskapi.Completion{
 		Status: "succeeded", OwnerUserID: userID, BusinessRef: businessRef,
-		Resources: []taskapi.Resource{{ID: "asset-out-1", Kind: "image", Role: "output", Name: "generated"}},
+		Resources: []taskapi.TaskResource{{ID: "asset-out-1", Kind: "image", Role: "output", Name: "generated"}},
 	}
 	if rec := g.request(http.MethodGet, base, g.user.Token, ""); rec.Code != http.StatusOK {
 		t.Fatalf("pre-delivery view = %d %s", rec.Code, rec.Body.String())

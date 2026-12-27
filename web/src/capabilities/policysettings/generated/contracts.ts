@@ -8,7 +8,7 @@ export interface Setting {
   revision: number
 }
 
-export interface Snapshot {
+export interface PolicysettingsSnapshot {
   values: Record<string, unknown>
 }
 
@@ -50,35 +50,6 @@ export interface MaskedPlatformStorageConfig {
   revision: number
   updated_by?: string
   updated_at?: string
-}
-
-export interface ProviderCredentials {
-  access_key_id?: string
-  access_key_secret?: string
-  session_token?: string
-}
-
-export interface PlatformStorageRuntime {
-  driver?: string
-  bucket?: string
-  endpoint?: string
-  region?: string
-  path_prefix?: string
-  public_base_url?: string
-  cdn_base_url?: string
-  cdn_auth_mode?: string
-  require_cdn?: boolean
-  allow_private_proxy?: boolean
-  path_style?: boolean
-  s3_preset?: string
-  access_key_id?: string
-  access_key_secret?: string
-  session_token?: string
-  archived_credentials?: Record<string, ProviderCredentials>
-  tested_digest?: string
-  tested_at?: string
-  updated_at?: string
-  updated_by?: string
 }
 
 export interface PublicAppearance {

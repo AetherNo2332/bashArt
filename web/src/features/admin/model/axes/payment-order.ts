@@ -33,4 +33,5 @@ export interface PaymentOrderPorts {
   runPaymentReconciliation(day: string, provider?: string, signal?: AbortSignal): Promise<AdminPaymentReconcileResult>
   queryPaymentOrder(orderId: string, signal?: AbortSignal): Promise<AdminPaymentOrderResult>
   closePaymentOrder(orderId: string, signal?: AbortSignal): Promise<AdminPaymentOrderResult>
+  refundPaymentOrder(orderId: string, reason?: string, signal?: AbortSignal): Promise<AdminPaymentOrderResult>
 }

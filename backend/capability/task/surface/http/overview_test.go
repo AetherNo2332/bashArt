@@ -174,7 +174,7 @@ func TestOverviewQueueRoute_ForwardsPagedQuery(t *testing.T) {
 	fake := &fakeTasks{overviewQueue: api.TaskListPage{
 		Items: []api.TaskListItem{{
 			ID: "task-1", Status: "running", ConsumerKind: "canvas",
-			TargetKind: "canvas", TargetID: "canvas-1", Resources: []api.Resource{},
+			TargetKind: "canvas", TargetID: "canvas-1", Resources: []api.TaskResource{},
 		}},
 		Total: 2, Page: 2, PageSize: 5,
 	}}

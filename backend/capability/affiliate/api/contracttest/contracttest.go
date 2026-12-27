@@ -204,12 +204,12 @@ type memoryBonusLedger struct {
 	err      error
 }
 
-func (m *memoryBonusLedger) CreditBonus(_ context.Context, req api.BonusCreditRequest) (api.CreditResult, error) {
+func (m *memoryBonusLedger) CreditBonus(_ context.Context, req api.BonusCreditRequest) (api.BonusCreditResult, error) {
 	if m.err != nil {
-		return api.CreditResult{}, m.err
+		return api.BonusCreditResult{}, m.err
 	}
 	m.requests = append(m.requests, req)
-	return api.CreditResult{Applied: true}, nil
+	return api.BonusCreditResult{Applied: true}, nil
 }
 
 type memoryBonusStore struct {

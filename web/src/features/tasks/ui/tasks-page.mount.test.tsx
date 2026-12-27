@@ -6,6 +6,7 @@ import { makeTask } from '../model/fixtures'
 import {
   wiredTaskAxes,
   type TaskListPage,
+  type TaskLogPage,
   type TasksPorts,
 } from '../model/ports'
 import type { TaskItem } from '../model/types'
@@ -129,6 +130,7 @@ function page(items: TaskItem[], over: Partial<TaskListPage> = {}): TaskListPage
 function fakePorts(over: {
   list?: (filters: Parameters<TasksPorts['catalog']['list']>[0], page: Parameters<TasksPorts['catalog']['list']>[1]) => Promise<TaskListPage>
   snapshot?: (taskId: string) => Promise<TaskItem>
+  logs?: (taskId: string) => Promise<TaskLogPage>
   cancel?: (taskId: string) => ReturnType<TasksPorts['actions']['cancel']>
   retry?: (taskId: string) => ReturnType<TasksPorts['actions']['retry']>
   queryProvider?: (taskId: string) => ReturnType<TasksPorts['actions']['queryProvider']>
@@ -145,6 +147,7 @@ function fakePorts(over: {
     catalog: {
       ...base.catalog,
       list: over.list ?? (async () => page([])),
+      logs: over.logs ?? base.catalog.logs,
       get:
         over.snapshot ??
         (async (taskId: string) => {
@@ -335,6 +338,8 @@ describe('TasksPage 真实端口渲染', () => {
       expect(calls[0]).toEqual({ page: 1, pageSize: 20, status: 'all', keyword: '' })
       const text = m.host.textContent ?? ''
       expect(text).toContain('generate')
+      expect(text).toContain(m.zh['tasks.stats.total'])
+      expect(text).toContain(m.zh['tasks.stats.today'])
       expect(text).toContain(m.zh['tasks.status.failed'])
       expect(text).toContain(m.zh['tasks.status.cancelled'])
       // 目录名称补全：modelName 由 mock-image 替换为 Mock Image；canvasName 由 id 替换为 Campaign。
@@ -813,6 +818,52 @@ describe('TaskDetailModal 真实快照与诚实禁用', () => {
       const retry = findButton(dialog, m.zh['tasks.common.retry'])
       expect(retry?.disabled).toBe(true)
       expect(retry?.title).toBe('refunded work requires a new authorized submission')
+    } finally {
+      await m.unmount()
+    }
+  })
+
+  test('日志分页：加载更多追加下一页，无下一页时按钮消失；不轮询', async () => {
+    const logsCalls: number[] = []
+    const listTask = makeTask({ id: 'task-1', title: 'generate', status: 'running' })
+    const makeLog = (message: string) => ({
+      at: Date.parse('2026-01-05T00:01:00.000Z'),
+      level: 'info' as const,
+      message,
+    })
+    const ports = fakePorts({
+      list: async () => page([listTask]),
+      snapshot: async () =>
+        makeTask({ id: 'task-1', title: 'canvas_image', status: 'running', capability: '', operation: null }),
+      logs: async () => {
+        const pageNo = logsCalls.length + 1
+        logsCalls.push(pageNo)
+        if (pageNo === 1) {
+          return { items: [makeLog('log-1'), makeLog('log-2')], total: 3, page: 1, pageSize: 100, hasNext: true }
+        }
+        return { items: [makeLog('log-3')], total: 3, page: 2, pageSize: 100, hasNext: false }
+      },
+    })
+    const m = await mount(ports)
+    try {
+      await flush(m.act)
+      await m.act(async () => {
+        findButton(m.host, m.zh['tasks.row.details'])?.click()
+      })
+      await flush(m.act)
+      const dialog = dialogRoot()
+      expect(dialog.textContent).toContain('log-1')
+      expect(dialog.textContent).toContain('log-2')
+      expect(dialog.textContent).not.toContain('log-3')
+      const more = findButton(dialog, m.zh['tasks.detail.loadMoreLogs'])
+      expect(more?.disabled).toBe(false)
+      await m.act(async () => {
+        more?.click()
+      })
+      await flush(m.act)
+      expect(dialog.textContent).toContain('log-3')
+      expect(findButton(dialog, m.zh['tasks.detail.loadMoreLogs'])).toBeUndefined()
+      expect(logsCalls).toEqual([1, 2])
     } finally {
       await m.unmount()
     }

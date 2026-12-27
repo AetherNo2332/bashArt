@@ -237,6 +237,7 @@ listAffiliateCommissions: emptyPage,
     runPaymentReconciliation: async () => UNAVAILABLE_RECONCILE,
     queryPaymentOrder: async () => UNAVAILABLE_ORDER,
     closePaymentOrder: async () => UNAVAILABLE_ORDER,
+    refundPaymentOrder: async () => UNAVAILABLE_ORDER,
     // 支付渠道配置管理面未接通回退：读轴返回 null、写轴返回 unavailable，不造假配置或成功回执。
     listPaymentChannelCatalog: async () => null,
     listPaymentChannelConfigs: async () => null,

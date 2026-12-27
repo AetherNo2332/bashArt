@@ -50,7 +50,7 @@ import type { IdentityPolicyPorts, IdentityPolicyUnavailable } from './axes/iden
 import type { IdentityActivityPorts, IdentityActivityUnavailable } from './axes/identity-activity'
 import type { ModelDefaultsPorts, ModelDefaultsUnavailable } from './axes/model-default'
 import type { AssetsPolicyPorts, AssetsPolicyUnavailable } from './axes/assets-policy'
-import type { AnnouncementPorts } from './axes/announcement'
+import type { AnnouncementPorts, AdminAnnouncementQuery, AdminBannerQuery } from './axes/announcement'
 import type { AnalyticsPorts, AnalyticsUnavailable } from './axes/analytics'
 import type { SystemPerformancePorts, SystemPerformanceUnavailable } from './axes/system-performance'
 import type { FeedbackAdminPorts, FeedbackUnavailable } from './axes/feedback'
@@ -84,7 +84,7 @@ export type { IdentityPolicyPorts, IdentityPolicyUnavailable }
 export type { IdentityActivityPorts, IdentityActivityUnavailable }
 export type { ModelDefaultsPorts, ModelDefaultsUnavailable }
 export type { AssetsPolicyPorts, AssetsPolicyUnavailable }
-export type { AnnouncementPorts }
+export type { AnnouncementPorts, AdminAnnouncementQuery, AdminBannerQuery }
 export type { AnalyticsPorts, AnalyticsUnavailable }
 export type { SystemPerformancePorts, SystemPerformanceUnavailable }
 export type { FeedbackAdminPorts, FeedbackUnavailable }

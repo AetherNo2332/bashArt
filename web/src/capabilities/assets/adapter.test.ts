@@ -658,6 +658,8 @@ describe('capabilities/assets PR#40 资源列表 / 回收站 / 文件夹 / scope
         location_id: 'loc-1',
         version: 3,
         created_at: '2026-12-21T00:00:00Z',
+        tested_at: '',
+        tested_digest: '',
       },
       history: [
         {
@@ -721,6 +723,8 @@ describe('capabilities/assets PR#40 资源列表 / 回收站 / 文件夹 / scope
       location_id: 'loc-9',
       version: 4,
       created_at: '2026-12-22T00:00:00Z',
+      tested_at: '',
+      tested_digest: '',
     }
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { settings: stored }))
     const adapter = makeAdapter(fetchImpl)
@@ -738,6 +742,7 @@ describe('capabilities/assets PR#40 资源列表 / 回收站 / 文件夹 / scope
       message: '',
       reason: 'ok',
       tested_at: '2026-12-22T01:00:00Z',
+      digest: '',
     }
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { probe }))
     const adapter = makeAdapter(fetchImpl)

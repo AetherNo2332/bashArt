@@ -24,10 +24,10 @@ type CanvasCreated struct {
 	Revision int64  `json:"revision"`
 }
 
-// Snapshot 是 Store.Snapshot 的返回值：一块画布的一致读。
+// CanvasSnapshot 是 Store.Snapshot 的返回值：一块画布的一致读。
 // 它是行级中性形状——字符串路径 + json.RawMessage 值，不含节点语义。
 // seam: canvas/store / Store.Snapshot 一致读返回值，内部形状
-type Snapshot struct {
+type CanvasSnapshot struct {
 	Canvas CanvasRecord
 	// Nodes 含已软删的节点行（Deleted=true），由调用方决定如何用。
 	Nodes []NodeRecord

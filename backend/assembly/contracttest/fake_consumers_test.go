@@ -305,15 +305,15 @@ func TestFakeConsumer_OrderPriceSnapshotComplete(t *testing.T) {
 // importing the implementation.
 type quoterFake struct {
 	billingapi.Quoter
-	quote billingapi.Quote
+	quote billingapi.BillingQuote
 	err   error
 	req   *billingapi.QuoteRequest
 }
 
-func (f *quoterFake) Quote(_ context.Context, req billingapi.QuoteRequest) (billingapi.Quote, error) {
+func (f *quoterFake) Quote(_ context.Context, req billingapi.QuoteRequest) (billingapi.BillingQuote, error) {
 	f.req = &req
 	if f.err != nil {
-		return billingapi.Quote{}, f.err
+		return billingapi.BillingQuote{}, f.err
 	}
 	return f.quote, nil
 }
@@ -350,14 +350,14 @@ func (in taskQuoteInput) request() billingapi.QuoteRequest {
 // quoteTask asks the single billing quoter for the frozen price. A quoter
 // error stops the consumer: it has no amount to reserve and must not compute
 // one itself.
-func quoteTask(ctx context.Context, quoter billingapi.Quoter, in taskQuoteInput) (billingapi.Quote, error) {
+func quoteTask(ctx context.Context, quoter billingapi.Quoter, in taskQuoteInput) (billingapi.BillingQuote, error) {
 	return quoter.Quote(ctx, in.request())
 }
 
 // reserveRequestFromQuote projects a trusted Quote onto the reserve snapshot.
 // The canonical Quote.BillingMode ("fixed"/"per_second") is assigned directly:
 // there is no translation and no self-computed amount.
-func reserveRequestFromQuote(userID, idempotencyKey string, quote billingapi.Quote) billingapi.ReserveRequest {
+func reserveRequestFromQuote(userID, idempotencyKey string, quote billingapi.BillingQuote) billingapi.ReserveRequest {
 	return billingapi.ReserveRequest{
 		UserID:                   userID,
 		Capability:               quote.Capability,
@@ -386,7 +386,7 @@ func TestFakeConsumer_TaskQuoteImageFixedPerSecond(t *testing.T) {
 			UnitPriceMicrocredits: 250_000, MultiplierBPS: 9000,
 			PriceCurrency: "CNY", CurrencyRateMicrocredits: 140_000,
 		}
-		quoter := &quoterFake{quote: billingapi.Quote{
+		quoter := &quoterFake{quote: billingapi.BillingQuote{
 			Capability: "image", BillingMode: "fixed", Quantity: 3,
 			UnitPriceMicrocredits: credits(250_000), Microcredits: credits(675_000),
 			MultiplierBPS: 9000, PriceCurrency: "CNY", CurrencyRateMicrocredits: credits(140_000),
@@ -432,7 +432,7 @@ func TestFakeConsumer_TaskQuoteImageFixedPerSecond(t *testing.T) {
 		cases := []struct {
 			name string
 			in   taskQuoteInput
-			want billingapi.Quote
+			want billingapi.BillingQuote
 		}{
 			{
 				name: "video duration millis",
@@ -441,7 +441,7 @@ func TestFakeConsumer_TaskQuoteImageFixedPerSecond(t *testing.T) {
 					UnitPriceMicrocredits: 1000, MultiplierBPS: 9500,
 					PriceCurrency: "USD", CurrencyRateMicrocredits: 700_000,
 				},
-				want: billingapi.Quote{
+				want: billingapi.BillingQuote{
 					Capability: "video", BillingMode: "per_second", Quantity: 3,
 					UnitPriceMicrocredits: credits(1000), Microcredits: credits(2850), MultiplierBPS: 9500,
 					PriceCurrency: "USD", CurrencyRateMicrocredits: credits(700_000),
@@ -454,7 +454,7 @@ func TestFakeConsumer_TaskQuoteImageFixedPerSecond(t *testing.T) {
 					UnitPriceMicrocredits: 500, MultiplierBPS: 10_000,
 					PriceCurrency: "CNY", CurrencyRateMicrocredits: 140_000,
 				},
-				want: billingapi.Quote{
+				want: billingapi.BillingQuote{
 					Capability: "audio", BillingMode: "per_second", Quantity: 4,
 					UnitPriceMicrocredits: credits(500), Microcredits: credits(2000), MultiplierBPS: 10_000,
 					PriceCurrency: "CNY", CurrencyRateMicrocredits: credits(140_000),

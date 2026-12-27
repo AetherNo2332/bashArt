@@ -42,6 +42,7 @@ import type {
   BillingAdminReadPort,
   BillingAdminWritePort,
   BillingSelfReadPort,
+  BillingSelfWritePort,
 } from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入（如 `VITE_API_BASE ?? '/api'`），fetch 实现可伪造。 */
@@ -50,14 +51,15 @@ export interface BillingAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合管理员读轴、账户余额读轴、订单读轴、成本/利润概览读轴、写轴与本人读轴；app 可按需取任一轴注入。 */
+/** 适配器聚合管理员读轴、账户余额读轴、订单读轴、成本/利润概览读轴、写轴与本人读写轴；app 可按需取任一轴注入。 */
 export interface BillingAdapter
   extends BillingAdminReadPort,
     BillingAdminAccountsPort,
     BillingAdminOrderReadPort,
     BillingAdminMetricsPort,
     BillingAdminWritePort,
-    BillingSelfReadPort {}
+    BillingSelfReadPort,
+    BillingSelfWritePort {}
 
 /** wire code + HTTP status → 分类 kind；未知归 unknown，原始 code 保留。 */
 function classify(code: string, status: number, message: string): BillingError {
@@ -274,6 +276,22 @@ export function createBillingAdapter(deps: BillingAdapterDeps): BillingAdapter {
     )
   }
 
+  async function redeem(code: string, signal?: AbortSignal): Promise<WalletAccount> {
+    const envelope = await requestJson<{ account?: WalletAccount }>(
+      joinUrl(baseUrl, '/billing/redeem'),
+      {
+        method: 'POST',
+        credentials: 'include',
+        signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      },
+      fetchImpl,
+    )
+    if (!envelope.account) throw normalize(new Error('billing account envelope missing'))
+    return envelope.account
+  }
+
   async function disableBatch(
     batchId: string,
     note?: string,
@@ -419,5 +437,6 @@ export function createBillingAdapter(deps: BillingAdapterDeps): BillingAdapter {
     disableCode: (codeId, note, signal) => run(() => disableCode(codeId, note, signal)),
     account: (signal) => run(() => account(signal)),
     ledger: (query, signal) => run(() => ledger(query, signal)),
+    redeem: (code, signal) => run(() => redeem(code, signal)),
   }
 }

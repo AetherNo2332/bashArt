@@ -7,12 +7,12 @@ import "bashart/backend/capability/observability/api"
 // contract, never on the subpackage packages.
 
 type (
-	Snapshot        = api.Snapshot
-	ProcessSnapshot = api.ProcessSnapshot
-	ProcessRuntime  = api.ProcessRuntime
-	BuildSummary    = api.BuildSummary
-	DatabaseStats   = api.DatabaseStats
-	RedisStats      = api.RedisStats
-	RedisPoolStats  = api.RedisPoolStats
-	Status          = api.Status
+	ObservabilitySnapshot = api.ObservabilitySnapshot
+	ProcessSnapshot       = api.ProcessSnapshot
+	ProcessRuntime        = api.ProcessRuntime
+	BuildSummary          = api.BuildSummary
+	DatabaseStats         = api.DatabaseStats
+	RedisStats            = api.RedisStats
+	RedisPoolStats        = api.RedisPoolStats
+	Status                = api.Status
 )

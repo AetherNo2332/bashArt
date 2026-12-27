@@ -17,7 +17,7 @@
 
 import type {
   AdminStorageOverview as StorageQuotaOverviewWireGen,
-  Grant as StorageQuotaGrantWireGen,
+  StorageGrant as StorageQuotaGrantWireGen,
   QuotaStatus as StorageQuotaStatusWireGen,
 } from './generated/contracts'
 

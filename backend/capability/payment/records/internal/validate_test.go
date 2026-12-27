@@ -8,17 +8,17 @@ import (
 )
 
 func TestNormalizeOrderQuery_DefaultsAndBounds(t *testing.T) {
-	query, err := NormalizeOrderQuery(api.OrderQuery{})
+	query, err := NormalizeOrderQuery(api.PaymentOrderQuery{})
 	if err != nil {
 		t.Fatalf("normalize: %v", err)
 	}
 	if query.TimeField != "created" || query.Page != 1 || query.PageSize != api.DefaultPageSize {
 		t.Fatalf("query = %+v", query)
 	}
-	if _, err := NormalizeOrderQuery(api.OrderQuery{PageSize: api.MaxPageSize + 1}); !errors.Is(err, api.ErrInvalidRequest) {
+	if _, err := NormalizeOrderQuery(api.PaymentOrderQuery{PageSize: api.MaxPageSize + 1}); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("oversize page size err = %v", err)
 	}
-	if _, err := NormalizeOrderQuery(api.OrderQuery{TimeField: "unknown"}); !errors.Is(err, api.ErrInvalidRequest) {
+	if _, err := NormalizeOrderQuery(api.PaymentOrderQuery{TimeField: "unknown"}); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("unknown time field err = %v", err)
 	}
 }
@@ -38,7 +38,7 @@ func TestNormalizeRange_RejectsBadDates(t *testing.T) {
 // normalizer reuses every list filter but never validates or forwards page /
 // page_size: an out-of-range page pair is ignored instead of rejected.
 func TestNormalizeOrderExport_IgnoresPaginationAndKeepsFilters(t *testing.T) {
-	query, err := NormalizeOrderExport(api.OrderQuery{
+	query, err := NormalizeOrderExport(api.PaymentOrderQuery{
 		Status: " paid ", Keyword: " k ", Provider: " testpay ", TimeField: " credited ",
 		From: "2026-12-01", To: "2026-12-18", Page: -7, PageSize: 99999,
 	})
@@ -52,11 +52,11 @@ func TestNormalizeOrderExport_IgnoresPaginationAndKeepsFilters(t *testing.T) {
 	if query.Page != 0 || query.PageSize != 0 {
 		t.Fatalf("export kept pagination: page=%d pageSize=%d, want 0/0", query.Page, query.PageSize)
 	}
-	defaulted, err := NormalizeOrderExport(api.OrderQuery{})
+	defaulted, err := NormalizeOrderExport(api.PaymentOrderQuery{})
 	if err != nil || defaulted.TimeField != "created" || defaulted.Page != 0 || defaulted.PageSize != 0 {
 		t.Fatalf("defaulted export = %+v err=%v", defaulted, err)
 	}
-	for name, bad := range map[string]api.OrderQuery{
+	for name, bad := range map[string]api.PaymentOrderQuery{
 		"time field": {TimeField: "updated"},
 		"from date":  {From: "2026/12/01"},
 		"to date":    {To: "2026-02-30"},
@@ -67,7 +67,7 @@ func TestNormalizeOrderExport_IgnoresPaginationAndKeepsFilters(t *testing.T) {
 		}
 	}
 	// The paginated list query still rejects out-of-range pagination.
-	if _, err := NormalizeOrderQuery(api.OrderQuery{PageSize: api.MaxPageSize + 1}); !errors.Is(err, api.ErrInvalidRequest) {
+	if _, err := NormalizeOrderQuery(api.PaymentOrderQuery{PageSize: api.MaxPageSize + 1}); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("list oversize page err = %v, want ErrInvalidRequest", err)
 	}
 }

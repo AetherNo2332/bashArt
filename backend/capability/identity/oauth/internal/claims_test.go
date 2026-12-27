@@ -12,7 +12,7 @@ import (
 // configured claim path walks a nested JSON object by dot-separated segments,
 // and the five fields resolve against those paths before the static fallbacks.
 func TestExtractProfile_ConfiguredPathsResolveDotNesting(t *testing.T) {
-	provider := api.Provider{
+	provider := api.OAuthProvider{
 		SubjectField:     "profile.uid",
 		UsernameField:    "profile.login",
 		DisplayNameField: "profile.display.name",
@@ -81,7 +81,7 @@ func TestExtractProfile_StaticFallbackChains(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			profile := extractProfile(api.Provider{}, tc.claims)
+			profile := extractProfile(api.OAuthProvider{}, tc.claims)
 			if profile.Subject != tc.subject || profile.Username != tc.username ||
 				profile.DisplayName != tc.display || profile.Email != tc.email ||
 				profile.AvatarURL != tc.avatar {
@@ -135,12 +135,12 @@ func TestValidateProvider_LoopbackRedirectExempt(t *testing.T) {
 
 	rejected := []struct {
 		label string
-		mutate func(*api.Provider)
+		mutate func(*api.OAuthProvider)
 	}{
-		{"redirect_non_loopback_http", func(p *api.Provider) { p.RedirectURL = "http://app.example.com/callback" }},
-		{"authorize_loopback_http", func(p *api.Provider) { p.AuthorizeURL = "http://127.0.0.1:8080/authorize" }},
-		{"token_loopback_http", func(p *api.Provider) { p.TokenURL = "http://localhost:8080/token" }},
-		{"userinfo_loopback_http", func(p *api.Provider) { p.UserInfoURL = "http://[::1]:8080/userinfo" }},
+		{"redirect_non_loopback_http", func(p *api.OAuthProvider) { p.RedirectURL = "http://app.example.com/callback" }},
+		{"authorize_loopback_http", func(p *api.OAuthProvider) { p.AuthorizeURL = "http://127.0.0.1:8080/authorize" }},
+		{"token_loopback_http", func(p *api.OAuthProvider) { p.TokenURL = "http://localhost:8080/token" }},
+		{"userinfo_loopback_http", func(p *api.OAuthProvider) { p.UserInfoURL = "http://[::1]:8080/userinfo" }},
 	}
 	for _, tc := range rejected {
 		p := provider()
@@ -177,7 +177,7 @@ func TestNormalizeScopes(t *testing.T) {
 // TestNormalizeProviders_NormalizesScopes drives the config read/write path:
 // the scope list is normalized when the provider table is normalized.
 func TestNormalizeProviders_NormalizesScopes(t *testing.T) {
-	rows := NormalizeProviders([]api.Provider{{
+	rows := NormalizeProviders([]api.OAuthProvider{{
 		Name: "oidc", Scopes: " openid,email, openid ",
 	}})
 	if len(rows) != 1 || rows[0].Scopes != "openid email" {

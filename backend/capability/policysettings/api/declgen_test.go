@@ -88,13 +88,11 @@ func TestPolicysettingsContractsMappingShapes(t *testing.T) {
 
 	for _, present := range []string{
 		"export interface Setting {",
-		"export interface Snapshot {",
+		"export interface PolicysettingsSnapshot {",
 		"export interface KeyDescriptor {",
 		"export interface PublicAppearance {",
 		"export interface MaskedPlatformStorageConfig {",
 		"export interface PlatformStorageConfigInput {",
-		"export interface PlatformStorageRuntime {",
-		"export interface ProviderCredentials {",
 	} {
 		if !strings.Contains(got, present) {
 			t.Fatalf("artifact is missing %s:\n%s", present, got)
@@ -111,6 +109,8 @@ func TestPolicysettingsContractsMappingShapes(t *testing.T) {
 		"export interface RowRemover {",
 		"export interface CredentialCodec {",
 		"export interface PlatformStorageConfig {",
+		"export interface PlatformStorageRuntime {",
+		"export interface ProviderCredentials {",
 	} {
 		if strings.Contains(got, forbidden) {
 			t.Fatalf("artifact must not expose %s:\n%s", forbidden, got)

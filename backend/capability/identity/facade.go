@@ -35,8 +35,8 @@ type (
 	PublicAuthUser = api.PublicAuthUser
 	Profile        = api.Profile
 
-	PolicyAdmin    = api.PolicyAdmin
-	IdentityPolicy = api.IdentityPolicy
+	IdentityPolicyAdmin = api.IdentityPolicyAdmin
+	IdentityPolicy     = api.IdentityPolicy
 
 	ActivityMetricsReader     = api.ActivityMetricsReader
 	UserActivityQuery         = api.UserActivityQuery

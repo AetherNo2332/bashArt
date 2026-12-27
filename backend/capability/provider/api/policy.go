@@ -28,11 +28,11 @@ type ProviderPolicy struct {
 	UpstreamRequestTimeoutSeconds int `json:"upstream_request_timeout_seconds"`
 }
 
-// PolicyAdmin owns the administrator read/write path for the provider
+// ProviderPolicyAdmin owns the administrator read/write path for the provider
 // outbound policy document. Reads return the policy plus its revision; writes
 // are CAS: a stale expected revision fails with the injected store's conflict
 // error, an out-of-range document is ErrInvalidPolicy.
-type PolicyAdmin interface {
+type ProviderPolicyAdmin interface {
 	// GetPolicy reads the current policy document and its revision.
 	GetPolicy(ctx context.Context) (ProviderPolicy, int64, error)
 	// SavePolicy validates, normalizes and persists one policy document under

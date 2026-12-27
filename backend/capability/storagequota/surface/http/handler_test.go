@@ -15,9 +15,9 @@ import (
 
 type fakePorts struct {
 	status      api.QuotaStatus
-	grants      []api.Grant
+	grants      []api.StorageGrant
 	overview    api.AdminStorageOverview
-	issue       api.Grant
+	issue       api.StorageGrant
 	statusErr   error
 	grantsErr   error
 	overviewErr error
@@ -50,7 +50,7 @@ func (f *fakePorts) Status(_ context.Context, userID string) (api.QuotaStatus, e
 	return f.status, f.statusErr
 }
 
-func (f *fakePorts) ListMyGrants(_ context.Context, _ string) ([]api.Grant, error) {
+func (f *fakePorts) ListMyGrants(_ context.Context, _ string) ([]api.StorageGrant, error) {
 	return f.grants, f.grantsErr
 }
 
@@ -58,7 +58,7 @@ func (f *fakePorts) StorageOverview(_ context.Context, userID string) (api.Admin
 	return f.overview, f.overviewErr
 }
 
-func (f *fakePorts) IssueGrant(_ context.Context, req api.IssueGrantRequest) (api.Grant, error) {
+func (f *fakePorts) IssueGrant(_ context.Context, req api.IssueGrantRequest) (api.StorageGrant, error) {
 	f.lastReq = req
 	f.lastActor = req.CreatedBy
 	return f.issue, f.issueErr
@@ -120,7 +120,7 @@ func TestListMyGrants_RequiresCaller(t *testing.T) {
 }
 
 func TestListMyGrants_ProjectsLedger(t *testing.T) {
-	ports := &fakePorts{grants: []api.Grant{
+	ports := &fakePorts{grants: []api.StorageGrant{
 		{ID: "g1", UserID: "u1", Source: api.GrantSourceAdmin, Bytes: 5 << 30, CreatedBy: "admin", CreatedAt: time.Now()},
 	}}
 	h := newTestHandler(t, ports, allowUser, allowAdmin)
@@ -187,7 +187,7 @@ func TestOverview_ProjectsUsageAndGrants(t *testing.T) {
 		UserID: "u1", UsedBytes: 10, ReservedBytes: 2, EffectiveBytes: 100, BaseBytes: 20,
 		OverLimit: true, OverLimitSince: since, GraceExpired: true, ReadOnly: true,
 		PurchasedBytes: 80, NextExpiresAt: expiry,
-		Grants: []api.Grant{{ID: "g1", Bytes: 80, Source: api.GrantSourcePayment}},
+		Grants: []api.StorageGrant{{ID: "g1", Bytes: 80, Source: api.GrantSourcePayment}},
 	}}
 	h := newTestHandler(t, ports, allowUser, allowAdmin)
 	req := httptest.NewRequest(http.MethodGet, "/storage-quota/admin/users/u1/storage", nil)
@@ -218,7 +218,7 @@ func TestOverview_ProjectsUsageAndGrants(t *testing.T) {
 }
 
 func TestIssueGrant_CreatedByActorAndValidates(t *testing.T) {
-	ports := &fakePorts{issue: api.Grant{ID: "g-new", UserID: "u1", Bytes: 1 << 30}}
+	ports := &fakePorts{issue: api.StorageGrant{ID: "g-new", UserID: "u1", Bytes: 1 << 30}}
 	h := newTestHandler(t, ports, allowUser, allowAdmin)
 	body := `{"bytes": 1073741824, "duration_days": 30, "note": "welcome"}`
 	req := httptest.NewRequest(http.MethodPost, "/storage-quota/admin/users/u1/storage-grants", strings.NewReader(body))

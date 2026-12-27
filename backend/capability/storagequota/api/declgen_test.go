@@ -79,7 +79,7 @@ func TestStorageQuotaContractsMappingShapes(t *testing.T) {
 	got := string(artifact)
 
 	for _, present := range []string{
-		"export interface Grant {",
+		"export interface StorageGrant {",
 		"export interface QuotaStatus {",
 		"export interface AdminStorageOverview {",
 		"export interface PlanCapacity {",

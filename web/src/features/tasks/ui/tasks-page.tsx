@@ -15,6 +15,7 @@ import { TaskDetailModal } from './task-detail-modal'
 import { TaskGridCard } from './task-grid-card'
 import { TaskGroupHeader } from './task-group-header'
 import { TaskListRow } from './task-list-row'
+import { TaskStatsCards } from './task-stats-cards'
 import { MediaSyncModal } from './media-sync-modal'
 import { Toolbar } from './toolbar'
 
@@ -127,6 +128,8 @@ export function TasksPage({ ports: portsProp }: TasksPageProps) {
           )}
         </p>
       ) : null}
+
+      <TaskStatsCards stats={tasks.stats} />
 
       <Toolbar
         status={filters.status}
@@ -285,6 +288,9 @@ export function TasksPage({ ports: portsProp }: TasksPageProps) {
         task={detail.task}
         logs={detail.logs}
         logsAvailable={ports.availability.logs}
+        logsHasNext={detail.logsHasNext}
+        logsLoadingMore={detail.logsLoadingMore}
+        onLoadMoreLogs={detail.loadMoreLogs}
         loading={detail.loading}
         availability={ports.availability}
         busy={actions.busy}

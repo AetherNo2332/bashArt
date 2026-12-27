@@ -893,7 +893,7 @@ func (r *WorkerRuntime) completeResult(ctx context.Context, lease taskapi.Lease,
 	}
 	encoded, err := json.Marshal(struct {
 		Outputs   []protocolapi.MediaReference `json:"outputs"`
-		Resources []taskapi.Resource           `json:"resources"`
+		Resources []taskapi.TaskResource           `json:"resources"`
 	}{Outputs: outputs, Resources: resources})
 	if err != nil {
 		return r.failAfterProviderSuccess(ctx, lease, "provider result snapshot encode failed", true)
@@ -904,7 +904,7 @@ func (r *WorkerRuntime) completeResult(ctx context.Context, lease taskapi.Lease,
 	})
 }
 
-func (r *WorkerRuntime) persistMedia(ctx context.Context, lease taskapi.Lease, result *protocolapi.Result) ([]taskapi.Resource, []protocolapi.MediaReference, error) {
+func (r *WorkerRuntime) persistMedia(ctx context.Context, lease taskapi.Lease, result *protocolapi.Result) ([]taskapi.TaskResource, []protocolapi.MediaReference, error) {
 	type item struct {
 		kind  string
 		media protocolapi.MediaReference
@@ -919,7 +919,7 @@ func (r *WorkerRuntime) persistMedia(ctx context.Context, lease taskapi.Lease, r
 	for _, media := range result.Audios {
 		items = append(items, item{kind: "audio", media: media})
 	}
-	resources := make([]taskapi.Resource, 0, len(items))
+	resources := make([]taskapi.TaskResource, 0, len(items))
 	outputs := make([]protocolapi.MediaReference, 0, len(items))
 	for index, entry := range items {
 		body, extension, err := r.mediaBytes(ctx, entry.media)
@@ -934,7 +934,7 @@ func (r *WorkerRuntime) persistMedia(ctx context.Context, lease taskapi.Lease, r
 		if err != nil {
 			return nil, nil, err
 		}
-		resources = append(resources, taskapi.Resource{ID: resource.ID, Kind: entry.kind, Role: "output",
+		resources = append(resources, taskapi.TaskResource{ID: resource.ID, Kind: entry.kind, Role: "output",
 			Name: "output-" + strconv.Itoa(index) + extension})
 		output := entry.media
 		outputs = append(outputs, output)

@@ -165,7 +165,7 @@ func (f *fakeAdminServices) ListDeletionJobs(_ context.Context, filter api.JobFi
 	return f.deletionJobs, nil
 }
 
-// PolicyAdmin.
+// AssetsPolicyAdmin.
 
 func (f *fakeAdminServices) GetPolicy(_ context.Context) (api.AssetsPolicy, int64, error) {
 	if f.policyErr != nil {

@@ -29,6 +29,7 @@ import {
   type TaskKind,
   type TaskLogEntry,
   type TaskLogLevel,
+  type TaskLogPage,
   type TaskListPage,
   type TaskMedia,
   type TaskRetryGateResult,
@@ -42,8 +43,8 @@ import {
  * 真实接通的轴：
  * - `catalog.list` ← `GET /api/tasks`（owner-scoped 分页 + 精确筛选）；
  * - `catalog.get` ← `GET /api/tasks/{id}`（统一快照）；
- * - `catalog.logs` ← `GET /api/tasks/{id}/logs?page=1&page_size=100`（owner-scoped，最新在前；
- *   取第一页最多 100 条，不翻页）；
+ * - `catalog.logs` ← `GET /api/tasks/{id}/logs?page=&page_size=`（owner-scoped，最新在前；
+ *   按请求页读取，前端在详情内追加翻页）；
  * - `actions.queryProvider` ← `GET /api/tasks/{id}/provider-query`（**只读本地任务快照**里的
  *   provider_request_id / provider_cancel_status / 取消请求等事实，不向上游发请求、不改状态）；
  * - `actions.cancel` ← `POST /api/tasks/{id}/cancel`（可选 `{reason}`；回执区分已取消 / 已请求取消）；
@@ -56,7 +57,7 @@ import {
  * 诚实降级：
  * - `filters.status = 'active'` 后端不支持单值：分别以 `queued` / `running` 精确查询并合并当页；
  * - `filters.keyword` 后端不支持：不发送任何关键词参数，由 hook 仅对当前页本地过滤并提示；
- * - `catalog.logs` 只读第一页（最多 100 条）；超过部分当前不提供翻页；
+ * - `catalog.logs` 按请求页读取（最多 200 条/页）；详情内“加载更多”追加下一页；
  * - `actions.recoverMedia` / `exportDiagnostics` / `sync` 无端点：沿用 fallback
  *   的诚实拒绝 / 空态（availability 对应轴 false，UI 禁用并说明）；`available` 仅为真实接入的
  *   任务目录轴置 true，不会把缺口动作伪装成成功。
@@ -533,23 +534,30 @@ function mapLogLevel(raw: unknown): TaskLogLevel {
 }
 
 /**
- * 日志页 → 域日志条目。后端已按最新在前排序；空 message 或畸形条目跳过，
+ * 日志页 → 域日志页。后端已按最新在前排序；空 message 或畸形条目跳过，
  * 载荷 / id 等额外字段不属于域读模型（详情只展示时间 / 级别 / 消息）。
+ * `hasNext` 以已加载条数与服务端 total 比较得出；缺省字段按空页诚实降级。
  */
-function mapTaskLogs(page: TaskLogPageDTO | null | undefined): TaskLogEntry[] {
+function mapTaskLogs(page: TaskLogPageDTO | null | undefined): TaskLogPage {
   const rows: TaskLogEntryDTO[] = Array.isArray(page?.items) ? page.items : []
-  const out: TaskLogEntry[] = []
+  const items: TaskLogEntry[] = []
   for (const row of rows) {
     if (typeof row !== 'object' || row === null) continue
     const message = typeof row.message === 'string' ? row.message.trim() : ''
     if (message === '') continue
-    out.push({
+    items.push({
       at: parseTime(row.created_at),
       level: mapLogLevel(row.level),
       message,
     })
   }
-  return out
+  const total = typeof page?.total === 'number' && Number.isFinite(page.total) ? page.total : items.length
+  const pageNo = typeof page?.page === 'number' && Number.isFinite(page.page) ? page.page : 1
+  const pageSize =
+    typeof page?.page_size === 'number' && Number.isFinite(page.page_size)
+      ? page.page_size
+      : TASK_LOG_PAGE_SIZE
+  return { items, total, page: pageNo, pageSize, hasNext: items.length < total }
 }
 
 /**
@@ -778,10 +786,14 @@ export function createTasksCapabilityPorts(
       list,
       get: (taskId, signal) =>
         callPort(async () => mapSnapshot(await task.snapshot(taskId, signal))),
-      logs: (taskId, signal) =>
+      logs: (taskId, request, signal) =>
         callPort(async () =>
           mapTaskLogs(
-            await task.logs(taskId, { page: 1, page_size: TASK_LOG_PAGE_SIZE }, signal),
+            await task.logs(
+              taskId,
+              { page: request?.page ?? 1, page_size: request?.pageSize ?? TASK_LOG_PAGE_SIZE },
+              signal,
+            ),
           ),
         ),
     },

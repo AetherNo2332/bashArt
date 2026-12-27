@@ -35,7 +35,7 @@ func newActivityTestHandler(t *testing.T, spy *activitySpy, authorize func(conte
 		Avatars:        newFakeAvatars(),
 		PublicSettings: &fakeSettings{settings: defaultPublicSettings()},
 		Admin:          fakeAdmin{},
-		Policy:         fakePolicyAdmin{},
+		Policy:         fakeIdentityPolicyAdmin{},
 		Activity:       spy,
 		Authorize:      authorize,
 	})
@@ -192,7 +192,7 @@ func TestAdminActivity_UnwiredReaderIsUnavailable(t *testing.T) {
 		Avatars:        newFakeAvatars(),
 		PublicSettings: &fakeSettings{settings: defaultPublicSettings()},
 		Admin:          fakeAdmin{},
-		Policy:         fakePolicyAdmin{},
+		Policy:         fakeIdentityPolicyAdmin{},
 		Authorize:      allowAdmin,
 	})
 	if err != nil {

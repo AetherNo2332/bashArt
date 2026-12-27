@@ -80,8 +80,8 @@ func TestPaymentContractsMappingShapes(t *testing.T) {
 	got := string(artifact)
 
 	for _, present := range []string{
-		"export interface OrderQuery {",
-		"export interface OrderPage {",
+		"export interface PaymentOrderQuery {",
+		"export interface PaymentOrderPage {",
 		"export interface ReconciliationQuery {",
 		"export interface ReconciliationRun {",
 		"export interface ReconciliationPage {",

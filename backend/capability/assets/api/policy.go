@@ -53,10 +53,10 @@ type AssetsPolicy struct {
 	RecycleBinRetentionDays     *int `json:"recycle_bin_retention_days,omitempty"`
 }
 
-// PolicyAdmin is the administrator read/write contract of the assets runtime
+// AssetsPolicyAdmin is the administrator read/write contract of the assets runtime
 // policy document. Reads return the normalized document plus its revision;
 // writes validate ranges and persist under CAS.
-type PolicyAdmin interface {
+type AssetsPolicyAdmin interface {
 	GetPolicy(ctx context.Context) (AssetsPolicy, int64, error)
 	SavePolicy(ctx context.Context, actorID string, policy AssetsPolicy, expectedRevision int64) (int64, error)
 	ResetPolicy(ctx context.Context, actorID string, expectedRevision int64) (int64, error)

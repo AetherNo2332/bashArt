@@ -30,7 +30,7 @@ type grantStore interface {
 
 // ledgerPort credits one bonus grant into the billing ledger.
 type ledgerPort interface {
-	CreditBonus(ctx context.Context, req api.BonusCreditRequest) (api.CreditResult, error)
+	CreditBonus(ctx context.Context, req api.BonusCreditRequest) (api.BonusCreditResult, error)
 }
 
 // Deps is the bonus invariant's complete dependency statement. The Ledger and

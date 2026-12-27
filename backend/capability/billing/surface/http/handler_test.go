@@ -217,7 +217,7 @@ type fakeAdmin struct {
 	ledgerPage  api.LedgerPage
 	batchPage   api.RedeemBatchPage
 	codePage    api.RedeemCodePage
-	ordersPage  api.OrderPage
+	ordersPage  api.BillingOrderPage
 	err         error
 	calls       int
 }
@@ -247,7 +247,7 @@ func (f *fakeAdmin) GetRedeemCode(_ context.Context, codeID string) (api.RedeemC
 	return api.RedeemCode{}, f.err
 }
 
-func (f *fakeAdmin) ListBillingOrders(_ context.Context, query api.OrderQuery) (api.OrderPage, error) {
+func (f *fakeAdmin) ListBillingOrders(_ context.Context, query api.BillingOrderQuery) (api.BillingOrderPage, error) {
 	f.calls++
 	_ = query
 	return f.ordersPage, f.err
@@ -1397,7 +1397,7 @@ func TestBillingHTTP_ReserveForwardsPriceSnapshot(t *testing.T) {
 // as snake_case model_key/model_code/model_name, an order without a projection
 // sends explicit empty code/name, and the internal routing ids never leak.
 func TestBillingHTTP_AdminOrdersWiresModelProjectionSnakeCase(t *testing.T) {
-	admin := &fakeAdmin{ordersPage: api.OrderPage{
+	admin := &fakeAdmin{ordersPage: api.BillingOrderPage{
 		Total: 2, Page: 1, PageSize: 20,
 		Orders: []api.Order{
 			{ID: "o1", UserID: "u1", Capability: "text", Status: "reserved",

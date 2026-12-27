@@ -69,8 +69,8 @@ func sqliteDraft(taskID, orderID string, now time.Time, prompt string) api.Draft
 				ChargeLimitSet: true, ChargeLimitMicrocredits: 1000, MultiplierBPS: 10000,
 				PriceTierID: "tier-1", PriceTierVersion: 1, UserGroup: "default", PriceCurrency: "CNY",
 				CurrencyRateMicrocredits: 10000, UnitPriceMicrocredits: 1000}},
-		Grant: api.Grant{ID: "grant-1", ExpiresAt: now.Add(time.Hour), Subject: "user-1",
-			OwnerUserID: "user-1", Capabilities: []string{"write", "read"}},
+		Grant: api.TaskControlGrant{ID: "grant-1", ExpiresAt: now.Add(time.Hour), Subject: "user-1",
+			OwnerUserID: "user-1", Capabilities: []identity.Capability{"write", "read"}},
 		KeyHash: "keyhash-1", Fingerprint: "fp-" + prompt, Now: now,
 	}
 }

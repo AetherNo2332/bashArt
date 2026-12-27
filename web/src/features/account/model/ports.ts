@@ -89,6 +89,8 @@ export interface AccountPorts extends StorageUsagePort, StorageGrantsPort, UserO
   getWalletBalance(): Promise<WalletBalance | null>
   /** 钱包流水（按 limit/offset 分页）；未接入返回空数组。 */
   getWalletLedger(query: { limit: number; offset: number }): Promise<WalletLedgerEntry[]>
+  /** 自助兑换码核销；成功后由调用方刷新余额与流水读轴；失败返回分类化 kind 与后端 message。 */
+  redeemWalletCode(code: string): Promise<AccountWriteResult>
   /** 导出诊断包；未接入返回 null，页面禁用导出并提示缺口。 */
   exportDiagnostics(
     description: string,

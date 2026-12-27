@@ -67,7 +67,7 @@ func (s *Service) View(ctx context.Context, p api.Principal, canvasID, nodeID st
 }
 
 // Assemble 从一致快照装配提交视图（纯函数，便于窄测）。画布行必须属于快照自身作用域。
-func Assemble(snap api.Snapshot, nodeID string) (api.SubmissionView, error) {
+func Assemble(snap api.CanvasSnapshot, nodeID string) (api.SubmissionView, error) {
 	var target *api.NodeRecord
 	for i := range snap.Nodes {
 		if snap.Nodes[i].ID == nodeID {
@@ -158,7 +158,7 @@ func (s *Service) authorizeRead(ctx context.Context, p api.Principal, canvasID s
 	return nil
 }
 
-func fieldRows(snap api.Snapshot, nodeID string) map[string]api.FieldRecord {
+func fieldRows(snap api.CanvasSnapshot, nodeID string) map[string]api.FieldRecord {
 	out := make(map[string]api.FieldRecord)
 	for _, f := range snap.Fields {
 		if f.NodeID == nodeID {

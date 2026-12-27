@@ -34,6 +34,10 @@ export interface TaskDetailModalProps {
   logs: TaskLogEntry[]
   /** 日志读轴是否有后端端点（false → 显示缺口说明，不伪造日志）。 */
   logsAvailable: boolean
+  /** 日志是否还有下一页；true → 展示“加载更多”追加按钮。 */
+  logsHasNext: boolean
+  logsLoadingMore: boolean
+  onLoadMoreLogs: () => void
   loading: boolean
   availability: TaskAxisAvailability
   busy: boolean
@@ -100,6 +104,9 @@ export function TaskDetailModal(props: TaskDetailModalProps) {
     task,
     logs,
     logsAvailable,
+    logsHasNext,
+    logsLoadingMore,
+    onLoadMoreLogs,
     loading,
     availability,
     busy,
@@ -188,6 +195,9 @@ export function TaskDetailModal(props: TaskDetailModalProps) {
             logs={logs}
             loading={loading}
             logsAvailable={logsAvailable}
+            logsHasNext={logsHasNext}
+            logsLoadingMore={logsLoadingMore}
+            onLoadMoreLogs={onLoadMoreLogs}
             providerFacts={lastProviderQuery}
           />
 
@@ -277,12 +287,18 @@ function DetailBody({
   loading,
   logsAvailable,
   providerFacts,
+  logsHasNext,
+  logsLoadingMore,
+  onLoadMoreLogs,
 }: {
   task: TaskItem
   logs: TaskLogEntry[]
   loading: boolean
   logsAvailable: boolean
   providerFacts: Record<string, string> | null
+  logsHasNext: boolean
+  logsLoadingMore: boolean
+  onLoadMoreLogs: () => void
 }) {
   const t = useT()
   if (loading) {
@@ -343,15 +359,27 @@ function DetailBody({
               {t(logsAvailable ? 'tasks.detail.noLogs' : 'tasks.detail.logsUnavailable')}
             </p>
           ) : (
-            <ul className="flex flex-col gap-1 rounded-md bg-sunken p-3">
-              {logs.map((log, index) => (
-                <li key={index} className="flex items-center gap-2 text-caption">
-                  <span className="shrink-0 font-mono text-muted">{formatLogTime(log.at)}</span>
-                  <Tag tone={LOG_TONE[log.level]}>{log.level}</Tag>
-                  <span className="min-w-0 flex-1 truncate text-fg">{log.message}</span>
-                </li>
-              ))}
-            </ul>
+            <div className="flex flex-col gap-2">
+              <ul className="flex flex-col gap-1 rounded-md bg-sunken p-3">
+                {logs.map((log, index) => (
+                  <li key={index} className="flex items-center gap-2 text-caption">
+                    <span className="shrink-0 font-mono text-muted">{formatLogTime(log.at)}</span>
+                    <Tag tone={LOG_TONE[log.level]}>{log.level}</Tag>
+                    <span className="min-w-0 flex-1 truncate text-fg">{log.message}</span>
+                  </li>
+                ))}
+              </ul>
+              {logsHasNext ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={loading || logsLoadingMore}
+                  onClick={onLoadMoreLogs}
+                >
+                  {logsLoadingMore ? t('tasks.common.loading') : t('tasks.detail.loadMoreLogs')}
+                </Button>
+              ) : null}
+            </div>
           )}
         </section>
       </section>

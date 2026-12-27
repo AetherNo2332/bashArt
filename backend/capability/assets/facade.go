@@ -37,7 +37,7 @@ type (
 	MigrationJob        = api.MigrationJob
 	MigrationFilter     = api.MigrationFilter
 	MigrationPage       = api.MigrationPage
-	PolicyAdmin         = api.PolicyAdmin
+	AssetsPolicyAdmin   = api.AssetsPolicyAdmin
 	AssetsPolicy        = api.AssetsPolicy
 )
 

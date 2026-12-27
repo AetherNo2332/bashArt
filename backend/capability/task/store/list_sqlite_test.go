@@ -63,7 +63,7 @@ func TestSQLite_ListTasksIsOwnerScopedFilteredAndPaged(t *testing.T) {
 		t.Fatalf("claim c3 = %+v ok=%v err=%v", claim3.Task.TaskID, ok, err)
 	}
 	if err := s.FinishTask(ctx, "c3", "worker-2", claim3.Lease.Epoch, api.Completion{
-		Status: "succeeded", Resources: []api.Resource{{ID: "res-1", Kind: "image", Role: "output"}},
+		Status: "succeeded", Resources: []api.TaskResource{{ID: "res-1", Kind: "image", Role: "output"}},
 	}, base.Add(13*time.Second)); err != nil {
 		t.Fatalf("finish c3: %v", err)
 	}

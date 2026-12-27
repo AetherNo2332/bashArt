@@ -37,6 +37,11 @@ const COL_PROTOCOL: ConfigColumn = { key: 'protocol', labelKey: 'admin.column.pr
 const COL_CHANNEL: ConfigColumn = { key: 'channel', labelKey: 'admin.column.channel' }
 const COL_MODEL_SCOPE: ConfigColumn = { key: 'scope', labelKey: 'admin.column.scope' }
 const COL_ORDER: ConfigColumn = { key: 'order', labelKey: 'admin.column.order' }
+const COL_NOTICE_TYPE: ConfigColumn = { key: 'noticeType', labelKey: 'admin.column.noticeType', toneKey: 'badge' }
+const COL_LINK: ConfigColumn = { key: 'link', labelKey: 'admin.column.link' }
+const COL_SORT_ORDER: ConfigColumn = { key: 'sortOrder', labelKey: 'admin.column.sortOrder' }
+const COL_STARTS_AT: ConfigColumn = { key: 'startsAt', labelKey: 'admin.column.startsAt' }
+const COL_ENDS_AT: ConfigColumn = { key: 'endsAt', labelKey: 'admin.column.endsAt' }
 const COL_AMOUNT: ConfigColumn = { key: 'amount', labelKey: 'admin.column.amount' }
 const COL_CODE: ConfigColumn = { key: 'code', labelKey: 'admin.column.code' }
 const COL_CODE_SUFFIX: ConfigColumn = { key: 'codeSuffix', labelKey: 'admin.column.codeSuffix' }
@@ -503,7 +508,7 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.payments.title',
     descriptionKey: 'admin.config.payments.description',
     kind: 'list',
-    // 订单读轴、三条导出与查单 / 关单写面均已接通 payment 能力包，不再声明缺口。
+    // 订单读轴、三条导出与查单 / 关单 / 退款写面均已接通 payment 能力包，不再声明缺口。
     port: 'listPayments',
     columns: [COL_ORDER, COL_USER, COL_AMOUNT, COL_STATUS, COL_TIME],
     defaultPageSize: 20,
@@ -519,6 +524,14 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     rowActions: [
       { key: 'queryOrder', labelKey: 'admin.action.queryOrder', variant: 'outline', intent: 'queryPaymentOrder' },
       { key: 'closeOrder', labelKey: 'admin.action.closeOrder', variant: 'danger', intent: 'closePaymentOrder' },
+      {
+        key: 'refundOrder',
+        labelKey: 'admin.action.refund',
+        variant: 'danger',
+        intent: 'refundPaymentOrder',
+        // 仅可退款状态展示退款：已支付可发起、退款中可重试、已退款幂等回放；pending/closed/failed 不可退款。
+        showWhenStatus: ['paid', 'refunding', 'refunded'],
+      },
     ],
     actions: [
       {
@@ -994,6 +1007,26 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     kind: 'list',
     port: 'listAnnouncements',
     columns: [COL_TITLE, COL_STATUS, COL_TIME],
+    defaultPageSize: 20,
+    filters: [
+      {
+        key: 'keyword',
+        labelKey: 'admin.column.keyword',
+        kind: 'text',
+        paramKey: 'keyword',
+        placeholderKey: 'admin.logs.filter.keywordPlaceholder',
+      },
+      {
+        key: 'status',
+        labelKey: 'admin.column.status',
+        kind: 'select',
+        paramKey: 'status',
+        options: [
+          { value: 'active', labelKey: 'admin.status.active' },
+          { value: 'closed', labelKey: 'admin.status.closed' },
+        ],
+      },
+    ],
     actions: [
       { key: 'new', labelKey: 'admin.common.new', variant: 'default', intent: 'createAnnouncement' },
     ],
@@ -1016,7 +1049,27 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     descriptionKey: 'admin.config.banner-announcements.description',
     kind: 'list',
     port: 'listBannerAnnouncements',
-    columns: [COL_TITLE, COL_STATUS, COL_TIME],
+    columns: [COL_NOTICE_TYPE, COL_TITLE, COL_LINK, COL_SORT_ORDER, COL_STARTS_AT, COL_ENDS_AT, COL_STATUS, COL_TIME],
+    defaultPageSize: 20,
+    filters: [
+      {
+        key: 'keyword',
+        labelKey: 'admin.column.keyword',
+        kind: 'text',
+        paramKey: 'keyword',
+        placeholderKey: 'admin.logs.filter.keywordPlaceholder',
+      },
+      {
+        key: 'status',
+        labelKey: 'admin.column.status',
+        kind: 'select',
+        paramKey: 'status',
+        options: [
+          { value: 'active', labelKey: 'admin.status.active' },
+          { value: 'inactive', labelKey: 'admin.status.inactive' },
+        ],
+      },
+    ],
     actions: [
       { key: 'new', labelKey: 'admin.common.new', variant: 'default', intent: 'createBanner' },
     ],

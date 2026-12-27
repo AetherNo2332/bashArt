@@ -25,7 +25,7 @@ import type {
   Execution as ExecutionWire,
   Handle as HandleWire,
   ProviderQuery as ProviderQueryWire,
-  Resource as ResourceWire,
+  TaskResource as ResourceWire,
   RetryAuthorization as RetryAuthorizationWire,
   TaskListPage as TaskListPageWire,
   TaskListItem as TaskListItemWire,
@@ -75,7 +75,7 @@ export interface AdminTaskQueryDTO {
   page_size?: number
 }
 
-/** 任务产物资源（生成物 `Resource`；后端 `api.Resource`）。 */
+/** 任务产物资源（生成物 `TaskResource`；后端 `api.TaskResource`）。 */
 export type TaskResourceDTO = ResourceWire
 
 /** 列表行（生成物 `TaskListItem`）：不含 title / prompt / 日志 / 结算投影。 */

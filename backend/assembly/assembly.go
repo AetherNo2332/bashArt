@@ -104,7 +104,7 @@ type StorageTuning struct {
 // table, the authorization scope allowlist, the rotating HMAC key set and the
 // hardened HTTP egress. Secrets are injected, never read inside the capability.
 type IdentityDeps struct {
-	Providers         []identityapi.Provider
+	Providers         []identityapi.OAuthProvider
 	Scopes            []string
 	GrantKeys         [][]byte
 	AcceptedGrantKeys [][]byte

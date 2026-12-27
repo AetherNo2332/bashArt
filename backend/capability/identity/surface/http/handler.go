@@ -69,7 +69,7 @@ type Deps struct {
 	// Policy is the administrator read/write port of the identity rate-limit
 	// policy document. Required for the /identity/admin/policy routes; a missing
 	// port fails wiring.
-	Policy api.PolicyAdmin
+	Policy api.IdentityPolicyAdmin
 	// Activity is the administrator read-only login-activity metrics port.
 	// Optional for wiring: when nil the /identity/admin/activity endpoint
 	// answers 503 rather than fabricating an empty projection.
@@ -95,7 +95,7 @@ type Handler struct {
 	avatars        AvatarStore
 	settingsSource PublicSettingsSource
 	admin          api.AdminDirectory
-	policy         api.PolicyAdmin
+	policy         api.IdentityPolicyAdmin
 	activity       api.ActivityMetricsReader
 	overview       api.UserOverviewReader
 	authorize      func(ctx context.Context, r *http.Request) (string, error)

@@ -81,7 +81,7 @@ type Payments interface {
 	MarkNotificationProcessed(ctx context.Context, provider, eventID string) error
 	// ListOrders returns one page of payment orders matching the normalized
 	// administrator query.
-	ListOrders(ctx context.Context, query OrderQuery) (OrderPage, error)
+	ListOrders(ctx context.Context, query PaymentOrderQuery) (PaymentOrderPage, error)
 	// ListReconciliations returns one page of reconciliation runs matching the
 	// normalized administrator query.
 	ListReconciliations(ctx context.Context, query ReconciliationQuery) (ReconciliationPage, error)
@@ -94,7 +94,7 @@ type Payments interface {
 	// ExportOrders returns at most limit matching orders for CSV export,
 	// ordered like the paged list. The records facade asks for MaxExportRows+1
 	// rows so one extra row detects an over-cap export.
-	ExportOrders(ctx context.Context, query OrderQuery, limit int) ([]PaymentOrder, error)
+	ExportOrders(ctx context.Context, query PaymentOrderQuery, limit int) ([]PaymentOrder, error)
 	// ExportReconciliations returns at most limit matching runs for CSV export.
 	ExportReconciliations(ctx context.Context, query ReconciliationQuery, limit int) ([]ReconciliationRun, error)
 	// ExportReconciliationItems returns at most limit matching item rows for CSV

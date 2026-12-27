@@ -60,6 +60,9 @@ export function createUnavailableAccountPorts(): AccountPorts {
       async getWalletLedger() {
         return []
       },
+      async redeemWalletCode() {
+        return { ok: false, kind: 'unavailable', message: '' }
+      },
       async getStorageUsage() {
         return null
       },

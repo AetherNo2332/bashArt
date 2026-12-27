@@ -47,7 +47,7 @@ export interface Billing {
   refunded: number
 }
 
-export interface Resource {
+export interface TaskResource {
   id: string
   kind: string
   role?: string
@@ -72,7 +72,7 @@ export interface TaskSnapshot {
   business_ref?: string
   execution: Execution
   billing: Billing
-  resources: Resource[]
+  resources: TaskResource[]
   actions: Action[]
   result?: unknown
   created_at: string
@@ -115,7 +115,7 @@ export interface TaskListItem {
   cancel_requested?: boolean
   provider_cancel_status?: string
   authorized_microcredits?: number
-  resources: Resource[]
+  resources: TaskResource[]
   created_at: string
   updated_at: string
   completed_at?: string
@@ -187,7 +187,7 @@ export interface MediaRecoverURLResult {
   order_id?: string
   status: string
   replayed: boolean
-  resource?: Resource
+  resource?: TaskResource
 }
 
 export interface MediaQueryUpstreamRequest {
@@ -205,7 +205,7 @@ export interface MediaQueryUpstreamResult {
   task_status: string
   recovered: boolean
   replayed: boolean
-  resource?: Resource
+  resource?: TaskResource
 }
 
 export interface TaskLogQuery {

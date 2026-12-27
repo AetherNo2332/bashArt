@@ -57,7 +57,7 @@ export interface OrderMetricsResult {
   model_groups: OrderMetricsModelGroup[]
 }
 
-export interface OrderQuery {
+export interface BillingOrderQuery {
   user_id?: string
   capability?: string
   status?: string
@@ -126,7 +126,7 @@ export interface Order {
   cost_microcredits: number | null
 }
 
-export interface OrderPage {
+export interface BillingOrderPage {
   orders: Order[]
   total: number
   page: number

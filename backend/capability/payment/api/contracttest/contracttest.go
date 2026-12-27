@@ -614,7 +614,7 @@ func (m *Memory) MarkNotificationProcessed(_ context.Context, provider, eventID 
 
 // matchingOrders mirrors the store filters over the in-memory rows: exact
 // status / provider, literal keyword substring, time_field range, newest first.
-func (m *Memory) matchingOrders(query api.OrderQuery) ([]api.PaymentOrder, error) {
+func (m *Memory) matchingOrders(query api.PaymentOrderQuery) ([]api.PaymentOrder, error) {
 	field := query.TimeField
 	if field == "" {
 		field = "created"
@@ -673,14 +673,14 @@ func (m *Memory) matchingOrders(query api.OrderQuery) ([]api.PaymentOrder, error
 }
 
 // ListOrders mirrors the store filters over the in-memory rows.
-func (m *Memory) ListOrders(_ context.Context, query api.OrderQuery) (api.OrderPage, error) {
+func (m *Memory) ListOrders(_ context.Context, query api.PaymentOrderQuery) (api.PaymentOrderPage, error) {
 	page, pageSize, err := memoryPagination(query.Page, query.PageSize)
 	if err != nil {
-		return api.OrderPage{}, err
+		return api.PaymentOrderPage{}, err
 	}
 	matched, err := m.matchingOrders(query)
 	if err != nil {
-		return api.OrderPage{}, err
+		return api.PaymentOrderPage{}, err
 	}
 	total := int64(len(matched))
 	start := (page - 1) * pageSize
@@ -691,7 +691,7 @@ func (m *Memory) ListOrders(_ context.Context, query api.OrderQuery) (api.OrderP
 	if end > len(matched) {
 		end = len(matched)
 	}
-	return api.OrderPage{Orders: append([]api.PaymentOrder(nil), matched[start:end]...), Total: total, Page: page, PageSize: pageSize}, nil
+	return api.PaymentOrderPage{Orders: append([]api.PaymentOrder(nil), matched[start:end]...), Total: total, Page: page, PageSize: pageSize}, nil
 }
 
 // matchingReconciliations filters the stored runs newest day first.
@@ -816,7 +816,7 @@ func exportMemoryLimit(limit int) int {
 
 // ExportOrders mirrors the export read: the same filters as the list, no
 // pagination and at most limit rows.
-func (m *Memory) ExportOrders(_ context.Context, query api.OrderQuery, limit int) ([]api.PaymentOrder, error) {
+func (m *Memory) ExportOrders(_ context.Context, query api.PaymentOrderQuery, limit int) ([]api.PaymentOrder, error) {
 	matched, err := m.matchingOrders(query)
 	if err != nil {
 		return nil, err
@@ -1337,7 +1337,7 @@ type bundle struct {
 	fake         *Memory
 	pay          api.Pay
 	main         api.Maintenance
-	admin        api.AdminRead
+	admin        api.PaymentAdminRead
 	write        api.AdminWrite
 	export       api.AdminExport
 	channelRead  api.AdminChannelRead
@@ -1365,9 +1365,9 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 		if !ok {
 			t.Fatalf("%T does not implement api.Maintenance", built)
 		}
-		admin, ok := asAny.(api.AdminRead)
+		admin, ok := asAny.(api.PaymentAdminRead)
 		if !ok {
-			t.Fatalf("%T does not implement api.AdminRead", built)
+			t.Fatalf("%T does not implement api.PaymentAdminRead", built)
 		}
 		write, ok := asAny.(api.AdminWrite)
 		if !ok {
@@ -1602,18 +1602,18 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 		b.fake.seedOrder("order-a", "u1", "credits-100", "pending", b.fake.now.Add(-2*time.Hour))
 		b.fake.seedOrder("order-b", "u2", "credits-100", "closed", b.fake.now.Add(-time.Hour))
 
-		page, err := b.admin.ListOrders(ctx, api.OrderQuery{Keyword: "u", Page: 1, PageSize: 1})
+		page, err := b.admin.ListOrders(ctx, api.PaymentOrderQuery{Keyword: "u", Page: 1, PageSize: 1})
 		if err != nil {
 			t.Fatalf("list orders: %v", err)
 		}
 		if page.Total != 2 || len(page.Orders) != 1 || page.Page != 1 || page.PageSize != 1 {
 			t.Fatalf("page = %+v, want total 2 with one row", page)
 		}
-		filtered, err := b.admin.ListOrders(ctx, api.OrderQuery{Status: "closed"})
+		filtered, err := b.admin.ListOrders(ctx, api.PaymentOrderQuery{Status: "closed"})
 		if err != nil || filtered.Total != 1 || filtered.Orders[0].ID != "order-b" {
 			t.Fatalf("status filter = %+v err=%v", filtered, err)
 		}
-		if _, err := b.admin.ListOrders(ctx, api.OrderQuery{TimeField: "updated"}); !errors.Is(err, api.ErrInvalidRequest) {
+		if _, err := b.admin.ListOrders(ctx, api.PaymentOrderQuery{TimeField: "updated"}); !errors.Is(err, api.ErrInvalidRequest) {
 			t.Fatalf("unknown time_field err = %v, want ErrInvalidRequest", err)
 		}
 
@@ -1902,12 +1902,12 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 
 		// Page and page_size are ignored by the export: an out-of-range pair
 		// neither fails nor limits the rows.
-		out, err := b.export.ExportOrdersCSV(ctx, api.OrderQuery{Page: -7, PageSize: 99999})
+		out, err := b.export.ExportOrdersCSV(ctx, api.PaymentOrderQuery{Page: -7, PageSize: 99999})
 		if err != nil {
 			t.Fatalf("export orders: %v", err)
 		}
 		text := string(out)
-		const orderHeader = "\ufeffid,user_id,product_id,product_name,provider,provider_order_id,trade_no,amount_cents,paid_cents,currency,status,credited_microcredits,created_at,paid_at,credited_at\r\n"
+		const orderHeader = "\ufeffid,user_id,product_id,product_name,provider,provider_order_id,trade_no,amount_cents,paid_cents,currency,status,credited_microcredits,created_at,paid_at,credited_at,refunded_at,refunded_by,refund_reason\r\n"
 		if !strings.HasPrefix(text, orderHeader) {
 			t.Fatalf("orders csv header = %q", text)
 		}
@@ -1919,7 +1919,7 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 		if strings.Contains(strings.ReplaceAll(text, "\r\n", ""), "\n") {
 			t.Fatalf("orders csv carries a bare LF instead of CRLF: %q", text)
 		}
-		paid, err := b.export.ExportOrdersCSV(ctx, api.OrderQuery{Status: "paid"})
+		paid, err := b.export.ExportOrdersCSV(ctx, api.PaymentOrderQuery{Status: "paid"})
 		if err != nil {
 			t.Fatalf("export paid orders: %v", err)
 		}
@@ -1929,7 +1929,7 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 
 		// Empty result sets still return the header document, never an error.
 		empty := setup(t)
-		emptyOrders, err := empty.export.ExportOrdersCSV(ctx, api.OrderQuery{})
+		emptyOrders, err := empty.export.ExportOrdersCSV(ctx, api.PaymentOrderQuery{})
 		if err != nil || string(emptyOrders) != orderHeader {
 			t.Fatalf("empty orders csv = %q, err %v", emptyOrders, err)
 		}
@@ -2011,7 +2011,7 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 	t.Run("admin_exports_refuse_more_than_the_shared_row_cap", func(t *testing.T) {
 		b := setup(t)
 		b.fake.seedExportOrders("cap-order", api.MaxExportRows+1, b.fake.now)
-		if out, err := b.export.ExportOrdersCSV(ctx, api.OrderQuery{}); !errors.Is(err, api.ErrLimitExceeded) || out != nil {
+		if out, err := b.export.ExportOrdersCSV(ctx, api.PaymentOrderQuery{}); !errors.Is(err, api.ErrLimitExceeded) || out != nil {
 			t.Fatalf("over-cap orders export = %q, err %v, want nil + ErrLimitExceeded", out, err)
 		}
 		b.fake.seedExportRuns("cap-run", api.MaxExportRows+1)

@@ -188,7 +188,16 @@ export function ConfigList(props: {
 
   const renderRowActions = (row: AdminRow) =>
     rowActions
-      .filter((action) => action.hideWhenStatus !== row.status)
+      .filter((action) => {
+        if (action.hideWhenStatus === row.status) return false
+        if (
+          action.showWhenStatus !== undefined &&
+          (typeof row.status !== 'string' || !action.showWhenStatus.includes(row.status))
+        ) {
+          return false
+        }
+        return true
+      })
       .map((action) => {
         const disabled = actionDisabled(action, unavailable)
         const intent = action.intent
@@ -307,6 +316,7 @@ export function ConfigList(props: {
           state={actionApi.orderDialog}
           onConfirm={actionApi.confirmOrderAction}
           onCancel={actionApi.cancelDialog}
+          onReasonChange={actionApi.setOrderReason}
         />
       ) : null}
 

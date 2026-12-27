@@ -20,6 +20,7 @@ export type {
   TaskCatalogMetaPort,
   TaskCatalogPort,
   TaskListPage,
+  TaskLogPage,
   TaskPageRequest,
   TaskRetryGateResult,
   TaskSyncPort,
@@ -91,3 +92,5 @@ export {
   syncAvailable,
   syncRuleLevels,
 } from './model/sync-rules'
+export { summarizeTasks } from './model/stats'
+export type { TaskStats } from './model/stats'

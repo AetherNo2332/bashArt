@@ -51,11 +51,11 @@ type Profile struct {
 
 // NormalizeProviders trims names, drops empty rows and keeps the first row of a
 // duplicated name.
-func NormalizeProviders(in []api.Provider) []api.Provider {
+func NormalizeProviders(in []api.OAuthProvider) []api.OAuthProvider {
 	if len(in) == 0 {
 		return nil
 	}
-	out := make([]api.Provider, 0, len(in))
+	out := make([]api.OAuthProvider, 0, len(in))
 	seen := map[string]bool{}
 	for _, provider := range in {
 		provider.Name = strings.ToLower(strings.TrimSpace(provider.Name))
@@ -97,19 +97,19 @@ func NormalizeScopes(raw string) string {
 }
 
 // FindProvider resolves a provider name (case-insensitive).
-func FindProvider(providers []api.Provider, name string) (api.Provider, bool) {
+func FindProvider(providers []api.OAuthProvider, name string) (api.OAuthProvider, bool) {
 	name = strings.ToLower(strings.TrimSpace(name))
 	for _, provider := range providers {
 		if provider.Name == name {
 			return provider, true
 		}
 	}
-	return api.Provider{}, false
+	return api.OAuthProvider{}, false
 }
 
 // ValidateProvider rejects anything that could downgrade the transport: every
 // endpoint must be an absolute HTTPS URL with a host and no embedded credentials.
-func ValidateProvider(provider api.Provider) error {
+func ValidateProvider(provider api.OAuthProvider) error {
 	if provider.Name == "" {
 		return fmt.Errorf("%w: provider without a name", api.ErrInvalid)
 	}
@@ -230,13 +230,13 @@ func Hash(state string) string {
 
 // AuthorizeURL builds the provider redirect, preserving any query the provider
 // endpoint already carries.
-func AuthorizeURL(provider api.Provider, state, challenge string) (string, error) {
+func AuthorizeURL(provider api.OAuthProvider, state, challenge string) (string, error) {
 	return AuthorizeURLWithNonce(provider, state, challenge, "")
 }
 
 // AuthorizeURLWithNonce is AuthorizeURL plus the OIDC nonce parameter. A plain
 // OAuth2 row passes an empty nonce and keeps its query unchanged.
-func AuthorizeURLWithNonce(provider api.Provider, state, challenge, nonce string) (string, error) {
+func AuthorizeURLWithNonce(provider api.OAuthProvider, state, challenge, nonce string) (string, error) {
 	parsed, err := url.Parse(provider.AuthorizeURL)
 	if err != nil {
 		return "", fmt.Errorf("%w: authorize url is unparsable", api.ErrInvalid)
@@ -268,7 +268,7 @@ type TokenSet struct {
 
 // ExchangeCode redeems the authorization code at the token endpoint.
 func ExchangeCode(ctx context.Context, fetch Fetcher,
-	provider api.Provider, code, verifier string) (string, error) {
+	provider api.OAuthProvider, code, verifier string) (string, error) {
 	set, err := ExchangeCodeSet(ctx, fetch, provider, code, verifier)
 	if err != nil {
 		return "", err
@@ -281,7 +281,7 @@ func ExchangeCode(ctx context.Context, fetch Fetcher,
 // access token for userinfo. A token response that carries no access token is
 // still refused uniformly.
 func ExchangeCodeSet(ctx context.Context, fetch Fetcher,
-	provider api.Provider, code, verifier string) (TokenSet, error) {
+	provider api.OAuthProvider, code, verifier string) (TokenSet, error) {
 	if verifier == "" {
 		return TokenSet{}, fmt.Errorf("%w: state carries no PKCE verifier", api.ErrDenied)
 	}
@@ -342,7 +342,7 @@ func ExchangeCodeSet(ctx context.Context, fetch Fetcher,
 // FetchProfile reads the provider profile with the bearer token. The subject is
 // required: a provider answer without one cannot identify anybody.
 func FetchProfile(ctx context.Context, fetch Fetcher,
-	provider api.Provider, token string) (Profile, error) {
+	provider api.OAuthProvider, token string) (Profile, error) {
 	request := api.OutboundRequest{
 		Method: "GET",
 		URL:    provider.UserInfoURL,
@@ -402,7 +402,7 @@ func unwrapCurrentUser(node map[string]any) map[string]any {
 // extractProfile resolves the five profile fields against the provider's
 // configured claim paths (ruling S1). An empty configured path falls back to the
 // provider's conventional claim keys; a path supports dot-separated nesting.
-func extractProfile(provider api.Provider, claims map[string]any) Profile {
+func extractProfile(provider api.OAuthProvider, claims map[string]any) Profile {
 	return Profile{
 		Subject:     firstClaim(claims, provider.SubjectField, "sub", "id"),
 		Username:    firstClaim(claims, provider.UsernameField, "preferred_username", "username", "name"),

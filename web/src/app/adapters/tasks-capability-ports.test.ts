@@ -813,10 +813,25 @@ describe('tasks-capability-ports：公共模型 / 画布目录与降级轴', () 
       sync: false,
     })
 
-    // 日志轴：真实调用能力包 logs（第一页 100 条），空页映射为空数组。
-    await expect(ports.catalog.logs('task-1')).resolves.toEqual([])
+    // 日志轴：真实调用能力包 logs（第一页 100 条），空页映射为空日志页。
+    await expect(ports.catalog.logs('task-1')).resolves.toEqual({
+      items: [],
+      total: 0,
+      page: 1,
+      pageSize: 50,
+      hasNext: false,
+    })
     const logsCall = fake.calls.find((call) => call.method === 'logs')
     expect(logsCall?.args.slice(0, 2)).toEqual(['task-1', { page: 1, page_size: 100 }])
+
+    // 分页参数透传：第二页按请求页读取，适配器不硬编码页码。
+    await ports.catalog.logs('task-1', { page: 2, pageSize: 100 })
+    const logsCallPage2 = fake.calls.find(
+      (call) =>
+        call.method === 'logs' &&
+        (call.args[1] as { page?: number } | undefined)?.page === 2,
+    )
+    expect(logsCallPage2?.args.slice(0, 2)).toEqual(['task-1', { page: 2, page_size: 100 }])
 
     // 上游事实轴：只读本地快照 DTO，映射为真实非空键值；Go 零值时间与空字段不进入展示。
     await expect(ports.actions.queryProvider('task-1')).resolves.toEqual({
@@ -844,7 +859,7 @@ describe('tasks-capability-ports：公共模型 / 画布目录与降级轴', () 
       UnavailablePortError,
     )
     // 只有日志 / 上游事实两个真实轴调用过能力包；缺口动作没有调用能力包。
-    expect(fake.calls.map((call) => call.method)).toEqual(['logs', 'queryProvider'])
+    expect(fake.calls.map((call) => call.method)).toEqual(['logs', 'logs', 'queryProvider'])
   })
 })
 
@@ -995,11 +1010,17 @@ describe('tasks-capability-ports：真实 task adapter 贯通', () => {
     })
 
     const logs = await ports.catalog.logs('task-1')
-    expect(logs).toEqual([
-      { at: Date.parse('2026-01-05T00:03:00.000Z'), level: 'error', message: 'provider timeout' },
-      { at: Date.parse('2026-01-05T00:02:00.000Z'), level: 'warn', message: 'retrying provider poll' },
-      { at: Date.parse('2026-01-05T00:01:00.000Z'), level: 'info', message: 'queued' },
-    ])
+    expect(logs).toEqual({
+      items: [
+        { at: Date.parse('2026-01-05T00:03:00.000Z'), level: 'error', message: 'provider timeout' },
+        { at: Date.parse('2026-01-05T00:02:00.000Z'), level: 'warn', message: 'retrying provider poll' },
+        { at: Date.parse('2026-01-05T00:01:00.000Z'), level: 'info', message: 'queued' },
+      ],
+      total: 4,
+      page: 1,
+      pageSize: 100,
+      hasNext: true,
+    })
     expect(seen[0]?.method).toBe('GET')
     expect(seen[0]?.url).toBe('/api/tasks/task-1/logs?page=1&page_size=100')
 

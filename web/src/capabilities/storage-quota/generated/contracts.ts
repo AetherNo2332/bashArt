@@ -13,7 +13,7 @@ export interface QuotaStatus {
   read_only: boolean
 }
 
-export interface Grant {
+export interface StorageGrant {
   id: string
   user_id: string
   source: string
@@ -45,7 +45,7 @@ export interface AdminStorageOverview {
   read_only: boolean
   purchased_bytes: number
   next_expires_at: string
-  grants: Grant[]
+  grants: StorageGrant[]
 }
 
 export interface PlanCapacity {

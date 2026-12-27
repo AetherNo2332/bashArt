@@ -27,7 +27,6 @@ type (
 	WriteIntent          = api.WriteIntent
 	WriteLease           = api.WriteLease
 	WriteReceipt         = api.WriteReceipt
-	AssetVersion         = api.AssetVersion
 	AssetReference       = api.AssetReference
 	SourceOccupancy      = api.SourceOccupancy
 	OccupancyReport      = api.OccupancyReport

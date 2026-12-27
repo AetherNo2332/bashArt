@@ -125,7 +125,7 @@ func (m *Module) SubmitControlLease(ctx context.Context, principal api.Principal
 }
 
 // QuoteTask prices a prospective submission without writing a task or an order.
-func (m *Module) QuoteTask(ctx context.Context, principal api.Principal, target api.Target, intent api.Intent) (api.Quote, error) {
+func (m *Module) QuoteTask(ctx context.Context, principal api.Principal, target api.Target, intent api.Intent) (api.TaskQuote, error) {
 	return m.intake.Quote(ctx, principal, target, intent)
 }
 
@@ -309,8 +309,8 @@ func (m *Module) AdminQueryUpstreamTask(ctx context.Context, actor string, req a
 
 var _ api.ControlPlane = (*Module)(nil)
 var _ api.AdminUserTaskReader = (*Module)(nil)
-var _ api.AdminOverviewReader = (*Module)(nil)
-var _ api.PolicyAdmin = (*Module)(nil)
+var _ api.TaskAdminOverviewReader = (*Module)(nil)
+var _ api.TaskPolicyAdmin = (*Module)(nil)
 var _ api.MediaRecoveryAdmin = (*Module)(nil)
 
 // GetTaskPolicy reads the task runtime policy document and its revision. A

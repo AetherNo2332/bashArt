@@ -122,7 +122,7 @@ func (s *S) insertTaskRows(ctx context.Context, txn tx.Tx, draft api.Draft, bill
 	// closed before a single row is attempted.
 	capabilityCount := 0
 	for _, capability := range draft.Grant.Capabilities {
-		if strings.TrimSpace(capability) != "" {
+		if strings.TrimSpace(string(capability)) != "" {
 			capabilityCount++
 		}
 	}
@@ -247,14 +247,14 @@ FROM tasks WHERE id = ?`, taskID)
 	if strings.TrimSpace(resultJSON) != "" {
 		snap.Result = json.RawMessage(resultJSON)
 		var envelope struct {
-			Resources []api.Resource `json:"resources"`
+			Resources []api.TaskResource `json:"resources"`
 		}
 		if err := json.Unmarshal([]byte(resultJSON), &envelope); err == nil && len(envelope.Resources) > 0 {
 			snap.Resources = envelope.Resources
 		}
 	}
 	if snap.Resources == nil {
-		snap.Resources = []api.Resource{}
+		snap.Resources = []api.TaskResource{}
 	}
 	if snap.CreatedAt, err = sqldb.ParseTimeText(createdRaw); err != nil {
 		return api.TaskSnapshot{}, err
@@ -595,7 +595,7 @@ func (s *S) FinishTask(ctx context.Context, taskID, workerID string, epoch int64
 	resultJSON := completion.ResultJSON
 	if strings.TrimSpace(string(resultJSON)) == "" && len(completion.Resources) > 0 {
 		encoded, err := json.Marshal(struct {
-			Resources []api.Resource `json:"resources"`
+			Resources []api.TaskResource `json:"resources"`
 		}{Resources: completion.Resources})
 		if err != nil {
 			return err
@@ -1087,10 +1087,10 @@ func scanTaskListItem(scanner interface{ Scan(...any) error }) (api.TaskListItem
 		return api.TaskListItem{}, err
 	}
 	item.CancelRequested = !cancelAt.IsZero()
-	item.Resources = []api.Resource{}
+	item.Resources = []api.TaskResource{}
 	if strings.TrimSpace(resultJSON) != "" {
 		var envelope struct {
-			Resources []api.Resource `json:"resources"`
+			Resources []api.TaskResource `json:"resources"`
 		}
 		if err := json.Unmarshal([]byte(resultJSON), &envelope); err == nil && len(envelope.Resources) > 0 {
 			item.Resources = envelope.Resources
@@ -1358,10 +1358,10 @@ SET status = 'failed', reason = reason, result_json = ?, updated_at = ? WHERE ke
 // canceled, running or otherwise moved task leaves moved=false and skips then.
 // The previous error text is cleared and the delivery state is reset for the
 // consumer sinks.
-func (s *S) CompleteRecovered(ctx context.Context, taskID, actor string, resource api.Resource, now time.Time, then func(tx.Tx) error) (bool, error) {
+func (s *S) CompleteRecovered(ctx context.Context, taskID, actor string, resource api.TaskResource, now time.Time, then func(tx.Tx) error) (bool, error) {
 	resultJSON, err := json.Marshal(struct {
-		Resources []api.Resource `json:"resources"`
-	}{Resources: []api.Resource{resource}})
+		Resources []api.TaskResource `json:"resources"`
+	}{Resources: []api.TaskResource{resource}})
 	if err != nil {
 		return false, err
 	}

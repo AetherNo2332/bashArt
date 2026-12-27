@@ -91,26 +91,26 @@ func (t *T) Process() api.ProcessSnapshot {
 // Snapshot reads every axis and projects them into one snapshot. A missing probe
 // is ErrUnavailable and a failing probe keeps its own sentinel; a caller never
 // receives a partial snapshot, because zeros read as a healthy backend.
-func (t *T) Snapshot(ctx context.Context) (api.Snapshot, error) {
+func (t *T) Snapshot(ctx context.Context) (api.ObservabilitySnapshot, error) {
 	process := t.Process()
 
 	if t.database == nil {
-		return api.Snapshot{}, fmt.Errorf("%w: the database probe is not wired", api.ErrUnavailable)
+		return api.ObservabilitySnapshot{}, fmt.Errorf("%w: the database probe is not wired", api.ErrUnavailable)
 	}
 	database, err := t.database.DatabaseStats(ctx)
 	if err != nil {
-		return api.Snapshot{}, fmt.Errorf("%w: %w", api.ErrDatabaseUnavailable, err)
+		return api.ObservabilitySnapshot{}, fmt.Errorf("%w: %w", api.ErrDatabaseUnavailable, err)
 	}
 	// The ping already succeeded, so the pool is connected on this path.
 	database.Connected = true
 
 	redisConfigured := t.redis != nil
 	if !redisConfigured {
-		return api.Snapshot{}, fmt.Errorf("%w: the redis probe is not wired", api.ErrUnavailable)
+		return api.ObservabilitySnapshot{}, fmt.Errorf("%w: the redis probe is not wired", api.ErrUnavailable)
 	}
 	info, err := t.redis.RedisInfo(ctx)
 	if err != nil {
-		return api.Snapshot{}, fmt.Errorf("%w: %w", api.ErrRedisUnavailable, err)
+		return api.ObservabilitySnapshot{}, fmt.Errorf("%w: %w", api.ErrRedisUnavailable, err)
 	}
 	redis := projectRedis(info)
 	redis.Configured = true
@@ -118,7 +118,7 @@ func (t *T) Snapshot(ctx context.Context) (api.Snapshot, error) {
 	t.projectRedisRuntime(ctx, &redis)
 
 	status := deriveStatus(database.Connected, redis.Configured, redis.Connected, true)
-	return api.Snapshot{
+	return api.ObservabilitySnapshot{
 		ProcessSnapshot: process,
 		Status:          status,
 		Database:        database,

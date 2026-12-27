@@ -118,17 +118,17 @@ func (s *MemoryStore) Node(ownerScope, canvasID, nodeID string) (api.NodeRecord,
 }
 
 // Snapshot 实现 api.Store。
-func (s *MemoryStore) Snapshot(ctx context.Context, ownerScope, canvasID string) (api.Snapshot, error) {
+func (s *MemoryStore) Snapshot(ctx context.Context, ownerScope, canvasID string) (api.CanvasSnapshot, error) {
 	if err := ctx.Err(); err != nil {
-		return api.Snapshot{}, err
+		return api.CanvasSnapshot{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st, ok := s.canvases[canvasKey{ownerScope: ownerScope, canvasID: canvasID}]
 	if !ok || st.deleted {
-		return api.Snapshot{}, api.ErrNotFound
+		return api.CanvasSnapshot{}, api.ErrNotFound
 	}
-	snap := api.Snapshot{Canvas: st.canvas}
+	snap := api.CanvasSnapshot{Canvas: st.canvas}
 	for _, n := range st.nodes {
 		snap.Nodes = append(snap.Nodes, n)
 	}

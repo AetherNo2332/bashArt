@@ -13,7 +13,7 @@ type (
 	Intent                    = api.Intent
 	Submission                = api.Submission
 	Handle                    = api.Handle
-	Quote                     = api.Quote
+	TaskQuote                 = api.TaskQuote
 	TaskSnapshot              = api.TaskSnapshot
 	TaskListQuery             = api.TaskListQuery
 	TaskListItem              = api.TaskListItem
@@ -21,7 +21,7 @@ type (
 	RetryAuthorization        = api.RetryAuthorization
 	Execution                 = api.Execution
 	Billing                   = api.Billing
-	Resource                  = api.Resource
+	TaskResource              = api.TaskResource
 	Action                    = api.Action
 	ExecutionTask             = api.ExecutionTask
 	Lease                     = api.Lease
@@ -30,7 +30,7 @@ type (
 	ControlPlane              = api.ControlPlane
 	Prepared                  = api.Prepared
 	Draft                     = api.Draft
-	Grant                     = api.Grant
+	TaskControlGrant          = api.TaskControlGrant
 	ReserveSnapshot           = api.ReserveSnapshot
 	OrderReserveRequest       = api.OrderReserveRequest
 	Usage                     = api.Usage
@@ -38,7 +38,7 @@ type (
 	AdminUserTaskReader       = api.AdminUserTaskReader
 	AdminTaskCounts           = api.AdminTaskCounts
 	AdminQueueQuery           = api.AdminQueueQuery
-	AdminOverviewReader       = api.AdminOverviewReader
+	TaskAdminOverviewReader   = api.TaskAdminOverviewReader
 	TaskPolicy                = api.TaskPolicy
 	MediaRecoveryRequest      = api.MediaRecoveryRequest
 	MediaRecoveryResult       = api.MediaRecoveryResult
@@ -50,6 +50,6 @@ type (
 	MediaRecoverURLResult     = api.MediaRecoverURLResult
 	MediaQueryUpstreamRequest = api.MediaQueryUpstreamRequest
 	MediaQueryUpstreamResult  = api.MediaQueryUpstreamResult
-	SalvageRequest            = api.SalvageRequest
+	TaskSalvageRequest        = api.TaskSalvageRequest
 	SalvageResult             = api.SalvageResult
 )

@@ -50,8 +50,8 @@ func pgTaskControlDraft(taskID, consumer, capability, taskType string, now, gran
 			InputJSON: json.RawMessage(`{"prompt":"pg"}`), PlanJSON: json.RawMessage(`{}`), ChargeMicrocredits: 1000,
 			Reserve: taskapi.ReserveSnapshot{Capability: capability, BillingMode: "fixed", Microcredits: 1000},
 		},
-		Grant: taskapi.Grant{ID: "grant-" + taskID, Subject: "pg-user", OwnerUserID: "pg-user",
-			Capabilities: []string{"write"}, ExpiresAt: grantExpiry},
+		Grant: taskapi.TaskControlGrant{ID: "grant-" + taskID, Subject: "pg-user", OwnerUserID: "pg-user",
+			Capabilities: []identityapi.Capability{"write"}, ExpiresAt: grantExpiry},
 		KeyHash: "kh-" + taskID, Fingerprint: "fp-" + taskID, Now: now,
 	}
 }

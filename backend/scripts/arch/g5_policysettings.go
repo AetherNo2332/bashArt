@@ -37,8 +37,8 @@ const (
 //   - Deps / Store / Values: every capability api declares its own Deps and
 //     persistence ports (Store/Values); the same name in two api packages is
 //     the normal port shape, not a duplicated policy contract.
-//   - Snapshot: the generic multi-key read value (a requested key missing from
-//     Values is a configuration hole), not a business policy DTO.
+//   - PolicysettingsSnapshot: the generic multi-key read value (a requested key
+//     missing from Values is a configuration hole), not a business policy DTO.
 //   - CredentialCodec: the transport-neutral seal/open port shared with
 //     capability/assets/api.
 //   - KeySpec / Setting / KeyDescriptor: the generic key-catalogue vocabulary
@@ -46,14 +46,14 @@ const (
 //     added catalog DTO KeyDescriptor and the KeySpec.Owner field are generic
 //     catalogue metadata and must not be mistaken for a consumer policy DTO.
 var psGenericAPITypes = map[string]bool{
-	"Deps":            true,
-	"Store":           true,
-	"Values":          true,
-	"Snapshot":        true,
-	"CredentialCodec": true,
-	"KeySpec":         true,
-	"Setting":         true,
-	"KeyDescriptor":   true,
+	"Deps":                   true,
+	"Store":                  true,
+	"Values":                 true,
+	"PolicysettingsSnapshot": true,
+	"CredentialCodec":        true,
+	"KeySpec":                true,
+	"Setting":                true,
+	"KeyDescriptor":          true,
 }
 
 // psGenericAPIConsts are generic contract constants (the snapshot fan-out cap).

@@ -47,6 +47,8 @@ export type {
   AssetsPolicyPorts,
   ModelDefaultsPorts,
   AnnouncementPorts,
+  AdminAnnouncementQuery,
+  AdminBannerQuery,
   AnalyticsPorts,
   SystemPerformancePorts,
   FeedbackAdminPorts,

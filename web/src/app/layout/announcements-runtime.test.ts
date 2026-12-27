@@ -98,6 +98,7 @@ describe('announcements runtime public ports', () => {
             level: 'warning',
             pinned: true,
             readAt: null,
+            publishedAt: '2026-12-18T00:00:00Z',
           },
           {
             id: 'a2',
@@ -106,6 +107,7 @@ describe('announcements runtime public ports', () => {
             level: 'info',
             pinned: false,
             readAt: '2026-12-19T01:02:03Z',
+            publishedAt: '2026-12-18T00:00:00Z',
           },
         ],
         unreadCount: 1,
@@ -209,8 +211,26 @@ describe('announcements runtime public ports', () => {
     await expect(port.loadActiveBanners()).resolves.toEqual({
       status: 'ok',
       banners: [
-        { id: 'b1', title: 'Banner b1', link: 'https://example.com/b1', noticeType: 'activity' },
-        { id: 'b2', title: 'Banner b2', link: '', noticeType: 'update' },
+        {
+          id: 'b1',
+          title: 'Banner b1',
+          titleRuns: [{ text: 'Banner b1', font_size: 16, font_weight: 'normal', font_family: '', color: '' }],
+          link: 'https://example.com/b1',
+          noticeType: 'activity',
+          sortOrder: 1,
+          startsAt: null,
+          endsAt: null,
+        },
+        {
+          id: 'b2',
+          title: 'Banner b2',
+          titleRuns: [{ text: 'Banner b2', font_size: 16, font_weight: 'normal', font_family: '', color: '' }],
+          link: '',
+          noticeType: 'update',
+          sortOrder: 1,
+          startsAt: null,
+          endsAt: null,
+        },
       ],
     })
     expect(calls[0]?.input).toBe('/api/banner-announcements')

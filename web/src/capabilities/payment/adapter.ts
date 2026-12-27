@@ -35,6 +35,7 @@ import type {
   ReconciliationItemQuery,
   ReconciliationPage,
   ReconciliationQuery,
+  RefundOrderRequest,
 } from './contracts'
 import type {
   PaymentAdminExportPort,
@@ -323,6 +324,18 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
     )
   }
 
+  async function refundOrder(
+    id: string,
+    req: RefundOrderRequest,
+    signal?: AbortSignal,
+  ): Promise<PaymentOrder> {
+    return postJson<PaymentOrder>(
+      `/payment/admin/orders/${encodeURIComponent(id)}/refund`,
+      req,
+      signal,
+    )
+  }
+
   /** 发送带 JSON body 的 admin PUT；响应体按 wire JSON 解包。 */
   async function putJson<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
     return requestJson<T>(
@@ -476,6 +489,7 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
     runReconciliation: (day, provider, signal) => run(() => runReconciliation(day, provider, signal)),
     queryOrder: (id, signal) => run(() => queryOrder(id, signal)),
     closeOrder: (id, signal) => run(() => closeOrder(id, signal)),
+    refundOrder: (id, req, signal) => run(() => refundOrder(id, req, signal)),
     listChannelCatalog: (signal) => run(() => listChannelCatalog(signal)),
     listChannelConfigs: (signal) => run(() => listChannelConfigs(signal)),
     getChannelConfig: (channelId, signal) => run(() => getChannelConfig(channelId, signal)),

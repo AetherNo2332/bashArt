@@ -36,17 +36,17 @@ type T struct{}
 func New(deps Deps) (*T, error) { return &T{}, nil }
 
 // State derives one grant's lifecycle state at now.
-func (t *T) State(g api.Grant, now time.Time) State {
+func (t *T) State(g api.StorageGrant, now time.Time) State {
 	return internal.DeriveState(g, now)
 }
 
 // IsActive reports whether the row counts toward the effective capacity.
-func (t *T) IsActive(g api.Grant, now time.Time) bool {
+func (t *T) IsActive(g api.StorageGrant, now time.Time) bool {
 	return internal.IsActive(g, now)
 }
 
 // Summary returns the bytes of every active grant and the earliest ExpiresAt
 // among active grants that expire; a zero time means no expiring active grant.
-func (t *T) Summary(grants []api.Grant, now time.Time) (int64, time.Time) {
+func (t *T) Summary(grants []api.StorageGrant, now time.Time) (int64, time.Time) {
 	return internal.Summary(grants, now)
 }

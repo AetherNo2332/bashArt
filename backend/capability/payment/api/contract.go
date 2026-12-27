@@ -57,13 +57,13 @@ type Pay interface {
 	Reconcile(ctx context.Context, day string) (ReconcileReport, error)
 }
 
-// AdminRead is the administrator read model of the payment capability: the
+// PaymentAdminRead is the administrator read model of the payment capability: the
 // paginated order list, the reconciliation run list, the item rows of one run
 // and the paginated top-up product catalogue. It is a separate capability axis
 // from Pay (which owns the write and callback path); the module root implements
 // both.
-type AdminRead interface {
-	ListOrders(ctx context.Context, query OrderQuery) (OrderPage, error)
+type PaymentAdminRead interface {
+	ListOrders(ctx context.Context, query PaymentOrderQuery) (PaymentOrderPage, error)
 	ListReconciliations(ctx context.Context, query ReconciliationQuery) (ReconciliationPage, error)
 	ListReconciliationItems(ctx context.Context, query ReconciliationItemQuery) (ReconciliationItemPage, error)
 	// ListProducts returns one page of the stored top-up products. It is the
@@ -72,13 +72,13 @@ type AdminRead interface {
 }
 
 // AdminExport is the administrator CSV export axis: the unpaged order, run and
-// item rows behind the same filters as the paged AdminRead, capped at
+// item rows behind the same filters as the paged PaymentAdminRead, capped at
 // MaxExportRows and rendered formula-injection safe. Page and page_size are
 // ignored. The export is a read-only projection: it changes no order and writes
 // no audit entry.
 type AdminExport interface {
 	// ExportOrdersCSV renders the matching payment orders for CSV export.
-	ExportOrdersCSV(ctx context.Context, query OrderQuery) ([]byte, error)
+	ExportOrdersCSV(ctx context.Context, query PaymentOrderQuery) ([]byte, error)
 	// ExportReconciliationsCSV renders the matching reconciliation runs for CSV export.
 	ExportReconciliationsCSV(ctx context.Context, query ReconciliationQuery) ([]byte, error)
 	// ExportReconciliationItemsCSV renders the matching reconciliation item rows
@@ -89,7 +89,7 @@ type AdminExport interface {
 
 // AdminWrite is the administrator write axis of the payment capability: run the
 // reconciliation of one day by hand, ask the provider for the current state of
-// one order, and close one unpaid order. It is a separate axis from AdminRead
+// one order, and close one unpaid order. It is a separate axis from PaymentAdminRead
 // (paged control plane) and from Pay (trusted in-process checkout/callback
 // path): every method takes the live administrator actor resolved by the
 // surface, re-validates it, reuses the one set of checkout rules (evidence
@@ -138,7 +138,7 @@ type AdminWrite interface {
 // AdminChannelRead is the channel-configuration read axis: the manifest-derived
 // catalog, the masked current configuration of every channel and of one
 // channel, and the singleton currency/rate settings. It is a separate axis
-// from the order/reconciliation reads (AdminRead) because it owns a different
+// from the order/reconciliation reads (PaymentAdminRead) because it owns a different
 // invariant: declarations come only from manifests and secrets never leave the
 // capability in plaintext.
 type AdminChannelRead interface {
@@ -202,12 +202,12 @@ type PrincipalReader interface {
 	OrderPrincipalByIDs(ctx context.Context, orderIDs []string) (map[string]int64, error)
 }
 
-// OrderQuery filters the administrator payment orders list. Status and
+// PaymentOrderQuery filters the administrator payment orders list. Status and
 // Provider are exact matches; Keyword is a substring match on id, trade_no,
 // provider_order_id or user_id; TimeField selects the timestamp range column
 // ("created" | "paid" | "credited", empty means "created"); From and To are
 // inclusive YYYY-MM-DD business-day bounds.
-type OrderQuery struct {
+type PaymentOrderQuery struct {
 	Status    string `json:"status,omitempty"`
 	Keyword   string `json:"keyword,omitempty"`
 	Provider  string `json:"provider,omitempty"`
@@ -218,8 +218,8 @@ type OrderQuery struct {
 	PageSize  int    `json:"page_size,omitempty"`
 }
 
-// OrderPage is one page of payment orders.
-type OrderPage struct {
+// PaymentOrderPage is one page of payment orders.
+type PaymentOrderPage struct {
 	Orders   []PaymentOrder `json:"orders"`
 	Total    int64          `json:"total"`
 	Page     int            `json:"page"`

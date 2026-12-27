@@ -446,7 +446,7 @@ func (f *fixture) deps() api.Deps {
 			return nil, errors.New("contracttest: no HTTP egress expected")
 		},
 		Rand:      &sequenceReader{},
-		Providers: []api.Provider{testProvider()},
+		Providers: []api.OAuthProvider{testProvider()},
 		Scopes:    []string{"run"},
 		GrantKeys: [][]byte{testSecret()},
 	}
@@ -922,8 +922,8 @@ func (r *sequenceReader) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func testProvider() api.Provider {
-	return api.Provider{
+func testProvider() api.OAuthProvider {
+	return api.OAuthProvider{
 		Name:         "oidc",
 		AuthorizeURL: "https://idp.example.com/authorize",
 		TokenURL:     "https://idp.example.com/token",

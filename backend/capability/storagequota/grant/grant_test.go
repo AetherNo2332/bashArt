@@ -19,22 +19,22 @@ func newTestFacade(t *testing.T) *T {
 func TestState_FourStates(t *testing.T) {
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	facade := newTestFacade(t)
-	base := api.Grant{UserID: "u1", Bytes: 1 << 30, StartsAt: now.Add(-time.Hour)}
+	base := api.StorageGrant{UserID: "u1", Bytes: 1 << 30, StartsAt: now.Add(-time.Hour)}
 
 	cases := []struct {
 		name   string
-		mutate func(*api.Grant)
+		mutate func(*api.StorageGrant)
 		want   State
 	}{
-		{"active permanent grant", func(g *api.Grant) {}, StateActive},
-		{"active expiring grant", func(g *api.Grant) { g.ExpiresAt = now.Add(30 * 24 * time.Hour) }, StateActive},
-		{"revoked wins over expiry", func(g *api.Grant) {
+		{"active permanent grant", func(g *api.StorageGrant) {}, StateActive},
+		{"active expiring grant", func(g *api.StorageGrant) { g.ExpiresAt = now.Add(30 * 24 * time.Hour) }, StateActive},
+		{"revoked wins over expiry", func(g *api.StorageGrant) {
 			g.RevokedAt = now
 			g.ExpiresAt = now.Add(-time.Hour)
 		}, StateRevoked},
-		{"expired", func(g *api.Grant) { g.ExpiresAt = now.Add(-time.Hour) }, StateExpired},
-		{"expired at the boundary", func(g *api.Grant) { g.ExpiresAt = now }, StateExpired},
-		{"not started", func(g *api.Grant) { g.StartsAt = now.Add(time.Hour) }, StateNotStarted},
+		{"expired", func(g *api.StorageGrant) { g.ExpiresAt = now.Add(-time.Hour) }, StateExpired},
+		{"expired at the boundary", func(g *api.StorageGrant) { g.ExpiresAt = now }, StateExpired},
+		{"not started", func(g *api.StorageGrant) { g.StartsAt = now.Add(time.Hour) }, StateNotStarted},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -53,7 +53,7 @@ func TestSummary_ActiveBytesAndNextExpiry(t *testing.T) {
 
 	expiringSoon := now.Add(10 * 24 * time.Hour)
 	expiringLater := now.Add(30 * 24 * time.Hour)
-	grants := []api.Grant{
+	grants := []api.StorageGrant{
 		{ID: "active-permanent", Bytes: 5 << 30, StartsAt: now.Add(-time.Hour)},
 		{ID: "active-expiring-soon", Bytes: 3 << 30, StartsAt: now.Add(-time.Hour), ExpiresAt: expiringSoon},
 		{ID: "active-expiring-later", Bytes: 2 << 30, StartsAt: now.Add(-time.Hour), ExpiresAt: expiringLater},
@@ -75,7 +75,7 @@ func TestSummary_NoExpiringActiveGrantIsZero(t *testing.T) {
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	facade := newTestFacade(t)
 
-	grants := []api.Grant{
+	grants := []api.StorageGrant{
 		{ID: "permanent", Bytes: 4 << 30, StartsAt: now.Add(-time.Hour)},
 		{ID: "revoked-expiring", Bytes: 1 << 30, StartsAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour), RevokedAt: now},
 	}

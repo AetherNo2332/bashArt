@@ -49,13 +49,13 @@ func (d *fakeDecision) Waive(_ context.Context, orderID, actor, reason, referenc
 }
 
 type fakeSalvage struct {
-	calls []api.SalvageRequest
+	calls []api.TaskSalvageRequest
 	err   error
 }
 
-func (s *fakeSalvage) Salvage(_ context.Context, req api.SalvageRequest) (api.SalvageResult, error) {
+func (s *fakeSalvage) Salvage(_ context.Context, req api.TaskSalvageRequest) (api.SalvageResult, error) {
 	s.calls = append(s.calls, req)
-	return api.SalvageResult{Resource: api.Resource{ID: "asset-1"}}, s.err
+	return api.SalvageResult{Resource: api.TaskResource{ID: "asset-1"}}, s.err
 }
 
 type fakeAudit struct {
@@ -95,7 +95,7 @@ func (u *fakeUpstream) QueryTask(_ context.Context, req api.UpstreamQueryRequest
 type completeCall struct {
 	taskID   string
 	actor    string
-	resource api.Resource
+	resource api.TaskResource
 }
 
 type fakeStore struct {
@@ -182,7 +182,7 @@ func (s *fakeStore) RequeueForRecovery(_ context.Context, _, _ string, _ time.Ti
 	return s.requeueMoved, s.requeueErr
 }
 
-func (s *fakeStore) CompleteRecovered(_ context.Context, taskID, actor string, resource api.Resource, _ time.Time, then func(tx.Tx) error) (bool, error) {
+func (s *fakeStore) CompleteRecovered(_ context.Context, taskID, actor string, resource api.TaskResource, _ time.Time, then func(tx.Tx) error) (bool, error) {
 	if !s.completeMoved {
 		return false, nil
 	}
@@ -194,7 +194,7 @@ func (s *fakeStore) CompleteRecovered(_ context.Context, taskID, actor string, r
 	s.completed = append(s.completed, completeCall{taskID: taskID, actor: actor, resource: resource})
 	snap := s.tasks[taskID]
 	snap.Execution.Status = "succeeded"
-	snap.Resources = []api.Resource{resource}
+	snap.Resources = []api.TaskResource{resource}
 	s.tasks[taskID] = snap
 	return true, nil
 }

@@ -84,6 +84,13 @@ describe('admin 配置对象注册表', () => {
     expect(payments?.rowActions).toEqual([
       { key: 'queryOrder', labelKey: 'admin.action.queryOrder', variant: 'outline', intent: 'queryPaymentOrder' },
       { key: 'closeOrder', labelKey: 'admin.action.closeOrder', variant: 'danger', intent: 'closePaymentOrder' },
+      {
+        key: 'refundOrder',
+        labelKey: 'admin.action.refund',
+        variant: 'danger',
+        intent: 'refundPaymentOrder',
+        showWhenStatus: ['paid', 'refunding', 'refunded'],
+      },
     ])
   })
 
@@ -536,6 +543,28 @@ describe('admin 配置对象注册表', () => {
   test('login-logs 声明 actorUserId / keyword / ip 三个文本筛选', () => {
     const config = configById('login-logs')
     expect(config?.filters?.map((filter) => filter.key)).toEqual(['actorUserId', 'keyword', 'ip'])
+  })
+
+  test('announcements / banner-announcements 贯通 keyword + status 筛选与默认分页；横幅列面补类型 / 链接 / 排序 / 起止窗口', () => {
+    const announcements = configById('announcements')
+    expect(announcements?.filters?.map((filter) => filter.key)).toEqual(['keyword', 'status'])
+    expect(announcements?.defaultPageSize).toBe(20)
+    expect(announcements?.columns?.map((column) => column.key)).toEqual(['title', 'status', 'time'])
+
+    const banner = configById('banner-announcements')
+    expect(banner?.filters?.map((filter) => filter.key)).toEqual(['keyword', 'status'])
+    expect(banner?.defaultPageSize).toBe(20)
+    expect(banner?.columns?.map((column) => column.key)).toEqual([
+      'noticeType',
+      'title',
+      'link',
+      'sortOrder',
+      'startsAt',
+      'endsAt',
+      'status',
+      'time',
+    ])
+    expect(banner?.columns?.find((column) => column.key === 'noticeType')?.toneKey).toBe('badge')
   })
 
   test('provider-catalog 配置对象：B 组 / 三步向导专用面板 / 唯一路由 / 安装后刷新渠道列表', () => {

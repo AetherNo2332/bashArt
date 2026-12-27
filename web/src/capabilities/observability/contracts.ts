@@ -3,7 +3,7 @@
  *
  * 对齐口径：
  * - wire DTO（`ProcessRuntime` / `BuildSummary` / `DatabaseStats` / `RedisPoolStats` /
- *   `RedisStats` / `Snapshot` / `ProcessSnapshot`）由后端声明生成物提供，落点
+ *   `RedisStats` / `ObservabilitySnapshot` / `ProcessSnapshot`）由后端声明生成物提供，落点
  *   `./generated/contracts.ts`（`// Code generated` 标记，真源
  *   `backend/capability/observability/api/contract.go`）；本文件以 `*Wire` 别名转发，
  *   DTO 投影派生自 wire 别名，不再手写 wire 字段清单；
@@ -16,7 +16,7 @@
 // ---------------------------------------------------------------------------
 
 import type {
-  Snapshot as SnapshotWire,
+  ObservabilitySnapshot as SnapshotWire,
   ProcessSnapshot as ProcessSnapshotWire,
   ProcessRuntime as ProcessRuntimeWire,
   BuildSummary as BuildSummaryWire,

@@ -18,8 +18,8 @@ import (
 	"time"
 )
 
-// Snapshot is one read-only performance snapshot.
-type Snapshot struct {
+// ObservabilitySnapshot is one read-only performance snapshot.
+type ObservabilitySnapshot struct {
 	// ProcessSnapshot is the subset that needs no external port.
 	ProcessSnapshot
 	// Status is the aggregate health derived from the three axes below. It is a
@@ -169,5 +169,5 @@ type SnapshotReader interface {
 	ProcessSnapshot() ProcessSnapshot
 	// Snapshot returns the full snapshot, or a classified error when an axis
 	// cannot be read. It never returns a partial snapshot pretending to be whole.
-	Snapshot(ctx context.Context) (Snapshot, error)
+	Snapshot(ctx context.Context) (ObservabilitySnapshot, error)
 }

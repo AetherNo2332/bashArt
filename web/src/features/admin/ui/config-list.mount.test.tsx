@@ -4,7 +4,11 @@ import type { ReactElement } from 'react'
 import type { FakeDevicePorts } from '@/foundation/device'
 import type { AdminPorts } from '../model/ports'
 import type { AdminConfigData } from '../hooks/use-admin-data'
-import type { AdminConfig, AdminPaymentReconciliationItemQuery } from '../model/types'
+import type {
+  AdminConfig,
+  AdminPaymentOrderView,
+  AdminPaymentReconciliationItemQuery,
+} from '../model/types'
 
 /**
  * 声明驱动列表挂载回归：动作按 `intent` 绑定（缺 intent 禁用）、导出对话框与日期校验、
@@ -148,6 +152,42 @@ const PENDING_ORDER_ROW = {
   amount: '1000 CNY',
   status: 'pending',
   time: '2026-12-18T00:00:00Z',
+}
+
+const PAID_ORDER_ROW = {
+  order: 'order-2',
+  user: 'u1',
+  amount: '1000 CNY',
+  status: 'paid',
+  time: '2026-12-18T00:00:00Z',
+  refundedAt: '',
+  refundedBy: '',
+  refundReason: '',
+}
+
+const PAID_ORDER_VIEW: AdminPaymentOrderView = {
+  id: 'order-2',
+  userId: 'u1',
+  productId: 'credits-100',
+  productName: '积分包',
+  provider: 'testpay',
+  providerOrderId: 'po-1',
+  tradeNo: 'trade-1',
+  amountCents: 1000,
+  paidCents: 1000,
+  currency: 'CNY',
+  status: 'refunded',
+  creditedMicrocredits: 100000000,
+  stockReserved: false,
+  idempotencyKey: 'idem-1',
+  payUrl: '',
+  createdAt: '2026-12-18T00:00:00Z',
+  updatedAt: '2026-12-18T00:01:00Z',
+  paidAt: '2026-12-18T00:01:00Z',
+  creditedAt: '2026-12-18T00:02:00Z',
+  refundedAt: '2026-12-18T00:05:00Z',
+  refundedBy: 'admin-1',
+  refundReason: '重复支付',
 }
 
 describe('ConfigList 声明驱动动作', () => {
@@ -307,6 +347,9 @@ describe('ConfigList 声明驱动动作', () => {
               updatedAt: '2026-12-18T00:01:00Z',
               paidAt: '2026-12-18T00:01:00Z',
               creditedAt: '2026-12-18T00:02:00Z',
+              refundedAt: '',
+              refundedBy: '',
+              refundReason: '',
             },
           }
         },
@@ -380,6 +423,9 @@ describe('ConfigList 声明驱动动作', () => {
               updatedAt: '2026-12-18T00:01:00Z',
               paidAt: '',
               creditedAt: '',
+              refundedAt: '',
+              refundedBy: '',
+              refundReason: '',
             },
           }
         },
@@ -463,6 +509,53 @@ describe('ConfigList 声明驱动动作', () => {
       expect(win.document.body.textContent).not.toContain(zh['admin.payment.notice.closeDone'].split('{')[0])
     } finally {
       await view.cleanup()
+    }
+  })
+
+  test('payments：退款动作仅对可退款状态展示；退款弹窗带可选备注输入并提交', async () => {
+    const zh = await loadMessages()
+
+    // 非可退款状态（pending）不展示退款按钮。
+    const pendingView = await mount(
+      configById('payments')!,
+      {},
+      { data: { status: 'ready', rows: [PENDING_ORDER_ROW], record: null, overview: null, page: 1, total: 1 } },
+    )
+    expect(pendingView.buttonByText(zh['admin.action.refund'])).toBeUndefined()
+    await pendingView.cleanup()
+
+    const calls: Array<[string, string | undefined]> = []
+    const paidView = await mount(
+      configById('payments')!,
+      {
+        refundPaymentOrder: async (orderId, reason) => {
+          calls.push([orderId, reason])
+          return { ok: true, order: PAID_ORDER_VIEW }
+        },
+      },
+      { data: { status: 'ready', rows: [PAID_ORDER_ROW], record: null, overview: null, page: 1, total: 1 } },
+    )
+    try {
+      const refundBtn = paidView.buttonByText(zh['admin.action.refund'])
+      expect(refundBtn).toBeDefined()
+      expect(refundBtn?.disabled).toBe(false)
+      await paidView.click(refundBtn)
+
+      const dialog = paidView.dialog()
+      expect(dialog).not.toBeNull()
+      expect(dialog!.textContent).toContain(zh['admin.payment.refund.confirmTitle'])
+      const reasonInput = dialog!.querySelector('#admin-payment-refund-reason') as HTMLInputElement
+      expect(reasonInput).not.toBeNull()
+      await paidView.setInputValue(reasonInput, '重复支付')
+
+      const confirm = Array.from(dialog!.querySelectorAll('button')).pop() as HTMLButtonElement
+      await paidView.click(confirm)
+      await _act(async () => undefined)
+
+      expect(calls).toEqual([['order-2', '重复支付']])
+      expect(paidView.dialog()).toBeNull()
+    } finally {
+      await paidView.cleanup()
     }
   })
 

@@ -377,9 +377,9 @@ func (c *contractStore) seedFromFake(ctx context.Context, scope, canvasID string
 	return err
 }
 
-func (c *contractStore) Snapshot(ctx context.Context, scope, canvasID string) (api.Snapshot, error) {
+func (c *contractStore) Snapshot(ctx context.Context, scope, canvasID string) (api.CanvasSnapshot, error) {
 	if err := c.seedFromFake(ctx, scope, canvasID); err != nil {
-		return api.Snapshot{}, err
+		return api.CanvasSnapshot{}, err
 	}
 	return c.sql.Snapshot(ctx, scope, canvasID)
 }

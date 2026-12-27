@@ -39,8 +39,8 @@ func (f *fakeTasks) SubmitForPrincipal(_ context.Context, _ taskapi.Principal, s
 func (f *fakeTasks) SubmitControlLease(context.Context, taskapi.Principal, taskapi.Submission) (taskapi.Handle, error) {
 	return taskapi.Handle{}, errors.New("unused")
 }
-func (f *fakeTasks) QuoteTask(context.Context, taskapi.Principal, taskapi.Target, taskapi.Intent) (taskapi.Quote, error) {
-	return taskapi.Quote{}, errors.New("unused")
+func (f *fakeTasks) QuoteTask(context.Context, taskapi.Principal, taskapi.Target, taskapi.Intent) (taskapi.TaskQuote, error) {
+	return taskapi.TaskQuote{}, errors.New("unused")
 }
 func (f *fakeTasks) Snapshot(context.Context, taskapi.Principal, string) (taskapi.TaskSnapshot, error) {
 	return taskapi.TaskSnapshot{}, errors.New("unused")

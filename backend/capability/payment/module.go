@@ -19,7 +19,7 @@ import (
 )
 
 // Module is the payment aggregate. It implements api.Pay, api.Maintenance,
-// api.AdminRead, api.AdminWrite, api.AdminExport and the channel management
+// api.PaymentAdminRead, api.AdminWrite, api.AdminExport and the channel management
 // contracts; the write/accounting path (including the audited administrator
 // writes) is the checkout facade, the administrator read path is the records
 // facade, and the configuration plane is the channels + settings facades.
@@ -36,7 +36,7 @@ type Module struct {
 var (
 	_ api.Pay               = (*Module)(nil)
 	_ api.Maintenance       = (*Module)(nil)
-	_ api.AdminRead         = (*Module)(nil)
+	_ api.PaymentAdminRead  = (*Module)(nil)
 	_ api.AdminWrite        = (*Module)(nil)
 	_ api.AdminExport       = (*Module)(nil)
 	_ api.AdminChannelRead  = (*Module)(nil)
@@ -189,7 +189,7 @@ func (m *Module) CloseExpiredOrders(ctx context.Context, now time.Time, limit in
 }
 
 // ListOrders returns one page of payment orders for the administrator read.
-func (m *Module) ListOrders(ctx context.Context, query api.OrderQuery) (api.OrderPage, error) {
+func (m *Module) ListOrders(ctx context.Context, query api.PaymentOrderQuery) (api.PaymentOrderPage, error) {
 	return m.records.ListOrders(ctx, query)
 }
 
@@ -209,7 +209,7 @@ func (m *Module) ListProducts(ctx context.Context, query api.ProductQuery) (api.
 }
 
 // ExportOrdersCSV renders the matching payment orders as CSV for export.
-func (m *Module) ExportOrdersCSV(ctx context.Context, query api.OrderQuery) ([]byte, error) {
+func (m *Module) ExportOrdersCSV(ctx context.Context, query api.PaymentOrderQuery) ([]byte, error) {
 	return m.records.ExportOrdersCSV(ctx, query)
 }
 

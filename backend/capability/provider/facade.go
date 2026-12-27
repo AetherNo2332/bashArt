@@ -33,7 +33,7 @@ type (
 	AgentRequestContext = protocolapi.AgentRequestContext
 	AgentResult         = protocolapi.AgentResult
 
-	PolicyAdmin    = providerapi.PolicyAdmin
+	ProviderPolicyAdmin = providerapi.ProviderPolicyAdmin
 	ProviderPolicy = providerapi.ProviderPolicy
 )
 

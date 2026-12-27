@@ -25,6 +25,9 @@ const messages = {
   'tasks.status.running': 'Running',
   'tasks.status.cancelled': 'Cancelled',
 
+  'tasks.stats.total': 'Total',
+  'tasks.stats.today': 'Today',
+
   'tasks.view.list': 'List',
   'tasks.view.grid': 'Grid',
   'tasks.view.groupByCanvas': 'Group by canvas',
@@ -88,6 +91,7 @@ const messages = {
   'tasks.detail.promptUnavailable': 'The task snapshot does not contain the prompt text',
   'tasks.detail.noLogs': 'No run logs yet',
   'tasks.detail.logsUnavailable': 'The backend exposes no task log endpoint',
+  'tasks.detail.loadMoreLogs': 'Load more',
   'tasks.detail.noRawResult': 'No raw result yet',
   'tasks.detail.noGallery': 'No result resources yet',
 

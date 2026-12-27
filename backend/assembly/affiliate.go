@@ -147,20 +147,19 @@ func (l affiliateLedger) CreditCommission(ctx context.Context, req affiliateapi.
 }
 
 // affiliateBonusLedger adapts billing's bonus-credit contract to the affiliate
-// BonusCreditor port. affiliateapi.BonusCreditRequest is an alias of
-// billingapi.BonusCreditRequest, so the request passes through without
-// re-encoding; only the applied verdict is projected onto the affiliate
-// CreditResult.
+// BonusCreditor port. affiliateapi.BonusCreditRequest / BonusCreditResult are
+// aliases of billing's BonusCreditRequest / BonusCreditResult, so the request
+// and the result pass through without re-encoding.
 type affiliateBonusLedger struct {
 	billing *billing.Module
 }
 
-func (l affiliateBonusLedger) CreditBonus(ctx context.Context, req affiliateapi.BonusCreditRequest) (affiliateapi.CreditResult, error) {
+func (l affiliateBonusLedger) CreditBonus(ctx context.Context, req affiliateapi.BonusCreditRequest) (affiliateapi.BonusCreditResult, error) {
 	result, err := l.billing.CreditBonus(ctx, req)
 	if err != nil {
-		return affiliateapi.CreditResult{}, err
+		return affiliateapi.BonusCreditResult{}, err
 	}
-	return affiliateapi.CreditResult{Applied: result.Applied}, nil
+	return result, nil
 }
 
 // affiliatePromoters answers identity's is_promoter flag through identity's

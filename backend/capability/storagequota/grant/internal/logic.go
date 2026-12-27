@@ -29,7 +29,7 @@ const (
 // DeriveState derives one grant's lifecycle state at now. The order is
 // decisive: revocation wins over time expiry, then the start window, then
 // active.
-func DeriveState(g api.Grant, now time.Time) State {
+func DeriveState(g api.StorageGrant, now time.Time) State {
 	if !g.RevokedAt.IsZero() {
 		return StateRevoked
 	}
@@ -44,7 +44,7 @@ func DeriveState(g api.Grant, now time.Time) State {
 
 // IsActive reports whether the row counts toward the effective capacity:
 // revoked_at NULL, starts_at has passed, expires_at NULL or in the future.
-func IsActive(g api.Grant, now time.Time) bool {
+func IsActive(g api.StorageGrant, now time.Time) bool {
 	return DeriveState(g, now) == StateActive
 }
 
@@ -52,7 +52,7 @@ func IsActive(g api.Grant, now time.Time) bool {
 // among active grants that expire. A permanent active grant (zero ExpiresAt)
 // contributes bytes but no expiry. The returned time.Time is zero when there
 // is no expiring active grant.
-func Summary(grants []api.Grant, now time.Time) (bytes int64, nextExpiresAt time.Time) {
+func Summary(grants []api.StorageGrant, now time.Time) (bytes int64, nextExpiresAt time.Time) {
 	for _, g := range grants {
 		if !IsActive(g, now) {
 			continue

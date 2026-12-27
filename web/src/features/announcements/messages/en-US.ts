@@ -19,6 +19,10 @@ const messages = {
   'announcements.feed.markReadFailed': 'Could not mark as read. Please try again later.',
   'announcements.feed.pinned': 'Pinned',
   'announcements.feed.unread': 'Unread',
+  'announcements.feed.level.info': 'Info',
+  'announcements.feed.level.success': 'Success',
+  'announcements.feed.level.warning': 'Warning',
+  'announcements.feed.level.critical': 'Critical',
 }
 
 export default messages

@@ -31,6 +31,8 @@ type locationStore interface {
 	ActivePlatformSnapshot(ctx context.Context) (api.LocationSnapshot, bool, error)
 	UpsertLocation(ctx context.Context, req api.UpsertLocationRequest) (api.StorageLocation, error)
 	ResolveSnapshotByID(ctx context.Context, locationID string) (api.LocationSnapshot, error)
+	ResolveLocationByID(ctx context.Context, locationID string) (api.StorageLocation, error)
+	RecordLocationTest(ctx context.Context, req api.RecordLocationTestRequest) error
 }
 
 // backendResolver maps a resolved snapshot to its live object driver for the
@@ -98,7 +100,15 @@ func (m *Module) Current(ctx context.Context, userID string) (api.UserOSSSetting
 	if snapErr != nil && !errors.Is(snapErr, api.ErrNotFound) {
 		return api.UserOSSSettingsView{}, snapErr
 	}
-	cfg := internal.ToConfig(latest, snap)
+	var loc api.StorageLocation
+	if latest.LocationID != "" {
+		resolved, locErr := m.deps.Locations.ResolveLocationByID(ctx, latest.LocationID)
+		if locErr != nil && !errors.Is(locErr, api.ErrNotFound) {
+			return api.UserOSSSettingsView{}, locErr
+		}
+		loc = resolved
+	}
+	cfg := internal.ToConfig(latest, snap, loc)
 	view.Config = &cfg
 	return view, nil
 }
@@ -189,7 +199,7 @@ func (m *Module) Save(ctx context.Context, userID string, req api.SaveUserOSSReq
 		Endpoint:      req.Endpoint,
 		PublicBaseURL: req.PublicBaseURL,
 	}
-	return internal.ToConfig(setting, snap), nil
+	return internal.ToConfig(setting, snap, api.StorageLocation{}), nil
 }
 
 // TestConnection exercises the saved configuration over a write → read-back →
@@ -216,11 +226,11 @@ func (m *Module) TestConnection(ctx context.Context, userID string) (api.UserOSS
 	}
 	const probeSample = "bashart-oss-probe"
 	probeKey := "probe/user-oss/" + setting.ID
-	ok, _, _, err := backend.Objects.Verify(ctx, probeKey, []byte(probeSample))
+	ok, digest, _, err := backend.Objects.Verify(ctx, probeKey, []byte(probeSample))
 	if err != nil {
 		return api.UserOSSTestResult{}, err
 	}
-	result := api.UserOSSTestResult{TestedAt: m.deps.Now()}
+	result := api.UserOSSTestResult{TestedAt: m.deps.Now(), Digest: digest}
 	if !ok {
 		result.OK = false
 		result.Reason = api.StorageProbeReadBackMismatch
@@ -228,6 +238,15 @@ func (m *Module) TestConnection(ctx context.Context, userID string) (api.UserOSS
 	}
 	result.OK = true
 	result.Reason = api.StorageProbeOK
+	// Record the verdict only on a successful round-trip; a failed or skipped
+	// probe leaves any previously stored digest/instant on the row untouched.
+	if err := m.deps.Locations.RecordLocationTest(ctx, api.RecordLocationTestRequest{
+		LocationID:   setting.LocationID,
+		TestedDigest: digest,
+		TestedAt:     result.TestedAt,
+	}); err != nil {
+		return api.UserOSSTestResult{}, err
+	}
 	return result, nil
 }
 

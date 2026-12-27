@@ -33,7 +33,7 @@ func newOverviewTestHandler(t *testing.T, spy *overviewSpy, authorize func(conte
 		Avatars:        newFakeAvatars(),
 		PublicSettings: &fakeSettings{settings: defaultPublicSettings()},
 		Admin:          fakeAdmin{},
-		Policy:         fakePolicyAdmin{},
+		Policy:         fakeIdentityPolicyAdmin{},
 		Overview:       spy,
 		Authorize:      authorize,
 	})
@@ -163,7 +163,7 @@ func TestAdminOverview_UnwiredReaderIsUnavailable(t *testing.T) {
 		Avatars:        newFakeAvatars(),
 		PublicSettings: &fakeSettings{settings: defaultPublicSettings()},
 		Admin:          fakeAdmin{},
-		Policy:         fakePolicyAdmin{},
+		Policy:         fakeIdentityPolicyAdmin{},
 		Authorize:      allowAdmin,
 	})
 	if err != nil {

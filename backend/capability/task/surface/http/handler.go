@@ -101,7 +101,7 @@ type Deps struct {
 	// Policy is the administrator read/write port of the task runtime policy
 	// document. A nil port fails closed on the /admin/policy routes instead of
 	// serving a fabricated document.
-	Policy api.PolicyAdmin
+	Policy api.TaskPolicyAdmin
 	// Recovery is the administrator manual recovery write axis. A nil port
 	// fails closed on the recovery routes instead of serving a fabricated result.
 	Recovery api.MediaRecoveryAdmin
@@ -109,7 +109,7 @@ type Deps struct {
 	// the non-terminal snapshot). It is an optional port: a nil port fails
 	// closed on the /admin/tasks/counts and /admin/tasks/queue routes instead
 	// of serving a fabricated snapshot.
-	Overview api.AdminOverviewReader
+	Overview api.TaskAdminOverviewReader
 }
 
 // Handler serves the user-facing /api/tasks routes and the administrator
@@ -119,9 +119,9 @@ type Handler struct {
 	userID      func(*http.Request) (string, bool)
 	adminReader api.AdminUserTaskReader
 	adminActor  func(*http.Request) (string, error)
-	policy      api.PolicyAdmin
+	policy      api.TaskPolicyAdmin
 	recovery    api.MediaRecoveryAdmin
-	overview    api.AdminOverviewReader
+	overview    api.TaskAdminOverviewReader
 }
 
 // New validates the surface dependencies.

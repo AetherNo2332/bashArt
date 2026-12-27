@@ -83,7 +83,7 @@ func TestTaskContractsMappingShapes(t *testing.T) {
 		"export interface TaskSnapshot {",
 		"export interface Execution {",
 		"export interface Billing {",
-		"export interface Resource {",
+		"export interface TaskResource {",
 		"export interface Action {",
 		"export interface TaskLogPage {",
 		"export interface TaskLogEntry {",
@@ -116,7 +116,7 @@ func TestTaskContractsMappingShapes(t *testing.T) {
 		"export interface AdminTaskQuery {",
 		"export interface AdminQueueQuery {",
 		"export interface RecoveryRecord {",
-		"export interface SalvageRequest {",
+		"export interface TaskSalvageRequest {",
 		"export interface SalvageResult {",
 	} {
 		if strings.Contains(got, forbidden) {

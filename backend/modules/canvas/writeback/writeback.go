@@ -104,7 +104,7 @@ func (s *Service) ApplyResult(ctx context.Context, p api.Principal, result api.T
 	return s.writer.Apply(ctx, p, cmd)
 }
 
-func activeNodeType(snap api.Snapshot, nodeID string) (string, bool) {
+func activeNodeType(snap api.CanvasSnapshot, nodeID string) (string, bool) {
 	for _, n := range snap.Nodes {
 		if n.ID == nodeID {
 			if n.Deleted {
@@ -117,7 +117,7 @@ func activeNodeType(snap api.Snapshot, nodeID string) (string, bool) {
 }
 
 // buildWrites 组装 program 面字段写入。纯函数（输入快照 + 终态 → 命令体）。
-func buildWrites(snap api.Snapshot, nodeID, nodeType string, pointerVersion int64, taskID string, result api.TaskResult) ([]api.FieldWrite, error) {
+func buildWrites(snap api.CanvasSnapshot, nodeID, nodeType string, pointerVersion int64, taskID string, result api.TaskResult) ([]api.FieldWrite, error) {
 	status := strings.TrimSpace(result.Status)
 	var writes []api.FieldWrite
 	raw := func(v any) json.RawMessage {
@@ -197,7 +197,7 @@ func buildWrites(snap api.Snapshot, nodeID, nodeType string, pointerVersion int6
 	return writes, nil
 }
 
-func fieldRaw(snap api.Snapshot, nodeID, nodeType, key string) (json.RawMessage, bool) {
+func fieldRaw(snap api.CanvasSnapshot, nodeID, nodeType, key string) (json.RawMessage, bool) {
 	decl, ok := node.FieldOf(nodeType, key)
 	if !ok {
 		return nil, false
@@ -211,7 +211,7 @@ func fieldRaw(snap api.Snapshot, nodeID, nodeType, key string) (json.RawMessage,
 }
 
 // fieldVersion 返回某字段行的行版本；字段行不存在时返回 0（未跟踪，不参与基线判定）。
-func fieldVersion(snap api.Snapshot, nodeID, nodeType, key string) int64 {
+func fieldVersion(snap api.CanvasSnapshot, nodeID, nodeType, key string) int64 {
 	decl, ok := node.FieldOf(nodeType, key)
 	if !ok {
 		return 0

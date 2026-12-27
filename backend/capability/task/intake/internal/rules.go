@@ -29,7 +29,7 @@ func ValidatePrincipal(p api.Principal) error {
 // ValidateGrant requires the authorizer to supply a live control grant that is
 // bound to a concrete subject and carries at least one capability. The task
 // scheme persists Subject and Capabilities verbatim, so neither is defaulted.
-func ValidateGrant(g api.Grant, now time.Time) error {
+func ValidateGrant(g api.TaskControlGrant, now time.Time) error {
 	if strings.TrimSpace(g.ID) == "" {
 		return fmt.Errorf("%w: control grant id is required", api.ErrDenied)
 	}
@@ -38,7 +38,7 @@ func ValidateGrant(g api.Grant, now time.Time) error {
 	}
 	capabilities := 0
 	for _, capability := range g.Capabilities {
-		if strings.TrimSpace(capability) != "" {
+		if strings.TrimSpace(string(capability)) != "" {
 			capabilities++
 		}
 	}

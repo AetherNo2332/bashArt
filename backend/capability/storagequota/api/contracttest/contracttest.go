@@ -23,7 +23,7 @@ type Contract interface {
 
 // MemoryStore is the in-memory persistence fake for the contract suite.
 type MemoryStore struct {
-	Grants       []api.Grant
+	Grants       []api.StorageGrant
 	Reservations map[string]api.Reservation
 	Used         map[string]int64
 	OverSince    map[string]time.Time
@@ -115,8 +115,8 @@ func (m *MemoryStore) State(_ context.Context, userID string) (used, granted int
 }
 
 // ListGrants implements api.Store.
-func (m *MemoryStore) ListGrants(_ context.Context, userID string) ([]api.Grant, error) {
-	out := []api.Grant{}
+func (m *MemoryStore) ListGrants(_ context.Context, userID string) ([]api.StorageGrant, error) {
+	out := []api.StorageGrant{}
 	for _, g := range m.Grants {
 		if g.UserID == userID {
 			out = append(out, g)
@@ -126,7 +126,7 @@ func (m *MemoryStore) ListGrants(_ context.Context, userID string) ([]api.Grant,
 }
 
 // InsertGrant implements api.Store.
-func (m *MemoryStore) InsertGrant(_ context.Context, g api.Grant) error {
+func (m *MemoryStore) InsertGrant(_ context.Context, g api.StorageGrant) error {
 	if g.ReferenceKey != "" {
 		if _, ok := m.RefKeys[g.ReferenceKey]; ok {
 			return api.ErrGrantReferenceKeyTaken
@@ -264,11 +264,11 @@ func Run(t *testing.T, newModule func(Deps) (Contract, error)) {
 		store, mod := fixture()
 		// Expired grant.
 		// Expired grant.
-		expired := api.Grant{ID: "g-exp", UserID: "u1", Bytes: 10 << 30, DurationDays: 1,
+		expired := api.StorageGrant{ID: "g-exp", UserID: "u1", Bytes: 10 << 30, DurationDays: 1,
 			StartsAt: now.Add(-48 * time.Hour), ExpiresAt: now.Add(-time.Hour), CreatedAt: now}
 		store.Grants = append(store.Grants, expired)
 		// Not-yet-started grant.
-		future := api.Grant{ID: "g-fut", UserID: "u1", Bytes: 10 << 30, DurationDays: 30,
+		future := api.StorageGrant{ID: "g-fut", UserID: "u1", Bytes: 10 << 30, DurationDays: 30,
 			StartsAt: now.Add(time.Hour), CreatedAt: now}
 		store.Grants = append(store.Grants, future)
 
@@ -298,11 +298,11 @@ func Run(t *testing.T, newModule func(Deps) (Contract, error)) {
 		}
 		// Excluded rows: expired and not-yet-started, plus a revoked row.
 		store.Grants = append(store.Grants,
-			api.Grant{ID: "g-exp", UserID: "u1", Bytes: 9 << 30,
+			api.StorageGrant{ID: "g-exp", UserID: "u1", Bytes: 9 << 30,
 				StartsAt: now.Add(-48 * time.Hour), ExpiresAt: now.Add(-time.Hour), CreatedAt: now},
-			api.Grant{ID: "g-fut", UserID: "u1", Bytes: 9 << 30,
+			api.StorageGrant{ID: "g-fut", UserID: "u1", Bytes: 9 << 30,
 				StartsAt: now.Add(time.Hour), CreatedAt: now},
-			api.Grant{ID: "g-rev", UserID: "u1", Bytes: 9 << 30,
+			api.StorageGrant{ID: "g-rev", UserID: "u1", Bytes: 9 << 30,
 				StartsAt: now.Add(-time.Hour), RevokedAt: now, CreatedAt: now},
 		)
 
@@ -329,13 +329,13 @@ func Run(t *testing.T, newModule func(Deps) (Contract, error)) {
 		store, mod := fixture()
 		// Active expiring grant: the only row counted toward the summary and the
 		// effective capacity.
-		active := api.Grant{ID: "g-active", UserID: "u1", Bytes: 4 << 30,
+		active := api.StorageGrant{ID: "g-active", UserID: "u1", Bytes: 4 << 30,
 			StartsAt: now.Add(-time.Hour), ExpiresAt: now.Add(20 * 24 * time.Hour), CreatedAt: now}
-		expired := api.Grant{ID: "g-exp", UserID: "u1", Bytes: 8 << 30,
+		expired := api.StorageGrant{ID: "g-exp", UserID: "u1", Bytes: 8 << 30,
 			StartsAt: now.Add(-48 * time.Hour), ExpiresAt: now.Add(-time.Hour), CreatedAt: now}
-		future := api.Grant{ID: "g-fut", UserID: "u1", Bytes: 8 << 30,
+		future := api.StorageGrant{ID: "g-fut", UserID: "u1", Bytes: 8 << 30,
 			StartsAt: now.Add(time.Hour), CreatedAt: now}
-		revoked := api.Grant{ID: "g-rev", UserID: "u1", Bytes: 8 << 30,
+		revoked := api.StorageGrant{ID: "g-rev", UserID: "u1", Bytes: 8 << 30,
 			StartsAt: now.Add(-time.Hour), RevokedAt: now, CreatedAt: now}
 		store.Grants = append(store.Grants, active, expired, future, revoked)
 
@@ -480,7 +480,7 @@ func Run(t *testing.T, newModule func(Deps) (Contract, error)) {
 
 	t.Run("revoke_by_reference_marks_expired_payment_grant_retained", func(t *testing.T) {
 		store, mod := fixture()
-		expired := api.Grant{
+		expired := api.StorageGrant{
 			ID:             "g-exp-ref",
 			UserID:         "u1",
 			Source:         api.GrantSourcePayment,

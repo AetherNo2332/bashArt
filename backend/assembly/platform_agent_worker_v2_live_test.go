@@ -468,7 +468,7 @@ func TestAgentWorkerV2TwoInstancesTakeoverAndFaults(t *testing.T) {
 				DB: db, SQLDialect: "postgres", KV: kv, Now: nowFn, NewID: newID,
 				Assets: assembly.AssetsDeps{Objects: objects, Local: objects, SealKey: bytes.Repeat([]byte("s"), 32)},
 				Identity: assembly.IdentityDeps{
-					Providers: []identityapi.Provider{{
+					Providers: []identityapi.OAuthProvider{{
 						Name: "test-oidc", AuthorizeURL: "https://id.example.com/authorize",
 						TokenURL: "https://id.example.com/token", UserInfoURL: "https://id.example.com/userinfo",
 						RedirectURL: "https://app.example.com/callback", ClientID: "cid", ClientSecret: "csecret", Scopes: "openid",

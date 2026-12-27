@@ -146,7 +146,7 @@ func TestAdminRecover_ForwardsActorAndBody(t *testing.T) {
 func TestAdminRecoverURL_ForwardsActorAndBody(t *testing.T) {
 	spy := &fakeRecovery{urlResult: api.MediaRecoverURLResult{
 		TaskID: "task-1", OrderID: "order-1", Status: "recovered",
-		Resource: api.Resource{ID: "asset-1"},
+		Resource: api.TaskResource{ID: "asset-1"},
 	}}
 	handler := newRecoveryHandler(t, spy, "user-1", "admin-1", nil)
 	rec := serve(handler, http.MethodPost, "/admin/tasks/task-1/recover-url",
@@ -174,7 +174,7 @@ func TestAdminRecoverURL_ForwardsActorAndBody(t *testing.T) {
 func TestAdminQueryUpstream_ForwardsActorAndBody(t *testing.T) {
 	spy := &fakeRecovery{queryResult: api.MediaQueryUpstreamResult{
 		TaskID: "task-1", OrderID: "order-1", UpstreamStatus: "succeeded", TaskStatus: "succeeded",
-		Recovered: true, Resource: &api.Resource{ID: "asset-1"},
+		Recovered: true, Resource: &api.TaskResource{ID: "asset-1"},
 	}}
 	handler := newRecoveryHandler(t, spy, "user-1", "admin-1", nil)
 	rec := serve(handler, http.MethodPost, "/admin/tasks/task-1/query-upstream",

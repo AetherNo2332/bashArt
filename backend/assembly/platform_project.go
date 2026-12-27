@@ -24,18 +24,15 @@ type platformProjectAssets struct {
 	}
 }
 
-func (a *platformProjectAssets) Pin(ctx context.Context, ownerUserID, assetID string, version int32) (projectapi.AssetVersion, error) {
+func (a *platformProjectAssets) Pin(ctx context.Context, ownerUserID, assetID string, version int32) (assetsapi.AssetVersion, error) {
 	if a == nil || a.assets == nil {
-		return projectapi.AssetVersion{}, projectapi.ErrUnavailable
+		return assetsapi.AssetVersion{}, projectapi.ErrUnavailable
 	}
 	versionPin, err := a.assets.Pin(ctx, ownerUserID, assetID, version)
 	if err != nil {
-		return projectapi.AssetVersion{}, err
+		return assetsapi.AssetVersion{}, err
 	}
-	return projectapi.AssetVersion{
-		ID: versionPin.ID, AssetID: versionPin.AssetID,
-		Version: versionPin.Version, ResourceID: versionPin.ResourceID,
-	}, nil
+	return versionPin, nil
 }
 
 // platformProjectReferences adapts Project's binding reference into the

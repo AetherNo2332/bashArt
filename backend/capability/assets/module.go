@@ -72,7 +72,7 @@ type Module struct {
 }
 
 // Compile-time contract assertion for the assets runtime policy read/write face.
-var _ api.PolicyAdmin = (*Module)(nil)
+var _ api.AssetsPolicyAdmin = (*Module)(nil)
 // Compile-time contract assertion for the H-CHANNEL-18 overview read axis.
 var _ api.AdminStorageUsageReader = (*Module)(nil)
 

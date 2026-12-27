@@ -23,14 +23,14 @@ const RunStatusDone = api.ReconciliationStatusDone
 // NormalizeOrderQuery validates the order list query and fills its defaults:
 // page 1, default page size, time_field "created". Every invalid combination
 // is api.ErrInvalidRequest.
-func NormalizeOrderQuery(query api.OrderQuery) (api.OrderQuery, error) {
+func NormalizeOrderQuery(query api.PaymentOrderQuery) (api.PaymentOrderQuery, error) {
 	query, err := normalizeOrderFilters(query)
 	if err != nil {
-		return api.OrderQuery{}, err
+		return api.PaymentOrderQuery{}, err
 	}
 	page, pageSize, err := normalizePage(query.Page, query.PageSize)
 	if err != nil {
-		return api.OrderQuery{}, err
+		return api.PaymentOrderQuery{}, err
 	}
 	query.Page, query.PageSize = page, pageSize
 	return query, nil
@@ -39,10 +39,10 @@ func NormalizeOrderQuery(query api.OrderQuery) (api.OrderQuery, error) {
 // NormalizeOrderExport validates the order export query with the same filters
 // as the list but without pagination: page and page_size are ignored, never
 // validated or forwarded.
-func NormalizeOrderExport(query api.OrderQuery) (api.OrderQuery, error) {
+func NormalizeOrderExport(query api.PaymentOrderQuery) (api.PaymentOrderQuery, error) {
 	query, err := normalizeOrderFilters(query)
 	if err != nil {
-		return api.OrderQuery{}, err
+		return api.PaymentOrderQuery{}, err
 	}
 	query.Page, query.PageSize = 0, 0
 	return query, nil
@@ -50,7 +50,7 @@ func NormalizeOrderExport(query api.OrderQuery) (api.OrderQuery, error) {
 
 // normalizeOrderFilters is the one validation of the order filter fields shared
 // by the paged list and the export.
-func normalizeOrderFilters(query api.OrderQuery) (api.OrderQuery, error) {
+func normalizeOrderFilters(query api.PaymentOrderQuery) (api.PaymentOrderQuery, error) {
 	query.Status = strings.TrimSpace(query.Status)
 	query.Keyword = strings.TrimSpace(query.Keyword)
 	query.Provider = strings.TrimSpace(query.Provider)
@@ -61,11 +61,11 @@ func normalizeOrderFilters(query api.OrderQuery) (api.OrderQuery, error) {
 	switch query.TimeField {
 	case "created", "paid", "credited":
 	default:
-		return api.OrderQuery{}, Invalid("payment: time_field must be created, paid or credited")
+		return api.PaymentOrderQuery{}, Invalid("payment: time_field must be created, paid or credited")
 	}
 	from, to, err := normalizeRange(query.From, query.To)
 	if err != nil {
-		return api.OrderQuery{}, err
+		return api.PaymentOrderQuery{}, err
 	}
 	query.From, query.To = from, to
 	return query, nil

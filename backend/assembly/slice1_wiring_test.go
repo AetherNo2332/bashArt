@@ -237,7 +237,7 @@ func testDeps(t *testing.T) assembly.Slice1Deps {
 		Assets:  assembly.AssetsDeps{Objects: objects, Local: objects, SealKey: bytes.Repeat([]byte("s"), 32)},
 		Billing: assembly.BillingDeps{Provider: "test-provider"},
 		Identity: assembly.IdentityDeps{
-			Providers: []identityapi.Provider{{
+			Providers: []identityapi.OAuthProvider{{
 				Name:         "example-oidc",
 				AuthorizeURL: "https://id.example.com/authorize",
 				TokenURL:     "https://id.example.com/token",

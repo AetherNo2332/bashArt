@@ -10,7 +10,7 @@ import (
 
 // sumLineAmounts is the breakdown invariant every quote must keep: the lines,
 // including the optional multiplier line, sum to the total.
-func sumLineAmounts(quote api.Quote) int64 {
+func sumLineAmounts(quote api.BillingQuote) int64 {
 	var sum int64
 	for i := range quote.Lines {
 		sum += quote.Lines[i].Microcredits

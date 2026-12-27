@@ -118,7 +118,7 @@ func (m *memoryBackend) deps() contracttest.Deps {
 			return nil, errors.New("no egress in package tests")
 		},
 		Rand:      &sequenceReader{},
-		Providers: []api.Provider{testProvider()},
+		Providers: []api.OAuthProvider{testProvider()},
 		Scopes:    []string{"run", "asset"},
 		GrantKeys: [][]byte{testSecret()},
 	}
@@ -707,8 +707,8 @@ func newModuleForTest(t *testing.T) (*Module, *memoryBackend) {
 	return module, backend
 }
 
-func testProvider() api.Provider {
-	return api.Provider{
+func testProvider() api.OAuthProvider {
+	return api.OAuthProvider{
 		Name:         "oidc",
 		AuthorizeURL: "https://idp.example.com/authorize",
 		TokenURL:     "https://idp.example.com/token",

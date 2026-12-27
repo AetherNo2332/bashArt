@@ -19,6 +19,10 @@ const messages = {
   'announcements.feed.markReadFailed': '未能标记为已读，请稍后再试。',
   'announcements.feed.pinned': '置顶',
   'announcements.feed.unread': '未读',
+  'announcements.feed.level.info': '提示',
+  'announcements.feed.level.success': '成功',
+  'announcements.feed.level.warning': '警告',
+  'announcements.feed.level.critical': '重要',
 }
 
 export default messages

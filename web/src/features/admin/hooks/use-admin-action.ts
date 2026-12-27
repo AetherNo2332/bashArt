@@ -43,9 +43,9 @@ import type {
  * - `runPaymentReconciliation`：打开手动对账日期对话框 → 校验 → 调
  *   `ports.runPaymentReconciliation(day)` → 成功用真实 ReconcileReport 摘要落 Notice 并刷新列表；
  *   失败保留分类原因，不伪造对账结果。
- * - `queryPaymentOrder` / `closePaymentOrder`：行内订单动作先二次确认（关单 danger），
- *   确认后调真实查单 / 关单端口；成功展示后端返回的真实订单状态并刷新列表，失败保持
- *   对话框错误与 Notice 明细，不伪造成功。
+ * - `queryPaymentOrder` / `closePaymentOrder` / `refundPaymentOrder`：行内订单动作先二次确认
+ *   （关单 / 退款 danger），确认后调真实查单 / 关单 / 退款端口；成功展示后端返回的真实订单
+ *   状态并刷新列表，失败保持对话框错误与 Notice 明细，不伪造成功。
  * - 渠道 / 模型写轴：启停、排序、上游拉取 / 导入、探测；结果经分类化写回执落 Notice，
  *   成功后回调 `onReload` 重读列表；失败保留后端 reason，不造假成功。
  * - 公告 / 横幅写链路：表单弹窗提交 → 调对应写端口 → 分类结果（成功 / 不可用 / 失败）落 Notice，
@@ -74,12 +74,14 @@ export interface ReconcileDialogState {
   error: string | null
 }
 
-/** 查单 / 关单二次确认对话框态；错误保留在对话框内直到重试或取消。 */
+/** 查单 / 关单 / 退款二次确认对话框态；错误保留在对话框内直到重试或取消。 */
 export interface PaymentOrderDialogState {
-  intent: 'queryPaymentOrder' | 'closePaymentOrder'
+  intent: 'queryPaymentOrder' | 'closePaymentOrder' | 'refundPaymentOrder'
   row: AdminRow
   submitting: boolean
   error: string | null
+  /** 退款审计备注（可选）；查单 / 关单态不使用。 */
+  reason: string
 }
 
 /** 公告编辑器弹窗态（创建 / 编辑共用；row 为编辑时的预填行）。 */
@@ -198,6 +200,8 @@ groupDialog: GroupDialogState | null
   confirmDialog: () => void
   confirmReconcile: () => void
   confirmOrderAction: () => void
+  /** 回写退款审计备注（可选）；仅退款确认态使用。 */
+  setOrderReason: (reason: string) => void
   cancelDialog: () => void
   toggleCandidate: (modelKey: string) => void
   confirmImport: () => void
@@ -482,10 +486,11 @@ setGroupDialog(null)
           return
         }
         case 'queryPaymentOrder':
-        case 'closePaymentOrder': {
+        case 'closePaymentOrder':
+        case 'refundPaymentOrder': {
           if (row === null) return
           clearTransient()
-          setOrderDialog({ intent, row, submitting: false, error: null })
+          setOrderDialog({ intent, row, submitting: false, error: null, reason: '' })
           return
         }
         case 'createAnnouncement':
@@ -572,6 +577,10 @@ case 'createUserGroup':
 
   const setReconcileProvider = useCallback((provider: string) => {
     setReconcileDialog((current) => (current === null ? current : { ...current, provider }))
+  }, [])
+
+  const setOrderReason = useCallback((reason: string) => {
+    setOrderDialog((current) => (current === null ? current : { ...current, reason }))
   }, [])
 
   const cancelDialog = useCallback(() => {
@@ -1110,7 +1119,9 @@ const submitGroup = useCallback(
       result =
         intent === 'queryPaymentOrder'
           ? await ports.queryPaymentOrder(orderId)
-          : await ports.closePaymentOrder(orderId)
+          : intent === 'closePaymentOrder'
+            ? await ports.closePaymentOrder(orderId)
+            : await ports.refundPaymentOrder(orderId, orderDialog.reason)
     } catch (err) {
       const failure = failureOf(err)
       const notice = writeFailureNotice('admin.payment.notice.failed', failure)
@@ -1146,10 +1157,16 @@ const submitGroup = useCallback(
           paid: `${order.paidCents} ${order.currency}`.trim(),
         },
       })
-    } else {
+    } else if (intent === 'closePaymentOrder') {
       setNotice({
         tone: 'info',
         messageKey: 'admin.payment.notice.closeDone',
+        params: { order: order.id, status: order.status },
+      })
+    } else {
+      setNotice({
+        tone: 'info',
+        messageKey: 'admin.payment.notice.refundDone',
         params: { order: order.id, status: order.status },
       })
     }
@@ -1408,6 +1425,7 @@ groupDialog,
     confirmDialog,
     confirmReconcile,
     confirmOrderAction,
+    setOrderReason,
     cancelDialog,
     toggleCandidate,
     confirmImport,

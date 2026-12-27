@@ -61,9 +61,9 @@ type fakeLedger struct {
 	err      error
 }
 
-func (f *fakeLedger) CreditBonus(_ context.Context, req api.BonusCreditRequest) (api.CreditResult, error) {
+func (f *fakeLedger) CreditBonus(_ context.Context, req api.BonusCreditRequest) (api.BonusCreditResult, error) {
 	if f.err != nil {
-		return api.CreditResult{}, f.err
+		return api.BonusCreditResult{}, f.err
 	}
 	f.requests = append(f.requests, req)
 	applied := true
@@ -71,7 +71,7 @@ func (f *fakeLedger) CreditBonus(_ context.Context, req api.BonusCreditRequest) 
 		applied = f.applied[0]
 		f.applied = f.applied[1:]
 	}
-	return api.CreditResult{Applied: applied}, nil
+	return api.BonusCreditResult{Applied: applied}, nil
 }
 
 func newTestT(policy *fakePolicy, store *fakeGrantStore, ledger *fakeLedger) *T {

@@ -50,8 +50,8 @@ func (f *fakeProvider) Fetch(_ context.Context, request api.OutboundRequest) (*o
 
 var now = time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 
-func providerRow() api.Provider {
-	return api.Provider{
+func providerRow() api.OAuthProvider {
+	return api.OAuthProvider{
 		Name:         ProviderOIDC,
 		AuthorizeURL: "https://idp.example.com/authorize",
 		TokenURL:     "https://idp.example.com/token",
@@ -70,7 +70,7 @@ func newFlow(t *testing.T, hasAdmin bool) (*T, *memoryStates, *fakeProvider) {
 		States:    states,
 		Fetch:     provider.Fetch,
 		HasAdmin:  provider.HasAdmin,
-		Providers: []api.Provider{providerRow()},
+		Providers: []api.OAuthProvider{providerRow()},
 		Now:       func() time.Time { return now },
 		NewID:     func() (string, error) { return "state-row-1", nil },
 		Rand:      strings.NewReader(strings.Repeat("r", 128)),
@@ -168,7 +168,7 @@ func TestExchange_RejectsStateOfAnotherProvider(t *testing.T) {
 		States:   states,
 		Fetch:    fake.Fetch,
 		HasAdmin: fake.HasAdmin,
-		Providers: []api.Provider{
+		Providers: []api.OAuthProvider{
 			providerRow(),
 			{Name: ProviderLinuxDo, AuthorizeURL: "https://connect.linux.do/oauth2/authorize",
 				TokenURL: "https://connect.linux.do/oauth2/token", UserInfoURL: "https://connect.linux.do/session/current.json",
@@ -198,7 +198,7 @@ func TestNew_RejectsInsecureProviderAndEmptyTable(t *testing.T) {
 	insecure.TokenURL = "http://idp.example.com/token"
 	if _, err := New(Deps{
 		States: newMemoryStates(), Fetch: (&fakeProvider{}).Fetch, HasAdmin: (&fakeProvider{}).HasAdmin,
-		Providers: []api.Provider{insecure}, Now: time.Now, NewID: func() (string, error) { return "x", nil },
+		Providers: []api.OAuthProvider{insecure}, Now: time.Now, NewID: func() (string, error) { return "x", nil },
 	}); !errors.Is(err, api.ErrInvalid) {
 		t.Fatalf("http token url accepted: %v", err)
 	}
@@ -219,7 +219,7 @@ func TestStart_OIDCStoresNonceAndSendsItToTheProvider(t *testing.T) {
 	}
 	flow, err := New(Deps{
 		States: states, Fetch: fake.Fetch, HasAdmin: fake.HasAdmin,
-		Providers: []api.Provider{oidcRow},
+		Providers: []api.OAuthProvider{oidcRow},
 		Now:       func() time.Time { return now },
 		NewID:     func() (string, error) { return "state-row-1", nil },
 		Rand:      bytes.NewReader(entropy),
@@ -267,7 +267,7 @@ func TestExchange_OIDCModeRequiresAnIDToken(t *testing.T) {
 	}
 	flow, err := New(Deps{
 		States: newMemoryStates(), Fetch: fetch, HasAdmin: func(context.Context) (bool, error) { return true, nil },
-		Providers: []api.Provider{oidcRow},
+		Providers: []api.OAuthProvider{oidcRow},
 		Now:       func() time.Time { return now },
 		NewID:     func() (string, error) { return "state-row-1", nil },
 		Rand:      strings.NewReader(strings.Repeat("r", 256)),
@@ -284,8 +284,8 @@ func TestExchange_OIDCModeRequiresAnIDToken(t *testing.T) {
 	}
 }
 
-func linuxDOProviderRow() api.Provider {
-	return api.Provider{
+func linuxDOProviderRow() api.OAuthProvider {
+	return api.OAuthProvider{
 		Name:             ProviderLinuxDo,
 		AuthorizeURL:     "https://connect.linux.do/oauth2/authorize",
 		TokenURL:         "https://connect.linux.do/oauth2/token",
@@ -306,18 +306,18 @@ func linuxDOProviderRow() api.Provider {
 func TestProviderSource_ResolvesPerRequestAndDropsInvalidRows(t *testing.T) {
 	staticOIDC := providerRow()
 	fake := &fakeProvider{hasAdmin: true}
-	rows := []api.Provider{staticOIDC, linuxDOProviderRow()}
+	rows := []api.OAuthProvider{staticOIDC, linuxDOProviderRow()}
 	sourceErr := error(nil)
 	flow, err := New(Deps{
 		States:    newMemoryStates(),
 		Fetch:     fake.Fetch,
 		HasAdmin:  fake.HasAdmin,
-		Providers: []api.Provider{staticOIDC},
-		ProviderSource: func(context.Context) ([]api.Provider, error) {
+		Providers: []api.OAuthProvider{staticOIDC},
+		ProviderSource: func(context.Context) ([]api.OAuthProvider, error) {
 			if sourceErr != nil {
 				return nil, sourceErr
 			}
-			return append([]api.Provider(nil), rows...), nil
+			return append([]api.OAuthProvider(nil), rows...), nil
 		},
 		Now:   func() time.Time { return now },
 		NewID: func() (string, error) { return "state-row-1", nil },
@@ -346,7 +346,7 @@ func TestProviderSource_ResolvesPerRequestAndDropsInvalidRows(t *testing.T) {
 	// The next request sees the edited policy row without rebuilding the flow.
 	edited := linuxDOProviderRow()
 	edited.ClientID = "linuxdo-2"
-	rows = []api.Provider{staticOIDC, edited}
+	rows = []api.OAuthProvider{staticOIDC, edited}
 	auth, err = flow.Start(context.Background(), BeginRequest{Provider: ProviderLinuxDo})
 	if err != nil {
 		t.Fatalf("start linuxdo after edit: %v", err)
@@ -358,7 +358,7 @@ func TestProviderSource_ResolvesPerRequestAndDropsInvalidRows(t *testing.T) {
 	// An invalid row is dropped: Linux.do is denied, static OIDC still starts.
 	broken := linuxDOProviderRow()
 	broken.TokenURL = "http://connect.linux.do/oauth2/token"
-	rows = []api.Provider{staticOIDC, broken}
+	rows = []api.OAuthProvider{staticOIDC, broken}
 	if _, err := flow.Start(context.Background(), BeginRequest{Provider: ProviderLinuxDo}); !errors.Is(err, api.ErrDenied) {
 		t.Fatalf("invalid policy row start err = %v, want ErrDenied", err)
 	}
@@ -402,9 +402,9 @@ func TestExchange_ProviderSourceAppliesClientAuthMethod(t *testing.T) {
 		States:    newMemoryStates(),
 		Fetch:     fetch,
 		HasAdmin:  func(context.Context) (bool, error) { return true, nil },
-		Providers: []api.Provider{staticOIDC},
-		ProviderSource: func(context.Context) ([]api.Provider, error) {
-			return []api.Provider{staticOIDC, linuxDOProviderRow()}, nil
+		Providers: []api.OAuthProvider{staticOIDC},
+		ProviderSource: func(context.Context) ([]api.OAuthProvider, error) {
+			return []api.OAuthProvider{staticOIDC, linuxDOProviderRow()}, nil
 		},
 		Now:   func() time.Time { return now },
 		NewID: func() (string, error) { return "state-row-1", nil },

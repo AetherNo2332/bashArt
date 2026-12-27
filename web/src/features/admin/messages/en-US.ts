@@ -358,6 +358,11 @@ const messages = {
   'admin.column.stage': 'Stage',
   'admin.column.durationMs': 'Duration (ms)',
   'admin.column.smtpHost': 'SMTP host',
+  'admin.column.noticeType': 'Type',
+  'admin.column.link': 'Link',
+  'admin.column.sortOrder': 'Order',
+  'admin.column.startsAt': 'Starts at',
+  'admin.column.endsAt': 'Ends at',
 
   // ── Channel / model write axis ───────────────────────────────────────────
   'admin.channel.toggle.done': 'Channel model updated.',
@@ -545,9 +550,17 @@ const messages = {
   'admin.payment.close.confirmTitle': 'Close unpaid order',
   'admin.payment.close.confirmBody': 'The provider is queried first: the order is closed locally and reserved stock released only after the provider confirms it is unpaid or closed. The close is refused when the provider is unavailable. This cannot be undone.',
   'admin.payment.close.confirm': 'Close order',
+  'admin.payment.refund.confirmTitle': 'Refund order',
+  'admin.payment.refund.confirmBody': 'The whole order is reversed and issued entitlements are reclaimed; a refunding order can be retried, and an already refunded order replays idempotently. This cannot be undone.',
+  'admin.payment.refund.confirm': 'Confirm refund',
+  'admin.payment.refund.reasonLabel': 'Refund note',
+  'admin.payment.refund.reasonPlaceholder': 'Optional audit note (e.g. mistaken top-up, duplicate payment)',
+  'admin.payment.refund.refundedAtLabel': 'Refunded at',
+  'admin.payment.refund.refundedByLabel': 'Refunded by',
   'admin.payment.submitting': 'Processing…',
   'admin.payment.notice.queryDone': 'Order queried: {order} is now {status}; paid {paid}.',
   'admin.payment.notice.closeDone': 'Close request processed: {order} is now {status}.',
+  'admin.payment.notice.refundDone': 'Refund request processed: {order} is now {status}.',
   'admin.payment.notice.failed': 'Order action failed, please try again later.',
 
   // ── Config: H Analytics ─────────────────────────────────────────────────
@@ -791,6 +804,7 @@ const messages = {
   'admin.platformStorage.driver.s3': 'S3 compatible',
   'admin.platformStorage.cdnAuthMode.public': 'Public (no auth)',
   'admin.platformStorage.cdnAuthMode.qiniu': 'Qiniu auth',
+  'admin.platformStorage.cdnAuthMode.none': 'Not configured',
   'admin.platformStorage.s3Preset.aws': 'AWS S3',
   'admin.platformStorage.s3Preset.r2': 'Cloudflare R2',
   'admin.platformStorage.s3Preset.b2': 'Backblaze B2',
@@ -803,6 +817,12 @@ const messages = {
   'admin.platformStorage.notice.probeFailed': 'Connection self-check failed',
   'admin.platformStorage.notice.probeSkipped': 'Probe skipped for the local driver',
   'admin.platformStorage.notice.probeUnavailable': 'Connection self-check unavailable; verify the backend wiring',
+  'admin.platformStorage.notice.invalid': 'The draft has invalid fields. Fix them before saving or probing.',
+  'admin.platformStorage.error.empty': 'This field is required',
+  'admin.platformStorage.error.invalid_url': 'Enter a valid http(s) root URL',
+  'admin.platformStorage.error.invalid_endpoint': 'Enter a valid endpoint (http(s) URL)',
+  'admin.platformStorage.error.akid_required': 'A new remote config requires an AccessKey ID',
+  'admin.platformStorage.error.path_style_locked': 'Path style is forced off for this driver',
 
   // ── Storage quota policy panel (storagequota capability) ────────────────
   'admin.storageQuotaPolicy.unavailable': 'Storage quota policy unavailable',
@@ -1409,6 +1429,7 @@ const messages = {
   'admin.field.status': 'Status',
   'admin.status.active': 'Active',
   'admin.status.inactive': 'Inactive',
+  'admin.status.closed': 'Closed',
   'admin.field.link': 'Link',
   'admin.field.link.placeholder': 'https:// link (optional)',
   'admin.field.sortOrder': 'Sort order',

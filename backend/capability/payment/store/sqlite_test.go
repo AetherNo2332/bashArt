@@ -653,38 +653,38 @@ func TestSQLite_ListOrdersFiltersPaginatesAndTimeFields(t *testing.T) {
 	pay(order4, "t-legacy", "prov-order-4", fixedClock)
 
 	// Exact status and provider filters.
-	page, err := s.ListOrders(ctx, api.OrderQuery{Status: "paid"})
+	page, err := s.ListOrders(ctx, api.PaymentOrderQuery{Status: "paid"})
 	if err != nil {
 		t.Fatalf("list paid: %v", err)
 	}
 	if page.Total != 2 || page.Page != 1 || page.PageSize != api.DefaultPageSize {
 		t.Fatalf("paid page = %+v", page)
 	}
-	page, err = s.ListOrders(ctx, api.OrderQuery{Provider: "otherpay"})
+	page, err = s.ListOrders(ctx, api.PaymentOrderQuery{Provider: "otherpay"})
 	if err != nil || page.Total != 1 || page.Orders[0].ID != "order-3" {
 		t.Fatalf("provider page = %+v err=%v", page, err)
 	}
 
 	// Keyword matches id/provider_order_id/user_id and literal wildcard chars.
-	page, err = s.ListOrders(ctx, api.OrderQuery{Keyword: "order-3"})
+	page, err = s.ListOrders(ctx, api.PaymentOrderQuery{Keyword: "order-3"})
 	if err != nil || page.Total != 1 || page.Orders[0].ID != "order-3" {
 		t.Fatalf("keyword id = %+v err=%v", page, err)
 	}
-	page, err = s.ListOrders(ctx, api.OrderQuery{Keyword: "abc_100%"})
+	page, err = s.ListOrders(ctx, api.PaymentOrderQuery{Keyword: "abc_100%"})
 	if err != nil || page.Total != 1 || page.Orders[0].ID != "order-2" {
 		t.Fatalf("keyword wildcard literal = %+v err=%v", page, err)
 	}
-	page, err = s.ListOrders(ctx, api.OrderQuery{Keyword: "abcX100"})
+	page, err = s.ListOrders(ctx, api.PaymentOrderQuery{Keyword: "abcX100"})
 	if err != nil || page.Total != 0 {
 		t.Fatalf("keyword wildcard should not match = %+v err=%v", page, err)
 	}
 
 	// Pagination: newest created first (order-4/order-3/order-2/order-1).
-	page, err = s.ListOrders(ctx, api.OrderQuery{Page: 1, PageSize: 2})
+	page, err = s.ListOrders(ctx, api.PaymentOrderQuery{Page: 1, PageSize: 2})
 	if err != nil || page.Total != 4 || len(page.Orders) != 2 {
 		t.Fatalf("page 1 = %+v err=%v", page, err)
 	}
-	page2, err := s.ListOrders(ctx, api.OrderQuery{Page: 2, PageSize: 2})
+	page2, err := s.ListOrders(ctx, api.PaymentOrderQuery{Page: 2, PageSize: 2})
 	if err != nil || page2.Total != 4 || len(page2.Orders) != 2 {
 		t.Fatalf("page 2 = %+v err=%v", page2, err)
 	}
@@ -695,27 +695,27 @@ func TestSQLite_ListOrdersFiltersPaginatesAndTimeFields(t *testing.T) {
 	// Time fields: created day, paid day (order-2 only; legacy order-4 excluded
 	// because its paid_at is empty) and credited day (order-2 only).
 	day := fixedClock.Format("2006-01-02")
-	page, err = s.ListOrders(ctx, api.OrderQuery{TimeField: "created", From: day, To: day})
+	page, err = s.ListOrders(ctx, api.PaymentOrderQuery{TimeField: "created", From: day, To: day})
 	if err != nil || page.Total != 2 || page.Orders[0].ID != "order-3" || page.Orders[1].ID != "order-4" {
 		t.Fatalf("created range = %+v err=%v", page, err)
 	}
 	paidDay := fixedClock.AddDate(0, 0, -1).Format("2006-01-02")
-	page, err = s.ListOrders(ctx, api.OrderQuery{TimeField: "paid", From: paidDay, To: paidDay})
+	page, err = s.ListOrders(ctx, api.PaymentOrderQuery{TimeField: "paid", From: paidDay, To: paidDay})
 	if err != nil || page.Total != 1 || page.Orders[0].ID != "order-2" {
 		t.Fatalf("paid range = %+v err=%v", page, err)
 	}
-	page, err = s.ListOrders(ctx, api.OrderQuery{TimeField: "credited", From: paidDay, To: paidDay})
+	page, err = s.ListOrders(ctx, api.PaymentOrderQuery{TimeField: "credited", From: paidDay, To: paidDay})
 	if err != nil || page.Total != 1 || page.Orders[0].ID != "order-2" {
 		t.Fatalf("credited range = %+v err=%v", page, err)
 	}
-	page, err = s.ListOrders(ctx, api.OrderQuery{TimeField: "paid", From: day, To: day})
+	page, err = s.ListOrders(ctx, api.PaymentOrderQuery{TimeField: "paid", From: day, To: day})
 	if err != nil || page.Total != 0 {
 		t.Fatalf("paid range today = %+v err=%v (want empty)", page, err)
 	}
 	_ = order1
 
 	// Invalid parameters are classified ErrInvalidRequest.
-	invalid := []api.OrderQuery{
+	invalid := []api.PaymentOrderQuery{
 		{TimeField: "updated"},
 		{Page: -1},
 		{PageSize: api.MaxPageSize + 1},
@@ -862,7 +862,7 @@ func TestSQLite_ExportMethodsReuseFiltersAndStayBounded(t *testing.T) {
 	}
 
 	// Orders export: paid only, bounded, newest first.
-	orders, err := s.ExportOrders(ctx, api.OrderQuery{Status: "paid"}, api.MaxExportRows+1)
+	orders, err := s.ExportOrders(ctx, api.PaymentOrderQuery{Status: "paid"}, api.MaxExportRows+1)
 	if err != nil {
 		t.Fatalf("export orders: %v", err)
 	}
@@ -922,7 +922,7 @@ func TestSQLite_ExportMethodsReuseFiltersAndStayBounded(t *testing.T) {
 	// The export limit is a hard row bound: a smaller limit truncates, while the
 	// probe window still returns more than MaxExportRows rows so the records
 	// facade can refuse the over-cap export.
-	limited, err := s.ExportOrders(ctx, api.OrderQuery{Status: "paid"}, 1)
+	limited, err := s.ExportOrders(ctx, api.PaymentOrderQuery{Status: "paid"}, 1)
 	if err != nil {
 		t.Fatalf("export orders with limit 1: %v", err)
 	}
@@ -949,7 +949,7 @@ func TestSQLite_ExportOrdersProbeWindow(t *testing.T) {
 		t.Fatalf("bulk insert orders: %v", err)
 	}
 
-	orders, err := s.ExportOrders(ctx, api.OrderQuery{Status: "paid"}, api.MaxExportRows+1)
+	orders, err := s.ExportOrders(ctx, api.PaymentOrderQuery{Status: "paid"}, api.MaxExportRows+1)
 	if err != nil {
 		t.Fatalf("export probe: %v", err)
 	}
@@ -957,7 +957,7 @@ func TestSQLite_ExportOrdersProbeWindow(t *testing.T) {
 		t.Fatalf("probe export returned %d rows, want %d", len(orders), total)
 	}
 	// The default (non-positive) limit applies the same probe window.
-	orders, err = s.ExportOrders(ctx, api.OrderQuery{Status: "paid"}, 0)
+	orders, err = s.ExportOrders(ctx, api.PaymentOrderQuery{Status: "paid"}, 0)
 	if err != nil {
 		t.Fatalf("export default probe: %v", err)
 	}

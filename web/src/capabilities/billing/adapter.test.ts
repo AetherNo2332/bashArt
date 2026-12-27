@@ -596,6 +596,39 @@ describe('capabilities/billing adapter', () => {
     expect(calls[0]?.input).toBe('/billing/ledger?entry_type=income&limit=20&offset=0')
   })
 
+  test('redeem POST 明文码并解包核销后账户快照', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        account: {
+          user_id: 'u1',
+          available_microcredits: 2_500_000,
+          reserved_microcredits: 500_000,
+          version: 4,
+        },
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const account = await adapter.redeem('CODE-123')
+
+    expect(account.version).toBe(4)
+    expect(calls[0]?.input).toBe('/billing/redeem')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.body).toBe(JSON.stringify({ code: 'CODE-123' }))
+  })
+
+  test('redeem 已过期码归一为 code_expired 分类错误', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(409, { code: 'billing.redeem_code_expired', message: 'expired' }),
+    )
+    await expect(makeAdapter(fetchImpl).redeem('CODE-123')).rejects.toMatchObject({
+      kind: 'code_expired',
+      status: 409,
+      code: 'billing.redeem_code_expired',
+    })
+  })
+
   test('AbortSignal 透传；baseUrl 拼接端点', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, { entries: [], total: 0, page: 0, page_size: 0 }),

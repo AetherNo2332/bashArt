@@ -10,7 +10,7 @@
 #
 # Format: <kind> <name>   # owner: <capability>; batch: <batch>
 # Generic infrastructure types excluded by the guard itself (never listed):
-#   Deps / Store / Values / Snapshot / CredentialCodec / KeySpec / Setting /
+#   Deps / Store / Values / PolicysettingsSnapshot / CredentialCodec / KeySpec / Setting /
 #   KeyDescriptor  (and the MaxSnapshotKeys constant).
 type LinuxDOConfig               # owner: identity; batch: B3
 type LinuxDOConnection           # owner: identity; batch: B3

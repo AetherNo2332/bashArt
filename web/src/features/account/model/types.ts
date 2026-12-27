@@ -156,6 +156,10 @@ export interface AccountUserOSSConfig {
   locationID: string
   version: number
   createdAt: string
+  /** 最近一次自检通过时间（RFC3339）；未测过为空串。 */
+  testedAt: string
+  /** 最近一次自检通过摘要；未测过为空串。 */
+  testedDigest: string
 }
 
 /** 一条 OSS 历史修订记录（非密历史）。 */
@@ -196,6 +200,8 @@ export interface AccountUserOSSProbe {
   message: string
   reason: string
   testedAt: string
+  /** 本次自检结论摘要。 */
+  digest: string
 }
 
 /** 一条本人额度账本行（展示投影；null 时间表示未设置）。 */

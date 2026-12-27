@@ -13,8 +13,8 @@ import (
 	"bashart/backend/capability/policysettings/api/contracttest"
 )
 
-func staticOAuthProviders() []identityapi.Provider {
-	return []identityapi.Provider{
+func staticOAuthProviders() []identityapi.OAuthProvider {
+	return []identityapi.OAuthProvider{
 		{
 			Name: "oidc", AuthorizeURL: "https://idp.example.com/authorize",
 			TokenURL: "https://idp.example.com/token", UserInfoURL: "https://idp.example.com/userinfo",

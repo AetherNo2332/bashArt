@@ -32,7 +32,7 @@ const (
 	oidcIssuer           = "https://idp.example.com"
 )
 
-func oidcFlowProvider() api.Provider {
+func oidcFlowProvider() api.OAuthProvider {
 	provider := flowProvider()
 	provider.Issuer = oidcIssuer
 	provider.JWKSURL = oidcIssuer + "/.well-known/jwks.json"
@@ -42,7 +42,7 @@ func oidcFlowProvider() api.Provider {
 // linuxdoFlowProvider is the plain OAuth2 (non-OIDC) row: no issuer/JWKS, so
 // claims come from the unsigned userinfo profile, which carries no
 // email_verified field at all.
-func linuxdoFlowProvider() api.Provider {
+func linuxdoFlowProvider() api.OAuthProvider {
 	provider := flowProvider()
 	provider.Name = "linuxdo"
 	provider.AuthorizeURL = "https://connect.linux.do/oauth2/authorize"

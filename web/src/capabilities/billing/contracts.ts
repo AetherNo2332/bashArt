@@ -71,8 +71,8 @@ import type {
   OrderMetricsGroup as OrderMetricsGroupWire,
   OrderMetricsQuery as OrderMetricsQueryWire,
   OrderMetricsResult as OrderMetricsResultWire,
-  OrderPage as OrderPageWire,
-  OrderQuery as OrderQueryWire,
+  BillingOrderPage as OrderPageWire,
+  BillingOrderQuery as OrderQueryWire,
   RedeemBatch as RedeemBatchWire,
   RedeemBatchPage as RedeemBatchPageWire,
   RedeemBatchQuery as RedeemBatchQueryWire,
@@ -162,7 +162,7 @@ export type Order = Omit<OrderWire, 'model_key' | 'model_code' | 'model_name'> &
   model_name?: string
 }
 
-/** 一页账单订单（后端 `api.OrderPage`）。 */
+/** 一页账单订单（后端 `api.BillingOrderPage`）。 */
 export type OrderPage = OrderPageWire
 
 /** 成本/利润概览查询参数（wire query key 为 snake_case；空值由适配器省略）。 */

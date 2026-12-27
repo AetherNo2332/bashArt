@@ -35,14 +35,14 @@ func (f *fakePay) Reconcile(_ context.Context, _ string) (api.ReconcileReport, e
 	return f.report, nil
 }
 
-// fakeAdmin is the narrow AdminRead seam the admin list routes project onto.
+// fakeAdmin is the narrow PaymentAdminRead seam the admin list routes project onto.
 type fakeAdmin struct {
-	orderPage   api.OrderPage
+	orderPage   api.PaymentOrderPage
 	reconPage   api.ReconciliationPage
 	itemPage    api.ReconciliationItemPage
 	productPage api.ProductPage
 
-	orderQuery   api.OrderQuery
+	orderQuery   api.PaymentOrderQuery
 	reconQuery   api.ReconciliationQuery
 	itemQuery    api.ReconciliationItemQuery
 	productQuery api.ProductQuery
@@ -54,7 +54,7 @@ type fakeAdmin struct {
 	err          error
 }
 
-func (f *fakeAdmin) ListOrders(_ context.Context, query api.OrderQuery) (api.OrderPage, error) {
+func (f *fakeAdmin) ListOrders(_ context.Context, query api.PaymentOrderQuery) (api.PaymentOrderPage, error) {
 	f.orderCalls++
 	f.orderQuery = query
 	return f.orderPage, f.err
@@ -127,13 +127,13 @@ func (f *fakeAdminWrite) RefundOrder(_ context.Context, actorUserID, orderID str
 type fakeAdminExport struct {
 	err   error
 	body  []byte
-	order api.OrderQuery
+	order api.PaymentOrderQuery
 	recon api.ReconciliationQuery
 	item  api.ReconciliationItemQuery
 	calls int
 }
 
-func (f *fakeAdminExport) ExportOrdersCSV(_ context.Context, query api.OrderQuery) ([]byte, error) {
+func (f *fakeAdminExport) ExportOrdersCSV(_ context.Context, query api.PaymentOrderQuery) ([]byte, error) {
 	f.calls++
 	f.order = query
 	return f.body, f.err
@@ -151,17 +151,17 @@ func (f *fakeAdminExport) ExportReconciliationItemsCSV(_ context.Context, query 
 	return f.body, f.err
 }
 
-func newHandler(t *testing.T, pay api.Pay, admin api.AdminRead, adminActor func(*http.Request) (string, error)) *Handler {
+func newHandler(t *testing.T, pay api.Pay, admin api.PaymentAdminRead, adminActor func(*http.Request) (string, error)) *Handler {
 	t.Helper()
 	return newHandlerWithWrite(t, pay, admin, &fakeAdminWrite{}, adminActor)
 }
 
-func newHandlerWithWrite(t *testing.T, pay api.Pay, admin api.AdminRead, write api.AdminWrite, adminActor func(*http.Request) (string, error)) *Handler {
+func newHandlerWithWrite(t *testing.T, pay api.Pay, admin api.PaymentAdminRead, write api.AdminWrite, adminActor func(*http.Request) (string, error)) *Handler {
 	t.Helper()
 	return newHandlerWithPorts(t, pay, admin, write, &fakeAdminExport{}, adminActor)
 }
 
-func newHandlerWithPorts(t *testing.T, pay api.Pay, admin api.AdminRead, write api.AdminWrite, export api.AdminExport, adminActor func(*http.Request) (string, error)) *Handler {
+func newHandlerWithPorts(t *testing.T, pay api.Pay, admin api.PaymentAdminRead, write api.AdminWrite, export api.AdminExport, adminActor func(*http.Request) (string, error)) *Handler {
 	t.Helper()
 	handler, err := New(Deps{
 		Pay:         pay,
@@ -185,7 +185,7 @@ func serve(handler *Handler, req *http.Request) *httptest.ResponseRecorder {
 	return rec
 }
 
-func TestNew_RequiresAdminRead(t *testing.T) {
+func TestNew_RequiresPaymentAdminRead(t *testing.T) {
 	if _, err := New(Deps{Pay: &fakePay{}, AdminActor: adminAllowed}); err == nil {
 		t.Fatal("New accepted a nil Admin port")
 	}
@@ -259,7 +259,7 @@ func TestHTTP_NotifyMapsClassifiedErrors(t *testing.T) {
 }
 
 func TestHTTP_AdminOrdersListPassesFiltersAndPaging(t *testing.T) {
-	admin := &fakeAdmin{orderPage: api.OrderPage{
+	admin := &fakeAdmin{orderPage: api.PaymentOrderPage{
 		Orders:   []api.PaymentOrder{{ID: "order-1", Status: "paid"}},
 		Total:    1,
 		Page:     2,
@@ -707,7 +707,7 @@ func (f *fakeProductWrite) ActivateProduct(_ context.Context, actorUserID, id st
 
 // newProductHandler builds a handler whose product read comes from admin and
 // whose product write comes from write.
-func newProductHandler(t *testing.T, admin api.AdminRead, write api.AdminProductWrite) *Handler {
+func newProductHandler(t *testing.T, admin api.PaymentAdminRead, write api.AdminProductWrite) *Handler {
 	t.Helper()
 	handler, err := New(Deps{
 		Pay:               &fakePay{},

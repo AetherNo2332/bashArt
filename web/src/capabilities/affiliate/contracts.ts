@@ -35,6 +35,20 @@ export function isReferralCodeValid(code: string): boolean {
   return CODE_PATTERN.test(code)
 }
 
+/**
+ * 推广链接（R3：纯前端派生，后端不下发 link）。
+ *
+ * 形状 `${origin}/register?ref=<code>`；code 先按 `normalizeReferralCode` 归一，
+ * 再经 `encodeURIComponent` 编码，与注册页 `searchParams.get('ref')` 的解码口径对齐；
+ * 空 / 归一后为空的 code 返回空串（无可展示链接）。origin 由调用方（app 适配器）
+ * 注入，本函数不读浏览器环境，保持纯函数可伪造 / 可窄测。
+ */
+export function referralLink(code: string | null | undefined, origin: string): string {
+  const normalized = normalizeReferralCode(code ?? '')
+  if (!normalized) return ''
+  return `${origin}/register?ref=${encodeURIComponent(normalized)}`
+}
+
 // ---------------------------------------------------------------------------
 // wire DTO（转发自生成物；字段名与后端 Go json tag 一致）
 // ---------------------------------------------------------------------------

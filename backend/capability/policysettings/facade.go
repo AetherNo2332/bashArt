@@ -8,10 +8,10 @@ import "bashart/backend/capability/policysettings/api"
 
 // Public aliases only: no logic, no state, no branches (facade.go discipline).
 type (
-	Store    = api.Store
-	Setting  = api.Setting
-	Snapshot = api.Snapshot
-	KeySpec  = api.KeySpec
+	Store                  = api.Store
+	Setting                = api.Setting
+	PolicysettingsSnapshot = api.PolicysettingsSnapshot
+	KeySpec                = api.KeySpec
 )
 
 const (

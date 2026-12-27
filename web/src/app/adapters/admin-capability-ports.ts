@@ -260,6 +260,8 @@ import type {
   AdminUserUpdateDraft,
   AdminWriteResult,
   AnnouncementWriteInput,
+  AdminAnnouncementQuery,
+  AdminBannerQuery,
   BannerWriteInput,
   ChannelModelWriteInput,
   ChannelWriteInput,
@@ -698,6 +700,13 @@ function bannerToRow(item: BannerDTO): AdminRow {
     sortOrder: item.sort_order,
     startsAt: item.starts_at,
     endsAt: item.ends_at,
+    titleRuns: item.title_runs.map((run) => ({
+      text: run.text,
+      font_size: run.font_size,
+      font_weight: run.font_weight,
+      font_family: run.font_family,
+      color: run.color,
+    })),
     revision: item.revision,
   }
 }
@@ -713,16 +722,16 @@ function announcementToWire(input: AnnouncementWriteInput) {
   }
 }
 
-/** admin 域横幅写表单 → wire snake_case 载荷。 */
+/** admin 域横幅写表单 → wire snake_case 载荷；既有分段样式原样透传，不清零。 */
 function bannerToWire(input: BannerWriteInput) {
   return {
     title: input.title.trim(),
     title_runs: input.titleRuns.map((run) => ({
       text: run.text,
-      font_size: 0,
-      font_weight: '',
-      font_family: '',
-      color: '',
+      font_size: run.font_size,
+      font_weight: run.font_weight,
+      font_family: run.font_family,
+      color: run.color,
     })),
     notice_type: input.noticeType,
     link: input.link.trim(),
@@ -3044,6 +3053,7 @@ export function createAdminCapabilityPorts(
     runPaymentReconciliation: fallback.runPaymentReconciliation,
     queryPaymentOrder: fallback.queryPaymentOrder,
     closePaymentOrder: fallback.closePaymentOrder,
+    refundPaymentOrder: fallback.refundPaymentOrder,
   }
 
   // ── PaymentChannelPorts 轴实现 ───────────────────────────────────────────
@@ -3559,13 +3569,23 @@ export function createAdminCapabilityPorts(
 
   // ── AnnouncementPorts 轴实现 ───────────────────────────────────────────
   const axisAnnouncement: AnnouncementPorts = {
-    async listAnnouncements(): Promise<AdminListPage<AdminRow>> {
-      const page = await announcements.listAnnouncements({ page: 1, page_size: 20 })
+    async listAnnouncements(query?: AdminAnnouncementQuery): Promise<AdminListPage<AdminRow>> {
+      const page = await announcements.listAnnouncements({
+        page: query?.page,
+        page_size: query?.pageSize,
+        keyword: query?.keyword,
+        status: query?.status,
+      })
       return { rows: page.items.map(announcementToRow), total: page.total, page: page.page }
     },
 
-    async listBannerAnnouncements(): Promise<AdminListPage<AdminRow>> {
-      const page = await announcements.listBanners({ page: 1, page_size: 20 })
+    async listBannerAnnouncements(query?: AdminBannerQuery): Promise<AdminListPage<AdminRow>> {
+      const page = await announcements.listBanners({
+        page: query?.page,
+        page_size: query?.pageSize,
+        keyword: query?.keyword,
+        status: query?.status,
+      })
       return { rows: page.items.map(bannerToRow), total: page.total, page: page.page }
     },
 

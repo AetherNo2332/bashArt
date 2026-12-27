@@ -58,6 +58,7 @@ const UNREAD: AnnouncementItem = {
   level: 'warning',
   pinned: true,
   readAt: null,
+  publishedAt: '2026-12-18T00:00:00Z',
 }
 
 const READ: AnnouncementItem = {
@@ -67,6 +68,7 @@ const READ: AnnouncementItem = {
   level: 'info',
   pinned: false,
   readAt: '2026-12-19T00:00:00Z',
+  publishedAt: '2026-12-19T00:00:00Z',
 }
 
 interface FeedSpy {
@@ -158,8 +160,8 @@ describe('announcements 功能域挂载', () => {
     const banner = makeBannerPort({
       status: 'ok',
       banners: [
-        { id: 'b1', title: '双十二活动', link: 'https://example.com/promo', noticeType: 'activity' },
-        { id: 'b2', title: '系统升级公告', link: '', noticeType: 'update' },
+        { id: 'b1', title: '双十二活动', titleRuns: [], link: 'https://example.com/promo', noticeType: 'activity', sortOrder: 0, startsAt: null, endsAt: null },
+        { id: 'b2', title: '系统升级公告', titleRuns: [], link: '', noticeType: 'update', sortOrder: 0, startsAt: null, endsAt: null },
       ],
     })
     const { container, flush, cleanup } = await mount(
@@ -228,11 +230,19 @@ describe('announcements 功能域挂载', () => {
       expect(panel).not.toBeNull()
       expect(panel?.textContent).toContain('维护通知')
       expect(panel?.textContent).toContain('新功能上线')
+      expect(panel?.textContent).toContain(zh['announcements.feed.level.warning'])
+      expect(panel?.textContent).toContain(zh['announcements.feed.level.info'])
 
       const unreadArticle = win.document.querySelector('[data-announcement-id="a1"]')
       const readArticle = win.document.querySelector('[data-announcement-id="a2"]')
       expect(unreadArticle?.getAttribute('data-read')).toBe('false')
       expect(readArticle?.getAttribute('data-read')).toBe('true')
+      expect(unreadArticle?.querySelector('time')?.getAttribute('dateTime')).toBe(
+        '2026-12-18T00:00:00Z',
+      )
+      expect(readArticle?.querySelector('time')?.getAttribute('dateTime')).toBe(
+        '2026-12-19T00:00:00Z',
+      )
 
       await click(unreadArticle?.querySelector('button'))
       await flush()

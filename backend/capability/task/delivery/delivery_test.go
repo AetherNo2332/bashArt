@@ -68,7 +68,7 @@ func fixture() (*T, *fakeStore, *fakeRouter, time.Time) {
 		ID: "task-1", UserID: "owner-1", ConsumerKind: "workbench", BusinessRef: "business-1",
 		Execution: api.Execution{Status: "succeeded", DeliveryState: "pending"},
 		Result:    json.RawMessage(`{"ok":true}`),
-		Resources: []api.Resource{{ID: "res-1", Kind: "image"}},
+		Resources: []api.TaskResource{{ID: "res-1", Kind: "image"}},
 	}}}
 	router := &fakeRouter{}
 	svc, err := New(Deps{Store: store, Router: router, Now: func() time.Time { return now }})

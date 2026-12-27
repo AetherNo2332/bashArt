@@ -75,12 +75,12 @@ type Deps struct {
 	States    States
 	Fetch     func(ctx context.Context, request api.OutboundRequest) (*outbound.Response, error)
 	HasAdmin  func(ctx context.Context) (bool, error)
-	Providers []api.Provider
+	Providers []api.OAuthProvider
 	// ProviderSource, when set, resolves the provider table on every Start and
 	// Exchange call (policy-driven rows such as Linux.do); nil keeps Providers.
 	// A returned row that fails ValidateProvider is dropped: a broken policy row
 	// disables that provider only and never takes the static rows down with it.
-	ProviderSource func(ctx context.Context) ([]api.Provider, error)
+	ProviderSource func(ctx context.Context) ([]api.OAuthProvider, error)
 	Now            func() time.Time
 	NewID          func() (string, error)
 	Rand           io.Reader
@@ -92,8 +92,8 @@ type T struct {
 	states         States
 	fetch          func(ctx context.Context, request api.OutboundRequest) (*outbound.Response, error)
 	hasAdmin       func(ctx context.Context) (bool, error)
-	providers      []api.Provider
-	providerSource func(ctx context.Context) ([]api.Provider, error)
+	providers      []api.OAuthProvider
+	providerSource func(ctx context.Context) ([]api.OAuthProvider, error)
 	now            func() time.Time
 	newID          func() (string, error)
 	rnd            io.Reader
@@ -137,7 +137,7 @@ func New(deps Deps) (*T, error) {
 // policy edit takes effect on the next login. A source failure surfaces as
 // ErrUnavailable; a dynamic row that fails validation is dropped (fail-closed
 // for that provider) while the valid rows stay usable.
-func (t *T) providersFor(ctx context.Context) ([]api.Provider, error) {
+func (t *T) providersFor(ctx context.Context) ([]api.OAuthProvider, error) {
 	if t.providerSource == nil {
 		return t.providers, nil
 	}
@@ -146,7 +146,7 @@ func (t *T) providersFor(ctx context.Context) ([]api.Provider, error) {
 		return nil, fmt.Errorf("%w: provider policy is unavailable", api.ErrUnavailable)
 	}
 	resolved := internal.NormalizeProviders(rows)
-	valid := make([]api.Provider, 0, len(resolved))
+	valid := make([]api.OAuthProvider, 0, len(resolved))
 	for _, provider := range resolved {
 		if err := internal.ValidateProvider(provider); err != nil {
 			continue

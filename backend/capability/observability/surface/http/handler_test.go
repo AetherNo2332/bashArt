@@ -14,24 +14,24 @@ import (
 
 // fakeReader serves the configured snapshot and records how often it was read.
 type fakeReader struct {
-	snapshot api.Snapshot
+	snapshot api.ObservabilitySnapshot
 	err      error
 	calls    int
 }
 
 func (f *fakeReader) ProcessSnapshot() api.ProcessSnapshot { return f.snapshot.ProcessSnapshot }
 
-func (f *fakeReader) Snapshot(context.Context) (api.Snapshot, error) {
+func (f *fakeReader) Snapshot(context.Context) (api.ObservabilitySnapshot, error) {
 	f.calls++
 	if f.err != nil {
-		return api.Snapshot{}, f.err
+		return api.ObservabilitySnapshot{}, f.err
 	}
 	return f.snapshot, nil
 }
 
-func sampleSnapshot() api.Snapshot {
+func sampleSnapshot() api.ObservabilitySnapshot {
 	collected := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
-	return api.Snapshot{
+	return api.ObservabilitySnapshot{
 		ProcessSnapshot: api.ProcessSnapshot{
 			CollectedAt: collected,
 			Process:     api.ProcessRuntime{UptimeSeconds: 3600, GoVersion: "go1.26", Goroutines: 12},

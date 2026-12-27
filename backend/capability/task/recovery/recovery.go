@@ -42,7 +42,7 @@ type store interface {
 	MarkRecoveryRecovered(ctx context.Context, keyHash, resultJSON string, now time.Time) error
 	MarkRecoveryFailed(ctx context.Context, keyHash, errText string, now time.Time) error
 	RequeueForRecovery(ctx context.Context, taskID, actor string, now time.Time, then func(tx.Tx) error) (bool, error)
-	CompleteRecovered(ctx context.Context, taskID, actor string, resource api.Resource, now time.Time, then func(tx.Tx) error) (bool, error)
+	CompleteRecovered(ctx context.Context, taskID, actor string, resource api.TaskResource, now time.Time, then func(tx.Tx) error) (bool, error)
 	ClaimRecovery(ctx context.Context, taskID, owner string, now time.Time, lease time.Duration) (bool, error)
 	ReleaseRecoveryLease(ctx context.Context, taskID, owner string) error
 }
@@ -65,7 +65,7 @@ type orderReader interface {
 // salvage is the narrow assets seam that re-seals the produced media back into
 // object storage and registers the resulting resources.
 type salvage interface {
-	Salvage(ctx context.Context, req api.SalvageRequest) (api.SalvageResult, error)
+	Salvage(ctx context.Context, req api.TaskSalvageRequest) (api.SalvageResult, error)
 }
 
 // upstreamQuery is the narrow provider read seam the query-upstream axis
@@ -748,18 +748,18 @@ func (t *T) AdminQueryUpstreamTask(ctx context.Context, actor string, req api.Me
 // applySalvageURL runs the assets salvage with the pasted source URL. A nil
 // salvage port is classified unavailable: the recovered media must be sealed
 // through the ingest chain before the task can complete.
-func (t *T) applySalvageURL(ctx context.Context, snapshot api.TaskSnapshot, recoveryID, sourceURL string) (api.Resource, error) {
+func (t *T) applySalvageURL(ctx context.Context, snapshot api.TaskSnapshot, recoveryID, sourceURL string) (api.TaskResource, error) {
 	if t.salvage == nil {
-		return api.Resource{}, errclass.Wrap(errclass.ClassUnavailable, "task.assets", "task recovery: assets salvage port not wired", api.ErrRecoveryUnavailable)
+		return api.TaskResource{}, errclass.Wrap(errclass.ClassUnavailable, "task.assets", "task recovery: assets salvage port not wired", api.ErrRecoveryUnavailable)
 	}
-	result, err := t.salvage.Salvage(ctx, api.SalvageRequest{
+	result, err := t.salvage.Salvage(ctx, api.TaskSalvageRequest{
 		SourceURL:    sourceURL,
 		OwnerUserID:  snapshot.UserID,
 		Kind:         salvageKindForTaskType(snapshot.Type),
 		ReferenceKey: recoveryID,
 	})
 	if err != nil {
-		return api.Resource{}, errclass.Wrap(errclass.ClassUnavailable, "task.assets", "task recovery: media salvage failed", err)
+		return api.TaskResource{}, errclass.Wrap(errclass.ClassUnavailable, "task.assets", "task recovery: media salvage failed", err)
 	}
 	return result.Resource, nil
 }
@@ -1067,7 +1067,7 @@ func (t *T) applySalvage(ctx context.Context, snapshot api.TaskSnapshot, recover
 	if len(snapshot.Resources) > 0 {
 		resourceID = snapshot.Resources[0].ID
 	}
-	if _, err := t.salvage.Salvage(ctx, api.SalvageRequest{
+	if _, err := t.salvage.Salvage(ctx, api.TaskSalvageRequest{
 		ResourceID:   resourceID,
 		OwnerUserID:  snapshot.UserID,
 		Kind:         salvageKindForTaskType(snapshot.Type),

@@ -29,6 +29,7 @@ import type {
   ReconciliationItemQuery,
   ReconciliationPage,
   ReconciliationQuery,
+  RefundOrderRequest,
 } from './contracts'
 
 /**
@@ -59,9 +60,9 @@ export interface PaymentAdminReadPort {
 }
 
 /**
- * 管理员写轴：手动执行一日对账、向渠道查询一单当前状态、关闭未支付订单。
- * 三条都是后端审计的 admin 写操作（`AdminWrite`）：适配器只转发请求与解码
- * 回执，不在前端重算对账 / 入账 / 状态机规则；失败抛分类化 `PaymentError`。
+ * 管理员写轴：手动执行一日对账、向渠道查询一单当前状态、关闭未支付订单、
+ * 整单退款。都是后端审计的 admin 写操作（`AdminWrite`）：适配器只转发请求与
+ * 解码回执，不在前端重算对账 / 入账 / 状态机规则；失败抛分类化 `PaymentError`。
  */
 export interface PaymentAdminWritePort {
   /**
@@ -80,6 +81,13 @@ export interface PaymentAdminWritePort {
    * 后端先查渠道再决定入账 / 关单；渠道不可用 502 拒绝关闭，返回真实 `PaymentOrder`。
    */
   closeOrder(id: string, signal?: AbortSignal): Promise<PaymentOrder>
+  /**
+   * 整单退款一笔已支付订单：`POST /payment/admin/orders/{id}/refund`，body
+   * `{reason?}`（可选审计备注；actor 由后端会话解析，前端不传）。
+   * 后端按 paid → refunding → refunded 状态机裁决；已退款订单幂等回放原回执，
+   * 非可退款状态 409 拒绝；返回真实 `PaymentOrder`。
+   */
+  refundOrder(id: string, req: RefundOrderRequest, signal?: AbortSignal): Promise<PaymentOrder>
 }
 
 // ---------------------------------------------------------------------------

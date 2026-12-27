@@ -303,7 +303,7 @@ type taskSalvage struct {
 	assets func() *assets.Module
 }
 
-func (a *taskSalvage) Salvage(ctx context.Context, req taskapi.SalvageRequest) (taskapi.SalvageResult, error) {
+func (a *taskSalvage) Salvage(ctx context.Context, req taskapi.TaskSalvageRequest) (taskapi.SalvageResult, error) {
 	module := a.assets()
 	if module == nil {
 		return taskapi.SalvageResult{}, fmt.Errorf("%w: assets salvage port is not wired", taskapi.ErrRecoveryUnavailable)
@@ -328,7 +328,7 @@ func (a *taskSalvage) Salvage(ctx context.Context, req taskapi.SalvageRequest) (
 		return taskapi.SalvageResult{}, err
 	}
 	return taskapi.SalvageResult{
-		Resource: taskapi.Resource{ID: result.Resource.ID, Kind: result.Resource.Kind},
+		Resource: taskapi.TaskResource{ID: result.Resource.ID, Kind: result.Resource.Kind},
 		Existing: result.Existing,
 	}, nil
 }

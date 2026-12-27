@@ -529,7 +529,7 @@ func priceForMode(mode, capability string, model *logicalmodelapi.LogicalModel, 
 // usageForQuote derives the measured-usage hint from the deterministic quote:
 // fixed settles the hold itself, per_second settles the billed seconds, and
 // token settles exactly the tokens the quote priced. No client amount is read.
-func usageForQuote(capability string, quote billingapi.Quote) taskapi.Usage {
+func usageForQuote(capability string, quote billingapi.BillingQuote) taskapi.Usage {
 	switch strings.ToLower(quote.BillingMode) {
 	case "token":
 		if capability == "video" {

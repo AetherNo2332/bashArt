@@ -35,7 +35,7 @@ var (
 	_ api.GrantReader       = (*Module)(nil)
 	_ api.GrantAdmin        = (*Module)(nil)
 	_ api.ReservationBooker = (*Module)(nil)
-	_ api.PolicyAdmin       = (*Module)(nil)
+	_ api.StorageQuotaPolicyAdmin = (*Module)(nil)
 )
 
 // New validates the dependency statement and freezes the module.
@@ -95,7 +95,7 @@ func (m *Module) Status(ctx context.Context, userID string) (api.QuotaStatus, er
 }
 
 // ListMyGrants reads the caller's own ledger.
-func (m *Module) ListMyGrants(ctx context.Context, userID string) ([]api.Grant, error) {
+func (m *Module) ListMyGrants(ctx context.Context, userID string) ([]api.StorageGrant, error) {
 	if userID == "" {
 		return nil, api.ErrInvalidInput
 	}
@@ -137,25 +137,25 @@ func (m *Module) StorageOverview(ctx context.Context, userID string) (api.AdminS
 }
 
 // IssueGrant writes one ledger row.
-func (m *Module) IssueGrant(ctx context.Context, req api.IssueGrantRequest) (api.Grant, error) {
+func (m *Module) IssueGrant(ctx context.Context, req api.IssueGrantRequest) (api.StorageGrant, error) {
 	if req.UserID == "" {
-		return api.Grant{}, api.ErrInvalidInput
+		return api.StorageGrant{}, api.ErrInvalidInput
 	}
 	if req.Bytes <= 0 {
-		return api.Grant{}, api.ErrInvalidInput
+		return api.StorageGrant{}, api.ErrInvalidInput
 	}
 	if req.DurationDays < 0 || req.DurationDays > api.MaxGrantDays {
-		return api.Grant{}, api.ErrInvalidInput
+		return api.StorageGrant{}, api.ErrInvalidInput
 	}
 	source := req.Source
 	if source == "" {
 		source = api.GrantSourceAdmin
 	}
 	if source != api.GrantSourceAdmin && source != api.GrantSourcePayment {
-		return api.Grant{}, api.ErrInvalidInput
+		return api.StorageGrant{}, api.ErrInvalidInput
 	}
 	if source == api.GrantSourcePayment && req.PaymentOrderID == "" {
-		return api.Grant{}, api.ErrInvalidInput
+		return api.StorageGrant{}, api.ErrInvalidInput
 	}
 
 	now := m.now()
@@ -170,9 +170,9 @@ func (m *Module) IssueGrant(ctx context.Context, req api.IssueGrantRequest) (api
 
 	id, err := m.newID()
 	if err != nil {
-		return api.Grant{}, api.ErrStoreUnavailable
+		return api.StorageGrant{}, api.ErrStoreUnavailable
 	}
-	grant := api.Grant{
+	grant := api.StorageGrant{
 		ID:             id,
 		UserID:         req.UserID,
 		Source:         source,
@@ -189,7 +189,7 @@ func (m *Module) IssueGrant(ctx context.Context, req api.IssueGrantRequest) (api
 		CreatedAt:      now,
 	}
 	if err := m.store.InsertGrant(ctx, grant); err != nil {
-		return api.Grant{}, err
+		return api.StorageGrant{}, err
 	}
 	return grant, nil
 }

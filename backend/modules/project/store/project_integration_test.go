@@ -12,6 +12,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	assetsapi "bashart/backend/capability/assets/api"
 	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 	project "bashart/backend/modules/project"
@@ -21,7 +22,7 @@ import (
 )
 
 type assetVersionOwner struct {
-	version api.AssetVersion
+	version assetsapi.AssetVersion
 	owner   string
 }
 
@@ -33,20 +34,20 @@ type fakeAssets struct {
 
 func newFakeAssets() *fakeAssets {
 	return &fakeAssets{versions: map[string]assetVersionOwner{
-		"asset-1:1": {api.AssetVersion{ID: "v-1", AssetID: "asset-1", Version: 1, ResourceID: "res-1"}, "user-a"},
-		"asset-1:2": {api.AssetVersion{ID: "v-2", AssetID: "asset-1", Version: 2, ResourceID: "res-1"}, "user-a"},
-		"asset-2:1": {api.AssetVersion{ID: "v-3", AssetID: "asset-2", Version: 1, ResourceID: "res-2"}, "user-a"},
-		"asset-b:1": {api.AssetVersion{ID: "v-b", AssetID: "asset-b", Version: 1, ResourceID: "res-b"}, "user-b"},
+		"asset-1:1": {assetsapi.AssetVersion{ID: "v-1", AssetID: "asset-1", Version: 1, ResourceID: "res-1"}, "user-a"},
+		"asset-1:2": {assetsapi.AssetVersion{ID: "v-2", AssetID: "asset-1", Version: 2, ResourceID: "res-1"}, "user-a"},
+		"asset-2:1": {assetsapi.AssetVersion{ID: "v-3", AssetID: "asset-2", Version: 1, ResourceID: "res-2"}, "user-a"},
+		"asset-b:1": {assetsapi.AssetVersion{ID: "v-b", AssetID: "asset-b", Version: 1, ResourceID: "res-b"}, "user-b"},
 	}}
 }
 
-func (f *fakeAssets) Pin(_ context.Context, ownerUserID, assetID string, version int32) (api.AssetVersion, error) {
+func (f *fakeAssets) Pin(_ context.Context, ownerUserID, assetID string, version int32) (assetsapi.AssetVersion, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
 	found, ok := f.versions[fmt.Sprintf("%s:%d", assetID, version)]
 	if !ok || found.owner != ownerUserID {
-		return api.AssetVersion{}, errors.New("asset version not found")
+		return assetsapi.AssetVersion{}, errors.New("asset version not found")
 	}
 	return found.version, nil
 }

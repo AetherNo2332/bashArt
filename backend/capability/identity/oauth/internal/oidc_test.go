@@ -22,7 +22,7 @@ import (
 
 var oidcNow = time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
 
-func oidcProvider() api.Provider {
+func oidcProvider() api.OAuthProvider {
 	provider := provider()
 	provider.Issuer = "https://idp.example.com"
 	provider.JWKSURL = "https://idp.example.com/.well-known/jwks.json"
@@ -365,7 +365,7 @@ func TestValidateProvider_OIDCFieldsAreAllOrNothingAndHTTPS(t *testing.T) {
 }
 
 func TestNormalizeProviders_TrimsOIDCFields(t *testing.T) {
-	normalized := NormalizeProviders([]api.Provider{{
+	normalized := NormalizeProviders([]api.OAuthProvider{{
 		Name: " oidc ", Issuer: " https://idp.example.com ", JWKSURL: " https://idp.example.com/jwks ",
 	}})
 	if len(normalized) != 1 || normalized[0].Issuer != "https://idp.example.com" || normalized[0].JWKSURL != "https://idp.example.com/jwks" {

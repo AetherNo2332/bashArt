@@ -42,7 +42,7 @@ type IDTokenClaims struct {
 // tokens. A row with both new fields unset stays on the plain OAuth2 userinfo
 // path (Linux.do); setting either one opts into OIDC mode, and
 // ValidateProvider requires both.
-func IsOIDC(provider api.Provider) bool {
+func IsOIDC(provider api.OAuthProvider) bool {
 	return strings.TrimSpace(provider.Issuer) != "" || strings.TrimSpace(provider.JWKSURL) != ""
 }
 
@@ -106,7 +106,7 @@ type jwksDocument struct {
 // VerifyIDToken verifies a compact JWS id_token against the provider's JWKS and
 // returns its claims only when signature, iss, aud, nonce and exp all hold.
 // expectedNonce comes from the one-shot state row and must be non-empty.
-func VerifyIDToken(ctx context.Context, fetch Fetcher, provider api.Provider, rawToken, expectedNonce string, now time.Time) (IDTokenClaims, error) {
+func VerifyIDToken(ctx context.Context, fetch Fetcher, provider api.OAuthProvider, rawToken, expectedNonce string, now time.Time) (IDTokenClaims, error) {
 	if fetch == nil {
 		return IDTokenClaims{}, fmt.Errorf("%w: no HTTP egress for JWKS", api.ErrUnavailable)
 	}
@@ -215,7 +215,7 @@ func VerifyIDToken(ctx context.Context, fetch Fetcher, provider api.Provider, ra
 	}, nil
 }
 
-func fetchJWKS(ctx context.Context, fetch Fetcher, provider api.Provider) ([]jwk, error) {
+func fetchJWKS(ctx context.Context, fetch Fetcher, provider api.OAuthProvider) ([]jwk, error) {
 	request := api.OutboundRequest{
 		Method: "GET",
 		URL:    provider.JWKSURL,

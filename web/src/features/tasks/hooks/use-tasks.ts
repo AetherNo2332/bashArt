@@ -16,6 +16,7 @@ import type {
   TaskItem,
 } from '../model/types'
 import { TASK_PAGE_SIZE, emptyFilters } from '../model/types'
+import { summarizeTasks, type TaskStats } from '../model/stats'
 
 export interface TasksListApi {
   /** 当前页经关键词本地过滤后的任务（后端无 keyword 查询，显式降级为页内过滤）。 */
@@ -29,6 +30,8 @@ export interface TasksListApi {
   page: number
   total: number
   hasNext: boolean
+  /** 顶部统计卡：总数取服务端 total，分桶由已加载集合本地派生。 */
+  stats: TaskStats
   setFilter: (patch: Partial<TaskFilters>) => void
   reload: () => void
   prevPage: () => void
@@ -155,6 +158,8 @@ export function useTasks(ports: TasksPorts): TasksListApi {
 
   const groups = useMemo(() => groupTasks(visibleItems, filters), [visibleItems, filters])
 
+  const stats = useMemo<TaskStats>(() => ({ total, ...summarizeTasks(rawItems) }), [rawItems, total])
+
   const setFilter = useCallback((patch: Partial<TaskFilters>) => {
     setFilters((prev) => ({ ...prev, ...patch }))
     // 只有服务端筛选字段变化才回到第一页；关键词 / 分组 / 视图保持当前页。
@@ -189,6 +194,7 @@ export function useTasks(ports: TasksPorts): TasksListApi {
     page,
     total,
     hasNext,
+    stats,
     setFilter,
     reload,
     prevPage,

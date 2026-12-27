@@ -46,6 +46,14 @@ const PAYMENT_ORDER = {
   refund_reason: '',
 }
 
+const REFUNDED_ORDER = {
+  ...PAYMENT_ORDER,
+  status: 'refunded',
+  refunded_at: '2026-12-18T00:05:00Z',
+  refunded_by: 'admin-1',
+  refund_reason: '用户重复支付',
+}
+
 function makeCapability(overrides: Partial<PaymentAdminCapability> = {}): PaymentAdminCapability {
   const base: PaymentAdminCapability = {
     async exportOrdersCsv() {
@@ -74,6 +82,9 @@ function makeCapability(overrides: Partial<PaymentAdminCapability> = {}): Paymen
     },
     async closeOrder() {
       return { ...PAYMENT_ORDER, status: 'closed' }
+    },
+    async refundOrder() {
+      return REFUNDED_ORDER
     },
   }
   return { ...base, ...overrides }
@@ -132,6 +143,9 @@ describe('payment → admin 端口读轴 query 透传', () => {
           amount: '1000 CNY',
           status: 'paid',
           time: '2026-12-18T00:00:00Z',
+          refundedAt: '',
+          refundedBy: '',
+          refundReason: '',
         },
       ],
       total: 11,
@@ -450,6 +464,9 @@ describe('payment → admin 写轴：手动对账 / 查单 / 关单', () => {
         updatedAt: '2026-12-18T00:01:00Z',
         paidAt: '2026-12-18T00:01:00Z',
         creditedAt: '2026-12-18T00:02:00Z',
+        refundedAt: '',
+        refundedBy: '',
+        refundReason: '',
       },
     })
 
@@ -465,6 +482,91 @@ describe('payment → admin 写轴：手动对账 / 查单 / 关单', () => {
       { method: 'queryOrder', id: 'order-1', signal: controller.signal },
       { method: 'closeOrder', id: 'order-9', signal: undefined },
     ])
+  })
+
+  test('refundPaymentOrder 透传订单 id 与裁剪后的备注，回执订单映射退款事实', async () => {
+    const calls: Array<{ id: string; req: { reason?: string }; signal: AbortSignal | undefined }> = []
+    const ports = makePorts(
+      makeCapability({
+        async refundOrder(id, req, signal) {
+          calls.push({ id, req, signal })
+          return REFUNDED_ORDER
+        },
+      }),
+    )
+    const controller = new AbortController()
+
+    const result = await ports.refundPaymentOrder('order-1', '  用户重复支付 ', controller.signal)
+
+    expect(result).toEqual({
+      ok: true,
+      order: expect.objectContaining({
+        id: 'order-1',
+        status: 'refunded',
+        refundedAt: '2026-12-18T00:05:00Z',
+        refundedBy: 'admin-1',
+        refundReason: '用户重复支付',
+      }),
+    })
+    expect(calls).toEqual([
+      { id: 'order-1', req: { reason: '用户重复支付' }, signal: controller.signal },
+    ])
+  })
+
+  test('refundPaymentOrder 空备注不下发 reason 字段', async () => {
+    const calls: Array<{ id: string; req: { reason?: string } }> = []
+    const ports = makePorts(
+      makeCapability({
+        async refundOrder(id, req) {
+          calls.push({ id, req })
+          return REFUNDED_ORDER
+        },
+      }),
+    )
+
+    const result = await ports.refundPaymentOrder('order-1', '   ')
+
+    expect(result.ok).toBe(true)
+    expect(calls).toEqual([{ id: 'order-1', req: {} }])
+  })
+
+  test('listPayments 行携带退款事实（时间 / 操作者 / 原因）', async () => {
+    const ports = makePorts(
+      makeCapability({
+        async listOrders() {
+          return { orders: [REFUNDED_ORDER], total: 1, page: 1, page_size: 20 }
+        },
+      }),
+    )
+
+    const page = await ports.listPayments()
+
+    expect(page.rows[0]).toEqual(
+      expect.objectContaining({
+        status: 'refunded',
+        refundedAt: '2026-12-18T00:05:00Z',
+        refundedBy: 'admin-1',
+        refundReason: '用户重复支付',
+      }),
+    )
+  })
+
+  test('refundPaymentOrder 分类化失败保留 kind/message/status/code，不伪造成功', async () => {
+    const ports = makePorts(
+      makeCapability({
+        async refundOrder() {
+          throw { kind: 'conflict', status: 409, code: 'payment.illegal_transition', message: 'illegal transition' }
+        },
+      }),
+    )
+
+    await expect(ports.refundPaymentOrder('order-1')).resolves.toEqual({
+      ok: false,
+      kind: 'conflict',
+      message: 'illegal transition',
+      status: 409,
+      code: 'payment.illegal_transition',
+    })
   })
 
   test('写轴分类化失败（forbidden / conflict / not_found / unavailable / 网络）保留 kind/message/status/code', async () => {

@@ -123,7 +123,7 @@ func TestCallLogMediaRecovery_QueryMapsTaskAndResourceFacts(t *testing.T) {
 	target := &stubMediaRecoveryAdmin{query: taskapi.MediaQueryUpstreamResult{
 		TaskID: "task-1", OrderID: "order-1", TaskStatus: "succeeded", UpstreamStatus: "succeeded",
 		Recovered: true, Replayed: true,
-		Resource: &taskapi.Resource{ID: "res-1", Kind: "image", Role: "output", Name: "out.png"},
+		Resource: &taskapi.TaskResource{ID: "res-1", Kind: "image", Role: "output", Name: "out.png"},
 	}}
 	adapter := callLogMediaRecovery{holder: &taskRecoveryHolder{target: target}}
 	result, err := adapter.AdminQueryUpstreamTask(context.Background(), "admin-1", channeladminapi.CallLogQueryUpstreamRequest{TaskID: "task-1"})

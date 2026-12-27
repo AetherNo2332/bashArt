@@ -1,11 +1,14 @@
 import { Bell, Check, ChevronDown, Pin } from 'lucide-react'
 import { useState } from 'react'
+import { formatDateTime, type MessageKey } from '@/i18n'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { EmptyState } from '@/shared/ui/empty-state'
 import { Markdown } from '@/shared/ui/markdown'
 import { Popover } from '@/shared/ui/popover'
+import { Tag } from '@/shared/ui/tag'
 import { useAnnouncementFeed } from '../hooks/use-announcement-feed'
+import { announcementLevelLabelKey, announcementLevelTone } from '../model/level-badge'
 import type { AnnouncementsFeedPort } from '../model/ports'
 import type { AnnouncementItem, AnnouncementsSession } from '../model/types'
 
@@ -19,6 +22,10 @@ function AnnouncementRow(props: {
   const t = useT()
   const { item, expanded, onToggle } = props
   const unread = item.readAt === null
+  const levelTone = announcementLevelTone(item.level)
+  const levelLabelKey = announcementLevelLabelKey(item.level)
+  const published = new Date(item.publishedAt)
+  const publishedLabel = Number.isNaN(published.getTime()) ? '' : formatDateTime(published)
   return (
     <article
       className="rounded-xl border border-line-subtle bg-surface"
@@ -41,6 +48,7 @@ function AnnouncementRow(props: {
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 flex-wrap items-center gap-1.5">
             <span className="min-w-0 break-words text-ui font-medium text-fg">{item.title}</span>
+            <Tag tone={levelTone}>{t(levelLabelKey as MessageKey)}</Tag>
             {item.pinned ? (
               <span className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-line-subtle px-1.5 text-label text-muted">
                 <Pin aria-hidden className="size-3" />
@@ -55,6 +63,11 @@ function AnnouncementRow(props: {
           </span>
           {!expanded ? (
             <span className="mt-1 block truncate text-caption text-muted">{item.content}</span>
+          ) : null}
+          {publishedLabel ? (
+            <time dateTime={item.publishedAt} className="mt-1 block text-caption tabular-nums text-muted">
+              {publishedLabel}
+            </time>
           ) : null}
         </span>
         <ChevronDown

@@ -149,6 +149,7 @@ export type AdminActionIntent =
   | 'runPaymentReconciliation'
   | 'queryPaymentOrder'
   | 'closePaymentOrder'
+  | 'refundPaymentOrder'
   | 'exportChannelsConfig'
   | 'importChannelsConfig'
   | 'createLogicalModel'
@@ -181,6 +182,8 @@ export interface ConfigRowAction {
   variant?: 'default' | 'outline' | 'ghost' | 'subtle' | 'danger'
   /** 行状态命中时隐藏该动作（如已关闭公告不再展示“关闭”）。 */
   hideWhenStatus?: string
+  /** 允许状态白名单：声明后仅当行状态命中其中之一时展示该动作（可退款状态才展示“退款”）。 */
+  showWhenStatus?: readonly string[]
 }
 
 /** 一个后台配置对象的声明（路由 / 组 / 文案 key / 字段 / 动作 / 缺口）。 */
@@ -840,6 +843,10 @@ export interface AdminPaymentOrderView {
   updatedAt: string
   paidAt: string
   creditedAt: string
+  /** 退款事实：订单进入已退款终态的时间、执行退款的管理员与可选审计备注；未退款时为空串。 */
+  refundedAt: string
+  refundedBy: string
+  refundReason: string
 }
 
 /**
@@ -956,9 +963,13 @@ export interface AnnouncementWriteInput {
   pinned: boolean
 }
 
-/** 横幅标题分段写表单（admin 域；分段样式字段后置，见 lane 报告 D5）。 */
+/** 横幅标题分段写表单（admin 域；样式字段可空，编辑保存时保留既有分段样式）。 */
 export interface BannerTitleRunWrite {
   text: string
+  font_size?: number
+  font_weight?: string
+  font_family?: string
+  color?: string
 }
 
 /** 横幅写表单提交（admin 域 camelCase；适配器翻译成 wire snake_case）。 */

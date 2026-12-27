@@ -1,4 +1,4 @@
-// axis: identity.api.oauth | root: Provider
+// axis: identity.api.oauth | root: OAuthProvider
 
 package api
 
@@ -21,9 +21,9 @@ const (
 	ClientAuthMethodBasic = "client_secret_basic"
 )
 
-// Provider is the injected OAuth/OIDC provider table. Linux.do is one row in
+// OAuthProvider is the injected OAuth/OIDC provider table. Linux.do is one row in
 // this table, not a branch in the code.
-type Provider struct {
+type OAuthProvider struct {
 	Name         string `json:"name"`
 	AuthorizeURL string `json:"authorize_url"`
 	TokenURL     string `json:"token_url"`

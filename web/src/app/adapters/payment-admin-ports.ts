@@ -65,7 +65,7 @@ type AdminPaymentChannelCapabilities = AdminPaymentChannelCatalog['capabilities'
  *   不伪造后端没有的筛选；
  * - 导出轴：订单 / 已存对账批次 / 对账明细三条 `export.csv`；
  * - 写轴：`POST /payment/admin/reconciliations`（手动对账）、
- *   `POST /payment/admin/orders/{id}/query|close`（查单 / 关单）。
+ *   `POST /payment/admin/orders/{id}/query|close|refund`（查单 / 关单 / 退款）。
  *
  * 适配器只做字段改名 / 展示拼接，不重算支付规则：不算金额、不判权限、不造 URL；
  * 金额不做币种换算，`amount` 仅拼展示串（`amount_cents` + `currency`）。
@@ -182,6 +182,9 @@ function orderToView(order: PaymentOrder): AdminPaymentOrderView {
     updatedAt: order.updated_at,
     paidAt: order.paid_at,
     creditedAt: order.credited_at,
+    refundedAt: order.refunded_at,
+    refundedBy: order.refunded_by,
+    refundReason: order.refund_reason,
   }
 }
 
@@ -364,6 +367,9 @@ export function createPaymentAdminPorts(
         amount: `${order.amount_cents} ${order.currency}`.trim(),
         status: order.status,
         time: order.created_at,
+        refundedAt: order.refunded_at,
+        refundedBy: order.refunded_by,
+        refundReason: order.refund_reason,
       }))
       return { rows, total: page.total, page: page.page }
     },
@@ -445,6 +451,24 @@ export function createPaymentAdminPorts(
     ): Promise<AdminPaymentOrderResult> {
       try {
         const order = await payment.closeOrder(orderId, signal)
+        return { ok: true, order: orderToView(order) }
+      } catch (err) {
+        return { ok: false, ...toFailure(err) }
+      }
+    },
+
+    async refundPaymentOrder(
+      orderId: string,
+      reason?: string,
+      signal?: AbortSignal,
+    ): Promise<AdminPaymentOrderResult> {
+      try {
+        const trimmedReason = (reason ?? '').trim()
+        const order = await payment.refundOrder(
+          orderId,
+          trimmedReason.length > 0 ? { reason: trimmedReason } : {},
+          signal,
+        )
         return { ok: true, order: orderToView(order) }
       } catch (err) {
         return { ok: false, ...toFailure(err) }

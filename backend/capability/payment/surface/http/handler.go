@@ -63,7 +63,7 @@ type Deps struct {
 	Pay api.Pay
 	// Admin is the administrator read model. Every /payment/admin/* GET route
 	// requires it; New refuses a nil port.
-	Admin api.AdminRead
+	Admin api.PaymentAdminRead
 	// AdminWrite is the audited administrator write axis: the manual
 	// reconciliation, the order query and the order close. New refuses a nil
 	// port, so a write route can never be mounted without its audited
@@ -95,7 +95,7 @@ type Deps struct {
 // Handler serves the payment endpoints.
 type Handler struct {
 	pay               api.Pay
-	admin             api.AdminRead
+	admin             api.PaymentAdminRead
 	adminWrite        api.AdminWrite
 	adminExport       api.AdminExport
 	adminChannelRead  api.AdminChannelRead
@@ -375,7 +375,7 @@ func (h *Handler) listOrders(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	pageResult, err := h.admin.ListOrders(r.Context(), api.OrderQuery{
+	pageResult, err := h.admin.ListOrders(r.Context(), api.PaymentOrderQuery{
 		Status:    query.Get("status"),
 		Keyword:   query.Get("keyword"),
 		Provider:  query.Get("provider"),
@@ -627,7 +627,7 @@ func (h *Handler) exportOrders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query := r.URL.Query()
-	body, err := h.adminExport.ExportOrdersCSV(r.Context(), api.OrderQuery{
+	body, err := h.adminExport.ExportOrdersCSV(r.Context(), api.PaymentOrderQuery{
 		Status:    query.Get("status"),
 		Keyword:   query.Get("keyword"),
 		Provider:  query.Get("provider"),

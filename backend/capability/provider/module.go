@@ -277,7 +277,7 @@ func protocolRequestFiles(files []protocolapi.RequestFilePart) []api.RequestFile
 
 var _ api.Executor = (*Module)(nil)
 var _ api.TaskQuerier = (*Module)(nil)
-var _ api.PolicyAdmin = (*Module)(nil)
+var _ api.ProviderPolicyAdmin = (*Module)(nil)
 
 // GetProviderPolicy reads the provider outbound policy document and its
 // revision. A nil policy store or a load failure answers the built-in default
@@ -298,19 +298,19 @@ func (m *Module) ResetProviderPolicy(ctx context.Context, actorID string, expect
 }
 
 // GetPolicy reads the current provider outbound policy document and its
-// revision (api.PolicyAdmin).
+// revision (api.ProviderPolicyAdmin).
 func (m *Module) GetPolicy(ctx context.Context) (api.ProviderPolicy, int64, error) {
 	return m.GetProviderPolicy(ctx)
 }
 
 // SavePolicy validates, normalizes and persists one provider outbound policy
-// document under CAS (api.PolicyAdmin).
+// document under CAS (api.ProviderPolicyAdmin).
 func (m *Module) SavePolicy(ctx context.Context, actorID string, policy api.ProviderPolicy, expectedRevision int64) (int64, error) {
 	return m.SaveProviderPolicy(ctx, actorID, policy, expectedRevision)
 }
 
 // ResetPolicy restores the built-in provider outbound policy under CAS
-// (api.PolicyAdmin).
+// (api.ProviderPolicyAdmin).
 func (m *Module) ResetPolicy(ctx context.Context, actorID string, expectedRevision int64) (int64, error) {
 	return m.ResetProviderPolicy(ctx, actorID, expectedRevision)
 }

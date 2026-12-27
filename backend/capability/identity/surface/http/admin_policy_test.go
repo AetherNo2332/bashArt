@@ -72,7 +72,7 @@ func defaultIdentityPolicy() api.IdentityPolicy {
 	}
 }
 
-func newPolicyTestHandler(t *testing.T, policy api.PolicyAdmin, authorize func(context.Context, *http.Request) (string, error)) *Handler {
+func newPolicyTestHandler(t *testing.T, policy api.IdentityPolicyAdmin, authorize func(context.Context, *http.Request) (string, error)) *Handler {
 	t.Helper()
 	handler, err := New(Deps{
 		Auth: &fakeAuth{}, Issuer: fakeIssuer{}, Avatars: newFakeAvatars(),

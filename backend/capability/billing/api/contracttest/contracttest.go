@@ -981,7 +981,7 @@ func ptrEq(p *int64, v int64) bool { return p != nil && *p == v }
 // assertQuoteLinesSumToTotal checks the breakdown invariant of every quote:
 // the component lines, including the optional multiplier adjustment, add up to
 // the quoted total.
-func assertQuoteLinesSumToTotal(t *testing.T, quote api.Quote) {
+func assertQuoteLinesSumToTotal(t *testing.T, quote api.BillingQuote) {
 	t.Helper()
 	sum := int64(0)
 	for i := range quote.Lines {
@@ -1016,9 +1016,9 @@ type bundle struct {
 	orders   api.OrderManager
 	recovery api.RecoveryDecision
 	wallet   api.Wallet
-	admin    api.AdminRead
+	admin    api.BillingAdminRead
 	accounts api.AdminAccountsReader
-	overview api.AdminOverviewReader
+	overview api.BillingAdminOverviewReader
 }
 
 // Run exercises every contract with one positive and one decisive negative case.
@@ -1049,17 +1049,17 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		if !ok {
 			t.Fatalf("%T does not implement api.Wallet", built)
 		}
-		admin, ok := asAny.(api.AdminRead)
+		admin, ok := asAny.(api.BillingAdminRead)
 		if !ok {
-			t.Fatalf("%T does not implement api.AdminRead", built)
+			t.Fatalf("%T does not implement api.BillingAdminRead", built)
 		}
 		accounts, ok := asAny.(api.AdminAccountsReader)
 		if !ok {
 			t.Fatalf("%T does not implement api.AdminAccountsReader", built)
 		}
-		overview, ok := asAny.(api.AdminOverviewReader)
+		overview, ok := asAny.(api.BillingAdminOverviewReader)
 		if !ok {
-			t.Fatalf("%T does not implement api.AdminOverviewReader", built)
+			t.Fatalf("%T does not implement api.BillingAdminOverviewReader", built)
 		}
 		return &bundle{fake: fake, quoter: quoter, orders: orders, recovery: recovery, wallet: wallet, admin: admin, accounts: accounts, overview: overview}
 	}
@@ -2222,7 +2222,7 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		// deliberate change to the frozen interface shape (8 -> 12), not a
 		// drift: adding a top-level type or interface is still forbidden by the
 		// api export budget.
-		want := map[string]int{"Quoter": 1, "OrderManager": 17, "Wallet": 5, "AdminRead": 6}
+		want := map[string]int{"Quoter": 1, "OrderManager": 17, "Wallet": 5, "BillingAdminRead": 6}
 		for name, methods := range want {
 			var got int
 			switch name {
@@ -2232,8 +2232,8 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 				got = reflect.TypeOf((*api.OrderManager)(nil)).Elem().NumMethod()
 			case "Wallet":
 				got = reflect.TypeOf((*api.Wallet)(nil)).Elem().NumMethod()
-			case "AdminRead":
-				got = reflect.TypeOf((*api.AdminRead)(nil)).Elem().NumMethod()
+			case "BillingAdminRead":
+				got = reflect.TypeOf((*api.BillingAdminRead)(nil)).Elem().NumMethod()
 			}
 			if got != methods {
 				t.Fatalf("%s has %d methods, want %d", name, got, methods)

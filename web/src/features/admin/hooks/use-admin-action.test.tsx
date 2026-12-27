@@ -73,6 +73,13 @@ const CLOSE_ACTION: ConfigAction = {
   intent: 'closePaymentOrder',
 }
 
+const REFUND_ACTION: ConfigAction = {
+  key: 'refundOrder',
+  labelKey: 'admin.action.refund',
+  variant: 'danger',
+  intent: 'refundPaymentOrder',
+}
+
 const ORDER_EXPORT_ACTION: ConfigAction = {
   key: 'exportOrders',
   labelKey: 'admin.action.exportOrders',
@@ -138,6 +145,9 @@ const ORDER_VIEW: AdminPaymentOrderView = {
   updatedAt: '2026-12-18T00:01:00Z',
   paidAt: '2026-12-18T00:01:00Z',
   creditedAt: '2026-12-18T00:02:00Z',
+  refundedAt: '',
+  refundedBy: '',
+  refundReason: '',
 }
 
 function deferred<T>() {
@@ -459,6 +469,7 @@ describe('useAdminAction', () => {
         row: ORDER_ROW,
         submitting: false,
         error: null,
+        reason: '',
       })
       await runAction(() => h.api.confirmOrderAction())
       expect(calls).toEqual(['order-1'])
@@ -506,6 +517,83 @@ describe('useAdminAction', () => {
         params: { order: 'order-1', status: 'closed' },
       })
       expect(reloads).toBe(1)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('退款动作：填写备注后二次确认，调用真实退款端口并刷新列表', async () => {
+    const calls: Array<{ orderId: string; reason?: string }> = []
+    let reloads = 0
+    const h = mount(
+      {
+        refundPaymentOrder: async (orderId, reason) => {
+          calls.push({ orderId, reason })
+          return {
+            ok: true,
+            order: { ...ORDER_VIEW, id: orderId, status: 'refunded' },
+          }
+        },
+      },
+      { onReload: () => (reloads += 1) },
+    )
+    try {
+      act(() => h.api.triggerAction(REFUND_ACTION, ORDER_ROW))
+      expect(h.api.orderDialog).toMatchObject({
+        intent: 'refundPaymentOrder',
+        row: ORDER_ROW,
+        submitting: false,
+        reason: '',
+      })
+      act(() => h.api.setOrderReason('重复支付'))
+      expect(h.api.orderDialog?.reason).toBe('重复支付')
+      await runAction(() => h.api.confirmOrderAction())
+      expect(calls).toEqual([{ orderId: 'order-1', reason: '重复支付' }])
+      expect(h.api.orderDialog).toBeNull()
+      expect(h.api.notice).toEqual({
+        tone: 'info',
+        messageKey: 'admin.payment.notice.refundDone',
+        params: { order: 'order-1', status: 'refunded' },
+      })
+      expect(reloads).toBe(1)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('退款分类化失败：保留对话框错误与分类明细，不伪造成功、不刷新列表', async () => {
+    const calls: Array<{ orderId: string; reason?: string }> = []
+    let reloads = 0
+    const h = mount(
+      {
+        refundPaymentOrder: async (orderId, reason) => {
+          calls.push({ orderId, reason })
+          return {
+            ok: false,
+            kind: 'conflict',
+            message: 'illegal order transition',
+            status: 409,
+            code: 'payment.illegal_transition',
+          }
+        },
+      },
+      { onReload: () => (reloads += 1) },
+    )
+    try {
+      act(() => h.api.triggerAction(REFUND_ACTION, ORDER_ROW))
+      await runAction(() => h.api.confirmOrderAction())
+      expect(calls).toEqual([{ orderId: 'order-1', reason: '' }])
+      expect(h.api.orderDialog).toMatchObject({
+        intent: 'refundPaymentOrder',
+        submitting: false,
+        error: 'conflict: illegal order transition',
+      })
+      expect(h.api.notice).toEqual({
+        tone: 'danger',
+        messageKey: 'admin.payment.notice.failed',
+        detail: 'conflict: illegal order transition',
+      })
+      expect(reloads).toBe(0)
     } finally {
       h.dispose()
     }

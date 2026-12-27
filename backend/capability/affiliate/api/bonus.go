@@ -60,6 +60,12 @@ type BonusGrantRecord struct {
 // alias, no same-shape copy).
 type BonusCreditRequest = billingapi.BonusCreditRequest
 
+// BonusCreditResult reports whether this call applied a new ledger entry. The
+// verdict is declared once on billing's public bonus-credit contract and
+// aliased here (X13 ①). It must not be confused with the commission
+// CreditResult alias, which backs the commission ledger port only.
+type BonusCreditResult = billingapi.BonusCreditResult
+
 // BonusStatus is the user-side bonus view: which grants have already landed and
 // the current policy amounts. Empty names and zero amounts never fabricate a
 // missing projection.
@@ -99,8 +105,8 @@ type BonusAdmin interface {
 }
 
 // BonusCreditor is the narrow port through which affiliate credits a bonus
-// grant into billing's ledger. The port is idempotent on ReferenceKey:
-// repeating the same grant returns Applied=false.
-type BonusCreditor interface {
-	CreditBonus(ctx context.Context, req BonusCreditRequest) (CreditResult, error)
-}
+// grant into billing's ledger. The port shape is declared once on billing's
+// public bonus-credit contract and aliased here (X13 ①: single owner
+// declaration + alias, no same-shape copy). The port is idempotent on
+// ReferenceKey: repeating the same grant returns Applied=false.
+type BonusCreditor = billingapi.BonusCreditor

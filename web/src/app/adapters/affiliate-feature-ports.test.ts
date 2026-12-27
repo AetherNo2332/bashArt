@@ -1,9 +1,15 @@
 import { describe, expect, test } from 'bun:test'
+import { Window } from 'happy-dom'
 import type {
   AffiliateBonusPort,
   AffiliateOverviewReaderPort,
 } from '@/capabilities/affiliate'
 import { createAffiliateFeaturePorts } from './affiliate-feature-ports'
+
+// 适配器经 window.location.origin 派生推广链接；测试进程内装配一个确定源的 happy-dom 窗口。
+const dom = new Window({ url: 'http://localhost:5274/' })
+const globalScope = globalThis as unknown as Record<string, unknown>
+globalScope.window = dom
 
 type Reader = AffiliateOverviewReaderPort & AffiliateBonusPort
 
@@ -85,11 +91,12 @@ function makePorts(reader: unknown) {
 }
 
 describe('affiliate 能力包 → 推广中心域端口翻译', () => {
-  test('概览投影：微积分→积分、本金保留分、比例按基点换算', async () => {
+  test('概览投影：link 按当前源派生为注册路由，微积分→积分、本金保留分、比例按基点换算', async () => {
     const ports = makePorts({ overview: async () => overviewWire })
     const overview = await ports.getReferralOverview()
     expect(overview).not.toBeNull()
     expect(overview?.code).toBe('promo')
+    expect(overview?.link).toBe('http://localhost:5274/register?ref=promo')
     expect(overview?.commissionRate).toBe(10)
     expect(overview?.stats).toEqual({
       registered: 2,
@@ -97,6 +104,15 @@ describe('affiliate 能力包 → 推广中心域端口翻译', () => {
       rechargeAmount: 2000,
       commissionCredits: 1,
     })
+  })
+
+  test('概览推广码为空：link 回落空串，不拼出空 ref 链接', async () => {
+    const emptyCodeWire = { ...overviewWire, code: '' }
+    const ports = makePorts({ overview: async () => emptyCodeWire })
+    const overview = await ports.getReferralOverview()
+    expect(overview).not.toBeNull()
+    expect(overview?.code).toBe('')
+    expect(overview?.link).toBe('')
   })
 
   test('邀请记录：掩码名透传，空名回退用户 ID，本金 / 订单积分 / 比例归零', async () => {

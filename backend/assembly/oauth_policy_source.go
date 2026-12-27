@@ -31,17 +31,17 @@ const linuxDOProviderName = "linuxdo"
 //   - A corrupt row fails closed for Linux.do only; other providers stay usable.
 //   - A store failure is returned to the caller, which denies the login rather
 //     than guessing with a stale table.
-func oauthProviderSource(policy *policysettings.Module, static []identityapi.Provider) func(context.Context) ([]identityapi.Provider, error) {
+func oauthProviderSource(policy *policysettings.Module, static []identityapi.OAuthProvider) func(context.Context) ([]identityapi.OAuthProvider, error) {
 	if policy == nil {
 		return nil
 	}
-	return func(ctx context.Context) ([]identityapi.Provider, error) {
+	return func(ctx context.Context) ([]identityapi.OAuthProvider, error) {
 		connection, err := policy.LinuxDOConnection(ctx)
 		switch {
 		case err == nil:
 			return replaceLinuxDOProvider(static, linuxDOProviderFromConnection(connection)), nil
 		case errors.Is(err, policysettingsapi.ErrMissingKey):
-			return append([]identityapi.Provider(nil), static...), nil
+			return append([]identityapi.OAuthProvider(nil), static...), nil
 		case errors.Is(err, policysettingsapi.ErrInvalidValue):
 			return withoutLinuxDOProvider(static), nil
 		default:
@@ -53,8 +53,8 @@ func oauthProviderSource(policy *policysettings.Module, static []identityapi.Pro
 // linuxDOProviderFromConnection maps the policysettings runtime connection onto
 // identity's provider DTO. The client secret is copied into the json:"-"
 // field; it is only used for token endpoint authentication.
-func linuxDOProviderFromConnection(connection policysettingsapi.LinuxDOConnection) identityapi.Provider {
-	return identityapi.Provider{
+func linuxDOProviderFromConnection(connection policysettingsapi.LinuxDOConnection) identityapi.OAuthProvider {
+	return identityapi.OAuthProvider{
 		Name:             linuxDOProviderName,
 		AuthorizeURL:     strings.TrimSpace(connection.AuthorizationURL),
 		TokenURL:         strings.TrimSpace(connection.TokenURL),
@@ -74,14 +74,14 @@ func linuxDOProviderFromConnection(connection policysettingsapi.LinuxDOConnectio
 
 // replaceLinuxDOProvider drops every static row named linuxdo and appends the
 // policy-resolved row.
-func replaceLinuxDOProvider(static []identityapi.Provider, row identityapi.Provider) []identityapi.Provider {
+func replaceLinuxDOProvider(static []identityapi.OAuthProvider, row identityapi.OAuthProvider) []identityapi.OAuthProvider {
 	out := withoutLinuxDOProvider(static)
 	return append(out, row)
 }
 
 // withoutLinuxDOProvider returns a copy of providers without any linuxdo row.
-func withoutLinuxDOProvider(providers []identityapi.Provider) []identityapi.Provider {
-	out := make([]identityapi.Provider, 0, len(providers))
+func withoutLinuxDOProvider(providers []identityapi.OAuthProvider) []identityapi.OAuthProvider {
+	out := make([]identityapi.OAuthProvider, 0, len(providers))
 	for _, provider := range providers {
 		if strings.EqualFold(strings.TrimSpace(provider.Name), linuxDOProviderName) {
 			continue

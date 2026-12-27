@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"time"
+
+	assetsapi "bashart/backend/capability/assets/api"
 )
 
 // Store is the project-owned persistence port. Every transaction, conditional
@@ -61,8 +63,11 @@ type ContentCounts struct {
 
 // AssetCatalog is the assets-owned version pin port. Assets verifies ownership
 // and that the concrete version exists; project never reads assets tables.
+// The port returns the owner's full AssetVersion shape (X13 ④ read-side
+// subset: no project-local projection; field narrowing stays at the HTTP /
+// frontend boundary).
 type AssetCatalog interface {
-	Pin(ctx context.Context, ownerUserID, assetID string, version int32) (AssetVersion, error)
+	Pin(ctx context.Context, ownerUserID, assetID string, version int32) (assetsapi.AssetVersion, error)
 }
 
 // AssetReferences is the assets-owned durable reference ledger requested from

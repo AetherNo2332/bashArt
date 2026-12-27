@@ -115,7 +115,7 @@ func TestIdentityContractsMappingShapes(t *testing.T) {
 		"export interface GrantRequest {",
 		"export interface Grant {",
 		"export interface Claims {",
-		"export interface Provider {",
+		"export interface OAuthProvider {",
 		"export interface Code {",
 		"export interface OAuthState {",
 		"export interface Deps {",

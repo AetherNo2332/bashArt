@@ -1,3 +1,4 @@
+import type { MessageKey } from '@/i18n'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { EmptyState } from '@/shared/ui/empty-state'
@@ -9,7 +10,11 @@ import { Switch } from '@/shared/ui/switch'
 import { Tag } from '@/shared/ui/tag'
 import { usePlatformStorage } from '../hooks/use-platform-storage'
 import type { AdminPorts } from '../model/ports'
-import { volcenginePathStyleLocked } from '../model/storage-validation'
+import {
+  volcenginePathStyleLocked,
+  type StorageDraftErrors,
+  type StorageFieldError,
+} from '../model/storage-validation'
 import type { AdminPlatformStorageDraft } from '../model/types'
 
 /** 驱动枚举（对齐后端 `policy.Driver*`）；选项文案经 i18n 渲染期求值。 */
@@ -23,6 +28,7 @@ const DRIVERS = [
 ] as const
 
 const CDN_AUTH_MODES = [
+  { value: '', labelKey: 'admin.platformStorage.cdnAuthMode.none' },
   { value: 'public', labelKey: 'admin.platformStorage.cdnAuthMode.public' },
   { value: 'qiniu', labelKey: 'admin.platformStorage.cdnAuthMode.qiniu' },
 ] as const
@@ -35,6 +41,15 @@ const S3_PRESETS = [
   { value: 'custom', labelKey: 'admin.platformStorage.s3Preset.custom' },
 ] as const
 
+/** 草稿字段错误码 → i18n 词条；文案由渲染层按码取，规则口径归 model 纯函数。 */
+const ERROR_KEY: Record<StorageFieldError, MessageKey> = {
+  empty: 'admin.platformStorage.error.empty',
+  invalid_url: 'admin.platformStorage.error.invalid_url',
+  invalid_endpoint: 'admin.platformStorage.error.invalid_endpoint',
+  akid_required: 'admin.platformStorage.error.akid_required',
+  path_style_locked: 'admin.platformStorage.error.path_style_locked',
+}
+
 /**
  * 平台存储配置管理面（B18c / 后端 B9b）：
  * masked 读投影、CAS 保存、草稿自检；凭证留空保留既有密封凭证，不回显 secret。
@@ -43,7 +58,7 @@ const S3_PRESETS = [
 export function PlatformStoragePane(props: { ports: AdminPorts }) {
   const t = useT()
   const ctrl = usePlatformStorage(props.ports)
-  const { status, config, draft, dirty, saving, probing, probe, notice } = ctrl
+  const { status, config, draft, dirty, saving, probing, probe, notice, errors } = ctrl
 
   if (status === 'loading') {
     return (
@@ -70,6 +85,19 @@ export function PlatformStoragePane(props: { ports: AdminPorts }) {
     key: K,
     value: AdminPlatformStorageDraft[K],
   ) => ctrl.patch(key, value)
+
+  const fieldError = (key: keyof StorageDraftErrors): string | null => {
+    const code = errors[key]
+    return code === undefined ? null : t(ERROR_KEY[code])
+  }
+  // 字段错误与输入框建立 aria 关联：错误展示时标 aria-invalid 并指向对应错误文本节点。
+  const errorAria = (
+    key: keyof StorageDraftErrors,
+    errorId: string,
+  ): { 'aria-invalid'?: true; 'aria-describedby'?: string } =>
+    fieldError(key) === null
+      ? {}
+      : { 'aria-invalid': true, 'aria-describedby': errorId }
 
   return (
     <div className="flex flex-col gap-4">
@@ -103,8 +131,15 @@ export function PlatformStoragePane(props: { ports: AdminPorts }) {
             id="ps-endpoint"
             value={draft.endpoint}
             disabled={locked}
+            aria-label={t('admin.platformStorage.endpoint')}
+            {...errorAria('endpoint', 'ps-endpoint-error')}
             onChange={(event) => patch('endpoint', event.target.value)}
           />
+          {fieldError('endpoint') ? (
+            <p id="ps-endpoint-error" className="text-caption text-danger">
+              {fieldError('endpoint')}
+            </p>
+          ) : null}
         </FieldRow>
         <FieldRow label={t('admin.platformStorage.region')} htmlFor="ps-region">
           <Input
@@ -127,16 +162,30 @@ export function PlatformStoragePane(props: { ports: AdminPorts }) {
             id="ps-public-url"
             value={draft.publicBaseURL}
             disabled={locked}
+            aria-label={t('admin.platformStorage.publicBaseURL')}
+            {...errorAria('publicBaseURL', 'ps-public-url-error')}
             onChange={(event) => patch('publicBaseURL', event.target.value)}
           />
+          {fieldError('publicBaseURL') ? (
+            <p id="ps-public-url-error" className="text-caption text-danger">
+              {fieldError('publicBaseURL')}
+            </p>
+          ) : null}
         </FieldRow>
         <FieldRow label={t('admin.platformStorage.cdnBaseURL')} htmlFor="ps-cdn-url">
           <Input
             id="ps-cdn-url"
             value={draft.cdnBaseURL}
             disabled={locked}
+            aria-label={t('admin.platformStorage.cdnBaseURL')}
+            {...errorAria('cdnBaseURL', 'ps-cdn-url-error')}
             onChange={(event) => patch('cdnBaseURL', event.target.value)}
           />
+          {fieldError('cdnBaseURL') ? (
+            <p id="ps-cdn-url-error" className="text-caption text-danger">
+              {fieldError('cdnBaseURL')}
+            </p>
+          ) : null}
         </FieldRow>
         <FieldRow label={t('admin.platformStorage.cdnAuthMode')} htmlFor="ps-cdn-auth">
           <Select
@@ -182,8 +231,14 @@ export function PlatformStoragePane(props: { ports: AdminPorts }) {
               <Switch
                 checked={draft.pathStyle}
                 disabled={locked}
+                {...errorAria('pathStyle', 'ps-path-style-error')}
                 onCheckedChange={(next) => patch('pathStyle', next)}
               />
+              {fieldError('pathStyle') ? (
+                <p id="ps-path-style-error" className="text-caption text-danger">
+                  {fieldError('pathStyle')}
+                </p>
+              ) : null}
             </FieldRow>
           </>
         ) : null}
@@ -193,8 +248,15 @@ export function PlatformStoragePane(props: { ports: AdminPorts }) {
             autoComplete="off"
             value={draft.accessKeyID}
             disabled={locked}
+            aria-label={t('admin.platformStorage.accessKeyID')}
+            {...errorAria('accessKeyID', 'ps-access-key-id-error')}
             onChange={(event) => patch('accessKeyID', event.target.value)}
           />
+          {fieldError('accessKeyID') ? (
+            <p id="ps-access-key-id-error" className="text-caption text-danger">
+              {fieldError('accessKeyID')}
+            </p>
+          ) : null}
         </FieldRow>
         <FieldRow
           label={t('admin.platformStorage.accessKeySecret')}

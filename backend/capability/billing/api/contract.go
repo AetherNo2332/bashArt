@@ -124,10 +124,10 @@ const (
 // domains ask it for a quote and persist the returned breakdown; they never
 // recompute prices themselves. One entry prices token (text/video), fixed (all
 // four capabilities; ImageCount for image) and per_second (video/audio)
-// quotes, and the returned Quote carries the canonical BillingMode plus the
+// quotes, and the returned BillingQuote carries the canonical BillingMode plus the
 // price snapshot needed to build ReserveRequest.
 type Quoter interface {
-	Quote(ctx context.Context, req QuoteRequest) (Quote, error)
+	Quote(ctx context.Context, req QuoteRequest) (BillingQuote, error)
 }
 
 // OrderManager owns the billing order state machine
@@ -283,10 +283,10 @@ type Wallet interface {
 	AdminGrant(ctx context.Context, actorUserID, userID string, amountMicrocredits int64, memo string) (Account, error)
 }
 
-// AdminRead is the administrator read contract of billing: cross-user ledger
+// BillingAdminRead is the administrator read contract of billing: cross-user ledger
 // movements, redeem batches and the single codes of one batch. It is read-only
 // and carries no write axis.
-type AdminRead interface {
+type BillingAdminRead interface {
 	// AdminLedger pages ledger entries across every user, newest first by
 	// created_at then id. EntryType "income" is the same credit-in aggregate as
 	// Wallet.Ledger; From/To are inclusive YYYY-MM-DD created_at day bounds.
@@ -304,7 +304,7 @@ type AdminRead interface {
 	// ListBillingOrders pages the administrator billing order list. Status,
 	// Capability and UserID are exact matches; Keyword is a substring match on
 	// id or idempotency_key; From/To are inclusive YYYY-MM-DD created_at bounds.
-	ListBillingOrders(ctx context.Context, query OrderQuery) (OrderPage, error)
+	ListBillingOrders(ctx context.Context, query BillingOrderQuery) (BillingOrderPage, error)
 	// OrdersByIDs reads the orders for the requested IDs in one batch. The IDs
 	// are trimmed, blank entries dropped and duplicates removed before the read.
 	// Unknown IDs are omitted from the result: no zero-value row is fabricated
@@ -319,7 +319,7 @@ type AdminRead interface {
 // billing_orders sale snapshot and the WS3 cost snapshot already on the row; the
 // reader never looks up the current catalog price, never re-prices and never
 // builds a second analytics table. It is a separate narrow interface from
-// AdminRead so the frozen AdminRead shape stays untouched.
+// BillingAdminRead so the frozen BillingAdminRead shape stays untouched.
 type AdminOrderMetricsReader interface {
 	// OrderMetrics aggregates the cost/profit metrics over the orders matching
 	// the query. The result carries a total bucket plus one bucket per
@@ -419,8 +419,8 @@ type OrderMetricsResult struct {
 	ModelGroups []OrderMetricsModelGroup `json:"model_groups"`
 }
 
-// OrderQuery filters the administrator billing order list.
-type OrderQuery struct {
+// BillingOrderQuery filters the administrator billing order list.
+type BillingOrderQuery struct {
 	UserID     string `json:"user_id,omitempty"`
 	Capability string `json:"capability,omitempty"`
 	Status     string `json:"status,omitempty"`
@@ -431,8 +431,8 @@ type OrderQuery struct {
 	PageSize   int    `json:"page_size,omitempty"`
 }
 
-// OrderPage is one page of billing orders.
-type OrderPage struct {
+// BillingOrderPage is one page of billing orders.
+type BillingOrderPage struct {
 	Orders   []Order `json:"orders"`
 	Total    int64   `json:"total"`
 	Page     int     `json:"page"`
@@ -675,7 +675,7 @@ type QuoteRequest struct {
 	// and "fixed" for image; audio has no default and must name "fixed" or
 	// "per_second". Accepted inputs are "token", "fixed" (plus the legacy
 	// "fixed_request" alias, which is reported as canonical "fixed"), and
-	// "per_second" (trimmed, case-insensitive). The returned Quote.BillingMode
+	// "per_second" (trimmed, case-insensitive). The returned BillingQuote.BillingMode
 	// is always canonical "token", "fixed" or "per_second", so it can be
 	// assigned to ReserveRequest.BillingMode unchanged.
 	//
@@ -749,19 +749,19 @@ type QuoteRequest struct {
 	// value is always ErrInvalidRequest for per_second. Other modes ignore it.
 	DurationMillis int64
 	// PriceCurrency is the currency metadata of the frozen quote snapshot. It
-	// is echoed verbatim on the Quote and is never used to convert an amount:
+	// is echoed verbatim on the BillingQuote and is never used to convert an amount:
 	// UnitPriceMicrocredits is already the final microcredit price.
 	PriceCurrency string
 	// CurrencyRateMicrocredits is the resolved rate metadata of the price
 	// snapshot (microcredits per currency unit). It must be non-negative, is
-	// echoed on the Quote, and is never applied to UnitPriceMicrocredits: the
+	// echoed on the BillingQuote, and is never applied to UnitPriceMicrocredits: the
 	// quote never converts currency a second time.
 	CurrencyRateMicrocredits int64
 }
 
-// Quote is an auditable price: the total plus one line per formula component.
+// BillingQuote is an auditable price: the total plus one line per formula component.
 // seam: billing/pricing / 内部报价结果（含 QuoteLine 切片）
-type Quote struct {
+type BillingQuote struct {
 	Capability string
 	// BillingMode is the canonical mode of this quote: "token", "fixed" or
 	// "per_second". A fixed_request input is always reported as "fixed".
@@ -791,7 +791,7 @@ type Quote struct {
 	Lines                    []QuoteLine
 }
 
-// QuoteLine is one component of a Quote.
+// QuoteLine is one component of a BillingQuote.
 // seam: billing/pricing / 报价行内部投影
 type QuoteLine struct {
 	Label            string
@@ -955,7 +955,7 @@ type Order struct {
 // price snapshot that later decides the settlement charge. The HTTP
 // POST /billing/orders "reserve" action is therefore an administrator /
 // operations surface only; a self-service user is never allowed to supply this
-// snapshot. Future task wiring builds the request from a trusted Quote on the
+// snapshot. Future task wiring builds the request from a trusted BillingQuote on the
 // server and calls Reserve internally.
 // seam: billing / 受信服务端挂单输入（冻结价格快照 + 事务回调 Then），不出 HTTP wire
 type ReserveRequest struct {
@@ -1223,13 +1223,13 @@ type AdminAccountsReader interface {
 	AdminTotalsByUserIDs(ctx context.Context, userIDs []string) (map[string]AdminUserTotals, error)
 }
 
-// AdminOverviewReader is the cross-user overview-total read axis. It returns the
+// BillingAdminOverviewReader is the cross-user overview-total read axis. It returns the
 // aggregate available balance figure behind the overview balance card. It reads
 // only billing-owned account rows and never reads identity's users table, and
 // keeps a separate narrow seam from AdminAccountsReader (per-user snapshots /
 // totals) and AdminOrderMetricsReader (order cost/profit metrics) so each
 // overview axis keeps its own contract edge.
-type AdminOverviewReader interface {
+type BillingAdminOverviewReader interface {
 	// TotalAvailableMicrocredits returns the sum of every account's available
 	// balance. Reserved credits are excluded; an empty account table yields
 	// zero.

@@ -38,7 +38,7 @@ type Deps struct {
 	// Policy is the administrator read/write port of the provider outbound
 	// policy document. A nil port fails closed on every route (503) instead of
 	// serving a fabricated policy.
-	Policy api.PolicyAdmin
+	Policy api.ProviderPolicyAdmin
 	// AdminActor resolves the administrator identity from the request. It is
 	// the only gate of these routes: an error or an empty actor is 403.
 	AdminActor func(*http.Request) (string, error)
@@ -46,7 +46,7 @@ type Deps struct {
 
 // Handler serves the two administrator policy routes.
 type Handler struct {
-	policy     api.PolicyAdmin
+	policy     api.ProviderPolicyAdmin
 	adminActor func(*http.Request) (string, error)
 }
 

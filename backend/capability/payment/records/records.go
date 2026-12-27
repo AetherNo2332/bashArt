@@ -21,11 +21,11 @@ import (
 // read), structurally satisfied by the payment store through the api.Payments
 // port.
 type queries interface {
-	ListOrders(ctx context.Context, query api.OrderQuery) (api.OrderPage, error)
+	ListOrders(ctx context.Context, query api.PaymentOrderQuery) (api.PaymentOrderPage, error)
 	ListReconciliations(ctx context.Context, query api.ReconciliationQuery) (api.ReconciliationPage, error)
 	ListReconciliationItems(ctx context.Context, query api.ReconciliationItemQuery) (api.ReconciliationItemPage, error)
 	FindReconciliationRun(ctx context.Context, runID string) (api.ReconciliationRun, error)
-	ExportOrders(ctx context.Context, query api.OrderQuery, limit int) ([]api.PaymentOrder, error)
+	ExportOrders(ctx context.Context, query api.PaymentOrderQuery, limit int) ([]api.PaymentOrder, error)
 	ExportReconciliations(ctx context.Context, query api.ReconciliationQuery, limit int) ([]api.ReconciliationRun, error)
 	ExportReconciliationItems(ctx context.Context, query api.ReconciliationItemQuery, limit int) ([]api.ReconciliationItem, error)
 	// OrderPrincipalByUserIDs aggregates the collected principal of paid orders
@@ -67,14 +67,14 @@ func New(deps Deps) (*T, error) {
 }
 
 // ListOrders validates the administrator order query and returns one page.
-func (t *T) ListOrders(ctx context.Context, query api.OrderQuery) (api.OrderPage, error) {
+func (t *T) ListOrders(ctx context.Context, query api.PaymentOrderQuery) (api.PaymentOrderPage, error) {
 	normalized, err := internal.NormalizeOrderQuery(query)
 	if err != nil {
-		return api.OrderPage{}, err
+		return api.PaymentOrderPage{}, err
 	}
 	page, err := t.queries.ListOrders(ctx, normalized)
 	if err != nil {
-		return api.OrderPage{}, internal.StoreError(err)
+		return api.PaymentOrderPage{}, internal.StoreError(err)
 	}
 	return page, nil
 }
@@ -123,7 +123,7 @@ func (t *T) ListProducts(ctx context.Context, query api.ProductQuery) (api.Produ
 // ExportOrdersCSV validates the order export filters (ignoring pagination),
 // asks the store for MaxExportRows+1 rows and refuses an over-cap result before
 // rendering the formula-injection-safe CSV.
-func (t *T) ExportOrdersCSV(ctx context.Context, query api.OrderQuery) ([]byte, error) {
+func (t *T) ExportOrdersCSV(ctx context.Context, query api.PaymentOrderQuery) ([]byte, error) {
 	normalized, err := internal.NormalizeOrderExport(query)
 	if err != nil {
 		return nil, err

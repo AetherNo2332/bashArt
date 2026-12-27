@@ -388,6 +388,8 @@ export interface UserOSSConfig {
   location_id: string
   version: number
   created_at: string
+  tested_at: string
+  tested_digest: string
 }
 
 export interface UserOSSVersionMeta {
@@ -424,4 +426,5 @@ export interface UserOSSTestResult {
   message: string
   reason: string
   tested_at: string
+  digest: string
 }

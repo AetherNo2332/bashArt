@@ -21,13 +21,13 @@ import (
 
 // controlPlane is the private user-face constraint for Run. It mirrors
 // api.ControlPlane: submission, quote, snapshot, owner list, cancel, retry and
-// the naming rule. The admin read axes (AdminUserTaskReader, AdminOverviewReader,
+// the naming rule. The admin read axes (AdminUserTaskReader, TaskAdminOverviewReader,
 // ...) are separate contracts and must not be folded into this seam, so a caller
 // typed as api.ControlPlane still satisfies it.
 type controlPlane interface {
 	SubmitForPrincipal(ctx context.Context, principal api.Principal, submission api.Submission) (api.Handle, error)
 	SubmitControlLease(ctx context.Context, principal api.Principal, submission api.Submission) (api.Handle, error)
-	QuoteTask(ctx context.Context, principal api.Principal, target api.Target, intent api.Intent) (api.Quote, error)
+	QuoteTask(ctx context.Context, principal api.Principal, target api.Target, intent api.Intent) (api.TaskQuote, error)
 	Snapshot(ctx context.Context, principal api.Principal, taskID string) (api.TaskSnapshot, error)
 	ListTasks(ctx context.Context, principal api.Principal, query api.TaskListQuery) (api.TaskListPage, error)
 	CancelTask(ctx context.Context, principal api.Principal, taskID, reason string) (api.Handle, error)
@@ -36,9 +36,9 @@ type controlPlane interface {
 }
 
 // overviewSeam is the private constraint for RunOverview. The read methods
-// mirror api.AdminOverviewReader; the two submit methods are only used to build
+// mirror api.TaskAdminOverviewReader; the two submit methods are only used to build
 // the in-memory fixture rows. The public read contract stays on
-// api.AdminOverviewReader; this combined local interface wires the suite only.
+// api.TaskAdminOverviewReader; this combined local interface wires the suite only.
 type overviewSeam interface {
 	SubmitForPrincipal(ctx context.Context, principal api.Principal, submission api.Submission) (api.Handle, error)
 	SubmitControlLease(ctx context.Context, principal api.Principal, submission api.Submission) (api.Handle, error)
@@ -133,12 +133,12 @@ func (s *memoryStore) seedWinner(taskID, orderID, status, fingerprint string) {
 	s.tasks[taskID] = api.TaskSnapshot{
 		ID: taskID, UserID: "user-1", Type: "canvas_image", ConsumerKind: "workbench",
 		TargetKind: "workbench", TargetID: "user-1", Execution: api.Execution{Status: status, Stage: status},
-		Billing: api.Billing{OrderID: orderID}, Resources: []api.Resource{},
+		Billing: api.Billing{OrderID: orderID}, Resources: []api.TaskResource{},
 	}
 	s.summaries[taskID] = memorySummary{userID: "user-1", orderID: orderID, item: api.TaskListItem{
 		ID: taskID, Type: "canvas_image", ConsumerKind: "workbench", TargetKind: "workbench",
 		TargetID: "user-1", Status: status, Stage: status, AuthorizedMicrocredits: 1000,
-		Resources: []api.Resource{},
+		Resources: []api.TaskResource{},
 	}}
 	s.epochs[taskID] = 1
 }
@@ -157,7 +157,7 @@ func memoryTaskItem(draft api.Draft, status, stage string) api.TaskListItem {
 		WorkbenchKind: draft.Submission.WorkbenchKind, Application: draft.Submission.Application,
 		BusinessRef: draft.Submission.BusinessRef, LogicalModelID: draft.Prepared.LogicalModelID,
 		Model: draft.Prepared.Model, Status: status, Stage: stage, AuthorizedMicrocredits: authorized,
-		Resources: []api.Resource{}, CreatedAt: draft.Now, UpdatedAt: draft.Now,
+		Resources: []api.TaskResource{}, CreatedAt: draft.Now, UpdatedAt: draft.Now,
 	}
 }
 
@@ -193,7 +193,7 @@ func (s *memoryStore) InsertSubmitted(_ context.Context, txn tx.Tx, draft api.Dr
 		ID: draft.TaskID, UserID: draft.Principal.UserID, Type: draft.Prepared.TaskType,
 		ConsumerKind: draft.Submission.ConsumerKind, TargetKind: draft.Submission.Target.Kind,
 		TargetID: draft.Submission.Target.ID, Execution: api.Execution{Status: "queued", Stage: "queued"},
-		Billing: api.Billing{OrderID: draft.OrderID}, Resources: []api.Resource{},
+		Billing: api.Billing{OrderID: draft.OrderID}, Resources: []api.TaskResource{},
 		CreatedAt: draft.Now, UpdatedAt: draft.Now,
 	}
 	s.summaries[draft.TaskID] = memorySummary{userID: draft.Principal.UserID, orderID: draft.OrderID,
@@ -212,7 +212,7 @@ func (s *memoryStore) InsertControlTask(_ context.Context, draft api.Draft) erro
 		ID: draft.TaskID, UserID: draft.Principal.UserID, Type: draft.Prepared.TaskType,
 		ConsumerKind: draft.Submission.ConsumerKind, TargetKind: draft.Submission.Target.Kind,
 		TargetID: draft.Submission.Target.ID, Execution: api.Execution{Status: "queued", Stage: "queued", Unbilled: true},
-		Resources: []api.Resource{}, CreatedAt: draft.Now, UpdatedAt: draft.Now,
+		Resources: []api.TaskResource{}, CreatedAt: draft.Now, UpdatedAt: draft.Now,
 	}
 	s.summaries[draft.TaskID] = memorySummary{userID: draft.Principal.UserID, orderID: draft.OrderID,
 		item: memoryTaskItem(draft, "queued", "queued")}
@@ -395,7 +395,7 @@ func (s *memoryStore) ListTasks(_ context.Context, userID string, query api.Task
 			continue
 		}
 		if item.Resources == nil {
-			item.Resources = []api.Resource{}
+			item.Resources = []api.TaskResource{}
 		}
 		rows = append(rows, item)
 	}
@@ -462,7 +462,7 @@ func (s *memoryStore) ListQueuedTasks(_ context.Context, query api.AdminQueueQue
 		}
 		item := row.item
 		if item.Resources == nil {
-			item.Resources = []api.Resource{}
+			item.Resources = []api.TaskResource{}
 		}
 		rows = append(rows, item)
 	}
@@ -529,7 +529,7 @@ func (s *memoryStore) RequeueForRecovery(context.Context, string, string, time.T
 	return true, nil
 }
 
-func (s *memoryStore) CompleteRecovered(_ context.Context, taskID, _ string, resource api.Resource, _ time.Time, then func(tx.Tx) error) (bool, error) {
+func (s *memoryStore) CompleteRecovered(_ context.Context, taskID, _ string, resource api.TaskResource, _ time.Time, then func(tx.Tx) error) (bool, error) {
 	if then != nil {
 		if err := then(memoryTx{}); err != nil {
 			return false, err
@@ -541,7 +541,7 @@ func (s *memoryStore) CompleteRecovered(_ context.Context, taskID, _ string, res
 	}
 	snap.Execution.Status = "succeeded"
 	snap.Execution.Stage = "completed"
-	snap.Resources = []api.Resource{resource}
+	snap.Resources = []api.TaskResource{resource}
 	s.tasks[taskID] = snap
 	return true, nil
 }
@@ -592,24 +592,24 @@ type memoryAuthorizer struct {
 	now                  time.Time
 	deny                 bool
 	err                  error
-	grant                *api.Grant
+	grant                *api.TaskControlGrant
 }
 
-func (a *memoryAuthorizer) Authorize(_ context.Context, principal api.Principal, _ string, _ api.Target, _, _, _ string) (api.Grant, error) {
+func (a *memoryAuthorizer) Authorize(_ context.Context, principal api.Principal, _ string, _ api.Target, _, _, _ string) (api.TaskControlGrant, error) {
 	a.log.add("authorize")
 	a.calls++
 	if a.err != nil {
-		return api.Grant{}, a.err
+		return api.TaskControlGrant{}, a.err
 	}
 	if a.deny {
-		return api.Grant{}, fmt.Errorf("%w: target is not owned by principal", api.ErrDenied)
+		return api.TaskControlGrant{}, fmt.Errorf("%w: target is not owned by principal", api.ErrDenied)
 	}
 	if a.grant != nil {
 		return *a.grant, nil
 	}
-	return api.Grant{
+	return api.TaskControlGrant{
 		ID: "grant-1", ExpiresAt: a.now.Add(time.Hour), Subject: principal.UserID,
-		OwnerUserID: principal.UserID, Capabilities: []string{"write"},
+		OwnerUserID: principal.UserID, Capabilities: []identity.Capability{"write"},
 	}, nil
 }
 
@@ -1044,12 +1044,12 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 	t.Run("grant_must_be_complete_and_live", func(t *testing.T) {
 		cases := []struct {
 			name  string
-			grant api.Grant
+			grant api.TaskControlGrant
 		}{
-			{"missing_id", api.Grant{ExpiresAt: time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC), Subject: "user-1", Capabilities: []string{"write"}}},
-			{"missing_subject", api.Grant{ID: "grant-1", ExpiresAt: time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC), Capabilities: []string{"write"}}},
-			{"missing_capabilities", api.Grant{ID: "grant-1", ExpiresAt: time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC), Subject: "user-1"}},
-			{"expired", api.Grant{ID: "grant-1", ExpiresAt: time.Date(2026, 12, 14, 11, 0, 0, 0, time.UTC), Subject: "user-1", Capabilities: []string{"write"}}},
+			{"missing_id", api.TaskControlGrant{ExpiresAt: time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC), Subject: "user-1", Capabilities: []identity.Capability{"write"}}},
+			{"missing_subject", api.TaskControlGrant{ID: "grant-1", ExpiresAt: time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC), Capabilities: []identity.Capability{"write"}}},
+			{"missing_capabilities", api.TaskControlGrant{ID: "grant-1", ExpiresAt: time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC), Subject: "user-1"}},
+			{"expired", api.TaskControlGrant{ID: "grant-1", ExpiresAt: time.Date(2026, 12, 14, 11, 0, 0, 0, time.UTC), Subject: "user-1", Capabilities: []identity.Capability{"write"}}},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -1635,7 +1635,7 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 // RunOverview executes the admin overview read-axis suite separately from the
 // user-face ControlPlane seam. It drives the platform-wide task counts and the
 // non-terminal snapshot reads; the two submit methods are used only to build
-// the in-memory fixture rows. The public read contract stays api.AdminOverviewReader.
+// the in-memory fixture rows. The public read contract stays api.TaskAdminOverviewReader.
 func RunOverview[T overviewSeam](t *testing.T, newModule func(api.Deps) (T, error)) {
 	t.Helper()
 	ctx := context.Background()

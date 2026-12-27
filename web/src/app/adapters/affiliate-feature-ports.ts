@@ -1,6 +1,7 @@
-import type {
-  AffiliateBonusPort,
-  AffiliateOverviewReaderPort,
+import {
+  referralLink,
+  type AffiliateBonusPort,
+  type AffiliateOverviewReaderPort,
 } from '@/capabilities/affiliate'
 import { toFiniteNumber } from '@/foundation/normalize'
 import { REFERRAL_PAGE_SIZE, microcreditsToCredits } from '@/features/affiliate'
@@ -14,7 +15,8 @@ import type {
 /**
  * affiliate 能力包 → 推广中心域端口翻译（装配层薄转发）。
  *
- * 只做 wire DTO ↔ 域形状映射：不判归属、不算佣金、不造推广链接；名称用后端
+ * 只做 wire DTO ↔ 域形状映射：不判归属、不算佣金；推广链接由能力包纯函数
+ * `referralLink` 按 R3 派生（origin 取当前浏览器源），不在此拼串；名称用后端
  * 脱敏结果，前端不造掩码；失败归一为不可用空态，不造假数据。
  */
 
@@ -39,7 +41,7 @@ export function createAffiliateFeaturePorts(reader: AffiliateFeatureReader): Aff
         const overview = await reader.overview()
         return {
           available: true,
-          link: overview.code,
+          link: referralLink(overview.code, window.location.origin),
           code: overview.code,
           commissionRate: overview.rate_bps / 100,
           stats: {

@@ -54,7 +54,7 @@ func viewFixture() (*T, *fakeStore, *fakeBilling) {
 	store := &fakeStore{snapshot: api.TaskSnapshot{
 		ID: "task-1", UserID: "user-1", Execution: api.Execution{Status: "succeeded", Stage: "completed", Progress: 100},
 		Billing:   api.Billing{OrderID: "order-1"},
-		Resources: []api.Resource{{ID: "res-1", Kind: "image"}},
+		Resources: []api.TaskResource{{ID: "res-1", Kind: "image"}},
 	}}
 	billing := &fakeBilling{order: billingapi.Order{ID: "order-1", UserID: "user-1", Status: "settled",
 		ReservedMicrocredits: 1000, ActualMicrocredits: 900}}
@@ -176,7 +176,7 @@ func TestListTasks_NormalizesCanvasScopeFiltersAndPagination(t *testing.T) {
 	svc, store, _ := viewFixture()
 	store.listPage = api.TaskListPage{Total: 2, Items: []api.TaskListItem{
 		{ID: "task-1", Status: "failed"},
-		{ID: "task-2", Status: "queued", Resources: []api.Resource{}},
+		{ID: "task-2", Status: "queued", Resources: []api.TaskResource{}},
 	}}
 	page, err := svc.ListTasks(context.Background(), api.Principal{UserID: "user-1", OwnerKind: "user"}, api.TaskListQuery{
 		Status: " failed ", CanvasID: " canvas-1 ", ConsumerKind: " canvas ", Type: " canvas_image ",

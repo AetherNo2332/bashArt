@@ -52,6 +52,9 @@ const ORDER_ROW = {
   updated_at: '2026-12-18T00:01:00Z',
   paid_at: '2026-12-18T00:01:00Z',
   credited_at: '2026-12-18T00:02:00Z',
+  refunded_at: '',
+  refunded_by: '',
+  refund_reason: '',
 }
 
 describe('capabilities/payment adapter', () => {
@@ -326,6 +329,33 @@ describe('capabilities/payment adapter', () => {
     expect(calls[0]?.init.body).toBeUndefined()
   })
 
+  test('refundOrder POST JSON body {reason?} 到 /orders/{id}/refund 并解码订单', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, { ...ORDER_ROW, status: 'refunded' }),
+    )
+    const adapter = makeAdapter(fetchImpl, '/api')
+    const controller = new AbortController()
+
+    const order = await adapter.refundOrder('order/1', { reason: 'duplicate payment' }, controller.signal)
+
+    expect(order.status).toBe('refunded')
+    expect(calls[0]?.input).toBe('/api/payment/admin/orders/order%2F1/refund')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.headers).toEqual({ 'Content-Type': 'application/json' })
+    expect(calls[0]?.init.body).toBe('{"reason":"duplicate payment"}')
+    expect(calls[0]?.init.signal).toBe(controller.signal)
+  })
+
+  test('refundOrder 空备注下发空 JSON 对象', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, ORDER_ROW))
+    const adapter = makeAdapter(fetchImpl)
+
+    await adapter.refundOrder('order-1', {})
+
+    expect(calls[0]?.init.body).toBe('{}')
+  })
+
   test('管理写轴错误 code → 分类 kind，保留 status / code / message', async () => {
     const cases: Array<{
       call: (adapter: PaymentAdapter) => Promise<unknown>
@@ -380,6 +410,12 @@ describe('capabilities/payment adapter', () => {
         status: 429,
         code: 'payment.limit_exceeded',
         kind: 'too_many_requests',
+      },
+      {
+        call: (adapter) => adapter.refundOrder('order-1', {}),
+        status: 409,
+        code: 'payment.illegal_transition',
+        kind: 'conflict',
       },
     ]
     for (const entry of cases) {

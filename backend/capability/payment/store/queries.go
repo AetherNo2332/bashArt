@@ -27,43 +27,43 @@ const fixedUTCFormat = "2006-01-02T15:04:05.000000000Z"
 // and provider filters are exact, the keyword is a literal substring over id /
 // trade_no / provider_order_id / user_id, and the time field selects which
 // timestamp the inclusive from/to day range compares against.
-func (s *S) ListOrders(ctx context.Context, q api.OrderQuery) (api.OrderPage, error) {
+func (s *S) ListOrders(ctx context.Context, q api.PaymentOrderQuery) (api.PaymentOrderPage, error) {
 	page, pageSize, err := pagination(q.Page, q.PageSize)
 	if err != nil {
-		return api.OrderPage{}, err
+		return api.PaymentOrderPage{}, err
 	}
 	where, args, err := s.ordersWhere(q)
 	if err != nil {
-		return api.OrderPage{}, err
+		return api.PaymentOrderPage{}, err
 	}
 	total, err := s.count(ctx, s.sql("SELECT COUNT(*) FROM payment_orders"+whereClause(where)), args)
 	if err != nil {
-		return api.OrderPage{}, err
+		return api.PaymentOrderPage{}, err
 	}
 	offset := (page - 1) * pageSize
 	dataArgs := append(append([]any{}, args...), pageSize, offset)
 	rows, err := s.db.Query(ctx, s.sql(selectPaymentOrderSQL+whereClause(where)+" ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"), dataArgs...)
 	if err != nil {
-		return api.OrderPage{}, err
+		return api.PaymentOrderPage{}, err
 	}
 	defer rows.Close()
 	orders := make([]api.PaymentOrder, 0, pageSize)
 	for rows.Next() {
 		order, scanErr := scanPaymentOrderRow(rows)
 		if scanErr != nil {
-			return api.OrderPage{}, scanErr
+			return api.PaymentOrderPage{}, scanErr
 		}
 		orders = append(orders, order)
 	}
 	if err := rows.Err(); err != nil {
-		return api.OrderPage{}, err
+		return api.PaymentOrderPage{}, err
 	}
-	return api.OrderPage{Orders: orders, Total: total, Page: page, PageSize: pageSize}, nil
+	return api.PaymentOrderPage{Orders: orders, Total: total, Page: page, PageSize: pageSize}, nil
 }
 
 // ordersWhere builds the shared payment-order WHERE clause and bound args used
 // by both the paged list and the unbounded export.
-func (s *S) ordersWhere(q api.OrderQuery) ([]string, []any, error) {
+func (s *S) ordersWhere(q api.PaymentOrderQuery) ([]string, []any, error) {
 	where := make([]string, 0, 8)
 	args := make([]any, 0, 10)
 	if status := strings.TrimSpace(q.Status); status != "" {
@@ -197,7 +197,7 @@ func exportLimit(limit int) int {
 // ExportOrders returns at most limit matching orders for CSV export, newest
 // first by created_at then id. It shares the paged list's WHERE construction
 // and column scan.
-func (s *S) ExportOrders(ctx context.Context, q api.OrderQuery, limit int) ([]api.PaymentOrder, error) {
+func (s *S) ExportOrders(ctx context.Context, q api.PaymentOrderQuery, limit int) ([]api.PaymentOrder, error) {
 	where, args, err := s.ordersWhere(q)
 	if err != nil {
 		return nil, err

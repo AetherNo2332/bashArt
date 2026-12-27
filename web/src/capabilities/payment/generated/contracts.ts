@@ -72,7 +72,7 @@ export interface PaymentSettingsWrite {
   usd_cny_rate_micros: number
 }
 
-export interface OrderQuery {
+export interface PaymentOrderQuery {
   status?: string
   keyword?: string
   provider?: string
@@ -108,7 +108,7 @@ export interface PaymentOrder {
   refund_reason: string
 }
 
-export interface OrderPage {
+export interface PaymentOrderPage {
   orders: PaymentOrder[]
   total: number
   page: number

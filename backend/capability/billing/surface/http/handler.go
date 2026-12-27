@@ -30,7 +30,7 @@ type Deps struct {
 	Orders api.OrderManager
 	// Admin is the administrator read contract (cross-user ledger, redeem
 	// batches, single codes). It is required: a nil port fails closed in New.
-	Admin api.AdminRead
+	Admin api.BillingAdminRead
 	// AdminAccounts projects billing-owned account snapshots for a bounded
 	// set of user IDs. It is required: a nil port fails closed in New.
 	AdminAccounts api.AdminAccountsReader
@@ -42,7 +42,7 @@ type Deps struct {
 	// OverviewReader aggregates the cross-user available balance behind the
 	// administrator overview balance card. It is required: a nil port fails
 	// closed in New.
-	OverviewReader api.AdminOverviewReader
+	OverviewReader api.BillingAdminOverviewReader
 	// UserID resolves the authenticated caller from the request (session
 	// cookie or bearer token). It is required: a nil port fails closed in New.
 	UserID func(*http.Request) (string, bool)
@@ -56,10 +56,10 @@ type Deps struct {
 type Handler struct {
 	wallet              api.Wallet
 	orders              api.OrderManager
-	admin               api.AdminRead
+	admin               api.BillingAdminRead
 	adminAccountsReader api.AdminAccountsReader
 	metricsReader       api.AdminOrderMetricsReader
-	overviewReader      api.AdminOverviewReader
+	overviewReader      api.BillingAdminOverviewReader
 	userID              func(*http.Request) (string, bool)
 	adminActor          func(*http.Request) (string, error)
 }
@@ -163,7 +163,7 @@ func (h *Handler) adminOrders(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	result, err := h.admin.ListBillingOrders(r.Context(), api.OrderQuery{
+	result, err := h.admin.ListBillingOrders(r.Context(), api.BillingOrderQuery{
 		UserID:     params.Get("user_id"),
 		Capability: params.Get("capability"),
 		Status:     params.Get("status"),

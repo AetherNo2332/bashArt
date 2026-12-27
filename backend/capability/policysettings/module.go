@@ -447,23 +447,23 @@ func (m *Module) SeedDefaults(ctx context.Context) (int, error) {
 }
 
 // Snapshot reads several keys in one round trip.
-func (m *Module) Snapshot(ctx context.Context, keys []string) (api.Snapshot, error) {
+func (m *Module) Snapshot(ctx context.Context, keys []string) (api.PolicysettingsSnapshot, error) {
 	normalised, err := normaliseSnapshotKeys(keys)
 	if err != nil {
-		return api.Snapshot{}, err
+		return api.PolicysettingsSnapshot{}, err
 	}
 	if len(normalised) == 0 {
-		return api.Snapshot{Values: map[string]json.RawMessage{}}, nil
+		return api.PolicysettingsSnapshot{Values: map[string]json.RawMessage{}}, nil
 	}
 	rows, err := m.deps.Values.Snapshot(ctx, normalised)
 	if err != nil {
-		return api.Snapshot{}, storeError(err)
+		return api.PolicysettingsSnapshot{}, storeError(err)
 	}
 	values := make(map[string]json.RawMessage, len(rows))
 	for key, row := range rows {
 		values[key] = row.Value
 	}
-	return api.Snapshot{Values: values}, nil
+	return api.PolicysettingsSnapshot{Values: values}, nil
 }
 
 // Feature reads one dynamic boolean switch. Parsing goes through the snapshot

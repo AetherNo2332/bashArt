@@ -33,7 +33,7 @@ type activeLimits interface {
 }
 
 type authorizer interface {
-	Authorize(ctx context.Context, principal api.Principal, taskID string, target api.Target, consumerKind, workbenchKind, capability string) (api.Grant, error)
+	Authorize(ctx context.Context, principal api.Principal, taskID string, target api.Target, consumerKind, workbenchKind, capability string) (api.TaskControlGrant, error)
 }
 
 // identityWriteCapability is the identity permission this gate asks for: every
@@ -119,7 +119,7 @@ func (t *T) Submit(ctx context.Context, principal api.Principal, submission api.
 		return api.Handle{}, err
 	}
 
-	// 2. Target authorization and control Grant happen before route or pricing.
+	// 2. Target authorization and control TaskControlGrant happen before route or pricing.
 	grant, err := t.authorizer.Authorize(ctx, principal, taskID, submission.Target,
 		submission.ConsumerKind, submission.WorkbenchKind, identityWriteCapability)
 	if err != nil {
@@ -354,29 +354,29 @@ func normalizeControlPrepared(prepared *api.Prepared, capability string) error {
 }
 
 // Quote runs authorization before preflight and never writes a task or an order.
-func (t *T) Quote(ctx context.Context, principal api.Principal, target api.Target, intent api.Intent) (api.Quote, error) {
+func (t *T) Quote(ctx context.Context, principal api.Principal, target api.Target, intent api.Intent) (api.TaskQuote, error) {
 	if err := internal.ValidatePrincipal(principal); err != nil {
-		return api.Quote{}, err
+		return api.TaskQuote{}, err
 	}
 	if strings.TrimSpace(target.Kind) == "" || strings.TrimSpace(target.ID) == "" {
-		return api.Quote{}, fmt.Errorf("%w: target kind and id are required", api.ErrInvalid)
+		return api.TaskQuote{}, fmt.Errorf("%w: target kind and id are required", api.ErrInvalid)
 	}
 	if err := internal.ValidateIntent(intent); err != nil {
-		return api.Quote{}, err
+		return api.TaskQuote{}, err
 	}
 	taskID, err := t.newID()
 	if err != nil || strings.TrimSpace(taskID) == "" {
-		return api.Quote{}, fmt.Errorf("%w: cannot mint preview id", api.ErrInvalid)
+		return api.TaskQuote{}, fmt.Errorf("%w: cannot mint preview id", api.ErrInvalid)
 	}
 	grant, err := t.authorizer.Authorize(ctx, principal, taskID, target, "", "", identityWriteCapability)
 	if err != nil {
 		if errors.Is(err, api.ErrDenied) {
-			return api.Quote{}, fmt.Errorf("%w: %w", api.ErrDenied, err)
+			return api.TaskQuote{}, fmt.Errorf("%w: %w", api.ErrDenied, err)
 		}
-		return api.Quote{}, err
+		return api.TaskQuote{}, err
 	}
 	if err := internal.ValidateGrant(grant, t.now()); err != nil {
-		return api.Quote{}, err
+		return api.TaskQuote{}, err
 	}
 	prepared, err := t.preparer.Prepare(ctx, api.PrepareRequest{
 		TaskID: taskID, UserID: principal.UserID, Capability: intent.Capability, Operation: intent.Operation,
@@ -385,16 +385,16 @@ func (t *T) Quote(ctx context.Context, principal api.Principal, target api.Targe
 		MaxChargeMicrocredits: intent.MaxChargeMicrocredits,
 	})
 	if err != nil {
-		return api.Quote{}, err
+		return api.TaskQuote{}, err
 	}
 	if err := normalizePrepared(&prepared, intent.Capability); err != nil {
-		return api.Quote{}, err
+		return api.TaskQuote{}, err
 	}
 	if intent.MaxChargeMicrocredits > 0 && prepared.Reserve.Microcredits > intent.MaxChargeMicrocredits {
-		return api.Quote{}, fmt.Errorf("%w: quoted %d exceeds authorized %d", api.ErrChargeLimitExceeded,
+		return api.TaskQuote{}, fmt.Errorf("%w: quoted %d exceeds authorized %d", api.ErrChargeLimitExceeded,
 			prepared.Reserve.Microcredits, intent.MaxChargeMicrocredits)
 	}
-	return api.Quote{
+	return api.TaskQuote{
 		AmountMicrocredits: prepared.Reserve.Microcredits, MultiplierBPS: prepared.Reserve.MultiplierBPS,
 		Lines: []string{}, LogicalModelID: prepared.LogicalModelID,
 		LogicalModelRevisionID: prepared.LogicalModelRevisionID, ChannelID: prepared.ChannelID,

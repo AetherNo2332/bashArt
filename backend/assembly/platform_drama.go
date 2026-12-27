@@ -190,7 +190,7 @@ func mapDramaAssetLinkError(err error) error {
 // dramaTaskGateway is the narrow task control plane the Drama adapter needs.
 type dramaTaskGateway interface {
 	SubmitForPrincipal(ctx context.Context, principal taskapi.Principal, submission taskapi.Submission) (taskapi.Handle, error)
-	QuoteTask(ctx context.Context, principal taskapi.Principal, target taskapi.Target, intent taskapi.Intent) (taskapi.Quote, error)
+	QuoteTask(ctx context.Context, principal taskapi.Principal, target taskapi.Target, intent taskapi.Intent) (taskapi.TaskQuote, error)
 	Snapshot(ctx context.Context, principal taskapi.Principal, taskID string) (taskapi.TaskSnapshot, error)
 }
 

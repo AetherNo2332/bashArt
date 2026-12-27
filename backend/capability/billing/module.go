@@ -50,12 +50,12 @@ type Module struct {
 // The administrator read contracts are implemented by forwarding to records
 // and to the dedicated admin account-snapshot subpackage.
 var (
-	_ api.AdminRead               = (*Module)(nil)
-	_ api.AdminAccountsReader     = (*Module)(nil)
-	_ api.AdminOrderMetricsReader = (*Module)(nil)
-	_ api.AdminOverviewReader     = (*Module)(nil)
-	_ api.RecoveryDecision        = (*Module)(nil)
-	_ api.BonusCreditor           = (*Module)(nil)
+	_ api.BillingAdminRead           = (*Module)(nil)
+	_ api.AdminAccountsReader        = (*Module)(nil)
+	_ api.AdminOrderMetricsReader    = (*Module)(nil)
+	_ api.BillingAdminOverviewReader = (*Module)(nil)
+	_ api.RecoveryDecision           = (*Module)(nil)
+	_ api.BonusCreditor              = (*Module)(nil)
 )
 
 // New is the only constructor of the billing capability.
@@ -176,7 +176,7 @@ func (m *Module) auditThen(ctx context.Context, entry auditmodel.Entry) func(tx.
 // Quote is the repository-wide pricing entry point; there is no other. The
 // pricing facade owns capability normalization, the billing-mode default and
 // dispatch across the token, fixed and per_second formulas.
-func (m *Module) Quote(ctx context.Context, req api.QuoteRequest) (api.Quote, error) {
+func (m *Module) Quote(ctx context.Context, req api.QuoteRequest) (api.BillingQuote, error) {
 	return m.pricing.Quote(req)
 }
 
@@ -1003,7 +1003,7 @@ func (m *Module) GetRedeemCode(ctx context.Context, codeID string) (api.RedeemCo
 }
 
 // ListBillingOrders pages the administrator billing order list.
-func (m *Module) ListBillingOrders(ctx context.Context, query api.OrderQuery) (api.OrderPage, error) {
+func (m *Module) ListBillingOrders(ctx context.Context, query api.BillingOrderQuery) (api.BillingOrderPage, error) {
 	return m.records.ListBillingOrders(ctx, query)
 }
 
