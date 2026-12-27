@@ -384,7 +384,7 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	if err != nil {
 		return nil, err
 	}
-	canvasModule, canvasHandler, err := wireCanvas(handle, identityModule, catalog)
+	canvasModule, canvasHandler, err := wireCanvas(handle, identityModule, catalog, now)
 	if err != nil {
 		return nil, err
 	}
@@ -509,6 +509,7 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 		ProbeBuilder: probeBuilder,
 		Reconcile:    out.ReconcilePlatformLocation,
 		NewID:        newID,
+		Now:          now,
 	})
 	if err != nil {
 		return nil, errclass.Wrap(errclass.ClassInternal, "assembly.policysettings.storage", "storage config http wiring failed", err)

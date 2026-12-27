@@ -58,7 +58,8 @@ func wireAssets(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID f
 		return nil, nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.assets", "AssetsDeps.Objects and AssetsDeps.Local are required")
 	}
 	store, err := assetstore.New(assetstore.Deps{
-		DB: handle,
+		DB:  handle,
+		Now: now,
 	})
 	if err != nil {
 		return nil, nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets.store", "assets store wiring failed", err)

@@ -55,7 +55,7 @@ func wireMail(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID fun
 	if err := seedMailBootstrap(store, module, deps.Mail.Bootstrap); err != nil {
 		return nil, nil, err
 	}
-	handler, err := mailsurface.New(mailsurface.Deps{Ports: module, Authorize: authorize})
+	handler, err := mailsurface.New(mailsurface.Deps{Ports: module, Authorize: authorize, Now: now})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.mail.http", "mail http surface wiring failed", err)
 	}
