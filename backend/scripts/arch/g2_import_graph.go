@@ -13,7 +13,7 @@ const (
 	detailBelowTop          = "%s is below assembly/ and cmd/: %q is not reachable from here"
 	detailCrossEdge         = "cross-domain edge %q -> %q is illegal: the only legal cross-domain import is the other package's api/ (%q)"
 	detailImplEdge          = "implementation edge %q -> %q is illegal: store/ and surface/ are wired by assembly/, not reached from domain code"
-	detailAPIEdge           = "api/ contract package %q may not import %q: the contract surface imports stdlib, foundation/ and its own api subtree only"
+	detailAPIEdge           = "api/ contract package %q may not import %q: the contract surface imports stdlib, foundation/, its own api subtree and another domain's api/ (contract edge) only"
 	detailInternalLeak      = "package %q imports %q outside its internal/ subtree: Go internal/ is compiler-isolated and the guard rejects it too"
 	detailDotImport         = "dot-import %q is banned: it hides where every name comes from (use an explicit alias)"
 	detailAPIHidesPorts     = "api/ contract package %q may not import %q"
@@ -106,13 +106,22 @@ func edgeViolation(p *Project, importerRel, importPath string, isTest bool) stri
 		return internalLeak(importerRel, importedRel)
 
 	case ClassCapability, ClassModules:
-		// The api/ contract package sees stdlib, foundation/ and its own api subtree.
+		// The api/ contract package sees stdlib, foundation/, its own api subtree
+		// and another domain's api/ subtree (the contract edge, AGENTS §3.3/§5:
+		// a consumer port references the provider's api DTO directly instead of
+		// keeping a second mirror copy).
 		if Entry(importerRel) == "api" {
 			if importedClass == ClassFoundation {
 				return internalLeak(importerRel, importedRel)
 			}
 			ownAPI := importerDomain + "/api"
 			if importedRel == ownAPI || strings.HasPrefix(importedRel, ownAPI+"/") {
+				return internalLeak(importerRel, importedRel)
+			}
+			if Entry(importedRel) == "api" {
+				if importerClass == ClassCapability && importedClass == ClassModules {
+					return fmtStr(detailCapabilityMod, importPath)
+				}
 				return internalLeak(importerRel, importedRel)
 			}
 			// Test-only codegen tooling under scripts/ is a build-time helper,

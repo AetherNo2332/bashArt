@@ -454,6 +454,40 @@ var _ store.S
 	wantFinding(t, got, "api/ contract package")
 }
 
+// 契约边（AGENTS §3.3「消费端口直接引用提供方 api DTO」/ §5）：api/ 可以
+// import 另一域（capability 或 modules）的 api/ 子树；仍禁 import 另一域非
+// api/ 实现包，capability 的 api/ 仍不 import modules/。
+func TestG2_APIMayImportAnotherDomainsAPI(t *testing.T) {
+	clean := runRule(t, "G2", map[string]string{
+		"capability/billing/api/contract.go": "package api\n\ntype CommissionCreditRequest struct{}\n",
+		"capability/affiliate/api/credit.go": `package api
+
+import billingapi "example.test/backend/capability/billing/api"
+
+type CreditRequest = billingapi.CommissionCreditRequest
+`,
+	})
+	wantClean(t, clean)
+
+	otherImpl := runRule(t, "G2", map[string]string{
+		"capability/billing/api/contract.go":  "package api\n\ntype CommissionCreditRequest struct{}\n",
+		"capability/billing/wallet/wallet.go": "package wallet\n\ntype Ledger struct{}\n",
+		"capability/affiliate/api/credit.go": `package api
+
+import "example.test/backend/capability/billing/wallet"
+
+var _ wallet.Ledger
+`,
+	})
+	wantFinding(t, otherImpl, "api/ contract package")
+
+	capToModule := runRule(t, "G2", map[string]string{
+		"modules/canvas/api/contract.go":     "package api\n\ntype Doc struct{}\n",
+		"capability/affiliate/api/credit.go": "package api\n\nimport \"example.test/backend/modules/canvas/api\"\n\nvar _ api.Doc\n",
+	})
+	wantFinding(t, capToModule, "capability/ may not import")
+}
+
 func TestG2_APICannotImportAssembly(t *testing.T) {
 	got := runRule(t, "G2", map[string]string{
 		"capability/audit/api/contract.go": "package api\n\ntype Recorder interface{ Append() error }\n",
