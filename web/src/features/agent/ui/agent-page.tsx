@@ -58,6 +58,9 @@ export function AgentPage(props: AgentPageProps) {
   const status = useAgentPanelStatus(props.store)
   const context = useStore(props.store, (state) => state.context)
   const sessionId = useStore(props.store, (state) => state.sessionId)
+  const sessionTitle = useStore(props.store, (state) =>
+    state.sessions.find((session) => session.sessionId === state.sessionId)?.title,
+  )
   const skills = useStore(props.store, (state) => state.skills)
   const traceDisabled = !context.measured && sessionId === ''
   const defaultSkills = useMemo(
@@ -109,7 +112,8 @@ export function AgentPage(props: AgentPageProps) {
             titleKey={props.config?.titleKey ?? 'agent.host.launcher'}
             activeView={props.conversation.activeView}
             sidebarOpen={sidebarOpen}
-            statusLabelKey={status.labelKey}
+            sessionTitle={sessionTitle}
+            statusLabelKey={status.status === 'completed' ? null : status.labelKey}
             statusTone={status.tone}
             traceDisabled={traceDisabled}
             skillsDisabled={skills.length === 0}
@@ -118,7 +122,6 @@ export function AgentPage(props: AgentPageProps) {
             onOpenSkills={props.onOpenSkills}
             onToggleSidebar={() => setSidebarOpen((current) => !current)}
             onNavigate={props.conversation.setActiveView}
-            onNew={handleNewSession}
           />
         }
       />

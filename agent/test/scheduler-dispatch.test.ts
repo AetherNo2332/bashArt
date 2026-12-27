@@ -1303,3 +1303,57 @@ test("scheduler end-to-end: skill.file.read pins, budget exhaustion and non-fata
     await env.close();
   }
 });
+
+for (const renamed of [false, true]) {
+  test('home first answer: strip metadata and ' + (renamed ? 'respect a concurrent rename' : 'save the suggested title'), async () => {
+    const env = await createTestEnv();
+    try {
+      const { sessionId } = await env.store.sessions.sendFirst({
+        ownerUserId: "alice", idempotencyKey: unique("key"), fingerprint: unique("fp"),
+        text: "帮我设计一张水彩风格的海边日落海报", scopeType: "home", scopeId: "self",
+        definitionId: "platform.agent", definitionVersion: 1,
+      });
+      await env.store.delegations.saveSessionDelegation({
+        sessionId, ownerUserId: "alice", delegation: "deleg-title",
+        expiresAt: new Date(env.clock.value.getTime() + 86_400_000),
+      });
+      let served = false;
+      const fake = createFakePlatform({
+        async controlClaim() {
+          const claim = served ? null : await claimFromRun(env, sessionId);
+          if (claim) served = true;
+          return { claim, retry_after_ms: claim ? 0 : 1000 };
+        },
+        async modelStep(input) {
+          if (renamed) await env.store.sessions.renameSession("alice", sessionId, "我的作品");
+          return {
+            step_id: input.stepId, status: "completed",
+            message: { text: "<session_title>水彩日落海报</session_title>\n建议使用暖色。", tool_calls: [] },
+            usage: { input_tokens: 2, output_tokens: 5 }, stop_reason: "stop", cost_microcredits: 1,
+          };
+        },
+      });
+      const probe = createSnapshotBuilder({ scope: { type: "home", id: "self" } });
+      let answer = "";
+      const { scheduler } = makeScheduler(env, fake.platform, probe.buildSnapshot, async ({ bridge, claim }) => {
+        const lease = { run_id: claim.run_id, lease_id: claim.lease_id, fence: claim.fence };
+        const snapshot = await bridge.snapshot(lease);
+        const result = await bridge.modelStep(lease, "step_1", 0, {
+          messages: [{ role: "user", content: snapshot.input.text }],
+        });
+        answer = result.message.text;
+        await bridge.terminal(lease, { status: "succeeded", final_text: answer });
+      });
+      await scheduler.maintenance.firstSweep;
+      await scheduler.tick();
+      await scheduler.whenIdle();
+      await scheduler.stop();
+      assert.equal(fake.calls.modelStep.length, 1);
+      assert.match(fake.calls.modelStep[0]!.request.system!, /<session_title>/);
+      assert.equal(answer, "建议使用暖色。");
+      assert.equal((await env.store.sessions.getSession("alice", sessionId)).title, renamed ? "我的作品" : "水彩日落海报");
+    } finally {
+      await env.close();
+    }
+  });
+}

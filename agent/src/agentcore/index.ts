@@ -5,6 +5,7 @@
 export * from "./errors.js";
 export * from "./profile.js";
 export * from "./snapshot.js";
+export * from "./session-title.js";
 export * from "./context.js";
 export * from "./recovery.js";
 export {

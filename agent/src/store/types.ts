@@ -304,6 +304,8 @@ export interface TerminalUsage {
 }
 
 export interface TerminalInput {
+  /** Apply only while the original automatic title is still present. */
+  suggestedTitle?: { title: string; firstText: string };
   status: TerminalRunStatus;
   finalText?: string;
   errorCode?: string;

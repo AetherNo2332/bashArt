@@ -41,6 +41,9 @@ import {
   parseSkillIdsJson,
   parseSkillVersionsJson,
   selectFrozenSkillVersions,
+  shouldTitleSession,
+  splitSessionTitle,
+  TITLE_INSTRUCTION,
 } from "../agentcore/index.js";
 import {
   isAgentStoreError,
@@ -161,6 +164,7 @@ export class LocalRuntimeBridge implements RunBridge {
   private readonly log: (line: string) => void;
   private localWriteDeadline: number;
   private loadedSnapshot: Snapshot | undefined;
+  private sessionTitle: string | undefined;
   private toolRuntime: ToolRuntime | undefined;
   private runtimePolicy: RunRuntimePolicy;
 
@@ -506,6 +510,13 @@ export class LocalRuntimeBridge implements RunBridge {
         this.fail(error, "step context", signal);
       }
     }
+    const wantsTitle = shouldTitleSession(snapshot);
+    if (wantsTitle) {
+      effectiveRequest = {
+        ...effectiveRequest,
+        system: [effectiveRequest.system, TITLE_INSTRUCTION].filter(Boolean).join("\n\n"),
+      };
+    }
     try {
       const result = await this.platform.modelStep({
         ownerUserId: this.owner,
@@ -519,6 +530,12 @@ export class LocalRuntimeBridge implements RunBridge {
         delegation,
         ...(signal ? { signal } : {}),
       });
+      // Strip metadata before host events, transcript replay or final text can see it.
+      if (wantsTitle && result.message.text) {
+        const { title, text } = splitSessionTitle(result.message.text);
+        if (title && result.stop_reason === "stop" && text) this.sessionTitle = title;
+        return { type: "model-step.result", protocol: PROTOCOL, ...result, message: { ...result.message, text } };
+      }
       return { type: "model-step.result", protocol: PROTOCOL, ...result };
     } catch (error) {
       this.fail(error, "model step", signal);
@@ -641,6 +658,9 @@ export class LocalRuntimeBridge implements RunBridge {
     this.assertClaimShape(lease);
     this.assertLocalTime();
     const terminalInput: TerminalInput = {
+      ...(this.sessionTitle && this.loadedSnapshot && input.status === "succeeded"
+        ? { suggestedTitle: { title: this.sessionTitle, firstText: this.loadedSnapshot.input.text } }
+        : {}),
       status: input.status,
       ...(input.final_text !== undefined ? { finalText: input.final_text } : {}),
       ...(input.error

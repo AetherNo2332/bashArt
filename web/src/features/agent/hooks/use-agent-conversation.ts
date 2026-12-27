@@ -447,13 +447,15 @@ export function useAgentConversation(args: {
     }
   }
 
+  const sessionListRequest = useRef(0)
   const refreshSessions = (scope: AgentPanelDeclaration['scope'] | undefined): void => {
     const transport = transportRef.current
     if (!scope || !mountedRef.current) return
+    const request = ++sessionListRequest.current
     void transport
       .listSessions(scope)
       .then((list) => {
-        if (mountedRef.current) setSessions(list)
+        if (mountedRef.current && request === sessionListRequest.current) setSessions(list)
       })
       .catch(() => {
         // 会话列表刷新失败不影响本次发送 / 流式；保留现有列表。
@@ -513,6 +515,8 @@ export function useAgentConversation(args: {
     }
     if (state.sessionId !== '') {
       inFlightMessageIdRef.current = ''
+      const scope = declarationRef.current?.scope
+      if (scope?.kind === 'home' && state.runStatus === 'completed') refreshSessions(scope)
       void refreshQueue(state.sessionId, undefined, sessionGenRef.current)
       refreshContext(state.sessionId, sessionGenRef.current)
       refreshTrace()

@@ -378,6 +378,7 @@ describe('AgentPageHost 整页工作区', () => {
   test('/agent/:sid 直达加载快照与非终态 SSE；404 显示错误卡并返回新对话', async () => {
     let newClicked = 0
     const { calls, transport } = makeTransport({
+      sessions: [{ sessionId: 's-live', title: '海边日落海报', pinned: false, preview: '', updatedAt: 1 }],
       loadSession: async (sid) => {
         if (sid === 's-404') {
           throw { kind: 'not_found', status: 404, code: 'not_found', message: 'missing' }
@@ -411,6 +412,10 @@ describe('AgentPageHost 整页工作区', () => {
       await waitFor(() => (page.host.textContent ?? '').includes('历史消息'))
       await waitFor(() => (page.host.textContent ?? '').includes('续流内容'))
       expect(calls.loadSession).toEqual(['s-live'])
+      const header = page.host.querySelector('[data-agent-page] header')
+      expect(header?.textContent).toContain('海边日落海报')
+      expect(header?.textContent).not.toContain(zh['agent.status.completed'])
+      expect(page.host.querySelectorAll(`button[aria-label="${zh['agent.header.new']}"]`)).toHaveLength(1)
 
       await page.render({
         ports,
