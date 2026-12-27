@@ -133,6 +133,8 @@ canvas 节点字段表曾经有两份：后端 `modules/canvas/node` 的 `declar
 
 > **口径修正**：本文件此前的登记口径把这两条写成「缺陈旧检查」。**实测两条陈旧检查都已存在**（逐字节比对 + 唯一的 id 断言），因此不得写成「缺陈旧检查」或「以后会重构」。
 
+> **波 7 零 diff 记录（2026-12-27）**：波 7 未改任何 capability `api` 的 wire 字段集合或 tag（`ReserveRequest` 改名属 seam 无 tag；`taskapi.Order` 删除属端口类型直引），生成物均**未重生成、零 diff**：task `web/src/capabilities/task/generated/contracts.ts`（git blob `8db5319c188c0b311214e67169574d50af2dfe8e`，SHA256 `82D756841FF681949BFF8D0C39674AA7AA5F54889A2764D57BBCCD5EE954097E`，size 4849）、storage-quota `web/src/capabilities/storage-quota/generated/contracts.ts`（blob `3056596bbd9e6805db2a12de1d95466bf776243d`）、assets `web/src/capabilities/assets/generated/contracts.ts`（SHA256 `60AE3520CFD8FB6C855E56ABDBBB37FC0F9531FBFA6984EAD42D6BF8796D7CE9`）、policysettings `web/src/capabilities/policysettings/generated/contracts.ts`（SHA256 `AE8688565EAB0271F91CEB5938897E909E28F81320A95567750F96E8C9AC3706`，2354 字节；vocab `93D343B131518CF753815A8CCEEC1D0BD966525779ADE75266A2A97B3905F819`）；`declaration_stale.go` 登记 25 条未变，`arch --decl` 53 pass / 0 fail。各包 `Test*ContractsArtifactCurrent` 陈旧门控全绿。
+
 **真正的欠账（DEBT-DECL-01）**：
 
 | 字段 | 内容 |
