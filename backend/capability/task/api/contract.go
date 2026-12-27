@@ -539,6 +539,7 @@ type Completion struct {
 // Draft is the single transaction input of the store's InsertSubmitted. It is
 // written inside the billing reserve callback's tx.Tx, never through a
 // transaction opened by the store.
+// seam: task/intake / 单事务 store 插入输入（在 billing reserve 回调内写入），不出 wire
 type Draft struct {
 	TaskID      string
 	OrderID     string
@@ -552,6 +553,7 @@ type Draft struct {
 }
 
 // AdminTaskQuery is the administrator's read filter over one user's tasks.
+// seam: task/admin / 管理员单用户任务读过滤端口，不出 wire
 type AdminTaskQuery struct {
 	Status   string
 	Page     int
@@ -586,6 +588,7 @@ type AdminTaskCounts struct {
 // MaxTaskPageSize, the same pagination rules as TaskListQuery. There is no
 // owner, status, model or capability filter: the snapshot always covers every
 // queued and running task platform-wide, oldest first.
+// seam: task/admin / 平台全局非终态队列分页过滤端口，不出 wire
 type AdminQueueQuery struct {
 	Page     int
 	PageSize int
@@ -775,6 +778,7 @@ type MediaQueryUpstreamResult struct {
 // UpstreamQueryRequest is the frozen task identity the injected provider query
 // seam needs to look up the upstream job. The task capability owns no upstream
 // route or protocol fact; these values are the frozen submission facts.
+// seam: task/upstream-query / 注入 provider 查询 seam 的冻结任务身份，不出 wire
 type UpstreamQueryRequest struct {
 	ChannelID         string
 	Model             string
@@ -787,6 +791,7 @@ type UpstreamQueryRequest struct {
 
 // UpstreamQueryMedia is one media entry returned by the upstream job lookup.
 // URL is the upstream fetch address; the task side never opens it itself.
+// seam: task/upstream-query / 上游产物条目内部投影，不出 wire
 type UpstreamQueryMedia struct {
 	URL      string
 	Kind     string
@@ -799,6 +804,7 @@ type UpstreamQueryMedia struct {
 // UpstreamQueryResult is the upstream job facts returned by the query seam.
 // Status is normalized by the task axis to its own vocabulary; Media carries
 // the produced upstream entries.
+// seam: task/upstream-query / 上游作业事实 seam 结果，不出 wire
 type UpstreamQueryResult struct {
 	Status  string
 	Stage   string
@@ -813,6 +819,7 @@ type UpstreamQueryResult struct {
 // salvaged payload; ResourceID names the produced asset already on the
 // snapshot, which the assembly adapter resolves through the assets read seam
 // when SourceURL/Bytes are empty.
+// seam: task/salvage / assets 打捞 seam 端口入参（Bytes []byte），不出 wire
 type SalvageRequest struct {
 	ResourceID   string
 	SourceURL    string
@@ -825,6 +832,7 @@ type SalvageRequest struct {
 // SalvageResult reports the salvaged resource facts registered by assets.
 // Existing reports whether the resource was already registered under the
 // reference key (replay) or created by this call.
+// seam: task/salvage / assets 打捞 seam 结果，不出 wire
 type SalvageResult struct {
 	Resource Resource
 	Existing bool
@@ -833,6 +841,7 @@ type SalvageResult struct {
 // RecoveryRecord is one persisted administrator recovery request. The key hash
 // is the unique idempotency boundary; the fingerprint guards a key reused with
 // a different decision, amount or reason.
+// seam: task/recovery / 持久化管理员打捞请求行，不出 wire
 type RecoveryRecord struct {
 	ID                 string
 	IdempotencyKey     string
