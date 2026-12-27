@@ -63,8 +63,8 @@ Every request must carry the B02 §2 gateway headers:
 | `GET /agent/sessions/{sid}` | `Sessions.Get`: owner-scoped `Session` (cross-owner is the same 404 `session_not_found`) |
 | `GET /agent/sessions/{sid}/history` | `Sessions.History`: keyset page of the session's runs (`cursor`, `limit`); `{runs,next_cursor?}` |
 | `GET /agent/sessions/{sid}/messages` | session transcript: user rows from `agent_messages` plus one assistant turn per run rebuilt from public events only (`text_delta`/`tool_call`/`tool_result`/`terminal`); ascending keyset page (`cursor`, `limit`; default 50, max 200); `{messages,next_cursor?}`; withdrawn messages and internal events are not exposed |
-| `GET /agent/sessions/{sid}/context` | context usage projection: `measured` is true only with a real reading — a single-model-request run's provider input tokens (`source: "provider"`) or the run's latest checkpoint estimate (`source: "estimate"`); otherwise the unmeasured empty shape while raw `usage`/`model` stays visible; model facts come only from the frozen snapshot's `model` block, never the whole snapshot |
-| `GET /agent/sessions/{sid}/trace` | run-aggregate trace (`scope: "run_total"`): one row per run that recorded terminal provider usage (newest first) plus stats; per-step/request fields that are not persisted stay absent; a session without terminal usage returns `rows: []` and zero/`null` stats, not synthetic rows |
+| `GET /agent/sessions/{sid}/context` | context usage projection: the newest run with terminal usage supplies the reading (`usage` stays the run total). A confirmed checkpoint beats run totals: `source: "estimate"` with `used = tokens_after`. Without a newer checkpoint, the latest normal (non-compaction) model call's actual input (`last_chat_usage.input_tokens`) is `source: "provider"`. Legacy runs without `last_chat_usage` keep the old single-request/last-usage projection. Otherwise the unmeasured empty shape while raw `usage`/`model` stays visible; model facts come only from the frozen snapshot's `model` block, never the whole snapshot |
+| `GET /agent/sessions/{sid}/trace` | run-aggregate trace (`scope: "run_total"`): one row per run that recorded terminal provider usage (newest first) plus stats. Runs persisted with `usage_breakdown` expose `chat`/`compaction` buckets (`steps`, input/output, reported cached/write counters, `cache_countable_input_tokens`); `cache_hit_ratio` then divides only the cached tokens of steps that actually reported them by that countable input, and is `null` when the denominator is zero. Legacy rows keep the run-total projection; stats aggregate the same buckets when present. A session without terminal usage returns `rows: []` and zero/`null` stats, not synthetic rows |
 | `PATCH /agent/sessions/{sid}` | `Sessions.Rename`: body `{"title":"..."}`; trims the title, rejects empty/wrong-typed titles; returns `Session` |
 | `GET /agent/sessions/{sid}/runs` | `{runs}` (Run DTOs, no events) |
 | `GET /agent/runs/{rid}` | `{run, approvals}` (credential-free views; no events/lease state) |
@@ -125,8 +125,11 @@ route uses `{"error":{"code","message","retryable"}}` (`unauthorized`,
   user rows and run-derived assistant turns in creation order (`created_at`,
   then tie-breakers; opaque base64url JSON cursor). Context and trace parse
   only the frozen snapshot's `model` block and the `terminal` payload's
-  `usage` (`input_tokens` already includes cached tokens); a `checkpoint`
-  payload supplies `tokens_before`/`tokens_after`. Missing or malformed data
+  `usage`/`last_usage`/`last_chat_usage`/`usage_breakdown` (`input_tokens`
+  already includes cached tokens); a `checkpoint` payload supplies
+  `tokens_before`/`tokens_after`. `usage_breakdown` counts completed model
+  calls by purpose (chat vs compaction) and carries the cache-countable input
+  of steps that reported `cached_tokens`. Missing or malformed data
   leaves the field absent/unmeasured; nothing is defaulted to a successful
   zero. Approval credentials, delegation tokens, internal event payloads and
   snapshot `recovery` entries never enter these DTOs.

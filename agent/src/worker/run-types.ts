@@ -3,7 +3,7 @@
 // coordinator drives and disposes.
 
 import type { RunOutcome } from "./runner-contract.js";
-import type { Usage } from "../frames.js";
+import type { Usage, UsageBreakdown } from "../frames.js";
 
 export type { RunOutcome };
 
@@ -16,4 +16,8 @@ export interface RunSession {
   usage?(): Usage | undefined;
   /** Optional usage of the last completed model step (context occupancy reading). */
   lastUsage?(): Usage | undefined;
+  /** Optional usage of the most recent completed conversation (non-compaction) model call. */
+  lastChatUsage?(): Usage | undefined;
+  /** Optional completed model-call usage split by purpose (chat / compaction). */
+  usageBreakdown?(): UsageBreakdown | undefined;
 }

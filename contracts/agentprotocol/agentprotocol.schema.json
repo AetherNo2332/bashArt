@@ -51,6 +51,28 @@
         "cache_write_tokens": {"type": "integer", "minimum": 0}
       }
     },
+    "usage_bucket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["steps", "input_tokens", "output_tokens", "cache_countable_input_tokens"],
+      "properties": {
+        "steps": {"type": "integer", "minimum": 0},
+        "input_tokens": {"type": "integer", "minimum": 0},
+        "output_tokens": {"type": "integer", "minimum": 0},
+        "cached_tokens": {"type": "integer", "minimum": 0},
+        "cache_write_tokens": {"type": "integer", "minimum": 0},
+        "cache_countable_input_tokens": {"type": "integer", "minimum": 0}
+      }
+    },
+    "usage_breakdown": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["chat", "compaction"],
+      "properties": {
+        "chat": {"$ref": "#/$defs/usage_bucket"},
+        "compaction": {"$ref": "#/$defs/usage_bucket"}
+      }
+    },
     "tool_call_request": {
       "type": "object",
       "additionalProperties": false,
@@ -548,6 +570,8 @@
         "final_text": {"type": "string", "minLength": 1},
         "usage": {"$ref": "#/$defs/usage"},
         "last_usage": {"$ref": "#/$defs/usage"},
+        "last_chat_usage": {"$ref": "#/$defs/usage"},
+        "usage_breakdown": {"$ref": "#/$defs/usage_breakdown"},
         "error": {
           "type": "object",
           "additionalProperties": false,

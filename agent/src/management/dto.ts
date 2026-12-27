@@ -191,6 +191,15 @@ export interface SessionMessageDTO {
   completed_at?: string;
   error?: RunErrorDTO;
   tool_calls?: SessionMessageToolCallDTO[];
+  /**
+   * Public compaction progress reconstructed only from allowed `status`
+   * events. Never carries a summary or internal prompt.
+   */
+  compaction?: SessionMessageCompactionDTO;
+}
+
+export interface SessionMessageCompactionDTO {
+  status: 'running' | 'done' | 'failed' | 'cancelled';
 }
 
 export interface SessionMessagePageDTO {
@@ -211,6 +220,27 @@ export interface SessionUsageDTO {
   cache_write_tokens?: number;
 }
 
+/** One purpose's share of a run's completed model calls. */
+export interface SessionUsageBucketDTO {
+  steps: number;
+  input_tokens: number;
+  output_tokens: number;
+  cached_tokens?: number;
+  cache_write_tokens?: number;
+  /**
+   * Input tokens of steps whose provider reported `cached_tokens` (an explicit
+   * zero counts as reported). Zero means there is no valid cache-hit
+   * denominator; it is not a 0% hit rate.
+   */
+  cache_countable_input_tokens: number;
+}
+
+/** Usage split by purpose; absent for runs that predate per-purpose accounting. */
+export interface SessionUsageBreakdownDTO {
+  chat: SessionUsageBucketDTO;
+  compaction: SessionUsageBucketDTO;
+}
+
 export interface SessionCheckpointDTO {
   tokens_before: number;
   tokens_after: number;
@@ -218,12 +248,13 @@ export interface SessionCheckpointDTO {
 }
 
 /**
- * Context usage projection over persisted run data. `measured` is true only
- * when a real reading exists:
- *  - `source: 'provider'`: a single-model-request run's provider input tokens
- *    (no tool activity in the run, so the run total is that request's input);
- *  - `source: 'estimate'`: the latest checkpoint's `tokens_after` for a run
- *    that had tool steps (a post-compaction estimate, not a provider reading).
+ * Context usage projection over persisted run data. `measured` is true when a
+ * usable reading exists and `source` says what kind of reading it is:
+ *  - `source: 'provider'`: the latest normal (non-compaction) model call's
+ *    actual input tokens (`last_chat_usage.input_tokens`); for older runs
+ *    without that field, a single-request run's total input tokens;
+ *  - `source: 'estimate'`: the newest confirmed checkpoint's `tokens_after`,
+ *    which takes precedence over accumulated provider input after compaction.
  * Otherwise the empty/unmeasured shape is returned while `usage` may still
  * carry the run's accumulated provider totals for transparency.
  */
@@ -257,6 +288,12 @@ export interface SessionTraceRowDTO {
   cached_tokens?: number;
   cache_write_tokens?: number;
   cache_hit_ratio: number | null;
+  /**
+   * Present only for runs that persisted per-purpose usage. `cache_hit_ratio`
+   * then uses the reported (countable) input as its denominator; a zero
+   * countable input leaves the ratio null instead of inventing 0%.
+   */
+  usage_breakdown?: SessionUsageBreakdownDTO;
   at: string;
   phase: 'after';
 }
@@ -267,6 +304,8 @@ export interface SessionTraceStatsDTO {
   cache_hit_ratio: number | null;
   recent_input_tokens?: number;
   recent_cache_hit_ratio?: number | null;
+  /** Sum over rows with per-purpose accounting (absent for legacy sessions). */
+  usage_breakdown?: SessionUsageBreakdownDTO;
 }
 
 export interface SessionTraceDTO {

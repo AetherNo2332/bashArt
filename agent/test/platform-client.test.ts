@@ -421,6 +421,47 @@ test("modelStep posts owner/run/step/model/control canonical request and validat
   }
 });
 
+test("modelStep keeps an omitted cache counter distinct from an explicit zero", async () => {
+  const server = await startFakeServer((_req, index) => ({
+    body: {
+      step_id: "ms_1",
+      status: "completed",
+      message: { text: "ok", tool_calls: [] },
+      usage:
+        index === 0
+          ? { input_tokens: 12, output_tokens: 5 }
+          : { input_tokens: 12, output_tokens: 5, cached_tokens: 0, cache_write_tokens: 0 },
+      stop_reason: "stop",
+      cost_microcredits: 1,
+    },
+  }));
+  try {
+    const client = clientFor(server);
+    const call = () =>
+      client.modelStep({
+        ownerUserId: "alice",
+        runId: "run-1",
+        stepId: "ms_1",
+        stepIndex: 0,
+        modelId: "agent-text",
+        maxOutputTokens: 4096,
+        control: { worker_id: "worker-1", lease_id: "task-1", fence: 7 },
+        request: { messages: [{ role: "user" as const, content: "hi" }] },
+        delegation: DELEGATION,
+      });
+    const missing = await call();
+    assert.equal(Object.prototype.hasOwnProperty.call(missing.usage, "cached_tokens"), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(missing.usage, "cache_write_tokens"), false);
+    const zero = await call();
+    assert.equal(zero.usage.cached_tokens, 0);
+    assert.equal(zero.usage.cache_write_tokens, 0);
+    assert.equal(Object.prototype.hasOwnProperty.call(zero.usage, "cached_tokens"), true);
+    assert.equal(Object.prototype.hasOwnProperty.call(zero.usage, "cache_write_tokens"), true);
+  } finally {
+    await server.close();
+  }
+});
+
 test("toolsInvoke sends approval credentials only in the body; toolsResult parses found/intent/succeeded", async () => {
   const server = await startFakeServer((_req, index) => {
     if (index === 0) {

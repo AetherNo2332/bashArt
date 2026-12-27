@@ -332,3 +332,49 @@ test("a non-zero child exit after run_outcome turns the run into failed, not suc
     await rm(base, { recursive: true, force: true });
   }
 });
+
+test("the process loop forwards the explicit model-turn purpose and summary system prompt to the host", async () => {
+  const base = await mkdtemp(join(tmpdir(), "bashart-loop-process-purpose-"));
+  try {
+    const workDir = await mkdtemp(join(base, "run-"));
+    const entry = await fixture(base, "purpose-forward-worker.mjs", [
+      "const result = await host.modelTurn({",
+      "  messages: [{ role: 'user', parts: [{ type: 'text', text: 'summary input' }] }],",
+      "  tools: [],",
+      "  purpose: 'compaction',",
+      "  system_prompt: 'SUMMARY_SYSTEM_INSTRUCTION',",
+      "});",
+      "return { status: 'succeeded', final_text: result.text };",
+    ].join("\n"));
+    const received: Array<Parameters<LoopHost["modelTurn"]>[0]> = [];
+    const host: LoopHost = {
+      async modelTurn(input) {
+        received.push(input);
+        return {
+          text: "summary",
+          parts: [{ type: "text", text: "summary" }],
+          tool_calls: [],
+          stop_reason: "stop",
+          usage: { input_tokens: 1, output_tokens: 1 },
+        };
+      },
+      async executeTool() {
+        throw new Error("unexpected executeTool");
+      },
+    };
+    const outcome = await new ProcessLoopProvider({
+      workerEntry: entry,
+      abortGraceMs: 50,
+      closeTimeoutMs: 400,
+      helloTimeoutMs: 2000,
+    }).run(childInput(workDir), host, new AbortController().signal);
+    assert.equal(outcome.status, "succeeded");
+    if (outcome.status === "succeeded") assert.equal(outcome.final_text, "summary");
+    assert.equal(received.length, 1);
+    assert.equal(received[0]?.purpose, "compaction");
+    assert.equal(received[0]?.system_prompt, "SUMMARY_SYSTEM_INSTRUCTION");
+    assert.deepEqual(received[0]?.tools, []);
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});

@@ -94,6 +94,8 @@ export type {
   AgentPanelBindings,
   AgentTraceStats,
   AgentTraceRow,
+  AgentUsageBucket,
+  AgentUsageBreakdown,
   AgentSessionSummary,
 } from './model/types'
 

@@ -20,6 +20,9 @@ import type {
   ToolAdvanceResult,
   ToolBatchResult,
   ToolCall,
+  UsageBreakdown,
+  UsageBucket,
+  UsagePurpose,
   Usage as WireUsage,
 } from "../../frames.js";
 import type { ModelTurnInput, ModelTurnResult, ContentPart, TranscriptMessage, Usage } from "../contract/generated.js";
@@ -37,6 +40,7 @@ export interface ModelStepBridge {
     stepIndex: number,
     request: ModelRequest,
     signal?: AbortSignal,
+    purpose?: UsagePurpose,
   ): Promise<ModelStepResult>;
   events?(lease: Lease, events: BridgeEvent[], signal?: AbortSignal): Promise<EventsResult>;
   compaction?(
@@ -91,6 +95,10 @@ export interface HostModelTurn {
   failure(): TerminalErrorInfo | undefined;
   usage(): WireUsage | undefined;
   lastUsage(): WireUsage | undefined;
+  /** Usage of the most recent completed conversation (non-compaction) model call. */
+  lastChatUsage(): WireUsage | undefined;
+  /** Completed model calls and usage split by explicit purpose. */
+  usageBreakdown(): UsageBreakdown | undefined;
 }
 
 function waitUnlessAborted(ms: number, signal?: AbortSignal): Promise<void> {
@@ -281,6 +289,34 @@ export function createHostModelTurn(
   let lastFailure: TerminalErrorInfo | undefined;
   let totalUsage: WireUsage | undefined;
   let lastUsage: WireUsage | undefined;
+  let lastChatUsage: WireUsage | undefined;
+  const buckets: Record<
+    UsagePurpose,
+    {
+      steps: number;
+      input: number;
+      output: number;
+      cached: number;
+      cacheWrite: number;
+      cachedReported: boolean;
+      cacheWriteReported: boolean;
+      countableInput: number;
+    }
+  > = {
+    chat: { steps: 0, input: 0, output: 0, cached: 0, cacheWrite: 0, cachedReported: false, cacheWriteReported: false, countableInput: 0 },
+    compaction: { steps: 0, input: 0, output: 0, cached: 0, cacheWrite: 0, cachedReported: false, cacheWriteReported: false, countableInput: 0 },
+  };
+
+  function bucketSnapshot(bucket: (typeof buckets)[UsagePurpose]): UsageBucket {
+    return {
+      steps: bucket.steps,
+      input_tokens: bucket.input,
+      output_tokens: bucket.output,
+      ...(bucket.cachedReported ? { cached_tokens: bucket.cached } : {}),
+      ...(bucket.cacheWriteReported ? { cache_write_tokens: bucket.cacheWrite } : {}),
+      cache_countable_input_tokens: bucket.countableInput,
+    };
+  }
 
   async function modelTurn(
     input: ModelTurnInput,
@@ -294,6 +330,10 @@ export function createHostModelTurn(
     try {
       assertLoopContract("ModelTurnInput", input);
       if (context.signal.aborted) throw new BridgeError("canceled", "run stopped", false);
+      const purpose: UsagePurpose = input.purpose ?? "chat";
+      if (purpose === "compaction" && input.tools.length > 0) {
+        throw new RunFailure("invalid_value", "compaction model turn must not carry business tools");
+      }
       const messages = toWireMessages(input.messages);
       const seenTools = new Set<string>();
       for (const name of input.tools) {
@@ -324,7 +364,8 @@ export function createHostModelTurn(
         ...(reasoning !== undefined ? { reasoning } : {}),
       };
       if (input.tools.length > 0) request.tools = [...input.tools];
-      if (systemPrompt !== undefined) request.system = systemPrompt;
+      const callSystemPrompt = input.system_prompt ?? systemPrompt;
+      if (callSystemPrompt !== undefined) request.system = callSystemPrompt;
 
       const stepIndex = nextStepIndex++;
       const stepId = stepIdFor(context.lease.run_id, stepIndex);
@@ -338,7 +379,14 @@ export function createHostModelTurn(
       let result: ModelStepResult | undefined;
       for (let attempt = 1; ; attempt++) {
         try {
-          result = await context.bridge.modelStep(context.lease, stepId, stepIndex, request, requestSignal);
+          result = await context.bridge.modelStep(
+            context.lease,
+            stepId,
+            stepIndex,
+            request,
+            requestSignal,
+            purpose,
+          );
           break;
         } catch (error) {
           if (context.signal.aborted) throw error;
@@ -371,9 +419,14 @@ export function createHostModelTurn(
         );
       }
 
-      await flushStepEvents(context.events, result, stepId, context.signal, emitOptions);
-      if (result.message.tool_calls.length > 0) {
-        context.onToolCalls?.(stepId, stepIndex, result.message.tool_calls);
+      // Compaction summaries never become public events or tool registrations:
+      // the purpose is carried explicitly by the caller, not guessed from tools
+      // or message shape. Billing, usage and step idempotency stay unchanged.
+      if (purpose !== "compaction") {
+        await flushStepEvents(context.events, result, stepId, context.signal, emitOptions);
+        if (result.message.tool_calls.length > 0) {
+          context.onToolCalls?.(stepId, stepIndex, result.message.tool_calls);
+        }
       }
 
       const accumulated = totalUsage ?? { input_tokens: 0, output_tokens: 0 };
@@ -387,6 +440,20 @@ export function createHostModelTurn(
       }
       totalUsage = accumulated;
       lastUsage = { ...result.usage };
+      if (purpose === "chat") lastChatUsage = { ...result.usage };
+      const bucket = buckets[purpose];
+      bucket.steps += 1;
+      bucket.input += result.usage.input_tokens;
+      bucket.output += result.usage.output_tokens;
+      if (result.usage.cached_tokens !== undefined) {
+        bucket.cachedReported = true;
+        bucket.cached += result.usage.cached_tokens;
+        bucket.countableInput += result.usage.input_tokens;
+      }
+      if (result.usage.cache_write_tokens !== undefined) {
+        bucket.cacheWriteReported = true;
+        bucket.cacheWrite += result.usage.cache_write_tokens;
+      }
 
       const text = result.message.text;
       const parts: ContentPart[] = text !== "" ? [{ type: "text", text }] : [];
@@ -415,5 +482,10 @@ export function createHostModelTurn(
     failure: () => lastFailure,
     usage: () => (totalUsage ? { ...totalUsage } : undefined),
     lastUsage: () => (lastUsage ? { ...lastUsage } : undefined),
+    lastChatUsage: () => (lastChatUsage ? { ...lastChatUsage } : undefined),
+    usageBreakdown: () =>
+      buckets.chat.steps === 0 && buckets.compaction.steps === 0
+        ? undefined
+        : { chat: bucketSnapshot(buckets.chat), compaction: bucketSnapshot(buckets.compaction) },
   };
 }

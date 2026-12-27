@@ -366,6 +366,11 @@ export class PiLoopProvider implements LoopProvider {
 
     const branchEntryIds = handle.branchEntryIds();
     let result: PiCompactionOutcome;
+    // The purpose is attached to the call itself and restored on every exit
+    // path (success, provider failure, cancellation and host rejection). One
+    // Pi compaction may issue multiple summary calls (history + turn prefix);
+    // every one of them remains inside this explicit compaction scope.
+    const restorePurpose = modelStream.beginCompaction?.();
     try {
       result = await handle.compact();
     } catch (error) {
@@ -375,6 +380,8 @@ export class PiLoopProvider implements LoopProvider {
       if (failure) return { status: "failed", code: failure.code as never, message: failure.message };
       const mapped = toTerminalError(error);
       return { status: "failed", code: mapped.code as never, message: mapped.message };
+    } finally {
+      restorePurpose?.();
     }
     if (signal.aborted) return { status: "canceled" };
     const candidate = candidateFromPiCompaction({
@@ -453,6 +460,18 @@ export class PiRunSession implements RunSession {
 
   usage(): WireUsage | undefined {
     return this.inner.usage();
+  }
+
+  lastUsage(): WireUsage | undefined {
+    return this.inner.lastUsage();
+  }
+
+  lastChatUsage(): WireUsage | undefined {
+    return this.inner.lastChatUsage();
+  }
+
+  usageBreakdown(): ReturnType<HostLoopSession["usageBreakdown"]> {
+    return this.inner.usageBreakdown();
   }
 }
 

@@ -7,8 +7,18 @@ export const TITLE_INSTRUCTION = [
   "Omit private identifiers, credentials and formatting. Never add this line to tool calls.",
 ].join(" ");
 
+/** Home is the only scope that carries the automatic session title. */
+export function isHomeSession(snapshot: Snapshot): boolean {
+  return snapshot.scope.type === "home" && snapshot.scope.id === "self";
+}
+
+/**
+ * Whether this run may *write* the automatic title. The instruction itself is
+ * kept on every Home model call (stable system prefix across rounds); only the
+ * first formal answer of a brand-new Home conversation may persist a title.
+ */
 export function shouldTitleSession(snapshot: Snapshot): boolean {
-  return snapshot.scope.type === "home" && snapshot.scope.id === "self" &&
+  return isHomeSession(snapshot) &&
     snapshot.history.length === 0 && !snapshot.recovery?.checkpoint &&
     !snapshot.recovery?.entries.some(entry => entry.run_id !== snapshot.run_id);
 }

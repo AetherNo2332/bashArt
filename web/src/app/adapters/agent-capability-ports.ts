@@ -13,6 +13,8 @@ import type {
   AgentSessionMessageDTO,
   AgentSessionMessageToolCallDTO,
   AgentSessionTraceDTO,
+  AgentSessionUsageBreakdownDTO,
+  AgentSessionUsageBucketDTO,
 } from '@/capabilities/agent'
 import type { SkillsCatalogPort, SkillsLibraryPort } from '@/capabilities/skills'
 import {
@@ -42,6 +44,8 @@ import {
   type AgentTraceRow,
   type AgentTraceStats,
   type AgentTransport,
+  type AgentUsageBreakdown,
+  type AgentUsageBucket,
   type ApprovalDecision,
   type ModelOption,
   type QueueEntryStatus,
@@ -315,7 +319,7 @@ function toAgentMessages(dto: AgentSessionMessageDTO): AgentMessage[] {
   const out: AgentMessage[] = []
   const toolCalls = mapToolCalls(dto.tool_calls)
   const runStatus = dto.run_status !== undefined ? toRunStatus(dto.run_status) : undefined
-  if (dto.text.trim() !== '' || toolCalls.length > 0) {
+  if (dto.text.trim() !== '' || toolCalls.length > 0 || dto.compaction !== undefined) {
     const startedAt = dto.started_at ? toTimestamp(dto.started_at) : 0
     const completedAt = dto.completed_at ? toTimestamp(dto.completed_at) : 0
     out.push({
@@ -331,6 +335,9 @@ function toAgentMessages(dto: AgentSessionMessageDTO): AgentMessage[] {
       ...(completedAt > 0 ? { completedAt } : {}),
       streaming: false,
       ...(runStatus !== undefined ? { status: runStatus } : {}),
+      ...(dto.compaction !== undefined
+        ? { compaction: { status: dto.compaction.status, text: '' } }
+        : {}),
     })
   }
   if (dto.error) {
@@ -359,6 +366,21 @@ function toAgentMessages(dto: AgentSessionMessageDTO): AgentMessage[] {
   return out
 }
 
+function toUsageBucket(dto: AgentSessionUsageBucketDTO): AgentUsageBucket {
+  return {
+    steps: dto.steps,
+    inputTokens: dto.input_tokens,
+    outputTokens: dto.output_tokens,
+    ...(dto.cached_tokens !== undefined ? { cached: dto.cached_tokens } : {}),
+    ...(dto.cache_write_tokens !== undefined ? { cacheWriteTokens: dto.cache_write_tokens } : {}),
+    cacheCountableInputTokens: dto.cache_countable_input_tokens,
+  }
+}
+
+function toUsageBreakdown(dto: AgentSessionUsageBreakdownDTO): AgentUsageBreakdown {
+  return { chat: toUsageBucket(dto.chat), compaction: toUsageBucket(dto.compaction) }
+}
+
 function toSessionTrace(dto: AgentSessionTraceDTO): { stats: AgentTraceStats; rows: AgentTraceRow[] } {
   const rows: AgentTraceRow[] = dto.rows.map((row) => ({
     id: row.id,
@@ -370,6 +392,7 @@ function toSessionTrace(dto: AgentSessionTraceDTO): { stats: AgentTraceStats; ro
     at: toTimestamp(row.at),
     phase: row.phase,
     cacheHitRatio: row.cache_hit_ratio,
+    ...(row.usage_breakdown !== undefined ? { usageBreakdown: toUsageBreakdown(row.usage_breakdown) } : {}),
     inputTokens: row.input_tokens,
     runId: row.run_id,
   }))
@@ -382,6 +405,9 @@ function toSessionTrace(dto: AgentSessionTraceDTO): { stats: AgentTraceStats; ro
       : {}),
     ...(dto.stats.recent_cache_hit_ratio !== undefined
       ? { recentCacheHitRatio: dto.stats.recent_cache_hit_ratio }
+      : {}),
+    ...(dto.stats.usage_breakdown !== undefined
+      ? { usageBreakdown: toUsageBreakdown(dto.stats.usage_breakdown) }
       : {}),
   }
   return { stats, rows }

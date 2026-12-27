@@ -241,7 +241,9 @@ export interface MemoryUpdate {
 
 /** 上下文压缩提示。 */
 export interface CompactionState {
-  status: 'running' | 'done'
+  status: 'running' | 'done' | 'failed' | 'cancelled'
+  /** True for host-emitted automatic compaction status (no demo summary text). */
+  automatic?: boolean
   mode?: 'structured' | 'fallback'
   text: string
   meta?: string
@@ -555,6 +557,23 @@ export interface AgentTraceStats {
   recentInputTokens?: number
   recentCacheHitRatio?: number | null
   recentDelta?: number | null
+  /** Per-purpose accounting aggregated over rows that persisted it. */
+  usageBreakdown?: AgentUsageBreakdown
+}
+
+export interface AgentUsageBucket {
+  steps: number
+  inputTokens: number
+  outputTokens: number
+  cached?: number
+  cacheWriteTokens?: number
+  /** Input of steps that reported `cached_tokens`; 0 means the cache ratio is unknown. */
+  cacheCountableInputTokens: number
+}
+
+export interface AgentUsageBreakdown {
+  chat: AgentUsageBucket
+  compaction: AgentUsageBucket
 }
 
 export interface AgentTraceRow {
@@ -579,4 +598,6 @@ export interface AgentTraceRow {
   totalBytes?: number
   envelopeBytes?: number
   description?: string
+  /** Per-purpose accounting persisted with this run (absent for legacy runs). */
+  usageBreakdown?: AgentUsageBreakdown
 }

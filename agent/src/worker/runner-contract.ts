@@ -18,6 +18,7 @@ import type {
   ToolBatchResult,
   ToolCall,
   Usage,
+  UsageBreakdown,
 } from "../frames.js";
 
 /** The narrow bridge surface the runner relies on (AgentBridge satisfies it). */
@@ -55,6 +56,8 @@ export interface RunnerBridge {
       error?: { code: string; message: string; retryable?: boolean };
       usage?: Usage;
       last_usage?: Usage;
+      last_chat_usage?: Usage;
+      usage_breakdown?: UsageBreakdown;
     },
     signal?: AbortSignal,
   ): Promise<TerminalResult>;

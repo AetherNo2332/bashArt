@@ -32,6 +32,8 @@ import type {
   ToolAdvanceResult,
   ToolBatchResult,
   ToolCall,
+  UsageBreakdown,
+  UsagePurpose,
 } from "../frames.js";
 import { PROTOCOL } from "../protocol.js";
 import { PlatformError } from "../platform/index.js";
@@ -41,6 +43,7 @@ import {
   parseSkillIdsJson,
   parseSkillVersionsJson,
   selectFrozenSkillVersions,
+  isHomeSession,
   shouldTitleSession,
   splitSessionTitle,
   TITLE_INSTRUCTION,
@@ -490,13 +493,14 @@ export class LocalRuntimeBridge implements RunBridge {
     stepIndex: number,
     request: ModelRequest,
     signal?: AbortSignal,
+    purpose: UsagePurpose = "chat",
   ): Promise<ModelStepResult> {
     this.assertClaimShape(lease);
     this.assertLocalTime();
     const snapshot = this.requireSnapshot();
     const delegation = await this.requireDelegation(signal);
     let effectiveRequest = request;
-    if (this.input.modelStepEnricher) {
+    if (purpose !== "compaction" && this.input.modelStepEnricher) {
       try {
         effectiveRequest = await this.input.modelStepEnricher({
           snapshot,
@@ -510,8 +514,15 @@ export class LocalRuntimeBridge implements RunBridge {
         this.fail(error, "step context", signal);
       }
     }
-    const wantsTitle = shouldTitleSession(snapshot);
-    if (wantsTitle) {
+    // The Home title instruction is a normal-answer instruction only. A Pi
+    // compaction summary is an internal provider call: it must not receive the
+    // title instruction and its text must not be parsed for title metadata.
+    const homeSession = purpose !== "compaction" && isHomeSession(snapshot);
+    // Every Home round (including tool rounds, retries and recoveries) carries
+    // the same title instruction so the system prefix stays stable; only the
+    // first formal answer is allowed to persist a title (shouldTitleSession).
+    const canWriteTitle = homeSession && shouldTitleSession(snapshot);
+    if (homeSession) {
       effectiveRequest = {
         ...effectiveRequest,
         system: [effectiveRequest.system, TITLE_INSTRUCTION].filter(Boolean).join("\n\n"),
@@ -531,9 +542,9 @@ export class LocalRuntimeBridge implements RunBridge {
         ...(signal ? { signal } : {}),
       });
       // Strip metadata before host events, transcript replay or final text can see it.
-      if (wantsTitle && result.message.text) {
+      if (homeSession && result.message.text) {
         const { title, text } = splitSessionTitle(result.message.text);
-        if (title && result.stop_reason === "stop" && text) this.sessionTitle = title;
+        if (canWriteTitle && title && result.stop_reason === "stop" && text) this.sessionTitle = title;
         return { type: "model-step.result", protocol: PROTOCOL, ...result, message: { ...result.message, text } };
       }
       return { type: "model-step.result", protocol: PROTOCOL, ...result };
@@ -652,6 +663,13 @@ export class LocalRuntimeBridge implements RunBridge {
         cached_tokens?: number;
         cache_write_tokens?: number;
       };
+      last_chat_usage?: {
+        input_tokens: number;
+        output_tokens: number;
+        cached_tokens?: number;
+        cache_write_tokens?: number;
+      };
+      usage_breakdown?: UsageBreakdown;
     },
     signal?: AbortSignal,
   ): Promise<TerminalResult> {
@@ -687,6 +705,51 @@ export class LocalRuntimeBridge implements RunBridge {
               outputTokens: input.last_usage.output_tokens,
               ...(input.last_usage.cached_tokens !== undefined ? { cachedTokens: input.last_usage.cached_tokens } : {}),
               ...(input.last_usage.cache_write_tokens !== undefined ? { cacheWriteTokens: input.last_usage.cache_write_tokens } : {}),
+            },
+          }
+        : {}),
+      ...(input.last_chat_usage
+        ? {
+            lastChatUsage: {
+              inputTokens: input.last_chat_usage.input_tokens,
+              outputTokens: input.last_chat_usage.output_tokens,
+              ...(input.last_chat_usage.cached_tokens !== undefined
+                ? { cachedTokens: input.last_chat_usage.cached_tokens }
+                : {}),
+              ...(input.last_chat_usage.cache_write_tokens !== undefined
+                ? { cacheWriteTokens: input.last_chat_usage.cache_write_tokens }
+                : {}),
+            },
+          }
+        : {}),
+      ...(input.usage_breakdown
+        ? {
+            usageBreakdown: {
+              chat: {
+                steps: input.usage_breakdown.chat.steps,
+                inputTokens: input.usage_breakdown.chat.input_tokens,
+                outputTokens: input.usage_breakdown.chat.output_tokens,
+                ...(input.usage_breakdown.chat.cached_tokens !== undefined
+                  ? { cachedTokens: input.usage_breakdown.chat.cached_tokens }
+                  : {}),
+                ...(input.usage_breakdown.chat.cache_write_tokens !== undefined
+                  ? { cacheWriteTokens: input.usage_breakdown.chat.cache_write_tokens }
+                  : {}),
+                cacheCountableInputTokens: input.usage_breakdown.chat.cache_countable_input_tokens,
+              },
+              compaction: {
+                steps: input.usage_breakdown.compaction.steps,
+                inputTokens: input.usage_breakdown.compaction.input_tokens,
+                outputTokens: input.usage_breakdown.compaction.output_tokens,
+                ...(input.usage_breakdown.compaction.cached_tokens !== undefined
+                  ? { cachedTokens: input.usage_breakdown.compaction.cached_tokens }
+                  : {}),
+                ...(input.usage_breakdown.compaction.cache_write_tokens !== undefined
+                  ? { cacheWriteTokens: input.usage_breakdown.compaction.cache_write_tokens }
+                  : {}),
+                cacheCountableInputTokens:
+                  input.usage_breakdown.compaction.cache_countable_input_tokens,
+              },
             },
           }
         : {}),

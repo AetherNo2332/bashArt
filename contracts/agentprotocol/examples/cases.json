@@ -417,6 +417,74 @@
       }
     },
     {
+      "name": "terminal_request_usage_breakdown_valid",
+      "valid": true,
+      "frame": {
+        "type": "terminal.request",
+        "protocol": "agentprotocol/v1",
+        "lease": {
+          "run_id": "run_01",
+          "lease_id": "lease_01",
+          "fence": 3
+        },
+        "status": "succeeded",
+        "final_text": "完成",
+        "usage": {
+          "input_tokens": 170267,
+          "output_tokens": 1400,
+          "cached_tokens": 0
+        },
+        "last_usage": {
+          "input_tokens": 34810,
+          "output_tokens": 600
+        },
+        "last_chat_usage": {
+          "input_tokens": 57348,
+          "output_tokens": 700,
+          "cached_tokens": 0
+        },
+        "usage_breakdown": {
+          "chat": {
+            "steps": 2,
+            "input_tokens": 115698,
+            "output_tokens": 800,
+            "cached_tokens": 0,
+            "cache_countable_input_tokens": 57348
+          },
+          "compaction": {
+            "steps": 2,
+            "input_tokens": 54569,
+            "output_tokens": 600,
+            "cache_countable_input_tokens": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "terminal_request_usage_breakdown_bad_bucket",
+      "valid": false,
+      "code": "missing_field",
+      "frame": {
+        "type": "terminal.request",
+        "protocol": "agentprotocol/v1",
+        "lease": {
+          "run_id": "run_01",
+          "lease_id": "lease_01",
+          "fence": 3
+        },
+        "status": "succeeded",
+        "usage_breakdown": {
+          "chat": {
+            "steps": 1,
+            "input_tokens": 10,
+            "output_tokens": 2,
+            "cache_countable_input_tokens": 0,
+            "purposeless": true
+          }
+        }
+      }
+    },
+    {
       "name": "error_lease_lost_stop_valid",
       "valid": true,
       "frame": {

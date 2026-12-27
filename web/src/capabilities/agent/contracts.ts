@@ -144,6 +144,11 @@ export interface AgentSessionMessageDTO {
   completed_at?: string
   error?: AgentRunErrorDTO
   tool_calls?: AgentSessionMessageToolCallDTO[]
+  compaction?: AgentSessionMessageCompactionDTO
+}
+
+export interface AgentSessionMessageCompactionDTO {
+  status: 'running' | 'done' | 'failed' | 'cancelled'
 }
 
 /** `GET /agent/sessions/{id}/messages` 的 keyset 页（按创建顺序升序）。 */
@@ -169,6 +174,21 @@ export interface AgentSessionUsageDTO {
   output_tokens: number
   cached_tokens?: number
   cache_write_tokens?: number
+}
+
+export interface AgentSessionUsageBucketDTO {
+  steps: number
+  input_tokens: number
+  output_tokens: number
+  cached_tokens?: number
+  cache_write_tokens?: number
+  /** Input of steps that reported `cached_tokens`; 0 means no valid cache denominator. */
+  cache_countable_input_tokens: number
+}
+
+export interface AgentSessionUsageBreakdownDTO {
+  chat: AgentSessionUsageBucketDTO
+  compaction: AgentSessionUsageBucketDTO
 }
 
 export interface AgentSessionCheckpointDTO {
@@ -206,6 +226,7 @@ export interface AgentSessionTraceRowDTO {
   cached_tokens?: number
   cache_write_tokens?: number
   cache_hit_ratio: number | null
+  usage_breakdown?: AgentSessionUsageBreakdownDTO
   at: string
   phase: 'after'
 }
@@ -216,6 +237,7 @@ export interface AgentSessionTraceStatsDTO {
   cache_hit_ratio: number | null
   recent_input_tokens?: number
   recent_cache_hit_ratio?: number | null
+  usage_breakdown?: AgentSessionUsageBreakdownDTO
 }
 
 export interface AgentSessionTraceDTO {
