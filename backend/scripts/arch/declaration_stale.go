@@ -78,6 +78,8 @@ var declarationStaleChecks = []declarationStaleCheck{
 	{Name: "billing capability DTO contracts", Pkg: "capability/billing/api", Test: "TestBillingContractsArtifactCurrent"},
 	{Name: "identity capability DTO contracts", Pkg: "capability/identity/api", Test: "TestIdentityContractsArtifactCurrent"},
 	{Name: "task capability DTO contracts", Pkg: "capability/task/api", Test: "TestTaskContractsArtifactCurrent"},
+	{Name: "policysettings capability DTO contracts", Pkg: "capability/policysettings/api", Test: "TestPolicysettingsContractsArtifactCurrent"},
+	{Name: "storagequota capability DTO contracts", Pkg: "capability/storagequota/api", Test: "TestStorageQuotaContractsArtifactCurrent"},
 	{Name: "protocol manifests", Pkg: "capability/protocol/manifests", Test: "TestGeneratedDocumentsMatchDiskDeclarations"},
 	{Name: "payment channel manifests", Pkg: "capability/payment/manifests", Test: "TestGeneratedDocumentsMatchDiskDeclarations"},
 	{Name: "provider contract mirror", Pkg: "capability/provider", Test: "TestProviderContractMirrorsProtocolAPI"},
