@@ -5,6 +5,8 @@ package api
 import (
 	"context"
 	"time"
+
+	storagequotaapi "bashart/backend/capability/storagequota/api"
 )
 
 // ResourceManager owns the lifecycle of stored objects: reserve, ingest, delete
@@ -126,15 +128,9 @@ type ChunkState struct {
 // Reservation is one upload admission reservation handed back by the injected
 // storagequota port. UploadKey binds it to the upload it was made for; the
 // registration path consumes the reservation when the bytes are committed.
-type Reservation struct {
-	ID        string    `json:"id"`
-	UserID    string    `json:"user_id"`
-	UploadKey string    `json:"upload_key"`
-	Size      int64     `json:"size"`
-	Day       string    `json:"day"`
-	ExpiresAt time.Time `json:"expires_at"`
-	CreatedAt time.Time `json:"created_at"`
-}
+// The shape is declared once on the storagequota public contract and aliased
+// here so the assets port keeps its own export name.
+type Reservation = storagequotaapi.Reservation
 
 // ResolvedURL is one read URL and the instant it stops working. ExpiresAt is
 // nil for the legacy direct-link fallback (a stored permanent address with no

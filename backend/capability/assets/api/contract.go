@@ -6,9 +6,8 @@
 // media probing and the asset catalog. Storage quota accounting (grant ledger,
 // admission, reservation and used-counter lifecycle) lives in the
 // storagequota capability; assets consumes it through the injected StorageQuota
-// port. The port's own DTOs mirror the storagequota contract field-by-field;
-// assembly maps between them and forwards to the concrete capability (thin
-// forward, no second quota rule).
+// port. The port's DTOs alias the storagequota public contract; assembly
+// forwards to the concrete capability (thin forward, no second quota rule).
 //
 // The contract is deliberately made of narrow ports (one capability each) plus
 // plain value types. Multi-instance state is never a field of an implementation:

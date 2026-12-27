@@ -63,9 +63,9 @@ type KV interface {
 }
 
 // StorageQuota is the narrow storage-quota port the assets capability consumes.
-// Its DTOs mirror the storagequota contract field-by-field; assembly maps the
-// concrete capability's own values into these shapes and forwards to it. assets
-// keeps no second quota rule, grant ledger, reservation or used counter.
+// Its DTOs alias the storagequota public contract; assembly forwards to the
+// concrete capability. assets keeps no second quota rule, grant ledger,
+// reservation or used counter.
 type StorageQuota interface {
 	// Status reports the current quota read model for one account.
 	Status(ctx context.Context, userID string) (QuotaStatus, error)

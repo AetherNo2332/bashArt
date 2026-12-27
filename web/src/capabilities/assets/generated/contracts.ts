@@ -310,6 +310,20 @@ export interface AssetsPolicy {
   recycle_bin_retention_days?: number
 }
 
+export interface QuotaStatus {
+  user_id: string
+  used_bytes: number
+  reserved_bytes: number
+  effective_bytes: number
+  base_bytes: number
+  daily_used_bytes: number
+  daily_budget_bytes: number
+  over_limit_since: string
+  over_limit: boolean
+  grace_expired: boolean
+  read_only: boolean
+}
+
 export interface Resource {
   id: string
   user_id: string

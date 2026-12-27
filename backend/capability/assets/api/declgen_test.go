@@ -80,6 +80,7 @@ func TestAssetsContractsMappingShapes(t *testing.T) {
 
 	for _, present := range []string{
 		"export interface Resource {",
+		"export interface QuotaStatus {",
 		"export interface Reservation {",
 		"export interface ResolvedURL {",
 		"export interface ResourceScope {",
@@ -126,7 +127,6 @@ func TestAssetsContractsMappingShapes(t *testing.T) {
 		"export interface UploadRequest {",
 		"export interface ChunkRequest {",
 		"export interface ChunkState {",
-		"export interface QuotaStatus {",
 		"export interface ReserveRequest {",
 		"export interface StorageLocation {",
 		"export interface UpsertLocationRequest {",

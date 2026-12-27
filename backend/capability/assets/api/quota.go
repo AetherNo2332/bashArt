@@ -3,32 +3,17 @@
 package api
 
 import (
-	"time"
+	storagequotaapi "bashart/backend/capability/storagequota/api"
 )
 
 // The quota status read model and the reservation request are one invariant:
 // both describe one account's admission against the injected storagequota port.
 
-// QuotaStatus is the read model handed back by the injected storagequota
-// port. Fields mirror the storagequota contract; assembly maps the capability's
-// own status into this shape.
-type QuotaStatus struct {
-	UserID           string
-	UsedBytes        int64
-	ReservedBytes    int64
-	EffectiveBytes   int64
-	BaseBytes        int64
-	DailyUsedBytes   int64
-	DailyBudgetBytes int64
-	OverLimitSince   time.Time
-	OverLimit        bool
-	GraceExpired     bool
-	ReadOnly         bool
-}
+// QuotaStatus is the read model handed back by the injected storagequota port.
+// The shape is declared once on the storagequota public contract and aliased
+// here so the assets port keeps its own export name; assets keeps no second
+// quota rule, grant ledger or used counter.
+type QuotaStatus = storagequotaapi.QuotaStatus
 
 // ReserveRequest is the identity and size of one upload being reserved.
-type ReserveRequest struct {
-	UserID    string
-	UploadKey string
-	SizeBytes int64
-}
+type ReserveRequest = storagequotaapi.ReserveRequest

@@ -210,13 +210,13 @@ type StorageQuotaPolicy struct {
 // was made for; the registration transaction consumes the row when the bytes
 // are committed.
 type Reservation struct {
-	ID        string
-	UserID    string
-	UploadKey string
-	Size      int64
-	Day       string
-	ExpiresAt time.Time
-	CreatedAt time.Time
+	ID        string    `json:"id"`
+	UserID    string    `json:"user_id"`
+	UploadKey string    `json:"upload_key"`
+	Size      int64     `json:"size"`
+	Day       string    `json:"day"`
+	ExpiresAt time.Time `json:"expires_at"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // ReserveRequest is the identity and size of one upload being reserved.
