@@ -4,7 +4,7 @@ import { createLogicalModelAdapter } from '@/capabilities/logicalmodel'
 import { createPolicySettingsAdapter } from '@/capabilities/policysettings'
 import { createProtocolAdapter } from '@/capabilities/protocol'
 import { createWorkbenchAdapter } from '@/capabilities/workbench'
-import { createOriginCapabilityRuntime } from './capability-runtime'
+import { createCapabilityRuntime, createOriginCapabilityRuntime } from './capability-runtime'
 
 const runtime = createOriginCapabilityRuntime()
 
@@ -14,5 +14,10 @@ export const appAdminModelAdapter = createLogicalModelAdapter(runtime)
 export const appAdminPolicyAdapter = createPolicySettingsAdapter(runtime)
 export const appAdminAuditAdapter = createAuditAdapter(runtime)
 export const appAdminWorkbenchAdapter = createWorkbenchAdapter(runtime)
-/** 协议目录读轴单例；后端 `/admin/protocols` 挂根，沿用 origin runtime（baseUrl 为空）。 */
-export const appAdminProtocolAdapter = createProtocolAdapter(runtime)
+/**
+ * 协议目录读轴单例；后端 `/admin/protocols` 挂根，前端经 `/api` 反代剥前缀
+ * （dev proxy 与生产 nginx 白名单均剥 `/api`），故必须走 capability runtime 的
+ * `VITE_API_BASE ?? '/api'`，不能用 origin runtime 直接打 `/admin/protocols`
+ * ——那会命中 SPA fallback 返回 HTML 而非 JSON。
+ */
+export const appAdminProtocolAdapter = createProtocolAdapter(createCapabilityRuntime())
