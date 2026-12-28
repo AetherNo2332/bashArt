@@ -111,7 +111,6 @@ describe('admin 配置对象注册表', () => {
       'user-groups',
       'login-logs',
       'mail-settings',
-      'mail-domains',
       'mail-logs',
       'channels',
       'payments',
@@ -558,7 +557,7 @@ describe('admin 配置对象注册表', () => {
     ])
     expect(configsByGroup('F').map((config) => config.id)).toEqual(['settings'])
     expect(configById('settings')?.route).toBe('/admin/settings')
-    expect(ADMIN_CONFIGS).toHaveLength(26)
+    expect(ADMIN_CONFIGS).toHaveLength(25)
     expect(EMBEDDED_CONFIGS).toHaveLength(19)
     expect(EMBEDDED_CONFIGS.every((config) => config.route === undefined)).toBe(true)
     const routes = ADMIN_CONFIGS.map((config) => config.route)
@@ -573,12 +572,13 @@ describe('admin 配置对象注册表', () => {
       '/admin/settings/storage-quota',
       '/admin/settings/system-performance',
       '/admin/email-logs',
+      '/admin/mail/domains',
     ]) {
       expect(routes).not.toContain(oldRoute)
     }
   })
 
-  test('M 组邮件服务独立成组，三条二级路由按邮件设置 / 域名白名单 / 邮件日志排列', () => {
+  test('M 组邮件服务独立成组，两条二级路由按邮件设置 / 邮件日志排列，域名准入并入设置页', () => {
     expect(GROUP_IDS).toContain('M')
     expect(GROUPS.find((group) => group.id === 'M')).toEqual({
       id: 'M',
@@ -587,20 +587,19 @@ describe('admin 配置对象注册表', () => {
     })
     expect(configsByGroup('M').map((config) => config.id)).toEqual([
       'mail-settings',
-      'mail-domains',
       'mail-logs',
     ])
     expect(configsByGroup('M').map((config) => config.route)).toEqual([
       '/admin/mail/settings',
-      '/admin/mail/domains',
       '/admin/mail/logs',
     ])
     expect(configById('email')).toBeUndefined()
     expect(configById('email-logs')).toBeUndefined()
+    expect(configById('mail-domains')).toBeUndefined()
     expect(configById('access')?.fields?.some((field) => field.key === 'allowedDomains')).toBe(false)
   })
 
-  test('mail-settings / mail-domains / mail-logs 声明锁定邮件读写与筛选契约', () => {
+  test('mail-settings / mail-logs 声明锁定邮件读写、域名准入与筛选契约', () => {
     const settings = configById('mail-settings')
     expect(settings?.group).toBe('M')
     expect(settings?.kind).toBe('form')
@@ -610,25 +609,14 @@ describe('admin 配置对象注册表', () => {
       { key: 'test', labelKey: 'admin.action.testMail', variant: 'outline', intent: 'sendTestEmail' },
     ])
     expect(settings?.fields?.find((field) => field.key === 'password')?.kind).toBe('password')
-
-    const domains = configById('mail-domains')
-    expect(domains?.group).toBe('M')
-    expect(domains?.kind).toBe('form')
-    expect(domains?.port).toBe('getPolicySetting')
-    expect(domains?.policyKey).toBe('email_domain_whitelist')
-    expect(domains?.fields).toEqual([
-      {
-        key: 'allowedDomains',
-        labelKey: 'admin.field.allowedDomains',
-        kind: 'text',
-        policyKey: 'email_domain_whitelist',
-        placeholderKey: 'admin.field.allowedDomains.placeholder',
-        hintKey: 'admin.field.allowedDomains.hint',
-      },
-    ])
-    expect(domains?.actions).toEqual([
-      { key: 'save', labelKey: 'admin.common.save', variant: 'default' },
-    ])
+    expect(settings?.fields?.find((field) => field.key === 'allowedDomains')).toEqual({
+      key: 'allowedDomains',
+      labelKey: 'admin.field.allowedDomains',
+      kind: 'textarea',
+      policyKey: 'email_domain_whitelist',
+      placeholderKey: 'admin.field.allowedDomains.placeholder',
+      hintKey: 'admin.field.allowedDomains.hint',
+    })
 
     const logs = configById('mail-logs')
     expect(logs?.group).toBe('M')

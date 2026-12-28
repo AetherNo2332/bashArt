@@ -623,22 +623,21 @@
 | 设置面 / 能力 | owner | 裁决与证据 |
 | --- | --- | --- |
 | SMTP 配置读写、测试发信、投递日志与 24h 统计、90 天清理 | `capability/mail` | 已有 `mail_config` / `email_logs`（`00054_mail.sql`、`00070_mail.sql`）、`surface/http` 四端点与 `api.Mail` 六方法；用途闭合集本轮补 `email_changed` / `consumption_report` 至 7 类（对齐旧仓 `auth/email.go:449-455`），生成物字节不变 |
-| 注册邮箱域名白名单 `email_domain_whitelist` | `capability/mail`（存储仍在 `policysettings` KV） | `guard-ledger.txt` 已登记 owner=mail；后台读写从 F 组 `access` 表单迁至 M 组 `mail-domains` 页面，单写入口 + revision CAS；mail 投递准入仍经装配闭包只读该键 |
+| 注册邮箱域名白名单 `email_domain_whitelist` | `capability/mail`（存储仍在 `policysettings` KV） | `guard-ledger.txt` 已登记 owner=mail；后台读写从 F 组 `access` 表单并入 M 组 `mail-settings` 同页（对齐老仓 `/admin/settings/email` 第 3 节），单写入口 + revision CAS；mail 投递准入仍经装配闭包只读该键 |
 | 注册/验证码门禁与限流：`sms_email_registration` / `require_email_on_register` / `verification_code_enabled` / `email_code_per_hour` / `login_ip_per_ten_minutes`、用户 `email` / `email_verified_at` / 换邮箱流程 | `capability/identity` | 语义为身份准入与凭据绑定，不是邮件投递；mail 不接管，前端不迁出 `access` / `identity-policy` / `profile` |
 | 邮件模板 HTML、用户邮件订阅 `user_notification_settings`、消费日报调度 | 待立项（mail + 业务侧） | R-04 ④ 已裁定订阅日报另立项；无日报消费链路时 account 通知开关维持 disabled 外壳，不造假写回执 |
 | 登录日志 `method=email`、反馈联系邮箱、订单邮箱、公告图片投递边 | 原 owner | 只读引用或已裁定不做（R-04 ⑦ 维持 D-4 URL 模型）；不并入 mail |
 
 ### 12.2 后台路由收拢
 
-导航分组新增 `'M' admin.group.mail`（邮件服务），`ADMIN_CONFIGS` 以三个真实子路由构成邮件二级目录，取代原 `/admin/email-logs` 与 SettingsCenter 内嵌 `email`：
+导航分组新增 `'M' admin.group.mail`（邮件服务），`ADMIN_CONFIGS` 以两个真实子路由构成邮件二级目录，取代原 `/admin/email-logs` 与 SettingsCenter 内嵌 `email`；域名准入按用户复核裁定并入邮件设置同页，布局与行为对齐老仓 `/admin/settings/email`（命令条 + 三段卡片 + 统一保存），不改后端契约：
 
 | 前端路由（声明 id） | 承接旧页面 | 后端端点（不变） | 声明/接线要点 |
 | --- | --- | --- | --- |
-| `/admin/mail/settings`（`mail-settings`） | `/admin/settings/email` | `GET/PATCH /admin/settings/email`、`POST /admin/settings/email/test` | `getEmailConfig` 端口；密码改 `kind: 'password'`（不参与 dirty、不回显、留空保留凭证）；save + test 动作 |
-| `/admin/mail/domains`（`mail-domains`） | `/admin/settings/email` 的域名白名单段 | `GET/PUT /admin/settings/email_domain_whitelist`（policysettings CAS） | `policyKey: 'email_domain_whitelist'`；`readMailDomains`/`saveMailDomains` 在装配层做数组↔逗号草稿映射，不新增 `mapperFor` key 分支 |
+| `/admin/mail/settings`（`mail-settings`） | `/admin/settings/email`（含域名白名单段） | `GET/PATCH /admin/settings/email`、`POST /admin/settings/email/test`、`GET/PUT /admin/settings/email_domain_whitelist`（policysettings CAS） | 专用 `MailSettingsPanel` 渲染三段同页；`EMAIL_FIELDS` 含 `allowedDomains` textarea（`policyKey: 'email_domain_whitelist'`），密码 `kind: 'password'` 不参与 dirty、不回显；一次「保存设置」按 dirty 分轴写 `saveEmailConfig` + `savePolicySetting`，数组↔逗号映射由装配层承担，不新增 `mapperFor` key 分支 |
 | `/admin/mail/logs`（`mail-logs`） | `/admin/email-logs` | `GET /admin/email-logs` | `listEmailLogs` 接查询对象（keyword/status/page/pageSize），`ConfigList` 声明式筛选条 + `last_24h` 三态计数与失败告警提示 |
 
 ### 12.3 验收与遗留
 
-- 验收：`go build ./...`、`go test -count=1 ./capability/mail/...`、`go run ./scripts/arch --quiet`（0 findings）、前端 `bun run verify`（i18n:check 4701 keys × 2 / typecheck / 2416 pass / build / guard / size）全绿。
-- 遗留：D2 测试信限流仍单实例、D4/D5 传输阶段埋点、D6 模板 HTML、D7 用户订阅与消费日报、D8 白名单页面收拢已销；后端 HTTP 路径保持 `/admin/settings/email` 与 `/admin/email-logs`，不为前端目录重组另造一套端点。
+- 验收：`go build ./...`、`go test -count=1 ./capability/mail/...`、`go run ./scripts/arch --quiet`（0 findings）、前端 `bun run verify`（i18n:check 4756 keys × 2 / typecheck / 2423 pass / build / guard / size）全绿。
+- 遗留：D2 测试信限流仍单实例、D4/D5 传输阶段埋点、D6 模板 HTML、D7 用户订阅与消费日报、D8 域名准入与邮件设置同页收拢已销；后端 HTTP 路径保持 `/admin/settings/email` 与 `/admin/email-logs`，不为前端目录重组另造一套端点。

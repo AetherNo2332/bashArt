@@ -15,8 +15,9 @@ import type { AdminConfig, AdminNavConfig, ConfigColumn, ConfigField } from '../
  *  - B-05：技能 / 工具（skills/tools）缺；
  *  - B-06：对应业务 module / 专属 capability 缺，先占位。
  *
- * 注册域名白名单 `email_domain_whitelist` 由 M 组 mail-domains 独立页面承载，
- * 存储真源仍为 policysettings 同名键（不再混在 F 组 access 表单）。
+ * 注册域名白名单 `email_domain_whitelist` 并入 M 组 mail-settings 邮件设置页
+ * （与老仓 `/admin/settings/email` 同页同保存动作），存储真源仍为 policysettings 同名键
+ * （不再混在 F 组 access 表单）。
  */
 
 // ── 列定义（跨配置复用）─────────────────────────────────────────────────────
@@ -156,7 +157,7 @@ const AGENT_FIELDS: readonly ConfigField[] = [
  * - 标量键：`sms_email_registration` / `require_email_on_register` /
  *   `verification_code_enabled` / `login_mode` / `agreement_title` /
  *   `agreement_content` / `linuxdo_enabled`；
- *   (`email_domain_whitelist` 现由 M 组 mail-domains 独立页面承载)
+ *   (`email_domain_whitelist` 现并入 M 组 mail-settings 同页)
  * - Linux.do 连接对象：`linuxdo_oauth`（嵌套字段经 `linuxdo_oauth.<field>` 声明）；
  * - 客户端 secret 只存不回显：密码型字段留空表示保持既有 secret，仅在用户输入时下发。
  */
@@ -214,6 +215,13 @@ const ACCESS_FIELDS: readonly ConfigField[] = [
   { key: 'linuxdoAvatarField', labelKey: 'admin.field.linuxdoAvatarField', kind: 'text', policyKey: 'linuxdo_oauth.avatar_field' },
 ]
 
+/**
+ * 邮件设置页字段（对齐老仓 `/admin/settings/email` 单页：账户安全邮件开关、
+ * SMTP 连接与发件身份、注册域名白名单）。
+ * 前 8 项属 `capability/mail` 的 `GET/PATCH /admin/settings/email`；
+ * `allowedDomains` 存储真源为 policysettings 的 `email_domain_whitelist` 键，
+ * 由装配层读 / CAS 写逗号分隔域名清单，同页统一保存动作提交两处真实写轴。
+ */
 const EMAIL_FIELDS: readonly ConfigField[] = [
   { key: 'enabled', labelKey: 'admin.field.mailEnabled', kind: 'switch' },
   { key: 'host', labelKey: 'admin.field.smtpHost', kind: 'text', required: true, placeholderKey: 'admin.field.smtpHost.placeholder' },
@@ -232,17 +240,10 @@ const EMAIL_FIELDS: readonly ConfigField[] = [
   },
   { key: 'fromEmail', labelKey: 'admin.field.sender', kind: 'text', placeholderKey: 'admin.field.sender.placeholder' },
   { key: 'fromName', labelKey: 'admin.field.mailFromName', kind: 'text', placeholderKey: 'admin.field.mailFromName.placeholder' },
-]
-
-/**
- * 注册域名白名单字段（M 组 mail-domains 独立页面）：存储真源仍为 policysettings 的
- * `email_domain_whitelist` 标量键，由适配器读 / CAS 写逗号分隔域名清单。
- */
-const MAIL_DOMAINS_FIELDS: readonly ConfigField[] = [
   {
     key: 'allowedDomains',
     labelKey: 'admin.field.allowedDomains',
-    kind: 'text',
+    kind: 'textarea',
     policyKey: 'email_domain_whitelist',
     placeholderKey: 'admin.field.allowedDomains.placeholder',
     hintKey: 'admin.field.allowedDomains.hint',
@@ -777,18 +778,6 @@ export const ADMIN_CONFIGS: readonly AdminNavConfig[] = [
       { key: 'save', labelKey: 'admin.common.save', variant: 'default' },
       { key: 'test', labelKey: 'admin.action.testMail', variant: 'outline', intent: 'sendTestEmail' },
     ],
-  },
-  {
-    id: 'mail-domains',
-    group: 'M',
-    route: '/admin/mail/domains',
-    titleKey: 'admin.config.mail-domains.title',
-    descriptionKey: 'admin.config.mail-domains.description',
-    kind: 'form',
-    port: 'getPolicySetting',
-    policyKey: 'email_domain_whitelist',
-    fields: MAIL_DOMAINS_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
     id: 'mail-logs',

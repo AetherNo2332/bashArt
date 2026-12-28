@@ -10,6 +10,7 @@ import type { AdminConfig, AdminCurrentActor, AnalyticsLogQuery } from '../model
 import { AdminTopBar } from './admin-top-bar'
 import { ConfigForm } from './config-form'
 import { ConfigList } from './config-list'
+import { MailSettingsPanel } from './mail/mail-settings-panel'
 import { LogsPane } from './panes/logs-pane'
 import { OverviewPane } from './panes/overview-pane'
 import { UsersPane } from './panes/users-pane'
@@ -85,6 +86,16 @@ function ConfigBody(props: {
   }
   if (props.config.kind === 'system-performance') {
     return <SystemPerformancePane ports={props.ports} />
+  }
+  if (props.config.id === 'mail-settings') {
+    return (
+      <MailSettingsPanel
+        config={props.config}
+        data={props.data}
+        ports={props.ports}
+        onNavigate={props.onNavigate}
+      />
+    )
   }
   if (props.config.kind === 'form') return <ConfigForm config={props.config} data={props.data} ports={props.ports} />
   if (props.config.id === 'users') return <UsersPane config={props.config} data={props.data} ports={props.ports} currentActor={props.currentActor} />
