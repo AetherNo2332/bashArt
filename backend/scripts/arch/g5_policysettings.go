@@ -3,8 +3,6 @@ package main
 import (
 	"go/ast"
 	"go/token"
-	"io/fs"
-	"path"
 	"sort"
 	"strings"
 )
@@ -24,11 +22,11 @@ const (
 	rulePSRuntimeFreeze = "G5-PS-RUNTIME-FREEZE"
 	rulePSConsumerIndex = "G5-PS-CONSUMER-INDEX"
 
-	psAPIDir             = "capability/policysettings/api"
-	psAPILegacyFile      = "scripts/arch/policysettings-consumer-legacy.txt"
-	psKeyLegacyFile      = "scripts/arch/policysettings-key-legacy.txt"
-	psRuntimeAllowFile   = "scripts/arch/runtime-policy-allowlist.txt"
-	psConsumerLegacyFile = "scripts/arch/policysettings-consumers.txt"
+	psAPIDir          = "capability/policysettings/api"
+	psAPISection      = "policysettings-consumer-legacy"
+	psKeySection      = "policysettings-key-legacy"
+	psRuntimeSection  = "runtime-policy-allowlist"
+	psConsumerSection = "policysettings-consumers"
 )
 
 // psGenericAPITypes are generic KV / persistence-port / key-catalogue
@@ -62,16 +60,16 @@ var psGenericAPIConsts = map[string]bool{
 }
 
 const (
-	detailPSAPIConsumerType        = "exported type %q in capability/policysettings/api is consumer-specific and not frozen: policy DTOs belong to their owning capability api/ (OD-2026-12-23-13); move it in B3 or list it in " + psAPILegacyFile
+	detailPSAPIConsumerType        = "exported type %q in capability/policysettings/api is consumer-specific and not frozen: policy DTOs belong to their owning capability api/ (OD-2026-12-23-13); move it in B3 or list it in " + guardLedgerFile + " (" + psAPISection + " section)"
 	detailPSAPIConsumerTypeCollide = "exported type %q in capability/policysettings/api is consumer-specific and collides with the same exported type in %s; it is not frozen — move it to the owning capability api/ (OD-2026-12-23-13)"
-	detailPSAPIConsumerConst       = "exported constant %q in capability/policysettings/api is not frozen: new policy keys/constants must live in the owning capability api/ (OD-2026-12-23-13); list only stock entries in " + psAPILegacyFile
+	detailPSAPIConsumerConst       = "exported constant %q in capability/policysettings/api is not frozen: new policy keys/constants must live in the owning capability api/ (OD-2026-12-23-13); list only stock entries in " + guardLedgerFile + " (" + psAPISection + " section)"
 	detailPSKeyUnresolved          = "cannot resolve the Key expression of a policysettingsapi.KeySpec in assembly: the key must resolve to an exported Key*/SettingKey* constant declared in a capability/*/api or modules/*/api package"
 	detailPSKeyNotSingle           = "custom policy key %q has %d exported Key*/SettingKey* declaration(s) in capability/*/api or modules/*/api (want exactly one): %s"
-	detailPSBuiltinForeign         = "policysettings built-in key %q is owned by %q and is not frozen in " + psKeyLegacyFile + ": foreign built-in keys are stock-only; do not add new ones"
+	detailPSBuiltinForeign         = "policysettings built-in key %q is owned by %q and is not frozen in " + guardLedgerFile + " (" + psKeySection + " section): foreign built-in keys are stock-only; do not add new ones"
 	detailPSBareConsumerLiteral    = "bare policysettings key literal %q in consumer code: reference the owning api/ constant instead of a string literal"
-	detailPSAssemblyStorageLiteral = "bare storage key literal %q in assembly is not frozen: storage.system / storage.setting. literals are legacy-only in " + psKeyLegacyFile
-	detailPSRuntimeRef             = "runtime_policy reference (%s) outside the freeze allowlist (" + psRuntimeAllowFile + "): runtime_policy is retiring (OD-2026-12-23-13); do not add new references"
-	detailPSNewConsumer            = "new consumer %q of policy key %q is not declared in " + psConsumerLegacyFile + " (OD-2026-12-23-13: the pair must be reviewed and frozen)"
+	detailPSAssemblyStorageLiteral = "bare storage key literal %q in assembly is not frozen: storage.system / storage.setting. literals are legacy-only in " + guardLedgerFile + " (" + psKeySection + " section)"
+	detailPSRuntimeRef             = "runtime_policy reference (%s) outside the freeze allowlist (" + guardLedgerFile + " " + psRuntimeSection + " section): runtime_policy is retiring (OD-2026-12-23-13); do not add new references"
+	detailPSNewConsumer            = "new consumer %q of policy key %q is not declared in " + guardLedgerFile + " (" + psConsumerSection + " section) (OD-2026-12-23-13: the pair must be reviewed and frozen)"
 	detailPSStaleConsumer          = "stale consumer %q of policy key %q is declared but no code references it; remove the ledger line"
 )
 
@@ -81,30 +79,24 @@ func psIsAPIDir(rel string) bool {
 	return d != "" && rel == d+"/api"
 }
 
-// psReadLedgerLines reads a module-relative ledger and returns its non-empty,
-// non-comment lines.
-func psReadLedgerLines(p *Project, rel string) []string {
-	body, err := fs.ReadFile(p.FS, path.Join(p.Root, rel))
-	if err != nil {
-		return nil
-	}
+// psReadLedgerLines reads one section of guardLedgerFile and returns its
+// non-empty lines with trailing inline `# ...` annotations stripped.
+func psReadLedgerLines(p *Project, section string) []string {
 	var out []string
-	for _, line := range strings.Split(string(body), "\n") {
+	for _, line := range readLedgerSection(p, section) {
 		if i := strings.IndexByte(line, '#'); i >= 0 {
 			line = line[:i]
 		}
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
+		if line = strings.TrimSpace(line); line != "" {
+			out = append(out, line)
 		}
-		out = append(out, line)
 	}
 	return out
 }
 
-func psReadLineSet(p *Project, rel string) map[string]bool {
+func psReadLineSet(p *Project, section string) map[string]bool {
 	out := map[string]bool{}
-	for _, line := range psReadLedgerLines(p, rel) {
+	for _, line := range psReadLedgerLines(p, section) {
 		out[line] = true
 	}
 	return out
@@ -115,7 +107,7 @@ func psReadLineSet(p *Project, rel string) map[string]bool {
 // name the owning capability and the B3 migration batch.
 func psReadAPILegacy(p *Project) map[string]bool {
 	out := map[string]bool{}
-	for _, line := range psReadLedgerLines(p, psAPILegacyFile) {
+	for _, line := range psReadLedgerLines(p, psAPISection) {
 		fields := strings.Fields(line)
 		if len(fields) < 2 {
 			continue
@@ -204,7 +196,7 @@ func psReadKeyLegacy(p *Project) psKeyLegacy {
 		customKeys:  map[string]bool{},
 		literals:    map[string]bool{},
 	}
-	for _, line := range psReadLedgerLines(p, psKeyLegacyFile) {
+	for _, line := range psReadLedgerLines(p, psKeySection) {
 		fields := strings.Fields(line)
 		if len(fields) < 2 {
 			continue
@@ -665,7 +657,7 @@ func psCompositionRootBareKeyFindings(p *Project, known map[string]bool, legacy 
 
 func g5PSRuntimeFreeze(p *Project) []Finding {
 	var out []Finding
-	allow := psReadLineSet(p, psRuntimeAllowFile)
+	allow := psReadLineSet(p, psRuntimeSection)
 	for _, pkg := range p.Packages {
 		if ClassOf(pkg.Rel) == ClassScripts {
 			continue
@@ -810,7 +802,7 @@ func g5PSConsumerIndex(p *Project) []Finding {
 	})
 
 	declared := []psConsumerPair{}
-	for _, line := range psReadLedgerLines(p, psConsumerLegacyFile) {
+	for _, line := range psReadLedgerLines(p, psConsumerSection) {
 		fields := strings.Fields(line)
 		if len(fields) < 2 {
 			continue
@@ -845,7 +837,7 @@ func g5PSConsumerIndex(p *Project) []Finding {
 		return stale[i].consumer < stale[j].consumer
 	})
 	for _, pair := range stale {
-		out = append(out, Finding{Rule: rulePSConsumerIndex, Path: psConsumerLegacyFile,
+		out = append(out, Finding{Rule: rulePSConsumerIndex, Path: guardLedgerFile,
 			Detail: fmtStr(detailPSStaleConsumer, pair.consumer, pair.key)})
 	}
 	return out

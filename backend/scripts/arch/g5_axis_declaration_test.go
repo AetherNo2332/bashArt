@@ -334,7 +334,7 @@ type Entry struct{}
 // reported, and declaring the axis (or "// axis: none") closes the signal.
 func TestAxisDeclaration_APIUndeclared(t *testing.T) {
 	files := map[string]string{
-		"scripts/arch/api-axis-legacy.txt": "# stock freeze\ncapability/audit/api/contract.go\n",
+		"scripts/arch/guard-ledger.txt": "# === LEDGER: api-axis-legacy ===\n# stock freeze\ncapability/audit/api/contract.go\n",
 		"capability/audit/api/contract.go": `package api
 
 type Recorder interface{ Append() error }

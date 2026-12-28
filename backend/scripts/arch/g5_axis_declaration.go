@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
-	"io/fs"
 	"path"
 	"regexp"
 	"sort"
@@ -45,8 +44,9 @@ import (
 //
 // The api/ contract face is frozen for stock files and checked for new files
 // (ruling of 2026-12-23, docs/design/gen2/api-contract-axis-split-2026-12-23.md
-// §0): stock api/ files are listed in scripts/arch/api-axis-legacy.txt and are
-// never asked for a declaration, while a NEW api/ file (not in that ledger)
+// §0): stock api/ files are listed in the api-axis-legacy section of
+// scripts/arch/guard-ledger.txt and are never asked for a declaration, while a
+// NEW api/ file (not in that ledger)
 // that carries no declaration line is reported as G5-OBS-AXIS-API-UNDECLARED
 // (observe only). Declarations that ARE already there get checked either way.
 
@@ -65,27 +65,17 @@ import (
 // it never counts as an undeclared unit and never spreads.
 const axisNone = "none"
 
-// apiAxisLegacyFile is the stock api/ freeze ledger: one module-relative path
-// per line, "#" starts a comment. A file listed here may carry no declaration
-// line without a note (stock freeze); a new api/ file is not listed and must
-// declare its axis. This is an observe-channel freeze ledger, NOT a baseline
-// for hard rules (hard rules keep zero baseline).
-const apiAxisLegacyFile = "scripts/arch/api-axis-legacy.txt"
-
-// apiAxisLegacySet reads the stock api/ freeze ledger from the module tree.
+// The api-axis-legacy section of guardLedgerFile is the stock api/ freeze
+// ledger: one module-relative path per line, "#" starts a comment. A file
+// listed there may carry no declaration line without a note (stock freeze); a
+// new api/ file is not listed and must declare its axis. This is an
+// observe-channel freeze ledger, NOT a baseline for hard rules (zero baseline).
+//
 // A missing ledger simply means "no stock file is frozen": every undeclared
 // api/ file is reported (the channel only observes).
 func apiAxisLegacySet(p *Project) map[string]bool {
 	out := map[string]bool{}
-	body, err := fs.ReadFile(p.FS, path.Join(p.Root, apiAxisLegacyFile))
-	if err != nil {
-		return out
-	}
-	for _, line := range strings.Split(string(body), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
+	for _, line := range readLedgerSection(p, "api-axis-legacy") {
 		out[line] = true
 	}
 	return out
@@ -508,8 +498,8 @@ func axisUndeclaredNote(u axisUnit, reason string) observeNote {
 // freeze ledger) without a declaration line.
 func axisAPIUndeclaredNote(u axisUnit) observeNote {
 	want := suggestedAxisID(u)
-	text := fmt.Sprintf("candidate (候选): this new api/ contract file is not in the stock freeze ledger %s and declares no axis: add the line %q at the top of the file (a pure index / port / error-classification file writes \"// axis: none\") (file: %s; criterion: a new api file holds one axis per file and registers it in the file head — stock files are frozen, a new file is not; the next move is to declare the axis this file owns)",
-		apiAxisLegacyFile, "// axis: "+want+" | root: <symbol>", u.key)
+	text := fmt.Sprintf("candidate (候选): this new api/ contract file is not in the stock freeze ledger %s (api-axis-legacy section) and declares no axis: add the line %q at the top of the file (a pure index / port / error-classification file writes \"// axis: none\") (file: %s; criterion: a new api file holds one axis per file and registers it in the file head — stock files are frozen, a new file is not; the next move is to declare the axis this file owns)",
+		guardLedgerFile, "// axis: "+want+" | root: <symbol>", u.key)
 	return observeNote{rule: obsAxisAPIUndeclared, path: u.declFile.Rel, text: text}
 }
 

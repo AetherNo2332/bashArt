@@ -1,0 +1,280 @@
+# Single sectioned guard ledger (只禁新增; aligned with AGENTS.md §6 零 baseline).
+# Each section replaces a former standalone txt under backend/scripts/arch/; data lines are frozen stock only.
+
+# === LEDGER: audit-vocab-legacy ===
+# Freeze ledger for G5-AUDIT-VOCAB (ruling X3, docs/design/gen2/admin-rulings-2026-12-24.md §1).
+# Only stock bare literals are frozen: "<file> <Field> <literal>" (Action / TargetType / Result) or
+# "<file> Metadata <key>"; v1 inspects only audit Entry composite literals. 只禁新增，不得加行。
+capability/announcements/announcement/announcement.go Action announcements.create
+capability/announcements/announcement/announcement.go TargetType announcement
+capability/announcements/announcement/announcement.go Action announcements.update
+capability/announcements/announcement/announcement.go TargetType announcement
+capability/announcements/announcement/announcement.go Action announcements.close
+capability/announcements/announcement/announcement.go TargetType announcement
+
+capability/announcements/banner/banner.go Action banner.create
+capability/announcements/banner/banner.go TargetType banner
+capability/announcements/banner/banner.go Action banner.update
+capability/announcements/banner/banner.go TargetType banner
+capability/announcements/banner/banner.go Action banner.delete
+capability/announcements/banner/banner.go TargetType banner
+
+capability/assets/deletion/deletion.go Action assets.resource_delete
+capability/assets/deletion/deletion.go TargetType asset_resource
+capability/assets/module.go Metadata resource_id
+capability/assets/module.go Metadata owner_user_id
+capability/assets/module.go Metadata kind
+
+capability/billing/module.go Action billing.admin_reserve
+capability/billing/module.go TargetType billing_order
+capability/billing/module.go Metadata order_id
+capability/billing/module.go Metadata user_id
+capability/billing/module.go Metadata amount_microcredits
+capability/billing/module.go Metadata billing_mode
+capability/billing/module.go Metadata capability
+
+capability/billing/module.go Action billing.admin_running
+capability/billing/module.go TargetType billing_order
+capability/billing/module.go Metadata provider_req_id
+
+capability/billing/module.go Action billing.admin_usage_settle
+capability/billing/module.go TargetType billing_order
+capability/billing/module.go Metadata usage_input
+capability/billing/module.go Metadata usage_output
+capability/billing/module.go Metadata usage_cached
+capability/billing/module.go Metadata usage_cache_write
+capability/billing/module.go Metadata actual_duration_ms
+
+capability/billing/module.go Action billing.admin_refund
+capability/billing/module.go TargetType billing_order
+
+capability/billing/module.go Action billing.admin_uncertain
+capability/billing/module.go TargetType billing_order
+
+capability/billing/module.go Action billing.admin_restore
+capability/billing/module.go TargetType billing_order
+
+capability/billing/module.go Action billing.admin_resolve
+capability/billing/module.go TargetType billing_order
+capability/billing/module.go Metadata admin_action
+
+capability/billing/module.go Action billing.redeem_batch_create
+capability/billing/module.go TargetType redeem_batch
+capability/billing/module.go Metadata count
+capability/billing/module.go Metadata batch_id
+
+capability/billing/module.go Action billing.admin_grant
+capability/billing/module.go TargetType billing_user
+
+capability/billing/module.go Action billing.redeem_batch_disable
+capability/billing/module.go TargetType redeem_batch
+
+capability/billing/module.go Action billing.redeem_code_disable
+capability/billing/module.go TargetType redeem_code
+capability/billing/module.go Metadata code_id
+
+capability/payment/settings/settings.go Action payment.settings_update
+capability/payment/settings/settings.go TargetType payment_settings
+capability/payment/settings/settings.go Metadata default_currency
+capability/payment/settings/settings.go Metadata usd_cny_rate
+
+capability/policysettings/module.go Action policysettings.set
+capability/policysettings/module.go TargetType system_setting
+capability/policysettings/module.go Metadata key
+capability/policysettings/module.go Metadata revision
+
+capability/policysettings/module.go Action policysettings.reset
+capability/policysettings/module.go TargetType system_setting
+
+capability/policysettings/storageconfig.go Action policysettings.set
+capability/policysettings/storageconfig.go TargetType system_setting
+capability/policysettings/storageconfig.go Metadata key
+capability/policysettings/storageconfig.go Metadata revision
+
+capability/policysettings/storageconfig.go Action policysettings.storage_test
+capability/policysettings/storageconfig.go TargetType system_setting
+
+capability/task/recovery/recovery.go Metadata decision
+
+# === LEDGER: api-axis-legacy ===
+# Stock api/ contract files frozen on 2026-12-23 (docs/design/gen2/api-contract-axis-split-2026-12-23.md §0).
+# Observe-channel freeze ledger for G5-OBS-AXIS-API-UNDECLARED, not a hard-rule baseline: one
+# module-relative path per line; new api files must declare their axis. 只禁新增，不得加行。
+capability/agentgateway/api/contract.go
+capability/agentgateway/api/deps.go
+capability/agentgateway/api/errors.go
+capability/announcements/api/contract.go
+capability/announcements/api/deps.go
+capability/announcements/api/errors.go
+capability/audit/api/contract.go
+capability/audit/api/deps.go
+capability/audit/api/errors.go
+capability/billing/api/contract.go
+capability/billing/api/deps.go
+capability/billing/api/errors.go
+capability/channeladmin/api/analytics.go
+capability/channeladmin/api/contract.go
+capability/channeladmin/api/deps.go
+capability/channeladmin/api/errors.go
+capability/eventbus/api/contract.go
+capability/eventbus/api/deps.go
+capability/eventbus/api/errors.go
+capability/generation/api/contract.go
+capability/generation/api/deps.go
+capability/generation/api/errors.go
+capability/logicalmodel/api/contract.go
+capability/logicalmodel/api/deps.go
+capability/logicalmodel/api/errors.go
+capability/mail/api/contract.go
+capability/mail/api/deps.go
+capability/mail/api/errors.go
+capability/payment/api/channel.go
+capability/payment/api/contract.go
+capability/payment/api/deps.go
+capability/payment/api/errors.go
+capability/policysettings/api/contract.go
+capability/policysettings/api/deps.go
+capability/policysettings/api/errors.go
+capability/protocol/api/contract.go
+capability/protocol/api/deps.go
+capability/protocol/api/errors.go
+capability/provider/api/contract.go
+capability/provider/api/deps.go
+capability/provider/api/errors.go
+capability/storagequota/api/contract.go
+capability/storagequota/api/deps.go
+capability/storagequota/api/errors.go
+capability/task/api/contract.go
+capability/task/api/deps.go
+capability/task/api/errors.go
+capability/task/api/logs.go
+capability/task/api/providerquery.go
+modules/canvas/api/contract.go
+modules/canvas/api/deps.go
+modules/canvas/api/dto.go
+modules/canvas/api/errors.go
+modules/drama/api/contract.go
+modules/drama/api/deps.go
+modules/drama/api/errors.go
+modules/project/api/contract.go
+modules/project/api/deps.go
+modules/project/api/errors.go
+modules/workbench/api/contract.go
+modules/workbench/api/deps.go
+modules/workbench/api/errors.go
+
+# === LEDGER: policysettings-consumer-legacy ===
+# Freeze ledger for G5-PS-API-FREEZE (2026-12-23, OD-2026-12-23-13): only STOCK consumer-specific
+# types/constants in capability/policysettings/api, "<kind> <name>   # owner: <capability>; batch: <batch>";
+# generic infrastructure types are excluded by the guard itself. 只禁新增，不得加行。
+type LinuxDOConfig               # owner: identity; batch: B3
+type LinuxDOConnection           # owner: identity; batch: B3
+type MaskedPlatformStorageConfig # owner: assets/infra; batch: B3
+type PlatformStorageConfig       # owner: assets/infra; batch: B3
+type PlatformStorageConfigInput  # owner: assets/infra; batch: B3
+type PlatformStorageRuntime      # owner: assets/infra; batch: B3
+type ProviderCredentials         # owner: assets/infra; batch: B3
+type PublicAppearance            # owner: policysettings (site_appearance projection); review: B3
+type AppearanceUpdateAnnouncement # owner: policysettings (site_appearance updates sub-structure); review: B3
+type AppearanceUpdateRelease      # owner: policysettings (site_appearance updates sub-structure); review: B3
+type AppearanceUpdateBlock        # owner: policysettings (site_appearance updates sub-structure); review: B3
+type RowRemover                  # owner: policysettings (appearance reset axis persistence port); review: B3
+const KeyAutoRefundEnabled           # owner: billing; batch: B3
+const KeyEmailDomainWhitelist        # owner: mail; batch: B3
+const KeyAllowUserS3                 # owner: assets; batch: B3
+const KeySMSEmailRegistration        # owner: identity; batch: B3
+const KeyWorkbenchEnabled            # owner: workbench; batch: B3
+const KeyWorkbenchImageEnabled       # owner: workbench; batch: B3
+const KeyWorkbenchVideoEnabled       # owner: workbench; batch: B3
+const KeyFeatureAvailability         # owner: policysettings (retained)
+const KeyDrawingEngine               # owner: policysettings (retained)
+const KeyResponseInterception        # owner: policysettings (retained)
+const KeyLinuxDOConfig               # owner: identity; batch: B3
+const KeySiteAppearance              # owner: policysettings (retained)
+const DriverLocal                    # owner: assets/infra; batch: B3
+const DriverAliyun                   # owner: assets/infra; batch: B3
+const DriverTencent                  # owner: assets/infra; batch: B3
+const DriverQiniu                    # owner: assets/infra; batch: B3
+const DriverVolcengine               # owner: assets/infra; batch: B3
+const DriverS3                       # owner: assets/infra; batch: B3
+const CDNAuthPublic                  # owner: assets/infra; batch: B3
+const CDNAuthQiniu                   # owner: assets/infra; batch: B3
+const PresetAWS                      # owner: assets/infra; batch: B3
+const PresetR2                       # owner: assets/infra; batch: B3
+const PresetB2                       # owner: assets/infra; batch: B3
+const PresetRustFS                   # owner: assets/infra; batch: B3
+const PresetCustom                   # owner: assets/infra; batch: B3
+
+# === LEDGER: policysettings-key-legacy ===
+# Freeze ledger for G5-PS-KEY-SOURCE (2026-12-23, OD-2026-12-23-13): only STOCK exceptions.
+# <kind> <value...>   # owner: <capability>; batch: <batch>
+#   builtin <key> | custom <key> | literal <file> <literal>. 只禁新增，不得加行。
+builtin auto_refund_enabled      # owner: billing; batch: B3
+builtin email_domain_whitelist   # owner: mail; batch: B3
+builtin allow_user_s3            # owner: assets; batch: B3
+builtin sms_email_registration   # owner: identity; batch: B3
+builtin workbench.enabled        # owner: workbench; batch: B3
+builtin linuxdo_oauth            # owner: identity; batch: B3
+builtin storage.system           # owner: assets/infra; batch: B3
+builtin storage.setting.         # owner: assets/infra; batch: B3
+literal assembly/slice1.go storage.system     # legacy storage lookup
+literal assembly/slice1.go storage.setting.   # legacy storage profile prefix
+
+# === LEDGER: runtime-policy-allowlist ===
+# Freeze allowlist for G5-PS-RUNTIME-FREEZE (2026-12-23, OD-2026-12-23-13): <module-relative path>.
+# runtime_policy retired on 2026-12-23; no production file references the aggregate key any more.
+# The allowlist is deliberately empty; keep it that way (只禁新增，不得加行).
+
+# === LEDGER: policysettings-consumers ===
+# Freeze ledger for G5-PS-CONSUMER-INDEX (2026-12-23, OD-2026-12-23-13): "<key> <consumer-domain>".
+# Reviewed cross-package policy-key consumer index, enforced in both directions by AST computation;
+# self-consumption and test files are excluded. 只禁新增，改行须显式 PR 说明理由。
+affiliate.enabled assembly
+affiliate.mode assembly
+affiliate.rate_bps assembly
+affiliate.signup_bonus assembly
+affiliate.checkin_bonus assembly
+assets.policy assembly
+auto_refund_enabled assembly
+agreement_content assembly
+agreement_title assembly
+allow_user_s3 assembly
+drama.enabled assembly
+email_domain_whitelist assembly
+identity.policy assembly
+linuxdo_enabled assembly
+linuxdo_enabled capability/policysettings
+login_mode assembly
+provider.policy assembly
+require_email_on_register assembly
+sms_email_registration assembly
+storage.quota_policy assembly
+task.policy assembly
+verification_code_enabled assembly
+workbench.enabled modules/workbench
+workbench.image.enabled assembly
+workbench.image.enabled modules/workbench
+workbench.video.enabled assembly
+workbench.video.enabled modules/workbench
+
+# === LEDGER: route-auth-public ===
+# Public-route reason ledger for G5-OBS-ROUTE-AUTH (advisory only; 2026-12-28).
+# "<key> <one-line reason>": branch:<pkgRel>#<Type>.<Method> or route:<file>#<pattern>; fail-closed.
+# A missing entry, or a key without a reason, clears nothing. 只禁新增，不得加行。
+# Triage: docs/design/gen2/opt-ledger-2026-12-25/route-auth-triage-2026-12-25.md
+route:assembly/assembly.go#/healthz 存活探针：内联体只写固定 {"status":"ok","slice":1}，无会话解析、无业务读取与 IO
+branch:capability/affiliate/surface/http#Handler.readSettings 匿名可读的 affiliate 策略快照（enabled/mode/rate_bps），DTO 不含调用者身份；真实图测试断言匿名 200（affiliate_surface_test.go:54-56）
+branch:capability/announcements/surface/http#Handler.publicBanners 首页 active 横幅公共读轴（ActiveBanners），无调用者标识；前端适配器标注公开读端点
+branch:capability/identity/surface/http#Handler.publicSettings 匿名登录页配置投影（PublicSettings），方法体不解析会话（handler.go:178-181）
+branch:capability/identity/surface/http#Handler.register 匿名注册端点；RegisterVerifiedWithReferral 校验通过后签发会话，注册前无会话可要求
+branch:capability/identity/surface/http#Handler.login 匿名凭证登录端点；auth.Login 校验通过后签发会话
+branch:capability/identity/surface/http#Handler.resetPassword 匿名密码重置端点；凭邮件一次性验证码（ResetPassword）校验，不解析会话
+branch:capability/identity/surface/http#Handler.loginWithCode 匿名验证码登录端点；LoginWithCode 凭一次性验证码校验后签发会话
+branch:capability/identity/surface/http#Handler.completeOAuth OAuth 完成回调；无会话，由一次性浏览器绑定 state cookie 校验（requireOAuthStateCookie handler.go:516-537，常量时间比对，缺失/过期/不一致 fail-closed 403）
+branch:capability/logicalmodel/surface/http#Handler.ServeHTTP 内联公共读分支：/api/models 与 /api/models/<code> 公共模型目录读（包文档声明公共读不要求 principal）；/api/model-defaults 与 /admin/* 不在该分支
+branch:capability/payment/surface/http#Handler.notify 支付服务商回调；无会话，X-Pay-Signature 在网关适配器 Parse 内于订单查询与落账前验签，缺签/伪造 fail-closed ErrSignatureInvalid（400，不可重试）
+branch:capability/policysettings/surface/http#FeaturesHandler.ServeHTTP /features 公共功能开关投影；FeaturesDeps 无 Authorize 端口，仅投影公共安全布尔量，无 actor/无密钥
+branch:capability/policysettings/surface/http#PublicHandler.readAppearance 匿名品牌外观公共读轴（PublicAppearance），无会话端口
+branch:capability/policysettings/surface/http#PublicHandler.readDrawingEngine 匿名默认画布引擎公共读轴（DrawingEngine），无会话端口
+branch:modules/workbench/surface/http#Handler.listTools 公共工具目录只读（仅 enabled 行）；含 disabled 的全量目录走 /api/workbench/admin/tools 管理员轴；匿名 200 已由真实图测试断言
+branch:modules/workbench/surface/http#Handler.listPresets 公共预设只读（仅 enabled 行，随所属工具目录），与 listTools 同一公共读轴

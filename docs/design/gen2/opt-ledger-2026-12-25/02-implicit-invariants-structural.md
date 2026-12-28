@@ -29,7 +29,7 @@
 - 线索：`surface/http/` 适配面 + `assembly/` 接线；G3 deps 端口引用面不覆盖 handler 级授权路径；既有台账：无直接对应条目。
 - 候选扫描方式：从路由注册表出发构图（route→handler→authz 端口/注入），逐边核授权落点；对不含 `Authorize(` 字样的文件回查 assembly 注入与 guard 包装，避免字符串扫描误报。
 - 状态：部分成立
-- 分诊：部分成立 — 授权机制 fail-closed 已落地（admin 集中闸门 + 注入 Authorizer）；残余是无静态图核验 route→authz 边，字面量扫描不可靠（详见 [triage-02-implicit-invariants-structural.md#OPT-I-04](../Archive/opt-ledger-2026-12-25/triage-02-implicit-invariants-structural.md#OPT-I-04)）；2026-12-28 降回 advisory（仅保留 `G5-OBS-ROUTE-AUTH` 观测通道与 `route-auth-public.txt` 理由台账；原分诊记录见归档文件）；声明式路由表/assembly 薄包装结构改造只记账不施工，记 OPT-I-06
+- 分诊：部分成立 — 授权机制 fail-closed 已落地（admin 集中闸门 + 注入 Authorizer）；残余是无静态图核验 route→authz 边，字面量扫描不可靠（详见 [triage-02-implicit-invariants-structural.md#OPT-I-04](../Archive/opt-ledger-2026-12-25/triage-02-implicit-invariants-structural.md#OPT-I-04)）；2026-12-28 降回 advisory（仅保留 `G5-OBS-ROUTE-AUTH` 观测通道与 `guard-ledger.txt` 理由台账；原分诊记录见归档文件）；声明式路由表/assembly 薄包装结构改造只记账不施工，记 OPT-I-06
 
 ## OPT-I-05 · 注释/台账比对（已知缺口注释）
 - 现象：注释/台账比对口径下，已知缺口注释仅 3 文件 4 处；其余缺口尚无注释或台账登记，本条只记命中数，不逐文件取证。
@@ -40,6 +40,6 @@
 
 ## OPT-I-06 · 结构改造：声明式路由表 + assembly 薄包装（授权列为声明列，守卫从表派生）
 - 现象：路由注册散落在 assembly 各文件的 `out.Routes.Handle(...)` 与各 surface/http 的 `ServeHTTP` 的 switch / `r.URL.Path ==` / `HasPrefix` 分支；当前只能靠守卫静态推导 route→handler→授权原语可达性；公共路由与授权归属没有单一声明面。
-- 线索：2026-12-25 曾升硬判 `G5-ROUTE-AUTH`，2026-12-28 降回 advisory（仅保留 `G5-OBS-ROUTE-AUTH` 观测通道与 `route-auth-public.txt` 理由台账）；改造方向是声明式路由表把授权作为声明列（每条 route 声明 auth 策略 user/admin/public + 一行理由）、assembly 改薄包装不再手写 `Routes.Handle` 与逐条 authorize 闭包、守卫改从声明表派生（核声明列与实际 handler 授权一致）。
+- 线索：2026-12-25 曾升硬判 `G5-ROUTE-AUTH`，2026-12-28 降回 advisory（仅保留 `G5-OBS-ROUTE-AUTH` 观测通道与 `guard-ledger.txt` 理由台账）；改造方向是声明式路由表把授权作为声明列（每条 route 声明 auth 策略 user/admin/public + 一行理由）、assembly 改薄包装不再手写 `Routes.Handle` 与逐条 authorize 闭包、守卫改从声明表派生（核声明列与实际 handler 授权一致）。
 - 候选扫描方式：统计 assembly 路由注册点与各 surface/http ServeHTTP 分派分支，核每条 route 能否从声明表派生（当前无声明面）。
 - 状态：记账/待裁定

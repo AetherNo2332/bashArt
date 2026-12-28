@@ -3,8 +3,6 @@ package main
 import (
 	"go/ast"
 	"go/token"
-	"io/fs"
-	"path"
 	"strings"
 )
 
@@ -22,12 +20,11 @@ import (
 // passed to a helper, and metadata maps built outside the literal are out of
 // reach of this v1. Test files and api/contracttest scaffolding are excluded.
 //
-// Stock bare literals are frozen in scripts/arch/audit-vocab-legacy.txt (one
-// lane per field); any new bare literal is red.
+// Stock bare literals are frozen in the audit-vocab-legacy section of
+// scripts/arch/guard-ledger.txt (one lane per field); any new bare literal is red.
 
 const (
-	ruleAuditVocab       = "G5-AUDIT-VOCAB"
-	auditVocabLegacyFile = "scripts/arch/audit-vocab-legacy.txt"
+	ruleAuditVocab = "G5-AUDIT-VOCAB"
 
 	auditVocabFoundationDir = "foundation/audit"
 	auditVocabAPIDir        = "capability/audit/api"
@@ -51,19 +48,13 @@ const (
 // "<file> Metadata <key>" for a metadata map key.
 func g5AuditVocabLegacy(p *Project) map[string]bool {
 	out := map[string]bool{}
-	body, err := fs.ReadFile(p.FS, path.Join(p.Root, auditVocabLegacyFile))
-	if err != nil {
-		return out
-	}
-	for _, line := range strings.Split(string(body), "\n") {
+	for _, line := range readLedgerSection(p, "audit-vocab-legacy") {
 		if i := strings.IndexByte(line, '#'); i >= 0 {
 			line = line[:i]
 		}
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
+		if line = strings.TrimSpace(line); line != "" {
+			out[line] = true
 		}
-		out[line] = true
 	}
 	return out
 }

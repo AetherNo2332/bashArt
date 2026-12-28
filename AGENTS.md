@@ -67,7 +67,7 @@ bashArt greenfield 重写的**稳定判据摘要 + 指针**。真相源 `docs/de
 
 ## 6. 守卫：零 baseline，规则清单只从注册表派生
 - **规则 id / 判据唯一真源＝两张注册表**：`backend/scripts/arch/rule.go` 的 `rules()`（`go run ./scripts/arch --list-rules`）与 `web/scripts/guard.mjs` 的 `HARD_RULES` / `ADVISORY_RULES`；AGENTS.md、docs、注释、测试都不写第二份 id 清单。
-- **零 baseline**：无存量豁免；阈值只能显式 PR 修改并说明理由，否则登记债务（要素见 §10）。
+- **零 baseline**：无新增存量豁免；守卫所需的冻结清单与公共路由理由集中登记在 `backend/scripts/arch/guard-ledger.txt`（单一分节台账，只禁新增，随显式 PR 说明理由）；阈值只能显式 PR 修改并说明理由，否则登记债务（要素见 §10）。
 - **硬判 vs 观测**：硬判「写错即红、删掉即绿」并自带夹具（缺夹具即元测试红）；数量类只 observe / advisory，不产生 Finding、不改退出码（行数、符号数、文档体积、历史标记）。G1–G8、IO 名册、store 模板、错误卫生见 `backend/ARCHITECTURE.md`；前端守卫见 `frontend-greenfield-construction-standard-2026-12-14.md` §6。
 - 要点：feature 入口只许 `import "@/features/x"`；禁轮询（进度走 eventbus / SSE；`setInterval` / `refetchInterval` / `time.NewTicker|Tick|After|NewTimer|AfterFunc` 即红，仅 `capability/generation/polling/` 与本地 UI 时钟除外）；错误只返分类化错误（`%w` + `errors.Is`，禁字符串匹配）；改一域其余命中 0，`api/` 变更标「契约变更」。
 

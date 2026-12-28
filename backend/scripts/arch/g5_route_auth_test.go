@@ -178,11 +178,11 @@ func TestG5RouteAuth_LedgerClearsOnlyWithReason(t *testing.T) {
 	assertRouteAuthAdvisory(t, files, []string{"route:assembly/wire.go#/healthz"}, nil)
 
 	// A key without a reason clears nothing (fail-closed).
-	files["scripts/arch/route-auth-public.txt"] = "route:assembly/wire.go#/healthz\n"
+	files["scripts/arch/guard-ledger.txt"] = "# === LEDGER: route-auth-public ===\nroute:assembly/wire.go#/healthz\n"
 	assertRouteAuthAdvisory(t, files, []string{"route:assembly/wire.go#/healthz", "/healthz"}, nil)
 
 	// A key with a reason clears that public route from the observation.
-	files["scripts/arch/route-auth-public.txt"] = "route:assembly/wire.go#/healthz unauthenticated liveness probe returning static ok\n"
+	files["scripts/arch/guard-ledger.txt"] = "# === LEDGER: route-auth-public ===\nroute:assembly/wire.go#/healthz unauthenticated liveness probe returning static ok\n"
 	assertRouteAuthQuiet(t, files)
 }
 
@@ -384,7 +384,7 @@ func (h *Handler) simulate(w http.ResponseWriter, r *http.Request, actor string)
 		[]string{"Handler.simulate", "adminRequest"})
 
 	// Listing the inline public branch in the ledger clears the only candidate.
-	files["scripts/arch/route-auth-public.txt"] = "branch:modules/demo/surface/http#Handler.ServeHTTP GET /api/demo/public is a public demo read\n"
+	files["scripts/arch/guard-ledger.txt"] = "# === LEDGER: route-auth-public ===\nbranch:modules/demo/surface/http#Handler.ServeHTTP GET /api/demo/public is a public demo read\n"
 	assertRouteAuthQuiet(t, files)
 }
 

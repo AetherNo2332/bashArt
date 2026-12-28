@@ -6,8 +6,6 @@ import (
 	"go/ast"
 	"go/printer"
 	"go/token"
-	"io/fs"
-	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,7 +40,7 @@ import (
 //     reachability walk.
 //  3. Anything that reaches no authorization primitive is a candidate. A
 //     candidate is only cleared by one explicit entry in the public-route
-//     reason ledger (scripts/arch/route-auth-public.txt): key plus a one-line
+//     reason ledger (route-auth-public section of scripts/arch/guard-ledger.txt): key plus a one-line
 //     reason. Public routes are whitelisted one by one, never by guessing from
 //     a file name or a literal. A ledger entry without a reason is ignored
 //     (fail-closed), and a missing ledger clears nothing.
@@ -57,11 +55,11 @@ const (
 	ruleRouteAuth = "G5-ROUTE-AUTH"
 	obsRouteAuth  = "G5-OBS-ROUTE-AUTH"
 
-	// routeAuthPublicLedger is the observation de-noising ledger. One entry per
-	// line: `<key> <one-line reason>`. Keys:
+	// routeAuthPublicSection is the observation de-noising ledger section in
+	// guardLedgerFile. One entry per line: `<key> <one-line reason>`. Keys:
 	//   branch:<pkgRel>#<Type>.<Method>   one ServeHTTP dispatch target
 	//   route:<file>#<pattern>            one unroutable/whole-route registration
-	routeAuthPublicLedger = "scripts/arch/route-auth-public.txt"
+	routeAuthPublicSection = "route-auth-public"
 )
 
 // routeAuthPrimitiveNames are the authorization primitives a handler chain
@@ -154,15 +152,7 @@ type raResolver struct {
 // ignored.
 func loadRouteAuthPublicLedger(p *Project) map[string]string {
 	out := map[string]string{}
-	body, err := fs.ReadFile(p.FS, path.Join(p.Root, routeAuthPublicLedger))
-	if err != nil {
-		return out
-	}
-	for _, line := range strings.Split(string(body), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
+	for _, line := range readLedgerSection(p, routeAuthPublicSection) {
 		cut := strings.IndexAny(line, " \t")
 		if cut <= 0 {
 			continue

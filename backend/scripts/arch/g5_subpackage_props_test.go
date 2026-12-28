@@ -159,7 +159,7 @@ func TestG5GenMark_RedsOnUnmarkedGeneratedFileAndGoesGreenWhenMarked(t *testing.
 
 func TestG5PSAPIFreeze_RedsOnNewConsumerSurfaceAndGoesGreenWhenFrozen(t *testing.T) {
 	files := map[string]string{
-		"scripts/arch/policysettings-consumer-legacy.txt": "# stock freeze\ntype StockDTO # owner: identity; batch: B3\nconst KeyStock # owner: identity; batch: B3\n",
+		"scripts/arch/guard-ledger.txt": "# === LEDGER: policysettings-consumer-legacy ===\n# stock freeze\ntype StockDTO # owner: identity; batch: B3\nconst KeyStock # owner: identity; batch: B3\n",
 		"capability/policysettings/api/contract.go":       "package api\n\ntype Deps struct{}\ntype Store interface{}\ntype Values interface{}\ntype PolicysettingsSnapshot struct{}\ntype CredentialCodec interface{}\ntype KeySpec struct{}\ntype Setting struct{}\ntype KeyDescriptor struct{}\ntype StockDTO struct{}\n\nconst KeyStock = \"stock.key\"\nconst MaxSnapshotKeys = 64\n",
 	}
 	wantClean(t, runRule(t, "G5-PS-API-FREEZE", files))
@@ -180,7 +180,7 @@ func TestG5PSAPIFreeze_RedsOnNewConsumerSurfaceAndGoesGreenWhenFrozen(t *testing
 
 func psKeySourceFixture() map[string]string {
 	return map[string]string{
-		"scripts/arch/policysettings-key-legacy.txt": "# freeze\nbuiltin foreign.key # owner: foo; batch: B3\nliteral assembly/slice1.go storage.system # legacy\n",
+		"scripts/arch/guard-ledger.txt": "# === LEDGER: policysettings-key-legacy ===\n# freeze\nbuiltin foreign.key # owner: foo; batch: B3\nliteral assembly/slice1.go storage.system # legacy\n",
 		"capability/foo/api/policy.go":               "package api\n\nconst KeyFoo = \"foo.key\"\n",
 		"modules/bar/api/contract.go":                "package api\n\nconst SettingKeyBar = \"bar.key\"\n",
 		"assembly/specs.go":                          "package assembly\n\nimport (\n\tfooapi \"example.test/backend/capability/foo/api\"\n\tbarapi \"example.test/backend/modules/bar/api\"\n\tpolicysettingsapi \"example.test/backend/capability/policysettings/api\"\n)\n\nfunc specs() []policysettingsapi.KeySpec {\n\treturn []policysettingsapi.KeySpec{\n\t\t{Key: fooapi.KeyFoo},\n\t\t{Key: barapi.SettingKeyBar},\n\t}\n}\n",
@@ -207,7 +207,7 @@ func TestG5PSKeySource_RedsOnUnresolvedOrDuplicateKeyAndGoesGreenWhenSingle(t *t
 
 	// A new foreign built-in key is red until frozen.
 	files = psKeySourceFixture()
-	files["scripts/arch/policysettings-key-legacy.txt"] = "# freeze\n"
+	files["scripts/arch/guard-ledger.txt"] = "# === LEDGER: policysettings-key-legacy ===\n# freeze\n"
 	got = runRule(t, "G5-PS-KEY-SOURCE", files)
 	wantFinding(t, got, "foreign.key")
 	wantFinding(t, got, "owned by")
@@ -256,7 +256,7 @@ func TestG5PSKeySource_RedsOnAssemblyBareKeyLiteralAnywhere(t *testing.T) {
 
 	// Freezing the stock literal keeps it green: the ledger lane is the only
 	// exception and it only shrinks.
-	files["scripts/arch/policysettings-key-legacy.txt"] += "literal assembly/consumer.go bar.key # legacy\n"
+	files["scripts/arch/guard-ledger.txt"] += "literal assembly/consumer.go bar.key # legacy\n"
 	wantClean(t, runRule(t, "G5-PS-KEY-SOURCE", files))
 }
 
@@ -279,7 +279,7 @@ func TestG5PSKeySource_ScansCmdRootAndPolicysettingsSelf(t *testing.T) {
 	// Freezing the stock cmd literal in the ledger lane keeps it green.
 	files = psKeySourceFixture()
 	files["cmd/server/main.go"] = "package main\n\nconst x = \"foo.key\"\n"
-	files["scripts/arch/policysettings-key-legacy.txt"] += "literal cmd/server/main.go foo.key # legacy\n"
+	files["scripts/arch/guard-ledger.txt"] += "literal cmd/server/main.go foo.key # legacy\n"
 	wantClean(t, runRule(t, "G5-PS-KEY-SOURCE", files))
 
 	// The policysettings self package is scanned: a bare foreign key literal
@@ -304,7 +304,7 @@ func hasFindingPath(got []Finding, path string) bool {
 
 func TestG5PSRuntimeFreeze_RedsOnNewReferenceAndGoesGreenWhenFrozen(t *testing.T) {
 	files := map[string]string{
-		"scripts/arch/runtime-policy-allowlist.txt": "capability/policysettings/module.go\n",
+		"scripts/arch/guard-ledger.txt": "# === LEDGER: runtime-policy-allowlist ===\ncapability/policysettings/module.go\n",
 		"capability/policysettings/module.go":       "package policysettings\n\nfunc RuntimePolicy() {}\n",
 		"assembly/workbench.go":                     "package assembly\n\nfunc timeout() { _ = RuntimePolicyView{} }\n",
 	}
@@ -351,11 +351,11 @@ func key() string { return fooapi.KeyFoo }
 	}
 
 	// Freezing the pair goes green.
-	files["scripts/arch/policysettings-consumers.txt"] = "# freeze\nfoo.enabled capability/consumer\n"
+	files["scripts/arch/guard-ledger.txt"] = "# === LEDGER: policysettings-consumers ===\n# freeze\nfoo.enabled capability/consumer\n"
 	wantClean(t, runRule(t, "G5-PS-CONSUMER-INDEX", files))
 
 	// A ledger line no code backs is stale: the ledger may not keep dead rows.
-	files["scripts/arch/policysettings-consumers.txt"] = "# freeze\nfoo.enabled capability/consumer\nfoo.enabled capability/ghost\n"
+	files["scripts/arch/guard-ledger.txt"] = "# === LEDGER: policysettings-consumers ===\n# freeze\nfoo.enabled capability/consumer\nfoo.enabled capability/ghost\n"
 	got = runRule(t, "G5-PS-CONSUMER-INDEX", files)
 	wantFinding(t, got, "stale consumer")
 	wantFinding(t, got, `"capability/ghost"`)
@@ -424,7 +424,8 @@ func write() auditmodel.Entry {
 	wantFinding(t, got, "channel")
 
 	// Freezing the stock literals in the ledger goes green again.
-	files["scripts/arch/audit-vocab-legacy.txt"] = `# stock
+	files["scripts/arch/guard-ledger.txt"] = `# === LEDGER: audit-vocab-legacy ===
+# stock
 capability/foo/thing/thing.go Action foo.create
 capability/foo/thing/thing.go TargetType foo
 capability/foo/thing/thing.go Metadata channel
