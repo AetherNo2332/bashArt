@@ -47,7 +47,18 @@ func (f *fakePorts) SendTestEmail(_ context.Context, actorID, recipient string) 
 
 func (f *fakePorts) EmailLogs(_ context.Context, query api.EmailLogQuery) (api.EmailLogPage, error) {
 	f.lastQuery = query
-	return f.logs, f.logsErr
+	if query.Purpose == "" || f.logs.Logs == nil {
+		return f.logs, f.logsErr
+	}
+	filtered := f.logs
+	filtered.Logs = make([]api.EmailLog, 0)
+	for _, row := range f.logs.Logs {
+		if row.Purpose == query.Purpose {
+			filtered.Logs = append(filtered.Logs, row)
+		}
+	}
+	filtered.Total = int64(len(filtered.Logs))
+	return filtered, f.logsErr
 }
 
 func denyAdmin(context.Context, *http.Request) (string, error) { return "", errors.New("forbidden") }
@@ -318,6 +329,20 @@ func TestListLogs_RejectsUnknownPurpose(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", rec.Code)
 	}
+	var envelope struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("decode error envelope: %v", err)
+	}
+	if envelope.Code != "mail.query" {
+		t.Fatalf("code = %q, want mail.query", envelope.Code)
+	}
+	wantMsg := "purpose must be one of login, change_email, reset_password, verify_email, test, email_changed, consumption_report"
+	if envelope.Message != wantMsg {
+		t.Fatalf("message = %q, want %q", envelope.Message, wantMsg)
+	}
 }
 
 func TestListLogs_AcceptsKnownPurposeAndStatus(t *testing.T) {
@@ -334,6 +359,74 @@ func TestListLogs_AcceptsKnownPurposeAndStatus(t *testing.T) {
 	}
 	if ports.lastQuery.Status != api.StatusSent {
 		t.Fatalf("query status = %q, want %q", ports.lastQuery.Status, api.StatusSent)
+	}
+}
+
+func TestListLogs_AcceptsEmailChangedPurpose(t *testing.T) {
+	ports := &fakePorts{logs: api.EmailLogPage{
+		Logs: []api.EmailLog{
+			{ID: "log-changed", Purpose: api.PurposeEmailChanged, Status: api.StatusSent},
+			{ID: "log-login", Purpose: api.PurposeLogin, Status: api.StatusSent},
+		},
+		Total: 2, Page: 1, PageSize: 20,
+	}}
+	handler := newHandler(t, ports)
+	req := httptest.NewRequest(http.MethodGet, "/admin/email-logs?purpose=email_changed", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s, want 200", rec.Code, rec.Body.String())
+	}
+	if ports.lastQuery.Purpose != api.PurposeEmailChanged {
+		t.Fatalf("query purpose = %q, want %q", ports.lastQuery.Purpose, api.PurposeEmailChanged)
+	}
+	var body struct {
+		Logs []struct {
+			ID      string `json:"id"`
+			Purpose string `json:"purpose"`
+		} `json:"logs"`
+		Total int64 `json:"total"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if body.Total != 1 || len(body.Logs) != 1 || body.Logs[0].ID != "log-changed" ||
+		body.Logs[0].Purpose != api.PurposeEmailChanged {
+		t.Fatalf("filtered logs = %+v, want only email_changed row", body)
+	}
+}
+
+func TestListLogs_AcceptsConsumptionReportPurpose(t *testing.T) {
+	ports := &fakePorts{logs: api.EmailLogPage{
+		Logs: []api.EmailLog{
+			{ID: "log-report", Purpose: api.PurposeConsumptionReport, Status: api.StatusSent},
+			{ID: "log-login", Purpose: api.PurposeLogin, Status: api.StatusSent},
+		},
+		Total: 2, Page: 1, PageSize: 20,
+	}}
+	handler := newHandler(t, ports)
+	req := httptest.NewRequest(http.MethodGet, "/admin/email-logs?purpose=consumption_report", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s, want 200", rec.Code, rec.Body.String())
+	}
+	if ports.lastQuery.Purpose != api.PurposeConsumptionReport {
+		t.Fatalf("query purpose = %q, want %q", ports.lastQuery.Purpose, api.PurposeConsumptionReport)
+	}
+	var body struct {
+		Logs []struct {
+			ID      string `json:"id"`
+			Purpose string `json:"purpose"`
+		} `json:"logs"`
+		Total int64 `json:"total"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if body.Total != 1 || len(body.Logs) != 1 || body.Logs[0].ID != "log-report" ||
+		body.Logs[0].Purpose != api.PurposeConsumptionReport {
+		t.Fatalf("filtered logs = %+v, want only consumption_report row", body)
 	}
 }
 

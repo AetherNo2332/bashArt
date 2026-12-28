@@ -15,7 +15,7 @@ import { StorageQuotaPolicyPane } from '../storage-quota-policy-pane'
 import { TaskPolicyPane } from '../task-policy-pane'
 
 /**
- * F 组「系统设置」单入口工作区：左侧按四个子域列出 16 个设置项，右侧渲染选中项面板。
+ * F 组「系统设置」单入口工作区：左侧按四个子域列出 15 个设置项，右侧渲染选中项面板。
  *
  * 采用 master-detail 而非弹窗嵌套：专有面板内部已有自己的对话框（规则预览、草稿自检等），
  * 塞进 Dialog 会形成弹窗叠弹窗。每个需要取数的条目由固定映射的独立子组件调用
@@ -28,7 +28,6 @@ type SettingId =
   | 'drawing-engine'
   | 'features'
   | 'access'
-  | 'email'
   | 'task-policy'
   | 'identity-policy'
   | 'assets-policy'
@@ -71,7 +70,6 @@ const SETTING_PANES: Readonly<Record<SettingId, SettingPane>> = {
   'drawing-engine': formPane('drawing-engine'),
   features: formPane('features'),
   access: formPane('access'),
-  email: formPane('email'),
   'task-policy': ({ ports }) => <TaskPolicyPane ports={ports} />,
   'identity-policy': ({ ports }) => <IdentityPolicyPane ports={ports} />,
   'assets-policy': ({ ports }) => <AssetsPolicyPane ports={ports} />,
@@ -91,7 +89,7 @@ const SETTINGS_GROUPS: readonly {
 }[] = [
   {
     titleKey: 'admin.config.appearance.title',
-    items: ['appearance', 'drawing-engine', 'features', 'access', 'email'],
+    items: ['appearance', 'drawing-engine', 'features', 'access'],
   },
   {
     titleKey: 'admin.taskPolicy.section.scalars',

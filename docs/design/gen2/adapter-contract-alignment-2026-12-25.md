@@ -613,3 +613,32 @@
 - **本批落档 / 集成面**：D1–D5 由 L-CHANNEL-BACKEND 落代码与生成物，L-FRONTEND-FOLLOW 串行跟随；`H-INTEG-07` 已完成（13 个 policy 相关文件遗留注释口径清零并销项，守卫侧不动）；移交状态只在 `admin-handoff-2026-12-24.md` 更新，本条为索引不记状态。
 - **2026-12-26 数据库列补充许可**：为运行性能与查询效率，允许在必要且有明确查询场景/收益依据时新增数据库列与索引；新增列须归唯一 owner、迁移按域前缀、SQLite/PostgreSQL 双目标验证，含默认值/回填/回滚或兼容方案，并同步契约 DTO/生成物；派生或冗余列须注明来源、更新点与一致性校验，禁止第二写者。该许可只解锁新增必要列/索引，不等于恢复老项目表结构、不复活已裁定删除/冻结/排除字段（含 H-CHANNEL-23 三列、外观排除项、call-log 请求/响应正文明文列等），也不预建无消费字段。**可用于**：D-5 对账互斥/失败态列与索引；商品营销字段列（先字段集合裁决）；登录日志详情/source 所需可索引列（R3 仍纯前端抽屉，不新增单条后端路由）；H-CHANNEL-23 前置② `storage_locations` 可读 `bucket` 列；feedback `environment` 字段化/附件引用计数列；H-CHANNEL-18 必要统计辅助列或索引（仍不建 analytics 包）。**2026-12-26 列口径修订**：后续口径已把增列理由扩展为含数据结构化 / 状态建模 / 演进 / 跨模块解耦；领域模型明确时可按下一段前瞻设计结构化列，不再以「当前无消费」一刀切否决；无 owner / 无业务语义凑数列仍禁止。
 - **数据模型与模块解耦口径（2026-12-26 补充）**：增列不只为了运行性能/查询效率，也可以是为了数据结构化、体系化和未来功能演进；数据模型设计要贴近并体现不同业务模块的解耦。新增列的合法理由包括：①性能/查询效率；②领域数据结构化与状态建模；③未来功能演进扩展点；④跨模块解耦（以 ID/业务键/事件快照隔离，而非跨域 join/FK/双写）。边界：每列归唯一 owner；核心事实/状态/类别/用途/来源/版本/租约/失败信息用强类型列/命名枚举/索引，可查询字段不塞进无约束 JSON；JSON 仅用于不可查询的非核心快照且必须在领域层解析，`api/` 不出 `*JSON string`；跨域只存 ID/业务键或本域事件时刻快照，快照注明来源与语义、不当作别域当前真源；不建跨域外键、不直读别域表、不出现第二写者；派生/读模型列注明更新点与校验方式。允许在领域模型概念明确时前瞻性设计结构化列（owner/语义/迁移/DTO/演进路径清楚），不再以“当前无消费”一刀切否决；但禁止无业务语义的凑数列、宽表堆字段、复活已裁定删除/冻结/排除字段（H-CHANNEL-23 三列、call-log 正文明文列、外观排除项等）。新增列仍须：迁移按域前缀、SQLite/PostgreSQL 双目标、默认值/回填/回滚或兼容方案、DTO 读写分型与生成物同步。
+
+## 12. 邮件域管理面收拢裁决与落地（2026-12-28）
+
+> 对应老仓 `/admin/settings/email`、`/admin/email-logs`、`/auth/notification-settings` 与 `profile-pane` 消费日报订阅；本轮按「归属 + 字段集合」裁决并落地管理面收拢，R-04 ④ 中模板 HTML / 订阅日报仍按 §11.3「后续批次」不预建假开关。
+
+### 12.1 归属裁决（唯一 owner，不建第二真源）
+
+| 设置面 / 能力 | owner | 裁决与证据 |
+| --- | --- | --- |
+| SMTP 配置读写、测试发信、投递日志与 24h 统计、90 天清理 | `capability/mail` | 已有 `mail_config` / `email_logs`（`00054_mail.sql`、`00070_mail.sql`）、`surface/http` 四端点与 `api.Mail` 六方法；用途闭合集本轮补 `email_changed` / `consumption_report` 至 7 类（对齐旧仓 `auth/email.go:449-455`），生成物字节不变 |
+| 注册邮箱域名白名单 `email_domain_whitelist` | `capability/mail`（存储仍在 `policysettings` KV） | `guard-ledger.txt` 已登记 owner=mail；后台读写从 F 组 `access` 表单迁至 M 组 `mail-domains` 页面，单写入口 + revision CAS；mail 投递准入仍经装配闭包只读该键 |
+| 注册/验证码门禁与限流：`sms_email_registration` / `require_email_on_register` / `verification_code_enabled` / `email_code_per_hour` / `login_ip_per_ten_minutes`、用户 `email` / `email_verified_at` / 换邮箱流程 | `capability/identity` | 语义为身份准入与凭据绑定，不是邮件投递；mail 不接管，前端不迁出 `access` / `identity-policy` / `profile` |
+| 邮件模板 HTML、用户邮件订阅 `user_notification_settings`、消费日报调度 | 待立项（mail + 业务侧） | R-04 ④ 已裁定订阅日报另立项；无日报消费链路时 account 通知开关维持 disabled 外壳，不造假写回执 |
+| 登录日志 `method=email`、反馈联系邮箱、订单邮箱、公告图片投递边 | 原 owner | 只读引用或已裁定不做（R-04 ⑦ 维持 D-4 URL 模型）；不并入 mail |
+
+### 12.2 后台路由收拢
+
+导航分组新增 `'M' admin.group.mail`（邮件服务），`ADMIN_CONFIGS` 以三个真实子路由构成邮件二级目录，取代原 `/admin/email-logs` 与 SettingsCenter 内嵌 `email`：
+
+| 前端路由（声明 id） | 承接旧页面 | 后端端点（不变） | 声明/接线要点 |
+| --- | --- | --- | --- |
+| `/admin/mail/settings`（`mail-settings`） | `/admin/settings/email` | `GET/PATCH /admin/settings/email`、`POST /admin/settings/email/test` | `getEmailConfig` 端口；密码改 `kind: 'password'`（不参与 dirty、不回显、留空保留凭证）；save + test 动作 |
+| `/admin/mail/domains`（`mail-domains`） | `/admin/settings/email` 的域名白名单段 | `GET/PUT /admin/settings/email_domain_whitelist`（policysettings CAS） | `policyKey: 'email_domain_whitelist'`；`readMailDomains`/`saveMailDomains` 在装配层做数组↔逗号草稿映射，不新增 `mapperFor` key 分支 |
+| `/admin/mail/logs`（`mail-logs`） | `/admin/email-logs` | `GET /admin/email-logs` | `listEmailLogs` 接查询对象（keyword/status/page/pageSize），`ConfigList` 声明式筛选条 + `last_24h` 三态计数与失败告警提示 |
+
+### 12.3 验收与遗留
+
+- 验收：`go build ./...`、`go test -count=1 ./capability/mail/...`、`go run ./scripts/arch --quiet`（0 findings）、前端 `bun run verify`（i18n:check 4701 keys × 2 / typecheck / 2416 pass / build / guard / size）全绿。
+- 遗留：D2 测试信限流仍单实例、D4/D5 传输阶段埋点、D6 模板 HTML、D7 用户订阅与消费日报、D8 白名单页面收拢已销；后端 HTTP 路径保持 `/admin/settings/email` 与 `/admin/email-logs`，不为前端目录重组另造一套端点。

@@ -47,6 +47,13 @@ const CHANNEL_MODEL_ROW_INTENTS: readonly AdminActionIntent[] = [
 /** 分页档位（固定 20 / 50 / 100；与渠道工作区分页一致）。 */
 const PAGE_SIZES = ['20', '50', '100'] as const
 
+/** 邮件日志统计概览项：静态映射文案 key，禁止模板串拼接（G9）。 */
+const MAIL_LOG_STAT_ITEMS = [
+  { key: 'sent', labelKey: 'admin.mail.stats.sent' },
+  { key: 'failed', labelKey: 'admin.mail.stats.failed' },
+  { key: 'skipped', labelKey: 'admin.mail.stats.skipped' },
+] as const
+
 function cellValue(row: AdminRow, columnKey: string): AdminRow[string] {
   return row[columnKey] ?? null
 }
@@ -137,6 +144,13 @@ export function ConfigList(props: {
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
   const currentPage = Math.min(page, pageCount)
   const hasPager = props.data.setPage !== undefined && total > 0
+
+  // 统计快照（邮件日志 last_24h）：只在有键且至少一项 > 0 时展示，零值不刷屏。
+  const stats = props.config.port === 'listEmailLogs' ? props.data.stats : undefined
+  const hasStats =
+    stats !== undefined &&
+    Object.keys(stats).length > 0 &&
+    Object.values(stats).some((value) => value > 0)
 
   const toolbarActions = (props.config.actions ?? []).map((action) => {
     const disabled = actionDisabled(action, unavailable)
@@ -229,6 +243,20 @@ export function ConfigList(props: {
 
   return (
     <div className="flex flex-col gap-3">
+      {hasStats && stats ? (
+        <div className="flex flex-wrap items-center gap-3">
+          {MAIL_LOG_STAT_ITEMS.map((item) => (
+            <span key={item.key} className="text-caption text-muted">
+              {t(item.labelKey as MessageKey)}{' '}
+              <span className="tabular-nums font-semibold text-fg">{stats[item.key] ?? 0}</span>
+            </span>
+          ))}
+        </div>
+      ) : null}
+      {hasStats && stats && (stats.failed ?? 0) > 0 ? (
+        <Notice tone="warning">{t('admin.mail.logs.failureAlert')}</Notice>
+      ) : null}
+
       {hasFilterBar ? (
         <div className="flex flex-wrap items-center gap-2">
           {declaredFilters.map((filter) => {

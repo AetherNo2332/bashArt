@@ -25,16 +25,21 @@ const (
 	StatusSkipped = "skipped"
 )
 
-// Delivery purpose vocabulary recorded on a log row. The verification-code
-// message kinds are the closed set owned by foundation/verification, aliased
-// here so the mail contract names the full set it can record; PurposeTest is
-// the admin test mail owned by this capability.
+// Delivery purpose vocabulary recorded on a log row. The first four are the
+// verification-code message kinds owned by foundation/verification (the closed
+// identity set), aliased here so the mail contract names the full set it can
+// record; PurposeTest is the admin test mail owned by this capability,
+// PurposeEmailChanged is the change-email notification and
+// PurposeConsumptionReport is the daily consumption report. Together these
+// seven values form the closed delivery-purpose vocabulary.
 const (
-	PurposeLogin         = vf.PurposeLogin
-	PurposeChangeEmail   = vf.PurposeChangeEmail
-	PurposeResetPassword = vf.PurposeResetPassword
-	PurposeVerifyEmail   = vf.PurposeVerifyEmail
-	PurposeTest          = "test"
+	PurposeLogin             = vf.PurposeLogin
+	PurposeChangeEmail       = vf.PurposeChangeEmail
+	PurposeResetPassword     = vf.PurposeResetPassword
+	PurposeVerifyEmail       = vf.PurposeVerifyEmail
+	PurposeTest              = "test"
+	PurposeEmailChanged      = "email_changed"
+	PurposeConsumptionReport = "consumption_report"
 )
 
 // EmailLog is one row of the delivery log. Status is one of StatusSent /

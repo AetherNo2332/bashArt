@@ -6,6 +6,7 @@ import type { AdminAnnouncementQuery, AdminBannerQuery } from '../model/axes/ann
 import type {
   AdminConfig,
   AdminDataStatus,
+  AdminEmailLogQuery,
   AdminListPage,
   AdminLoginLogQuery,
   AdminPaymentOrderQuery,
@@ -34,6 +35,8 @@ export interface AdminConfigData {
   pageSize?: number
   /** 当前筛选条件（域草稿键 → 值；空值不下发由适配层裁决）。 */
   filters?: Record<string, string>
+  /** 能力包回传的统计快照（如邮件日志 last_24h 计数）。 */
+  stats?: Record<string, number>
   reload?: () => void
   setPage?: (page: number) => void
   setPageSize?: (size: number) => void
@@ -79,6 +82,8 @@ async function invokeList(
       return ports.listUsers({ page, pageSize, ...filters } as AdminUserQuery)
     case 'listLoginLogs':
       return ports.listLoginLogs({ page, pageSize, ...filters } as AdminLoginLogQuery)
+    case 'listEmailLogs':
+      return ports.listEmailLogs({ page, pageSize, ...filters } as AdminEmailLogQuery)
     case 'listPayments':
       return ports.listPayments({ page, pageSize, ...filters } as AdminPaymentOrderQuery)
     case 'listPaymentReconciliations':
@@ -112,7 +117,7 @@ async function invokePort(
   switch (config.port) {
     case 'getPolicySetting':
       if (config.kind === 'settings-center') {
-        // 设置中心外壳不统一取数：16 项设置各由工作区内的独立面板按需加载。
+        // 设置中心外壳不统一取数：15 项设置各由工作区内的独立面板按需加载。
         return { kind: 'record', row: null }
       }
       return { kind: 'record', row: await ports.getPolicySetting(config.policyKey ?? config.id) }
@@ -220,6 +225,7 @@ export function useAdminConfigData(
           total: result.page?.total ?? 0,
           pageSize,
           filters,
+          stats: result.page?.stats,
         })
         return
       }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { ADMIN_CONFIGS, EMBEDDED_CONFIGS } from './registry'
-import { GROUP_IDS } from './groups'
+import { GROUP_IDS, GROUPS } from './groups'
 import { allGroupsKnown, configById, configsByGroup, routeTemplatesUnique } from '../route'
 import type { GapId } from '../types'
 
@@ -9,7 +9,7 @@ describe('admin 配置对象注册表', () => {
     expect(routeTemplatesUnique()).toBe(true)
   })
 
-  test('每条配置对象的组都在已登记分组内（A–H 不含已退役 E）', () => {
+  test('每条配置对象的组都在已登记分组内（A–H 不含已退役 E，另含 M 邮件服务）', () => {
     expect(allGroupsKnown()).toBe(true)
   })
 
@@ -110,7 +110,9 @@ describe('admin 配置对象注册表', () => {
       'users',
       'user-groups',
       'login-logs',
-      'email-logs',
+      'mail-settings',
+      'mail-domains',
+      'mail-logs',
       'channels',
       'payments',
       'payment-reconciliations',
@@ -122,7 +124,6 @@ describe('admin 配置对象注册表', () => {
       'drawing-engine',
       'features',
       'access',
-      'email',
       'storage',
       'storage-access',
       'response-interception',
@@ -346,8 +347,8 @@ describe('admin 配置对象注册表', () => {
     expect(config?.gapLabelKey).toBeUndefined()
   })
 
-  test('email-logs 列声明含投递阶段 / 耗时 / SMTP 主机', () => {
-    const config = configById('email-logs')
+  test('mail-logs 列声明含投递阶段 / 耗时 / SMTP 主机', () => {
+    const config = configById('mail-logs')
     expect(config?.columns?.map((column) => column.key)).toEqual([
       'recipient',
       'kind',
@@ -546,7 +547,7 @@ describe('admin 配置对象注册表', () => {
     expect(routes).not.toContain('/admin/model-defaults')
   })
 
-  test('C 组支付五视图与 F 组 16 项设置收敛为工作区内嵌声明，系统性能独立路由', () => {
+  test('C 组支付五视图与 F 组 15 项设置收敛为工作区内嵌声明，系统性能独立路由', () => {
     // 锁的是数据事实而非行为：注册表条目集合变化只更新期望值。
     expect(configsByGroup('C').map((config) => config.id)).toEqual([
       'payments',
@@ -557,8 +558,8 @@ describe('admin 配置对象注册表', () => {
     ])
     expect(configsByGroup('F').map((config) => config.id)).toEqual(['settings'])
     expect(configById('settings')?.route).toBe('/admin/settings')
-    expect(ADMIN_CONFIGS).toHaveLength(24)
-    expect(EMBEDDED_CONFIGS).toHaveLength(20)
+    expect(ADMIN_CONFIGS).toHaveLength(26)
+    expect(EMBEDDED_CONFIGS).toHaveLength(19)
     expect(EMBEDDED_CONFIGS.every((config) => config.route === undefined)).toBe(true)
     const routes = ADMIN_CONFIGS.map((config) => config.route)
     expect(routes.filter((route) => route === '/admin/system-performance')).toHaveLength(1)
@@ -571,8 +572,87 @@ describe('admin 配置对象注册表', () => {
       '/admin/settings/features',
       '/admin/settings/storage-quota',
       '/admin/settings/system-performance',
+      '/admin/email-logs',
     ]) {
       expect(routes).not.toContain(oldRoute)
     }
+  })
+
+  test('M 组邮件服务独立成组，三条二级路由按邮件设置 / 域名白名单 / 邮件日志排列', () => {
+    expect(GROUP_IDS).toContain('M')
+    expect(GROUPS.find((group) => group.id === 'M')).toEqual({
+      id: 'M',
+      labelKey: 'admin.group.mail',
+      descriptionKey: 'admin.group.mail.desc',
+    })
+    expect(configsByGroup('M').map((config) => config.id)).toEqual([
+      'mail-settings',
+      'mail-domains',
+      'mail-logs',
+    ])
+    expect(configsByGroup('M').map((config) => config.route)).toEqual([
+      '/admin/mail/settings',
+      '/admin/mail/domains',
+      '/admin/mail/logs',
+    ])
+    expect(configById('email')).toBeUndefined()
+    expect(configById('email-logs')).toBeUndefined()
+    expect(configById('access')?.fields?.some((field) => field.key === 'allowedDomains')).toBe(false)
+  })
+
+  test('mail-settings / mail-domains / mail-logs 声明锁定邮件读写与筛选契约', () => {
+    const settings = configById('mail-settings')
+    expect(settings?.group).toBe('M')
+    expect(settings?.kind).toBe('form')
+    expect(settings?.port).toBe('getEmailConfig')
+    expect(settings?.actions).toEqual([
+      { key: 'save', labelKey: 'admin.common.save', variant: 'default' },
+      { key: 'test', labelKey: 'admin.action.testMail', variant: 'outline', intent: 'sendTestEmail' },
+    ])
+    expect(settings?.fields?.find((field) => field.key === 'password')?.kind).toBe('password')
+
+    const domains = configById('mail-domains')
+    expect(domains?.group).toBe('M')
+    expect(domains?.kind).toBe('form')
+    expect(domains?.port).toBe('getPolicySetting')
+    expect(domains?.policyKey).toBe('email_domain_whitelist')
+    expect(domains?.fields).toEqual([
+      {
+        key: 'allowedDomains',
+        labelKey: 'admin.field.allowedDomains',
+        kind: 'text',
+        policyKey: 'email_domain_whitelist',
+        placeholderKey: 'admin.field.allowedDomains.placeholder',
+        hintKey: 'admin.field.allowedDomains.hint',
+      },
+    ])
+    expect(domains?.actions).toEqual([
+      { key: 'save', labelKey: 'admin.common.save', variant: 'default' },
+    ])
+
+    const logs = configById('mail-logs')
+    expect(logs?.group).toBe('M')
+    expect(logs?.kind).toBe('list')
+    expect(logs?.port).toBe('listEmailLogs')
+    expect(logs?.defaultPageSize).toBe(20)
+    expect(logs?.filters?.map((filter) => filter.key)).toEqual(['keyword', 'status'])
+    expect(logs?.filters?.[0]).toEqual({
+      key: 'keyword',
+      labelKey: 'admin.column.keyword',
+      kind: 'text',
+      paramKey: 'keyword',
+      placeholderKey: 'admin.column.keyword',
+    })
+    expect(logs?.filters?.[1]).toEqual({
+      key: 'status',
+      labelKey: 'admin.column.status',
+      kind: 'select',
+      paramKey: 'status',
+      options: [
+        { value: 'sent', labelKey: 'admin.mail.stats.sent' },
+        { value: 'failed', labelKey: 'admin.mail.stats.failed' },
+        { value: 'skipped', labelKey: 'admin.mail.stats.skipped' },
+      ],
+    })
   })
 })

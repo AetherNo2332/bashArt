@@ -357,7 +357,6 @@ const ACCESS_KEYS = [
   'agreement_content',
   'linuxdo_enabled',
   'linuxdo_oauth',
-  'email_domain_whitelist',
 ] as const
 
 /** 每键真实 revision 的内部映射行键；不进表单草稿字段，写轴按它传 expectedRevision。 */
@@ -454,9 +453,7 @@ async function readAccess(policySettings: PolicySettingsAdminPort): Promise<Admi
   const agreementContent = byKey.get('agreement_content')
   const linuxdoEnabled = byKey.get('linuxdo_enabled')
   const linuxdoConfig = byKey.get('linuxdo_oauth')
-  const domains = byKey.get('email_domain_whitelist')
   const cfg = valueObject(linuxdoConfig?.value)
-  const domainList = Array.isArray(domains?.value) ? domains.value : []
   return {
     registrationEnabled: asBoolean(registration?.value),
     requireEmail: asBoolean(requireEmail?.value),
@@ -479,7 +476,6 @@ async function readAccess(policySettings: PolicySettingsAdminPort): Promise<Admi
     linuxdoDisplayNameField: asString(cfg.display_name_field),
     linuxdoEmailField: asString(cfg.email_field),
     linuxdoAvatarField: asString(cfg.avatar_field),
-    allowedDomains: domainList.map(asString).filter(Boolean).join(', '),
     [POLICY_REVISION_MAP_KEY]: revisionByKey,
   }
 }
@@ -514,11 +510,6 @@ async function saveAccess(
     if (value) linuxdoConfig[field] = value
   }
 
-  const domainWhitelist = asString(draft.allowedDomains)
-    .split(',')
-    .map((part) => part.trim())
-    .filter(Boolean)
-
   const writes: Array<[string, unknown]> = [
     ['sms_email_registration', asBoolean(draft.registrationEnabled)],
     ['require_email_on_register', asBoolean(draft.requireEmail)],
@@ -527,11 +518,10 @@ async function saveAccess(
     ['agreement_title', asString(draft.agreementTitle)],
     ['agreement_content', asString(draft.agreementContent)],
     ['linuxdo_enabled', asBoolean(draft.linuxdoEnabled)],
-    ['email_domain_whitelist', domainWhitelist],
   ]
   if (Object.keys(linuxdoConfig).length > 0) {
-    // 保持 linuxdo_oauth 在 linuxdo_enabled 之后、白名单之前的既有写入顺序。
-    writes.splice(writes.length - 1, 0, ['linuxdo_oauth', linuxdoConfig])
+    // linuxdo_oauth 在 linuxdo_enabled 之后追加到末尾写入。
+    writes.push(['linuxdo_oauth', linuxdoConfig])
   }
 
   const storedRevisions: number[] = []
@@ -620,6 +610,44 @@ async function saveReferralSettings(
     ok: true,
     key: REFERRAL_SETTINGS_SCOPE,
     revision: storedRevisions.length > 0 ? Math.max(...storedRevisions) : null,
+  }
+}
+
+// ── 注册域名准入（mail 能力包；存储真源仍为 policysettings 的 email_domain_whitelist 键） ──
+
+/** 注册允许域名读取：数组值拼为逗号分隔草稿行，并回带真实 revision；缺行返回 null。 */
+async function readMailDomains(
+  policySettings: PolicySettingsAdminPort,
+): Promise<AdminRow | PolicySettingUnavailable> {
+  const setting = await policySettings.get('email_domain_whitelist')
+  if (setting === null) return null
+  const domainList = Array.isArray(setting.value) ? setting.value : []
+  return {
+    allowedDomains: domainList.map(asString).filter(Boolean).join(', '),
+    revision: setting.revision,
+  }
+}
+
+/** 注册允许域名保存：逗号分隔草稿拆为数组，按 expectedRevision 做 CAS 并返回存储 revision。 */
+async function saveMailDomains(
+  policySettings: PolicySettingsAdminPort,
+  draft: AdminRow,
+  expectedRevision?: number,
+): Promise<AdminWriteResult> {
+  const domains = asString(draft.allowedDomains)
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)
+  try {
+    const stored = await policySettings.set('email_domain_whitelist', domains, expectedRevision)
+    return { ok: true, key: stored.key, revision: stored.revision }
+  } catch (err) {
+    const classified = err as Partial<PolicySettingsError>
+    return {
+      ok: false,
+      kind: typeof classified.kind === 'string' ? classified.kind : 'unknown',
+      message: typeof classified.message === 'string' ? classified.message : '',
+    }
   }
 }
 
@@ -3128,6 +3156,7 @@ export function createAdminCapabilityPorts(
   const axisPolicySetting: PolicySettingPorts = {
     async getPolicySetting(scope: string): Promise<AdminRow | PolicySettingUnavailable> {
       if (scope === 'access') return readAccess(policySettings)
+      if (scope === 'email_domain_whitelist') return readMailDomains(policySettings)
       if (scope === REFERRAL_SETTINGS_SCOPE) return readReferralSettings(policySettings)
       const setting = await policySettings.get(scope)
       if (setting === null) return null
@@ -3146,6 +3175,10 @@ export function createAdminCapabilityPorts(
         const expectedByKey =
           typeof expectedRevision === 'object' && expectedRevision !== null ? expectedRevision : undefined
         return saveAccess(policySettings, draft, expectedByKey)
+      }
+      if (scope === 'email_domain_whitelist') {
+        const expected = typeof expectedRevision === 'number' ? expectedRevision : undefined
+        return saveMailDomains(policySettings, draft, expected)
       }
       if (scope === REFERRAL_SETTINGS_SCOPE) {
         const expectedByKey =

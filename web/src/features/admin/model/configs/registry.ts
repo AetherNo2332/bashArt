@@ -14,6 +14,9 @@ import type { AdminConfig, AdminNavConfig, ConfigColumn, ConfigField } from '../
  *  - B-04：任务（task）缺，明细恢复不可用；
  *  - B-05：技能 / 工具（skills/tools）缺；
  *  - B-06：对应业务 module / 专属 capability 缺，先占位。
+ *
+ * 注册域名白名单 `email_domain_whitelist` 由 M 组 mail-domains 独立页面承载，
+ * 存储真源仍为 policysettings 同名键（不再混在 F 组 access 表单）。
  */
 
 // ── 列定义（跨配置复用）─────────────────────────────────────────────────────
@@ -152,7 +155,8 @@ const AGENT_FIELDS: readonly ConfigField[] = [
  * 访问设置字段，对齐 policysettings 键目录：
  * - 标量键：`sms_email_registration` / `require_email_on_register` /
  *   `verification_code_enabled` / `login_mode` / `agreement_title` /
- *   `agreement_content` / `linuxdo_enabled` / `email_domain_whitelist`；
+ *   `agreement_content` / `linuxdo_enabled`；
+ *   (`email_domain_whitelist` 现由 M 组 mail-domains 独立页面承载)
  * - Linux.do 连接对象：`linuxdo_oauth`（嵌套字段经 `linuxdo_oauth.<field>` 声明）；
  * - 客户端 secret 只存不回显：密码型字段留空表示保持既有 secret，仅在用户输入时下发。
  */
@@ -208,7 +212,6 @@ const ACCESS_FIELDS: readonly ConfigField[] = [
   { key: 'linuxdoDisplayNameField', labelKey: 'admin.field.linuxdoDisplayNameField', kind: 'text', policyKey: 'linuxdo_oauth.display_name_field' },
   { key: 'linuxdoEmailField', labelKey: 'admin.field.linuxdoEmailField', kind: 'text', policyKey: 'linuxdo_oauth.email_field' },
   { key: 'linuxdoAvatarField', labelKey: 'admin.field.linuxdoAvatarField', kind: 'text', policyKey: 'linuxdo_oauth.avatar_field' },
-  { key: 'allowedDomains', labelKey: 'admin.field.allowedDomains', kind: 'text', policyKey: 'email_domain_whitelist' },
 ]
 
 const EMAIL_FIELDS: readonly ConfigField[] = [
@@ -216,7 +219,7 @@ const EMAIL_FIELDS: readonly ConfigField[] = [
   { key: 'host', labelKey: 'admin.field.smtpHost', kind: 'text', required: true, placeholderKey: 'admin.field.smtpHost.placeholder' },
   { key: 'port', labelKey: 'admin.field.smtpPort', kind: 'number', min: 1, max: 65535 },
   { key: 'username', labelKey: 'admin.field.smtpUser', kind: 'text', placeholderKey: 'admin.field.smtpUser.placeholder' },
-  { key: 'password', labelKey: 'admin.field.smtpPassword', kind: 'text', placeholderKey: 'admin.field.smtpPassword.placeholder' },
+  { key: 'password', labelKey: 'admin.field.smtpPassword', kind: 'password', placeholderKey: 'admin.field.smtpPassword.placeholder' },
   {
     key: 'encryption',
     labelKey: 'admin.field.mailEncryption',
@@ -229,6 +232,21 @@ const EMAIL_FIELDS: readonly ConfigField[] = [
   },
   { key: 'fromEmail', labelKey: 'admin.field.sender', kind: 'text', placeholderKey: 'admin.field.sender.placeholder' },
   { key: 'fromName', labelKey: 'admin.field.mailFromName', kind: 'text', placeholderKey: 'admin.field.mailFromName.placeholder' },
+]
+
+/**
+ * 注册域名白名单字段（M 组 mail-domains 独立页面）：存储真源仍为 policysettings 的
+ * `email_domain_whitelist` 标量键，由适配器读 / CAS 写逗号分隔域名清单。
+ */
+const MAIL_DOMAINS_FIELDS: readonly ConfigField[] = [
+  {
+    key: 'allowedDomains',
+    labelKey: 'admin.field.allowedDomains',
+    kind: 'text',
+    policyKey: 'email_domain_whitelist',
+    placeholderKey: 'admin.field.allowedDomains.placeholder',
+    hintKey: 'admin.field.allowedDomains.hint',
+  },
 ]
 
 /**
@@ -391,24 +409,6 @@ export const ADMIN_CONFIGS: readonly AdminNavConfig[] = [
         paramKey: 'ip',
         placeholderKey: 'admin.column.ip',
       },
-    ],
-  },
-  {
-    id: 'email-logs',
-    group: 'A',
-    route: '/admin/email-logs',
-    titleKey: 'admin.config.email-logs.title',
-    descriptionKey: 'admin.config.email-logs.description',
-    kind: 'list',
-    port: 'listEmailLogs',
-    columns: [
-      COL_RECIPIENT,
-      COL_KIND,
-      COL_STATUS,
-      COL_STAGE,
-      COL_DURATION,
-      COL_SMTP_HOST,
-      COL_TIME,
     ],
   },
   {
@@ -763,6 +763,72 @@ export const ADMIN_CONFIGS: readonly AdminNavConfig[] = [
     // 面板独立挂载：按用户 ID 查用量 / 额度账本，发放与撤销在 `user-storage-panel` 内完成；
     // 行选择 / 二次确认 / 分类化失败均收敛在面板与 hook，不在这里声明通用列表列。
   },
+  // ── M 邮件服务 ────────────────────────────────────────────────────────────
+  {
+    id: 'mail-settings',
+    group: 'M',
+    route: '/admin/mail/settings',
+    titleKey: 'admin.config.mail-settings.title',
+    descriptionKey: 'admin.config.mail-settings.description',
+    kind: 'form',
+    port: 'getEmailConfig',
+    fields: EMAIL_FIELDS,
+    actions: [
+      { key: 'save', labelKey: 'admin.common.save', variant: 'default' },
+      { key: 'test', labelKey: 'admin.action.testMail', variant: 'outline', intent: 'sendTestEmail' },
+    ],
+  },
+  {
+    id: 'mail-domains',
+    group: 'M',
+    route: '/admin/mail/domains',
+    titleKey: 'admin.config.mail-domains.title',
+    descriptionKey: 'admin.config.mail-domains.description',
+    kind: 'form',
+    port: 'getPolicySetting',
+    policyKey: 'email_domain_whitelist',
+    fields: MAIL_DOMAINS_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
+  },
+  {
+    id: 'mail-logs',
+    group: 'M',
+    route: '/admin/mail/logs',
+    titleKey: 'admin.config.email-logs.title',
+    descriptionKey: 'admin.config.email-logs.description',
+    kind: 'list',
+    port: 'listEmailLogs',
+    columns: [
+      COL_RECIPIENT,
+      COL_KIND,
+      COL_STATUS,
+      COL_STAGE,
+      COL_DURATION,
+      COL_SMTP_HOST,
+      COL_TIME,
+    ],
+    defaultPageSize: 20,
+    filters: [
+      {
+        key: 'keyword',
+        labelKey: 'admin.column.keyword',
+        kind: 'text',
+        paramKey: 'keyword',
+        placeholderKey: 'admin.column.keyword',
+      },
+      {
+        key: 'status',
+        labelKey: 'admin.column.status',
+        kind: 'select',
+        paramKey: 'status',
+        options: [
+          { value: 'sent', labelKey: 'admin.mail.stats.sent' },
+          { value: 'failed', labelKey: 'admin.mail.stats.failed' },
+          { value: 'skipped', labelKey: 'admin.mail.stats.skipped' },
+        ],
+      },
+    ],
+  },
 ]
 
 /**
@@ -950,19 +1016,6 @@ export const EMBEDDED_CONFIGS: readonly AdminConfig[] = [
     port: 'getPolicySetting',
     fields: ACCESS_FIELDS,
     actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
-  },
-  {
-    id: 'email',
-    group: 'F',
-    titleKey: 'admin.config.email.title',
-    descriptionKey: 'admin.config.email.description',
-    kind: 'form',
-    port: 'getEmailConfig',
-    fields: EMAIL_FIELDS,
-    actions: [
-      { key: 'save', labelKey: 'admin.common.save', variant: 'default' },
-      { key: 'test', labelKey: 'admin.action.testMail', variant: 'outline', intent: 'sendTestEmail' },
-    ],
   },
   {
     id: 'storage',

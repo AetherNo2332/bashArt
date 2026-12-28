@@ -28,6 +28,8 @@ const messages = {
   'admin.group.notices.desc': 'Announcements, memory and storage',
   'admin.group.analytics': 'Analytics',
   'admin.group.analytics.desc': 'Overview and request logs',
+  'admin.group.mail': 'Mail',
+  'admin.group.mail.desc': 'SMTP configuration, registration domain admission and delivery logs',
 
   // ── Gap notes ───────────────────────────────────────────────────────────
   'admin.gap.capability': 'The matching capability contract is in place; if data is empty, check the backend integration status.',
@@ -746,6 +748,10 @@ const messages = {
   'admin.config.access.description': 'Registration toggle, third-party login and agreement',
   'admin.config.email.title': 'Email service',
   'admin.config.email.description': 'SMTP configuration and test email',
+  'admin.config.mail-settings.title': 'Mail settings',
+  'admin.config.mail-settings.description': 'SMTP connection, sender identity and test delivery',
+  'admin.config.mail-domains.title': 'Registration domains',
+  'admin.config.mail-domains.description': 'Allowed domains for new registrations; empty means unrestricted',
   'admin.config.storage.title': 'Storage service',
   'admin.config.storage.description': 'Object storage integration and quota',
   'admin.config.storage-quota.title': 'Storage quota policy',
@@ -1463,10 +1469,11 @@ const messages = {
   'admin.field.engineFlags.placeholder': '{"key": "value"}',
   'admin.field.defaultSkills.placeholder': 'Skill ids, comma separated',
   'admin.field.allowedDomains.placeholder': 'Domains, comma separated',
+  'admin.field.allowedDomains.hint': 'Comma-separated; empty means unrestricted, applies to new registrations only',
   'admin.field.smtpHost.placeholder': 'smtp.example.com',
   'admin.field.sender.placeholder': 'noreply@example.com',
   'admin.field.smtpUser.placeholder': 'SMTP username',
-  'admin.field.smtpPassword.placeholder': 'SMTP password',
+  'admin.field.smtpPassword.placeholder': 'Leave blank to keep the stored password',
   'admin.field.mailFromName.placeholder': 'Sender name shown to recipients',
   'admin.field.endpoint.placeholder': 'Object storage endpoint',
   'admin.field.bucket.placeholder': 'Bucket name',
@@ -1487,6 +1494,10 @@ const messages = {
   'admin.mail.testDialog.submitting': 'Sending, please wait…',
   'admin.mail.notice.testDone': 'Test email sent',
   'admin.mail.notice.testFailed': 'Test email failed; check the SMTP configuration and retry',
+  'admin.mail.stats.sent': 'Sent',
+  'admin.mail.stats.failed': 'Failed',
+  'admin.mail.stats.skipped': 'Skipped',
+  'admin.mail.logs.failureAlert': 'Delivery failures occurred in the last 24 hours; check the failure reasons and SMTP settings.',
 
   // ── Action receipts ────────────────────────────────────────────────────
   'admin.action.notice.unavailable': 'The capability is unavailable; check backend integration.',

@@ -28,6 +28,8 @@ const messages = {
   'admin.group.notices.desc': '公告、常驻通知、记忆与存储资源',
   'admin.group.analytics': '分析看板',
   'admin.group.analytics.desc': '运行总览与请求明细',
+  'admin.group.mail': '邮件服务',
+  'admin.group.mail.desc': 'SMTP 配置、注册域名准入与投递记录',
 
   // ── 缺口说明 ────────────────────────────────────────────────────────────
   'admin.gap.capability': '对应能力包合同已就位；若返回空或不可用，请核对后端接入状态。',
@@ -744,6 +746,10 @@ const messages = {
   'admin.config.access.description': '注册开关、第三方登录与协议文案',
   'admin.config.email.title': '邮件服务',
   'admin.config.email.description': 'SMTP 配置与测试邮件',
+  'admin.config.mail-settings.title': '邮件服务设置',
+  'admin.config.mail-settings.description': 'SMTP 连接、发件人与测试投递',
+  'admin.config.mail-domains.title': '注册域名准入',
+  'admin.config.mail-domains.description': '新注册邮箱允许的域名；留空表示不限制',
   'admin.config.storage.title': '存储服务',
   'admin.config.storage.description': '对象存储接入与资源配额',
   'admin.config.storage-quota.title': '存储配额策略',
@@ -1463,10 +1469,11 @@ const messages = {
   'admin.field.engineFlags.placeholder': '{"key": "value"}',
   'admin.field.defaultSkills.placeholder': '技能标识，逗号分隔',
   'admin.field.allowedDomains.placeholder': '域名，逗号分隔',
+  'admin.field.allowedDomains.hint': '逗号分隔；留空表示不限制，仅影响新注册',
   'admin.field.smtpHost.placeholder': 'smtp.example.com',
   'admin.field.sender.placeholder': 'noreply@example.com',
   'admin.field.smtpUser.placeholder': 'SMTP 登录用户名',
-  'admin.field.smtpPassword.placeholder': 'SMTP 登录密码',
+  'admin.field.smtpPassword.placeholder': '留空保留已配置密码',
   'admin.field.mailFromName.placeholder': '收件人看到的发件人名称',
   'admin.field.endpoint.placeholder': '对象存储接口地址',
   'admin.field.bucket.placeholder': '存储桶名称',
@@ -1487,6 +1494,10 @@ const messages = {
   'admin.mail.testDialog.submitting': '正在发送，请稍候…',
   'admin.mail.notice.testDone': '测试邮件已发送',
   'admin.mail.notice.testFailed': '测试邮件发送失败，请检查 SMTP 配置后重试',
+  'admin.mail.stats.sent': '发送成功',
+  'admin.mail.stats.failed': '发送失败',
+  'admin.mail.stats.skipped': '已跳过',
+  'admin.mail.logs.failureAlert': '近 24 小时存在邮件投递失败，请检查失败原因与 SMTP 配置。',
 
   // ── 动作回执 ─────────────────────────────────────────────────────────────
   'admin.action.notice.unavailable': '对应能力暂不可用，请核对后端接入状态。',

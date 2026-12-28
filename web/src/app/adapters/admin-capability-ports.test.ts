@@ -355,7 +355,6 @@ const ACCESS_DRAFT: AdminRow = {
   linuxdoDisplayNameField: 'displayname',
   linuxdoEmailField: 'email',
   linuxdoAvatarField: 'avatar',
-  allowedDomains: 'a.com, b.com',
 }
 
 const GROUP_DRAFT: AdminUserGroupDraft = {
@@ -396,7 +395,6 @@ describe('admin 适配器：access 多键投影', () => {
           revision: 7,
         },
       ],
-      ['email_domain_whitelist', { value: ['a.com'], revision: 2 }],
     ])
     const { port } = fakePolicySettings(store)
     const groups = fakeGroups()
@@ -407,11 +405,11 @@ describe('admin 适配器：access 多键投影', () => {
     expect(row?.registrationEnabled).toBe(true)
     expect(row?.linuxdoClientAuthMethod).toBe('client_secret_post')
     expect(row?.linuxdoClientId).toBe('cid')
+    expect(row?.allowedDomains).toBeUndefined()
     const revisionByKey = row?.revisionByKey as Record<string, number>
     expect(revisionByKey).toEqual({
       sms_email_registration: 3,
       linuxdo_oauth: 7,
-      email_domain_whitelist: 2,
     })
   })
 
@@ -419,7 +417,6 @@ describe('admin 适配器：access 多键投影', () => {
     const store = new Map<string, StoredRow>([
       ['sms_email_registration', { value: false, revision: 3 }],
       ['linuxdo_oauth', { value: {}, revision: 7 }],
-      ['email_domain_whitelist', { value: [], revision: 2 }],
     ])
     const { port, setCalls } = fakePolicySettings(store)
     const groups = fakeGroups()
@@ -434,7 +431,6 @@ describe('admin 适配器：access 多键投影', () => {
       agreement_content: 3,
       linuxdo_enabled: 3,
       linuxdo_oauth: 7,
-      email_domain_whitelist: 2,
     }
     const result = await ports.savePolicySetting('access', ACCESS_DRAFT, baseline)
 
@@ -442,6 +438,7 @@ describe('admin 适配器：access 多键投影', () => {
     for (const call of setCalls) {
       expect(call.expectedRevision).toBe(baseline[call.key])
     }
+    expect(setCalls.some((call) => call.key === 'email_domain_whitelist')).toBe(false)
     if (result.ok) expect(result.revision).toBeGreaterThan(0)
   })
 
@@ -449,7 +446,6 @@ describe('admin 适配器：access 多键投影', () => {
     const store = new Map<string, StoredRow>([
       ['sms_email_registration', { value: false, revision: 3 }],
       ['linuxdo_oauth', { value: {}, revision: 7 }],
-      ['email_domain_whitelist', { value: [], revision: 2 }],
     ])
     const { port } = fakePolicySettings(store)
     const groups = fakeGroups()
@@ -465,9 +461,9 @@ describe('admin 适配器：access 多键投影', () => {
     }
   })
 
-  test('空 / 默认键：缺行键不参与 CAS，布尔 / 空域名按默认投影', async () => {
+  test('空 / 默认键：缺行键不参与 CAS，布尔按默认投影且不写域名白名单', async () => {
     const store = new Map<string, StoredRow>()
-    const { port } = fakePolicySettings(store)
+    const { port, setCalls } = fakePolicySettings(store)
     const groups = fakeGroups()
     const ports = makePorts(port, groups.port)
 
@@ -491,10 +487,10 @@ describe('admin 适配器：access 多键投影', () => {
       linuxdoDisplayNameField: '',
       linuxdoEmailField: '',
       linuxdoAvatarField: '',
-      allowedDomains: '',
     }
     const result = await ports.savePolicySetting('access', emptyDraft, undefined)
     expect(result.ok).toBe(true)
+    expect(setCalls.some((call) => call.key === 'email_domain_whitelist')).toBe(false)
   })
 
   test('读轴永不回显 secret：只投影 has_client_secret 布尔，草稿行不含密钥', async () => {
@@ -546,7 +542,6 @@ describe('admin 适配器：access 多键投影', () => {
             revision: 7,
           },
         ],
-        ['email_domain_whitelist', { value: ['a.com'], revision: 2 }],
       ])
     const baseline = {
       sms_email_registration: 3,
@@ -557,7 +552,6 @@ describe('admin 适配器：access 多键投影', () => {
       agreement_content: 3,
       linuxdo_enabled: 3,
       linuxdo_oauth: 7,
-      email_domain_whitelist: 2,
     }
     const linuxdoCall = (calls: SetCall[]) => calls.find((call) => call.key === 'linuxdo_oauth')
 
@@ -626,7 +620,7 @@ describe('admin 适配器：access 多键投影', () => {
     expect(linuxdoCall(omitted.setCalls)).toBeUndefined()
     // 其它键照常逐键 CAS 写入。
     expect(omitted.setCalls.some((call) => call.key === 'linuxdo_enabled')).toBe(true)
-    expect(omitted.setCalls.some((call) => call.key === 'email_domain_whitelist')).toBe(true)
+    expect(omitted.setCalls.some((call) => call.key === 'email_domain_whitelist')).toBe(false)
   })
 
   test('无 linuxdo 字段时其余键首写（无基线）也不带 linuxdo_oauth', async () => {
@@ -635,11 +629,78 @@ describe('admin 适配器：access 多键投影', () => {
     const result = await ports.savePolicySetting('access', {
       registrationEnabled: false,
       loginMode: 'modal',
-      allowedDomains: '',
     })
     expect(result.ok).toBe(true)
     expect(setCalls.some((call) => call.key === 'linuxdo_oauth')).toBe(false)
+    expect(setCalls.some((call) => call.key === 'email_domain_whitelist')).toBe(false)
     expect(setCalls.find((call) => call.key === 'login_mode')?.expectedRevision).toBeUndefined()
+  })
+})
+
+describe('admin 适配器：email_domain_whitelist 注册域名准入（mail）', () => {
+  test('getPolicySetting 回显逗号分隔域名与真实 revision；缺行返回 null', async () => {
+    const store = new Map<string, StoredRow>([
+      ['email_domain_whitelist', { value: ['a.com', 'b.com', '', null], revision: 5 }],
+    ])
+    const ports = makePorts(fakePolicySettings(store).port, fakeGroups().port)
+
+    await expect(ports.getPolicySetting('email_domain_whitelist')).resolves.toEqual({
+      allowedDomains: 'a.com, b.com',
+      revision: 5,
+    })
+    store.set('email_domain_whitelist', { value: 'not-an-array', revision: 6 })
+    await expect(ports.getPolicySetting('email_domain_whitelist')).resolves.toEqual({
+      allowedDomains: '',
+      revision: 6,
+    })
+    store.delete('email_domain_whitelist')
+    await expect(ports.getPolicySetting('email_domain_whitelist')).resolves.toBeNull()
+  })
+
+  test('savePolicySetting 拆分逗号草稿按 expectedRevision 做 CAS 写，回执真实 revision', async () => {
+    const store = new Map<string, StoredRow>([
+      ['email_domain_whitelist', { value: ['old.com'], revision: 3 }],
+    ])
+    const { port, setCalls } = fakePolicySettings(store)
+    const ports = makePorts(port, fakeGroups().port)
+
+    await expect(
+      ports.savePolicySetting('email_domain_whitelist', { allowedDomains: 'a.com, b.com' }, 3),
+    ).resolves.toEqual({ ok: true, key: 'email_domain_whitelist', revision: 4 })
+    expect(setCalls).toEqual([
+      {
+        key: 'email_domain_whitelist',
+        value: ['a.com', 'b.com'],
+        expectedRevision: 3,
+      },
+    ])
+    await expect(ports.getPolicySetting('email_domain_whitelist')).resolves.toEqual({
+      allowedDomains: 'a.com, b.com',
+      revision: 4,
+    })
+  })
+
+  test('CAS 冲突分类为 conflict，不覆盖存储；留空草稿写空数组表示不限制', async () => {
+    const store = new Map<string, StoredRow>([
+      ['email_domain_whitelist', { value: ['a.com'], revision: 3 }],
+    ])
+    const { port, setCalls } = fakePolicySettings(store)
+    const ports = makePorts(port, fakeGroups().port)
+
+    await expect(
+      ports.savePolicySetting('email_domain_whitelist', { allowedDomains: 'b.com' }, 2),
+    ).resolves.toEqual({
+      ok: false,
+      kind: 'conflict',
+      message: 'revision conflict',
+    })
+    expect(setCalls).toEqual([])
+    expect(store.get('email_domain_whitelist')).toEqual({ value: ['a.com'], revision: 3 })
+
+    await expect(
+      ports.savePolicySetting('email_domain_whitelist', { allowedDomains: ' , ' }, 3),
+    ).resolves.toEqual({ ok: true, key: 'email_domain_whitelist', revision: 4 })
+    expect(store.get('email_domain_whitelist')).toEqual({ value: [], revision: 4 })
   })
 })
 

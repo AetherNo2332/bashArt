@@ -23,8 +23,8 @@ import type { ResultKind } from './payment-enums'
 
 export type { ResultKind } from './payment-enums'
 
-/** 七个配置对象组（侦察报告 §1 分组 A–H，E 电商配置已退役）。 */
-export type GroupId = 'A' | 'B' | 'C' | 'D' | 'F' | 'G' | 'H'
+/** 八个配置对象组（侦察报告 §1 分组 A–H，E 电商配置已退役；M 邮件服务独立成组）。 */
+export type GroupId = 'A' | 'B' | 'C' | 'D' | 'F' | 'G' | 'H' | 'M'
 
 /** 配置对象页面形态：总览 / 日志 / 列表 / 表单 / 专用面板。 */
 export type ConfigKind =
