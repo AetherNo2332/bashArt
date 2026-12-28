@@ -75,11 +75,16 @@ func (t *T) Encode(payload api.ChannelTransferFile) ([]byte, error) {
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
-// Decode parses and validates an envelope. The wire carries a single snake_case
-// schema; unknown keys are rejected by the strict decoder at the DTO boundary.
+// Decode parses and validates an envelope. The canonical wire is snake_case;
+// camelCase exports from the previous deployment are normalized onto declared
+// DTO names before strict decoding. Unknown keys are still rejected.
 func (t *T) Decode(raw []byte) (api.ChannelTransferFile, error) {
+	normalized, err := normalizeLegacyEnvelope(raw)
+	if err != nil {
+		return api.ChannelTransferFile{}, fmt.Errorf("%w: expected a JSON object with channels: %v", api.ErrInvalidTransfer, err)
+	}
 	var doc map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &doc); err != nil {
+	if err := json.Unmarshal(normalized, &doc); err != nil {
 		return api.ChannelTransferFile{}, fmt.Errorf("%w: expected a JSON object with channels: %v", api.ErrInvalidTransfer, err)
 	}
 	channels, ok := doc["channels"]
@@ -91,7 +96,7 @@ func (t *T) Decode(raw []byte) (api.ChannelTransferFile, error) {
 		return api.ChannelTransferFile{}, fmt.Errorf("%w: channels must be an array: %v", api.ErrInvalidTransfer, err)
 	}
 	var payload api.ChannelTransferFile
-	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec := json.NewDecoder(bytes.NewReader(normalized))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&payload); err != nil {
 		return api.ChannelTransferFile{}, fmt.Errorf("%w: invalid channel export file: %v", api.ErrInvalidTransfer, err)

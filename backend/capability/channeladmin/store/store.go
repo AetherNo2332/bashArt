@@ -212,7 +212,7 @@ func (s *S) Channels(ctx context.Context, scope string, includeDisabled bool) ([
 
 func scanChannels(rows tx.Rows) ([]api.Channel, error) {
 	defer rows.Close()
-	var out []api.Channel
+	out := make([]api.Channel, 0)
 	for rows.Next() {
 		var (
 			c          api.Channel
@@ -401,7 +401,7 @@ func (s *S) ChannelModels(ctx context.Context, channelID string, includeDisabled
 
 func scanChannelModels(rows tx.Rows) ([]api.ChannelModel, error) {
 	defer rows.Close()
-	var out []api.ChannelModel
+	out := make([]api.ChannelModel, 0)
 	for rows.Next() {
 		var m api.ChannelModel
 		var created, updated string
@@ -571,7 +571,7 @@ func (s *S) PriceTiers(ctx context.Context, channelModelID string, includeDisabl
 
 func scanPriceTiers(rows tx.Rows) ([]api.PriceTier, error) {
 	defer rows.Close()
-	var out []api.PriceTier
+	out := make([]api.PriceTier, 0)
 	for rows.Next() {
 		var t api.PriceTier
 		var created, updated string
@@ -699,7 +699,7 @@ func (s *S) ChannelModelSnapshot(ctx context.Context, includeDisabled bool) ([]a
 		return nil, err
 	}
 	defer rows.Close()
-	var out []api.ChannelModelRow
+	out := make([]api.ChannelModelRow, 0)
 	for rows.Next() {
 		var row api.ChannelModelRow
 		var updated string

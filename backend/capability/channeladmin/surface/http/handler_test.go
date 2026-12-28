@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"bashart/backend/capability/channeladmin/api"
 )
@@ -382,6 +383,26 @@ func TestServeHTTPImportAcceptsSnakeCaseStructuredFields(t *testing.T) {
 	}
 	if len(model.Tiers) != 1 || model.Tiers[0].Selector.Resolution != "" || string(model.Tiers[0].TokenPriceRules) != `{}` {
 		t.Fatalf("structured tier fields were not decoded: %+v", model.Tiers)
+	}
+}
+
+func TestServeHTTPImportAcceptsLegacyCamelCaseEnvelope(t *testing.T) {
+	admin := &fakeAdmin{}
+	h, _ := New(Deps{Directory: &fakeDirectory{}, Admin: admin, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "admin-1", nil
+	}})
+	body := `{"format":"infinite-canvas.system-channels","version":1,"exportedAt":"2026-11-05T02:55:28Z","channels":[{"name":"official","baseUrl":"https://api.example.com","models":[{"modelKey":"m1","capability":"image","protocol":"openai-image","capabilityConfig":{"version":1,"image":{"size":{"allowCustom":false}}},"priceTiers":[{"costPricing":{"configured":true,"unitPriceMicrocredits":4000},"selector":{},"unitPriceMicrocredits":5200,"priceConfigured":true,"enabled":true}]}]}]}`
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/channels/import", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	model := admin.importedFile.Channels[0].Models[0]
+	if !admin.importedFile.ExportedAt.Equal(time.Date(2026, 11, 5, 2, 55, 28, 0, time.UTC)) || model.ModelKey != "m1" {
+		t.Fatalf("legacy envelope = %+v", admin.importedFile)
+	}
+	if len(model.Tiers) != 1 || !model.Tiers[0].CostConfigured || model.Tiers[0].CostUnitPriceMicrocredits != 4000 || model.Tiers[0].UnitPriceMicrocredits != 5200 {
+		t.Fatalf("tier = %+v", model.Tiers)
 	}
 }
 

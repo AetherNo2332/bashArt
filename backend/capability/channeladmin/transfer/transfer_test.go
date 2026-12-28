@@ -188,9 +188,82 @@ func TestDecodeRejectsInvalidFieldKindAndUnknownKeys(t *testing.T) {
 	if !strings.Contains(err.Error(), "tags") {
 		t.Fatalf("error should locate the offending field: %v", err)
 	}
-	camelCase := []byte(`{"format":"infinite-canvas.system-channels","version":1,"channels":[{"name":"c","baseUrl":"https://api.example.com","models":[{"modelKey":"m","capability":"text","protocol":"chat-completion"}]}]}`)
-	if _, err := g.Decode(camelCase); !errors.Is(err, api.ErrInvalidTransfer) {
-		t.Fatalf("camelCase keys = %v", err)
+	credential := []byte(`{"format":"infinite-canvas.system-channels","version":1,"channels":[{"name":"c","baseUrl":"https://api.example.com","apiKey":"secret","models":[]}]}`)
+	_, err = g.Decode(credential)
+	if !errors.Is(err, api.ErrInvalidTransfer) || !strings.Contains(err.Error(), "apiKey") {
+		t.Fatalf("unknown credential key must be rejected: %v", err)
+	}
+}
+
+func TestDecodeAcceptsLegacyCamelCaseEnvelope(t *testing.T) {
+	g, _ := New(Deps{})
+	raw := []byte(`{
+		"format": "infinite-canvas.system-channels",
+		"version": 1,
+		"exportedAt": "2026-11-05T02:55:28Z",
+		"channels": [{
+			"name": "official",
+			"baseUrl": "https://api.example.com",
+			"sortOrder": 0,
+			"enabled": true,
+			"concurrencyLimit": 0,
+			"models": [{
+				"modelKey": "gpt-image-2",
+				"providerModelKey": "gpt-image-2",
+				"displayName": "GPT Image",
+				"channelLabel": "GPT Image 2",
+				"tags": [{"text": "hot", "color": "red"}],
+				"description": "image model",
+				"icon": "OpenAI",
+				"capability": "image",
+				"protocol": "openai-image",
+				"billingMode": "fixed_request",
+				"unitPriceMicrocredits": 5200,
+				"priceConfigured": true,
+				"priceCurrency": "credits",
+				"enabled": true,
+				"capabilityConfig": {"version": 1, "image": {"size": {"allowCustom": false}, "references": {"maskSupported": true}}},
+				"priceTiers": [{
+					"costPricing": {"configured": true, "unitPriceMicrocredits": 4000},
+					"selector": {},
+					"resolution": "*",
+					"videoSeconds": 0,
+					"providerModelKey": "gpt-image-2",
+					"billingMode": "fixed_request",
+					"unitPriceMicrocredits": 5200,
+					"priceConfigured": true,
+					"enabled": true
+				}],
+				"sortOrder": 0
+			}]
+		}]
+	}`)
+	got, err := g.Decode(raw)
+	if err != nil {
+		t.Fatalf("legacy camelCase decode: %v", err)
+	}
+	if got.Format != "infinite-canvas.system-channels" || got.ExportedAt.IsZero() || len(got.Channels) != 1 {
+		t.Fatalf("envelope = %+v", got)
+	}
+	channel := got.Channels[0]
+	if channel.BaseURL != "https://api.example.com" || len(channel.Models) != 1 {
+		t.Fatalf("channel = %+v", channel)
+	}
+	m := channel.Models[0]
+	if m.ModelKey != "gpt-image-2" || m.UnitPriceMicrocredits != 5200 || len(m.Tags) != 1 || m.Tags[0].Text != "hot" {
+		t.Fatalf("model = %+v", m)
+	}
+	var caps map[string]any
+	if err := json.Unmarshal(m.CapabilityConfig, &caps); err != nil {
+		t.Fatalf("capabilityConfig: %v", err)
+	}
+	image := caps["image"].(map[string]any)
+	if image["size"].(map[string]any)["allowCustom"] != false || image["references"].(map[string]any)["maskSupported"] != true {
+		t.Fatalf("opaque capabilityConfig keys were rewritten: %+v", caps)
+	}
+	if len(m.Tiers) != 1 || !m.Tiers[0].CostConfigured || m.Tiers[0].CostUnitPriceMicrocredits != 4000 ||
+		m.Tiers[0].UnitPriceMicrocredits != 5200 || m.Tiers[0].Resolution != "*" {
+		t.Fatalf("tier = %+v", m.Tiers)
 	}
 }
 

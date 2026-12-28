@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -657,5 +658,45 @@ func TestStore_ChannelNamesByIDsBatch(t *testing.T) {
 	empty, err := s.ChannelNamesByIDs(ctx, nil)
 	if err != nil || len(empty) != 0 {
 		t.Fatalf("empty ids = %+v err=%v", empty, err)
+	}
+}
+
+// Empty list endpoints must serialize as JSON [] rather than null: the admin
+// adapter maps the response directly and a null array crashes the channel
+// workspace with "Cannot read properties of null (reading 'map')".
+func TestStore_EmptyListsSerializeAsJSONArrays(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, openSQLite(t))
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+
+	lists := []struct {
+		name string
+		load func() (any, error)
+	}{
+		{"channels", func() (any, error) { return s.Channels(ctx, api.ScopeSystem, true) }},
+		{"channel models", func() (any, error) { return s.ChannelModels(ctx, "missing", true) }},
+		{"price tiers", func() (any, error) { return s.PriceTiers(ctx, "missing", true) }},
+		{"model snapshot", func() (any, error) { return s.ChannelModelSnapshot(ctx, true) }},
+		{"channel health", func() (any, error) { return s.ChannelHealth(ctx, now.Add(-24*time.Hour), now.Add(-7*24*time.Hour)) }},
+		{"model health", func() (any, error) { return s.ChannelModelHealth(ctx, now.Add(-24*time.Hour), now.Add(-7*24*time.Hour), "") }},
+		{"call logs", func() (any, error) {
+			logs, _, err := s.CallLogs(ctx, api.CallLogQuery{})
+			return logs, err
+		}},
+	}
+	for _, item := range lists {
+		t.Run(item.name, func(t *testing.T) {
+			value, err := item.load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(raw) != "[]" {
+				t.Fatalf("empty list serialized as %s, want []", raw)
+			}
+		})
 	}
 }

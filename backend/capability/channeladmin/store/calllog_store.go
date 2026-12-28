@@ -177,7 +177,7 @@ func scanCount(rows tx.Rows) (int64, error) {
 
 func scanCallLogs(rows tx.Rows) ([]api.ApiCallLog, error) {
 	defer rows.Close()
-	var out []api.ApiCallLog
+	out := make([]api.ApiCallLog, 0)
 	for rows.Next() {
 		var (
 			log       api.ApiCallLog
