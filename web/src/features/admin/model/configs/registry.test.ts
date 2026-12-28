@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { ADMIN_CONFIGS } from './registry'
+import { ADMIN_CONFIGS, EMBEDDED_CONFIGS } from './registry'
 import { GROUP_IDS } from './groups'
 import { allGroupsKnown, configById, configsByGroup, routeTemplatesUnique } from '../route'
 import type { GapId } from '../types'
@@ -14,7 +14,7 @@ describe('admin 配置对象注册表', () => {
   })
 
   test('每个配置对象都能按 id 回查', () => {
-    for (const config of ADMIN_CONFIGS) {
+    for (const config of [...ADMIN_CONFIGS, ...EMBEDDED_CONFIGS]) {
       expect(configById(config.id)).toEqual(config)
     }
   })
@@ -160,7 +160,7 @@ describe('admin 配置对象注册表', () => {
   })
 
   test('真缺后端的 4 个 disabled:true 动作保持不变', () => {
-    const disabled = ADMIN_CONFIGS.flatMap((config) =>
+    const disabled = [...ADMIN_CONFIGS, ...EMBEDDED_CONFIGS].flatMap((config) =>
       (config.actions ?? [])
         .filter((action) => action.disabled === true)
         .map((action) => `${config.id}:${action.key}`),
@@ -251,7 +251,7 @@ describe('admin 配置对象注册表', () => {
     expect(config).toBeDefined()
     expect(config?.group).toBe('C')
     expect(config?.kind).toBe('list')
-    expect(config?.route).toBe('/admin/payment-reconciliations')
+    expect(config?.route).toBeUndefined()
     expect(config?.port).toBe('listPaymentReconciliations')
     expect(config?.columns?.map((column) => column.key)).toEqual([
       'day',
@@ -270,7 +270,7 @@ describe('admin 配置对象注册表', () => {
     expect(config).toBeDefined()
     expect(config?.group).toBe('F')
     expect(config?.kind).toBe('form')
-    expect(config?.route).toBe('/admin/settings/billing-auto-refund')
+    expect(config?.route).toBeUndefined()
     expect(config?.port).toBe('getPolicySetting')
     expect(config?.policyKey).toBe('auto_refund_enabled')
     expect(config?.gap).toBeUndefined()
@@ -309,7 +309,7 @@ describe('admin 配置对象注册表', () => {
     expect(config).toBeDefined()
     expect(config?.group).toBe('F')
     expect(config?.kind).toBe('form')
-    expect(config?.route).toBe('/admin/settings/referral')
+    expect(config?.route).toBeUndefined()
     expect(config?.port).toBe('getPolicySetting')
     expect(config?.gap).toBeUndefined()
     // 多键投影 scope（affiliate.enabled / affiliate.mode / affiliate.rate_bps）由适配器按 id 分派。
@@ -369,37 +369,33 @@ describe('admin 配置对象注册表', () => {
     expect(config?.columns?.find((column) => column.key === 'model')?.labelKey).toBe('admin.column.model')
   })
 
-  test('C 组新增三个支付管理面配置对象：唯一路由 / 前缀 / 端口 / 动作', () => {
+  test('C 组三个支付管理面声明：内嵌于支付工作区 / 前缀 / 端口 / 动作', () => {
     const expected = [
       {
         id: 'payment-channels',
-        route: '/admin/payment-channels',
         kind: 'list',
         port: 'listPaymentChannelConfigs',
         gap: undefined,
       },
       {
         id: 'payment-products',
-        route: '/admin/payment-products',
         kind: 'list',
         port: 'listPaymentProducts',
         gap: undefined,
       },
       {
         id: 'payment-settings',
-        route: '/admin/payment-settings',
         kind: 'form',
         port: 'getPaymentSettings',
         gap: undefined,
       },
     ] as const
-    const routes = ADMIN_CONFIGS.map((item) => item.route)
     for (const entry of expected) {
       const config = configById(entry.id)
       expect(config).toBeDefined()
       expect(config?.group).toBe('C')
-      expect(config?.route).toBe(entry.route)
-      expect(routes.filter((route) => route === entry.route)).toHaveLength(1)
+      expect(config?.route).toBeUndefined()
+      expect(EMBEDDED_CONFIGS.filter((item) => item.id === entry.id)).toHaveLength(1)
       expect(config?.titleKey).toBe(`admin.config.${entry.id}.title`)
       expect(config?.descriptionKey).toBe(`admin.config.${entry.id}.description`)
       expect(config?.kind).toBe(entry.kind)
@@ -463,7 +459,7 @@ describe('admin 配置对象注册表', () => {
     const config = configById('storage-quota')
     expect(config).toBeDefined()
     expect(config?.group).toBe('F')
-    expect(config?.route).toBe('/admin/settings/storage-quota')
+    expect(config?.route).toBeUndefined()
     expect(config?.titleKey).toBe('admin.config.storage-quota.title')
     expect(config?.descriptionKey).toBe('admin.config.storage-quota.description')
     expect(config?.kind).toBe('storage-quota-policy')
@@ -476,7 +472,7 @@ describe('admin 配置对象注册表', () => {
     const config = configById('response-interception')
     expect(config).toBeDefined()
     expect(config?.group).toBe('F')
-    expect(config?.route).toBe('/admin/settings/response-interception')
+    expect(config?.route).toBeUndefined()
     expect(config?.kind).toBe('response-interception')
     expect(config?.port).toBe('getPolicySetting')
     expect(config?.policyKey).toBe('response_interception')
@@ -484,9 +480,7 @@ describe('admin 配置对象注册表', () => {
     // 规则字段形状归能力包 `RESPONSE_INTERCEPTION_SHAPE`，注册表不再用 kind: 'json' 文本框承载规则。
     expect(config?.fields).toBeUndefined()
     expect(config?.actions).toBeUndefined()
-    expect(
-      ADMIN_CONFIGS.filter((item) => item.route === '/admin/settings/response-interception'),
-    ).toHaveLength(1)
+    expect(EMBEDDED_CONFIGS.filter((item) => item.id === 'response-interception')).toHaveLength(1)
   })
   test('redemption-codes 声明批次禁用行内动作；单码禁用由详情抽屉承载', () => {
     const config = configById('redemption-codes')
@@ -542,5 +536,32 @@ describe('admin 配置对象注册表', () => {
     expect(routes).not.toContain('/admin/logical-models')
     expect(routes).not.toContain('/admin/provider-catalog')
     expect(routes).not.toContain('/admin/model-defaults')
+  })
+
+  test('C 组支付五视图与 F 组 17 项设置收敛为工作区内嵌声明，不再注册旧独立路由', () => {
+    expect(configsByGroup('C').map((config) => config.id)).toEqual([
+      'payments',
+      'credit-operations',
+      'redemption-codes',
+      'referral',
+      'affiliate-policy',
+    ])
+    expect(configsByGroup('F').map((config) => config.id)).toEqual(['settings'])
+    expect(configById('settings')?.route).toBe('/admin/settings')
+    expect(EMBEDDED_CONFIGS).toHaveLength(21)
+    expect(EMBEDDED_CONFIGS.every((config) => config.route === undefined)).toBe(true)
+    const routes = ADMIN_CONFIGS.map((config) => config.route)
+    for (const oldRoute of [
+      '/admin/payment-reconciliations',
+      '/admin/payment-channels',
+      '/admin/payment-products',
+      '/admin/payment-settings',
+      '/admin/settings/appearance',
+      '/admin/settings/features',
+      '/admin/settings/storage-quota',
+      '/admin/settings/system-performance',
+    ]) {
+      expect(routes).not.toContain(oldRoute)
+    }
   })
 })

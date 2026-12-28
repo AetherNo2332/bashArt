@@ -1,4 +1,4 @@
-import type { AdminConfig, ConfigColumn, ConfigField } from '../types'
+import type { AdminConfig, AdminNavConfig, ConfigColumn, ConfigField } from '../types'
 
 /**
  * 后台配置对象注册表（声明单一真源）。
@@ -294,7 +294,7 @@ const ARK_FIELDS: readonly ConfigField[] = [
 
 // ── 配置对象注册表 ──────────────────────────────────────────────────────────
 
-export const ADMIN_CONFIGS: readonly AdminConfig[] = [
+export const ADMIN_CONFIGS: readonly AdminNavConfig[] = [
   // ── H 分析看板 ────────────────────────────────────────────────────────────
   {
     id: 'overview',
@@ -315,7 +315,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     port: 'listAnalyticsLogs',
     columns: [COL_TIME, COL_MODEL, COL_USER, COL_CHANNEL, COL_KIND, COL_STATUS],
   },
-
   // ── A 用户 / 权限 ─────────────────────────────────────────────────────────
   {
     id: 'users',
@@ -412,7 +411,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     kind: 'feedback-inbox',
     port: 'listFeedbacks',
   },
-
   // ── B 渠道 / 模型 ──────────────────────────────────────────────────────────
   {
     id: 'channels',
@@ -439,7 +437,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
   },
   // B 组收敛为单入口：渠道 / 全部模型 / 逻辑模型三视图与服务商目录、默认模型、
   // 模型来源弹窗均由 ChannelsWorkspace 承载；后端能力包、端口与 HTTP 端点不变。
-
   // ── C 支付 / 额度 ─────────────────────────────────────────────────────────
   {
     id: 'payments',
@@ -479,135 +476,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
         labelKey: 'admin.action.exportOrders',
         variant: 'outline',
         intent: 'exportPaymentOrders',
-      },
-    ],
-  },
-  {
-    id: 'payment-reconciliations',
-    group: 'C',
-    route: '/admin/payment-reconciliations',
-    titleKey: 'admin.config.payment-reconciliations.title',
-    descriptionKey: 'admin.config.payment-reconciliations.description',
-    kind: 'list',
-    // 批次读轴 / 明细抽屉 / 导出与手动对账写面均已接通，不再声明缺口。
-    port: 'listPaymentReconciliations',
-    columns: [COL_DAY, COL_CHECKED, COL_MISMATCHED, COL_STATUS, COL_TIME],
-    actions: [
-      {
-        key: 'runReconciliation',
-        labelKey: 'admin.action.runReconciliation',
-        variant: 'default',
-        intent: 'runPaymentReconciliation',
-      },
-      {
-        key: 'exportRuns',
-        labelKey: 'admin.action.exportRuns',
-        variant: 'outline',
-        intent: 'exportPaymentRuns',
-      },
-    ],
-    detail: {
-      port: 'listPaymentReconciliationItems',
-      titleKey: 'admin.reconciliation.detail.title',
-      rowIdKey: 'id',
-      columns: [
-        COL_ORDER,
-        COL_KIND,
-        COL_ID,
-        COL_TIME,
-        { key: 'memo', labelKey: 'admin.column.memo' },
-      ],
-    },
-  },
-  {
-    id: 'payment-channels',
-    group: 'C',
-    route: '/admin/payment-channels',
-    titleKey: 'admin.config.payment-channels.title',
-    descriptionKey: 'admin.config.payment-channels.description',
-    kind: 'list',
-    // 渠道目录（字段声明 / 支付方式 / 能力 / 过期策略）与脱敏配置全由后端 manifest 派生。
-    port: 'listPaymentChannelConfigs',
-    columns: [COL_CHANNEL, COL_STATUS, COL_PAYMENT_METHODS, COL_VERSION, COL_TIME],
-    actions: [
-      {
-        key: 'refreshCatalog',
-        labelKey: 'admin.action.refreshPaymentChannelCatalog',
-        variant: 'ghost',
-        intent: 'refreshPaymentChannelCatalog',
-      },
-    ],
-    rowActions: [
-      {
-        key: 'configure',
-        labelKey: 'admin.action.configurePaymentChannel',
-        variant: 'outline',
-        intent: 'editPaymentChannelConfig',
-      },
-      {
-        key: 'enable',
-        labelKey: 'admin.action.enable',
-        variant: 'outline',
-        intent: 'enablePaymentChannel',
-      },
-      {
-        key: 'probe',
-        labelKey: 'admin.action.probe',
-        variant: 'ghost',
-        intent: 'probePaymentChannel',
-      },
-    ],
-  },
-  {
-    id: 'payment-products',
-    group: 'C',
-    route: '/admin/payment-products',
-    titleKey: 'admin.config.payment-products.title',
-    descriptionKey: 'admin.config.payment-products.description',
-    kind: 'list',
-    // 商品目录读面已接通（GET /payment/admin/products，分页 + active / keyword 筛选）；
-    // 后端 Product 无 CreatedAt / UpdatedAt，故不声明时间列，改列价格 / 库存 / 上下架状态。
-    // 写面（新建 / 更新 / 启停）按后端既有路由保持可用。
-    port: 'listPaymentProducts',
-    columns: [COL_NAME, COL_KIND, COL_PRICE, COL_STOCK, COL_STATUS],
-    actions: [
-      {
-        key: 'new',
-        labelKey: 'admin.action.createPaymentProduct',
-        variant: 'default',
-        intent: 'createPaymentProduct',
-      },
-    ],
-    rowActions: [
-      {
-        key: 'edit',
-        labelKey: 'admin.common.edit',
-        variant: 'outline',
-        intent: 'updatePaymentProduct',
-      },
-      {
-        key: 'activate',
-        labelKey: 'admin.action.activate',
-        variant: 'outline',
-        intent: 'activatePaymentProduct',
-      },
-    ],
-  },
-  {
-    id: 'payment-settings',
-    group: 'C',
-    route: '/admin/payment-settings',
-    titleKey: 'admin.config.payment-settings.title',
-    descriptionKey: 'admin.config.payment-settings.description',
-    kind: 'form',
-    port: 'getPaymentSettings',
-    fields: PAYMENT_SETTINGS_FIELDS,
-    actions: [
-      {
-        key: 'save',
-        labelKey: 'admin.action.updatePaymentSettings',
-        variant: 'default',
-        intent: 'updatePaymentSettings',
       },
     ],
   },
@@ -669,7 +537,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     port: 'listAffiliateCommissions',
     columns: [COL_REFERRER, COL_REFERRED, COL_ORDER_CREDITS, COL_RATE, COL_AMOUNT, COL_RECHARGE_CENTS, COL_TIME],
   },
-
   // ── D 技能 / 扩展 ─────────────────────────────────────────────────────────
   {
     id: 'workbench-tools',
@@ -722,197 +589,17 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     port: 'listSkillCategories',
     columns: [COL_NAME, COL_KIND, COL_DESC],
   },
-
   // ── F 系统设置 ────────────────────────────────────────────────────────────
   {
-    id: 'appearance',
+    id: 'settings',
     group: 'F',
-    route: '/admin/settings/appearance',
-    titleKey: 'admin.config.appearance.title',
-    descriptionKey: 'admin.config.appearance.description',
-    kind: 'form',
+    route: '/admin/settings',
+    titleKey: 'admin.config.settings.title',
+    descriptionKey: 'admin.config.settings.description',
+    // 设置中心外壳：17 项系统设置由 SettingsCenter 按子域分组承载，
+    // 各项声明仍留在 ADMIN_CONFIGS 作为单一真源，仅从导航派生集中排除（见文件末尾）。
+    kind: 'settings-center',
     port: 'getPolicySetting',
-    policyKey: 'site_appearance',
-    fields: APPEARANCE_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
-  },
-  {
-    id: 'drawing-engine',
-    group: 'F',
-    route: '/admin/settings/drawing-engine',
-    titleKey: 'admin.config.drawing-engine.title',
-    descriptionKey: 'admin.config.drawing-engine.description',
-    kind: 'form',
-    port: 'getPolicySetting',
-    policyKey: 'drawing_engine',
-    fields: DRAWING_ENGINE_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
-  },
-  {
-    id: 'features',
-    group: 'F',
-    route: '/admin/settings/features',
-    titleKey: 'admin.config.features.title',
-    descriptionKey: 'admin.config.features.description',
-    kind: 'form',
-    port: 'getPolicySetting',
-    policyKey: 'feature_availability',
-    fields: FEATURES_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
-  },
-  {
-    id: 'agent',
-    group: 'F',
-    route: '/admin/settings/agent',
-    titleKey: 'admin.config.agent.title',
-    descriptionKey: 'admin.config.agent.description',
-    kind: 'form',
-    // 真实缺口：agent 设置尚无后端合同，保存动作保持声明禁用。
-    gap: 'B-05',
-    gapLabelKey: 'admin.gap.B-05',
-    port: 'getPolicySetting',
-    fields: AGENT_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
-  },
-  {
-    id: 'access',
-    group: 'F',
-    route: '/admin/settings/access',
-    titleKey: 'admin.config.access.title',
-    descriptionKey: 'admin.config.access.description',
-    kind: 'form',
-    port: 'getPolicySetting',
-    fields: ACCESS_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
-  },
-  {
-    id: 'email',
-    group: 'F',
-    route: '/admin/settings/email',
-    titleKey: 'admin.config.email.title',
-    descriptionKey: 'admin.config.email.description',
-    kind: 'form',
-    port: 'getEmailConfig',
-    fields: EMAIL_FIELDS,
-    actions: [
-      { key: 'save', labelKey: 'admin.common.save', variant: 'default' },
-      { key: 'test', labelKey: 'admin.action.testMail', variant: 'outline', intent: 'sendTestEmail' },
-    ],
-  },
-  {
-    id: 'storage',
-    group: 'F',
-    route: '/admin/settings/storage',
-    titleKey: 'admin.config.storage.title',
-    descriptionKey: 'admin.config.storage.description',
-    // 平台存储配置（后端 B9b）：masked 读 / CAS 保存 / 草稿自检，独立面板承载专用表单。
-    kind: 'platform-storage',
-    port: 'getPlatformStorageConfig',
-  },
-  {
-    id: 'storage-quota',
-    group: 'F',
-    route: '/admin/settings/storage-quota',
-    titleKey: 'admin.config.storage-quota.title',
-    descriptionKey: 'admin.config.storage-quota.description',
-    // 存储配额策略（storagequota 能力包）：策略文档读取 / CAS 保存 / 恢复默认，独立面板承载专用表单。
-    kind: 'storage-quota-policy',
-    port: 'getStorageQuotaPolicy',
-  },
-  {
-    id: 'task-policy',
-    group: 'F',
-    route: '/admin/settings/task-policy',
-    titleKey: 'admin.config.task-policy.title',
-    descriptionKey: 'admin.config.task-policy.description',
-    // 任务运行策略（task 能力包）：task.policy 文档读取 / CAS 保存 / 恢复默认，独立面板承载专用表单；
-    // 字段清单与区间 / 默认值由能力包元数据声明，注册表只声明页面形态与取数端口。
-    kind: 'task-policy',
-    port: 'getTaskPolicy',
-  },
-  {
-    id: 'identity-policy',
-    group: 'F',
-    route: '/admin/settings/identity-policy',
-    titleKey: 'admin.config.identity-policy.title',
-    descriptionKey: 'admin.config.identity-policy.description',
-    // 身份运行策略（identity 能力包）：identity.policy 文档读取 / CAS 保存 / 恢复默认，独立面板承载专用表单；
-    // 字段清单与区间 / 默认值由能力包元数据声明，注册表只声明页面形态与取数端口。
-    kind: 'identity-policy',
-    port: 'getIdentityPolicy',
-  },
-  {
-    id: 'assets-policy',
-    group: 'F',
-    route: '/admin/settings/assets-policy',
-    titleKey: 'admin.config.assets-policy.title',
-    descriptionKey: 'admin.config.assets-policy.description',
-    // 资产运行策略（assets 能力包）：assets.policy 文档读取 / CAS 保存 / 恢复默认，独立面板承载专用表单；
-    // 字段清单与区间 / 默认值 / 可空性由能力包元数据声明，注册表只声明页面形态与取数端口。
-    kind: 'assets-policy',
-    port: 'getAssetsPolicy',
-  },
-  {
-    id: 'storage-access',
-    group: 'F',
-    route: '/admin/settings/storage-access',
-    titleKey: 'admin.config.storage-access.title',
-    descriptionKey: 'admin.config.storage-access.description',
-    kind: 'form',
-    port: 'getPolicySetting',
-    policyKey: 'allow_user_s3',
-    fields: STORAGE_ACCESS_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
-  },
-  {
-    id: 'ark-private-assets',
-    group: 'F',
-    route: '/admin/settings/ark-private-assets',
-    titleKey: 'admin.config.ark-private-assets.title',
-    descriptionKey: 'admin.config.ark-private-assets.description',
-    kind: 'form',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
-    port: 'getPolicySetting',
-    fields: ARK_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
-  },
-  {
-    id: 'response-interception',
-    group: 'F',
-    route: '/admin/settings/response-interception',
-    titleKey: 'admin.config.response-interception.title',
-    descriptionKey: 'admin.config.response-interception.description',
-    // 响应拦截（policysettings `response_interception` 键）：开关 + 有序规则数组的读 /
-    // CAS 写由策略端点承载，独立面板渲染行内规则表与本地预览；字段形状归能力包
-    // `capabilities/policysettings/policy.ts`，注册表只声明页面形态与取数端口。
-    kind: 'response-interception',
-    port: 'getPolicySetting',
-    policyKey: 'response_interception',
-  },
-  {
-    id: 'billing-auto-refund',
-    group: 'F',
-    route: '/admin/settings/billing-auto-refund',
-    titleKey: 'admin.config.billing-auto-refund.title',
-    descriptionKey: 'admin.config.billing-auto-refund.description',
-    kind: 'form',
-    port: 'getPolicySetting',
-    policyKey: 'auto_refund_enabled',
-    fields: AUTO_REFUND_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
-  },
-  {
-    id: 'referral-settings',
-    group: 'F',
-    route: '/admin/settings/referral',
-    titleKey: 'admin.config.referral-settings.title',
-    descriptionKey: 'admin.config.referral-settings.description',
-    kind: 'form',
-    // 多键投影（affiliate.enabled / affiliate.mode / affiliate.rate_bps）；scope 由适配器按 id 分派。
-    port: 'getPolicySetting',
-    fields: REFERRAL_SETTINGS_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
     id: 'affiliate-policy',
@@ -925,18 +612,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     kind: 'affiliate-policy',
     port: 'getAffiliateBonusPolicy',
   },
-  {
-    id: 'system-performance',
-    group: 'F',
-    route: '/admin/settings/system-performance',
-    titleKey: 'admin.config.system-performance.title',
-    descriptionKey: 'admin.config.system-performance.description',
-    // 系统性能（observability 能力包）：只读快照（进程 / 装配摘要 / 数据库连接池 / Redis），
-    // 独立面板承载；后端没有写端点与缓存清理端点，故不声明字段与动作。
-    kind: 'system-performance',
-    port: 'getSystemPerformance',
-  },
-
   // ── G 公告 / 资源 / 记忆 ──────────────────────────────────────────────────
   {
     id: 'announcements',
@@ -1076,5 +751,321 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     port: 'getUserStorageOverview',
     // 面板独立挂载：按用户 ID 查用量 / 额度账本，发放与撤销在 `user-storage-panel` 内完成；
     // 行选择 / 二次确认 / 分类化失败均收敛在面板与 hook，不在这里声明通用列表列。
+  },
+]
+
+/**
+ * 已收进工作区的配置对象声明：有字段 / 列 / policy scope 但不再注册独立路由，
+ * 由 PaymentsWorkspace / SettingsCenter 按视图内嵌承载；route 由注册入口独占。
+ */
+export const EMBEDDED_CONFIGS: readonly AdminConfig[] = [
+  {
+    id: 'payment-reconciliations',
+    group: 'C',
+    titleKey: 'admin.config.payment-reconciliations.title',
+    descriptionKey: 'admin.config.payment-reconciliations.description',
+    kind: 'list',
+    // 批次读轴 / 明细抽屉 / 导出与手动对账写面均已接通，不再声明缺口。
+    port: 'listPaymentReconciliations',
+    columns: [COL_DAY, COL_CHECKED, COL_MISMATCHED, COL_STATUS, COL_TIME],
+    actions: [
+      {
+        key: 'runReconciliation',
+        labelKey: 'admin.action.runReconciliation',
+        variant: 'default',
+        intent: 'runPaymentReconciliation',
+      },
+      {
+        key: 'exportRuns',
+        labelKey: 'admin.action.exportRuns',
+        variant: 'outline',
+        intent: 'exportPaymentRuns',
+      },
+    ],
+    detail: {
+      port: 'listPaymentReconciliationItems',
+      titleKey: 'admin.reconciliation.detail.title',
+      rowIdKey: 'id',
+      columns: [
+        COL_ORDER,
+        COL_KIND,
+        COL_ID,
+        COL_TIME,
+        { key: 'memo', labelKey: 'admin.column.memo' },
+      ],
+    },
+  },
+  {
+    id: 'payment-channels',
+    group: 'C',
+    titleKey: 'admin.config.payment-channels.title',
+    descriptionKey: 'admin.config.payment-channels.description',
+    kind: 'list',
+    // 渠道目录（字段声明 / 支付方式 / 能力 / 过期策略）与脱敏配置全由后端 manifest 派生。
+    port: 'listPaymentChannelConfigs',
+    columns: [COL_CHANNEL, COL_STATUS, COL_PAYMENT_METHODS, COL_VERSION, COL_TIME],
+    actions: [
+      {
+        key: 'refreshCatalog',
+        labelKey: 'admin.action.refreshPaymentChannelCatalog',
+        variant: 'ghost',
+        intent: 'refreshPaymentChannelCatalog',
+      },
+    ],
+    rowActions: [
+      {
+        key: 'configure',
+        labelKey: 'admin.action.configurePaymentChannel',
+        variant: 'outline',
+        intent: 'editPaymentChannelConfig',
+      },
+      {
+        key: 'enable',
+        labelKey: 'admin.action.enable',
+        variant: 'outline',
+        intent: 'enablePaymentChannel',
+      },
+      {
+        key: 'probe',
+        labelKey: 'admin.action.probe',
+        variant: 'ghost',
+        intent: 'probePaymentChannel',
+      },
+    ],
+  },
+  {
+    id: 'payment-products',
+    group: 'C',
+    titleKey: 'admin.config.payment-products.title',
+    descriptionKey: 'admin.config.payment-products.description',
+    kind: 'list',
+    // 商品目录读面已接通（GET /payment/admin/products，分页 + active / keyword 筛选）；
+    // 后端 Product 无 CreatedAt / UpdatedAt，故不声明时间列，改列价格 / 库存 / 上下架状态。
+    // 写面（新建 / 更新 / 启停）按后端既有路由保持可用。
+    port: 'listPaymentProducts',
+    columns: [COL_NAME, COL_KIND, COL_PRICE, COL_STOCK, COL_STATUS],
+    actions: [
+      {
+        key: 'new',
+        labelKey: 'admin.action.createPaymentProduct',
+        variant: 'default',
+        intent: 'createPaymentProduct',
+      },
+    ],
+    rowActions: [
+      {
+        key: 'edit',
+        labelKey: 'admin.common.edit',
+        variant: 'outline',
+        intent: 'updatePaymentProduct',
+      },
+      {
+        key: 'activate',
+        labelKey: 'admin.action.activate',
+        variant: 'outline',
+        intent: 'activatePaymentProduct',
+      },
+    ],
+  },
+  {
+    id: 'payment-settings',
+    group: 'C',
+    titleKey: 'admin.config.payment-settings.title',
+    descriptionKey: 'admin.config.payment-settings.description',
+    kind: 'form',
+    port: 'getPaymentSettings',
+    fields: PAYMENT_SETTINGS_FIELDS,
+    actions: [
+      {
+        key: 'save',
+        labelKey: 'admin.action.updatePaymentSettings',
+        variant: 'default',
+        intent: 'updatePaymentSettings',
+      },
+    ],
+  },
+  {
+    id: 'appearance',
+    group: 'F',
+    titleKey: 'admin.config.appearance.title',
+    descriptionKey: 'admin.config.appearance.description',
+    kind: 'form',
+    port: 'getPolicySetting',
+    policyKey: 'site_appearance',
+    fields: APPEARANCE_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
+  },
+  {
+    id: 'drawing-engine',
+    group: 'F',
+    titleKey: 'admin.config.drawing-engine.title',
+    descriptionKey: 'admin.config.drawing-engine.description',
+    kind: 'form',
+    port: 'getPolicySetting',
+    policyKey: 'drawing_engine',
+    fields: DRAWING_ENGINE_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
+  },
+  {
+    id: 'features',
+    group: 'F',
+    titleKey: 'admin.config.features.title',
+    descriptionKey: 'admin.config.features.description',
+    kind: 'form',
+    port: 'getPolicySetting',
+    policyKey: 'feature_availability',
+    fields: FEATURES_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
+  },
+  {
+    id: 'agent',
+    group: 'F',
+    titleKey: 'admin.config.agent.title',
+    descriptionKey: 'admin.config.agent.description',
+    kind: 'form',
+    // 真实缺口：agent 设置尚无后端合同，保存动作保持声明禁用。
+    gap: 'B-05',
+    gapLabelKey: 'admin.gap.B-05',
+    port: 'getPolicySetting',
+    fields: AGENT_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
+  },
+  {
+    id: 'access',
+    group: 'F',
+    titleKey: 'admin.config.access.title',
+    descriptionKey: 'admin.config.access.description',
+    kind: 'form',
+    port: 'getPolicySetting',
+    fields: ACCESS_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
+  },
+  {
+    id: 'email',
+    group: 'F',
+    titleKey: 'admin.config.email.title',
+    descriptionKey: 'admin.config.email.description',
+    kind: 'form',
+    port: 'getEmailConfig',
+    fields: EMAIL_FIELDS,
+    actions: [
+      { key: 'save', labelKey: 'admin.common.save', variant: 'default' },
+      { key: 'test', labelKey: 'admin.action.testMail', variant: 'outline', intent: 'sendTestEmail' },
+    ],
+  },
+  {
+    id: 'storage',
+    group: 'F',
+    titleKey: 'admin.config.storage.title',
+    descriptionKey: 'admin.config.storage.description',
+    // 平台存储配置（后端 B9b）：masked 读 / CAS 保存 / 草稿自检，独立面板承载专用表单。
+    kind: 'platform-storage',
+    port: 'getPlatformStorageConfig',
+  },
+  {
+    id: 'storage-quota',
+    group: 'F',
+    titleKey: 'admin.config.storage-quota.title',
+    descriptionKey: 'admin.config.storage-quota.description',
+    // 存储配额策略（storagequota 能力包）：策略文档读取 / CAS 保存 / 恢复默认，独立面板承载专用表单。
+    kind: 'storage-quota-policy',
+    port: 'getStorageQuotaPolicy',
+  },
+  {
+    id: 'task-policy',
+    group: 'F',
+    titleKey: 'admin.config.task-policy.title',
+    descriptionKey: 'admin.config.task-policy.description',
+    // 任务运行策略（task 能力包）：task.policy 文档读取 / CAS 保存 / 恢复默认，独立面板承载专用表单；
+    // 字段清单与区间 / 默认值由能力包元数据声明，注册表只声明页面形态与取数端口。
+    kind: 'task-policy',
+    port: 'getTaskPolicy',
+  },
+  {
+    id: 'identity-policy',
+    group: 'F',
+    titleKey: 'admin.config.identity-policy.title',
+    descriptionKey: 'admin.config.identity-policy.description',
+    // 身份运行策略（identity 能力包）：identity.policy 文档读取 / CAS 保存 / 恢复默认，独立面板承载专用表单；
+    // 字段清单与区间 / 默认值由能力包元数据声明，注册表只声明页面形态与取数端口。
+    kind: 'identity-policy',
+    port: 'getIdentityPolicy',
+  },
+  {
+    id: 'assets-policy',
+    group: 'F',
+    titleKey: 'admin.config.assets-policy.title',
+    descriptionKey: 'admin.config.assets-policy.description',
+    // 资产运行策略（assets 能力包）：assets.policy 文档读取 / CAS 保存 / 恢复默认，独立面板承载专用表单；
+    // 字段清单与区间 / 默认值 / 可空性由能力包元数据声明，注册表只声明页面形态与取数端口。
+    kind: 'assets-policy',
+    port: 'getAssetsPolicy',
+  },
+  {
+    id: 'storage-access',
+    group: 'F',
+    titleKey: 'admin.config.storage-access.title',
+    descriptionKey: 'admin.config.storage-access.description',
+    kind: 'form',
+    port: 'getPolicySetting',
+    policyKey: 'allow_user_s3',
+    fields: STORAGE_ACCESS_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
+  },
+  {
+    id: 'ark-private-assets',
+    group: 'F',
+    titleKey: 'admin.config.ark-private-assets.title',
+    descriptionKey: 'admin.config.ark-private-assets.description',
+    kind: 'form',
+    gap: 'B-06',
+    gapLabelKey: 'admin.gap.B-06',
+    port: 'getPolicySetting',
+    fields: ARK_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
+  },
+  {
+    id: 'response-interception',
+    group: 'F',
+    titleKey: 'admin.config.response-interception.title',
+    descriptionKey: 'admin.config.response-interception.description',
+    // 响应拦截（policysettings `response_interception` 键）：开关 + 有序规则数组的读 /
+    // CAS 写由策略端点承载，独立面板渲染行内规则表与本地预览；字段形状归能力包
+    // `capabilities/policysettings/policy.ts`，注册表只声明页面形态与取数端口。
+    kind: 'response-interception',
+    port: 'getPolicySetting',
+    policyKey: 'response_interception',
+  },
+  {
+    id: 'billing-auto-refund',
+    group: 'F',
+    titleKey: 'admin.config.billing-auto-refund.title',
+    descriptionKey: 'admin.config.billing-auto-refund.description',
+    kind: 'form',
+    port: 'getPolicySetting',
+    policyKey: 'auto_refund_enabled',
+    fields: AUTO_REFUND_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
+  },
+  {
+    id: 'referral-settings',
+    group: 'F',
+    titleKey: 'admin.config.referral-settings.title',
+    descriptionKey: 'admin.config.referral-settings.description',
+    kind: 'form',
+    // 多键投影（affiliate.enabled / affiliate.mode / affiliate.rate_bps）；scope 由适配器按 id 分派。
+    port: 'getPolicySetting',
+    fields: REFERRAL_SETTINGS_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
+  },
+  {
+    id: 'system-performance',
+    group: 'F',
+    titleKey: 'admin.config.system-performance.title',
+    descriptionKey: 'admin.config.system-performance.description',
+    // 系统性能（observability 能力包）：只读快照（进程 / 装配摘要 / 数据库连接池 / Redis），
+    // 独立面板承载；后端没有写端点与缓存清理端点，故不声明字段与动作。
+    kind: 'system-performance',
+    port: 'getSystemPerformance',
   },
 ]

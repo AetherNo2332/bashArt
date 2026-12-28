@@ -668,6 +668,8 @@ const messages = {
   'admin.config.skill-curation.description': '一级 / 子分类树与技能归类',
 
   // ── 配置对象：F 系统设置 ───────────────────────────────────────────────
+  'admin.config.settings.title': '系统设置',
+  'admin.config.settings.description': '站点外观、运行策略、存储、邮件与系统观测的统一设置中心',
   'admin.config.appearance.title': '站点及外观',
   'admin.config.appearance.description': '品牌标识、登录页文案与 SEO 信息',
   'admin.appearance.unavailable': '站点外观不可用',

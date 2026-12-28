@@ -7,7 +7,7 @@ export { AdminPage } from './ui/admin-page'
 export { AdminShell } from './ui/admin-shell'
 export { createUnavailableAdminPorts } from './api/unavailable-ports'
 
-export { ADMIN_CONFIGS } from './model/configs/registry'
+export { ADMIN_CONFIGS, EMBEDDED_CONFIGS } from './model/configs/registry'
 export { GROUPS, GROUP_IDS } from './model/configs/groups'
 export {
   resolveAdminRoute,

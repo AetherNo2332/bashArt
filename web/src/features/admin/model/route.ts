@@ -1,5 +1,5 @@
-import { ADMIN_CONFIGS } from './configs/registry'
-import type { AdminConfig, GroupId } from './types'
+import { ADMIN_CONFIGS, EMBEDDED_CONFIGS } from './configs/registry'
+import type { AdminConfig, AdminNavConfig, GroupId } from './types'
 
 /**
  * 路由段解析与配置对象匹配（纯函数，不碰 React / 路由库）。
@@ -9,7 +9,7 @@ import type { AdminConfig, GroupId } from './types'
  */
 
 export interface ResolvedRoute {
-  config: AdminConfig | null
+  config: AdminNavConfig | null
   params: Record<string, string>
   matched: boolean
 }
@@ -61,11 +61,12 @@ export function resolveAdminRoute(pathname: string): ResolvedRoute {
   return { config: null, params: {}, matched: false }
 }
 
+/** 按 id 回查全量声明（含已收进工作区的配置对象）。 */
 export function configById(id: string): AdminConfig | undefined {
-  return ADMIN_CONFIGS.find((config) => config.id === id)
+  return [...ADMIN_CONFIGS, ...EMBEDDED_CONFIGS].find((config) => config.id === id)
 }
 
-export function configsByGroup(group: GroupId): AdminConfig[] {
+export function configsByGroup(group: GroupId): AdminNavConfig[] {
   return ADMIN_CONFIGS.filter((config) => config.group === group)
 }
 

@@ -32,6 +32,7 @@ export type ConfigKind =
   | 'logs'
   | 'list'
   | 'form'
+  | 'settings-center'
   | 'platform-storage'
   | 'storage-quota-policy'
   | 'task-policy'
@@ -188,8 +189,8 @@ export interface ConfigRowAction {
 export interface AdminConfig {
   id: string
   group: GroupId
-  /** 路由模板，参数段以 `:param` 书写。 */
-  route: string
+  /** 独立导航路由模板，参数段以 `:param` 书写；工作区内嵌声明不携带路由。 */
+  route?: string
   titleKey: string
   descriptionKey: string
   kind: ConfigKind
@@ -213,6 +214,9 @@ export interface AdminConfig {
   /** 行次级抽屉（明细 / 单码列表）；缺省即纯列表。 */
   detail?: ConfigDetail
 }
+
+/** 注册了独立导航路由的配置对象（ADMIN_CONFIGS 成员）。 */
+export type AdminNavConfig = AdminConfig & { route: string }
 
 /** 行次级抽屉声明：主表一行打开抽屉，经 `port` 按 `rowIdKey` 拉取次级列表。 */
 export interface ConfigDetail {

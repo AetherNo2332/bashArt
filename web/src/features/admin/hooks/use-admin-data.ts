@@ -110,10 +110,14 @@ async function invokePort(
   filters: Record<string, string>,
 ): Promise<PortResult> {
   switch (config.port) {
+    case 'getPolicySetting':
+      if (config.kind === 'settings-center') {
+        // 设置中心外壳不统一取数：17 项设置各由工作区内的独立面板按需加载。
+        return { kind: 'record', row: null }
+      }
+      return { kind: 'record', row: await ports.getPolicySetting(config.policyKey ?? config.id) }
     case 'getAnalyticsOverview':
       return { kind: 'overview', overview: await ports.getAnalyticsOverview() }
-    case 'getPolicySetting':
-      return { kind: 'record', row: await ports.getPolicySetting(config.policyKey ?? config.id) }
     case 'getEmailConfig':
       return { kind: 'record', row: await ports.getEmailConfig() }
     case 'listAnalyticsLogs':

@@ -49,10 +49,11 @@ describe('admin 路由解析', () => {
     expect(route.config).toBeNull()
   })
 
-  test('resolveAdminRoute 命中支付对账 /admin/payment-reconciliations', () => {
-    const route = resolveAdminRoute('/admin/payment-reconciliations')
+  test('resolveAdminRoute 命中支付工作区 /admin/payments，支付对账已收回为内嵌视图', () => {
+    const route = resolveAdminRoute('/admin/payments')
     expect(route.matched).toBe(true)
-    expect(route.config?.id).toBe('payment-reconciliations')
+    expect(route.config?.id).toBe('payments')
+    expect(resolveAdminRoute('/admin/payment-reconciliations').matched).toBe(false)
   })
 
   test('resolveAdminRoute 非 /admin 前缀不命中', () => {

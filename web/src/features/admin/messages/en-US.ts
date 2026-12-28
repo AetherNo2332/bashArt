@@ -670,6 +670,8 @@ const messages = {
   'admin.config.skill-curation.description': 'Top-level / sub category tree and assignment',
 
   // ── Config: F System settings ─────────────────────────────────────────────
+  'admin.config.settings.title': 'System settings',
+  'admin.config.settings.description': 'Unified center for appearance, runtime policies, storage, mail and observability',
   'admin.config.appearance.title': 'Appearance',
   'admin.config.appearance.description': 'Brand identity, login copy and SEO information',
   'admin.appearance.unavailable': 'Appearance unavailable',

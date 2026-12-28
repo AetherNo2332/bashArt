@@ -8,26 +8,17 @@ import { configById, type ResolvedRoute } from '../model/route'
 import type { AdminPorts } from '../model/ports'
 import type { AdminConfig, AdminCurrentActor, AnalyticsLogQuery } from '../model/types'
 import { AdminTopBar } from './admin-top-bar'
-import { AppearancePane } from './appearance-pane'
 import { ConfigForm } from './config-form'
 import { ConfigList } from './config-list'
 import { LogsPane } from './panes/logs-pane'
 import { OverviewPane } from './panes/overview-pane'
 import { UsersPane } from './panes/users-pane'
 import { PageFrame } from './page-frame'
-import { PlatformStoragePane } from './platform-storage-pane'
-import { StorageQuotaPolicyPane } from './storage-quota-policy-pane'
-import { TaskPolicyPane } from './task-policy-pane'
-import { IdentityPolicyPane } from './identity-policy-pane'
-import { AssetsPolicyPane } from './assets-policy-pane'
-import { SystemPerformancePane } from './system-performance-pane'
 import { FeedbackInboxPane } from './feedback-inbox-pane'
 import { AffiliatePolicyPane } from './affiliate/affiliate-policy-pane'
-import { ResponseInterceptionPane } from './response-interception-pane'
-import { StorageResourcesPanel } from './storage-resources-panel'
-import { UserStoragePanel } from './user-storage-panel'
 import { ChannelsWorkspace } from './channels/channels-workspace'
-import { PaymentChannelsPane, PaymentProductsPane, PaymentSettingsPane } from './panes/payment-channels-pane'
+import { PaymentsWorkspace } from './payments/payments-workspace'
+import { SettingsCenter } from './settings/settings-center'
 
 /**
  * 后台外壳：半透明顶栏（品牌 / 当前区域 / 搜索 / 分类下拉 / 更新日志 / 账户 / 返回工作台）
@@ -44,11 +35,24 @@ function ConfigBody(props: {
   currentActor?: AdminCurrentActor
   onNavigate?: (to: string) => void
 }) {
-  if (props.config.id === 'resources') return <StorageResourcesPanel ports={props.ports} />
-  if (props.config.id === 'user-storage') return <UserStoragePanel ports={props.ports} />
-  if (props.config.id === 'payment-channels') return <PaymentChannelsPane ports={props.ports} />
-  if (props.config.id === 'payment-products') return <PaymentProductsPane ports={props.ports} />
-  if (props.config.id === 'payment-settings') return <PaymentSettingsPane ports={props.ports} />
+  if (props.config.kind === 'settings-center') {
+    return (
+      <SettingsCenter
+        ports={props.ports}
+        onReload={props.onReload}
+        onNavigate={props.onNavigate}
+      />
+    )
+  }
+  if (props.config.id === 'payments') {
+    return (
+      <PaymentsWorkspace
+        ports={props.ports}
+        onReload={props.onReload}
+        onNavigate={props.onNavigate}
+      />
+    )
+  }
   if (props.config.id === 'channels') {
     return (
       <ChannelsWorkspace
@@ -72,37 +76,11 @@ function ConfigBody(props: {
       />
     )
   }
-  if (props.config.kind === 'platform-storage') {
-    return <PlatformStoragePane ports={props.ports} />
-  }
-  if (props.config.kind === 'storage-quota-policy') {
-    return <StorageQuotaPolicyPane ports={props.ports} />
-  }
-  if (props.config.kind === 'task-policy') {
-    return <TaskPolicyPane ports={props.ports} />
-  }
-  if (props.config.kind === 'identity-policy') {
-    return <IdentityPolicyPane ports={props.ports} />
-  }
-  if (props.config.kind === 'assets-policy') {
-    return <AssetsPolicyPane ports={props.ports} />
-  }
-  if (props.config.kind === 'system-performance') {
-    return <SystemPerformancePane ports={props.ports} />
-  }
   if (props.config.kind === 'feedback-inbox') {
     return <FeedbackInboxPane ports={props.ports} />
   }
   if (props.config.kind === 'affiliate-policy') {
     return <AffiliatePolicyPane ports={props.ports} />
-  }
-  if (props.config.kind === 'response-interception') {
-    return (
-      <ResponseInterceptionPane config={props.config} data={props.data} ports={props.ports} />
-    )
-  }
-  if (props.config.id === 'appearance') {
-    return <AppearancePane config={props.config} data={props.data} ports={props.ports} />
   }
   if (props.config.kind === 'form') return <ConfigForm config={props.config} data={props.data} ports={props.ports} />
   if (props.config.id === 'users') return <UsersPane config={props.config} data={props.data} ports={props.ports} currentActor={props.currentActor} />

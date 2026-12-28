@@ -123,10 +123,7 @@ describe('admin 页面外壳（未接入回退）', () => {
 
     const wired = [
       '/admin/payments',
-      '/admin/payment-reconciliations',
-      '/admin/settings/access',
-      '/admin/settings/appearance',
-      '/admin/settings/email',
+      '/admin/settings',
       '/admin/announcements',
     ]
     const gapTexts = [
@@ -154,9 +151,9 @@ describe('admin 页面外壳（未接入回退）', () => {
       host.remove()
     }
 
+    // F 组的 agent 缺口文案改由 SettingsCenter 切到 Agent 项时验证（见 settings-center.mount.test.tsx）。
     const missing: Array<[string, string]> = [
       ['/admin/skills', zh['admin.gap.B-05']],
-      ['/admin/settings/agent', zh['admin.gap.B-05']],
     ]
     for (const [path, gapText] of missing) {
       const device = createFakeDevicePorts()
@@ -300,7 +297,7 @@ describe('admin 页面外壳（未接入回退）', () => {
     host2.remove()
   })
 
-  test('支付渠道配置 / 商品配置 / 货币汇率挂载冒烟', async () => {
+  test('支付工作区三视图挂载冒烟：支付渠道 / 商品配置 / 货币汇率', async () => {
     const { act, createElement } = await import('react')
     const { createRoot } = await import('react-dom/client')
     const { MemoryRouter } = await import('react-router-dom')
@@ -314,40 +311,54 @@ describe('admin 页面外壳（未接入回退）', () => {
     await initI18n()
     await changeLocale('zh-CN')
 
-    const cases: Array<[string, string, string | null]> = [
-      ['/admin/payment-channels', zh['admin.config.payment-channels.title'], null],
-      ['/admin/payment-products', zh['admin.config.payment-products.title'], null],
-      ['/admin/payment-settings', zh['admin.config.payment-settings.title'], null],
-    ]
+    const host = win.document.createElement('div')
+    win.document.body.appendChild(host)
+    const root = createRoot(host as unknown as HTMLDivElement)
     const ports = createUnavailableAdminPorts()
-    for (const [path, title, gapText] of cases) {
-      const host = win.document.createElement('div')
-      win.document.body.appendChild(host)
-      const root = createRoot(host as unknown as HTMLDivElement)
-      await act(async () => {
-        root.render(
+    await act(async () => {
+      root.render(
+        createElement(
+          DeviceProvider,
+          { ports: createFakeDevicePorts() },
           createElement(
-            DeviceProvider,
-            { ports: createFakeDevicePorts() },
-            createElement(MemoryRouter, { initialEntries: [path] }, createElement(AdminPage, { ports })),
+            MemoryRouter,
+            { initialEntries: ['/admin/payments'] },
+            createElement(AdminPage, { ports }),
           ),
-        )
+        ),
+      )
+    })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    const switchView = async (label: string) => {
+      const button = Array.from(win.document.querySelectorAll('button')).find(
+        (item) => (item.textContent ?? '').trim() === label,
+      )
+      expect(button).toBeTruthy()
+      const clickable = button as unknown as { dispatchEvent(event: Event): boolean } | undefined
+      await act(async () => {
+        clickable?.dispatchEvent(new win.MouseEvent('click', { bubbles: true }) as unknown as Event)
       })
       await act(async () => {
         await Promise.resolve()
         await Promise.resolve()
       })
-      const text = win.document.body.textContent ?? ''
-      expect(text).toContain(title)
-      if (gapText !== null) expect(text).toContain(gapText)
-      // 商品目录读面已接通：B-06 缺口提示不再出现（端口不可用由面板自身提示）。
-      if (path === '/admin/payment-products') expect(text).not.toContain(zh['admin.gap.B-06'])
-      root.unmount()
-      host.remove()
     }
+    const text = () => host.textContent ?? ''
+    expect(text()).toContain(zh['admin.action.refreshPaymentChannelCatalog'])
+    await switchView(zh['admin.config.payment-products.title'])
+    expect(text()).toContain(zh['admin.action.createPaymentProduct'])
+    await switchView(zh['admin.config.payment-settings.title'])
+    expect(text()).toContain(zh['admin.action.updatePaymentSettings'])
+    // 商品目录读面已接通：B-06 缺口提示不再出现（端口不可用由面板自身提示）。
+    expect(text()).not.toContain(zh['admin.gap.B-06'])
+    root.unmount()
+    host.remove()
   })
 
-  test('/admin/settings/storage-quota 渲染存储配额策略面板（fake 端口返回策略快照）', async () => {
+  test('设置中心切到存储配额策略渲染面板（fake 端口返回策略快照）', async () => {
     const { act, createElement } = await import('react')
     const { createRoot } = await import('react-dom/client')
     const { MemoryRouter } = await import('react-router-dom')
@@ -387,11 +398,21 @@ describe('admin 页面外壳（未接入回退）', () => {
           { ports: createFakeDevicePorts() },
           createElement(
             MemoryRouter,
-            { initialEntries: ['/admin/settings/storage-quota'] },
+            { initialEntries: ['/admin/settings'] },
             createElement(AdminPage, { ports }),
           ),
         ),
       )
+    })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    const item = host.querySelector('button[data-settings-item="storage-quota"]')
+    expect(item).not.toBeNull()
+    const clickable = item as unknown as { dispatchEvent(event: Event): boolean } | null
+    await act(async () => {
+      clickable?.dispatchEvent(new win.MouseEvent('click', { bubbles: true }) as unknown as Event)
     })
     await act(async () => {
       await Promise.resolve()

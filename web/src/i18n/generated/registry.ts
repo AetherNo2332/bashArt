@@ -1226,6 +1226,8 @@ export const MESSAGE_KEYS = [
   'admin.config.resources.title',
   'admin.config.response-interception.description',
   'admin.config.response-interception.title',
+  'admin.config.settings.description',
+  'admin.config.settings.title',
   'admin.config.skill-curation.description',
   'admin.config.skill-curation.title',
   'admin.config.skill-edit.description',
