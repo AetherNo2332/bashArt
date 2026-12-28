@@ -209,7 +209,7 @@
 
 ---
 
-## 波 9 收口回填（2026-12-28，串行集成槽；基线 HEAD `eb298bd30`）
+## 波 9 收口回填（2026-12-28，串行集成槽；收口提交 `36b1a0698`，其上基线 HEAD `eb298bd30`）
 
 > 本波覆盖：billing 冲正端口 / payment 退款接入 / assets `allow_user_s3` / policysettings appearance updates + RegistrationPolicy 退场 / canvas 批量摘要 / task 检索·打捞·余额语义 / identity 重绑·头像预设 / project 头字段·画布绑定 / 前端 admin 资源面板·二批·三批、account 二批·用量壳层、tasks 前端 / 后端集成跟随 / 前端集成装配与守卫收口。证据指针：`…\o_000Fw1CMYja\wave9-reports\*.md`（18 份），本清单不复制全文。
 

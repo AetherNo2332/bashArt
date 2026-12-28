@@ -152,7 +152,7 @@ canvas 节点字段表曾经有两份：后端 `modules/canvas/node` 的 `declar
 
 > **一致性检查证据**：`go run ./scripts/arch --decl` 全绿（23 项 Go declen + mapping 0 stale；前端 i18n registry 一致、guard 自测 54 pass / 0 fail）；各包 `Test*ContractsArtifactCurrent` 陈旧门控窄测全 ok；`go test ./assembly -count=1` ok（99.480s）；前端 `bun run typecheck` 0 错、`node scripts/guard.mjs` 通过（1277 文件）、`bun test --isolate` 2328 pass / 0 fail。tsdeclgen 波 8 增量：识别 `// seam:` 声明标记（`isSeamDecl` / `hasSeamMarker` + 2 条夹具；声明驱动、无黑名单 / 豁免）；root 引用 seam 仍静默排除（既有口径不变）。
 
-> **波 9 生成物记录（2026-12-28，HEAD 波 9 收口提交）**：4 个契约包门控 `UPDATE_<PKG>_CONTRACTS=1` 重生成，i18n registry 由 `node scripts/gen-i18n.mjs` 重生；SHA256 为 2026-12-28 实读 `Get-FileHash -Algorithm SHA256`；`Test*ContractsArtifactCurrent` 陈旧门控全绿，`arch --decl` 0 stale，`declaration_stale.go` 登记条数未变（25 条）。
+> **波 9 生成物记录（2026-12-28，收口提交 `36b1a0698`）**：4 个契约包门控 `UPDATE_<PKG>_CONTRACTS=1` 重生成，i18n registry 由 `node scripts/gen-i18n.mjs` 重生；SHA256 为 2026-12-28 实读 `Get-FileHash -Algorithm SHA256`；`Test*ContractsArtifactCurrent` 陈旧门控全绿，`arch --decl` 0 stale，`declaration_stale.go` 登记条数未变（25 条）。
 
 | 生成物 | SHA256 | 变更原因 |
 | --- | --- | --- |
