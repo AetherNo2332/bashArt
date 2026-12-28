@@ -48,7 +48,7 @@ evicted_keys:3`
 
 // Ports are the zero-IO probes: they answer with the configured snapshot and
 // fail only when a test asks them to. One value satisfies every read port of the
-// capability, so a consumer never has to build four fakes to test one axis.
+// capability, so a consumer never has to build five fakes to test one axis.
 type Ports struct {
 	Database    api.DatabaseStats
 	DatabaseErr error
@@ -59,6 +59,9 @@ type Ports struct {
 
 	Keys    int64
 	KeysErr error
+
+	Pool    api.RedisPoolStats
+	PoolErr error
 
 	Schema    api.SchemaVersions
 	SchemaErr error
@@ -86,6 +89,14 @@ func (p *Ports) RedisKeys(context.Context) (int64, error) {
 		return 0, p.KeysErr
 	}
 	return p.Keys, nil
+}
+
+// RedisPool answers with the configured client pool counters or failure.
+func (p *Ports) RedisPool(context.Context) (api.RedisPoolStats, error) {
+	if p.PoolErr != nil {
+		return api.RedisPoolStats{}, p.PoolErr
+	}
+	return p.Pool, nil
 }
 
 // SchemaVersions answers with the configured applied / expected sets or failure.
@@ -116,6 +127,7 @@ func NewDeps() (api.Deps, *Ports) {
 		RedisText:      RedisSampleInfo,
 		RedisLatencyMs: 2,
 		Keys:           42,
+		Pool:           api.RedisPoolStats{TotalConns: 6, IdleConns: 2, PendingRequests: 1, Hits: 120, Misses: 8, Timeouts: 3},
 		Schema: api.SchemaVersions{
 			Applied:  []string{"00001", "00002"},
 			Expected: []string{"00001", "00002"},
@@ -125,6 +137,7 @@ func NewDeps() (api.Deps, *Ports) {
 		Database:     ports,
 		Redis:        ports,
 		RedisRuntime: ports,
+		RedisPool:    ports,
 		Schema:       ports,
 		Build:        api.BuildSummary{Version: "test", Revision: "deadbeef", DatabaseDriver: "sqlite"},
 		StartedAt:    time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC),

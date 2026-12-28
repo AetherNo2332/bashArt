@@ -78,6 +78,21 @@ func (f *fakeRuntime) RedisKeys(context.Context) (int64, error) {
 	return f.keys, nil
 }
 
+// fakeRedisPool answers the optional client pool read, or fails on demand.
+type fakeRedisPool struct {
+	stats api.RedisPoolStats
+	err   error
+	calls int
+}
+
+func (f *fakeRedisPool) RedisPool(context.Context) (api.RedisPoolStats, error) {
+	f.calls++
+	if f.err != nil {
+		return api.RedisPoolStats{}, f.err
+	}
+	return f.stats, nil
+}
+
 // fakeSchema answers the optional migration-state read, or fails on demand.
 type fakeSchema struct {
 	versions api.SchemaVersions
@@ -479,5 +494,69 @@ func TestUptimeSeconds_ClampsABackwardsClock(t *testing.T) {
 	collected := sampleClock()
 	if uptime := uptimeSeconds(collected.Add(time.Hour), collected); uptime != 0 {
 		t.Fatalf("uptime = %d, want 0", uptime)
+	}
+}
+
+// TestSnapshot_LeavesThePoolZeroWithoutAPoolPort pins the unwired-pool rule: a
+// deployment that injected no pool read still reports every other axis, Pool
+// stays at its zero value, and the aggregate status is unaffected.
+func TestSnapshot_LeavesThePoolZeroWithoutAPoolPort(t *testing.T) {
+	snapshots := newSnapshot(t, &fakeDatabase{}, &fakeRedis{info: api.RedisInfo{Text: redisSampleInfo, LatencyMs: 1}})
+
+	snapshot, err := snapshots.Snapshot(context.Background())
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if snapshot.Redis.Pool != (api.RedisPoolStats{}) {
+		t.Fatalf("redis.pool = %+v, want the zero value when no pool port is wired", snapshot.Redis.Pool)
+	}
+	if snapshot.Status != api.StatusHealthy {
+		t.Fatalf("status = %q, want healthy: an unwired pool read must not degrade the snapshot", snapshot.Status)
+	}
+}
+
+// TestSnapshot_ProjectsTheRedisPoolCounters pins the mapping of all six client
+// pool counters onto the wire shape.
+func TestSnapshot_ProjectsTheRedisPoolCounters(t *testing.T) {
+	pool := &fakeRedisPool{stats: api.RedisPoolStats{
+		TotalConns: 6, IdleConns: 2, PendingRequests: 1, Hits: 120, Misses: 8, Timeouts: 3,
+	}}
+	snapshots := newSnapshotWithDeps(t, Deps{
+		Database:  &fakeDatabase{},
+		Redis:     &fakeRedis{info: api.RedisInfo{Text: redisSampleInfo, LatencyMs: 1}},
+		RedisPool: pool,
+		Schema:    &fakeSchema{versions: readySchema()},
+	})
+
+	snapshot, err := snapshots.Snapshot(context.Background())
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	want := api.RedisPoolStats{TotalConns: 6, IdleConns: 2, PendingRequests: 1, Hits: 120, Misses: 8, Timeouts: 3}
+	if snapshot.Redis.Pool != want {
+		t.Fatalf("redis.pool = %+v, want %+v", snapshot.Redis.Pool, want)
+	}
+	if pool.calls != 1 {
+		t.Fatalf("pool reads = %d, want exactly one read", pool.calls)
+	}
+	if snapshot.Status != api.StatusHealthy {
+		t.Fatalf("status = %q, want healthy", snapshot.Status)
+	}
+}
+
+// TestSnapshot_FailsOnAFailingPoolRead pins the fail-closed rule: a wired pool
+// read that fails is the Redis axis error, never a zero pool.
+func TestSnapshot_FailsOnAFailingPoolRead(t *testing.T) {
+	broken := errors.New("pool stats unavailable")
+	snapshots := newSnapshotWithDeps(t, Deps{
+		Database:  &fakeDatabase{},
+		Redis:     &fakeRedis{info: api.RedisInfo{Text: redisSampleInfo, LatencyMs: 1}},
+		RedisPool: &fakeRedisPool{err: broken},
+		Schema:    &fakeSchema{versions: readySchema()},
+	})
+
+	_, err := snapshots.Snapshot(context.Background())
+	if !errors.Is(err, api.ErrRedisUnavailable) || !errors.Is(err, broken) {
+		t.Fatalf("err = %v, want api.ErrRedisUnavailable wrapping the cause", err)
 	}
 }

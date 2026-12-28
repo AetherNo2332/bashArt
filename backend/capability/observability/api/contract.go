@@ -11,10 +11,10 @@
 //
 // Excluded by design (A10): host / disk / load-average / host memory, database
 // internal statistics, Redis cacheGroups, hostname, pid, and any cache-clear
-// write endpoint. The Redis client connection pool is excluded as well: it is a
-// driver implementation detail, so the wire carries no pool counters instead of
-// seven fields that can only read zero. There is no automatic refresh: a
-// snapshot is read on request.
+// write endpoint. The Redis client connection pool is part of the Redis axis: the
+// go-redis driver maintains real counters on its own pool, so the wire carries
+// the six counters an administrator reads instead of a dump of every driver
+// field. There is no automatic refresh: a snapshot is read on request.
 package api
 
 import (
@@ -129,11 +129,34 @@ type SchemaStats struct {
 	Pending []string `json:"pending"`
 }
 
+// RedisPoolStats is the state of the process Redis client connection pool: the
+// instantaneous connection counts plus the cumulative request counters the
+// go-redis driver maintains on its own pool. Every field is an int64 so the wire
+// carries one numeric shape per counter, and a counter the driver does not
+// report reads as zero instead of a fabricated value.
+type RedisPoolStats struct {
+	// TotalConns is the connections the pool currently holds, in use plus idle.
+	TotalConns int64 `json:"total_conns"`
+	// IdleConns is the connections currently idle in the pool.
+	IdleConns int64 `json:"idle_conns"`
+	// PendingRequests is the requests waiting for a connection at read time.
+	PendingRequests int64 `json:"pending_requests"`
+	// Hits is the cumulative count of requests served from the pool without
+	// waiting.
+	Hits int64 `json:"hits"`
+	// Misses is the cumulative count of requests that had to wait for a
+	// connection.
+	Misses int64 `json:"misses"`
+	// Timeouts is the cumulative count of requests whose wait for a connection
+	// timed out.
+	Timeouts int64 `json:"timeouts"`
+}
+
 // RedisStats is the read-only projection of one Redis INFO reply (server,
-// clients, memory and stats sections) plus the client-side key count and the
-// measured INFO round trip. A counter the server does not report stays zero, and
-// HitRatePercent stays zero when the server reported no lookup at all, so a
-// reader is never shown an invented rate.
+// clients, memory and stats sections) plus the client-side key count, the
+// client-side pool counters and the measured INFO round trip. A counter the
+// server does not report stays zero, and HitRatePercent stays zero when the
+// server reported no lookup at all, so a reader is never shown an invented rate.
 type RedisStats struct {
 	// Configured reports a Redis probe was wired for this process. It is the
 	// deployment-level fact, independent of whether the server answered.
@@ -148,6 +171,11 @@ type RedisStats struct {
 	// this diagnostic path actually depends on. A failed read is an axis error, so
 	// the field is meaningful only when Connected is true.
 	LatencyMs int64 `json:"latency_ms"`
+	// Pool is the client-side connection pool of this process. It stays at its
+	// zero value when no pool port is wired; a wired read failure is an axis
+	// error rather than a zero pool, so a reader never sees a fabricated idle
+	// pool.
+	Pool RedisPoolStats `json:"pool"`
 
 	Version         string `json:"version"`
 	UptimeSeconds   int64  `json:"uptime_seconds"`

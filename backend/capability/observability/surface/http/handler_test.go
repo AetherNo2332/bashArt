@@ -41,6 +41,7 @@ func sampleSnapshot() api.ObservabilitySnapshot {
 		Database: api.DatabaseStats{Connected: true, MaxOpenConnections: 20, InUse: 3},
 		Redis: api.RedisStats{
 			Configured: true, Connected: true, Keys: 42, Version: "7.2.4", HitRatePercent: 75,
+			Pool: api.RedisPoolStats{TotalConns: 6, IdleConns: 2, Hits: 120, Misses: 8, Timeouts: 1},
 		},
 	}
 }
@@ -94,6 +95,23 @@ func TestSnapshotRoute_ServesEveryAxis(t *testing.T) {
 	redis, _ := body["redis"].(map[string]any)
 	if redis["configured"] != true || redis["connected"] != true || redis["keys"] != float64(42) {
 		t.Fatalf("redis = %+v, want configured/connected/keys", redis)
+	}
+	pool, ok := redis["pool"].(map[string]any)
+	if !ok {
+		t.Fatalf("redis = %+v, want a pool object", redis)
+	}
+	// Every pool counter keeps its explicit snake_case tag and its numeric wire
+	// shape, including pending_requests = 0: the tag carries no omitempty, so an
+	// idle pool is still visible.
+	for field, want := range map[string]float64{
+		"total_conns": 6, "idle_conns": 2, "pending_requests": 0, "hits": 120, "misses": 8, "timeouts": 1,
+	} {
+		if pool[field] != want {
+			t.Fatalf("redis.pool.%s = %v, want %v", field, pool[field], want)
+		}
+	}
+	if len(pool) != 6 {
+		t.Fatalf("redis.pool = %+v, want exactly six counters", pool)
 	}
 	if reader.calls != 1 {
 		t.Fatalf("snapshot reads = %d, want 1", reader.calls)

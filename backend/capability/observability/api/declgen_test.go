@@ -72,8 +72,8 @@ func TestObservabilityContractsArtifactCurrent(t *testing.T) {
 // flattening, named-string mapping and optional/nullable branches on the
 // observability shapes, and that the excluded seam types (probes, Deps, the
 // SnapshotReader interface, the port payload structs and error sentinels) never
-// reach the artifact. The Redis client pool is excluded from the wire by the
-// 2026-12-28 ruling, so its shape must stay out of the artifact as well.
+// reach the artifact. The Redis client pool is part of the wire, so its interface,
+// its six counters and its json tag must all be present.
 func TestObservabilityContractsMappingShapes(t *testing.T) {
 	cfg := observabilityConfig(t)
 	artifact, err := tsdeclgen.Generate(cfg)
@@ -91,6 +91,14 @@ func TestObservabilityContractsMappingShapes(t *testing.T) {
 		"export interface RedisStats {",
 		"  keys: number",
 		"  latency_ms: number",
+		"export interface RedisPoolStats {",
+		"  total_conns: number",
+		"  idle_conns: number",
+		"  pending_requests: number",
+		"  hits: number",
+		"  misses: number",
+		"  timeouts: number",
+		"  pool: RedisPoolStats",
 		"export interface ProcessSnapshot {",
 		"  collected_at: string",
 		"  process: ProcessRuntime",
@@ -117,8 +125,6 @@ func TestObservabilityContractsMappingShapes(t *testing.T) {
 		"export interface RedisKeysReader",
 		"export interface SchemaProbe",
 		"export interface SchemaVersions",
-		"export interface RedisPoolStats",
-		"  pool: RedisPoolStats",
 		"  subsystems?: string[]",
 	} {
 		if strings.Contains(got, forbidden) {

@@ -25,12 +25,14 @@ var _ api.SnapshotReader = (*Module)(nil)
 // nil probe is accepted: that axis is simply not wired, and reading the full
 // snapshot then fails closed with api.ErrUnavailable. The schema probe is the
 // exception: a nil schema probe keeps the snapshot readable and reports the
-// schema axis as not ready (fail-closed).
+// schema axis as not ready (fail-closed). A nil Redis pool port is tolerated as
+// well: the pool counters stay zero and the aggregate status ignores them.
 func New(deps api.Deps) (*Module, error) {
 	snapshots, err := snapshot.New(snapshot.Deps{
 		Database:     deps.Database,
 		Redis:        deps.Redis,
 		RedisRuntime: deps.RedisRuntime,
+		RedisPool:    deps.RedisPool,
 		Schema:       deps.Schema,
 		Build:        deps.Build,
 		StartedAt:    deps.StartedAt,

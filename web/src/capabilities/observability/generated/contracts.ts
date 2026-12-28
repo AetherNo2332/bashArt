@@ -36,11 +36,21 @@ export interface DatabaseStats {
   database_bytes: number
 }
 
+export interface RedisPoolStats {
+  total_conns: number
+  idle_conns: number
+  pending_requests: number
+  hits: number
+  misses: number
+  timeouts: number
+}
+
 export interface RedisStats {
   configured: boolean
   connected: boolean
   keys: number
   latency_ms: number
+  pool: RedisPoolStats
   version: string
   uptime_seconds: number
   used_memory_bytes: number

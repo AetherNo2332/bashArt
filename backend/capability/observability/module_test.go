@@ -32,6 +32,9 @@ func TestModule_ReadsEveryAxisThroughTheInjectedPorts(t *testing.T) {
 	if snapshot.Database.MaxOpenConnections != 20 || snapshot.Redis.HitRatePercent != 75 {
 		t.Fatalf("snapshot = %+v, want both axes from the ports", snapshot)
 	}
+	if snapshot.Redis.Pool.TotalConns != 6 || snapshot.Redis.Pool.Hits != 120 {
+		t.Fatalf("redis.pool = %+v, want the pool port counters", snapshot.Redis.Pool)
+	}
 	if snapshot.Process.Goroutines < 1 {
 		t.Fatalf("goroutines = %d, want the runtime axis of this process", snapshot.Process.Goroutines)
 	}
