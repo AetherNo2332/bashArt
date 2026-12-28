@@ -25,7 +25,7 @@ describe('capabilities/workbench adapter', () => {
       return jsonResponse({ items: [], total: 0 })
     }) as unknown as FetchLike
 
-    const adapter = createWorkbenchAdapter({ fetchImpl })
+    const adapter = createWorkbenchAdapter({ baseUrl: '/api', fetchImpl })
     const tools = await adapter.listTools()
     expect(tools[0]?.id).toBe('t-1')
     const presets = await adapter.listPresets('t-1')
@@ -56,7 +56,7 @@ describe('capabilities/workbench adapter', () => {
       return jsonResponse({ tools: [] })
     }) as unknown as FetchLike
 
-    const adapter = createWorkbenchAdapter({ fetchImpl })
+    const adapter = createWorkbenchAdapter({ baseUrl: '/api', fetchImpl })
     const tools = await adapter.listAdminTools()
     expect(calls).toEqual([{ url: '/api/workbench/admin/tools', method: 'GET' }])
     expect(tools.map((tool) => [tool.id, tool.enabled])).toEqual([
@@ -68,7 +68,7 @@ describe('capabilities/workbench adapter', () => {
   test('listAdminTools 遇 403 保留分类化 denied 错误，不伪造成空目录', async () => {
     const fetchImpl = (async () =>
       jsonResponse({ code: 'workbench.denied', message: 'administrator authorization is required' }, 403)) as unknown as FetchLike
-    const adapter = createWorkbenchAdapter({ fetchImpl })
+    const adapter = createWorkbenchAdapter({ baseUrl: '/api', fetchImpl })
     await expect(adapter.listAdminTools()).rejects.toMatchObject({
       kind: 'denied',
       status: 403,

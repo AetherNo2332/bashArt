@@ -100,20 +100,20 @@ export function createWorkbenchAdapter(deps: WorkbenchAdapterDeps): WorkbenchAda
 
   return {
     async listTools(signal) {
-      const res = await send<{ tools: WorkbenchToolDTO[] }>('GET', '/api/workbench/tools', undefined, signal)
+      const res = await send<{ tools: WorkbenchToolDTO[] }>('GET', '/workbench/tools', undefined, signal)
       return res.tools ?? []
     },
     async listPresets(toolId, signal) {
       const res = await send<{ presets: WorkbenchPresetDTO[] }>(
         'GET',
-        `/api/workbench/tools/${encodeURIComponent(toolId)}/presets`,
+        `/workbench/tools/${encodeURIComponent(toolId)}/presets`,
         undefined,
         signal,
       )
       return res.presets ?? []
     },
     submitTask: (req, signal) =>
-      send<WorkbenchTaskReceipt>('POST', '/api/workbench/tasks', req, signal),
+      send<WorkbenchTaskReceipt>('POST', '/workbench/tasks', req, signal),
     listTasks(params = {}, signal) {
       const qs = new URLSearchParams()
       if (params.limit !== undefined) qs.set('limit', String(params.limit))
@@ -121,7 +121,7 @@ export function createWorkbenchAdapter(deps: WorkbenchAdapterDeps): WorkbenchAda
       const suffix = qs.toString()
       return send<WorkbenchTaskListResponse>(
         'GET',
-        `/api/workbench/tasks${suffix ? `?${suffix}` : ''}`,
+        `/workbench/tasks${suffix ? `?${suffix}` : ''}`,
         undefined,
         signal,
       )
@@ -129,41 +129,41 @@ export function createWorkbenchAdapter(deps: WorkbenchAdapterDeps): WorkbenchAda
     async listAdminTools(signal) {
       const res = await send<{ tools: WorkbenchToolDTO[] }>(
         'GET',
-        '/api/workbench/admin/tools',
+        '/workbench/admin/tools',
         undefined,
         signal,
       )
       return res.tools ?? []
     },
     createTool: (tool, signal) =>
-      send<WorkbenchToolDTO>('POST', '/api/workbench/admin/tools', tool, signal),
+      send<WorkbenchToolDTO>('POST', '/workbench/admin/tools', tool, signal),
     updateTool: (id, tool, signal) =>
       send<WorkbenchToolDTO>(
         'PUT',
-        `/api/workbench/admin/tools/${encodeURIComponent(id)}`,
+        `/workbench/admin/tools/${encodeURIComponent(id)}`,
         tool,
         signal,
       ),
     deleteTool: (id, signal) =>
       send<{ status: string }>(
         'DELETE',
-        `/api/workbench/admin/tools/${encodeURIComponent(id)}`,
+        `/workbench/admin/tools/${encodeURIComponent(id)}`,
         undefined,
         signal,
       ),
     createPreset: (preset, signal) =>
-      send<WorkbenchPresetDTO>('POST', '/api/workbench/admin/presets', preset, signal),
+      send<WorkbenchPresetDTO>('POST', '/workbench/admin/presets', preset, signal),
     updatePreset: (id, preset, signal) =>
       send<WorkbenchPresetDTO>(
         'PUT',
-        `/api/workbench/admin/presets/${encodeURIComponent(id)}`,
+        `/workbench/admin/presets/${encodeURIComponent(id)}`,
         preset,
         signal,
       ),
     deletePreset: (id, signal) =>
       send<{ status: string }>(
         'DELETE',
-        `/api/workbench/admin/presets/${encodeURIComponent(id)}`,
+        `/workbench/admin/presets/${encodeURIComponent(id)}`,
         undefined,
         signal,
       ),

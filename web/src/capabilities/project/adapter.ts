@@ -80,7 +80,7 @@ export function createProjectAdapter(deps: ProjectAdapterDeps): ProjectAdapter {
     )
 
   const projectPath = (id: string, suffix = ''): string =>
-    `/api/projects/${encodeURIComponent(id)}${suffix}`
+    `/projects/${encodeURIComponent(id)}${suffix}`
 
   return {
     list(params = {}, signal) {
@@ -88,9 +88,9 @@ export function createProjectAdapter(deps: ProjectAdapterDeps): ProjectAdapter {
       if (params.limit !== undefined) qs.set('limit', String(params.limit))
       if (params.cursor) qs.set('cursor', params.cursor)
       const suffix = qs.toString()
-      return send<ProjectPageDTO>('GET', `/api/projects${suffix ? `?${suffix}` : ''}`, undefined, signal)
+      return send<ProjectPageDTO>('GET', `/projects${suffix ? `?${suffix}` : ''}`, undefined, signal)
     },
-    createProject: (req, signal) => send<CreateProjectResultDTO>('POST', '/api/projects', req, signal),
+    createProject: (req, signal) => send<CreateProjectResultDTO>('POST', '/projects', req, signal),
     get: (id, signal) => send<ProjectDetailDTO>('GET', projectPath(id), undefined, signal),
     async rename(id, name, expectedRevision, signal) {
       const res = await send<{ project: ProjectDTO }>(
@@ -205,7 +205,7 @@ export function createProjectAdapter(deps: ProjectAdapterDeps): ProjectAdapter {
     async getAdminSummary(signal) {
       const res = await send<{ summary: ProjectAdminSummaryDTO }>(
         'GET',
-        '/api/admin/projects/summary',
+        '/admin/projects/summary',
         undefined,
         signal,
       )

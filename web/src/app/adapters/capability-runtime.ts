@@ -1,7 +1,8 @@
 /**
  * 装配层能力包运行时配置：baseUrl 与 fetch 由 app 注入，能力包不直连部署常量。
  *
- * - 能力包适配器（`@/capabilities/*`）只收 `{ baseUrl, fetchImpl }`；
+ * - 能力包适配器（`@/capabilities/*`）只写后端相对路径（如 `/admin/protocols`），
+ *   统一收 `{ baseUrl, fetchImpl }`，由本装配层拼出 `/api` 前缀；
  * - `import.meta.env.VITE_API_BASE` 与全局 `fetch` 只在装配层读取；
  * - identity / assets 各自 runtime 模块只在对应路由 lazy chunk 内动态加载，
  *   避免把能力包适配器拖进入口壳（bundle 分层）。
@@ -18,17 +19,6 @@ export interface CapabilityRuntimeDeps {
 export function createCapabilityRuntime(): CapabilityRuntimeDeps {
   return {
     baseUrl: import.meta.env.VITE_API_BASE ?? '/api',
-    fetchImpl: globalThis.fetch,
-  }
-}
-
-/**
- * 根路径能力包运行时：供路径已自带 `/api/*` 或挂载在根路径（`/admin/*`、`/billing/*`、`/agent/*`）
- * 的后端 HTTP 适配器使用，避免重复拼出 `/api/api/*`。
- */
-export function createOriginCapabilityRuntime(): CapabilityRuntimeDeps {
-  return {
-    baseUrl: import.meta.env.VITE_API_ORIGIN ?? '',
     fetchImpl: globalThis.fetch,
   }
 }
