@@ -3,7 +3,7 @@
 bashArt greenfield 重写的**稳定判据摘要 + 指针**。真相源 `docs/design/gen2/`（冲突以原文为准）；当前状态 `docs/design/gen2/Current.md`；守卫口径 `backend/ARCHITECTURE.md`；历史时态记录（旧判据、口径出入、提交哈希）在 `docs/design/gen2/Archive/`。保持 10–20KB；用户指令优先；结论须能回溯到代码 / 测试 / 原文。
 
 ## 1. 五条硬边界（不得让渡；每轮施工 / 派工上下文必须带入）
-1. 老仓库 `open-ai-canvas-pr3` 只读侦察：不修改、不迁移、不兼容、不双写、不复制其目录与 baseline。
+1. 老仓库 `open-ai-canvas` 只读侦察（**唯一参照树**；`open-ai-canvas-pr3` 及同族分支不再作为参照）：不修改、不迁移、不兼容、不双写、不复制其目录与 baseline。
 2. 未上线 freshcut、无存量：**不做 legacy 兜底与兼容**——不写兼容层 / 兜底分支 / 双读双写 / 新旧字段并存、不加 `deprecated`、不留过渡开关、不保留旧类型旧路径；直接改真实实现并同批更新调用方 / 类型 / 测试，不另立「另案」挂起。
 3. 不做 E2E / RUM / SSR / 预渲染正文：加载时序用 Network / Performance API 取证；功能用窄测试 + 契约测试。
 4. 不复刻 canvas1 / 老站形态：每项都要回答「它属于本域哪条不变量」。对齐老项目（含管理面功能缺口）只对齐可观察行为与能力，不复刻老仓表结构 / wire 命名 / 字段搬运；缺口以契约裁决进入，不预建无消费字段。
@@ -95,6 +95,7 @@ bashArt greenfield 重写的**稳定判据摘要 + 指针**。真相源 `docs/de
   - 验证针对真实实现；SQLite 与 PostgreSQL 双目标，涉 SQL / store / 迁移 / 事务 / 并发 / 回滚必须真实 PG（`BASHART_TEST_PG_DSN`，`pg_live`）并保留 SQLite 测试。
   - 命名不带波次标签（`W0`–`W5`）；禁轮询、错误卫生见 §6。
 - **债务口径**：每条有 ID / 证据 / 根因 / 归属 / 门禁 / 退出条件 / 负责人；硬门禁（安全边界、owner、隔离、幂等、租约、计费 / 退款、数据完整性、密钥）触及即绿。**安全**：API Key 只存浏览器本地；日志 / 上报 / URL 不写敏感信息；默认拒本机、私网与链路本地上游。
+- **定位走 CodeGraph**：符号 / 调用链 / 影响面优先 `explore` / `node` / `callers` / `impact`——先 `& 'F:/npm/codegraph.ps1' sync '<仓库绝对路径>'` 再查；本仓库及 `open-ai-canvas`、`open-ai-canvas-pr3` 均有 `.codegraph/` 索引，回退 grep / glob 前须说明原因（详见全局 `AGENTS.md` 的 CodeGraph 条款）。
 - **过程侧指引**：见 `subpackage-discipline-tightening-2026-12-22.md` 与 `Archive/AGENTS-full-snapshot-2026-12-25.md` §10。
 - **提交信息**：`<type>(<scope>): <业务模块> - <变更摘要>`。**文档纪律**：本文件保持 10–20KB；当前状态进 `docs/design/gen2/Current.md`；历史时态记录（旧判据、口径出入、提交哈希）进 `Archive/` 或既有台账。
 
