@@ -6,7 +6,7 @@
 >
 > **2026-12-26 后置状态注记**：H-CHANNEL-20/21/22 已由 channel 专项落地并提交（`ab848e55c` logicalmodel、`963063b41` channeladmin、`3453fc265` providercatalog、`e154d5554` 前端契约、`d3b32ad89` assembly、`aec1a4ae4` web-admin）；R4 的 `capability/providercatalog` 四端点 + 三步向导已落并挂载 `channels-workspace`。下文「无向导 / 新建 providercatalog / 待交接」为 2026-12-24 记录，现状以 handoff H-CHANNEL 为准。
 >
-> **2026-12-28 路由口径修订**：系统性能从 `/admin/settings` 的 `SettingsCenter` 迁出，定为 admin 下**单独路由 `/admin/system-performance`**（导航归「运营监控」，非设置子项）。下文 §0「已接通 system-performance」指 12-24 旧挂载，§1 R1「清除运行时缓存不迁」与 A9/A10 裁定继续有效、不重开；对齐边界、前后端缺口与子 agent 分包施工安排见 `docs/design/gen2/admin-system-performance-alignment-2026-12-28.md`。agent 整族排除不施工。
+> **2026-12-28 路由口径修订**：系统性能从 `/admin/settings` 的 `SettingsCenter` 迁出，定为 admin 下**单独路由 `/admin/system-performance`**（`group: 'H'` 分析看板，对应老仓「运营监控」，非设置子项）。下文 §0「已接通 system-performance」指 12-24 旧挂载，§1 R1「清除运行时缓存不迁」与 A9/A10 裁定继续有效、不重开；对齐边界、前后端缺口与子 agent 分包施工安排见 `docs/design/gen2/admin-system-performance-alignment-2026-12-28.md`。agent 整族排除不施工。
 
 ---
 

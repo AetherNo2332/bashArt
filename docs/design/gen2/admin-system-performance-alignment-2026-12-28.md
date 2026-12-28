@@ -8,6 +8,7 @@
 **`/admin/system-performance` 是 admin 下的单独路由，不属于 `/admin/settings` 的设置子项。**
 
 - 老仓虽然在 `router.tsx:318` 把页面注册为 `settings/system-performance`，但导航归「运营监控」而非「系统设置」（`web/src/pages/admin/components/admin-shell.tsx:76-86`，与运行总览 / 请求明细 / 登录日志 / 邮件记录同组）；URL 前缀是历史遗留。新仓按业务语义归位，不复刻老仓 URL 形态。
+- 新仓导航分组是 `model/configs/groups.ts` 的固定字母表（A 用户/权限、B 渠道/模型、C 支付/额度、D 技能/扩展、F 系统设置、G 公告/资源/记忆、H 分析看板）。系统性能独立路由声明 `group: 'H'`（对应老仓「运营监控」语义），不改分组表、不新增 i18n 分组文案。
 - 新仓 `web/src/app/router.tsx:126-134` 只有一条 `admin/*` 路由，`ADMIN_CONFIGS[].route`（`web/src/features/admin/model/configs/registry.ts`）是 admin 子路由与导航/搜索的唯一真源；新增 `/admin/system-performance` 无需改 `route-paths.ts` 或 react-router。
 - 现状：`system-performance` 位于 `EMBEDDED_CONFIGS`（`registry.ts:1061-1070`，无 `route`），由 `SettingsCenter` 第 4 组挂载（`ui/settings/settings-center.tsx:44,88,117`）。改造为把它迁入 `ADMIN_CONFIGS` 并声明 `route: '/admin/system-performance'`，在 `ui/admin-shell.tsx` 按 kind 分发既有 `SystemPerformancePane`，从 `SettingId`/`SETTING_PANES`/`SETTINGS_GROUPS` 移除；`SystemPerformancePane` 本身只收 `{ports}`、自持 `useSystemPerformance`，无 SettingsCenter 上下文依赖，可直接复用。
 
@@ -42,7 +43,7 @@
 
 | 编号 | 缺口 | 归属 | 状态 / 处置 |
 | --- | --- | --- | --- |
-| **F-ROUTE** | 系统性能从 `SettingsCenter` 迁出为 `/admin/system-performance` 独立路由；导航归「运营监控」组而非「系统设置 / skills」 | 前端 `features/admin` | **可直接派工**（本轮用户已裁定） |
+| **F-ROUTE** | 系统性能从 `SettingsCenter` 迁出为 `/admin/system-performance` 独立路由；`group` 由 `F` 改为 `H`（分析看板，对应老仓「运营监控」） | 前端 `features/admin` | **可直接派工**（本轮用户已裁定） |
 | **F-UI** | 独立页按老仓语义补齐展示结构：状态徽章 + 采集时刻 + 手工刷新 + 按四轴分区（进程 / 装配 / DB 池 / Redis）+ 503 局部不可用提示；不引入自动刷新、不清缓存、不造 A10 字段 | 前端 `features/admin` | **可直接派工**（复用 `SystemPerformancePane`） |
 | **B-WIRE-1** | `BuildSummary.Subsystems` 契约已声明但 `assembly` 未注入、前端未消费 | 后端 `assembly` + 前端 | 需确认真源（装配已知启用子系统清单）后补，不伪造 |
 | **B-WIRE-2** | `RedisPoolStats` 契约已声明但装配恒零（单连接 RESP 无池） | 后端 `assembly` + `capability/observability/api` | 真源不存在 → **默认不补**，若补须先裁决是否改端口语义 |
@@ -59,7 +60,7 @@
 
 | 槽 | 写域（独占） | 施工内容 | 验收 |
 | --- | --- | --- | --- |
-| **S1 前端壳与注册表** | `web/src/features/admin/model/configs/registry.ts`、`registry.test.ts`、`ui/admin-shell.tsx`、`ui/settings/settings-center.tsx`、`hooks/use-admin-data.ts`（仅 `system-performance` 相关行）、`messages/{zh-CN,en-US}.ts`（如需「运营监控」分组文案） | `ADMIN_CONFIGS` 增 `{id:'system-performance', route:'/admin/system-performance', group:'运营监控', kind:'system-performance'}`；`EMBEDDED_CONFIGS` 删该条；`admin-shell.tsx` 增按 kind 分发 `SystemPerformancePane`；`SettingsCenter` 删该 id 与挂载（`agent` 原样保留）；同步 `registry.test.ts` 数量/路由/旧路径断言 | `bun run i18n:gen`、`bun run typecheck`、`bun test --isolate src/features/admin/model/configs/registry.test.ts`、`bun run guard` |
+| **S1 前端壳与注册表** | `web/src/features/admin/model/configs/registry.ts`、`registry.test.ts`、`ui/admin-shell.tsx`、`ui/settings/settings-center.tsx`、`hooks/use-admin-data.ts`（仅 `system-performance` 相关行） | `ADMIN_CONFIGS` 增 `{id:'system-performance', route:'/admin/system-performance', group:'H', kind:'system-performance'}`；`EMBEDDED_CONFIGS` 删该条；`admin-shell.tsx` 增按 kind 分发 `SystemPerformancePane`；`SettingsCenter` 删该 id 与挂载（`agent` 原样保留）；同步 `registry.test.ts` 数量/路由/旧路径断言；不改 `groups.ts`、不改 i18n | `bun run typecheck`、`bun test --isolate src/features/admin/model/configs/registry.test.ts`、`bun run guard` |
 | **S2 前端展示面** | `web/src/features/admin/ui/system-performance-pane.tsx`、`hooks/use-system-performance.ts`（仅展示与状态提示） | 对齐老仓可观察布局与状态语义（状态徽章 / 采集时刻 / 四轴分区 / 503 局部提示），沿用现有 `admin.systemPerformance.*` i18n key；**不改** `model/axes/`、`app/adapters/`，不引入轮询、A10 字段与清缓存按钮 | `bun test --isolate src/features/admin`、`bun run guard`（G37 绿灯） |
 
 > S1 与 S2 写域零交集，可并行；两者都避开 `web/scripts/guard.mjs` 等并发会话写域。
