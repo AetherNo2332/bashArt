@@ -192,7 +192,7 @@
 | task | `BE4CA29717BDE19AD117BE2B93F0148B7D715D8AA7A88C3DF3E851FDB0B4D451` | 域限定改名：`TaskQuote` / `TaskControlGrant` / `TaskResource` / `TaskAdminOverviewReader` / `TaskPolicyAdmin` / `TaskSalvageRequest`（`Resource→TaskResource` 进生成物） |
 | billing | `7E61F2C2998295D8F70065825EE9F90FD9B2A805652CCF31F2A33E194EE1E393` | 域限定改名：`BillingAdminOverviewReader` / `BillingAdminRead` / `BillingOrderPage` / `BillingOrderQuery` / `BillingQuote` |
 | payment | `19CABA8236DBFB105FCE6736321F9CA9C45AFFFAD9BEB3493331D38C4C540D5C` | 域限定改名：`PaymentAdminRead` / `PaymentOrderPage` / `PaymentOrderQuery` |
-| observability | `B3548FD4A3D746AF6F616DCF1B4F55B773F8C01386F8F6FC6A38D01705FECE41` | 域限定改名 `Snapshot→ObservabilitySnapshot`（对外 wire 名 `SnapshotWire` 不变） |
+| observability | `49C06DBAC9F4752E8162BF6912EAAB6F605F3A65EBC06D1CA86D5C6A9F2F2427` | 域限定改名 `Snapshot→ObservabilitySnapshot`（对外 wire 名 `SnapshotWire` 不变）；2026-12-28 加 `RedisPoolStats`（6 项 int64）与 `RedisStats.pool`（提交 `ca721e903`） |
 | policysettings | `BA40397FAEB1A8BFA79871AC0FF5DB0E7D64F8B5BEF7EFF45C375666D2FFDF0B` | 域限定改名 `Snapshot→PolicysettingsSnapshot` + mapping 收窄：剔除 `PlatformStorageRuntime` / `ProviderCredentials` |
 | affiliate | `3BBA2FD61A05F3D7A430880D3D2F56680656BF0A4FB5782F4D1B97CA90F9D380` | 零 diff（`BonusCreditor` / `BonusCreditResult` / `BonusCreditRequest` 别名归 billing owner，wire 不变） |
 | identity | `D504FB80FAE050D1466B22991CE063ADD7B04EEE263F76317109F2B962B497A2` | 零 diff（`Provider→OAuthProvider` 为端口名，不进 wire） |
