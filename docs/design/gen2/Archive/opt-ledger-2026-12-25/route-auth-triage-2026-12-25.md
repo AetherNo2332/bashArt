@@ -1,3 +1,7 @@
+> **归档头**：原路径 `docs/design/gen2/opt-ledger-2026-12-25/route-auth-triage-2026-12-25.md`；归档日期 2026-12-28；历史分诊过程稿（只读参照）。
+> **现行入口**：[`../README.md`](../README.md)（Archive 现行入口索引）；本台账现行结论入口见 [`../../opt-ledger-2026-12-25/README.md`](../../opt-ledger-2026-12-25/README.md)。
+> **说明**：正文原样迁移，判断与证据保留当时口径，不作为现行判据。
+
 # 分诊 · 路由→handler→授权候选（G5-OBS-ROUTE-AUTH，2026-12-25）
 
 > **口径**：候选来自 advisory 通道 `G5-OBS-ROUTE-AUTH`（扫描器 `backend/scripts/arch/g5_route_auth.go`；分诊时先只报不判红，分诊完毕后已升硬判 `G5-ROUTE-AUTH` 并注册进 `backend/scripts/arch/rule.go` 的 `rules()`），共 **17 条**。分诊类别三选一：

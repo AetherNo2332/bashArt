@@ -35,8 +35,8 @@
 
 | 项 | 状态 | 证据 / 指针 |
 | --- | --- | --- |
-| 优化粗台账分诊（20 条：真问题 0 / 部分成立 14 / 不成立 5 / 需裁定 1） | 已完成分诊，按 P1–P2 排期 | `opt-ledger-2026-12-25/README.md` 与四份 `triage-*.md` |
-| OPT-I-04 路由授权（`G5-OBS-ROUTE-AUTH` 候选 → 硬判 `G5-ROUTE-AUTH` + 公共路由白名单） | 已落地 | 提交 `b7c5ff5bf`；`backend/scripts/arch/route-auth-public.txt`；`route-auth-triage-2026-12-25.md` |
+| 优化粗台账分诊（20 条：真问题 0 / 部分成立 14 / 不成立 5 / 需裁定 1） | 已完成分诊，按 P1–P2 排期 | `opt-ledger-2026-12-25/README.md` 与四份 `Archive/opt-ledger-2026-12-25/triage-*.md` |
+| OPT-I-04 路由授权 | 2026-12-28 降回 advisory（`G5-OBS-ROUTE-AUTH` + `route-auth-public.txt`） | 提交 `b7c5ff5bf`；`backend/scripts/arch/route-auth-public.txt`；`Archive/opt-ledger-2026-12-25/route-auth-triage-2026-12-25.md` |
 | OPT-I-06 声明式路由表 + assembly 薄包装 | 需裁定（记账、未排施工） | `opt-ledger-2026-12-25/02-implicit-invariants-structural.md` |
 | 文档体积 / 历史标记观察（AGENTS.md >20KB，或出现 40 位提交哈希 /「旧·病灶」→ observe） | 本轮落地（只报不拦，不改退出码；提交 `37223441c`） | 规则 id 见 `web/scripts/guard.mjs` 的 `ADVISORY_RULES` 与 arch 侧 `bigfile_advisory.go`（不在此抄清单） |
 | 生产文件行数观察线（手写生产文件 >800 行 → observe，含路径与行数；生成物排除：`web/src/i18n/generated/**`、`*_gen.go`、`zz_generated*`、`generated/**`） | 本轮落地（只报不拦；提交 `37223441c`） | 已知超线对照（@`e904b4b62` 实测）：`web/src/app/adapters/admin-capability-ports.ts`(3660)、`backend/capability/assets/store/store.go`(2620)、`web/scripts/guard.mjs`(2730)、`assets/surface/http/handler.go`(1605)、`identity/module.go`(1602)、`drama/module.go`(1488)；生成物 `web/src/i18n/generated/registry.ts`(4577) 必须被排除 |

@@ -765,6 +765,7 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 
 - **事项**：`opt-ledger-2026-12-25/02-implicit-invariants-structural.md:41-45` 的 OPT-I-06（四条未决点：声明表位置、78 处 `Routes.Handle` 迁移、`G5-ROUTE-AUTH` 改派生、73 个 assembly 测试夹具跟随）。
 - **裁定（2026-12-27，用户拍板 A）**：**不立项，只登记债务**；`G5-ROUTE-AUTH` 维持现状硬判（`backend/scripts/arch/rule.go` 注册表不变），route 注册继续在 `backend/assembly/*.go`。
+- **2026-12-28 更新注记**：用户裁定 `G5-ROUTE-AUTH` 降回 advisory，仅保留 `G5-OBS-ROUTE-AUTH` 观测通道与 `backend/scripts/arch/route-auth-public.txt` 公共路由理由台账；理由为守卫自维护成本偏高（1471 行 AST 扫描需跟随路由写法演进）；DAG / route 注册不立项的债务裁定本身不变。
 - **债务登记**：本条即债务登记行（开放项：收益小、扩散大，无排期；如未来重新评估，须重新走裁定）。裁定正文见 `debt-rulings-2026-12-21.md` §7。
 - **关联证据**：`docs/design/gen2/opt-ledger-2026-12-25/02-implicit-invariants-structural.md:41-45`、`README.md:41`。
 

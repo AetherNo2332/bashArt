@@ -1,3 +1,7 @@
+> **归档头**：原路径 `docs/design/gen2/opt-ledger-2026-12-25/triage-01-graph-trust-baseline.md`；归档日期 2026-12-28；历史分诊过程稿（只读参照）。
+> **现行入口**：[`../README.md`](../README.md)（Archive 现行入口索引）；本台账现行结论入口见 [`../../opt-ledger-2026-12-25/README.md`](../../opt-ledger-2026-12-25/README.md)。
+> **说明**：正文原样迁移，判断与证据保留当时口径，不作为现行判据。
+
 # 分诊 01 · codegraph 图可信度基线（2026-12-25）
 
 > 输入：01-graph-trust-baseline.md（OPT-G-01…05）。结论四选一：真问题 / 部分成立 / 不成立 / 需裁定；证据为只读实读。
