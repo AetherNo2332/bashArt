@@ -11,6 +11,7 @@ import type {
 import { createBrowserLocalKvPort } from '@/foundation/storage/browser-storage'
 import { useT } from '@/i18n/react'
 import { useDevice } from '@/shared/device/device-context'
+import { createCapabilityRuntime } from '../adapters/capability-runtime'
 import { loaderClock } from '../layout/loader-clock'
 import { LoadingSignal } from '../layout/loading-signal'
 import { useIdentitySession } from './identity-session'
@@ -85,7 +86,7 @@ export function CanvasSessionProvider({ children }: { children: ReactNode }) {
             import('../adapters/canvas-model-catalog'),
             import('../adapters/logicalmodel-runtime'),
           ])
-          const baseUrl = import.meta.env.VITE_API_BASE ?? '/api'
+          const { baseUrl } = createCapabilityRuntime()
           transport = createCanvasHttpTransport({ baseUrl })
           modelCatalog = createCanvasModelCatalogAdapter(appLogicalModelAdapter)
           // 游客不注入目录端口：首页不会在未登录时发 GET /api/canvases 并落入 401 错误态。

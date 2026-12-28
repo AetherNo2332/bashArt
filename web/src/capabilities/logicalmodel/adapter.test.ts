@@ -166,7 +166,7 @@ const MODEL_INPUT: LogicalModelWriteInput = {
 describe('capabilities/logicalmodel adapter', () => {
   test('listCatalog 读取公共 /api/models，不经过管理员端点并只返回摘要字段', async () => {
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, [PUBLIC_SUMMARY]))
-    const adapter = makeAdapter(fetchImpl)
+    const adapter = makeAdapter(fetchImpl, '/api')
     const controller = new AbortController()
 
     const got = await adapter.listCatalog(controller.signal)
@@ -180,15 +180,15 @@ describe('capabilities/logicalmodel adapter', () => {
     expect(calls.map((call) => call.input)).not.toContain('/admin/logical-models')
   })
 
-  test('listCatalog 把 null 响应归一为空数组，并拼接 baseUrl', async () => {
+  test('listCatalog 把 null 响应归一为空数组，并统一拼接 baseUrl', async () => {
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, null))
     const adapter = makeAdapter(fetchImpl, '/proxy')
 
     await expect(adapter.listCatalog()).resolves.toEqual([])
-    expect(calls[0]?.input).toBe('/proxy/api/models')
+    expect(calls[0]?.input).toBe('/proxy/models')
   })
 
-  test('baseUrl=/api（能力包默认运行时）时公共目录不重复 /api 前缀，后台轴仍保留 /api/admin', async () => {
+  test('baseUrl=/api（能力包默认运行时）时公共目录与后台轴统一拼出 /api 前缀', async () => {
     const { fetchImpl, calls } = fakeFetch((input) => {
       if (input === '/api/models') return jsonResponse(200, [PUBLIC_SUMMARY])
       if (input === '/api/admin/logical-models') return jsonResponse(200, [])
@@ -210,7 +210,7 @@ describe('capabilities/logicalmodel adapter', () => {
       price_skus: [],
     }
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, detail))
-    const adapter = makeAdapter(fetchImpl)
+    const adapter = makeAdapter(fetchImpl, '/api')
     const controller = new AbortController()
 
     const got = await adapter.getCatalogModel('hero-video', controller.signal)

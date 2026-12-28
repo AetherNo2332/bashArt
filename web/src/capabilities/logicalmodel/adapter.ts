@@ -130,17 +130,6 @@ function normalize(err: unknown): LogicalModelError {
   return { kind: 'network', status: 0, code: '', message }
 }
 
-/**
- * 公共目录 URL：后端公共路由自身已挂 `/api/models`，而装配层 baseUrl 默认为 `/api`
- * （部署层把 `/api/*` 根路径映射到后端；后台轴靠它拼出 `/api/admin/*`）。
- * 对公共轴若直接拼会得到不存在的 `/api/api/models`，故 base 以 `/api` 结尾时去掉该前缀再拼。
- */
-function catalogUrl(baseUrl: string, path: string): string {
-  const base = baseUrl.replace(/\/$/, '')
-  if (base.endsWith('/api')) return `${base.slice(0, -4)}${path}`
-  return joinUrl(baseUrl, path)
-}
-
 /** 写表单 → wire snake_case 载荷；时间戳与四事实（默认 / 覆盖数 / 用户数 / 渠道）由后端投影，前端不下发。 */
 function toWire(input: UserGroupWriteInput): Omit<UserGroupWire, 'channel_ids' | 'is_default' | 'override_count' | 'user_count'> {
   return {
@@ -433,7 +422,7 @@ export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): Logica
     async listCatalog(signal) {
       try {
         const models = await requestJson<FrontendModelSummaryDTO[] | null>(
-          catalogUrl(baseUrl, '/api/models'),
+          joinUrl(baseUrl, '/models'),
           { method: 'GET', credentials: 'include', signal },
           fetchImpl,
         )
@@ -454,7 +443,7 @@ export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): Logica
       }
       try {
         const wire = await requestJson<FrontendModelDetailWire>(
-          catalogUrl(baseUrl, `/api/models/${encodeURIComponent(normalized)}`),
+          joinUrl(baseUrl, `/models/${encodeURIComponent(normalized)}`),
           { method: 'GET', credentials: 'include', signal },
           fetchImpl,
         )
@@ -481,7 +470,7 @@ export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): Logica
       }
       try {
         const wire = await requestJson<ModelDefaultResolveWire>(
-          catalogUrl(baseUrl, `/api/model-defaults?capability=${encodeURIComponent(normalized)}`),
+          joinUrl(baseUrl, `/model-defaults?capability=${encodeURIComponent(normalized)}`),
           { method: 'GET', credentials: 'include', signal },
           fetchImpl,
         )
@@ -509,7 +498,7 @@ export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): Logica
       }
       try {
         const wire = await requestJson<ModelDefaultRowWire>(
-          catalogUrl(baseUrl, '/api/model-defaults'),
+          joinUrl(baseUrl, '/model-defaults'),
           {
             method: 'PUT',
             credentials: 'include',
