@@ -364,6 +364,7 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 		Redis: RedisConfig{
 			Driver:       valueOr(strings.TrimSpace(lookup("BASHART_REDIS_DRIVER")), "redis"),
 			Addr:         lookup("BASHART_REDIS_ADDR"),
+			Username:     strings.TrimSpace(lookup("BASHART_REDIS_USERNAME")),
 			Password:     lookup("BASHART_REDIS_PASSWORD"),
 			DialTimeout:  3 * time.Second,
 			PoolSize:     10,

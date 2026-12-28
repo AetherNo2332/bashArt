@@ -96,11 +96,13 @@ func run() error {
 	log.Printf("server: redis driver=%s", cfg.Redis.Driver)
 	var cmd infra.Commander
 	var closeRedis func() error
-	// Redis INFO / DBSIZE are the read-only diagnostic axes of the administrator
-	// performance surface. Only the go-redis driver can answer them; the in-process
-	// memory commander has no such command, so those axes stay unwired.
+	// Redis INFO / DBSIZE / pool counters are the read-only diagnostic axes of
+	// the administrator performance surface. Only the go-redis driver can answer
+	// them; the in-process memory commander has no server and no client pool, so
+	// those axes stay unwired.
 	var redisInfo func(context.Context) (string, error)
 	var redisDBSize func(context.Context) (int64, error)
+	var redisPool func() assembly.RedisPoolStats
 	switch cfg.Redis.Driver {
 	case "memory":
 		memoryCmd := infra.NewMemoryCommander()
@@ -115,6 +117,13 @@ func run() error {
 		closeRedis = redisClient.Close
 		redisInfo = redisClient.Info
 		redisDBSize = redisClient.DBSize
+		// The pool counters are local accounting of the client this process
+		// opened. The infra snapshot and the capability wire type carry the same
+		// six int64 counters, so the composition root converts once here instead
+		// of keeping a second field-by-field mapping.
+		redisPool = func() assembly.RedisPoolStats {
+			return assembly.RedisPoolStats(redisClient.PoolStats())
+		}
 	}
 	defer func() {
 		if err := closeRedis(); err != nil {
@@ -222,12 +231,14 @@ func run() error {
 					Location:   location,
 				},
 				// The administrator performance surface reads the process itself:
-				// the database pool through the shared handle, and Redis INFO when
-				// the RESP driver is active (the memory driver has no INFO, so that
-				// axis fails closed instead of reporting zeros).
+				// the database pool through the shared handle, plus Redis INFO and
+				// the client pool counters when the RESP driver is active (the
+				// memory driver has neither, so those axes stay unwired instead of
+				// reporting fabricated zeros).
 				Observability: assembly.ObservabilityDeps{
 					RedisInfo:   redisInfo,
 					RedisDBSize: redisDBSize,
+					RedisPool:   redisPool,
 					Version:     strings.TrimSpace(valueOr(os.Getenv("BASHART_VERSION"), buildVersion)),
 					Revision:    strings.TrimSpace(valueOr(os.Getenv("BASHART_REVISION"), buildRevision)),
 					BuildTime:   strings.TrimSpace(valueOr(os.Getenv("BASHART_BUILD_TIME"), buildBuildTime)),

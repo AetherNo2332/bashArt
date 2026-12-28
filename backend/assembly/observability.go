@@ -22,12 +22,19 @@ var (
 	_ observabilityapi.DatabaseProbe   = databasePoolProbe{}
 	_ observabilityapi.RedisProbe      = redisInfoProbe{}
 	_ observabilityapi.RedisKeysReader = redisRuntimeProbe{}
+	_ observabilityapi.RedisPoolReader = redisPoolProbe{}
 	_ observabilityapi.SchemaProbe     = schemaProbe{}
 )
 
+// RedisPoolStats is the client-side Redis connection-pool snapshot the process
+// shell hands to the composition root. It aliases the capability's wire type so
+// cmd/ can name the shape without importing a capability api package (guard G2:
+// cmd/ reaches assembly/, foundation/, migrations/ and its own subtree only).
+type RedisPoolStats = observabilityapi.RedisPoolStats
+
 // ObservabilityDeps carries the process-level read-only probes of the
 // administrator performance surface. The database probe is built from the
-// Slice1 handle; only the two process-owned inputs are injected here.
+// Slice1 handle; the process-owned probe inputs are injected here.
 type ObservabilityDeps struct {
 	// RedisInfo runs one INFO command and returns the raw reply text. A nil
 	// function means the driver in use exposes no INFO (the in-process memory
@@ -38,6 +45,12 @@ type ObservabilityDeps struct {
 	// (DBSize). A nil function leaves the key count at zero; the capability
 	// never fabricates a key-count verdict.
 	RedisDBSize func(context.Context) (int64, error)
+	// RedisPool reads the client connection-pool counters of this process. The
+	// read is the driver's own in-memory pool accounting: no round trip and no
+	// failure mode, which is why it is a plain function instead of an IO port.
+	// A nil function leaves the pool port unwired: the snapshot then reports a
+	// zero pool and the aggregate status ignores the axis.
+	RedisPool func() RedisPoolStats
 	// Version, Revision and BuildTime describe the running process image. Empty
 	// strings report "unknown" rather than a zero value.
 	Version   string
@@ -128,6 +141,30 @@ func (p redisRuntimeProbe) RedisKeys(ctx context.Context) (int64, error) {
 	return p.dbSize(ctx)
 }
 
+// redisPoolProbe adapts the local pool snapshot onto the Redis pool read port.
+// The counters describe the connections this process opened, not a server
+// metric: the driver keeps them in memory, so the adapter sends no command and
+// the read has no failure mode.
+type redisPoolProbe struct {
+	stats func() RedisPoolStats
+}
+
+// RedisPool returns one copy of the local counters. The error is always nil:
+// reading the pool is memory accounting, not IO.
+func (p redisPoolProbe) RedisPool(context.Context) (observabilityapi.RedisPoolStats, error) {
+	return p.stats(), nil
+}
+
+// observabilityRedisPool decides the pool port of one process: an injected read
+// becomes the adapter, an absent read leaves the port nil so the snapshot
+// reports a zero pool instead of a fabricated one.
+func observabilityRedisPool(read func() RedisPoolStats) observabilityapi.RedisPoolReader {
+	if read == nil {
+		return nil
+	}
+	return redisPoolProbe{stats: read}
+}
+
 // schemaProbe reads the applied and expected migration version sets from the
 // process database. The capability never imports the migration package: this
 // adapter fills the sets, and the projection compares them.
@@ -158,10 +195,12 @@ func wireObservability(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, 
 	if deps.Observability.RedisDBSize != nil {
 		redisRuntime = redisRuntimeProbe{dbSize: deps.Observability.RedisDBSize}
 	}
+	redisPool := observabilityRedisPool(deps.Observability.RedisPool)
 	module, err := observability.New(observabilityapi.Deps{
 		Database:     databasePoolProbe{db: deps.DB, handle: handle},
 		Redis:        redisProbe,
 		RedisRuntime: redisRuntime,
+		RedisPool:    redisPool,
 		Schema:       schemaProbe{db: deps.DB},
 		Build: observabilityapi.BuildSummary{
 			Version:        deps.Observability.Version,

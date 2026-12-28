@@ -33,6 +33,7 @@ func baseServerEnv(dir, dsn string) map[string]string {
 		"BASHART_REDIS_DRIVER":               "redis",       // pin the driver so a host env cannot switch modes
 		"BASHART_REDIS_ADDR":                 "127.0.0.1:1", // never dialed during wiring
 		"BASHART_REDIS_PASSWORD":             "",
+		"BASHART_REDIS_USERNAME":             "",
 		"BASHART_REDIS_DB":                   "",
 		"BASHART_REDIS_PREFIX":               "",
 		"BASHART_SHUTDOWN_TIMEOUT":           "",

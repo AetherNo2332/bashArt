@@ -60,6 +60,40 @@ func NewRedisClientFromConfig(cfg RedisConfig) (*RedisClient, error) {
 // Close releases the pool and every idle connection.
 func (c *RedisClient) Close() error { return c.client.Close() }
 
+// RedisPoolSnapshot is the connection-pool accounting of this process, read
+// from the go-redis driver. It is a live fact about the local pool, not a
+// server metric: no INFO round trip is involved and the numbers describe the
+// connections this instance opened.
+//
+// Every count is widened to int64 at this boundary so the numeric convention
+// stays uniform across infra.
+type RedisPoolSnapshot struct {
+	TotalConns      int64
+	IdleConns       int64
+	PendingRequests int64
+	Hits            int64
+	Misses          int64
+	Timeouts        int64
+}
+
+// PoolStats reports the current pool state. It sends no command and cannot
+// fail; an unbuilt client (nil receiver or nil driver handle) yields the zero
+// snapshot instead of panicking, so diagnostics can ask every wired client.
+func (c *RedisClient) PoolStats() RedisPoolSnapshot {
+	if c == nil || c.client == nil {
+		return RedisPoolSnapshot{}
+	}
+	stats := c.client.PoolStats()
+	return RedisPoolSnapshot{
+		TotalConns:      int64(stats.TotalConns),
+		IdleConns:       int64(stats.IdleConns),
+		PendingRequests: int64(stats.PendingRequests),
+		Hits:            int64(stats.Hits),
+		Misses:          int64(stats.Misses),
+		Timeouts:        int64(stats.Timeouts),
+	}
+}
+
 // IncrWithTTL runs ScriptIncrWithTTL: the window starts on the first increment
 // and traffic never extends it.
 func (c *RedisClient) IncrWithTTL(ctx context.Context, key string, ttl time.Duration) (int64, error) {

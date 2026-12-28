@@ -3,6 +3,7 @@ package infra
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -293,5 +294,72 @@ func TestConfig_ValidateRejectsBadRedisPool(t *testing.T) {
 	cfg.Redis.MinIdleConns = -1
 	if err := cfg.Validate(); !errors.Is(err, ErrInvalidConfig) || !strings.Contains(err.Error(), "Redis.MinIdleConns") {
 		t.Fatalf("min idle -1: err = %v, want ErrInvalidConfig naming Redis.MinIdleConns", err)
+	}
+}
+
+// PoolStats reads the driver's own pool accounting: no command is sent, and the
+// widened int64 fields must carry exactly the raw uint32 counters. miniredis may
+// hold no live connection, so the shape asserted is 0 <= idle <= total rather
+// than an exact count.
+func TestRedisClient_PoolStatsMatchesTheDriver(t *testing.T) {
+	c, _ := newRedisClient(t)
+	if err := c.Ping(context.Background()); err != nil {
+		t.Fatalf("ping: %v", err)
+	}
+
+	raw := c.client.PoolStats()
+	got := c.PoolStats()
+	want := RedisPoolSnapshot{
+		TotalConns:      int64(raw.TotalConns),
+		IdleConns:       int64(raw.IdleConns),
+		PendingRequests: int64(raw.PendingRequests),
+		Hits:            int64(raw.Hits),
+		Misses:          int64(raw.Misses),
+		Timeouts:        int64(raw.Timeouts),
+	}
+	if got != want {
+		t.Fatalf("snapshot = %+v, want the driver's %+v", got, want)
+	}
+	if got.TotalConns < got.IdleConns || got.IdleConns < 0 {
+		t.Fatalf("snapshot = %+v, want 0 <= idle <= total", got)
+	}
+}
+
+// A client that was never built must answer with the zero snapshot: asking a
+// nil adapter for pool state is a diagnostic call, never a panic.
+func TestRedisClient_PoolStatsOnUnbuiltClient(t *testing.T) {
+	var nilClient *RedisClient
+	if got := nilClient.PoolStats(); got != (RedisPoolSnapshot{}) {
+		t.Fatalf("nil receiver snapshot = %+v, want the zero value", got)
+	}
+	if got := (&RedisClient{}).PoolStats(); got != (RedisPoolSnapshot{}) {
+		t.Fatalf("nil driver snapshot = %+v, want the zero value", got)
+	}
+}
+
+// The ACL user is transport configuration like the password: unset means no
+// username is sent, and surrounding blanks are trimmed instead of becoming an
+// empty AUTH identity.
+func TestLoadConfig_RedisUsername(t *testing.T) {
+	cfg, err := LoadConfig(func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.Redis.Username != "" {
+		t.Fatalf("Username = %q with BASHART_REDIS_USERNAME unset, want the empty string", cfg.Redis.Username)
+	}
+
+	t.Setenv("BASHART_REDIS_USERNAME", "  bashart_acl  ")
+	cfg, err = LoadConfig(func(key string) string {
+		if key == "BASHART_REDIS_USERNAME" {
+			return os.Getenv(key)
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatalf("load with username: %v", err)
+	}
+	if cfg.Redis.Username != "bashart_acl" {
+		t.Fatalf("Username = %q, want the trimmed %q", cfg.Redis.Username, "bashart_acl")
 	}
 }

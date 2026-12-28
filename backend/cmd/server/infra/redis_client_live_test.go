@@ -38,4 +38,11 @@ func TestRedisClient_LiveInfo(t *testing.T) {
 	if !strings.Contains(info, "connected_clients") {
 		t.Fatalf("INFO reply %q, want the clients section", info)
 	}
+
+	// The pool snapshot is driver-side fact: readable on a live client with no
+	// extra command, and bounded by the real pool.
+	snapshot := c.PoolStats()
+	if snapshot.IdleConns > snapshot.TotalConns {
+		t.Fatalf("pool snapshot = %+v, want idle <= total", snapshot)
+	}
 }
