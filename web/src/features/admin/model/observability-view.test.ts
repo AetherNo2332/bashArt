@@ -53,6 +53,14 @@ function snapshot(status: 'healthy' | 'degraded'): PerformanceSnapshotDTO {
       hit_rate_percent: 90,
       expired_keys: 0,
       evicted_keys: 0,
+      pool: {
+        total_conns: 0,
+        idle_conns: 0,
+        pending_requests: 0,
+        hits: 0,
+        misses: 0,
+        timeouts: 0,
+      },
     },
     schema: { current: '00002', expected: '00002', ready: true, pending: [] },
   }

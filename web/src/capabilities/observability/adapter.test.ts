@@ -86,6 +86,14 @@ describe('capabilities/observability adapter', () => {
         hit_rate_percent: 90,
         expired_keys: 0,
         evicted_keys: 0,
+        pool: {
+          total_conns: 2,
+          idle_conns: 1,
+          pending_requests: 0,
+          hits: 9,
+          misses: 1,
+          timeouts: 0,
+        },
       },
       schema: { current: '00002', expected: '00002', ready: true, pending: [] },
     }

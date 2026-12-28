@@ -178,6 +178,31 @@ export function SystemPerformancePane(props: { ports: AdminPorts }) {
               value={`${snapshot.redis.latency_ms} ms`}
             />
             <Metric label={t('admin.systemPerformance.redis.keys')} value={String(snapshot.redis.keys)} />
+            {/* 以下 6 项是本站 go-redis 客户端连接池的本地读数，不是 Redis 服务端指标。 */}
+            <Metric
+              label={t('admin.systemPerformance.redis.pool.total')}
+              value={String(snapshot.redis.pool.total_conns)}
+            />
+            <Metric
+              label={t('admin.systemPerformance.redis.pool.idle')}
+              value={String(snapshot.redis.pool.idle_conns)}
+            />
+            <Metric
+              label={t('admin.systemPerformance.redis.pool.pending')}
+              value={String(snapshot.redis.pool.pending_requests)}
+            />
+            <Metric
+              label={t('admin.systemPerformance.redis.pool.hits')}
+              value={String(snapshot.redis.pool.hits)}
+            />
+            <Metric
+              label={t('admin.systemPerformance.redis.pool.misses')}
+              value={String(snapshot.redis.pool.misses)}
+            />
+            <Metric
+              label={t('admin.systemPerformance.redis.pool.timeouts')}
+              value={String(snapshot.redis.pool.timeouts)}
+            />
             <Metric label={t('admin.systemPerformance.redis.version')} value={snapshot.redis.version || '—'} />
             <Metric
               label={t('admin.systemPerformance.redis.uptime')}
