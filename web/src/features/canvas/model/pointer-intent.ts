@@ -1,8 +1,8 @@
 /**
  * 画布指针意图分流：把一次背景/节点上的 pointerdown 判成 ignore / pan / select。
  *
- * 行为口径逐行对齐老项目 `open-ai-canvas-pr3/web/src/lib/canvas/canvas-selection.ts`
- * 的 `resolveCanvasPointerIntent`（:26-34）：
+ * 行为口径对齐老项目 `open-ai-canvas/web/src/lib/canvas/canvas-selection.ts`
+ * 的 `resolveCanvasPointerIntent`（:28-36）：
  * - touch → 背景 pan、节点 ignore；
  * - 中键(button 1) → pan；非左键 → ignore；
  * - 空格按住 → pan；
@@ -11,8 +11,8 @@
  * - 其余（hand 工具下无修饰空白左键）→ pan。
  *
  * `boxSelectEnabled` 由装配层从工具模式派生（select 工具=true，hand 工具=false）。
- * 老项目 `canvasTool` 默认 `"box-select"`（project.tsx:410），故默认 select 工具下
- * 空白左键即框选，与现状一致；切到 hand 工具后无修饰空白左键平移。
+ * 老项目 `canvasTool` 默认 `"move"`（project.tsx:316），双击空白才一次性武装框选；
+ * 本仓默认 hand（无修饰空白左键平移），切到 select 工具后无修饰空白左键框选。
  *
  * 本文件是纯函数，不依赖 React / DOM。
  */
