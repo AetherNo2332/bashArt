@@ -19,17 +19,14 @@ import { PlatformStoragePane } from './platform-storage-pane'
 import { StorageQuotaPolicyPane } from './storage-quota-policy-pane'
 import { TaskPolicyPane } from './task-policy-pane'
 import { IdentityPolicyPane } from './identity-policy-pane'
-import { ModelDefaultsPane } from './model-defaults-pane'
 import { AssetsPolicyPane } from './assets-policy-pane'
 import { SystemPerformancePane } from './system-performance-pane'
 import { FeedbackInboxPane } from './feedback-inbox-pane'
 import { AffiliatePolicyPane } from './affiliate/affiliate-policy-pane'
-import { ProviderCatalogWizard } from './provider-catalog-wizard'
 import { ResponseInterceptionPane } from './response-interception-pane'
 import { StorageResourcesPanel } from './storage-resources-panel'
 import { UserStoragePanel } from './user-storage-panel'
 import { ChannelsWorkspace } from './channels/channels-workspace'
-import { LogicalModelsPane } from './logical-models/logical-models-pane'
 import { PaymentChannelsPane, PaymentProductsPane, PaymentSettingsPane } from './panes/payment-channels-pane'
 
 /**
@@ -49,7 +46,6 @@ function ConfigBody(props: {
 }) {
   if (props.config.id === 'resources') return <StorageResourcesPanel ports={props.ports} />
   if (props.config.id === 'user-storage') return <UserStoragePanel ports={props.ports} />
-  if (props.config.id === 'logical-models') return <LogicalModelsPane ports={props.ports} />
   if (props.config.id === 'payment-channels') return <PaymentChannelsPane ports={props.ports} />
   if (props.config.id === 'payment-products') return <PaymentProductsPane ports={props.ports} />
   if (props.config.id === 'payment-settings') return <PaymentSettingsPane ports={props.ports} />
@@ -57,17 +53,6 @@ function ConfigBody(props: {
     return (
       <ChannelsWorkspace
         ports={props.ports}
-        initialView="channels"
-        onChanged={props.onReload}
-        onNavigate={props.onNavigate}
-      />
-    )
-  }
-  if (props.config.id === 'models') {
-    return (
-      <ChannelsWorkspace
-        ports={props.ports}
-        initialView="models"
         onChanged={props.onReload}
         onNavigate={props.onNavigate}
       />
@@ -102,9 +87,6 @@ function ConfigBody(props: {
   if (props.config.kind === 'assets-policy') {
     return <AssetsPolicyPane ports={props.ports} />
   }
-  if (props.config.kind === 'model-defaults') {
-    return <ModelDefaultsPane ports={props.ports} />
-  }
   if (props.config.kind === 'system-performance') {
     return <SystemPerformancePane ports={props.ports} />
   }
@@ -113,15 +95,6 @@ function ConfigBody(props: {
   }
   if (props.config.kind === 'affiliate-policy') {
     return <AffiliatePolicyPane ports={props.ports} />
-  }
-  if (props.config.kind === 'provider-catalog') {
-    return (
-      <ProviderCatalogWizard
-        ports={props.ports}
-        onInstalled={props.onReload}
-        onNavigate={props.onNavigate}
-      />
-    )
   }
   if (props.config.kind === 'response-interception') {
     return (

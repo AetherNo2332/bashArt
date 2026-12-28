@@ -8,6 +8,8 @@ import {
   Plus,
   Power,
   Search,
+  Settings2,
+  SlidersHorizontal,
   Trash2,
   Upload,
 } from 'lucide-react'
@@ -35,6 +37,8 @@ import type {
   ChannelWriteInput,
 } from '../../model/types'
 import { ProviderCatalogWizard } from '../provider-catalog-wizard'
+import { LogicalModelsPane } from '../logical-models/logical-models-pane'
+import { ModelDefaultsPane } from '../model-defaults-pane'
 import { selectBatchModels } from '../../model/batch-ops'
 import { AllChannelModelsPanel } from './all-channel-models-panel'
 import { BatchProtocolDialog } from './batch-protocol-dialog'
@@ -44,12 +48,14 @@ import { ChannelModelFormDialog } from './channel-model-form-dialog'
 import { ChannelModelManager } from './channel-model-manager'
 import { ChannelOrderDialog } from './channel-order-dialog'
 import { ResultFailureNotice, WorkspaceConfirm, WorkspaceDialog } from './dialog'
+import { ModelSourceDialog } from './model-source-dialog'
 import { ImportConfirmDialog, ImportResultDialog } from './transfer-dialogs'
 
 /**
- * 渠道工作区与全渠道模型面板的装配视图。
+ * 渠道、渠道模型与逻辑模型的单入口工作区，并内嵌服务商目录、默认模型与模型来源弹窗。
  *
- * 顶部视图切换保存在组件本地 state，切换时保留选中渠道与筛选状态，不引入路由耦合。
+ * 顶部视图切换保存在组件本地 state，切换时保留选中渠道与筛选状态，不引入路由耦合；
+ * 逻辑模型与渠道模型各自保留独立 hooks 状态源，仅在界面壳层集成。
  * 所有取数与写操作经 useChannelWorkspace 注入端口；UI 只呈现与接线，不直接 IO。
  * 批量调价 / 修改协议：全渠道模型面板使用自身内置对话框；单渠道模型管理由本装配视图
  * 内置对话框承接（成功后重挂模型管理以清空选择）。外部 onBatchReprice / onBatchProtocol
@@ -74,6 +80,8 @@ export function ChannelsWorkspace(props: {
     editing: null,
   })
   const [wizardOpen, setWizardOpen] = useState(false)
+  const [modelDefaultsOpen, setModelDefaultsOpen] = useState(false)
+  const [modelSourceOpen, setModelSourceOpen] = useState(false)
   const [orderOpen, setOrderOpen] = useState(false)
   const [importFile, setImportFile] = useState<File | null>(null)
   const [importPreview, setImportPreview] = useState<
@@ -203,23 +211,46 @@ export function ChannelsWorkspace(props: {
 
   return (
     <div className="flex flex-col gap-4">
-      <Segmented<ChannelWorkspaceView>
-        className="self-start"
-        aria-label={t('admin.channelWorkspace.viewSwitchLabel')}
-        value={view}
-        options={[
-          { value: 'channels', label: t('admin.channelWorkspace.viewChannels') },
-          { value: 'models', label: t('admin.channelWorkspace.viewModels') },
-        ]}
-        onValueChange={setView}
-      />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Segmented<ChannelWorkspaceView>
+          className="self-start"
+          aria-label={t('admin.channelWorkspace.viewSwitchLabel')}
+          value={view}
+          options={[
+            { value: 'channels', label: t('admin.channelWorkspace.viewChannels') },
+            { value: 'models', label: t('admin.channelWorkspace.viewModels') },
+            { value: 'logical-models', label: t('admin.channelWorkspace.viewLogicalModels') },
+          ]}
+          onValueChange={setView}
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setModelDefaultsOpen(true)}
+          >
+            <SlidersHorizontal className="size-3.5" />
+            {t('admin.channelWorkspace.modelDefaultsButton')}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setModelSourceOpen(true)}
+          >
+            <Settings2 className="size-3.5" />
+            {t('admin.channelWorkspace.modelSourceButton')}
+          </Button>
+        </div>
+      </div>
 
       {failure ? <ResultFailureNotice result={failure} /> : null}
       {ctrl.healthError && view === 'models' ? (
         <Notice tone="warning">{t('admin.channelWorkspace.health.unavailable')}</Notice>
       ) : null}
 
-      {view === 'models' ? (
+      {view === 'logical-models' ? (
+        <LogicalModelsPane ports={props.ports} />
+      ) : view === 'models' ? (
         <AllChannelModelsPanel
           ctrl={ctrl}
           onEditModel={setModelEditor}
@@ -534,6 +565,20 @@ export function ChannelsWorkspace(props: {
           }}
         />
       </WorkspaceDialog>
+      {modelDefaultsOpen ? (
+        <WorkspaceDialog
+          open
+          wide
+          title={t('admin.config.model-defaults.title')}
+          description={t('admin.config.model-defaults.description')}
+          onClose={() => setModelDefaultsOpen(false)}
+        >
+          <ModelDefaultsPane ports={props.ports} />
+        </WorkspaceDialog>
+      ) : null}
+      {modelSourceOpen ? (
+        <ModelSourceDialog ports={props.ports} onClose={() => setModelSourceOpen(false)} />
+      ) : null}
       <ChannelOrderDialog
         open={orderOpen}
         busy={ctrl.busy}

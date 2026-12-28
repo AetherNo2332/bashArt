@@ -657,6 +657,25 @@ describe('ConfigList 声明驱动动作', () => {
 
   test('models：moveUp / moveDown 只在同渠道行内交换并带该渠道完整 id 集合调 reorderChannelModels', async () => {
     const zh = await loadMessages()
+    // `models` 配置对象已随 B 组收敛从注册表移除；此处以等价局部声明继续守住
+    // ConfigList 的同渠道重排不变量，不在生产注册表复活该独立路由。
+    const modelReorderConfig: AdminConfig = {
+      id: 'models',
+      group: 'B',
+      route: '/admin/models',
+      titleKey: 'admin.config.channels.title',
+      descriptionKey: 'admin.config.channels.description',
+      kind: 'list',
+      port: 'listModels',
+      rowActions: [
+        { key: 'moveUp', labelKey: 'admin.action.moveUp', variant: 'ghost', intent: 'reorderChannelUp' },
+        { key: 'moveDown', labelKey: 'admin.action.moveDown', variant: 'ghost', intent: 'reorderChannelDown' },
+        { key: 'toggle', labelKey: 'admin.action.disable', variant: 'outline', intent: 'toggleChannelModel' },
+        { key: 'probe', labelKey: 'admin.action.probe', variant: 'outline', intent: 'probeChannelModel' },
+        { key: 'edit', labelKey: 'admin.common.edit', variant: 'outline', intent: 'editChannelModel' },
+        { key: 'delete', labelKey: 'admin.common.delete', variant: 'danger', intent: 'deleteChannelModel' },
+      ],
+    }
     const calls: Array<{ channelId: string; ids: string[] }> = []
     // 跨渠道快照按渠道分组：c1 的 m1/m2 后跟 c2 的 m3/m4。后端重排要求 ids 恰为该渠道全部模型。
     const models = [
@@ -678,7 +697,7 @@ describe('ConfigList 声明驱动动作', () => {
       },
     ]
     const view = await mount(
-      configById('models')!,
+      modelReorderConfig,
       {
         reorderChannelModels: async (channelId, ids) => {
           calls.push({ channelId, ids })

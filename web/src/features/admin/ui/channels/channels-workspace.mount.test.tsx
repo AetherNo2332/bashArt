@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
+import type { ChannelWorkspaceView } from '../../model/channel-workspace'
 import type { AdminPorts } from '../../model/ports'
 import type { ChannelsWorkspace } from './channels-workspace'
 
@@ -133,7 +134,7 @@ function portsWith(overrides: Partial<AdminPorts>): AdminPorts {
   }
 }
 
-async function mount(ports: AdminPorts, initialView: 'channels' | 'models' = 'channels') {
+async function mount(ports: AdminPorts, initialView: ChannelWorkspaceView = 'channels') {
   const host = win.document.createElement('div')
   win.document.body.appendChild(host)
   const root = createRoot(host as unknown as HTMLDivElement)
@@ -447,6 +448,110 @@ describe('ChannelsWorkspace：渠道工作区与全渠道模型面板', () => {
       expect(protocolReads).toBeGreaterThan(before)
     } finally {
       failing.unmount()
+    }
+  })
+
+  test('集成：切到「逻辑模型」视图渲染逻辑模型行', async () => {
+    const zh = (await import('../../messages/zh-CN')).default
+    const mounted = await mount(
+      portsWith({
+        listLogicalModels: async () => ({
+          rows: [
+            {
+              id: 'lm1',
+              code: 'logical-gpt-x',
+              name: 'Logical GPT X',
+              capability: 'text',
+              pricePolicy: 'fixed',
+              billingMode: 'per_token',
+              unitPriceMicrocredits: 1_000_000,
+              routeViews: [],
+              activeRevisionId: '',
+              revision: 1,
+            },
+          ],
+          total: 1,
+          page: 1,
+        }),
+      }),
+    )
+    try {
+      const tab = Array.from(mounted.host.querySelectorAll('button')).find((button) =>
+        (button.textContent ?? '').includes(zh['admin.channelWorkspace.viewLogicalModels']),
+      )
+      expect(tab).toBeTruthy()
+      await clickEl(tab)
+      await flush()
+      const text = mounted.host.textContent ?? ''
+      expect(text).toContain('Logical GPT X')
+      expect(text).toContain('logical-gpt-x')
+      expect(text).toContain(zh['admin.logicalModel.columns.model'])
+    } finally {
+      mounted.unmount()
+    }
+  })
+
+  test('集成：点击「默认模型」按钮打开系统默认模型弹窗', async () => {
+    const zh = (await import('../../messages/zh-CN')).default
+    let defaultsReads = 0
+    const mounted = await mount(
+      portsWith({
+        getModelDefaults: async () => {
+          defaultsReads += 1
+          return {
+            defaults: [{ capability: 'text', modelId: 'lm1', revision: 1 }],
+            options: [
+              { id: 'lm1', code: 'logical-gpt-x', name: 'Logical GPT X', capability: 'text', enabled: true },
+            ],
+          }
+        },
+      }),
+    )
+    try {
+      await clickEl(buttonByText(mounted.host, zh['admin.channelWorkspace.modelDefaultsButton']))
+      await flush()
+      const dialog = win.document.querySelector('[role="dialog"]')
+      expect(dialog).not.toBeNull()
+      expect(dialog?.textContent).toContain(zh['admin.config.model-defaults.title'])
+      expect(dialog?.textContent).toContain(zh['admin.modelDefaults.hint.system'])
+      expect(defaultsReads).toBeGreaterThan(0)
+    } finally {
+      mounted.unmount()
+    }
+  })
+
+  test('集成：点击「模型来源设置」按钮打开功能开放表单弹窗（含前台模型开关）', async () => {
+    const zh = (await import('../../messages/zh-CN')).default
+    const scopes: string[] = []
+    const mounted = await mount(
+      portsWith({
+        getPolicySetting: async (scope) => {
+          scopes.push(scope)
+          return { revision: 1, frontendModelsEnabled: true }
+        },
+      }),
+    )
+    try {
+      await clickEl(buttonByText(mounted.host, zh['admin.channelWorkspace.modelSourceButton']))
+      await flush()
+      const dialog = win.document.querySelector('[role="dialog"]')
+      expect(dialog).not.toBeNull()
+      expect(dialog?.textContent).toContain(zh['admin.config.features.title'])
+      expect(scopes).toContain('feature_availability')
+      const label = Array.from(dialog!.querySelectorAll('label')).find(
+        (item) => (item.textContent ?? '').trim() === zh['admin.field.frontendModelsEnabled'],
+      )
+      expect(label).toBeTruthy()
+      const toggle = label?.parentElement?.querySelector('[role="switch"]') as HTMLButtonElement | null
+      expect(toggle).not.toBeNull()
+      expect(toggle?.disabled).toBe(false)
+      expect(toggle?.getAttribute('data-state')).toBe('checked')
+      await clickEl(toggle)
+      await flush()
+      expect(toggle?.getAttribute('data-state')).toBe('unchecked')
+      expect(dialog?.textContent).toContain(zh['admin.form.dirtyHint'])
+    } finally {
+      mounted.unmount()
     }
   })
 })

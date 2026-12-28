@@ -624,12 +624,8 @@ const messages = {
   'admin.feedback.delete.confirmBody': '删除后不可恢复，确认删除该反馈？',
 
   // ── 配置对象：B 渠道 / 模型 ─────────────────────────────────────────────
-  'admin.config.channels.title': '渠道管理',
-  'admin.config.channels.description': '渠道连接、模型定价档、协议与健康探测',
-  'admin.config.models.title': '前台模型目录',
-  'admin.config.models.description': '前台展示、供应线路、能力范围与默认参数',
-  'admin.config.logical-models.title': '逻辑模型目录',
-  'admin.config.logical-models.description': '前台模型代号、能力范围与已发布修订',
+  'admin.config.channels.title': '渠道与模型',
+  'admin.config.channels.description': '渠道连接、渠道模型、逻辑模型、定价与健康探测',
 
   // ── 逻辑模型目录写路径 ───────────────────────────────────────────────────
   'admin.logicalModel.field.code': '模型代号',
@@ -1787,9 +1783,6 @@ const messages = {
   'admin.paymentSettings.saved': '支付设置已保存',
 
   // ── 服务商目录向导（pick / connect / pricing）─────────────────────────────
-  'admin.config.provider-catalog.title': '服务商目录向导',
-  'admin.config.provider-catalog.description': '从推荐服务商目录选择、校验密钥、配置模型与加价并一键接入渠道',
-
   'admin.providerCatalog.step.pick': '选择服务商',
   'admin.providerCatalog.step.connect': '填写 Key',
   'admin.providerCatalog.step.pricing': '模型与定价',
@@ -1886,6 +1879,9 @@ const messages = {
   'admin.channelWorkspace.viewSwitchLabel': '渠道与模型视图',
   'admin.channelWorkspace.viewChannels': '按渠道',
   'admin.channelWorkspace.viewModels': '全部模型',
+  'admin.channelWorkspace.viewLogicalModels': '逻辑模型',
+  'admin.channelWorkspace.modelDefaultsButton': '默认模型',
+  'admin.channelWorkspace.modelSourceButton': '模型来源设置',
   'admin.channelWorkspace.channelsSidebarLabel': '系统渠道',
   'admin.channelWorkspace.channelDetailLabel': '渠道模型管理',
   'admin.channelWorkspace.loading': '加载中',

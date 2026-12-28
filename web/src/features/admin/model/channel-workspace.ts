@@ -16,7 +16,7 @@ import type {
 /** 规格价格档标签实现已归位 `channel-pricing`（单一真源）；此处仅保留既有出口。 */
 export { tierSpecLabel } from './channel-pricing'
 
-export type ChannelWorkspaceView = 'channels' | 'models'
+export type ChannelWorkspaceView = 'channels' | 'models' | 'logical-models'
 export type ChannelStatusFilter = 'all' | 'enabled' | 'disabled'
 export type ModelStatusFilter = 'all' | 'enabled' | 'disabled' | 'unhealthy'
 export type CapabilityFilter = 'all' | 'text' | 'image' | 'video' | 'audio'

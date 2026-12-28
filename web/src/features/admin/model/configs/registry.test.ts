@@ -112,8 +112,6 @@ describe('admin 配置对象注册表', () => {
       'login-logs',
       'email-logs',
       'channels',
-      'models',
-      'logical-models',
       'payments',
       'payment-reconciliations',
       'payment-products',
@@ -265,36 +263,6 @@ describe('admin 配置对象注册表', () => {
     expect(config?.actions?.map((action) => action.key)).toEqual(['runReconciliation', 'exportRuns'])
     expect(config?.detail?.port).toBe('listPaymentReconciliationItems')
     expect(config?.detail?.rowIdKey).toBe('id')
-  })
-
-  test('logical-models 声明新建与编辑 / 归档行内动作；发布修订 / 线路 / SKU 由面板编辑器闭环承载', () => {
-    const config = configById('logical-models')
-    expect(config).toBeDefined()
-    expect(config?.actions?.map((action) => action.intent)).toEqual(['createLogicalModel'])
-    expect(config?.rowActions?.map((action) => action.key)).toEqual([
-      'edit',
-      'archive',
-    ])
-    expect(config?.rowActions?.map((action) => action.intent)).toEqual([
-      'editLogicalModel',
-      'archiveLogicalModel',
-    ])
-  })
-
-  test('models 声明 moveUp / moveDown 行内排序动作（与 channels 同 intent，走模型排序轴）', () => {
-    const models = configById('models')
-    expect(models?.rowActions?.map((action) => action.key)).toEqual([
-      'moveUp',
-      'moveDown',
-      'toggle',
-      'probe',
-      'edit',
-      'delete',
-    ])
-    expect(models?.rowActions?.slice(0, 2)).toEqual([
-      { key: 'moveUp', labelKey: 'admin.action.moveUp', variant: 'ghost', intent: 'reorderChannelUp' },
-      { key: 'moveDown', labelKey: 'admin.action.moveDown', variant: 'ghost', intent: 'reorderChannelDown' },
-    ])
   })
 
   test('billing-auto-refund 表单映射 auto_refund_enabled 标量键并声明可保存', () => {
@@ -520,22 +488,6 @@ describe('admin 配置对象注册表', () => {
       ADMIN_CONFIGS.filter((item) => item.route === '/admin/settings/response-interception'),
     ).toHaveLength(1)
   })
-  test('model-defaults 配置对象：B 组 / 系统默认模型面板 / 唯一路由与端口 / 无过时缺口', () => {
-    const config = configById('model-defaults')
-    expect(config).toBeDefined()
-    expect(config?.group).toBe('B')
-    expect(config?.route).toBe('/admin/model-defaults')
-    expect(config?.titleKey).toBe('admin.config.model-defaults.title')
-    expect(config?.descriptionKey).toBe('admin.config.model-defaults.description')
-    expect(config?.kind).toBe('model-defaults')
-    expect(config?.port).toBe('getModelDefaults')
-    // `/admin/model-defaults` 已由 logicalmodel 能力包后端端点接通，不再声明缺口占位。
-    expect(config?.gap).toBeUndefined()
-    expect(config?.gapLabelKey).toBeUndefined()
-    expect(ADMIN_CONFIGS.filter((item) => item.route === '/admin/model-defaults')).toHaveLength(1)
-    expect(ADMIN_CONFIGS.filter((item) => item.id === 'model-defaults')).toHaveLength(1)
-  })
-
   test('redemption-codes 声明批次禁用行内动作；单码禁用由详情抽屉承载', () => {
     const config = configById('redemption-codes')
     expect(config?.rowActions).toEqual([
@@ -583,18 +535,12 @@ describe('admin 配置对象注册表', () => {
     expect(banner?.columns?.find((column) => column.key === 'noticeType')?.toneKey).toBe('badge')
   })
 
-  test('provider-catalog 配置对象：B 组 / 三步向导专用面板 / 唯一路由 / 安装后刷新渠道列表', () => {
-    const config = configById('provider-catalog')
-    expect(config).toBeDefined()
-    expect(config?.group).toBe('B')
-    expect(config?.route).toBe('/admin/provider-catalog')
-    expect(config?.titleKey).toBe('admin.config.provider-catalog.title')
-    expect(config?.descriptionKey).toBe('admin.config.provider-catalog.description')
-    expect(config?.kind).toBe('provider-catalog')
-    expect(config?.port).toBe('listChannels')
-    expect(config?.gap).toBeUndefined()
-    expect(config?.gapLabelKey).toBeUndefined()
-    expect(ADMIN_CONFIGS.filter((item) => item.route === '/admin/provider-catalog')).toHaveLength(1)
-    expect(ADMIN_CONFIGS.filter((item) => item.id === 'provider-catalog')).toHaveLength(1)
+  test('B 组收敛为 channels 单入口工作区，不再注册四个独立模型配置路由', () => {
+    expect(configsByGroup('B').map((config) => config.id)).toEqual(['channels'])
+    const routes = ADMIN_CONFIGS.map((config) => config.route)
+    expect(routes).not.toContain('/admin/models')
+    expect(routes).not.toContain('/admin/logical-models')
+    expect(routes).not.toContain('/admin/provider-catalog')
+    expect(routes).not.toContain('/admin/model-defaults')
   })
 })

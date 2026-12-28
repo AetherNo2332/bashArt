@@ -624,12 +624,8 @@ const messages = {
   'admin.feedback.delete.confirmBody': 'This cannot be undone. Delete this feedback?',
 
   // ── Config: B Channels & models ─────────────────────────────────────────
-  'admin.config.channels.title': 'Channels',
-  'admin.config.channels.description': 'Connections, pricing tiers, protocol and health probes',
-  'admin.config.models.title': 'Model catalog',
-  'admin.config.models.description': 'Front display, supply lines, capabilities and defaults',
-  'admin.config.logical-models.title': 'Logical model directory',
-  'admin.config.logical-models.description': 'Frontend model codes, capabilities and published revisions',
+  'admin.config.channels.title': 'Channels & models',
+  'admin.config.channels.description': 'Connections, channel models, logical models, pricing and health probes',
   'admin.config.model-defaults.title': 'System default models',
   'admin.config.model-defaults.description': 'Default model per capability slot used when users have no personal override',
 
@@ -1787,9 +1783,6 @@ const messages = {
   'admin.paymentSettings.saved': 'Payment settings saved',
 
   // ── Provider catalog wizard (pick / connect / pricing) ─────────────────────
-  'admin.config.provider-catalog.title': 'Provider catalog wizard',
-  'admin.config.provider-catalog.description': 'Pick a recommended provider, verify its key, configure models and markup, then install a channel',
-
   'admin.providerCatalog.step.pick': 'Pick provider',
   'admin.providerCatalog.step.connect': 'Enter key',
   'admin.providerCatalog.step.pricing': 'Models & pricing',
@@ -1886,6 +1879,9 @@ const messages = {
   'admin.channelWorkspace.viewSwitchLabel': 'Channels and models view',
   'admin.channelWorkspace.viewChannels': 'By channel',
   'admin.channelWorkspace.viewModels': 'All models',
+  'admin.channelWorkspace.viewLogicalModels': 'Logical models',
+  'admin.channelWorkspace.modelDefaultsButton': 'Default models',
+  'admin.channelWorkspace.modelSourceButton': 'Model source settings',
   'admin.channelWorkspace.channelsSidebarLabel': 'System channels',
   'admin.channelWorkspace.channelDetailLabel': 'Channel model management',
   'admin.channelWorkspace.loading': 'Loading',

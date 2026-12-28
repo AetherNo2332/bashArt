@@ -437,74 +437,8 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
       { key: 'import', labelKey: 'admin.action.import', variant: 'ghost', intent: 'importChannelsConfig' },
     ],
   },
-  {
-    id: 'models',
-    group: 'B',
-    route: '/admin/models',
-    titleKey: 'admin.config.models.title',
-    descriptionKey: 'admin.config.models.description',
-    kind: 'list',
-    port: 'listModels',
-    columns: [COL_NAME, COL_MODEL_SCOPE, COL_STATUS, COL_TIME],
-    rowActions: [
-      { key: 'moveUp', labelKey: 'admin.action.moveUp', variant: 'ghost', intent: 'reorderChannelUp' },
-      { key: 'moveDown', labelKey: 'admin.action.moveDown', variant: 'ghost', intent: 'reorderChannelDown' },
-      { key: 'toggle', labelKey: 'admin.action.enable', variant: 'outline', intent: 'toggleChannelModel' },
-      { key: 'probe', labelKey: 'admin.action.probe', variant: 'ghost', intent: 'probeChannelModel' },
-      { key: 'edit', labelKey: 'admin.common.edit', variant: 'outline', intent: 'editChannelModel' },
-      { key: 'delete', labelKey: 'admin.common.delete', variant: 'danger', intent: 'deleteChannelModel' },
-    ],
-    actions: [{ key: 'new', labelKey: 'admin.common.new', variant: 'default', intent: 'createChannelModel' }],
-  },
-  {
-    id: 'logical-models',
-    group: 'B',
-    route: '/admin/logical-models',
-    titleKey: 'admin.config.logical-models.title',
-    descriptionKey: 'admin.config.logical-models.description',
-    // 逻辑模型目录由 LogicalModelsPane 专有面板承载：模型 / 修订 / 供应线路 / 价格 SKU
-    // 都在面板内的编辑器闭环完成，注册表只保留页面形态与目录读端口，不重复声明被面板覆盖的通用动作。
-    kind: 'list',
-    port: 'listLogicalModels',
-    columns: [
-      COL_NAME,
-      COL_CODE,
-      { key: 'capability', labelKey: 'admin.column.capability' },
-      COL_STATUS,
-      COL_TIME,
-    ],
-    actions: [
-      { key: 'new', labelKey: 'admin.common.new', variant: 'default', intent: 'createLogicalModel' },
-    ],
-    rowActions: [
-      { key: 'edit', labelKey: 'admin.common.edit', variant: 'outline', intent: 'editLogicalModel' },
-      { key: 'archive', labelKey: 'admin.common.delete', variant: 'danger', intent: 'archiveLogicalModel' },
-    ],
-  },
-
-  {
-    id: 'provider-catalog',
-    group: 'B',
-    route: '/admin/provider-catalog',
-    titleKey: 'admin.config.provider-catalog.title',
-    descriptionKey: 'admin.config.provider-catalog.description',
-    // 服务商目录向导（providercatalog 能力包）：三步 pick / connect / pricing 由专有面板承载；
-    // 目录读 / 校验 / 安装由该面板自身的 hook 经 ProviderCatalogPorts 调用，壳层不重复取数。
-    // port 指向渠道列表读轴：安装完成后由 onReload 真实刷新渠道列表，再回到向导合适状态。
-    kind: 'provider-catalog',
-    port: 'listChannels',
-  },
-  {
-    id: 'model-defaults',
-    group: 'B',
-    route: '/admin/model-defaults',
-    titleKey: 'admin.config.model-defaults.title',
-    descriptionKey: 'admin.config.model-defaults.description',
-    // 系统默认模型（logicalmodel 能力包）：`/admin/model-defaults` 的 system 作用域读 / 按槽位 CAS 写，
-    // 独立面板承载槽位表单；槽位轴与模型候选由能力包投影派生，注册表只声明页面形态与取数端口。
-    kind: 'model-defaults',
-    port: 'getModelDefaults',
-  },
+  // B 组收敛为单入口：渠道 / 全部模型 / 逻辑模型三视图与服务商目录、默认模型、
+  // 模型来源弹窗均由 ChannelsWorkspace 承载；后端能力包、端口与 HTTP 端点不变。
 
   // ── C 支付 / 额度 ─────────────────────────────────────────────────────────
   {

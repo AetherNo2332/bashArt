@@ -37,11 +37,9 @@ export type ConfigKind =
   | 'task-policy'
   | 'identity-policy'
   | 'assets-policy'
-  | 'model-defaults'
   | 'system-performance'
   | 'feedback-inbox'
   | 'response-interception'
-  | 'provider-catalog'
   | 'affiliate-policy'
 
 /** 表单字段控件种类。 */

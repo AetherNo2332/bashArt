@@ -300,7 +300,7 @@ describe('admin 页面外壳（未接入回退）', () => {
     host2.remove()
   })
 
-  test('支付渠道配置 / 商品配置 / 货币汇率 / 逻辑模型目录挂载冒烟', async () => {
+  test('支付渠道配置 / 商品配置 / 货币汇率挂载冒烟', async () => {
     const { act, createElement } = await import('react')
     const { createRoot } = await import('react-dom/client')
     const { MemoryRouter } = await import('react-router-dom')
@@ -318,7 +318,6 @@ describe('admin 页面外壳（未接入回退）', () => {
       ['/admin/payment-channels', zh['admin.config.payment-channels.title'], null],
       ['/admin/payment-products', zh['admin.config.payment-products.title'], null],
       ['/admin/payment-settings', zh['admin.config.payment-settings.title'], null],
-      ['/admin/logical-models', zh['admin.config.logical-models.title'], null],
     ]
     const ports = createUnavailableAdminPorts()
     for (const [path, title, gapText] of cases) {

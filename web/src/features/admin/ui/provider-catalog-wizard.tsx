@@ -133,10 +133,10 @@ function WizardHeader(props: {
           </Button>
         ) : null}
         <h2 className="text-title font-semibold text-fg">
-          {t('admin.config.provider-catalog.title')}
+          {t('admin.channelWorkspace.wizardTitle')}
         </h2>
       </div>
-      <ol className="flex flex-wrap items-center gap-2" aria-label={t('admin.config.provider-catalog.title')}>
+      <ol className="flex flex-wrap items-center gap-2" aria-label={t('admin.channelWorkspace.wizardTitle')}>
         {PROVIDER_CATALOG_STEPS.map((item, index) => (
           <li
             key={item.step}
