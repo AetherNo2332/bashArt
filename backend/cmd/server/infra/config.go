@@ -192,16 +192,18 @@ type DatabaseConfig struct {
 }
 
 // RedisConfig describes the shared cache/lease backend. Driver is "redis"
-// (default, RESP client) or "memory" (in-process, no dial); the empty value is
+// (default, go-redis client) or "memory" (in-process, no dial); the empty value is
 // normalised to "redis" by LoadConfig and by Validate.
 type RedisConfig struct {
-	Driver      string
-	Addr        string
-	Username    string
-	Password    string
-	DB          int
-	DialTimeout time.Duration
-	KeyPrefix   string
+	Driver       string
+	Addr         string
+	Username     string
+	Password     string
+	DB           int
+	DialTimeout  time.Duration
+	PoolSize     int
+	MinIdleConns int
+	KeyPrefix    string
 }
 
 // DefaultTimezone is the fallback zone; it is a default, not a hard-coded rule:
@@ -360,11 +362,13 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 			PingTimeout:     5 * time.Second,
 		},
 		Redis: RedisConfig{
-			Driver:      valueOr(strings.TrimSpace(lookup("BASHART_REDIS_DRIVER")), "redis"),
-			Addr:        lookup("BASHART_REDIS_ADDR"),
-			Password:    lookup("BASHART_REDIS_PASSWORD"),
-			DialTimeout: 3 * time.Second,
-			KeyPrefix:   valueOr(lookup("BASHART_REDIS_PREFIX"), "bashart:"),
+			Driver:       valueOr(strings.TrimSpace(lookup("BASHART_REDIS_DRIVER")), "redis"),
+			Addr:         lookup("BASHART_REDIS_ADDR"),
+			Password:     lookup("BASHART_REDIS_PASSWORD"),
+			DialTimeout:  3 * time.Second,
+			PoolSize:     10,
+			MinIdleConns: 1,
+			KeyPrefix:    valueOr(lookup("BASHART_REDIS_PREFIX"), "bashart:"),
 		},
 		// Unset or blank means billing is wired with the fail-closed gateway,
 		// never that the provider name is optional.
@@ -401,6 +405,20 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("%w: BASHART_REDIS_DB must be an integer", ErrInvalidConfig)
 		}
 		cfg.Redis.DB = db
+	}
+	if raw := lookup("BASHART_REDIS_POOL_SIZE"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 {
+			return Config{}, fmt.Errorf("%w: BASHART_REDIS_POOL_SIZE must be a positive integer", ErrInvalidConfig)
+		}
+		cfg.Redis.PoolSize = n
+	}
+	if raw := lookup("BASHART_REDIS_MIN_IDLE"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			return Config{}, fmt.Errorf("%w: BASHART_REDIS_MIN_IDLE must be a non-negative integer", ErrInvalidConfig)
+		}
+		cfg.Redis.MinIdleConns = n
 	}
 	if raw := lookup("BASHART_SHUTDOWN_TIMEOUT"); raw != "" {
 		d, err := time.ParseDuration(raw)
@@ -471,6 +489,10 @@ func (c Config) Validate() error {
 		return fmt.Errorf("%w: Database.MaxOpenConns must be positive", ErrInvalidConfig)
 	case c.Redis.DialTimeout <= 0:
 		return fmt.Errorf("%w: Redis.DialTimeout must be positive", ErrInvalidConfig)
+	case c.Redis.PoolSize <= 0:
+		return fmt.Errorf("%w: Redis.PoolSize must be positive", ErrInvalidConfig)
+	case c.Redis.MinIdleConns < 0:
+		return fmt.Errorf("%w: Redis.MinIdleConns must be non-negative", ErrInvalidConfig)
 	case c.Redis.Driver != "" && c.Redis.Driver != "redis" && c.Redis.Driver != "memory":
 		// Fail closed on an unknown driver. The empty value is the default
 		// (redis), matching LoadConfig and validateStorageConfig's convention.

@@ -91,13 +91,13 @@ func run() error {
 	}
 
 	// The Redis driver is selected by configuration: "redis" (default) wires the
-	// RESP client, "memory" wires the in-process commander. Both expose Close,
+	// go-redis client, "memory" wires the in-process commander. Both expose Close,
 	// so one defer covers shutdown in either mode.
 	log.Printf("server: redis driver=%s", cfg.Redis.Driver)
 	var cmd infra.Commander
 	var closeRedis func() error
 	// Redis INFO / DBSIZE are the read-only diagnostic axes of the administrator
-	// performance surface. Only the RESP driver can answer them; the in-process
+	// performance surface. Only the go-redis driver can answer them; the in-process
 	// memory commander has no such command, so those axes stay unwired.
 	var redisInfo func(context.Context) (string, error)
 	var redisDBSize func(context.Context) (int64, error)
@@ -107,7 +107,7 @@ func run() error {
 		cmd = memoryCmd
 		closeRedis = memoryCmd.Close
 	default: // "redis" — LoadConfig already whitelisted the driver.
-		redisClient, err := infra.NewRESPClientFromConfig(cfg.Redis)
+		redisClient, err := infra.NewRedisClientFromConfig(cfg.Redis)
 		if err != nil {
 			return fmt.Errorf("redis wiring: %w", err)
 		}

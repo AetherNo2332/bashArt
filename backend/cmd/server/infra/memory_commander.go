@@ -4,11 +4,12 @@ package infra
 // of Commander. All state lives in a mutex-guarded map inside this value, so it
 // deliberately provides NO cross-instance sharing semantics: two processes (or
 // two distinct MemoryCommander values) never observe each other's keys,
-// counters, leases or publishes. Use RESPClient for production or any
+// counters, leases or publishes. Use RedisClient for production or any
 // deployment that needs atomicity across instances.
 //
-// The method semantics mirror the Lua scripts in redis.go and the RESP wrapper
-// in resp.go, including first-write-only TTLs and expired-key lazy eviction.
+// The method semantics mirror the Lua scripts in redis.go and the go-redis
+// adapter in redis_client.go, including first-write-only TTLs and expired-key
+// lazy eviction.
 
 import (
 	"context"
@@ -67,7 +68,7 @@ func newMemoryEntry(value string, ttl time.Duration, now time.Time) memoryEntry 
 func parseCounter(key, value string) (int64, error) {
 	n, err := strconv.ParseInt(value, 10, 64)
 	if err != nil {
-		return 0, fmt.Errorf("%w: counter %q: %v", ErrRESP, key, err)
+		return 0, fmt.Errorf("%w: counter %q: %v", ErrRedisClient, key, err)
 	}
 	return n, nil
 }

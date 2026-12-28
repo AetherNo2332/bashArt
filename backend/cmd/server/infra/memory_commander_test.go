@@ -9,10 +9,10 @@ import (
 )
 
 // TestMemoryCommander_ImplementsCommander is the compile-time proof that the
-// in-memory adapter is a drop-in replacement for RESPClient (resp.go:35).
+// in-memory adapter is a drop-in replacement for RedisClient (redis_client.go).
 func TestMemoryCommander_ImplementsCommander(t *testing.T) {
 	mc := NewMemoryCommander()
-	var _ Commander = mc // compile-time assertion, same seam as (*RESPClient)(nil)
+	var _ Commander = mc // compile-time assertion, same seam as (*RedisClient)(nil)
 	if mc == nil {
 		t.Fatal("NewMemoryCommander returned nil")
 	}
