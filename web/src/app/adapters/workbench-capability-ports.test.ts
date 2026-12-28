@@ -51,7 +51,7 @@ describe('app/adapters workbench capability ports', () => {
       publicModel({ id: 'lm-blank', code: 'blank-image', name: '', capability: 'image' }),
     ]
     const { fetchImpl, calls } = fakeFetch((input, init) => {
-      if (input === '/admin/logical-models') {
+      if (input === '/api/admin/logical-models') {
         return jsonResponse(403, { code: 'logicalmodel.forbidden', message: 'admin required' })
       }
       if (input === '/api/models' && init.method === 'GET') {
@@ -59,7 +59,7 @@ describe('app/adapters workbench capability ports', () => {
       }
       throw new Error(`unexpected request: ${init.method} ${input}`)
     })
-    const models = createLogicalModelAdapter({ baseUrl: '', fetchImpl })
+    const models = createLogicalModelAdapter({ baseUrl: '/api', fetchImpl })
     const ports = createWorkbenchCapabilityPorts(workbench, models)
     const controller = new AbortController()
 
@@ -82,7 +82,7 @@ describe('app/adapters workbench capability ports', () => {
     const { fetchImpl } = fakeFetch(() =>
       jsonResponse(503, { code: 'logicalmodel.unavailable', message: 'temporarily unavailable' }),
     )
-    const models = createLogicalModelAdapter({ baseUrl: '', fetchImpl })
+    const models = createLogicalModelAdapter({ baseUrl: '/api', fetchImpl })
     const ports = createWorkbenchCapabilityPorts(workbench, models)
 
     await expect(ports.catalog.listModels('image')).rejects.toMatchObject({
@@ -94,7 +94,7 @@ describe('app/adapters workbench capability ports', () => {
 
   test('listSpecs 保持诚实空数组；retry / cancel 保持 unavailable 失败', async () => {
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, []))
-    const models = createLogicalModelAdapter({ baseUrl: '', fetchImpl })
+    const models = createLogicalModelAdapter({ baseUrl: '/api', fetchImpl })
     const ports = createWorkbenchCapabilityPorts(workbench, models)
 
     await expect(ports.catalog.listSpecs('image')).resolves.toEqual([])

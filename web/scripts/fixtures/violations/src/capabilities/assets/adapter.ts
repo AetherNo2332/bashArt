@@ -4,3 +4,5 @@ import { identityClient } from '@/capabilities/identity/ports'
 import { accountState } from '@/features/account'
 
 export const adapter = { identityClient, accountState }
+// G51 negative: capability adapter must not hardcode the /api prefix.
+export const apiPath = '/api/admin/assets'

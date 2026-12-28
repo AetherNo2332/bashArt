@@ -129,6 +129,7 @@ describe('架构守卫', () => {
       'G39',
       'G40',
       'G47',
+      'G51',
       'declaration-mirror',
       'no-hardcoded-type',
     ]) {
@@ -173,6 +174,30 @@ describe('架构守卫', () => {
       writeFileSync(
         countdown,
         'export function useCountdown() {\n  const timer = setInterval(() => undefined, 1000)\n  void timer\n}\n',
+      )
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 15000)
+
+  test('G51 单一 URL 链路：能力包硬编码 /api 或装配层第二套 origin runtime 即红，统一注入即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-url-chain-'))
+    const adapter = join(dir, 'capabilities', 'gamma', 'adapter.ts')
+    const runtime = join(dir, 'app', 'adapters', 'gamma-runtime.ts')
+    mkdirSync(dirname(adapter), { recursive: true })
+    mkdirSync(dirname(runtime), { recursive: true })
+    try {
+      writeFileSync(adapter, "export const path = '/api/admin/gamma'\n")
+      writeFileSync(runtime, "export const runtime = { baseUrl: '' }\n")
+      const red = runGuard(dir)
+      expect(red.status, red.stdout + red.stderr).toBe(1)
+      expect(red.stdout + red.stderr).toContain('G51')
+
+      writeFileSync(adapter, "export const path = '/admin/gamma'\n")
+      writeFileSync(
+        runtime,
+        "export const runtime = { baseUrl: import.meta.env.VITE_API_BASE ?? '/api' }\n",
       )
       expect(runGuard(dir).status).toBe(0)
     } finally {

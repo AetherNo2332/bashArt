@@ -229,6 +229,7 @@ const HARD_RULES = new Map([
   ['G43', '管理员配置注册表完整性：registry.ts 的 id 与 route 模板唯一'],
   ['G44', '管理员策略入口冻结：runtime_policy（已退场）/ 单 json 文本域 / mapperFor 任意 key 形状分支'],
   ['G47', '公告 / 富文本禁 HTML 裸渲染：禁 innerHTML 赋值 / dangerouslySetInnerHTML，正文走 shared/ui/Markdown'],
+  ['G51', '单一 URL 链路：能力包只写后端相对路径，装配层单一 VITE_API_BASE 运行时'],
   ['declaration-mirror', '字段清单唯一真源（后端声明生成物）'],
   ['handwritten-limit-mirror', '手写跨端数值清单（真源在后端生成物）'],
   ['no-hardcoded-type', '硬编码排版（字号 / 行高）'],
@@ -2136,6 +2137,37 @@ for (const file of files) {
     const storeLine = findLine(code, /\b(?:createStore|create)\s*(?:<[^>]*>)?\s*\(/)
     if (storeLine !== -1) {
       report(file, storeLine, 'G30', 'capability 包出现状态仓创建；真源归 features/model，能力包只做合同与翻译')
+    }
+  }
+
+  // G51 单一 URL 链路：能力包只写后端相对路径，/api 前缀由装配层 baseUrl 统一注入；
+  // 装配层只用 createCapabilityRuntime()（VITE_API_BASE），不再有第二套 origin runtime。
+  if (!isTest) {
+    if (/^capabilities\/[^/]+\/adapter\.ts$/.test(rel)) {
+      const apiPrefixLine = findLine(code, /['"`]\/api(?:['"`]|\/)/)
+      if (apiPrefixLine !== -1) {
+        report(
+          file,
+          apiPrefixLine,
+          'G51',
+          '能力包 adapter 硬编码 /api 前缀：路径应写后端相对路径，/api 由装配层 baseUrl 统一拼出',
+        )
+      }
+    }
+    if (rel.startsWith('app/adapters/')) {
+      const originLine = findLine(code, /\bcreateOriginCapabilityRuntime\b|\bbaseUrl\s*:\s*['"`]['"`]/)
+      if (originLine !== -1) {
+        report(
+          file,
+          originLine,
+          'G51',
+          '装配层出现第二套 origin runtime / 空 baseUrl：统一 createCapabilityRuntime() 注入 VITE_API_BASE',
+        )
+      }
+    }
+    const originEnvLine = findLine(code, /\bVITE_API_ORIGIN\b/)
+    if (originEnvLine !== -1) {
+      report(file, originEnvLine, 'G51', 'VITE_API_ORIGIN 已退场：URL 前缀唯一真源是 VITE_API_BASE')
     }
   }
 
