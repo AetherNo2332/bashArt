@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"time"
 
+	assetsapi "bashart/backend/capability/assets/api"
 	identityapi "bashart/backend/capability/identity/api"
 	"bashart/backend/foundation/identity"
 	"bashart/backend/foundation/submission"
@@ -26,6 +27,11 @@ type ControlPlane interface {
 	ListTasks(ctx context.Context, principal Principal, query TaskListQuery) (TaskListPage, error)
 	CancelTask(ctx context.Context, principal Principal, taskID, reason string) (Handle, error)
 	RetryTask(ctx context.Context, principal Principal, taskID string) (RetryAuthorization, error)
+	// RescueMedia re-persists an already-produced task whose result persistence
+	// failed. It is owner self-service: no billing decision, no regeneration; a
+	// refunded order and any task whose provider call did not succeed refuse to
+	// the administrator recovery axis.
+	RescueMedia(ctx context.Context, principal Principal, taskID string) (TaskRescueResult, error)
 	TypeForCapability(capability string) string
 }
 
@@ -387,7 +393,10 @@ const (
 // TargetKind=canvas and TargetID=canvasID. Supplying a conflicting TargetKind
 // or TargetID with CanvasID is ErrInvalid. LogicalModelID matches the frozen
 // logical model chosen at submission; Model matches the frozen routed provider
-// model key, never a request alias.
+// model key, never a request alias. Keyword is a narrow substring match over
+// task-owned persisted text (prompt payload, routed model, task class, target
+// id and business ref); it is a parameterized LIKE, not a full-text search,
+// and never crosses into another domain's table.
 type TaskListQuery struct {
 	Status         string `json:"status,omitempty"`
 	CanvasID       string `json:"canvas_id,omitempty"`
@@ -398,6 +407,7 @@ type TaskListQuery struct {
 	Capability     string `json:"capability,omitempty"`
 	LogicalModelID string `json:"logical_model_id,omitempty"`
 	Model          string `json:"model,omitempty"`
+	Keyword        string `json:"keyword,omitempty"`
 	Page           int    `json:"page,omitempty"`
 	PageSize       int    `json:"page_size,omitempty"`
 }
@@ -632,6 +642,7 @@ const (
 	AuditActionMediaRecover       = "task.media_recover"
 	AuditActionMediaRecoverURL    = "task.media_recover_url"
 	AuditActionMediaQueryUpstream = "task.media_query_upstream"
+	AuditActionMediaRescue        = "task.media_rescue"
 
 	// MetadataRecoverySourceURL and MetadataRecoveryError are the capability-owned
 	// audit metadata keys for the recover-by-URL axis: the redacted source URL
@@ -671,6 +682,32 @@ type MediaRecoveryResult struct {
 	OrderID  string `json:"order_id,omitempty"`
 	Status   string `json:"status"` // recovered | replayed
 	Replayed bool   `json:"replayed"`
+}
+
+// TaskRescueResult is the outcome of one owner self-service resave. Status is
+// recovered when this call re-sealed the produced media; replayed when an
+// already-succeeded task answered the call without a second salvage or write.
+type TaskRescueResult struct {
+	TaskID   string        `json:"task_id"`
+	Status   string        `json:"status"` // recovered | replayed
+	Replayed bool          `json:"replayed"`
+	Resource *TaskResource `json:"resource,omitempty"`
+}
+
+// RescueFacts is the internal eligibility projection the rescue axis reads from
+// the owner's own task row. It is a seam: no wire DTO, no second owner of these
+// facts.
+// seam: task/rescue / 主人重存资格事实内部投影，不出 wire
+type RescueFacts struct {
+	Status              string
+	OrderID             string
+	TargetKind          string
+	TargetID            string
+	ConsumerKind        string
+	ProviderSucceeded   bool
+	ResultPersistFailed bool
+	CheckpointJSON      string
+	Resources           []TaskResource
 }
 
 // MediaRecoveryBatchRequest carries up to MaxMediaRecoveryBatchSize recovery
@@ -830,14 +867,12 @@ type TaskSalvageRequest struct {
 	ReferenceKey string
 }
 
-// SalvageResult reports the salvaged resource facts registered by assets.
-// Existing reports whether the resource was already registered under the
-// reference key (replay) or created by this call.
+// SalvageResult aliases the assets salvage outcome (X13① same wrapper fact:
+// produced resource reference plus the replay flag). The task-owned TaskResource
+// is the read-face subset retained at the task boundary; Role and Name are
+// task-envelope facts not persisted on the assets row.
 // seam: task/salvage / assets 打捞 seam 结果，不出 wire
-type SalvageResult struct {
-	Resource TaskResource
-	Existing bool
-}
+type SalvageResult = assetsapi.SalvageResult
 
 // RecoveryRecord is one persisted administrator recovery request. The key hash
 // is the unique idempotency boundary; the fingerprint guards a key reused with

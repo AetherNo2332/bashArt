@@ -31,7 +31,82 @@ func capabilityPolicySettingSpecs() []policysettingsapi.KeySpec {
 		{Key: assetsapi.KeyAssetsPolicy, Kind: "json", Owner: "assets"},
 		{Key: providerapi.KeyProviderPolicy, Kind: "json", Owner: "provider"},
 		{Key: storagequotaapi.KeyStorageQuotaPolicy, Kind: "json", Owner: "storagequota"},
+		{
+			Key: identityapi.KeyRequireEmailOnRegister, Kind: "bool",
+			Default: json.RawMessage(`false`), Owner: "identity",
+		},
+		{
+			Key: identityapi.KeyVerificationCodeEnabled, Kind: "bool",
+			Default: json.RawMessage(`false`), Owner: "identity",
+		},
+		{
+			Key: identityapi.KeyLoginMode, Kind: "json",
+			Default: json.RawMessage(`"modal"`), Owner: "identity",
+			Validate: validateIdentityLoginMode,
+		},
+		{
+			Key: identityapi.KeyAgreementTitle, Kind: "string",
+			Default: json.RawMessage(`""`), Owner: "identity",
+			Validate: validateIdentityAgreementTitle,
+		},
+		{
+			Key: identityapi.KeyAgreementContent, Kind: "string",
+			Default: json.RawMessage(`""`), Owner: "identity",
+			Validate: validateIdentityAgreementContent,
+		},
+		{
+			Key: identityapi.KeyLinuxDOEnabled, Kind: "bool",
+			Default: json.RawMessage(`false`), Owner: "identity",
+		},
 	}
+}
+
+// identity login mode closed vocabulary. The owning identity api should own the
+// constants once a consumer references them; until then this adapter keeps the
+// two values the identity token exchange implements.
+const (
+	identityLoginModeModal = "modal"
+	identityLoginModePage  = "page"
+)
+
+// validateIdentityLoginMode accepts the two supported login entry modes.
+func validateIdentityLoginMode(raw json.RawMessage) error {
+	var mode string
+	if err := json.Unmarshal(raw, &mode); err != nil {
+		return fmt.Errorf("%w: login mode must be a JSON string", policysettingsapi.ErrInvalidValue)
+	}
+	switch mode {
+	case identityLoginModeModal, identityLoginModePage:
+		return nil
+	default:
+		return fmt.Errorf("%w: login mode must be %q or %q", policysettingsapi.ErrInvalidValue, identityLoginModeModal, identityLoginModePage)
+	}
+}
+
+// validateIdentityAgreementTitle / validateIdentityAgreementContent delegate the
+// rune bounds to the identity/api pure validator (single source of the agreement
+// limits); the identity ErrInvalid is classified into the policysettings invalid
+// sentinel.
+func validateIdentityAgreementTitle(raw json.RawMessage) error {
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return fmt.Errorf("%w: agreement title must be a JSON string", policysettingsapi.ErrInvalidValue)
+	}
+	if err := (identityapi.AgreementLimits{}).Validate(value, ""); err != nil {
+		return fmt.Errorf("%w: %v", policysettingsapi.ErrInvalidValue, err)
+	}
+	return nil
+}
+
+func validateIdentityAgreementContent(raw json.RawMessage) error {
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return fmt.Errorf("%w: agreement content must be a JSON string", policysettingsapi.ErrInvalidValue)
+	}
+	if err := (identityapi.AgreementLimits{}).Validate("", value); err != nil {
+		return fmt.Errorf("%w: %v", policysettingsapi.ErrInvalidValue, err)
+	}
+	return nil
 }
 
 // policyDocumentSettings is the narrow policysettings surface the policy

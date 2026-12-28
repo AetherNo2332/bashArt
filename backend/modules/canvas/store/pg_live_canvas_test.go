@@ -160,6 +160,20 @@ func TestPG_Live_CanvasStore(t *testing.T) {
 	if items, err := s.List(ctx, "bob"); err != nil || len(items) != 1 || items[0].Title != "bob 的" {
 		t.Fatalf("bob list unaffected = %+v, %v", items, err)
 	}
+
+	// Batch summaries: matched IDs only, owner-scoped; unknown / soft-deleted rows omitted.
+	// alice c1 was soft-deleted above, so only c2 remains.
+	batch, err := s.SummariesByIDs(ctx, "alice", []string{"c2", "c1", "missing"})
+	if err != nil || len(batch) != 1 || batch[0].ID != "c2" {
+		t.Fatalf("alice batch summaries = %+v, %v", batch, err)
+	}
+	bobBatch, err := s.SummariesByIDs(ctx, "bob", []string{"c2", "c1"})
+	if err != nil || len(bobBatch) != 1 || bobBatch[0].Title != "bob 的" {
+		t.Fatalf("bob batch summaries = %+v, %v", bobBatch, err)
+	}
+	if _, err := s.SummariesByIDs(ctx, "", []string{"c1"}); !errors.Is(err, ErrEmptyOwnerScope) {
+		t.Fatalf("batch empty scope error = %v", err)
+	}
 	// Delete-arbitration reference projection on real PostgreSQL: live outputs
 	// rows are read across owners; soft-deleted nodes and rows of a deleted
 	// canvas are excluded.

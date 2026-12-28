@@ -26,6 +26,9 @@ type stubService struct {
 	linkErr      error
 	unlinkErr    error
 	adminErr     error
+	canvasList   []api.CanvasSummary
+	canvasLink   api.CanvasLink
+	canvasErr    error
 }
 
 func (s *stubService) CreateProject(context.Context, api.Principal, api.CreateProjectRequest) (api.CreateProjectResult, error) {
@@ -64,6 +67,18 @@ func (s *stubService) LinkAsset(context.Context, api.Principal, string, api.Link
 
 func (s *stubService) UnlinkAsset(context.Context, api.Principal, string, string) (api.AssetLink, error) {
 	return api.AssetLink{ID: "l1"}, s.unlinkErr
+}
+
+func (s *stubService) ListCanvasLinks(context.Context, api.Principal, string) ([]api.CanvasSummary, error) {
+	return s.canvasList, s.canvasErr
+}
+
+func (s *stubService) LinkCanvas(context.Context, api.Principal, string, api.LinkCanvasRequest) (api.CanvasLink, error) {
+	return s.canvasLink, s.canvasErr
+}
+
+func (s *stubService) UnlinkCanvas(context.Context, api.Principal, string, string) (api.CanvasLink, error) {
+	return s.canvasLink, s.canvasErr
 }
 
 func (s *stubService) History(context.Context, api.Principal, string, int) ([]api.HistoryEntry, error) {
@@ -126,13 +141,17 @@ func TestHandler_CreateListDetailRoutes(t *testing.T) {
 	if rec := serve(h, http.MethodGet, "/api/projects?limit=2", "", "user-a"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"next_cursor":"next"`) {
 		t.Fatalf("list status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	stub.getResult = api.ProjectDetail{Project: api.Project{ID: "p1"}, Folders: []api.Folder{}, AssetLinks: []api.AssetLink{}}
+	stub.getResult = api.ProjectDetail{Project: api.Project{ID: "p1"}, Folders: []api.Folder{}, AssetLinks: []api.AssetLink{}, Canvases: []api.CanvasSummary{}}
 	rec = serve(h, http.MethodGet, "/api/projects/p1", "", "user-a")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("detail status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if strings.Contains(rec.Body.String(), "canvas") {
-		t.Fatalf("detail must not fabricate canvas associations: %s", rec.Body.String())
+	var detail api.ProjectDetail
+	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+		t.Fatalf("decode detail: %v", err)
+	}
+	if len(detail.Canvases) != 0 {
+		t.Fatalf("detail must expose an empty canvas list: %+v", detail.Canvases)
 	}
 	if rec := serve(h, http.MethodPatch, "/api/projects/p1", `{"name":"renamed","expected_revision":2}`, "user-a"); rec.Code != http.StatusOK {
 		t.Fatalf("patch status=%d body=%s", rec.Code, rec.Body.String())
@@ -165,6 +184,17 @@ func TestHandler_FolderAssetAndAdminRoutes(t *testing.T) {
 	}
 	if rec := serve(h, http.MethodDelete, "/api/projects/p1/assets/l1", "", "user-a"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"unlinked":true`) {
 		t.Fatalf("unlink asset status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	stub.canvasLink = api.CanvasLink{ID: "cl1", CanvasID: "c1"}
+	stub.canvasList = []api.CanvasSummary{{ID: "c1", Title: "C"}}
+	if rec := serve(h, http.MethodPost, "/api/projects/p1/canvases", `{"canvas_id":"c1"}`, "user-a"); rec.Code != http.StatusCreated {
+		t.Fatalf("bind canvas status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := serve(h, http.MethodGet, "/api/projects/p1/canvases", "", "user-a"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"c1"`) {
+		t.Fatalf("list canvases status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := serve(h, http.MethodDelete, "/api/projects/p1/canvases/c1", "", "user-a"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"unlinked":true`) {
+		t.Fatalf("unbind canvas status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	if rec := serve(h, http.MethodGet, "/api/projects/p1/history?limit=5", "", "user-a"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"entries"`) {
 		t.Fatalf("history status=%d body=%s", rec.Code, rec.Body.String())

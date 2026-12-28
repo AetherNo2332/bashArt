@@ -70,7 +70,10 @@ type Authenticator interface {
 	// BeginOAuth starts a PKCE S256 authorization-code flow.
 	BeginOAuth(ctx context.Context, request OAuthBegin) (AuthURL, error)
 	// CompleteOAuth consumes the one-shot state, exchanges the code and resolves
-	// the federated identity to a session (never by email).
+	// the federated identity to a session (never by email). A flow begun from a
+	// signed-in session attaches the still-unbound provider identity to that
+	// account; a subject already bound to another account is refused with
+	// ErrConflict.
 	CompleteOAuth(ctx context.Context, request OAuthComplete) (Session, error)
 	// PublicAuthUser projects the account's real bound identity.
 	PublicAuthUser(ctx context.Context, userID string) (PublicAuthUser, error)
@@ -79,6 +82,13 @@ type Authenticator interface {
 	// UpdateAvatar validates and normalizes the image, bumps the avatar metadata and
 	// returns the re-encoded PNG for the storage adapter.
 	UpdateAvatar(ctx context.Context, userID string, data []byte) (Profile, error)
+	// SelectAvatarPreset switches the account avatar to one of the closed preset
+	// set. An unknown preset is ErrInvalid; the uploaded image leaves the
+	// projection, and the versioned avatar object is removed on the surface side.
+	SelectAvatarPreset(ctx context.Context, userID, preset string) (Profile, error)
+	// ResetAvatar restores the default preset avatar (DefaultAvatarPreset); it is
+	// the default preset selection and clears the uploaded image the same way.
+	ResetAvatar(ctx context.Context, userID string) (Profile, error)
 	// Logout revokes every session of the account. fingerprint is the request
 	// evidence recorded on the logout event; its SessionRef names the session
 	// that requested the logout.

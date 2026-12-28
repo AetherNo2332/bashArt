@@ -132,18 +132,25 @@ export const AssetsPage = componentFrom<'assets', Record<string, never>>('assets
 
 // tasks
 export const TasksPage = componentFrom<'tasks', TasksPageProps>('tasks', async (module) => {
-  const [runtimeModule, taskCapability, portsModule] = await Promise.all([
+  const [runtimeModule, taskCapability, portsModule, assetsRuntime] = await Promise.all([
     import('../adapters/capability-runtime'),
     import('@/capabilities/task'),
     import('../adapters/tasks-capability-ports'),
+    import('../adapters/assets-runtime'),
   ])
   const runtime = runtimeModule.createCapabilityRuntime()
   const taskAdapter = taskCapability.createTaskAdapter(runtime)
+  const assetResolve = assetsRuntime.appAssetsAdapter.resolve
   return function TasksPageWithPorts(props) {
     const { profile } = useIdentitySession()
     const accountScope = profile?.user_id ?? ''
     const ports = useMemo(
-      () => portsModule.createTasksCapabilityPorts(taskAdapter, { ...runtime, accountScope }),
+      () =>
+        portsModule.createTasksCapabilityPorts(taskAdapter, {
+          ...runtime,
+          accountScope,
+          assets: { resolve: assetResolve },
+        }),
       [accountScope],
     )
     return createElement(module.TasksPage, { ...props, ports: props.ports ?? ports })

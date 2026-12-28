@@ -66,6 +66,43 @@ func (f *fakeLedger) ApplyThen(ctx context.Context, entry api.LedgerEntry, avail
 	return account, applied, nil
 }
 
+func (f *fakeLedger) ReverseThen(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta int64, then func(tx.Tx) error) (api.Account, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail != nil {
+		return api.Account{}, false, f.fail
+	}
+	for _, existing := range f.entries {
+		if existing.ReferenceKey != entry.ReferenceKey {
+			continue
+		}
+		if existing.UserID != entry.UserID || existing.OrderID != entry.OrderID || existing.AmountMicrocredits != entry.AmountMicrocredits {
+			return api.Account{}, false, api.ErrReferenceKeyConflict
+		}
+		return f.snapshot(), false, nil
+	}
+	nextAvailable := f.available + availableDelta
+	nextReserved := f.reserved + reservedDelta
+	if nextAvailable < 0 || nextReserved < 0 {
+		return f.snapshot(), false, api.ErrInsufficientCredits
+	}
+	f.available = nextAvailable
+	f.reserved = nextReserved
+	f.version++
+	f.refs[entry.ReferenceKey] = true
+	entry.AvailableDeltaMicrocredits = availableDelta
+	entry.ReservedDeltaMicrocredits = reservedDelta
+	entry.AvailableAfterMicrocredits = bigOf(nextAvailable)
+	entry.ReservedAfterMicrocredits = bigOf(nextReserved)
+	f.entries = append(f.entries, entry)
+	if then != nil {
+		if err := then(walletFakeTx{}); err != nil {
+			return api.Account{}, false, err
+		}
+	}
+	return f.snapshot(), true, nil
+}
+
 func (f *fakeLedger) Account(_ context.Context, userID string) (api.Account, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -482,6 +519,193 @@ func TestCreditBonus_RejectsUnknownPrefixAndNonPositive(t *testing.T) {
 	}
 	if len(ledger.entries) != 0 {
 		t.Fatalf("refused bonuses wrote %d ledger rows", len(ledger.entries))
+	}
+}
+
+// TestReverseCredits_DeductsAndKeepsReversalEntryType pins the negative landing
+// point: a whole top-up magnitude is deducted from available, the row keeps the
+// payment_topup_reversal vocabulary, and the audit callback rides the successful
+// transaction.
+func TestReverseCredits_DeductsAndKeepsReversalEntryType(t *testing.T) {
+	inner, ledger, _ := newWallet(t)
+	ledger.available = 1_000_000
+	ctx := context.Background()
+	req := api.ReversalEntry{
+		UserID:             "u1",
+		OrderID:            "ord-1",
+		ReferenceKey:       "payment_reversal:ord-1",
+		ActorUserID:        "payment",
+		Reason:             "refund after canceled order",
+		AmountMicrocredits: bigOf(300_000),
+	}
+	calls := 0
+	first, err := inner.ReverseCredits(ctx, req, func(tx.Tx) error { calls++; return nil })
+	if err != nil {
+		t.Fatalf("reversal: %v", err)
+	}
+	if first.AlreadyReversed {
+		t.Fatal("first reversal must apply")
+	}
+	if first.AvailableMicrocredits != 700_000 {
+		t.Fatalf("available = %d, want 700000", first.AvailableMicrocredits)
+	}
+	if calls != 1 {
+		t.Fatalf("audit callback ran %d times, want 1", calls)
+	}
+	entry := ledger.entries[0]
+	if entry.EntryType != api.EntryTypePaymentTopupReversal {
+		t.Fatalf("entry type = %q, want %q", entry.EntryType, api.EntryTypePaymentTopupReversal)
+	}
+	if entry.AvailableDeltaMicrocredits != -300_000 || entry.ReservedDeltaMicrocredits != 0 {
+		t.Fatalf("deltas = (%d, %d), want (-300000, 0)", entry.AvailableDeltaMicrocredits, entry.ReservedDeltaMicrocredits)
+	}
+}
+
+// TestReverseCredits_ReplaySameBodyAppliesOnce verifies the idempotent replay:
+// the second call reports AlreadyReversed, writes no second row and keeps the
+// balance, and the audit callback does not run again.
+func TestReverseCredits_ReplaySameBodyAppliesOnce(t *testing.T) {
+	inner, ledger, _ := newWallet(t)
+	ledger.available = 1_000_000
+	ctx := context.Background()
+	req := api.ReversalEntry{
+		UserID:             "u1",
+		OrderID:            "ord-1",
+		ReferenceKey:       "payment_reversal:ord-1",
+		ActorUserID:        "payment",
+		Reason:             "refund after canceled order",
+		AmountMicrocredits: bigOf(300_000),
+	}
+	calls := 0
+	if _, err := inner.ReverseCredits(ctx, req, func(tx.Tx) error { calls++; return nil }); err != nil {
+		t.Fatalf("first reversal: %v", err)
+	}
+	second, err := inner.ReverseCredits(ctx, req, func(tx.Tx) error { calls++; return nil })
+	if err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	if !second.AlreadyReversed {
+		t.Fatal("replay must report already reversed")
+	}
+	if second.AvailableMicrocredits != 700_000 {
+		t.Fatalf("available = %d, want 700000", second.AvailableMicrocredits)
+	}
+	if len(ledger.entries) != 1 {
+		t.Fatalf("ledger rows = %d, want 1", len(ledger.entries))
+	}
+	if calls != 1 {
+		t.Fatalf("audit callback ran %d times, want 1", calls)
+	}
+}
+
+// TestReverseCredits_ConflictDifferentBody pins the reference-key conflict: the
+// same key with another order or another amount is classified as a conflict and
+// leaves the stored row and balance untouched.
+func TestReverseCredits_ConflictDifferentBody(t *testing.T) {
+	inner, ledger, _ := newWallet(t)
+	ledger.available = 1_000_000
+	ctx := context.Background()
+	first := api.ReversalEntry{
+		UserID:             "u1",
+		OrderID:            "ord-1",
+		ReferenceKey:       "payment_reversal:ord-1",
+		ActorUserID:        "payment",
+		Reason:             "refund after canceled order",
+		AmountMicrocredits: bigOf(300_000),
+	}
+	if _, err := inner.ReverseCredits(ctx, first, nil); err != nil {
+		t.Fatalf("first reversal: %v", err)
+	}
+	otherAmount := first
+	otherAmount.AmountMicrocredits = bigOf(200_000)
+	if _, err := inner.ReverseCredits(ctx, otherAmount, nil); !errors.Is(err, api.ErrReferenceKeyConflict) {
+		t.Fatalf("amount conflict = %v, want ErrReferenceKeyConflict", err)
+	}
+	otherOrder := first
+	otherOrder.OrderID = "ord-2"
+	if _, err := inner.ReverseCredits(ctx, otherOrder, nil); !errors.Is(err, api.ErrReferenceKeyConflict) {
+		t.Fatalf("order conflict = %v, want ErrReferenceKeyConflict", err)
+	}
+	otherUser := first
+	otherUser.UserID = "u2"
+	if _, err := inner.ReverseCredits(ctx, otherUser, nil); !errors.Is(err, api.ErrReferenceKeyConflict) {
+		t.Fatalf("user conflict = %v, want ErrReferenceKeyConflict", err)
+	}
+	if len(ledger.entries) != 1 {
+		t.Fatalf("ledger rows = %d, want 1", len(ledger.entries))
+	}
+	account, err := inner.Account(ctx, "u1")
+	if err != nil {
+		t.Fatalf("account: %v", err)
+	}
+	if account.AvailableMicrocredits != 700_000 {
+		t.Fatalf("available = %d, want 700000", account.AvailableMicrocredits)
+	}
+}
+
+// TestReverseCredits_InsufficientLeavesNoRow verifies the fail-closed balance:
+// a reversal above the available balance refuses the whole write, leaves no
+// ledger row, and never runs the audit callback.
+func TestReverseCredits_InsufficientLeavesNoRow(t *testing.T) {
+	inner, ledger, _ := newWallet(t)
+	ledger.available = 100
+	ctx := context.Background()
+	req := api.ReversalEntry{
+		UserID:             "u1",
+		OrderID:            "ord-1",
+		ReferenceKey:       "payment_reversal:ord-1",
+		ActorUserID:        "payment",
+		Reason:             "refund after canceled order",
+		AmountMicrocredits: bigOf(101),
+	}
+	calls := 0
+	if _, err := inner.ReverseCredits(ctx, req, func(tx.Tx) error { calls++; return nil }); !errors.Is(err, api.ErrInsufficientCredits) {
+		t.Fatalf("err = %v, want ErrInsufficientCredits", err)
+	}
+	if calls != 0 {
+		t.Fatalf("audit callback ran %d times, want 0", calls)
+	}
+	if len(ledger.entries) != 0 {
+		t.Fatalf("refused reversal wrote %d ledger rows", len(ledger.entries))
+	}
+	account, err := inner.Account(ctx, "u1")
+	if err != nil {
+		t.Fatalf("account: %v", err)
+	}
+	if account.AvailableMicrocredits != 100 {
+		t.Fatalf("available = %d, want 100", account.AvailableMicrocredits)
+	}
+}
+
+// TestReverseCredits_RejectsMissingFieldsAndNonPositive pins validation before
+// the ledger is touched: missing identity, actor, reason, unknown key prefix and
+// a non-positive amount all refuse with ErrInvalidRequest.
+func TestReverseCredits_RejectsMissingFieldsAndNonPositive(t *testing.T) {
+	inner, ledger, _ := newWallet(t)
+	ctx := context.Background()
+	base := api.ReversalEntry{
+		UserID: "u1", OrderID: "ord-1", ReferenceKey: "payment_reversal:ord-1",
+		ActorUserID: "payment", Reason: "refund", AmountMicrocredits: bigOf(100),
+	}
+	cases := map[string]func(*api.ReversalEntry){
+		"missing user":    func(r *api.ReversalEntry) { r.UserID = "" },
+		"missing order":   func(r *api.ReversalEntry) { r.OrderID = "" },
+		"missing key":     func(r *api.ReversalEntry) { r.ReferenceKey = "" },
+		"missing actor":   func(r *api.ReversalEntry) { r.ActorUserID = "" },
+		"missing reason":  func(r *api.ReversalEntry) { r.Reason = "" },
+		"bad prefix":      func(r *api.ReversalEntry) { r.ReferenceKey = "payment:ord-1" },
+		"zero amount":     func(r *api.ReversalEntry) { r.AmountMicrocredits = 0 },
+		"negative amount": func(r *api.ReversalEntry) { r.AmountMicrocredits = -1 },
+	}
+	for name, mutate := range cases {
+		req := base
+		mutate(&req)
+		if _, err := inner.ReverseCredits(ctx, req, nil); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("%s: err = %v, want ErrInvalidRequest", name, err)
+		}
+	}
+	if len(ledger.entries) != 0 {
+		t.Fatalf("refused reversals wrote %d ledger rows", len(ledger.entries))
 	}
 }
 

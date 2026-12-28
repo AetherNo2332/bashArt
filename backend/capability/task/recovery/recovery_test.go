@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	assetsapi "bashart/backend/capability/assets/api"
 	billingapi "bashart/backend/capability/billing/api"
 	providerapi "bashart/backend/capability/provider/api"
 	"bashart/backend/capability/task/api"
@@ -55,7 +56,7 @@ type fakeSalvage struct {
 
 func (s *fakeSalvage) Salvage(_ context.Context, req api.TaskSalvageRequest) (api.SalvageResult, error) {
 	s.calls = append(s.calls, req)
-	return api.SalvageResult{Resource: api.TaskResource{ID: "asset-1"}}, s.err
+	return api.SalvageResult{Resource: assetsapi.Resource{ID: "asset-1", Kind: "image"}}, s.err
 }
 
 type fakeAudit struct {

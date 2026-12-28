@@ -33,6 +33,7 @@ import type {
   TaskLogEntry as TaskLogEntryWire,
   TaskLogPage as TaskLogPageWire,
   TaskLogQuery as TaskLogQueryWire,
+  TaskRescueResult as RescueResultWire,
   TaskSnapshot as TaskSnapshotWire,
 } from './generated/contracts'
 
@@ -43,6 +44,7 @@ export type {
   HandleWire,
   ProviderQueryWire,
   ResourceWire,
+  RescueResultWire,
   RetryAuthorizationWire,
   TaskListPageWire,
   TaskListItemWire,
@@ -127,6 +129,16 @@ export type TaskHandleDTO = Omit<HandleWire, 'status'> & {
  */
 export type TaskRetryAuthorizationDTO = Omit<RetryAuthorizationWire, 'status'> & {
   status: TaskWireStatus
+}
+
+/**
+ * `POST /api/tasks/{id}/recover-media` 的返回（生成物 `TaskRescueResult`）：
+ * 主人端「已出片、保存失败」任务的重存回执。`status` 仅 `recovered`（新落库）或
+ * `replayed`（已存在，幂等重放）；`resource` 为本次登记的产物资源，可缺省。
+ */
+export type TaskRescueResultDTO = Omit<RescueResultWire, 'status' | 'resource'> & {
+  status: 'recovered' | 'replayed'
+  resource: TaskResourceDTO | null
 }
 
 /**

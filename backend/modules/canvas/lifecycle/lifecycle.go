@@ -116,6 +116,31 @@ func (s *Service) Delete(ctx context.Context, p api.Principal, canvasID string) 
 	return nil
 }
 
+// SummariesByIDs 按 ID 批量取当前账号下未软删画布摘要。读授权与 List 同一 fail-closed
+// 口径；失配 / 已软删的 ID 由持久口在归属范围内过滤，不回写、不泄露存在性。
+func (s *Service) SummariesByIDs(ctx context.Context, p api.Principal, canvasIDs []string) ([]api.CanvasSummary, error) {
+	if err := s.authorizeRead(ctx, p); err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(canvasIDs))
+	for _, id := range canvasIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return []api.CanvasSummary{}, nil
+	}
+	items, err := s.directory.SummariesByIDs(ctx, p.UserID, ids)
+	if err != nil {
+		return nil, fmt.Errorf("canvas/lifecycle: 批量取画布摘要失败: %w", err)
+	}
+	if items == nil {
+		items = []api.CanvasSummary{}
+	}
+	return items, nil
+}
+
 // authorize 是生命周期授权的唯一口径：任何 error（含账号状态不可读）都算拒绝，统一 unauthorized。
 func (s *Service) authorize(ctx context.Context, p api.Principal, capability identity.Capability, canvasID string) error {
 	req := identity.AccessRequest{
@@ -126,6 +151,20 @@ func (s *Service) authorize(ctx context.Context, p api.Principal, capability ide
 	}
 	if err := s.authorizer.Authorize(ctx, p, req); err != nil {
 		return api.ErrUnauthorized.Wrap(err)
+	}
+	return nil
+}
+
+// authorizeRead 是读授权口径：任何 error（含账号状态不可读）都算拒绝，统一映射
+// entity_deleted——读面越权与不存在同口径，避免存在性侧信道（与 read 门面一致）。
+func (s *Service) authorizeRead(ctx context.Context, p api.Principal) error {
+	req := identity.AccessRequest{
+		Kind:       api.TargetCanvas,
+		Capability: identity.CapRead,
+		Owners:     []string{p.UserID},
+	}
+	if err := s.authorizer.Authorize(ctx, p, req); err != nil {
+		return api.ErrEntityDeleted.Wrap(err)
 	}
 	return nil
 }

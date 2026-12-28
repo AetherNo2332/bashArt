@@ -52,4 +52,5 @@ type (
 	MediaQueryUpstreamResult  = api.MediaQueryUpstreamResult
 	TaskSalvageRequest        = api.TaskSalvageRequest
 	SalvageResult             = api.SalvageResult
+	TaskRescueResult          = api.TaskRescueResult
 )

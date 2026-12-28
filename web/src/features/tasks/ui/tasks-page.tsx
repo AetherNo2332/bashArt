@@ -80,9 +80,14 @@ export function TasksPage({ ports: portsProp }: TasksPageProps) {
   )
   const recoverById = useCallback(
     (taskId: string) => {
-      void actions.recoverMedia(taskId)
+      void actions.recoverMedia(taskId).then((result) => {
+        if (result === null) return
+        // 重存成功后刷新快照与列表，不在本地伪造完整 TaskItem。
+        reloadTasks()
+        reloadDetail()
+      })
     },
-    [actions],
+    [actions, reloadTasks, reloadDetail],
   )
   const queryProviderById = useCallback(
     (taskId: string) => {
@@ -298,7 +303,9 @@ export function TasksPage({ ports: portsProp }: TasksPageProps) {
         lastError={actions.lastError}
         lastRetry={actions.lastRetry}
         lastCancel={actions.lastCancel}
+        lastRescue={actions.lastRescue}
         lastProviderQuery={actions.lastProviderQuery}
+        resolveResource={(resourceId, mode) => ports.access.resolve(resourceId, mode)}
         onClose={closeDetail}
         onRetry={retryById}
         onCancel={cancelById}

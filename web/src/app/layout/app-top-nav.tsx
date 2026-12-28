@@ -8,7 +8,9 @@ import type { AnnouncementsBannerPort, AnnouncementsFeedPort } from '@/features/
 import { usePublicAppearance, usePublicFeatureState } from '../providers/public-settings-provider'
 import { useTheme } from '../providers/theme-provider'
 import { AnnouncementsBannerSlot, ConnectedAnnouncementsFeed } from './announcements-mount'
+import { ChangelogMenu } from './changelog-menu'
 import { ProductControls } from './product-controls'
+import { StorageQuotaMeter } from './storage-quota-meter'
 import { TopNavAccount } from './top-nav-account'
 import {
   activeTopNavGroupId,
@@ -125,6 +127,8 @@ export function AppTopNav({
 
           <div className="studio-navigation-account">
             <ConnectedAnnouncementsFeed port={announcements?.feedPort} />
+            <ChangelogMenu />
+            <StorageQuotaMeter />
             <ProductControls />
             <TopNavAccount />
           </div>

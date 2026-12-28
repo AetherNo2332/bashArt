@@ -38,6 +38,7 @@ const messages = {
   'app.account.guest': 'Guest',
   'app.account.wallet': 'Wallet',
   'app.account.referral': 'Referral center',
+  'app.changelog.title': "What's new",
   'app.loading.boot': 'Opening your workspace',
   'app.loading.slow': 'Taking longer than usual — still loading…',
   'app.loading.offline': "You're offline. Check your connection.",
@@ -66,6 +67,10 @@ const messages = {
   'app.notFound.title': 'Page not found',
   'app.notFound.body': 'This address has no matching page.',
   'app.notFound.back': 'Back to home',
+  'app.storage.meterUsage': 'Used {used} of {granted}',
+  'app.storage.overLimit': 'Over capacity',
+  'app.storage.graceExpired': 'Grace period ended',
+  'app.storage.readOnly': 'Read-only',
 } as const;
 
 export default messages;

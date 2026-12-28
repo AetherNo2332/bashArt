@@ -5,6 +5,7 @@ import (
 	"time"
 
 	assetsapi "bashart/backend/capability/assets/api"
+	canvasapi "bashart/backend/modules/canvas/api"
 )
 
 // Store is the project-owned persistence port. Every transaction, conditional
@@ -42,6 +43,10 @@ type Store interface {
 	MoveAssetLink(ctx context.Context, ownerUserID, projectID, linkID, folderID string, event EventRecord) (AssetLink, error)
 	DeleteAssetLink(ctx context.Context, ownerUserID, projectID, linkID string, event EventRecord) (AssetLink, ReleaseRecord, error)
 
+	ListCanvasLinks(ctx context.Context, ownerUserID, projectID string) ([]CanvasLink, error)
+	InsertCanvasLink(ctx context.Context, link CanvasLink, event EventRecord) error
+	DeleteCanvasLink(ctx context.Context, ownerUserID, projectID, canvasID string, event EventRecord) (CanvasLink, error)
+
 	ListHistory(ctx context.Context, ownerUserID, projectID string, limit int) ([]HistoryEntry, error)
 	AppendHistory(ctx context.Context, ownerUserID, projectID string, event EventRecord) (HistoryEntry, error)
 
@@ -52,11 +57,12 @@ type Store interface {
 }
 
 // ContentCounts is the project's own association picture used before deletion.
-// Asset links and a pending reference release keep the project alive; empty
-// folders are removed with the project.
+// Asset links, canvas links and a pending reference release keep the project
+// alive; empty folders are removed with the project.
 type ContentCounts struct {
 	Folders         int `json:"folders"`
 	AssetLinks      int `json:"asset_links"`
+	CanvasLinks     int `json:"canvas_links"`
 	PendingReleases int `json:"pending_releases"`
 	HistoryEntries  int `json:"history_entries"`
 }
@@ -78,6 +84,14 @@ type AssetCatalog interface {
 type AssetReferences interface {
 	Acquire(ctx context.Context, ref AssetReference) error
 	Release(ctx context.Context, ref AssetReference) error
+}
+
+// CanvasCatalog is the narrow canvas read port: resolve a set of caller-owned
+// canvas ids to their summaries. Missing, foreign or soft-deleted ids are simply
+// absent from the returned set; project never reads the canvas tables and never
+// projects a second summary copy.
+type CanvasCatalog interface {
+	SummariesByIDs(ctx context.Context, ownerUserID string, canvasIDs []string) ([]canvasapi.CanvasSummary, error)
 }
 
 // Occupancy is the narrow proof port for deletion. The assembly aggregates the
@@ -113,6 +127,7 @@ type Deps struct {
 	Store      Store
 	Assets     AssetCatalog
 	References AssetReferences
+	Canvases   CanvasCatalog
 	Occupancy  Occupancy
 	Access     AccessGate
 	Audit      AuditSink

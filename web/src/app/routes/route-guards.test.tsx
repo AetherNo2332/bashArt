@@ -2,10 +2,11 @@ import { describe, expect, test } from 'bun:test'
 import type { QueryClient } from '@tanstack/react-query'
 import { Window } from 'happy-dom'
 import type { IdentityProfile, PublicAuthSettings } from '@/capabilities/identity'
-import type {
-  FeaturesProjection,
-  PublicAppearance,
-  PublicFeatures,
+import {
+  EMPTY_APPEARANCE_UPDATES,
+  type FeaturesProjection,
+  type PublicAppearance,
+  type PublicFeatures,
 } from '@/capabilities/policysettings'
 import type { ProfileLoader } from '../providers/identity-session'
 import type { PublicSettingsLoader } from '../providers/public-settings-provider'
@@ -503,6 +504,7 @@ const EMPTY_PUBLIC_APPEARANCE: PublicAppearance = {
   icpEnabled: false,
   icpNumber: '',
   purchaseLink: '',
+  updates: { ...EMPTY_APPEARANCE_UPDATES, releases: [] },
 }
 
 function disabledPublicFeatures(): PublicFeatures {

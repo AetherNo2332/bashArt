@@ -33,6 +33,8 @@ describe('account 页面外壳（未接入回退）', () => {
     const { MemoryRouter } = await import('react-router-dom')
     const { initI18n, changeLocale } = await import('@/i18n')
     const { SettingsPage } = await import('./settings-page')
+    const { DeviceProvider } = await import('@/shared/device/device-context')
+    const { createFakeDevicePorts } = await import('@/foundation/device')
 
     await initI18n()
     await changeLocale('zh-CN')
@@ -42,7 +44,13 @@ describe('account 页面外壳（未接入回退）', () => {
     const root = createRoot(host as unknown as HTMLDivElement)
 
     await act(async () => {
-      root.render(createElement(MemoryRouter, null, createElement(SettingsPage)))
+      root.render(
+        createElement(
+          DeviceProvider,
+          { ports: createFakeDevicePorts() },
+          createElement(MemoryRouter, null, createElement(SettingsPage)),
+        ),
+      )
     })
 
     const nav = win.document.querySelector('nav[aria-label]')
@@ -57,6 +65,8 @@ describe('account 页面外壳（未接入回退）', () => {
     const { MemoryRouter } = await import('react-router-dom')
     const { initI18n, changeLocale } = await import('@/i18n')
     const { SettingsPage } = await import('./settings-page')
+    const { DeviceProvider } = await import('@/shared/device/device-context')
+    const { createFakeDevicePorts } = await import('@/foundation/device')
 
     await initI18n()
     await changeLocale('zh-CN')
@@ -68,9 +78,13 @@ describe('account 页面外壳（未接入回退）', () => {
     await act(async () => {
       root.render(
         createElement(
-          MemoryRouter,
-          { initialEntries: ['/account?section=storage'] },
-          createElement(SettingsPage),
+          DeviceProvider,
+          { ports: createFakeDevicePorts() },
+          createElement(
+            MemoryRouter,
+            { initialEntries: ['/account?section=storage'] },
+            createElement(SettingsPage),
+          ),
         ),
       )
     })

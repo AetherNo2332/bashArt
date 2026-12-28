@@ -95,6 +95,7 @@ func New(deps api.Deps) (*Module, error) {
 		Orders:    deps.Payments,
 		Shop:      deps.Shop,
 		Reclaimer: deps.StorageGrantReclaimer,
+		Reverser:  deps.Reverser,
 		Audit:     deps.Audit,
 		Now:       deps.Now,
 		NewID:     deps.NewID,

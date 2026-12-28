@@ -123,6 +123,37 @@ func TestPublicAppearance_ConfiguredRowIsProjected(t *testing.T) {
 	}
 }
 
+// TestPublicAppearance_UpdatesAreProjected pins the release-notes sub-structure
+// on the public anonymous read: the admin writes it under site_appearance and
+// the public axis echoes the same structured updates.
+func TestPublicAppearance_UpdatesAreProjected(t *testing.T) {
+	handler, memory := newModulePublicHandler(t)
+	memory.Plant(api.KeySiteAppearance, json.RawMessage(`{
+		"updates": {
+			"enabled": true,
+			"current_version": "1.2.0",
+			"releases": [
+				{"id": "r1", "version": "1.2.0", "blocks": [
+					{"id": "b1", "type": "text", "text": "更新说明"}
+				]}
+			]
+		}
+	}`))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/public/appearance", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
+	}
+	var body api.PublicAppearance
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !body.Updates.Enabled || body.Updates.CurrentVersion != "1.2.0" ||
+		len(body.Updates.Releases) != 1 || body.Updates.Releases[0].Version != "1.2.0" {
+		t.Fatalf("updates projection = %+v", body.Updates)
+	}
+}
+
 // TestPublicWelcome_RouteIsRemoved pins the single-source ruling: the welcome
 // gate is projected only through /features (feature_availability.welcomeEnabled),
 // so the old independent /public/welcome route must not read or answer.

@@ -43,6 +43,14 @@ func TestIdentity_DirectoryUnavailableIsNotUnauthenticated(t *testing.T) {
 			_, err := module.UpdateAvatar(ctx, account.UserID, []byte("not-an-image"))
 			return err
 		}},
+		{name: "select_preset", call: func() error {
+			_, err := module.SelectAvatarPreset(ctx, account.UserID, "cat")
+			return err
+		}},
+		{name: "reset_avatar", call: func() error {
+			_, err := module.ResetAvatar(ctx, account.UserID)
+			return err
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

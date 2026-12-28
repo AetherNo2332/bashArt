@@ -268,6 +268,10 @@ export interface AssetsFolderFilter {
  */
 export interface AdminResourceFilter extends AssetsResourceFilter {
   user_id?: string
+  /** 自由文本账号检索（wire `user_query`；后端经目录端口解析为 user_id IN (...)）。 */
+  user_query?: string
+  /** 已解析的用户 ID 清单（wire `user_ids`；一般由后端解析，前端仅透传）。 */
+  user_ids?: string[]
   /** 结构化 ownership 过滤；与直接 scope 字段冲突时抛分类化 invalid。 */
   scopes?: AssetsResourceScope[]
   /** 派生事实过滤：供应商 / 桶（匹配快照派生值，未绑定回退事实列）；空串表示不筛选。 */
@@ -277,11 +281,11 @@ export interface AdminResourceFilter extends AssetsResourceFilter {
   status?: string
 }
 
-/** 一条管理面资源行；复用后端 `Resource` 形状（见上方 `AssetsResource`）。 */
-export type AdminResource = AssetsResource
+/** 一条管理面资源行；对齐生成物 `AdminResourceItem`（带 `user_name` 投影）。 */
+export type AdminResource = AdminResourceItemWire
 
-/** `GET /assets/admin/resources` 分页响应（与调用方资源页同形状）。 */
-export type AdminResourcePage = AssetsResourcePage
+/** `GET /assets/admin/resources` 分页响应（对齐生成物 `AdminResourcePage`）。 */
+export type AdminResourcePage = AdminResourcePageWire
 
 /** 按 kind / location 聚合的一条统计（生成物 `AdminResourceStat`）。 */
 export type AdminResourceStat = AdminResourceStatWire

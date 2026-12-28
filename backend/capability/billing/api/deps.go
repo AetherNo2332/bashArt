@@ -33,6 +33,14 @@ type Ledger interface {
 	// the movement lands. A duplicate reference_key applies nothing and never
 	// runs the callback; a callback error rolls the whole movement back.
 	ApplyThen(ctx context.Context, entry LedgerEntry, availableDelta, reservedDelta int64, then func(tx.Tx) error) (Account, bool, error)
+	// ReverseThen appends one negative reversal movement and deducts it from
+	// available inside one transaction, running then after the movement lands.
+	// A reference_key recorded earlier is probed inside the same transaction:
+	// a same-body replay returns the current account with applied=false and
+	// never runs the callback; a different body returns ErrReferenceKeyConflict
+	// with no row and no callback. An insufficient balance refuses the whole
+	// write: no ledger row, no audit row, no account change.
+	ReverseThen(ctx context.Context, entry LedgerEntry, availableDelta, reservedDelta int64, then func(tx.Tx) error) (Account, bool, error)
 	// Account returns the current balance snapshot of one user.
 	Account(ctx context.Context, userID string) (Account, error)
 	// Entries pages one user's ledger, newest first in the ledger's explicit

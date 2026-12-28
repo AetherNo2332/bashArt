@@ -47,6 +47,9 @@ export function createUnavailableTasksPorts(accountScope = 'unauthenticated'): T
       queryProvider: (taskId: string) => rejectUnavailable(`actions.queryProvider:${taskId}`),
       exportDiagnostics: () => Promise.resolve(null),
     },
+    access: {
+      resolve: (resourceId: string) => rejectUnavailable(`access.resolve:${resourceId}`),
+    },
     sync: {
       getSync: () => Promise.resolve(emptySyncState()),
       setSync: (taskId: string) => rejectUnavailable(`sync.setSync:${taskId}`),

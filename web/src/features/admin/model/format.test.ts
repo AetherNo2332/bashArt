@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { formatUptime, summarizeUserAgent } from './format'
+import { formatDurationMillis, formatUptime, summarizeUserAgent } from './format'
 
 describe('summarizeUserAgent', () => {
   test('空值 / 空白占位为 —', () => {
@@ -19,6 +19,19 @@ describe('summarizeUserAgent', () => {
   test('未命中关键字回退原值，超长裁剪', () => {
     const raw = 'Mozilla/5.0 (UnknownDevice; WebKit/537) MyBrowser/99'
     expect(summarizeUserAgent(raw)).toBe(raw.length > 24 ? `${raw.slice(0, 24)}…` : raw)
+  })
+})
+
+describe('formatDurationMillis', () => {
+  test('零 / 非法值兜底为 —', () => {
+    expect(formatDurationMillis(0)).toBe('—')
+    expect(formatDurationMillis(-1)).toBe('—')
+    expect(formatDurationMillis(Number.NaN)).toBe('—')
+  })
+
+  test('不足一分钟秒数带 s 后缀，满一分钟按 m:ss', () => {
+    expect(formatDurationMillis(24_000)).toBe('24s')
+    expect(formatDurationMillis(90_000)).toBe('1:30')
   })
 })
 

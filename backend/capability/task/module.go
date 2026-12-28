@@ -16,6 +16,7 @@ import (
 	"bashart/backend/capability/task/providerquery"
 	"bashart/backend/capability/task/recovery"
 	"bashart/backend/capability/task/renew"
+	"bashart/backend/capability/task/rescue"
 	"bashart/backend/capability/task/retry"
 	"bashart/backend/capability/task/view"
 )
@@ -36,6 +37,7 @@ type Module struct {
 	admin     *admin.T
 	policy    *policy.T
 	recovery  *recovery.T
+	rescue    *rescue.T
 }
 
 // New is the only constructor of capability/task.
@@ -104,9 +106,17 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
+	rescueSvc, err := rescue.New(rescue.Deps{
+		Store: deps.Store, Billing: deps.Billing, Salvage: deps.Salvage,
+		Authorizer: deps.CancelAuthorizer, Audit: deps.Audit, Now: deps.Now,
+	})
+	if err != nil {
+		return nil, err
+	}
 	return &Module{store: deps.Store, intake: intakeSvc, execution: executionSvc, cancel: cancelSvc,
 		renew: renewSvc, delivery: deliverySvc, view: viewSvc, retry: retrySvc,
-		logs: logsSvc, provider: providerSvc, admin: adminSvc, policy: policySvc, recovery: recoverySvc}, nil
+		logs: logsSvc, provider: providerSvc, admin: adminSvc, policy: policySvc,
+		recovery: recoverySvc, rescue: rescueSvc}, nil
 }
 
 // TypeForCapability is the single task-type naming rule.
@@ -178,6 +188,14 @@ func (m *Module) CancelTask(ctx context.Context, principal api.Principal, taskID
 // state machine.
 func (m *Module) RetryTask(ctx context.Context, principal api.Principal, taskID string) (api.RetryAuthorization, error) {
 	return m.retry.Retry(ctx, principal, taskID)
+}
+
+// RescueMedia re-persists an already-produced task whose result persistence
+// failed. It is owner self-service: no billing decision and no regeneration; a
+// refunded order or any task whose provider call did not succeed refuses to the
+// administrator recovery axis.
+func (m *Module) RescueMedia(ctx context.Context, principal api.Principal, taskID string) (api.TaskRescueResult, error) {
+	return m.rescue.Rescue(ctx, principal, taskID)
 }
 
 // TypeForCapability is the method form used through api.ControlPlane.

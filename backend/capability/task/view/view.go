@@ -158,6 +158,7 @@ func normalizeListQuery(query api.TaskListQuery) (api.TaskListQuery, error) {
 	query.Capability = strings.TrimSpace(query.Capability)
 	query.LogicalModelID = strings.TrimSpace(query.LogicalModelID)
 	query.Model = strings.TrimSpace(query.Model)
+	query.Keyword = strings.TrimSpace(query.Keyword)
 	if query.CanvasID != "" {
 		if query.TargetKind != "" && query.TargetKind != "canvas" {
 			return api.TaskListQuery{}, fmt.Errorf("%w: canvas_id conflicts with target_kind %q", api.ErrInvalid, query.TargetKind)

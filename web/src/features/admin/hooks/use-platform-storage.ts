@@ -3,6 +3,7 @@ import type { MessageKey } from '@/i18n'
 import { useLeaveGuard } from '@/shared/hooks/use-leave-guard'
 import type { AdminPorts } from '../model/ports'
 import {
+  resetDraftForDriver,
   validateStorageDraft,
   type StorageDraftErrors,
 } from '../model/storage-validation'
@@ -96,6 +97,7 @@ export interface PlatformStorageController {
     key: K,
     value: AdminPlatformStorageDraft[K],
   ) => void
+  changeDriver: (nextDriver: string) => void
   reset: () => void
   save: () => void
   test: () => void
@@ -169,6 +171,10 @@ export function usePlatformStorage(ports: AdminPorts): PlatformStorageController
     },
     [],
   )
+
+  const changeDriver = useCallback((nextDriver: string) => {
+    setDraft((current) => resetDraftForDriver(current, nextDriver))
+  }, [])
 
   const reset = useCallback(() => {
     if (config === null) return
@@ -268,6 +274,7 @@ export function usePlatformStorage(ports: AdminPorts): PlatformStorageController
     notice,
     errors,
     patch,
+    changeDriver,
     reset,
     save,
     test,

@@ -122,6 +122,8 @@ func TestBillingContractsMappingShapes(t *testing.T) {
 		"export interface Incident {",
 		"export interface TopupEntry {",
 		"export interface TopupResult {",
+		"export interface ReversalEntry {",
+		"export interface ReversalResult {",
 		"export interface Thresholds {",
 	} {
 		if strings.Contains(got, forbidden) {

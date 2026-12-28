@@ -3,7 +3,7 @@ import type { ReactElement } from 'react'
 import { createElement } from 'react'
 import { Window } from 'happy-dom'
 import type { IdentityProfile } from '@/capabilities/identity'
-import type { FeaturesProjection, PublicAppearance } from '@/capabilities/policysettings'
+import { EMPTY_APPEARANCE_UPDATES, type FeaturesProjection, type PublicAppearance } from '@/capabilities/policysettings'
 import type { AnnouncementsBannerPort, AnnouncementsFeedPort } from '@/features/announcements'
 import type {
   AnnouncementBannersResult,
@@ -250,6 +250,7 @@ const EMPTY_APPEARANCE: PublicAppearance = {
   icpEnabled: false,
   icpNumber: '',
   purchaseLink: '',
+  updates: { ...EMPTY_APPEARANCE_UPDATES, releases: [] },
 }
 
 function disabledFlags(): FeaturesProjection['features'] {

@@ -209,4 +209,118 @@
 
 ---
 
+## 波 9 收口回填（2026-12-28，串行集成槽；基线 HEAD `eb298bd30`）
+
+> 本波覆盖：billing 冲正端口 / payment 退款接入 / assets `allow_user_s3` / policysettings appearance updates + RegistrationPolicy 退场 / canvas 批量摘要 / task 检索·打捞·余额语义 / identity 重绑·头像预设 / project 头字段·画布绑定 / 前端 admin 资源面板·二批·三批、account 二批·用量壳层、tasks 前端 / 后端集成跟随 / 前端集成装配与守卫收口。证据指针：`…\o_000Fw1CMYja\wave9-reports\*.md`（18 份），本清单不复制全文。
+
+### 1. 各槽状态（均已落盘待本波提交）
+
+| 槽位 | 状态 | 落点 / 要点 |
+| --- | --- | --- |
+| billing（C 档/钱） | 已落盘 | `Reverser.ReverseCredits` 负向冲正端口（进程内 seam，无 json tag）；`ReversalEntry/ReversalResult`、`ErrReferenceKeyConflict`；行锁 + 条件更新 + 审计/流水同事务；int64 checked；PG live 3 例 PASS（扣回/回放/冲突/并发/边界不下溢） |
+| payment（C 档/钱） | 已落盘 | credits 订单退款接 `Reverser` 整单全额冲正；storage 分支行为不变；`Deps.Reverser` 可选注入，缺端口 use-site fail-closed；无 wire 变更 |
+| assets | 已落盘 | `UserOSSSettingsView` 追加 `allow_user_s3` 只读门控；nil/错误/关闭 fail-closed false；不泄露凭据 |
+| policysettings appearance | 已落盘 | `PublicAppearance.updates` 公告树 + `AppearanceUpdateAnnouncement/Release/Block` 三 DTO；唯一性/闭词表/类型必填/日期/长度与总量/enabled 一致性校验；G3 探针三 token 常量删除（单源归 assets） |
+| policysettings retire | 已落盘 | RegistrationPolicy 6 键常量 + `RegistrationPolicy` 别名 + LoginMode 闭词汇退场；6 键 owner 前置 `identity/api`；assembly 投影改写 fail-closed |
+| canvas | 已落盘 | `Directory`/`Lifecycle` 新增 `SummariesByIDs` 批量摘要只读口；失配/软删/跨账号省略不泄露存在性；无新 HTTP 端点 |
+| task | 已落盘 | `TaskListQuery.keyword?` 服务端窄 LIKE；`rescue` 主人端重存轴（≤3 次/≥1min 闸门，seal 不 requeue 不补扣）；`ErrInsufficientCredits` 别名 billing 哨兵；`SalvageResult` 别名 `assetsapi.SalvageResult` |
+| identity-1（C1-G2/G4） | 已落盘 | 联邦重绑完成分支：密码账户校验当前密码、OAuth-only 走 step-up TTL；已绑他人 `ErrConflict`；只追加凭据不删其它；邀请 ticket 词表 0 命中 |
+| identity-2（C1-G1 + 键前置） | 已落盘 | 8 头像预设闭集 + `SelectAvatarPreset`/`ResetAvatar`；选预设清上传投影并经 `AvatarStore.Delete` 删旧对象；6 个 RegistrationPolicy 键常量 owner 前置 identity/api |
+| project（C4-8/C4-1） | 已落盘 | 迁移 `00098_project.sql` 新表 `project_canvas_links`；`Project.description/cover_resource_id`、`ProjectDetail.canvases`、`CanvasLink`/`LinkCanvasRequest`；三绑定端点；删除屏障按 `ContentCounts.CanvasLinks` 计数拦截 |
+| admin 资源面板（A2） | 已落盘 | 行投影 objectKey/宽高/时长/归属人；用户文字检索 seam 透传；三组统计 + 告警明细；引用明细弹窗；音频预览/就绪行下载走设备轴；非就绪禁读字节 |
+| account shell（A2-D2/D4） | 已落盘 | 已购合计/最早到期/剩余/占用率 account model 纯求值；顶栏只读容量条挂非 admin 非画布 `AppTopNav`，登录态读一次、无轮询定时器、读失败安静隐藏 |
+| admin 二批（A2-B1/C3） | 已落盘 | 用户存储六状态纯派生（只读>宽限>超限>预警>正常>未知）；平台 OSS 表单按驱动分组/显隐/切驱动重置；阈值集中常量，后端判定事实不重算 |
+| admin 三批（C3-G6/B2-3） | 已落盘 | updates 草稿表单（增删排序/类型条件显隐/CAS 保存）；公开端 changelog 下拉（仅 enabled 按序）；referral 佣金七列对齐行投影 |
+| account 二批（A2-D1/C1-G1/C1-G2） | 已落盘 | S3 门控禁用与保存拦截；预设网格从生成物派生；OAuth 重绑当前密码可选透传；`AuthFailure` 分类 `passwordRequired` |
+| tasks 前端（C2-G2/G3/G5） | 已落盘 | 关键词服务端检索透传（去本地过滤）；`recoverMedia` 回执分派；`access.resolve` 轴复用 assets `resolve`（file/playback，无 thumbnail mode） |
+| 后端集成 | 已落盘 | assembly：payment `Reverser` 直注 + 编译期断言；identity `avatarStore.Delete`；project `Canvases` 适配器 + 断言；policysettings 6 条 KeySpec + 投影改写；workbench 错误映射改映 `taskapi.ErrInsufficientCredits`、SalvageResult 直通；守卫台账（consumer-legacy/key-legacy/consumers）同步；2 条硬 finding（task G4 wrap、policysettings 键源）收口 |
+| 前端集成 | 已落盘 | `route-modules.ts` TasksPage 注入 assets `resolve`；`i18n:gen` 回填注册表；14 处守卫硬违规机械修复（G5/G6/G9/G16/G21/G31/G32/declaration-mirror），未削弱断言/守卫、未删测试；typecheck/guard/全量回归绿 |
+
+### 2. 契约变更与生成物 SHA
+
+**后端 wire / 端口**
+- task：新路由 `POST /api/tasks/{id}/recover-media`；`TaskListQuery.keyword?`；`TaskRescueResult{task_id,status,replayed,resource?}`；分类 `task.insufficient_credits` → 403。
+- identity：`POST /identity/avatar/preset`、`POST /identity/avatar/default`；`AvatarPreset` 联合 + `AVATAR_PRESET_OPERATIONS`；`OAuthCompleteRequest.current_password` 为 seam（不进生成物）。
+- project：`GET/POST /api/projects/:id/canvases`、`DELETE /api/projects/:id/canvases/:canvasId`；`Project.description/cover_resource_id`；`ProjectDetail.canvases`；`CanvasLink`/`LinkCanvasRequest`；`CanvasSummary` 别名 `canvasapi.CanvasSummary`（X13 ④）。
+- billing/payment：`Reverser` 为进程内跨域 seam（无 json tag，不进生成物）；`ErrReferenceKeyConflict`；无 HTTP 面新增。
+- policysettings：`updates` 树三 DTO；6 键退场（值逐字节迁移 identity/api）；无跨域外键（R6）。
+
+**生成物 SHA256（2026-12-28 实读 `Get-FileHash -Algorithm SHA256`，与后端集成槽登记一致）**
+
+| 生成物 | SHA256 | 变更原因 |
+| --- | --- | --- |
+| `web/src/capabilities/assets/generated/contracts.ts` | `077DE2BE4AE0D0A829BB1DAB61A277620240C222215BEF3083C6866CF5650ED2` | `UserOSSSettingsView` +`allow_user_s3`；旧 SHA `28EBED6B…5521E9` |
+| `web/src/capabilities/policysettings/generated/contracts.ts` | `FD3C698368B41AE04CA3D961A35F4FCE42D0BA7E0057D695930108051B866EB1` | `PublicAppearance.updates` + 三 `AppearanceUpdate*` DTO；旧 SHA `BA40397F…FFDF0B` |
+| `web/src/capabilities/identity/generated/contracts.ts` | `3BD93D335F2BC9D24D3661A28E7DC2726A33FF01042C55F6CCC4CFA6F6A29CAB` | `AvatarPreset` 联合 + `AVATAR_PRESET_OPERATIONS`；旧 SHA `D504FB80…2B497A2` |
+| `web/src/capabilities/task/generated/contracts.ts` | `9F48A0A5BD25AFCF011BB81DDB9C2FCEE31E0DA4769D6AB30EF2C423FD920D93` | `TaskListQuery.keyword?` + `TaskRescueResult`；旧 SHA `BE4CA297…B4D451` |
+| `web/src/i18n/generated/registry.ts` | `2E9A54839CBF9710A24E8A1CF5C889BA70A331A9F8C11079AAE211AD716762F5` | `i18n:gen` 重生，4685 keys × 2 locales；旧 SHA `55B8D821…7954A9` |
+
+> billing / payment / payment 等未重生包生成物字节稳定；`Test*ContractsArtifactCurrent` 陈旧门控全绿；`declaration_stale.go` 登记条数未变（25 条）。
+
+### 3. 裁决口径（本波落账）
+
+- **H-FOLLOW-25 余额不足 fail-closed**：余额不足一律返 `ErrInsufficientCredits`，不落负余额、不产生欠费/负向账本条目、不做部分退款；整单全额冲正；同 reference_key 同体回放 `AlreadyReversed`、异体冲突 `ErrReferenceKeyConflict`。task 侧不足透传 billing 哨兵，HTTP 独立 403 `task.insufficient_credits`，与单任务授权上限 `ChargeLimitExceeded` 语义区分。
+- **C3-G6 appearance updates 归属**：owner = policysettings 外观配置轴（`site_appearance` KV 行 `updates` 子字段）；不并入 announcements 域；无已读标记/级别/置顶/发布时间表/read 表；媒体沿用 `media_url` URL 字符串模型，本批不建 `resource_id`；数组顺序即展示顺序，不建排序号字段。
+- **C4-1 owner=project**：绑定事实落 project 域 `project_canvas_links` 单写者；canvas 行不存 `project_id`；跨域值引用只有 link 行 `canvas_id`；摘要经 `CanvasCatalog` 实时读回，软删/失配/越权在读边界丢弃，不回写 link 行；无跨域外键。
+- **C4-1 R1/R2/R3 默认**：R1 单绑定（一画布至多属一个项目，`UNIQUE(canvas_id)`）；R2 软删 link 懒过滤（失配行保留，清理时机待产品裁决）；R3 批量加入/移出本波不做（随 C4-5 前端批量选择栏另波）。
+- **C4-2 关闭**：分享链接合同排期挂 FE713-03，本波不施工。**C4-12 关闭**：通用项目工作台是否独立立项待裁，裁后入池。
+- **C4-6 后续单独会话**：导出/导入须逐条 Command 重建，不整份覆盖；不并入本波。
+- **C1-G3 SMS / A2-E1**：SMS 通道立项（含死词表回收）与老仓资源组计数/结构化/任务限额合同缺口（新合同不存在）转波 10。
+- **occupancy SourceCanvas 保留 Unknown**：project 删除屏障已由 `ContentCounts.CanvasLinks` 模块内直接拦截；`assembly/platform_project.go` 的 `canvasSource` 仍 `OccupancyUnknown`，既有 fail-closed 装配测试钉住 Unknown→`project.occupancy_undecidable`；改由 link 计数回答需 project facts 读口或 occupancy 适配器持 project store 读口 + 修订该测试，留面控裁决。
+- **billing U5 未抵减**：读侧 `TotalsByUserIDs` 充值总额当前只累加 `payment_topup`，未抵减 `payment_topup_reversal` 行；净额化属读侧口径裁决，本波保持最小口径未动 records/读聚合。
+- **task keyword 不匹配画布名/项目名**：task 行不持久化这两个名字（跨域读表被硬边界禁止），检索只能命中 id / business_ref / 路由事实；老仓本地口径的名称项在新服务端不可达，需前端派生或另裁跨域读口。
+
+### 4. 未收口项（二选一标注）
+
+**阻塞 / 待用户（或待上游裁决后解阻）**
+- **B2-4 用户侧充值下单全流程**：阻塞 Q4 用户侧下单设计 / self 商品目录公开读面；容量条与面板均未造假购买入口。
+- **C1-G3 SMS 通道立项**（含死词表回收）；**A2-E1 限额子能力合同缺口**（新合同不存在）：转波 10。
+- **C1-G4 邀请 ticket 立项**：identity 写域内词表 0 命中，affiliate 邀请/推荐体系未动。
+- **C2-G3 打捞语义边界**：上游未出片 / 半成品打捞仍归 admin 轴；退款任务走 admin 轴已定；主人端重存仅覆盖「已出片、保存失败」。
+- **C4-6 导出/导入**：后续单独会话，不整份覆盖。
+- **billing U5 读侧净额化**：待读侧口径裁决后改 records 聚合。
+- **occupancy SourceCanvas 回答口径**：待 project facts 读口 / 适配器方案裁决。
+- **后端桥接缺口（待裁决）**：admin 资源面板 `user_query`/`user_ids` seam 透传，后端 HTTP `parseResourceFilter` 未解析这两个查询参数（`UserQuery` 经目录端口解析为 ID 清单）；前端适配器透传但 query 编码器未编码。未在消费端私补，归属待裁决。
+
+**冻结池（后续波次，不单开波）**
+- **C4-8 项目头前端镜像**：后端 `description`/`cover_resource_id` 已落；`web/src/capabilities/project/**` 手写镜像无前端消费方（零引用），project 包无 tsdeclgen 链；待 project/workbench UI 接线时跟随，本波未预建无消费类型/UI。
+- **A2 资源面板余项**：references 展开、音频内嵌与下载、统计分组与告警明细细化；旧 i18n key `admin.resources.delete.references` 暂无消费方，是否剔除交账本。
+- **A2-D4 通知系统**：只读容量条已落；超限/宽限过期/只读通知与推送留池。
+- **平台 OSS 表单余项**：S3 预设回填 region/endpoint 提示（待后端补词表，未硬编码第二份提示表）；CDN 鉴权/预设交叉约束由后端兜底；URL 路径前缀校验口径待裁。
+- **任务账号级每分钟限流**：task 包无共享 KV `Incr` 端口；durable ≤3 次/≥1min 闸门已落，账号级节流待共享计数器端口 + assembly 接线。
+- **探针词表跨域重复**：policysettings 探针 reason 内联字面量与 assets 单源词表重复，归属/收敛方向待裁决（跨域 import 受 R2/R3 约束）。
+- **DEBT-ADMIN-REFCOUNT-01**：老仓 `historyCount`/`referencedResourceCount` 新仓缺失，不反转。
+
+### 5. 本波验证结果（集成面终检，2026-12-28）
+
+| 项 | 命令 | 结果 |
+| --- | --- | --- |
+| 后端全量编译 | `go build ./...` | 退出 0 |
+| 后端主守卫 | `go run ./scripts/arch` | `arch: OK (0 findings, no baseline, no exemptions)`；`--quiet` 退出 0 |
+| 后端声明陈旧 | `go run ./scripts/arch --decl` | 0 stale，退出 0 |
+| 装配测试 | `go test ./assembly -count=1` | ok（106.142s，退出 0） |
+| 后端窄测 | `go test ./capability/task/... ./capability/policysettings/... -count=1` | 全 ok |
+| i18n 一致 | `bun run i18n:check` | 注册表一致（4685 keys × 2 locales） |
+| 前端类型 | `bun run typecheck` | 0 错 |
+| 前端守卫 | `bun run guard`（`node scripts/guard.mjs`） | 通过（1291 文件），退出 0 |
+| 守卫自测 | `bun test scripts/guard.test.ts` | 54 pass / 0 fail |
+| 前端全量回归 | `bun test --isolate` | 2389 pass / 0 fail（323 文件，147.71s） |
+
+> pg_live：billing 冲正、identity 头像元数据、task rescue、project 链接、canvas 批量摘要等真实 PG 用例由各施工槽 `-tags pg_live` 覆盖（`BASHART_TEST_PG_DSN` 已设，PG 17）；本集成槽未重跑 pg_live，SQLite 测试保留。
+
+### 6. 已知遗留（如实列，未写绿）
+
+- **admin 顶栏「更新日志」占位**：admin shell 未接公开外观端口；公开端 changelog 消费点在 `AppTopNav` 账户区；admin 侧读 updates 需另接公开外观端口轴，本批未做。
+- **project 手写镜像滞后**：见冻结池「C4-8 项目头前端镜像」；`web/src/services/api/canvas.ts` 等既有手写镜像字段未变，无需跟随。
+- **login-mode 闭词汇字面量**：暂在 assembly 适配器本地常量（`modal`/`page`）；建议后续在 identity/api 与 `KeyLoginMode` 同处声明常量。
+- **identity 注释口径**：`identity/api/registration.go:34/37` 注释「password/code」与实际 modal/page 语义表述不符，未改业务包。
+- **payment 无独立 insufficient 哨兵**：当前透传 billing 哨兵，HTTP 状态/码走 errclass 默认映射；若裁决要求独立分类/状态码，另立 B 档补丁。
+- **storage 分支 reason 可选**：空 reason 仅 credits 分支前置拒绝；storage 分支 reason 仍可选（既有行为）。
+- **`TaskSalvageRequest` 同形副本**（advisory）：seam 入参含 `Bytes []byte`，未做别名，留后续同形裁决。
+- **前端错误文案**：`AuthFailure.detail` 不透传后端原始 message（既有 `toEqual({kind})` 口径依赖）；顶栏头像仍仅显示名字首字（既有行为）。
+- **tasks 产物预览/下载**：内联 `TaskMediaResource`，未抽跨 feature 共用组件；后续 admin/account 复用再按轴抽能力包。
+- 未触碰排除面：H-EXCL-02 channel 三包、H-EXCL-03 drama/workbench/ecommerce、H-EXCL-10 agent/skill/memory 整族。
+
+---
+
 > **文档维护 owner**：账本文档面控 agent；状态词沿用 `admin-rulings-2026-12-24.md` 词表。本清单随专项收口逐项销项，销项记录回写本表「状态」列与 rulings §7 债务表。

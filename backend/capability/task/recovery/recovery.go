@@ -761,7 +761,9 @@ func (t *T) applySalvageURL(ctx context.Context, snapshot api.TaskSnapshot, reco
 	if err != nil {
 		return api.TaskResource{}, errclass.Wrap(errclass.ClassUnavailable, "task.assets", "task recovery: media salvage failed", err)
 	}
-	return result.Resource, nil
+	// The task TaskResource is the read-face subset of the assets row: only ID
+	// and Kind survive the task boundary; Role/Name are task-envelope facts.
+	return api.TaskResource{ID: result.Resource.ID, Kind: result.Resource.Kind}, nil
 }
 
 // recordAuditFailure writes the failure-path audit entry through the plain Append

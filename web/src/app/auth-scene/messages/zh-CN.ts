@@ -106,6 +106,10 @@ const messages = {
   'auth.oauth.loading': '正在完成第三方登录…',
   'auth.oauth.callbackInvalidTitle': '登录链接无效或已过期',
   'auth.oauth.callbackInvalidBody': '本次第三方登录请求无法完成，请重新发起登录。',
+  'auth.oauth.passwordRequiredBody': '重绑当前账号需要验证当前密码。',
+  'auth.oauth.currentPasswordLabel': '当前密码',
+  'auth.oauth.currentPasswordPlaceholder': '请输入当前账号密码',
+  'auth.oauth.passwordConfirm': '验证并继续',
   'auth.oauth.backToLogin': '返回登录',
 
   'auth.share.badge': '只读分享',

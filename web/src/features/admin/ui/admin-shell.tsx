@@ -8,6 +8,7 @@ import { configById, type ResolvedRoute } from '../model/route'
 import type { AdminPorts } from '../model/ports'
 import type { AdminConfig, AdminCurrentActor, AnalyticsLogQuery } from '../model/types'
 import { AdminTopBar } from './admin-top-bar'
+import { AppearancePane } from './appearance-pane'
 import { ConfigForm } from './config-form'
 import { ConfigList } from './config-list'
 import { LogsPane } from './panes/logs-pane'
@@ -126,6 +127,9 @@ function ConfigBody(props: {
     return (
       <ResponseInterceptionPane config={props.config} data={props.data} ports={props.ports} />
     )
+  }
+  if (props.config.id === 'appearance') {
+    return <AppearancePane config={props.config} data={props.data} ports={props.ports} />
   }
   if (props.config.kind === 'form') return <ConfigForm config={props.config} data={props.data} ports={props.ports} />
   if (props.config.id === 'users') return <UsersPane config={props.config} data={props.data} ports={props.ports} currentActor={props.currentActor} />

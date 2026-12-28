@@ -219,7 +219,7 @@ func (h *StorageHandler) test(w http.ResponseWriter, r *http.Request, actor stri
 	if runtime.Driver == api.DriverLocal {
 		writeJSON(w, http.StatusOK, probeVerdict{
 			OK:      false,
-			Reason:  api.StorageProbeSkipped,
+			Reason:  "skipped",
 			Message: "local backend: no remote backing store to self-check",
 		})
 		return
@@ -253,7 +253,7 @@ func (h *StorageHandler) test(w http.ResponseWriter, r *http.Request, actor stri
 	if !ok {
 		writeJSON(w, http.StatusBadRequest, probeVerdict{
 			OK:      false,
-			Reason:  api.StorageProbeReadBackMismatch,
+			Reason:  "read_back_mismatch",
 			Message: "read-back mismatch: probe object bytes did not match the sample",
 		})
 		return
@@ -277,7 +277,7 @@ func (h *StorageHandler) test(w http.ResponseWriter, r *http.Request, actor stri
 	}
 	writeJSON(w, http.StatusOK, probeVerdict{
 		OK:       true,
-		Reason:   api.StorageProbeOK,
+		Reason:   "ok",
 		Digest:   digest,
 		Bytes:    size,
 		TestedAt: after.TestedAt,

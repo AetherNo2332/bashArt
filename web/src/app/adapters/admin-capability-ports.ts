@@ -659,7 +659,12 @@ function resourceToRow(item: AdminResource): AdminRow {
   return {
     id: item.id,
     user: item.user_id,
+    userName: item.user_name ?? '',
     kind: item.kind,
+    objectKey: item.object_key,
+    width: item.width,
+    height: item.height,
+    durationMillis: item.duration_millis,
     storageLocation: item.storage_location,
     size: item.stored_bytes,
     time: item.created_at,
@@ -1060,6 +1065,8 @@ function toFilter(query?: AdminStorageResourceQuery): AdminResourceFilter | unde
     canvas_id: query.canvasId,
     scope_type: query.scopeType,
     scope_id: query.scopeId,
+    user_query: query.userQuery,
+    user_ids: query.userIds,
     page: query.page,
     page_size: query.pageSize,
   }
@@ -1177,7 +1184,7 @@ function grantToRow(grant: StorageQuotaGrant, now: Date): AdminStorageGrantRow {
   }
 }
 
-/** 后端管理员概览 → admin 域投影；账本行逐行映射，空集合保持空数组。 */
+/** 后端管理员概览 → admin 域投影；账本行逐行映射，空集合保持空数组；状态事实由后端读路径派生，前端不重算。 */
 function overviewToView(overview: StorageQuotaOverview, now: Date): AdminStorageOverviewView {
   return {
     userId: overview.userId,
@@ -1185,6 +1192,12 @@ function overviewToView(overview: StorageQuotaOverview, now: Date): AdminStorage
     reservedBytes: overview.reservedBytes,
     effectiveBytes: overview.effectiveBytes,
     baseBytes: overview.baseBytes,
+    overLimit: overview.overLimit,
+    overLimitSince: overview.overLimitSince ?? '',
+    graceExpired: overview.graceExpired,
+    readOnly: overview.readOnly,
+    purchasedBytes: overview.purchasedBytes,
+    nextExpiresAt: overview.nextExpiresAt ?? '',
     grants: overview.grants.map((grant) => grantToRow(grant, now)),
   }
 }

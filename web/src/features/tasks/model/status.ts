@@ -73,3 +73,19 @@ export function cancelGateAllowed(task: Pick<TaskItem, 'status' | 'actions'>): b
   if (hint) return hint.enabled
   return isActive(task.status)
 }
+
+export interface RescueGateAvailability {
+  allowed: boolean
+  reason: string | null
+}
+
+/**
+ * 主人端重存是否可调用：后端只接纳「已出片、落库失败」且登记了产物的失败任务，
+ * 前端保守判断为 failed 且快照含产物资源；最终资格（退款 / 尝试次数 / 间隔）由后端闸门裁决。
+ * 快照 `actions[]` 目前不携带重存提示，故不读服务端 hint。
+ */
+export function rescueGateAvailability(task: Pick<TaskItem, 'status' | 'media'>): RescueGateAvailability {
+  if (task.status !== 'failed') return { allowed: false, reason: null }
+  if (task.media.length === 0) return { allowed: false, reason: null }
+  return { allowed: true, reason: null }
+}

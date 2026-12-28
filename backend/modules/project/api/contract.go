@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"bashart/backend/foundation/identity"
+	canvasapi "bashart/backend/modules/canvas/api"
 )
 
 // Project statuses. Only active and archived are externally observable; the
@@ -51,12 +52,15 @@ const AssetReferenceKindProject = "project_asset"
 
 // Limits and defaults.
 const (
-	MinPageSize             = 1
-	DefaultPageSize         = 20
-	MaxPageSize             = 100
-	MaxNameLength           = 120
-	MaxIdempotencyKeyLength = 200
-	MaxHistoryEntries       = 100
+	MinPageSize              = 1
+	DefaultPageSize          = 20
+	MaxPageSize              = 100
+	MaxNameLength            = 120
+	MaxDescriptionLength     = 2000
+	MaxCoverResourceIDLength = 100
+	MaxCanvasIDLength        = 100
+	MaxIdempotencyKeyLength  = 200
+	MaxHistoryEntries        = 100
 	// WriteLeaseTTL bounds one admitted cross-domain content write. A claim is
 	// cleared by CommitWrite, AbortWrite, or expiry; expired claims never
 	// authorize a commit.
@@ -67,16 +71,21 @@ const (
 // is declared once in foundation/identity; project never mints or widens it.
 type Principal = identity.Principal
 
-// Project is the project head.
+// Project is the project head. Description is free plain text;
+// CoverResourceID references an assets capability resource by opaque id (no
+// external URL is stored). Drama-specific head facts stay out of this generic
+// subset.
 type Project struct {
-	ID          string    `json:"id"`
-	OwnerUserID string    `json:"owner_user_id"`
-	Name        string    `json:"name"`
-	Status      string    `json:"status"`
-	Revision    int64     `json:"revision"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
-	ArchivedAt  time.Time `json:"archived_at,omitempty"`
+	ID              string    `json:"id"`
+	OwnerUserID     string    `json:"owner_user_id"`
+	Name            string    `json:"name"`
+	Description     string    `json:"description,omitempty"`
+	CoverResourceID string    `json:"cover_resource_id,omitempty"`
+	Status          string    `json:"status"`
+	Revision        int64     `json:"revision"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+	ArchivedAt      time.Time `json:"archived_at,omitempty"`
 }
 
 // Folder is one node of the project's own asset organization tree.
@@ -106,6 +115,29 @@ type AssetLink struct {
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 
+// CanvasSummary reuses the canvas capability's full read-side summary shape
+// (X13 ④ read-side subset: no project-local projection; narrowing stays at the
+// HTTP / frontend boundary). Contract edge project → canvas/api; canvas/api
+// never imports project.
+type CanvasSummary = canvasapi.CanvasSummary
+
+// CanvasLink is one project-to-canvas binding row owned by the project domain.
+// The link stores only the opaque canvas id; the summary facts are read live
+// through the CanvasCatalog port.
+type CanvasLink struct {
+	ID          string    `json:"id"`
+	ProjectID   string    `json:"project_id"`
+	OwnerUserID string    `json:"owner_user_id"`
+	CanvasID    string    `json:"canvas_id"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// LinkCanvasRequest binds one caller-owned canvas to the project.
+type LinkCanvasRequest struct {
+	CanvasID string `json:"canvas_id"`
+}
+
 // HistoryEntry is one append-only project event.
 type HistoryEntry struct {
 	ID          string            `json:"id"`
@@ -122,10 +154,13 @@ type HistoryEntry struct {
 
 // CreateProjectRequest creates a project head. IdempotencyKey is required: the
 // same owner and key with the same name replays the original project, while a
-// different name is a conflict.
+// different name is a conflict. Description and CoverResourceID are optional
+// generic head facts; the cover references an assets resource id.
 type CreateProjectRequest struct {
-	Name           string `json:"name"`
-	IdempotencyKey string `json:"idempotency_key"`
+	Name            string `json:"name"`
+	Description     string `json:"description,omitempty"`
+	CoverResourceID string `json:"cover_resource_id,omitempty"`
+	IdempotencyKey  string `json:"idempotency_key"`
 }
 
 // CreateProjectResult reports the created or replayed project.
@@ -146,13 +181,15 @@ type ProjectPage struct {
 	NextCursor string    `json:"next_cursor,omitempty"`
 }
 
-// ProjectDetail is the project head with its own folders and asset links. It
-// intentionally carries no canvas-derived field: no canvas association is
-// returned until a real canvas read contract exists.
+// ProjectDetail is the project head with its own folders, asset links and the
+// canvases bound to it. Canvases are live summaries resolved through the
+// canvas catalog; unresolved (soft-deleted / unmatched) ids are dropped at the
+// read boundary.
 type ProjectDetail struct {
-	Project    Project     `json:"project"`
-	Folders    []Folder    `json:"folders"`
-	AssetLinks []AssetLink `json:"asset_links"`
+	Project    Project         `json:"project"`
+	Folders    []Folder        `json:"folders"`
+	AssetLinks []AssetLink     `json:"asset_links"`
+	Canvases   []CanvasSummary `json:"canvases"`
 }
 
 // CreateFolderRequest creates a folder under ParentID (empty = root).
@@ -308,6 +345,10 @@ type Service interface {
 	MoveAssetLink(ctx context.Context, principal Principal, projectID, linkID, folderID string) (AssetLink, error)
 	UnlinkAsset(ctx context.Context, principal Principal, projectID, linkID string) (AssetLink, error)
 	RetryPendingReleases(ctx context.Context, principal Principal, projectID string) (int, error)
+
+	ListCanvasLinks(ctx context.Context, principal Principal, projectID string) ([]CanvasSummary, error)
+	LinkCanvas(ctx context.Context, principal Principal, projectID string, request LinkCanvasRequest) (CanvasLink, error)
+	UnlinkCanvas(ctx context.Context, principal Principal, projectID, canvasID string) (CanvasLink, error)
 
 	History(ctx context.Context, principal Principal, projectID string, limit int) ([]HistoryEntry, error)
 	AdminSummary(ctx context.Context, principal Principal) (AdminSummary, error)

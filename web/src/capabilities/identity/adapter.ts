@@ -20,6 +20,7 @@ import type {
   AdminUserPageWire,
   AdminUserQuery,
   AdminUserUpdateRequest,
+  AvatarPreset,
   BulkDisableResultWire,
   ChangeEmailRequest,
   ChangePasswordRequest,
@@ -385,6 +386,9 @@ export function createIdentityAdapter(deps: IdentityAdapterDeps): IdentityAdapte
       }
       return { avatar_version: avatarVersion }
     },
+    selectAvatarPreset: (preset, signal) =>
+      postJson<IdentityProfile>('/identity/avatar/preset', { preset }, signal),
+    resetAvatar: (signal) => postJson<IdentityProfile>('/identity/avatar/default', {}, signal),
     begin: (req, signal) => postJson<IdentityAuthURL>('/identity/oauth/begin', req, signal),
     complete: (req, signal) => postJson<IdentitySession>('/identity/oauth/complete', req, signal),
     async getPublicSettings(signal) {
@@ -464,6 +468,8 @@ function wrap(adapter: IdentityAdapter): IdentityAdapter {
     getProfile: (signal) => run(() => adapter.getProfile(signal)),
     getAvatar: (signal) => run(() => adapter.getAvatar(signal)),
     updateAvatar: (body, signal) => run(() => adapter.updateAvatar(body, signal)),
+    selectAvatarPreset: (preset, signal) => run(() => adapter.selectAvatarPreset(preset, signal)),
+    resetAvatar: (signal) => run(() => adapter.resetAvatar(signal)),
     begin: (req, signal) => run(() => adapter.begin(req, signal)),
     complete: (req, signal) => run(() => adapter.complete(req, signal)),
     getPublicSettings: (signal) => run(() => adapter.getPublicSettings(signal)),

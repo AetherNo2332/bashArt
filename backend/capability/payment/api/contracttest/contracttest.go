@@ -33,20 +33,21 @@ import (
 // Memory is a zero-IO implementation of every payment port. The fact that it
 // fits in one file is the evidence that api/ exposes ports, not a repository.
 type Memory struct {
-	mu       sync.Mutex
-	now      time.Time
-	seq      int
-	products map[string]api.Product
-	orders   map[string]api.PaymentOrder
-	orderKey map[string]string
-	inbox    map[string]inboxRow
-	credits  map[string]billingapi.TopupEntry
-	commits  []affiliateapi.CommissionForOrderRequest
-	grants   map[string]storagequotaapi.IssueGrantRequest
-	reclaims map[string]api.StorageGrantReclaimRequest
-	reports  map[string]api.ReconcileReport
-	runs     map[string]api.ReconciliationRun
-	runItems map[string][]api.ReconciliationItem
+	mu        sync.Mutex
+	now       time.Time
+	seq       int
+	products  map[string]api.Product
+	orders    map[string]api.PaymentOrder
+	orderKey  map[string]string
+	inbox     map[string]inboxRow
+	credits   map[string]billingapi.TopupEntry
+	commits   []affiliateapi.CommissionForOrderRequest
+	grants    map[string]storagequotaapi.IssueGrantRequest
+	reclaims  map[string]api.StorageGrantReclaimRequest
+	reversals map[string]billingapi.ReversalEntry
+	reports   map[string]api.ReconcileReport
+	runs      map[string]api.ReconciliationRun
+	runItems  map[string][]api.ReconciliationItem
 
 	// Channel management plane state.
 	configs  map[string]api.ChannelConfigRecord
@@ -175,21 +176,22 @@ func NewDeps() (api.Deps, *Memory) {
 
 func newMemory() *Memory {
 	return &Memory{
-		now:      time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC),
-		products: map[string]api.Product{},
-		orders:   map[string]api.PaymentOrder{},
-		orderKey: map[string]string{},
-		inbox:    map[string]inboxRow{},
-		credits:  map[string]billingapi.TopupEntry{},
-		grants:   map[string]storagequotaapi.IssueGrantRequest{},
-		reclaims: map[string]api.StorageGrantReclaimRequest{},
-		reports:  map[string]api.ReconcileReport{},
-		runs:     map[string]api.ReconciliationRun{},
-		runItems: map[string][]api.ReconciliationItem{},
-		configs:  map[string]api.ChannelConfigRecord{},
-		gateway:  &fakeGateway{},
-		audit:    &fakeAudit{},
-		prober:   &fakeProber{},
+		now:       time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC),
+		products:  map[string]api.Product{},
+		orders:    map[string]api.PaymentOrder{},
+		orderKey:  map[string]string{},
+		inbox:     map[string]inboxRow{},
+		credits:   map[string]billingapi.TopupEntry{},
+		grants:    map[string]storagequotaapi.IssueGrantRequest{},
+		reclaims:  map[string]api.StorageGrantReclaimRequest{},
+		reversals: map[string]billingapi.ReversalEntry{},
+		reports:   map[string]api.ReconcileReport{},
+		runs:      map[string]api.ReconciliationRun{},
+		runItems:  map[string][]api.ReconciliationItem{},
+		configs:   map[string]api.ChannelConfigRecord{},
+		gateway:   &fakeGateway{},
+		audit:     &fakeAudit{},
+		prober:    &fakeProber{},
 	}
 }
 
@@ -203,6 +205,7 @@ func (m *Memory) deps() api.Deps {
 		Commissions:           m,
 		StorageGrant:          m,
 		StorageGrantReclaimer: m,
+		Reverser:              m,
 		Audit:                 m.audit,
 		ChannelConfigs:        m,
 		ShopProductWrite:      m,
@@ -1173,6 +1176,34 @@ func (m *Memory) ReclaimByReference(referenceKey string) (api.StorageGrantReclai
 	defer m.mu.Unlock()
 	reclaim, ok := m.reclaims[referenceKey]
 	return reclaim, ok
+}
+
+// ReverseCredits records one top-up reversal under the reference key. A repeat
+// call against the same key is idempotent: it reports AlreadyReversed and
+// writes nothing a second time, mirroring the billing ledger seam.
+func (m *Memory) ReverseCredits(_ context.Context, entry billingapi.ReversalEntry) (billingapi.ReversalResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if existing, ok := m.reversals[entry.ReferenceKey]; ok {
+		return billingapi.ReversalResult{AvailableMicrocredits: existing.AmountMicrocredits, AlreadyReversed: true}, nil
+	}
+	m.reversals[entry.ReferenceKey] = entry
+	return billingapi.ReversalResult{AvailableMicrocredits: entry.AmountMicrocredits, AlreadyReversed: false}, nil
+}
+
+// ReversalCount records how many reversals the reversal seam accepted.
+func (m *Memory) ReversalCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.reversals)
+}
+
+// ReversalByReference returns the stored reversal under the reference key, if any.
+func (m *Memory) ReversalByReference(referenceKey string) (billingapi.ReversalEntry, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	reversal, ok := m.reversals[referenceKey]
+	return reversal, ok
 }
 
 // ---- api.ChannelConfigs ----

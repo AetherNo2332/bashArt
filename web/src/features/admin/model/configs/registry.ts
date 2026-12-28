@@ -43,10 +43,16 @@ const COL_SORT_ORDER: ConfigColumn = { key: 'sortOrder', labelKey: 'admin.column
 const COL_STARTS_AT: ConfigColumn = { key: 'startsAt', labelKey: 'admin.column.startsAt' }
 const COL_ENDS_AT: ConfigColumn = { key: 'endsAt', labelKey: 'admin.column.endsAt' }
 const COL_AMOUNT: ConfigColumn = { key: 'amount', labelKey: 'admin.column.amount' }
+const COL_REFERRER: ConfigColumn = { key: 'referrerName', labelKey: 'admin.column.referrerName' }
+const COL_REFERRED: ConfigColumn = { key: 'referredName', labelKey: 'admin.column.referredName' }
+const COL_ORDER_CREDITS: ConfigColumn = { key: 'orderCredits', labelKey: 'admin.column.orderCredits' }
+const COL_RECHARGE_CENTS: ConfigColumn = { key: 'rechargeCents', labelKey: 'admin.column.rechargeCents' }
 const COL_CODE: ConfigColumn = { key: 'code', labelKey: 'admin.column.code' }
 const COL_CODE_SUFFIX: ConfigColumn = { key: 'codeSuffix', labelKey: 'admin.column.codeSuffix' }
 const COL_EXPIRES_AT: ConfigColumn = { key: 'expiresAt', labelKey: 'admin.column.expiresAt' }
 const COL_SIZE: ConfigColumn = { key: 'size', labelKey: 'admin.column.size' }
+const COL_OBJECT_KEY: ConfigColumn = { key: 'objectKey', labelKey: 'admin.column.objectKey' }
+const COL_SPEC: ConfigColumn = { key: 'spec', labelKey: 'admin.column.spec' }
 const COL_ID: ConfigColumn = { key: 'id', labelKey: 'admin.column.id' }
 const COL_RECIPIENT: ConfigColumn = { key: 'recipient', labelKey: 'admin.column.recipient' }
 const COL_STAGE: ConfigColumn = { key: 'stage', labelKey: 'admin.column.stage' }
@@ -727,7 +733,7 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     descriptionKey: 'admin.config.referral.description',
     kind: 'list',
     port: 'listAffiliateCommissions',
-    columns: [COL_USER, COL_KIND, COL_AMOUNT, COL_TIME],
+    columns: [COL_REFERRER, COL_REFERRED, COL_ORDER_CREDITS, COL_RATE, COL_AMOUNT, COL_RECHARGE_CENTS, COL_TIME],
   },
 
   // ── D 技能 / 扩展 ─────────────────────────────────────────────────────────
@@ -1103,8 +1109,22 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     descriptionKey: 'admin.config.resources.description',
     kind: 'list',
     port: 'listStorageResources',
-    // 列键与端口投影出的 AdminRow 键一一对应（id / user / kind / storageLocation / size / time）。
-    columns: [COL_ID, COL_USER, COL_KIND, COL_LOCATION, COL_SIZE, COL_TIME],
+    // 列键与端口投影出的 AdminRow 键一一对应（id / objectKey / user / kind / spec 派生 / status /
+    // provider / bucket / mimeType / storageLocation / size / time）。
+    columns: [
+      COL_ID,
+      COL_OBJECT_KEY,
+      COL_USER,
+      COL_KIND,
+      COL_SPEC,
+      COL_STATUS,
+      { key: 'provider', labelKey: 'admin.column.provider' },
+      { key: 'bucket', labelKey: 'admin.column.bucket' },
+      { key: 'mimeType', labelKey: 'admin.column.mimeType' },
+      COL_LOCATION,
+      COL_SIZE,
+      COL_TIME,
+    ],
     // 端口已接 `deleteStorageResources`；行选择 / 全选 / 半选 / 二次确认与
     // deleted / failed / referenced 仲裁摘要在 `storage-resources-panel` 内完成，
     // 动作 intent 供声明驱动动作框架识别；未选择时按钮保持禁用，不造假删除链路。

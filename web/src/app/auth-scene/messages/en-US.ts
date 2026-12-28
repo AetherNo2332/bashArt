@@ -105,6 +105,10 @@ const messages = {
   'auth.oauth.loading': 'Completing third-party sign-in…',
   'auth.oauth.callbackInvalidTitle': 'Sign-in link is invalid or expired',
   'auth.oauth.callbackInvalidBody': 'This third-party sign-in request could not be completed. Please start again.',
+  'auth.oauth.passwordRequiredBody': 'Verifying your current password is required to reconnect this account.',
+  'auth.oauth.currentPasswordLabel': 'Current password',
+  'auth.oauth.currentPasswordPlaceholder': 'Enter your current account password',
+  'auth.oauth.passwordConfirm': 'Verify and continue',
   'auth.oauth.backToLogin': 'Back to sign in',
 
   'auth.share.badge': 'Read-only share',

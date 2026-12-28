@@ -1,10 +1,16 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { Bot, Camera, Cat, Clapperboard, Rabbit, Rocket, Sparkles, type LucideIcon } from 'lucide-react'
+import type { MessageKey } from '@/i18n'
 import { useT } from '@/i18n/react'
+import { Avatar, AvatarFallback, AvatarImage } from '@/shared/ui/avatar'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Switch } from '@/shared/ui/switch'
 import { FieldRow } from '@/shared/ui/field-row'
 import { Notice } from '@/shared/ui/notice'
+import { useDevice } from '@/shared/device/device-context'
+import type { AccountProfile } from '../../model/types'
+import { AVATAR_PRESET_OPERATIONS, type AvatarPreset } from '../../model/avatar-preset'
 import { SettingsCard } from '../controls/settings-card'
 import type { PaneProps } from './shared'
 
@@ -15,6 +21,29 @@ interface NoticeState {
   text: string
 }
 
+/** 预设 → 图标（`person` 回落名字首字，不挂图标）；预设闭集来自生成物。 */
+const PRESET_ICONS: Record<Exclude<AvatarPreset, 'person'>, LucideIcon> = {
+  director: Clapperboard,
+  camera: Camera,
+  cat: Cat,
+  rabbit: Rabbit,
+  robot: Bot,
+  rocket: Rocket,
+  sparkles: Sparkles,
+}
+
+/** 预设 → 文案 key 映射（预设清单由生成物派生，不在此另写第二份枚举）。 */
+const PRESET_LABEL_KEY: Record<AvatarPreset, MessageKey> = {
+  person: 'account.profile.preset.person',
+  director: 'account.profile.preset.director',
+  camera: 'account.profile.preset.camera',
+  cat: 'account.profile.preset.cat',
+  rabbit: 'account.profile.preset.rabbit',
+  robot: 'account.profile.preset.robot',
+  rocket: 'account.profile.preset.rocket',
+  sparkles: 'account.profile.preset.sparkles',
+}
+
 /**
  * 个人资料：头像 / 改邮箱 / 改密码 / 通知 / 第三方重绑定。
  * 写链路经 `AccountPorts` 注入 identity 凭据 / 验证码 / 头像 / 联邦轴；未接通端口
@@ -22,7 +51,8 @@ interface NoticeState {
  */
 export function ProfilePane({ ports, data }: PaneProps) {
   const t = useT()
-  const profile = data.profile
+  const device = useDevice()
+  const [profile, setProfile] = useState<AccountProfile | null>(data.profile)
   const prefs = data.preferences
 
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -34,8 +64,42 @@ export function ProfilePane({ ports, data }: PaneProps) {
   const [confirmPassword, setConfirmPassword] = useState('')
   const [busy, setBusy] = useState<BusyKind>('none')
   const [notice, setNotice] = useState<NoticeState | null>(null)
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null)
+  const avatarUrlRef = useRef<string | null>(null)
 
+  const avatarMode = profile?.avatarMode ?? ''
+  const avatarPreset = profile?.avatarPreset ?? ''
   const initial = (profile?.displayName ?? profile?.email ?? '?').trim().charAt(0).toUpperCase()
+
+  // 上传模式才拉取头像字节；未存储 / 拉取失败（含非 upload 模式 404）回落预设或首字。
+  useEffect(() => {
+    let alive = true
+    if (avatarMode !== 'upload') {
+      setAvatarUrl(null)
+      return
+    }
+    void ports.getAvatarBlob().then((bytes) => {
+      if (!alive) return
+      if (bytes && bytes.byteLength > 0) {
+        const url = device.download.createObjectUrl(new Blob([bytes], { type: 'image/png' }))
+        if (avatarUrlRef.current) device.download.revokeObjectUrl(avatarUrlRef.current)
+        avatarUrlRef.current = url
+        setAvatarUrl(url)
+      } else {
+        setAvatarUrl(null)
+      }
+    })
+    return () => {
+      alive = false
+    }
+  }, [avatarMode, avatarPreset, ports, device])
+
+  useEffect(
+    () => () => {
+      if (avatarUrlRef.current) device.download.revokeObjectUrl(avatarUrlRef.current)
+    },
+    [device],
+  )
 
   const setBusySafe = (kind: BusyKind) => setBusy(kind)
 
@@ -89,11 +153,36 @@ export function ProfilePane({ ports, data }: PaneProps) {
     const buffer = await file.arrayBuffer()
     const updated = await ports.updateAvatar(new Uint8Array(buffer))
     setBusySafe('none')
-    setNotice(
-      updated
-        ? { tone: 'info', text: t('account.profile.avatarUploaded') }
-        : { tone: 'danger', text: t('account.profile.actionFailed') },
-    )
+    if (updated) {
+      setProfile(updated)
+      setNotice({ tone: 'info', text: t('account.profile.avatarUploaded') })
+    } else {
+      setNotice({ tone: 'danger', text: t('account.profile.actionFailed') })
+    }
+  }
+
+  async function choosePreset(preset: AvatarPreset) {
+    setBusySafe('avatar')
+    const updated = await ports.selectAvatarPreset(preset)
+    setBusySafe('none')
+    if (updated) {
+      setProfile(updated)
+      setNotice({ tone: 'info', text: t('account.profile.avatarUpdated') })
+    } else {
+      setNotice({ tone: 'danger', text: t('account.profile.actionFailed') })
+    }
+  }
+
+  async function resetAvatar() {
+    setBusySafe('avatar')
+    const updated = await ports.resetAvatar()
+    setBusySafe('none')
+    if (updated) {
+      setProfile(updated)
+      setNotice({ tone: 'info', text: t('account.profile.avatarUpdated') })
+    } else {
+      setNotice({ tone: 'danger', text: t('account.profile.actionFailed') })
+    }
   }
 
   async function rebind() {
@@ -109,19 +198,27 @@ export function ProfilePane({ ports, data }: PaneProps) {
     }
   }
 
+  const isPreset = avatarMode === 'preset'
+  const PresetIcon = isPreset
+    ? PRESET_ICONS[avatarPreset as Exclude<AvatarPreset, 'person'>]
+    : undefined
+
   return (
     <div className="flex flex-col gap-4">
       {notice ? <Notice radius="lg" tone={notice.tone}>{notice.text}</Notice> : null}
 
       <SettingsCard title={t('account.profile.title')} description={t('account.profile.description')}>
-        <div className="flex items-center gap-4">
-          <div
-            aria-hidden
-            className="flex size-12 shrink-0 items-center justify-center rounded-full bg-control-surface text-heading font-medium text-muted"
-          >
-            {initial}
-          </div>
-          <div className="flex flex-col gap-1.5">
+        <div className="flex items-start gap-4">
+          <Avatar size="lg" className="border-0 bg-control-surface">
+            {avatarUrl ? (
+              <AvatarImage src={avatarUrl} alt="" />
+            ) : PresetIcon ? (
+              <PresetIcon className="size-5 text-muted" aria-hidden />
+            ) : (
+              <AvatarFallback>{initial}</AvatarFallback>
+            )}
+          </Avatar>
+          <div className="flex flex-col gap-2">
             <input
               ref={fileInputRef}
               type="file"
@@ -129,19 +226,49 @@ export function ProfilePane({ ports, data }: PaneProps) {
               className="hidden"
               onChange={(event) => void uploadAvatar(event.target.files?.[0])}
             />
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy === 'avatar'}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              {t('account.profile.avatarUpload')}
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy === 'avatar'}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                {t('account.profile.avatarUpload')}
+              </Button>
+              <Button variant="ghost" size="sm" disabled={busy === 'avatar'} onClick={() => void resetAvatar()}>
+                {t('account.profile.avatarReset')}
+              </Button>
+            </div>
             <p className="text-caption text-muted">{t('account.profile.avatarHint')}</p>
           </div>
         </div>
 
-        <div className="flex flex-col gap-1.5">
+        <div className="mt-4 grid grid-cols-4 gap-2 sm:grid-cols-8">
+          {AVATAR_PRESET_OPERATIONS.map((preset) => {
+            const Icon = PRESET_ICONS[preset as Exclude<AvatarPreset, 'person'>]
+            const selected = isPreset && avatarPreset === preset
+            return (
+              <button
+                key={preset}
+                type="button"
+                aria-pressed={selected}
+                disabled={busy === 'avatar'}
+                onClick={() => void choosePreset(preset)}
+                className={
+                  'flex flex-col items-center gap-1 rounded-md border px-2 py-2 text-caption transition-colors ' +
+                  (selected
+                    ? 'border-accent bg-control-surface-active text-fg'
+                    : 'border-line-subtle bg-control-surface text-muted hover:bg-control-surface-hover')
+                }
+              >
+                {Icon ? <Icon className="size-5" aria-hidden /> : <span className="text-heading font-semibold">{initial}</span>}
+                <span>{t(PRESET_LABEL_KEY[preset])}</span>
+              </button>
+            )
+          })}
+        </div>
+
+        <div className="mt-4 flex flex-col gap-1.5">
           <span className="text-ui text-fg">{t('account.profile.email')}</span>
           <span className="text-ui text-muted">{profile?.email ?? '—'}</span>
         </div>

@@ -130,3 +130,6 @@ export interface PublicAuthSettings {
   oidc_providers: OidcProviderView[]
   linux_do_enabled: boolean
 }
+
+export type AvatarPreset = 'person' | 'director' | 'camera' | 'cat' | 'rabbit' | 'robot' | 'rocket' | 'sparkles'
+export const AVATAR_PRESET_OPERATIONS = ['person', 'director', 'camera', 'cat', 'rabbit', 'robot', 'rocket', 'sparkles'] as const

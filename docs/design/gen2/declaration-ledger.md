@@ -152,6 +152,18 @@ canvas 节点字段表曾经有两份：后端 `modules/canvas/node` 的 `declar
 
 > **一致性检查证据**：`go run ./scripts/arch --decl` 全绿（23 项 Go declen + mapping 0 stale；前端 i18n registry 一致、guard 自测 54 pass / 0 fail）；各包 `Test*ContractsArtifactCurrent` 陈旧门控窄测全 ok；`go test ./assembly -count=1` ok（99.480s）；前端 `bun run typecheck` 0 错、`node scripts/guard.mjs` 通过（1277 文件）、`bun test --isolate` 2328 pass / 0 fail。tsdeclgen 波 8 增量：识别 `// seam:` 声明标记（`isSeamDecl` / `hasSeamMarker` + 2 条夹具；声明驱动、无黑名单 / 豁免）；root 引用 seam 仍静默排除（既有口径不变）。
 
+> **波 9 生成物记录（2026-12-28，HEAD 波 9 收口提交）**：4 个契约包门控 `UPDATE_<PKG>_CONTRACTS=1` 重生成，i18n registry 由 `node scripts/gen-i18n.mjs` 重生；SHA256 为 2026-12-28 实读 `Get-FileHash -Algorithm SHA256`；`Test*ContractsArtifactCurrent` 陈旧门控全绿，`arch --decl` 0 stale，`declaration_stale.go` 登记条数未变（25 条）。
+
+| 生成物 | SHA256 | 变更原因 |
+| --- | --- | --- |
+| `web/src/capabilities/assets/generated/contracts.ts` | `077DE2BE4AE0D0A829BB1DAB61A277620240C222215BEF3083C6866CF5650ED2` | A1-04 后追加 `UserOSSSettingsView.allow_user_s3: boolean`；旧 SHA `28EBED6B23DB772AEB2BF64DE0495D99C58F0514437BA3B251B71D60C45521E9` |
+| `web/src/capabilities/policysettings/generated/contracts.ts` | `FD3C698368B41AE04CA3D961A35F4FCE42D0BA7E0057D695930108051B866EB1` | `PublicAppearance.updates` + `AppearanceUpdateAnnouncement/Release/Block` 三 DTO；旧 SHA `BA40397FAEB1A8BFA79871AC0FF5DB0E7D64F8B5BEF7EFF45C375666D2FFDF0B` |
+| `web/src/capabilities/identity/generated/contracts.ts` | `3BD93D335F2BC9D24D3661A28E7DC2726A33FF01042C55F6CCC4CFA6F6A29CAB` | `AvatarPreset` 字面量联合 + `AVATAR_PRESET_OPERATIONS` 常量数组；旧 SHA `D504FB80FAE050D1466B22991CE063ADD7B04EEE263F76317109F2B962B497A2` |
+| `web/src/capabilities/task/generated/contracts.ts` | `9F48A0A5BD25AFCF011BB81DDB9C2FCEE31E0DA4769D6AB30EF2C423FD920D93` | `TaskListQuery.keyword?` + `TaskRescueResult`（task_id/status/replayed/resource?）；旧 SHA `BE4CA29717BDE19AD117BE2B93F0148B7D715D8AA7A88C3DF3E851FDB0B4D451` |
+| `web/src/i18n/generated/registry.ts` | `2E9A54839CBF9710A24E8A1CF5C889BA70A331A9F8C11079AAE211AD716762F5` | `i18n:gen` 重生，4685 keys × 2 locales；`i18n:check` 一致；旧 SHA `55B8D8218DC5D2C68078F88E709CEBE22A58C4848279E9A3A1F4B561627954A9` |
+
+> **波 9 一致性检查证据（2026-12-28 集成面终检）**：`go build ./...` 退出 0；`go run ./scripts/arch` / `--quiet` 0 findings；`go run ./scripts/arch --decl` 0 stale；`go test ./assembly -count=1` ok（106.142s）；`go test ./capability/task/... ./capability/policysettings/...` 全 ok；前端 `bun run i18n:check` 一致（4685 keys × 2）、`bun run typecheck` 0 错、`bun run guard` 通过（1291 文件）、`bun test scripts/guard.test.ts` 54 pass / 0 fail、`bun test --isolate` 2389 pass / 0 fail（323 文件）。billing/payment 等未重生包生成物字节稳定；project 包无 tsdeclgen 生成链（手写镜像，见 handoff §波 9 冻结池）。
+
 **真正的欠账（DEBT-DECL-01）**：
 
 | 字段 | 内容 |

@@ -13,8 +13,6 @@ import (
 	"context"
 	"encoding/json"
 	"time"
-
-	identityapi "bashart/backend/capability/identity/api"
 )
 
 // Store is the whole outward contract of the capability.
@@ -115,23 +113,6 @@ const (
 	KeyDrawingEngine = "drawing_engine"
 	// KeyResponseInterception holds the response-text replacement rules.
 	KeyResponseInterception = "response_interception"
-	// KeyRequireEmailOnRegister gates whether self-registration requires an email
-	// address on the account.
-	KeyRequireEmailOnRegister = "require_email_on_register"
-	// KeyVerificationCodeEnabled is the single authority for whether the
-	// verification-code system is used on registration: false (the default)
-	// means no verification code is required or issued for registration; true
-	// requires a verify_email code. It projects to
-	// RegistrationPolicy.RequireVerification.
-	KeyVerificationCodeEnabled = "verification_code_enabled"
-	// KeyLoginMode selects how the login entry opens: "modal" or "page".
-	KeyLoginMode = "login_mode"
-	// KeyAgreementTitle is the registration agreement title.
-	KeyAgreementTitle = "agreement_title"
-	// KeyAgreementContent is the registration agreement body.
-	KeyAgreementContent = "agreement_content"
-	// KeyLinuxDOEnabled gates the Linux.do federated login choice.
-	KeyLinuxDOEnabled = "linuxdo_enabled"
 	// KeyLinuxDOConfig holds the Linux.do connection and field-mapping config as one
 	// JSON row. The client secret is stored here but never returned by the public
 	// snapshot or the admin HTTP read: the admin read projects only
@@ -143,19 +124,6 @@ const (
 	// in this key.
 	KeySiteAppearance = "site_appearance"
 )
-
-// LoginMode constants accepted by the KeyLoginMode key.
-const (
-	LoginModeModal = "modal"
-	LoginModePage  = "page"
-)
-
-// RegistrationPolicy is the fail-closed projection of the access registration
-// facts onto the identity-owned public contract. Identity owns the policy
-// contract; policysettings only reads the KV facts and projects them onto this
-// shape (X13 ①: single owner declaration + alias, no same-shape copy). An
-// unset or malformed row fails closed instead of projecting a zero value.
-type RegistrationPolicy = identityapi.RegistrationPolicy
 
 // LinuxDOConfig is the administrator-safe projection of the Linux.do connection.
 // ClientSecret never leaves this capability: the snapshot reports only whether a
@@ -216,15 +184,6 @@ const (
 	PresetB2     = "b2"
 	PresetRustFS = "rustfs"
 	PresetCustom = "custom"
-)
-
-// Storage probe verdict reasons carried by the admin self-check response. The
-// tokens mirror the assets capability's self-check vocabulary so the admin
-// surface and the runtime probe report the same stable wire values.
-const (
-	StorageProbeOK               = "ok"
-	StorageProbeReadBackMismatch = "read_back_mismatch"
-	StorageProbeSkipped          = "skipped"
 )
 
 // ProviderCredentials is one archived provider's sealed credentials. AccessKeyID
@@ -324,19 +283,55 @@ type PlatformStorageRuntime struct {
 // media references, SEO, footer and ICP. Administrative-only secrets and
 // internal toggles are never projected onto this DTO.
 type PublicAppearance struct {
-	BrandName        string `json:"brand_name,omitempty"`
-	LoginTitle       string `json:"login_title,omitempty"`
-	LoginDescription string `json:"login_description,omitempty"`
-	LogoLight        string `json:"logo_light,omitempty"`
-	LogoDark         string `json:"logo_dark,omitempty"`
-	LoginVideo       string `json:"login_video,omitempty"`
-	LoginPoster      string `json:"login_poster,omitempty"`
-	LoginAutoplay    bool   `json:"login_autoplay"`
-	SeoTitle         string `json:"seo_title,omitempty"`
-	SeoDescription   string `json:"seo_description,omitempty"`
-	SeoKeywords      string `json:"seo_keywords,omitempty"`
-	FooterCopyright  string `json:"footer_copyright,omitempty"`
-	IcpEnabled       bool   `json:"icp_enabled"`
-	IcpNumber        string `json:"icp_number,omitempty"`
-	PurchaseLink     string `json:"purchase_link,omitempty"`
+	BrandName        string                       `json:"brand_name,omitempty"`
+	LoginTitle       string                       `json:"login_title,omitempty"`
+	LoginDescription string                       `json:"login_description,omitempty"`
+	LogoLight        string                       `json:"logo_light,omitempty"`
+	LogoDark         string                       `json:"logo_dark,omitempty"`
+	LoginVideo       string                       `json:"login_video,omitempty"`
+	LoginPoster      string                       `json:"login_poster,omitempty"`
+	LoginAutoplay    bool                         `json:"login_autoplay"`
+	SeoTitle         string                       `json:"seo_title,omitempty"`
+	SeoDescription   string                       `json:"seo_description,omitempty"`
+	SeoKeywords      string                       `json:"seo_keywords,omitempty"`
+	FooterCopyright  string                       `json:"footer_copyright,omitempty"`
+	IcpEnabled       bool                         `json:"icp_enabled"`
+	IcpNumber        string                       `json:"icp_number,omitempty"`
+	PurchaseLink     string                       `json:"purchase_link,omitempty"`
+	Updates          AppearanceUpdateAnnouncement `json:"updates,omitempty"`
+}
+
+// AppearanceUpdateAnnouncement is the versioned release-notes package an admin
+// edits under the site appearance axis. It carries no read-mark, severity or
+// pin state: the announcements capability owns the system-notification read
+// lifecycle, and this structure never joins that axis.
+type AppearanceUpdateAnnouncement struct {
+	Enabled        bool                      `json:"enabled"`
+	CurrentVersion string                    `json:"current_version,omitempty"`
+	Releases       []AppearanceUpdateRelease `json:"releases,omitempty"`
+}
+
+// AppearanceUpdateRelease is one versioned entry in the release-notes package.
+// The slice order is the display order; there is no separate sort key.
+type AppearanceUpdateRelease struct {
+	ID      string                  `json:"id,omitempty"`
+	Version string                  `json:"version,omitempty"`
+	Title   string                  `json:"title,omitempty"`
+	Date    string                  `json:"date,omitempty"`
+	Blocks  []AppearanceUpdateBlock `json:"blocks,omitempty"`
+}
+
+// AppearanceUpdateBlock is one text, image or video block of a release note.
+// Image and video blocks reference a media URL; text blocks carry the body
+// copy. The asset reference lifecycle belongs to the assets capability; this
+// DTO keeps the appearance URL-string model used by the other media fields.
+// The closed block type and layout vocabularies are enforced by the validator
+// and are not re-exported as api/ constants.
+type AppearanceUpdateBlock struct {
+	ID       string `json:"id,omitempty"`
+	Type     string `json:"type,omitempty"`
+	Text     string `json:"text,omitempty"`
+	MediaURL string `json:"media_url,omitempty"`
+	Caption  string `json:"caption,omitempty"`
+	Layout   string `json:"layout,omitempty"`
 }

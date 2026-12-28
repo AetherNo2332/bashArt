@@ -38,6 +38,15 @@ export function formatStorageDate(value: string): string {
   })
 }
 
+/** 时长（毫秒）→ `m:ss` / `Ns`；零 / 非法值占位为 `—`。 */
+export function formatDurationMillis(durationMillis: number): string {
+  if (!Number.isFinite(durationMillis) || durationMillis <= 0) return '—'
+  const totalSeconds = Math.round(durationMillis / 1000)
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return minutes > 0 ? `${minutes}:${String(seconds).padStart(2, '0')}` : `${seconds}s`
+}
+
 /** UA 粗分类：只按关键字识别常见终端族，未命中回退原值（裁剪到截断长度）。 */
 const UA_CLIENT_RULES: ReadonlyArray<[RegExp, string]> = [
   [/Android/i, 'Android'],

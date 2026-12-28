@@ -43,6 +43,7 @@ func (f *fakeUserOSS) TestUserOSS(_ context.Context, _ string) (api.UserOSSTestR
 func TestUserOSS_GETReturnsMaskedConfigWithoutSecret(t *testing.T) {
 	fake := &fakeUserOSS{
 		view: api.UserOSSSettingsView{
+			AllowUserS3: true,
 			Config: &api.UserOSSConfig{
 				Provider:             api.UserOSSProviderAliyun,
 				Enabled:              true,
@@ -92,6 +93,12 @@ func TestUserOSS_GETReturnsMaskedConfigWithoutSecret(t *testing.T) {
 	}
 	if len(body.Settings.History) != 2 {
 		t.Fatalf("history = %+v", body.Settings.History)
+	}
+	if !body.Settings.AllowUserS3 {
+		t.Fatalf("allow_user_s3 = false, want true: %+v", body.Settings)
+	}
+	if !strings.Contains(rec.Body.String(), `"allow_user_s3":true`) {
+		t.Fatalf("wire field allow_user_s3 missing: %s", rec.Body.String())
 	}
 	// The secret access key never leaves the capability: the response carries no
 	// plaintext secret field.

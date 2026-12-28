@@ -224,6 +224,60 @@ func (m *memory) ApplyThen(_ context.Context, entry api.LedgerEntry, availableDe
 	return account, applied, nil
 }
 
+// ReverseThen mirrors the store's reversal landing point in memory: a stored
+// reference key matches by body (user, order, amount); a mismatch is
+// ErrReferenceKeyConflict, and an insufficient balance refuses the movement.
+func (m *memory) ReverseThen(_ context.Context, entry api.LedgerEntry, availableDelta, reservedDelta int64, then func(tx.Tx) error) (api.Account, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	saved := m.snapshotLocked()
+	account, applied, err := m.applyReversalLocked(entry, availableDelta, reservedDelta)
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	if applied && then != nil {
+		if err := then(memTx{}); err != nil {
+			m.restoreLocked(saved)
+			return api.Account{}, false, err
+		}
+	}
+	return account, applied, nil
+}
+
+func (m *memory) applyReversalLocked(entry api.LedgerEntry, availableDelta, reservedDelta int64) (api.Account, bool, error) {
+	for _, rows := range m.entries {
+		for _, existing := range rows {
+			if existing.ReferenceKey != entry.ReferenceKey {
+				continue
+			}
+			if existing.UserID != entry.UserID || existing.OrderID != entry.OrderID ||
+				existing.AmountMicrocredits != entry.AmountMicrocredits {
+				return api.Account{}, false, api.ErrReferenceKeyConflict
+			}
+			return m.snapshot(entry.UserID), false, nil
+		}
+	}
+	row := m.account(entry.UserID)
+	nextAvailable := row.available + availableDelta
+	nextReserved := row.reserved + reservedDelta
+	if nextAvailable < 0 || nextReserved < 0 {
+		return m.snapshot(entry.UserID), false, api.ErrInsufficientCredits
+	}
+	row.available = nextAvailable
+	row.reserved = nextReserved
+	row.version++
+	m.refs[entry.ReferenceKey] = entry.ID
+	entry.AvailableDeltaMicrocredits = availableDelta
+	entry.ReservedDeltaMicrocredits = reservedDelta
+	entry.AvailableAfterMicrocredits = nextAvailable
+	entry.ReservedAfterMicrocredits = nextReserved
+	if entry.CreatedAt.IsZero() {
+		entry.CreatedAt = m.now
+	}
+	m.entries[entry.UserID] = append(m.entries[entry.UserID], entry)
+	return m.snapshot(entry.UserID), true, nil
+}
+
 // applyLocked is Apply without the lock, shared with the atomic commits below.
 func (m *memory) applyLocked(entry api.LedgerEntry, availableDelta, reservedDelta int64) (api.Account, bool, error) {
 	row := m.account(entry.UserID)
@@ -1016,6 +1070,7 @@ type bundle struct {
 	orders   api.OrderManager
 	recovery api.RecoveryDecision
 	wallet   api.Wallet
+	reverser api.Reverser
 	admin    api.BillingAdminRead
 	accounts api.AdminAccountsReader
 	overview api.BillingAdminOverviewReader
@@ -1049,6 +1104,10 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		if !ok {
 			t.Fatalf("%T does not implement api.Wallet", built)
 		}
+		reverser, ok := asAny.(api.Reverser)
+		if !ok {
+			t.Fatalf("%T does not implement api.Reverser", built)
+		}
 		admin, ok := asAny.(api.BillingAdminRead)
 		if !ok {
 			t.Fatalf("%T does not implement api.BillingAdminRead", built)
@@ -1061,7 +1120,7 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		if !ok {
 			t.Fatalf("%T does not implement api.BillingAdminOverviewReader", built)
 		}
-		return &bundle{fake: fake, quoter: quoter, orders: orders, recovery: recovery, wallet: wallet, admin: admin, accounts: accounts, overview: overview}
+		return &bundle{fake: fake, quoter: quoter, orders: orders, recovery: recovery, wallet: wallet, reverser: reverser, admin: admin, accounts: accounts, overview: overview}
 	}
 	ctx := context.Background()
 
@@ -1316,6 +1375,115 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 			if !strings.Contains(incomeSeven, entry.EntryType) {
 				t.Fatalf("expense type %q leaked into income", entry.EntryType)
 			}
+		}
+	})
+
+	t.Run("reversal_deducts_a_paid_topup_once", func(t *testing.T) {
+		b := setup(t)
+		if _, err := b.wallet.AdminGrant(ctx, "admin", "u1", bigOf(1_000_000), "seed"); err != nil {
+			t.Fatalf("seed grant: %v", err)
+		}
+		req := api.ReversalEntry{
+			UserID:             "u1",
+			OrderID:            "ord-1",
+			ReferenceKey:       "payment_reversal:ord-1",
+			ActorUserID:        "payment",
+			Reason:             "refund after canceled order",
+			AmountMicrocredits: bigOf(300_000),
+		}
+		first, err := b.reverser.ReverseCredits(ctx, req)
+		if err != nil {
+			t.Fatalf("reversal: %v", err)
+		}
+		if first.AlreadyReversed {
+			t.Fatal("first reversal must apply")
+		}
+		if first.AvailableMicrocredits != 700_000 {
+			t.Fatalf("available = %d, want 700000", first.AvailableMicrocredits)
+		}
+		audit := b.fake.audit.Entries()
+		if len(audit) != 2 {
+			t.Fatalf("audit entries = %d, want 2 (seed grant + reversal)", len(audit))
+		}
+		reversalAudit := audit[1]
+		if reversalAudit.Action != api.AuditActionTopupReversal || reversalAudit.TargetType != "billing_user" ||
+			reversalAudit.TargetID != "u1" || reversalAudit.ActorUserID != "payment" {
+			t.Fatalf("reversal audit = %+v", reversalAudit)
+		}
+		second, err := b.reverser.ReverseCredits(ctx, req)
+		if err != nil {
+			t.Fatalf("replay: %v", err)
+		}
+		if !second.AlreadyReversed {
+			t.Fatal("replay must report already reversed")
+		}
+		if len(b.fake.audit.Entries()) != 2 {
+			t.Fatalf("audit entries = %d, want 2 after replay", len(b.fake.audit.Entries()))
+		}
+		entries, total, err := b.wallet.Ledger(ctx, "u1", api.EntryTypePaymentTopupReversal, 100, 0)
+		if err != nil {
+			t.Fatalf("ledger: %v", err)
+		}
+		if total != 1 || len(entries) != 1 {
+			t.Fatalf("reversal rows = %d, want 1", total)
+		}
+	})
+
+	t.Run("reversal_conflicts_on_a_different_body", func(t *testing.T) {
+		b := setup(t)
+		if _, err := b.wallet.AdminGrant(ctx, "admin", "u1", bigOf(1_000_000), "seed"); err != nil {
+			t.Fatalf("seed grant: %v", err)
+		}
+		first := api.ReversalEntry{
+			UserID: "u1", OrderID: "ord-1", ReferenceKey: "payment_reversal:ord-1",
+			ActorUserID: "payment", Reason: "refund", AmountMicrocredits: bigOf(300_000),
+		}
+		if _, err := b.reverser.ReverseCredits(ctx, first); err != nil {
+			t.Fatalf("first reversal: %v", err)
+		}
+		conflict := first
+		conflict.AmountMicrocredits = bigOf(200_000)
+		if _, err := b.reverser.ReverseCredits(ctx, conflict); !errors.Is(err, api.ErrReferenceKeyConflict) {
+			t.Fatalf("conflict = %v, want ErrReferenceKeyConflict", err)
+		}
+		entries, total, err := b.wallet.Ledger(ctx, "u1", api.EntryTypePaymentTopupReversal, 100, 0)
+		if err != nil {
+			t.Fatalf("ledger: %v", err)
+		}
+		if total != 1 || len(entries) != 1 {
+			t.Fatalf("reversal rows = %d, want 1", total)
+		}
+	})
+
+	t.Run("reversal_insufficient_balance_refuses_without_residue", func(t *testing.T) {
+		b := setup(t)
+		if _, err := b.wallet.AdminGrant(ctx, "admin", "u1", bigOf(100), "seed"); err != nil {
+			t.Fatalf("seed grant: %v", err)
+		}
+		seedAudit := len(b.fake.audit.Entries())
+		req := api.ReversalEntry{
+			UserID: "u1", OrderID: "ord-1", ReferenceKey: "payment_reversal:ord-1",
+			ActorUserID: "payment", Reason: "refund", AmountMicrocredits: bigOf(101),
+		}
+		if _, err := b.reverser.ReverseCredits(ctx, req); !errors.Is(err, api.ErrInsufficientCredits) {
+			t.Fatalf("err = %v, want ErrInsufficientCredits", err)
+		}
+		if len(b.fake.audit.Entries()) != seedAudit {
+			t.Fatalf("audit entries = %d, want %d (no audit on refused reversal)", len(b.fake.audit.Entries()), seedAudit)
+		}
+		_, total, err := b.wallet.Ledger(ctx, "u1", api.EntryTypePaymentTopupReversal, 100, 0)
+		if err != nil {
+			t.Fatalf("ledger: %v", err)
+		}
+		if total != 0 {
+			t.Fatalf("reversal rows = %d, want 0", total)
+		}
+		account, err := b.wallet.Account(ctx, "u1")
+		if err != nil {
+			t.Fatalf("account: %v", err)
+		}
+		if account.AvailableMicrocredits != 100 {
+			t.Fatalf("available = %d, want 100", account.AvailableMicrocredits)
 		}
 	})
 

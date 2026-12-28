@@ -596,6 +596,54 @@ describe('identity → auth-scene 端口翻译', () => {
     const complete = await ports.completeOAuth('linuxdo', 'code-1', 'st-1')
     expect(complete).toEqual({ ok: true, session: { principalId: 'u4', displayName: 'User' } })
     expect(calls[1]).toEqual({ provider: 'linuxdo', code: 'code-1', state: 'st-1' })
+
+    const rebound = await ports.completeOAuth('linuxdo', 'code-2', 'st-1', 'secret-1')
+    expect(rebound).toEqual({ ok: true, session: { principalId: 'u4', displayName: 'User' } })
+    expect(calls[2]).toEqual({
+      provider: 'linuxdo',
+      code: 'code-2',
+      state: 'st-1',
+      current_password: 'secret-1',
+    })
+  })
+
+  test('OAuth complete 401 unauthenticated 分类为 passwordRequired（重绑需当前密码）', async () => {
+    const identity = {
+      login() {
+        throw new Error('unused')
+      },
+      register() {
+        throw new Error('unused')
+      },
+      loginWithCode() {
+        throw new Error('unused')
+      },
+      async getProfile() {
+        return oauthProfile
+      },
+      requestCode() {
+        throw new Error('unused')
+      },
+      resetPassword() {
+        throw new Error('unused')
+      },
+      getPublicSettings() {
+        throw new Error('unused')
+      },
+      begin() {
+        throw new Error('unused')
+      },
+      async complete() {
+        throw identityError('unauthenticated', 401)
+      },
+    } satisfies Pick<
+      IdentityAdapter,
+      'login' | 'loginWithCode' | 'register' | 'getProfile' | 'requestCode' | 'resetPassword' | 'getPublicSettings' | 'begin' | 'complete'
+    >
+    const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts())
+
+    const outcome = await ports.completeOAuth('linuxdo', 'code-1', 'st-1')
+    expect(outcome).toEqual({ ok: false, failure: { kind: 'passwordRequired' } })
   })
 
   test('loadSettings 映射 loginMode，缺省 / 非法回落 modal', async () => {
@@ -654,6 +702,12 @@ describe('identity → account 端口翻译', () => {
           throw new Error('unused')
         },
         async updateAvatar() {
+          throw new Error('unused')
+        },
+        async selectAvatarPreset() {
+          throw new Error('unused')
+        },
+        async resetAvatar() {
           throw new Error('unused')
         },
         async requestCode() {
@@ -733,6 +787,8 @@ describe('identity → account 端口翻译', () => {
       email: 'alice@example.com',
       emailVerified: true,
       avatarUrl: null,
+      avatarMode: 'none',
+      avatarPreset: '',
       oauthProvider: 'linuxdo',
     })
     expect(await ports.getWalletBalance()).toEqual({ availableCredits: 2, reservedCredits: 0.5 })
@@ -752,6 +808,114 @@ describe('identity → account 端口翻译', () => {
     expect(await ports.getPreferences()).toBeNull()
   })
 
+  test('头像预设 / 恢复默认 / 字节读取：经 identity 能力包投影为 account 域资料；失败回落 null', async () => {
+    const profileWire = {
+      user_id: 'u1',
+      username: 'alice',
+      email: 'alice@example.com',
+      email_verified: true,
+      display_name: 'Alice',
+      role: 'user',
+      status: 'active',
+      avatar_mode: 'preset',
+      avatar_preset: 'cat',
+      avatar_version: 1,
+      identity_provider: undefined,
+      created_at: '2026-12-17T00:00:00Z',
+    }
+    const identity = {
+      async getProfile() {
+        return profileWire
+      },
+      async getAvatar() {
+        return new Uint8Array([137, 80, 78, 71]).buffer as ArrayBuffer
+      },
+      async updateAvatar() {
+        return { avatar_version: 2 }
+      },
+      async selectAvatarPreset() {
+        return { ...profileWire, avatar_preset: 'cat' }
+      },
+      async resetAvatar() {
+        return { ...profileWire, avatar_mode: 'preset', avatar_preset: 'person' }
+      },
+      async requestCode() {
+        throw new Error('unused')
+      },
+      async changePassword() {
+        throw new Error('unused')
+      },
+      async changeEmail() {
+        throw new Error('unused')
+      },
+      async begin() {
+        throw new Error('unused')
+      },
+    }
+    const ports = createAccountCapabilityPorts(
+      identity,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {},
+      createUnavailableAccountPorts(),
+      {},
+    )
+
+    const blob = await ports.getAvatarBlob()
+    expect(blob).toBeInstanceOf(ArrayBuffer)
+
+    const preset = await ports.selectAvatarPreset('cat')
+    expect(preset).toMatchObject({ avatarMode: 'preset', avatarPreset: 'cat' })
+
+    const restored = await ports.resetAvatar()
+    expect(restored?.avatarPreset).toBe('person')
+
+    const failingIdentity = {
+      async getProfile() {
+        throw new Error('boom')
+      },
+      async getAvatar() {
+        throw new Error('boom')
+      },
+      async updateAvatar() {
+        throw new Error('boom')
+      },
+      async selectAvatarPreset() {
+        throw new Error('boom')
+      },
+      async resetAvatar() {
+        throw new Error('boom')
+      },
+      async requestCode() {
+        throw new Error('unused')
+      },
+      async changePassword() {
+        throw new Error('unused')
+      },
+      async changeEmail() {
+        throw new Error('unused')
+      },
+      async begin() {
+        throw new Error('unused')
+      },
+    }
+    const failing = createAccountCapabilityPorts(
+      failingIdentity,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {},
+      createUnavailableAccountPorts(),
+      {},
+    )
+    await expect(failing.getAvatarBlob()).resolves.toBeNull()
+    await expect(failing.selectAvatarPreset('cat')).resolves.toBeNull()
+    await expect(failing.resetAvatar()).resolves.toBeNull()
+  })
+
   test('getFeatureFlags：configured=false 时 fail-closed 全关闭；仅 configured=true 才投影开关', async () => {
     const identity = {
       getProfile: async () => {
@@ -761,6 +925,12 @@ describe('identity → account 端口翻译', () => {
         throw new Error('unused')
       },
       updateAvatar: async () => {
+        throw new Error('unused')
+      },
+      selectAvatarPreset: async () => {
+        throw new Error('unused')
+      },
+      resetAvatar: async () => {
         throw new Error('unused')
       },
       requestCode: async () => {
@@ -1164,6 +1334,21 @@ describe('policysettings / assets → admin 域端口翻译', () => {
             login_title: '欢迎',
             login_autoplay: true,
             seo_title: 'SEO',
+            updates: {
+              enabled: true,
+              current_version: 'v1.0.0',
+              releases: [
+                {
+                  id: 'r1',
+                  version: 'v1.0.0',
+                  title: '首次发布',
+                  date: '2026-12-20',
+                  blocks: [
+                    { id: 'b1', type: 'text', text: '更新内容', media_url: '', caption: '', layout: 'full' },
+                  ],
+                },
+              ],
+            },
           },
           updatedBy: 'admin',
           createdAt: '2026-12-18T00:00:00Z',
@@ -1217,6 +1402,21 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     expect(row?.loginTitle).toBe('欢迎')
     expect(row?.loginAutoplay).toBe(true)
     expect(row?.brandSlug).toBeUndefined()
+    expect(row?.updates).toEqual({
+      enabled: true,
+      current_version: 'v1.0.0',
+      releases: [
+        {
+          id: 'r1',
+          version: 'v1.0.0',
+          title: '首次发布',
+          date: '2026-12-20',
+          blocks: [
+            { id: 'b1', type: 'text', text: '更新内容', media_url: '', caption: '', layout: 'full' },
+          ],
+        },
+      ],
+    })
 
     const saved = await ports.savePolicySetting(
       'site_appearance',
@@ -1233,6 +1433,21 @@ describe('policysettings / assets → admin 域端口翻译', () => {
           login_autoplay: true,
           seo_title: 'SEO',
           icp_enabled: false,
+          updates: {
+            enabled: true,
+            current_version: 'v1.0.0',
+            releases: [
+              {
+                id: 'r1',
+                version: 'v1.0.0',
+                title: '首次发布',
+                date: '2026-12-20',
+                blocks: [
+                  { id: 'b1', type: 'text', text: '更新内容', media_url: '', caption: '', layout: 'full' },
+                ],
+              },
+            ],
+          },
         },
         revision: 5,
       },
@@ -1661,7 +1876,12 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         {
           id: 'res1',
           user: 'u1',
+          userName: '',
           kind: 'image',
+          objectKey: 'obj-1',
+          width: 0,
+          height: 0,
+          durationMillis: 0,
           storageLocation: 'local',
           size: 2048,
           time: '2026-12-18T00:00:00Z',

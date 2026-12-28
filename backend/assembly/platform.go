@@ -111,6 +111,7 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 	projectModule, err := project.New(projectapi.Deps{
 		Store: projectSQL, Assets: &platformProjectAssets{assets: slice1.Assets},
 		References: &platformProjectReferences{assets: slice1.Assets},
+		Canvases:   &platformProjectCanvases{identity: slice1.Identity, canvas: slice1.Canvas},
 		Occupancy:  occupancy,
 		Access:     &platformProjectAccess{identity: slice1.Identity},
 		Audit:      auditSink{recorder: slice1.Audit}, Now: now, NewID: newID,

@@ -75,10 +75,16 @@ type AuthURL struct {
 
 // OAuthComplete finishes a federated login. Fingerprint is the request evidence
 // recorded on the resulting OAuth login event.
+//
+// CurrentPassword carries the account's current password for the rebind branch:
+// an already-signed-in caller attaching another provider identity. It is ignored
+// by plain login and registration flows. A password account must present it; a
+// passwordless account is gated by the session re-authentication window instead.
 // seam: identity/oauth / 联邦登录完成端口入参（handler 构造），不出 wire
 type OAuthComplete struct {
-	Provider    string
-	Code        string
-	State       string
-	Fingerprint RequestFingerprint
+	Provider        string
+	Code            string
+	State           string
+	Fingerprint     RequestFingerprint
+	CurrentPassword string
 }

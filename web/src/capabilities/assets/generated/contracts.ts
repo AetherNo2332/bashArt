@@ -403,6 +403,7 @@ export interface UserOSSVersionMeta {
 export interface UserOSSSettingsView {
   config: UserOSSConfig | null
   history: UserOSSVersionMeta[]
+  allow_user_s3: boolean
 }
 
 export interface SaveUserOSSRequest {

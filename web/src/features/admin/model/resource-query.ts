@@ -10,6 +10,8 @@ import type { AdminStorageResourceSort, AdminStorageResourceState } from './type
  */
 export interface StorageResourceFilterDraft {
   keyword: string
+  /** 自由文本账号检索（wire `user_query`）。 */
+  userQuery: string
   kind: string
   location: string
   state: string
@@ -31,6 +33,7 @@ export function buildStorageResourceQuery(
 ): AdminStorageResourceQuery {
   return {
     keyword: draft.keyword.trim() || undefined,
+    userQuery: draft.userQuery.trim() || undefined,
     kind: draft.kind || undefined,
     location: draft.location || undefined,
     state: draft.state === '' ? undefined : (draft.state as AdminStorageResourceState),

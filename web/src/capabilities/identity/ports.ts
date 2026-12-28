@@ -18,6 +18,7 @@ import type {
   AdminUserPageWire,
   AdminUserQuery,
   AdminUserUpdateRequest,
+  AvatarPreset,
   BulkDisableResultWire,
   IdentityActivityMetricsWire,
   ChangeEmailRequest,
@@ -63,14 +64,18 @@ export interface CredentialPort {
   resetPassword(req: ResetPasswordRequest, signal?: AbortSignal): Promise<void>
 }
 
-/** 资料与头像轴：读取资料、读取 / 上传头像。 */
+/** 资料与头像轴：读取资料、读取 / 上传 / 选择预设 / 恢复默认头像。 */
 export interface ProfilePort {
   /** 读取当前账号资料投影（self only）。 */
   getProfile(signal?: AbortSignal): Promise<IdentityProfile>
   /** 读取本人头像 PNG 字节；未存储头像时 404 分类为 avatar_missing。 */
   getAvatar(signal?: AbortSignal): Promise<ArrayBuffer>
-  /** 上传头像（原始 PNG 字节），返回新版本号。 */
+  /** 上传头像（原始 PNG 字节），返回新版本号；后端清空既有预设。 */
   updateAvatar(body: Uint8Array, signal?: AbortSignal): Promise<{ avatar_version: number }>
+  /** 选择闭集内预设头像；上传图由后端删除，返回更新后的资料投影。 */
+  selectAvatarPreset(preset: AvatarPreset, signal?: AbortSignal): Promise<IdentityProfile>
+  /** 恢复默认预设头像；返回更新后的资料投影。 */
+  resetAvatar(signal?: AbortSignal): Promise<IdentityProfile>
 }
 
 /** OAuth 联邦登录轴：发起 PKCE 流程、凭回调 code 完成会话。 */

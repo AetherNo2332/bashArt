@@ -20,10 +20,12 @@ var expectedActions = map[string]string{
 	"ActionLoginSuccess":      "identity.login_success",
 	"ActionLoginFailure":      "identity.login_failure",
 	"ActionOAuthLogin":        "identity.oauth_login",
+	"ActionOAuthBind":         "identity.oauth_bind",
 	"ActionLogout":            "identity.logout",
 	"ActionAdminCreate":       "identity.admin.create",
 	"ActionAdminUpdate":       "identity.admin.update",
 	"ActionAdminDisable":      "identity.admin.disable",
+	"ActionAvatarPreset":      "identity.avatar_preset",
 	"ActionSignupHookFailure": "identity.signup_hook_failure",
 }
 

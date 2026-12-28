@@ -64,7 +64,9 @@ function mapFailure(error: unknown, action: AuthAction): AuthFailure {
     case 'network':
       return { kind: 'network' }
     case 'unauthenticated':
-      return action === 'login' ? { kind: 'invalidCredentials' } : { kind: 'unknown' }
+      if (action === 'login') return { kind: 'invalidCredentials' }
+      if (action === 'oauth') return { kind: 'passwordRequired' }
+      return { kind: 'unknown' }
     case 'invalid':
       if (action === 'recovery') return { kind: 'emailInvalid' }
       if (action === 'verification' || action === 'reset') return { kind: 'verificationInvalid' }
@@ -243,9 +245,19 @@ export function createAuthCapabilityPorts(
     }
   }
 
-  async function completeOAuth(provider: string, code: string, state: string): Promise<LoginOutcome> {
+  async function completeOAuth(
+    provider: string,
+    code: string,
+    state: string,
+    currentPassword?: string,
+  ): Promise<LoginOutcome> {
     try {
-      const session = await identity.complete({ provider, code, state })
+      const session = await identity.complete({
+        provider,
+        code,
+        state,
+        ...(currentPassword ? { current_password: currentPassword } : {}),
+      })
       return { ok: true, session: await resolveSession(session.user_id, provider) }
     } catch (error) {
       return { ok: false, failure: mapFailure(error, 'oauth') }

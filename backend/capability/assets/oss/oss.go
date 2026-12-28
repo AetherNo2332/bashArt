@@ -84,11 +84,12 @@ func New(deps Deps) (*Module, error) {
 // non-secret revision history. A user who never saved a setting gets an empty
 // view with a nil Config.
 func (m *Module) Current(ctx context.Context, userID string) (api.UserOSSSettingsView, error) {
+	view := api.UserOSSSettingsView{AllowUserS3: m.allowUserS3(ctx)}
 	history, err := m.deps.Settings.ListUserOSSSettings(ctx, userID)
 	if err != nil {
 		return api.UserOSSSettingsView{}, err
 	}
-	view := api.UserOSSSettingsView{History: make([]api.UserOSSVersionMeta, 0, len(history))}
+	view.History = make([]api.UserOSSVersionMeta, 0, len(history))
 	for _, row := range history {
 		view.History = append(view.History, internal.ToMeta(row))
 	}
@@ -111,6 +112,21 @@ func (m *Module) Current(ctx context.Context, userID string) (api.UserOSSSetting
 	cfg := internal.ToConfig(latest, snap, loc)
 	view.Config = &cfg
 	return view, nil
+}
+
+// allowUserS3 reports whether the platform permits a user-owned S3 placement on
+// the read axis. A nil lookup, a lookup error and a closed gate all project
+// closed (false): the read projection never releases the S3 option on an
+// uncertain read. The write route keeps its own error-surfacing semantics.
+func (m *Module) allowUserS3(ctx context.Context) bool {
+	if m.deps.AllowUserS3 == nil {
+		return false
+	}
+	allowed, err := m.deps.AllowUserS3(ctx)
+	if err != nil {
+		return false
+	}
+	return allowed
 }
 
 // Save appends one revision. A blank credential pair preserves the sealed

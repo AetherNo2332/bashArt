@@ -33,6 +33,7 @@ const settingsView = {
       created_at: '2026-12-10T01:00:00Z',
     },
   ],
+  allow_user_s3: true,
 }
 
 const probeResult = {
@@ -88,6 +89,7 @@ describe('用户 OSS 读轴 → account 域端口翻译', () => {
           createdAt: '2026-12-10T01:00:00Z',
         },
       ],
+      allowUserS3: true,
     })
   })
 
@@ -124,6 +126,7 @@ describe('用户 OSS 读轴 → account 域端口翻译', () => {
         tested_digest: '',
       },
       history: [],
+      allow_user_s3: false,
     }
     const ports = makePorts({
       getSettings: async () => emptySettings,
@@ -138,6 +141,7 @@ describe('用户 OSS 读轴 → account 域端口翻译', () => {
     const settings = await ports.getUserOSS()
     expect(settings?.config?.testedAt).toBe('')
     expect(settings?.config?.testedDigest).toBe('')
+    expect(settings?.allowUserS3).toBe(false)
     expect(await ports.testUserOSS()).toEqual({
       ok: false,
       message: '',

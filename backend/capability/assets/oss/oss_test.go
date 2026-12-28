@@ -137,8 +137,13 @@ func (c *fakeCodec) Seal(_, plaintext string) (string, error) {
 func (c *fakeCodec) Open(_, token string) (string, error) { return token, nil }
 
 func newTestModule(t *testing.T, settings *fakeSettings, locations *fakeLocations, resolver *fakeResolver, codec codec, gate bool) *Module {
+	return newTestModuleAllow(t, settings, locations, resolver, codec, func(context.Context) (bool, error) { return gate, nil })
+}
+
+// newTestModuleAllow builds the module with an explicit gate lookup seam so read
+// projections can exercise an open/closed gate, a lookup failure and a nil seam.
+func newTestModuleAllow(t *testing.T, settings *fakeSettings, locations *fakeLocations, resolver *fakeResolver, codec codec, allow func(context.Context) (bool, error)) *Module {
 	t.Helper()
-	allow := func(context.Context) (bool, error) { return gate, nil }
 	m, err := New(Deps{
 		Settings:    settings,
 		Locations:   locations,
@@ -389,6 +394,99 @@ func TestCurrent_ProjectsLastTestedFacts(t *testing.T) {
 	}
 	if view.Config.TestedDigest != "abc123" || !view.Config.TestedAt.Equal(testedAt) {
 		t.Fatalf("tested facts = %+v", view.Config)
+	}
+}
+
+// TestCurrent_ProjectsAllowUserS3GateTrue proves the read view carries an open
+// platform gate so the user side can offer the S3 placement option.
+func TestCurrent_ProjectsAllowUserS3GateTrue(t *testing.T) {
+	ctx := context.Background()
+	settings := &fakeSettings{rows: map[string][]api.UserOSSSetting{
+		"usr-1": {{ID: "s1", UserID: "usr-1", Version: 1, Provider: api.UserOSSProviderAliyun, Enabled: true, LocationID: "loc-user", CredentialsEnc: "enc:v1:token"}},
+	}}
+	locations := &fakeLocations{userByID: map[string]api.LocationSnapshot{"loc-user": {LocationID: "loc-user", Provider: api.UserOSSProviderAliyun, Bucket: "media", Endpoint: "https://oss.example.com", Credentials: "enc:v1:token"}}}
+	m := newTestModuleAllow(t, settings, locations, &fakeResolver{objects: &fakeObjects{}}, &fakeCodec{}, func(context.Context) (bool, error) { return true, nil })
+
+	view, err := m.Current(ctx, "usr-1")
+	if err != nil {
+		t.Fatalf("current: %v", err)
+	}
+	if !view.AllowUserS3 {
+		t.Fatalf("AllowUserS3 = false, want true: %+v", view)
+	}
+}
+
+// TestCurrent_ProjectsAllowUserS3GateFalse proves a closed gate projects false on
+// the read axis.
+func TestCurrent_ProjectsAllowUserS3GateFalse(t *testing.T) {
+	ctx := context.Background()
+	settings := &fakeSettings{rows: map[string][]api.UserOSSSetting{
+		"usr-1": {{ID: "s1", UserID: "usr-1", Version: 1, Provider: api.UserOSSProviderAliyun, Enabled: true, LocationID: "loc-user", CredentialsEnc: "enc:v1:token"}},
+	}}
+	locations := &fakeLocations{userByID: map[string]api.LocationSnapshot{"loc-user": {LocationID: "loc-user", Provider: api.UserOSSProviderAliyun, Bucket: "media", Endpoint: "https://oss.example.com", Credentials: "enc:v1:token"}}}
+	m := newTestModuleAllow(t, settings, locations, &fakeResolver{objects: &fakeObjects{}}, &fakeCodec{}, func(context.Context) (bool, error) { return false, nil })
+
+	view, err := m.Current(ctx, "usr-1")
+	if err != nil {
+		t.Fatalf("current: %v", err)
+	}
+	if view.AllowUserS3 {
+		t.Fatalf("AllowUserS3 = true, want false: %+v", view)
+	}
+}
+
+// TestCurrent_GateLookupErrorFailsClosed proves a gate lookup error projects
+// closed (false): the read still serves the masked config, but the S3 option is
+// never released on an uncertain read.
+func TestCurrent_GateLookupErrorFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	settings := &fakeSettings{rows: map[string][]api.UserOSSSetting{}}
+	locations := &fakeLocations{}
+	gateErr := errors.New("policy lookup unavailable")
+	m := newTestModuleAllow(t, settings, locations, &fakeResolver{objects: &fakeObjects{}}, &fakeCodec{}, func(context.Context) (bool, error) { return false, gateErr })
+
+	view, err := m.Current(ctx, "usr-1")
+	if err != nil {
+		t.Fatalf("read must degrade to a closed gate instead of failing: %v", err)
+	}
+	if view.AllowUserS3 {
+		t.Fatal("gate lookup error must fail closed (AllowUserS3 = false)")
+	}
+}
+
+// TestCurrent_NilGateFailsClosed proves an unwired gate seam projects closed.
+func TestCurrent_NilGateFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	settings := &fakeSettings{rows: map[string][]api.UserOSSSetting{}}
+	locations := &fakeLocations{}
+	m := newTestModuleAllow(t, settings, locations, &fakeResolver{objects: &fakeObjects{}}, &fakeCodec{}, nil)
+
+	view, err := m.Current(ctx, "usr-1")
+	if err != nil {
+		t.Fatalf("current: %v", err)
+	}
+	if view.AllowUserS3 {
+		t.Fatal("nil gate must fail closed (AllowUserS3 = false)")
+	}
+}
+
+// TestCurrent_GateProjectedWithoutSetting proves the gate reaches the empty view
+// (Config nil) as well, not only a saved config.
+func TestCurrent_GateProjectedWithoutSetting(t *testing.T) {
+	ctx := context.Background()
+	settings := &fakeSettings{rows: map[string][]api.UserOSSSetting{}}
+	locations := &fakeLocations{}
+	m := newTestModuleAllow(t, settings, locations, &fakeResolver{objects: &fakeObjects{}}, &fakeCodec{}, func(context.Context) (bool, error) { return true, nil })
+
+	view, err := m.Current(ctx, "usr-1")
+	if err != nil {
+		t.Fatalf("current: %v", err)
+	}
+	if view.Config != nil {
+		t.Fatalf("config = %+v, want nil", view.Config)
+	}
+	if !view.AllowUserS3 {
+		t.Fatal("open gate must project onto the no-setting view")
 	}
 }
 

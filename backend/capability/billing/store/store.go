@@ -129,6 +129,139 @@ func (s *S) ApplyThen(ctx context.Context, entry api.LedgerEntry, availableDelta
 	return account, applied, nil
 }
 
+// ReverseThen appends one negative reversal movement and deducts it from the
+// available balance in one transaction. The probe of the stored reference key
+// runs inside the locked account transaction: a same-body replay returns the
+// current account with applied=false and never runs the callback; a different
+// body returns ErrReferenceKeyConflict before any row is written. An
+// insufficient balance refuses the whole write, so no ledger row, no audit row
+// and no account change survives. The governance callback runs after the
+// movement lands, inside the same transaction.
+func (s *S) ReverseThen(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta int64, then func(tx.Tx) error) (api.Account, bool, error) {
+	amount, err := query.Money(entry.AmountMicrocredits)
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	available, err := query.Money(availableDelta)
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	reserved, err := query.Money(reservedDelta)
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	var (
+		account api.Account
+		applied bool
+	)
+	err = s.db.Atomic(ctx, func(tx tx.Tx) error {
+		var applyErr error
+		account, applied, applyErr = s.applyReversalTx(ctx, tx, entry, amount, available, reserved)
+		if applyErr != nil {
+			return applyErr
+		}
+		if applied && then != nil {
+			return then(tx)
+		}
+		return nil
+	})
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	return account, applied, nil
+}
+
+// applyReversalTx is the reversal ledger landing point, the negative sibling
+// of applyEntryTx. It takes the account row lock, judges the reference key
+// against the stored row, then applies the conditional deduction. The stored
+// snapshot is computed from the locked row, so it stays exact without a second
+// read.
+func (s *S) applyReversalTx(ctx context.Context, tx tx.Tx, entry api.LedgerEntry, amount, available, reserved int64) (api.Account, bool, error) {
+	if _, err := tx.Exec(ctx, s.sql(ensureAccountSQL), entry.UserID); err != nil {
+		return api.Account{}, false, err
+	}
+	current, err := s.lockedAccount(ctx, tx, entry.UserID)
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	existing, err := s.probeReversal(ctx, tx, entry.ReferenceKey)
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	if existing != nil {
+		if existing.UserID != entry.UserID || existing.OrderID != entry.OrderID ||
+			existing.AmountMicrocredits != entry.AmountMicrocredits {
+			return api.Account{}, false, api.ErrReferenceKeyConflict
+		}
+		return current, false, nil
+	}
+	// Fail closed before the conditional update: a balance that cannot cover
+	// the whole reversal leaves no ledger row, no audit entry and no account
+	// change. The update's WHERE clause is the second guard against a negative
+	// balance.
+	if current.AvailableMicrocredits < entry.AmountMicrocredits {
+		return api.Account{}, false, api.ErrInsufficientCredits
+	}
+	affected, err := tx.Exec(ctx, s.sql(updateAccountSQL), available, reserved, entry.UserID, available, reserved)
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	if affected == 0 {
+		return api.Account{}, false, api.ErrInsufficientCredits
+	}
+	availableMicro, err := pricing.CheckedAdd(current.AvailableMicrocredits, available)
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	reservedMicro, err := pricing.CheckedAdd(current.ReservedMicrocredits, reserved)
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	account := api.Account{
+		UserID:                entry.UserID,
+		AvailableMicrocredits: availableMicro,
+		ReservedMicrocredits:  reservedMicro,
+		Version:               current.Version + 1,
+	}
+	seq, err := s.nextEntrySeq(ctx, tx, entry.UserID)
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	if _, err := tx.Exec(ctx, s.sql(insertEntrySQL),
+		entry.ID, entry.UserID, entry.EntryType, amount, account.AvailableMicrocredits,
+		account.ReservedMicrocredits,
+		entry.ReferenceKey, entry.OrderID, entry.ActorUserID, entry.Memo, sqldb.TimeText(entry.CreatedAt),
+		available, reserved, seq,
+	); err != nil {
+		return api.Account{}, false, err
+	}
+	return account, true, nil
+}
+
+// probeReversal reads the stored reversal body for one reference key. A nil
+// entry means no row carries the key yet; an error aborts the transaction.
+func (s *S) probeReversal(ctx context.Context, tx tx.Tx, referenceKey string) (*api.LedgerEntry, error) {
+	rows, err := tx.Query(ctx, s.sql(selectReversalReferenceSQL), referenceKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		return nil, nil
+	}
+	var existing api.LedgerEntry
+	if err := rows.Scan(&existing.UserID, &existing.OrderID, &existing.AmountMicrocredits); err != nil {
+		return nil, err
+	}
+	return &existing, rows.Err()
+}
+
+// the transaction of Apply or of Orders.CommitNew / Orders.CommitTransition. It
+// takes the account row lock before reading anything else: on Postgres this is
+// the serialization point of every movement of one account, so the reference
 // applyEntryTx is the single ledger landing point, run on the caller's handle:
 // the transaction of Apply or of Orders.CommitNew / Orders.CommitTransition. It
 // takes the account row lock before reading anything else: on Postgres this is
@@ -921,6 +1054,8 @@ const (
 	VALUES (?, 0, 0, 0) ON CONFLICT (user_id) DO NOTHING`
 
 	selectReferenceSQL = `SELECT reference_key FROM credit_ledger_entries WHERE reference_key = ?`
+
+	selectReversalReferenceSQL = `SELECT user_id, order_id, amount_microcredits FROM credit_ledger_entries WHERE reference_key = ?`
 
 	nextEntrySeqSQL = `SELECT COALESCE(MAX(entry_seq), 0) + 1 FROM credit_ledger_entries WHERE user_id = ?`
 

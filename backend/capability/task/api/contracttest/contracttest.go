@@ -32,6 +32,7 @@ type controlPlane interface {
 	ListTasks(ctx context.Context, principal api.Principal, query api.TaskListQuery) (api.TaskListPage, error)
 	CancelTask(ctx context.Context, principal api.Principal, taskID, reason string) (api.Handle, error)
 	RetryTask(ctx context.Context, principal api.Principal, taskID string) (api.RetryAuthorization, error)
+	RescueMedia(ctx context.Context, principal api.Principal, taskID string) (api.TaskRescueResult, error)
 	TypeForCapability(capability string) string
 }
 
@@ -544,6 +545,23 @@ func (s *memoryStore) CompleteRecovered(_ context.Context, taskID, _ string, res
 	snap.Resources = []api.TaskResource{resource}
 	s.tasks[taskID] = snap
 	return true, nil
+}
+
+func (s *memoryStore) LoadRescueFacts(_ context.Context, userID, taskID string) (api.RescueFacts, bool, error) {
+	snap, ok := s.tasks[taskID]
+	if !ok || snap.UserID != userID {
+		return api.RescueFacts{}, false, nil
+	}
+	return api.RescueFacts{
+		Status: snap.Execution.Status, OrderID: snap.Billing.OrderID,
+		TargetKind: snap.TargetKind, TargetID: snap.TargetID, ConsumerKind: snap.ConsumerKind,
+		Resources: snap.Resources,
+	}, true, nil
+}
+
+func (s *memoryStore) SaveRescueCheckpoint(_ context.Context, _, _, checkpointJSON string, _ time.Time) error {
+	_ = checkpointJSON
+	return nil
 }
 
 func (s *memoryStore) ClaimRecovery(context.Context, string, string, time.Time, time.Duration) (bool, error) {

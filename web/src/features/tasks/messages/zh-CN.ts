@@ -33,13 +33,13 @@ const messages = {
   'tasks.view.grid': '网格',
   'tasks.view.groupByCanvas': '按画布分组',
 
-  'tasks.search.placeholder': '在当前页按任务标识、模型、画布或类型筛选',
+  'tasks.search.placeholder': '按任务标识、标题、模型、画布或类型搜索',
 
   'tasks.filter.canvas.all': '全部画布',
   'tasks.filter.kind.all': '全部类型',
   'tasks.filter.model.all': '全部模型',
   'tasks.filter.activeHint': '进行中 = 排队中 + 运行中：后端每次只接受单一状态，当前页由两次精确查询合并。',
-  'tasks.filter.keywordHint': '后端不支持关键词检索：关键词只过滤当前已加载的这一页，分页总数仍为服务端筛选总数。',
+  'tasks.filter.keywordHint': '关键词由服务端检索；分页与总数以服务端响应为准。',
 
   'tasks.kind.image': '图片',
   'tasks.kind.video': '视频',
@@ -86,7 +86,7 @@ const messages = {
   'tasks.detail.queryProvider': '查询上游',
   'tasks.detail.queryProviderHint': '查看本地任务快照保存的上游事实（不向上游发请求）',
   'tasks.detail.providerFacts': '上游事实（本地快照）',
-  'tasks.detail.recoverMedia': '恢复媒体',
+  'tasks.detail.recoverMedia': '重存产物',
   'tasks.detail.copyId': '复制 ID',
   'tasks.detail.gapAction': '该动作没有对应的后端任务端点',
   'tasks.detail.promptUnavailable': '任务快照不包含提示词文本',
@@ -122,6 +122,14 @@ const messages = {
   'tasks.action.cancelAccepted': '取消请求已受理',
   'tasks.action.reload': '重新加载',
 
+  'tasks.action.recoverMediaHint': '把已出片但保存失败的产物重新登记到资产库',
+  'tasks.action.recoverMediaBlocked': '当前任务不可重存',
+  'tasks.action.rescueRecovered': '产物已重新保存',
+  'tasks.action.rescueReplayed': '产物已存在，无需重复保存',
+  'tasks.action.preview': '预览',
+  'tasks.action.download': '下载',
+  'tasks.media.resolveError': '无法获取产物地址，请稍后重试',
+
   'tasks.error.unauthenticated': '登录状态已失效，请重新登录',
   'tasks.error.forbidden': '无权执行该任务操作',
   'tasks.error.not_found': '任务不存在或无权访问',
@@ -132,6 +140,10 @@ const messages = {
   'tasks.error.network': '网络异常，无法连接任务服务',
   'tasks.error.aborted': '请求已取消',
   'tasks.error.unknown': '任务请求失败',
+  'tasks.error.insufficient_credits': '积分不足，无法重存产物',
+  'tasks.error.recovery_refunded': '任务已退款，不可重存产物',
+  'tasks.error.recovery_conflict': '当前状态不允许重存，请刷新后重试',
+  'tasks.error.recovery_unavailable': '重存服务暂时不可用',
 }
 
 export default messages

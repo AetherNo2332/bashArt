@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 import type { FetchLike } from '@/foundation/http'
 import { createPolicySettingsAdapter, type PolicySettingsAdapter } from './adapter'
-import type { PolicySettingsError, PolicySettingsErrorCode } from './contracts'
+import {
+  SITE_APPEARANCE_SHAPE,
+  policyShapeToRow,
+  policyShapeToValue,
+} from './policy'
+import { publicChangelogReleases, type PolicySettingsError, type PolicySettingsErrorCode } from './contracts'
 
 interface Call {
   input: string
@@ -134,6 +139,22 @@ describe('capabilities/policysettings adapter', () => {
       icp_enabled: true,
       icp_number: '沪ICP备123456号',
       purchase_link: 'https://example.com/buy',
+      updates: {
+        enabled: true,
+        current_version: 'v1.0.0',
+        releases: [
+          {
+            id: 'r1',
+            version: 'v1.0.0',
+            title: '首次发布',
+            date: '2026-12-20',
+            blocks: [
+              { id: 'b1', type: 'text', text: '更新内容', media_url: '', caption: '', layout: 'full' },
+              { id: 'b2', type: 'image', text: '', media_url: 'media://a.jpg', caption: '图', layout: 'half' },
+            ],
+          },
+        ],
+      },
     }
     const okFetch = fakeFetch(() => jsonResponse(200, wire))
     const adapter = makeAdapter(okFetch.fetchImpl)
@@ -154,6 +175,22 @@ describe('capabilities/policysettings adapter', () => {
       icpEnabled: true,
       icpNumber: '沪ICP备123456号',
       purchaseLink: 'https://example.com/buy',
+      updates: {
+        enabled: true,
+        currentVersion: 'v1.0.0',
+        releases: [
+          {
+            id: 'r1',
+            version: 'v1.0.0',
+            title: '首次发布',
+            date: '2026-12-20',
+            blocks: [
+              { id: 'b1', type: 'text', text: '更新内容', mediaUrl: '', caption: '', layout: 'full' },
+              { id: 'b2', type: 'image', text: '', mediaUrl: 'media://a.jpg', caption: '图', layout: 'half' },
+            ],
+          },
+        ],
+      },
     })
     expect(okFetch.calls[0]?.input).toBe('/public/appearance')
 
@@ -426,5 +463,53 @@ describe('capabilities/policysettings adapter', () => {
     })
     expect(calls[0]?.init.method).toBe('POST')
     expect(calls[0]?.input).toBe('/admin/settings/storage/test')
+  })
+
+  test('site_appearance 形状读写保留 updates 子结构对象；缺省时不下发', () => {
+    const raw = {
+      brand_name: 'Demo',
+      updates: {
+        enabled: true,
+        current_version: 'v1',
+        releases: [
+          {
+            id: 'r1',
+            version: 'v1',
+            title: 't',
+            date: '',
+            blocks: [
+              { id: 'b1', type: 'text', text: 'x', media_url: '', caption: '', layout: '' },
+            ],
+          },
+        ],
+      },
+    }
+    const row = policyShapeToRow(SITE_APPEARANCE_SHAPE, raw, 1)
+    expect(row['updates']).toEqual(raw.updates)
+    const value = policyShapeToValue(SITE_APPEARANCE_SHAPE, row) as Record<string, unknown>
+    expect(value['updates']).toEqual(raw.updates)
+
+    const rowEmpty = policyShapeToRow(SITE_APPEARANCE_SHAPE, {}, 1)
+    expect(rowEmpty['updates']).toBeNull()
+    const valueEmpty = policyShapeToValue(SITE_APPEARANCE_SHAPE, rowEmpty) as Record<string, unknown>
+    expect('updates' in valueEmpty).toBe(false)
+  })
+
+  test('publicChangelogReleases 仅在开启展示时按序返回发布；关闭态隐藏', () => {
+    const appearance = {
+      brandName: '',
+      updates: {
+        enabled: true,
+        currentVersion: 'v1',
+        releases: [
+          { id: 'r1', version: 'v1', title: 'A', date: '', blocks: [] },
+          { id: 'r2', version: 'v2', title: 'B', date: '', blocks: [] },
+        ],
+      },
+    } as unknown as Parameters<typeof publicChangelogReleases>[0]
+    expect(publicChangelogReleases(appearance).map((release) => release.id)).toEqual(['r1', 'r2'])
+
+    const disabled = { ...appearance, updates: { ...appearance.updates, enabled: false } }
+    expect(publicChangelogReleases(disabled)).toEqual([])
   })
 })

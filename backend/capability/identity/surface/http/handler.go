@@ -45,6 +45,11 @@ const (
 type AvatarStore interface {
 	Put(ctx context.Context, userID string, version int64, png []byte) error
 	Load(ctx context.Context, userID string) ([]byte, bool, error)
+	// Delete removes the versioned avatar object stored for one account. A
+	// missing object is a no-op. version is the old projection version the object
+	// key was derived from; the surface reads it before the write bumps the
+	// projection.
+	Delete(ctx context.Context, userID string, version int64) error
 }
 
 // PublicSettingsSource is the surface's own port for the public login
@@ -157,6 +162,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 			methodNotAllowed(w, "GET, POST")
 		}
+	case "/identity/avatar/preset":
+		h.post(w, r, h.selectPreset)
+	case "/identity/avatar/default":
+		h.post(w, r, h.resetAvatar)
 	case "/identity/oauth/begin":
 		h.post(w, r, h.beginOAuth)
 	case "/identity/oauth/complete":
@@ -407,6 +416,14 @@ func (h *Handler) readAvatar(w http.ResponseWriter, r *http.Request) error {
 	if h.avatars == nil {
 		return fmt.Errorf("%w: avatar storage is not wired", api.ErrUnavailable)
 	}
+	profile, err := h.auth.Profile(r.Context(), principal.UserID)
+	if err != nil {
+		return err
+	}
+	if profile.AvatarMode != api.AvatarModeUpload {
+		writeError(w, http.StatusNotFound, "identity.avatar_missing", "no avatar stored")
+		return nil
+	}
 	png, found, err := h.avatars.Load(r.Context(), principal.UserID)
 	if err != nil {
 		return fmt.Errorf("%w: avatar storage failed", api.ErrUnavailable)
@@ -445,6 +462,61 @@ func (h *Handler) writeAvatar(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// selectPreset switches the account avatar to one of the closed preset set. The
+// uploaded image is cleared on the capability write and the old versioned object
+// is deleted through the storage port.
+func (h *Handler) selectPreset(w http.ResponseWriter, r *http.Request) error {
+	principal, err := h.principal(r)
+	if err != nil {
+		return err
+	}
+	var body struct {
+		Preset string `json:"preset"`
+	}
+	if err := decodeJSON(w, r, &body); err != nil {
+		return err
+	}
+	old, err := h.auth.Profile(r.Context(), principal.UserID)
+	if err != nil {
+		return err
+	}
+	projection, err := h.auth.SelectAvatarPreset(r.Context(), principal.UserID, body.Preset)
+	if err != nil {
+		return err
+	}
+	if h.avatars != nil && old.AvatarVersion > 0 {
+		if err := h.avatars.Delete(r.Context(), principal.UserID, old.AvatarVersion); err != nil {
+			return fmt.Errorf("%w: avatar storage failed", api.ErrUnavailable)
+		}
+	}
+	writeJSON(w, http.StatusOK, projection)
+	return nil
+}
+
+// resetAvatar restores the default preset avatar; it is the default preset
+// selection and clears the uploaded image the same way.
+func (h *Handler) resetAvatar(w http.ResponseWriter, r *http.Request) error {
+	principal, err := h.principal(r)
+	if err != nil {
+		return err
+	}
+	old, err := h.auth.Profile(r.Context(), principal.UserID)
+	if err != nil {
+		return err
+	}
+	projection, err := h.auth.ResetAvatar(r.Context(), principal.UserID)
+	if err != nil {
+		return err
+	}
+	if h.avatars != nil && old.AvatarVersion > 0 {
+		if err := h.avatars.Delete(r.Context(), principal.UserID, old.AvatarVersion); err != nil {
+			return fmt.Errorf("%w: avatar storage failed", api.ErrUnavailable)
+		}
+	}
+	writeJSON(w, http.StatusOK, projection)
+	return nil
+}
+
 func (h *Handler) beginOAuth(w http.ResponseWriter, r *http.Request) error {
 	var body struct {
 		Provider      string `json:"provider"`
@@ -480,9 +552,10 @@ func (h *Handler) beginOAuth(w http.ResponseWriter, r *http.Request) error {
 
 func (h *Handler) completeOAuth(w http.ResponseWriter, r *http.Request) error {
 	var body struct {
-		Provider string `json:"provider"`
-		Code     string `json:"code"`
-		State    string `json:"state"`
+		Provider        string `json:"provider"`
+		Code            string `json:"code"`
+		State           string `json:"state"`
+		CurrentPassword string `json:"current_password"`
 	}
 	if err := decodeJSON(w, r, &body); err != nil {
 		return err
@@ -491,10 +564,11 @@ func (h *Handler) completeOAuth(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	account, err := h.auth.CompleteOAuth(r.Context(), api.OAuthComplete{
-		Provider:    body.Provider,
-		Code:        body.Code,
-		State:       body.State,
-		Fingerprint: clientFingerprint(r),
+		Provider:        body.Provider,
+		Code:            body.Code,
+		State:           body.State,
+		Fingerprint:     clientFingerprint(r),
+		CurrentPassword: body.CurrentPassword,
 	})
 	if err != nil {
 		return err

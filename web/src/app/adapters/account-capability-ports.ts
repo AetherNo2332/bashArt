@@ -8,7 +8,7 @@ import type {
   UserOSSTestResult,
 } from '@/capabilities/assets'
 import type { FeedbackDTO, FeedbackUserPort } from '@/capabilities/feedback'
-import type { IdentityAdapter, IdentityError } from '@/capabilities/identity'
+import type { AvatarPreset, IdentityAdapter, IdentityError } from '@/capabilities/identity'
 import type {
   LogicalModelCatalogPort,
   LogicalModelDefaultsPort,
@@ -65,6 +65,8 @@ export type AccountIdentityCapability = Pick<
   | 'getProfile'
   | 'getAvatar'
   | 'updateAvatar'
+  | 'selectAvatarPreset'
+  | 'resetAvatar'
   | 'requestCode'
   | 'changePassword'
   | 'changeEmail'
@@ -139,6 +141,8 @@ function projectProfile(profile: Awaited<ReturnType<IdentityAdapter['getProfile'
     email: profile.email,
     emailVerified: profile.email_verified,
     avatarUrl: null,
+    avatarMode: profile.avatar_mode ?? '',
+    avatarPreset: profile.avatar_preset ?? '',
     oauthProvider: profile.identity_provider ?? null,
   }
 }
@@ -192,6 +196,7 @@ function ossSettingsToDomain(view: UserOSSSettingsView): AccountUserOSSSettings 
       locationID: item.location_id,
       createdAt: item.created_at,
     })),
+    allowUserS3: view.allow_user_s3 === true,
   }
 }
 
@@ -372,10 +377,36 @@ export function createAccountCapabilityPorts(
       }
     },
 
+    async getAvatarBlob(): Promise<ArrayBuffer | null> {
+      try {
+        return await identity.getAvatar()
+      } catch {
+        return null
+      }
+    },
+
     async updateAvatar(bytes: Uint8Array): Promise<AccountProfile | null> {
       try {
         await identity.updateAvatar(bytes)
         const profile = await identity.getProfile()
+        return projectProfile(profile)
+      } catch {
+        return null
+      }
+    },
+
+    async selectAvatarPreset(preset: AvatarPreset): Promise<AccountProfile | null> {
+      try {
+        const profile = await identity.selectAvatarPreset(preset)
+        return projectProfile(profile)
+      } catch {
+        return null
+      }
+    },
+
+    async resetAvatar(): Promise<AccountProfile | null> {
+      try {
+        const profile = await identity.resetAvatar()
         return projectProfile(profile)
       } catch {
         return null

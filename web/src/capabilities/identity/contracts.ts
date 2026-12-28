@@ -28,6 +28,7 @@ import type {
   ActivityTrendDay as IdentityActivityTrendDayWireGen,
   AdminUserSummary as AdminUserSummaryWireGen,
   AuthURL as IdentityAuthURLGen,
+  AvatarPreset as AvatarPresetWireGen,
   Challenge as IdentityChallengeGen,
   Identity as IdentityBindingWireGen,
   OidcProviderView as OidcProviderViewGen,
@@ -35,6 +36,7 @@ import type {
   PublicAuthSettings as PublicAuthSettingsWireGen,
   UserActivityMetricsResult as IdentityActivityMetricsWireGen,
 } from './generated/contracts'
+import { AVATAR_PRESET_OPERATIONS as AVATAR_PRESET_OPERATIONS_GEN } from './generated/contracts'
 
 type IdentityActivityPeriodWire = IdentityActivityPeriodWireGen
 type IdentityActivityTrendDayWire = IdentityActivityTrendDayWireGen
@@ -45,6 +47,11 @@ type IdentityBindingWire = IdentityBindingWireGen
 type OidcProviderView = OidcProviderViewGen
 type PublicAuthSettingsWire = PublicAuthSettingsWireGen
 type IdentityActivityMetricsWire = IdentityActivityMetricsWireGen
+
+/** 头像预设闭集（生成物唯一真源；前端不手写第二份清单）。 */
+export type AvatarPreset = AvatarPresetWireGen
+/** 头像预设闭集常量数组（生成物派生；顺序与后端 `AvatarPreset` 常量一致）。 */
+export const AVATAR_PRESET_OPERATIONS = AVATAR_PRESET_OPERATIONS_GEN
 
 export type {
   IdentityActivityPeriodWire,
@@ -235,6 +242,11 @@ export interface LoginWithCodeRequest {
   code: string
 }
 
+/** POST `/identity/avatar/preset` 请求体；`preset` 必须命中生成物闭集。 */
+export interface SelectAvatarPresetRequest {
+  preset: AvatarPreset
+}
+
 /** POST `/identity/oauth/begin` 请求体。 */
 export interface OAuthBeginRequest {
   provider: string
@@ -242,11 +254,18 @@ export interface OAuthBeginRequest {
   accepted_terms: boolean
 }
 
-/** POST `/identity/oauth/complete` 请求体。 */
+/**
+ * POST `/identity/oauth/complete` 请求体。
+ *
+ * `current_password` 是重绑分支 seam：已设密码账号挂接联邦身份时由前端在回调流程收集并下发；
+ * 匿名登录 / 注册流程不下发。后端为内部 seam，不进 TS 生成物，形状在此与后端 handler 解码对齐。
+ */
 export interface OAuthCompleteRequest {
   provider: string
   code: string
   state: string
+  /** 重绑当前账号所需当前密码；省略等价未填。 */
+  current_password?: string
 }
 
 // ---------------------------------------------------------------------------

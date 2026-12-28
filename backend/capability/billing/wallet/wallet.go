@@ -8,6 +8,7 @@ package wallet
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"bashart/backend/capability/billing/api"
@@ -31,6 +32,7 @@ const (
 type ledger interface {
 	Apply(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta int64) (api.Account, bool, error)
 	ApplyThen(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta int64, then func(tx.Tx) error) (api.Account, bool, error)
+	ReverseThen(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta int64, then func(tx.Tx) error) (api.Account, bool, error)
 	Account(ctx context.Context, userID string) (api.Account, error)
 	Entries(ctx context.Context, userID string, entryTypes []string, limit, offset int) ([]api.LedgerEntry, int64, error)
 }
@@ -185,6 +187,40 @@ func (t *T) CreditBonus(ctx context.Context, req api.BonusCreditRequest) (api.Bo
 		return api.BonusCreditResult{}, internal.StoreError(err)
 	}
 	return api.BonusCreditResult{Applied: applied}, nil
+}
+
+// ReverseCredits deducts one fully reversed paid top-up from the available
+// balance. The audit callback rides the store's transaction; the persistence
+// port refuses an insufficient balance without touching any ledger or audit row,
+// and probes the reference key inside the same transaction for a same-body
+// replay or a different-body conflict.
+func (t *T) ReverseCredits(ctx context.Context, req api.ReversalEntry, then func(tx.Tx) error) (api.ReversalResult, error) {
+	if err := internal.ValidateReversalEntry(req); err != nil {
+		return api.ReversalResult{}, err
+	}
+	entryID, err := t.newID()
+	if err != nil {
+		return api.ReversalResult{}, err
+	}
+	entry := api.LedgerEntry{
+		ID:           entryID,
+		UserID:       strings.TrimSpace(req.UserID),
+		OrderID:      strings.TrimSpace(req.OrderID),
+		EntryType:    api.EntryTypePaymentTopupReversal,
+		ReferenceKey: strings.TrimSpace(req.ReferenceKey),
+		ActorUserID:  strings.TrimSpace(req.ActorUserID),
+		AmountMicrocredits: req.AmountMicrocredits,
+		Memo:         strings.TrimSpace(req.Memo),
+		CreatedAt:    t.now().UTC(),
+	}
+	account, applied, err := t.ledger.ReverseThen(ctx, entry, -req.AmountMicrocredits, 0, then)
+	if err != nil {
+		return api.ReversalResult{}, internal.StoreError(err)
+	}
+	return api.ReversalResult{
+		AvailableMicrocredits: account.AvailableMicrocredits,
+		AlreadyReversed:       !applied,
+	}, nil
 }
 
 // Apply runs the wallet's single write path: redeem a code, grant credits or

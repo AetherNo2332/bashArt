@@ -12,8 +12,11 @@
  *   「wire 对象同名搬运」处理，不进本表。
  */
 
-/** 一个字段在后端 JSON 里的值类别：字符串 / 布尔 / 以 JSON 文本编辑的数组。 */
-export type PolicyShapeFieldKind = 'string' | 'bool' | 'jsonArray'
+/**
+ * 一个字段在后端 JSON 里的值类别：字符串 / 布尔 / 以 JSON 文本编辑的数组 /
+ * 结构化嵌套对象（版本更新公告子结构，由专用面板在草稿行内承载对象）。
+ */
+export type PolicyShapeFieldKind = 'string' | 'bool' | 'jsonArray' | 'updates'
 
 /** 一条字段的形状：表单草稿行键 ↔ 后端 JSON 键 + 值类别。 */
 export interface PolicyShapeField {
@@ -100,6 +103,7 @@ export const SITE_APPEARANCE_SHAPE: ObjectPolicyShape = {
     { rowKey: 'icpEnabled', wireKey: 'icp_enabled', kind: 'bool' },
     { rowKey: 'icpNumber', wireKey: 'icp_number', kind: 'string' },
     { rowKey: 'purchaseLink', wireKey: 'purchase_link', kind: 'string' },
+    { rowKey: 'updates', wireKey: 'updates', kind: 'updates' },
   ],
 }
 
@@ -153,6 +157,13 @@ export function policyShapeToRow(
       row[field.rowKey] = JSON.stringify(Array.isArray(current) ? current : [])
       continue
     }
+    if (field.kind === 'updates') {
+      row[field.rowKey] =
+        typeof current === 'object' && current !== null && !Array.isArray(current)
+          ? (current as Record<string, unknown>)
+          : null
+      continue
+    }
     row[field.rowKey] = typeof current === 'string' ? current : ''
   }
   row.revision = revision
@@ -174,6 +185,13 @@ export function policyShapeToValue(shape: PolicyShape, draft: PolicyShapeRow): u
     }
     if (field.kind === 'jsonArray') {
       value[field.wireKey] = parseJsonArray(draft[field.rowKey])
+      continue
+    }
+    if (field.kind === 'updates') {
+      const current = draft[field.rowKey]
+      if (typeof current === 'object' && current !== null && !Array.isArray(current)) {
+        value[field.wireKey] = current
+      }
       continue
     }
     const current = draft[field.rowKey]

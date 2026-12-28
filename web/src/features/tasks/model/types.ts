@@ -52,6 +52,22 @@ export interface TaskLogEntry {
   message: string
 }
 
+/** 重存回执里登记的产物资源（不伪造完整 TaskItem）。 */
+export interface TaskRescueResource {
+  id: string
+  kind: TaskKind
+  role: string | null
+  name: string
+}
+
+/** 主人端重存（recover-media）回执投影：recovered=新落库，replayed=已存在幂等重放。 */
+export interface TaskRescueResult {
+  taskId: string
+  status: 'recovered' | 'replayed'
+  replayed: boolean
+  resource: TaskRescueResource | null
+}
+
 export interface MediaSyncState {
   mode: MediaSyncMode | null
   /** true = 仅有本机缓存，云端无副本。 */

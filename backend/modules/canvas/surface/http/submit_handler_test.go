@@ -54,6 +54,9 @@ func (f *fakeTasks) CancelTask(context.Context, taskapi.Principal, string, strin
 func (f *fakeTasks) RetryTask(context.Context, taskapi.Principal, string) (taskapi.RetryAuthorization, error) {
 	return taskapi.RetryAuthorization{}, errors.New("unused")
 }
+func (f *fakeTasks) RescueMedia(context.Context, taskapi.Principal, string) (taskapi.TaskRescueResult, error) {
+	return taskapi.TaskRescueResult{}, errors.New("unused")
+}
 func (f *fakeTasks) TypeForCapability(string) string { return "" }
 
 func newSubmitHarness(t *testing.T, view api.SubmissionView, viewErr error, task *fakeTasks) *httptest.ResponseRecorder {

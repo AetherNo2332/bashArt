@@ -1,8 +1,5 @@
-import { describe, expect, test } from 'bun:test'
+import { beforeAll, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
-import { createElement } from 'react'
-import { act } from 'react'
-import { createRoot } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { IDENTITY_PROFILE_QUERY_KEY } from '../../providers/identity-session'
@@ -19,11 +16,22 @@ scope.navigator = win.navigator
 scope.HTMLElement = win.HTMLElement
 scope.Element = win.Element
 scope.Node = win.Node
+scope.Event = win.Event
+scope.MouseEvent = win.MouseEvent
+scope.HTMLInputElement = win.HTMLInputElement
 scope.IS_REACT_ACT_ENVIRONMENT = true
+
+beforeAll(async () => {
+  const { initI18n, changeLocale } = await import('@/i18n')
+  await initI18n()
+  await changeLocale('zh-CN')
+})
 
 type Complete = AuthPorts['completeOAuth']
 
 async function mountCallback(entry: string, complete: Complete) {
+  const { act, createElement } = await import('react')
+  const { createRoot } = await import('react-dom/client')
   const ports: AuthPorts = { ...createUnavailableAuthPorts(), completeOAuth: complete }
   const router = createMemoryRouter(
     [
@@ -45,6 +53,7 @@ async function mountCallback(entry: string, complete: Complete) {
   return {
     location: () => router.state.location,
     clickBackToLogin: async () => {
+      const { act } = await import('react')
       const button = host.querySelector('button') as HTMLButtonElement | null
       expect(button).not.toBeNull()
       await act(async () => {
@@ -52,6 +61,7 @@ async function mountCallback(entry: string, complete: Complete) {
       })
     },
     cleanup: async () => {
+      const { act } = await import('react')
       await act(async () => root.unmount())
       host.remove()
       client.clear()
@@ -100,6 +110,54 @@ describe('OAuthCallbackPage 回调校验', () => {
       expect(h.location().pathname).toBe('/auth/callback')
       await h.clickBackToLogin()
       expect(h.location().pathname).toBe('/login')
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('重绑需当前密码：首次 401 后展示密码输入，带密码重放完成会话', async () => {
+    const { act } = await import('react')
+    const calls: Array<{ currentPassword?: string }> = []
+    const complete: Complete = async (provider, code, state, currentPassword) => {
+      calls.push({ currentPassword })
+      if (currentPassword) {
+        return { ok: true, session: { principalId: 'u4', displayName: 'User' } }
+      }
+      return { ok: false, failure: { kind: 'passwordRequired' } }
+    }
+    saveOAuthPending({ provider: 'linuxdo', state: 'st-1', next: '/workspace' })
+    const h = await mountCallback('/auth/callback?code=code-1&state=st-1', complete)
+    try {
+      expect(h.location().pathname).toBe('/auth/callback')
+      let passwordInput = win.document.querySelector('input[type=password]') as unknown as HTMLInputElement | null
+      await act(async () => {
+        while (passwordInput === null) {
+          passwordInput = win.document.querySelector('input[type=password]') as unknown as HTMLInputElement | null
+          if (passwordInput === null) await new Promise((resolve) => setTimeout(resolve, 5))
+        }
+      })
+      expect(passwordInput).not.toBeNull()
+      const input = passwordInput as HTMLInputElement
+
+      const setter = Object.getOwnPropertyDescriptor(
+        win.HTMLInputElement.prototype,
+        'value',
+      )?.set
+      setter?.call(input, 'secret-1')
+      input.dispatchEvent(new win.Event('input', { bubbles: true }) as unknown as Event)
+      await act(async () => {})
+
+      const zh = (await import('../messages/zh-CN')).default
+      const confirm = Array.from(win.document.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes(zh['auth.oauth.passwordConfirm']),
+      )
+      expect(confirm).not.toBeNull()
+      await act(async () => {
+        confirm?.click()
+      })
+
+      expect(calls[1]?.currentPassword).toBe('secret-1')
+      expect(h.location().pathname).toBe('/workspace')
     } finally {
       await h.cleanup()
     }

@@ -17,6 +17,10 @@ import {
   type MaskedPlatformStorageConfigWire,
   type PlatformStorageConfigInput,
   type PlatformStorageProbeVerdict,
+  EMPTY_APPEARANCE_UPDATES,
+  type AppearanceUpdateBlock,
+  type AppearanceUpdateRelease,
+  type AppearanceUpdates,
   type PolicySetting,
   type PolicySettingsError,
   type PolicySettingsErrorCode,
@@ -26,6 +30,11 @@ import {
   type PublicFeatures,
   type SettingWire,
 } from './contracts'
+import type {
+  AppearanceUpdateAnnouncement as AppearanceUpdatesWireGen,
+  AppearanceUpdateBlock as AppearanceUpdateBlockWireGen,
+  AppearanceUpdateRelease as AppearanceUpdateReleaseWireGen,
+} from './generated/contracts'
 import type {
   PlatformStorageAdminPort,
   PolicySettingsAdminPort,
@@ -158,6 +167,7 @@ const EMPTY_APPEARANCE: PublicAppearance = {
   icpEnabled: false,
   icpNumber: '',
   purchaseLink: '',
+  updates: { ...EMPTY_APPEARANCE_UPDATES, releases: [] },
 }
 
 /** 全部关闭的特性投影：失败 / 缺行时 fail-closed 隐藏入口。 */
@@ -183,6 +193,37 @@ function boolFlag(value: unknown): boolean {
   return value === true
 }
 
+function blockFromWire(block: AppearanceUpdateBlockWireGen): AppearanceUpdateBlock {
+  return {
+    id: block.id ?? '',
+    type: block.type ?? '',
+    text: block.text ?? '',
+    mediaUrl: block.media_url ?? '',
+    caption: block.caption ?? '',
+    layout: block.layout ?? '',
+  }
+}
+
+function releaseFromWire(release: AppearanceUpdateReleaseWireGen): AppearanceUpdateRelease {
+  return {
+    id: release.id ?? '',
+    version: release.version ?? '',
+    title: release.title ?? '',
+    date: release.date ?? '',
+    blocks: (release.blocks ?? []).map(blockFromWire),
+  }
+}
+
+/** 公开读侧更新公告投影；缺行 / 坏值按关闭态回落，不伪造发布。 */
+function updatesFromWire(wire: AppearanceUpdatesWireGen | undefined): AppearanceUpdates {
+  if (typeof wire !== 'object' || wire === null) return { ...EMPTY_APPEARANCE_UPDATES, releases: [] }
+  return {
+    enabled: wire.enabled === true,
+    currentVersion: wire.current_version ?? '',
+    releases: (wire.releases ?? []).map(releaseFromWire),
+  }
+}
+
 function appearanceFromWire(wire: PublicAppearanceWire): PublicAppearance {
   return {
     brandName: wire.brand_name ?? '',
@@ -200,6 +241,7 @@ function appearanceFromWire(wire: PublicAppearanceWire): PublicAppearance {
     icpEnabled: wire.icp_enabled === true,
     icpNumber: wire.icp_number ?? '',
     purchaseLink: wire.purchase_link ?? '',
+    updates: updatesFromWire(wire.updates),
   }
 }
 

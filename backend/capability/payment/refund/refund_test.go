@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/payment/api"
 	"bashart/backend/capability/payment/refund"
 	auditmodel "bashart/backend/foundation/audit"
@@ -30,8 +31,8 @@ type emptyRows struct{}
 
 func (emptyRows) Next() bool        { return false }
 func (emptyRows) Scan(...any) error { return nil }
-func (emptyRows) Err() error       { return nil }
-func (emptyRows) Close() error     { return nil }
+func (emptyRows) Err() error        { return nil }
+func (emptyRows) Close() error      { return nil }
 
 type fakeOrders struct {
 	mu     sync.Mutex
@@ -122,10 +123,10 @@ func (f *fakeShop) Product(_ context.Context, productID string) (api.Product, er
 }
 
 type fakeReclaimer struct {
-	mu         sync.Mutex
-	records    map[string]api.StorageGrantReclaimRequest
-	attempts   int
-	failOnce   error
+	mu       sync.Mutex
+	records  map[string]api.StorageGrantReclaimRequest
+	attempts int
+	failOnce error
 }
 
 func (r *fakeReclaimer) RevokeStorageGrant(_ context.Context, request api.StorageGrantReclaimRequest) error {
@@ -160,6 +161,48 @@ func (r *fakeReclaimer) byReference(key string) (api.StorageGrantReclaimRequest,
 	return req, ok
 }
 
+type fakeReverser struct {
+	mu       sync.Mutex
+	entries  map[string]billingapi.ReversalEntry
+	calls    int
+	failOnce error
+}
+
+func (r *fakeReverser) ReverseCredits(_ context.Context, entry billingapi.ReversalEntry) (billingapi.ReversalResult, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls++
+	if r.failOnce != nil {
+		err := r.failOnce
+		r.failOnce = nil
+		return billingapi.ReversalResult{}, err
+	}
+	if existing, ok := r.entries[entry.ReferenceKey]; ok {
+		return billingapi.ReversalResult{AvailableMicrocredits: existing.AmountMicrocredits, AlreadyReversed: true}, nil
+	}
+	r.entries[entry.ReferenceKey] = entry
+	return billingapi.ReversalResult{AlreadyReversed: false}, nil
+}
+
+func (r *fakeReverser) ReversalCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.entries)
+}
+
+func (r *fakeReverser) Calls() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.calls
+}
+
+func (r *fakeReverser) byReference(key string) (billingapi.ReversalEntry, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entry, ok := r.entries[key]
+	return entry, ok
+}
+
 type fakeAudit struct {
 	mu      sync.Mutex
 	entries []auditmodel.Entry
@@ -189,15 +232,17 @@ type fixture struct {
 	orders    *fakeOrders
 	shop      *fakeShop
 	reclaimer *fakeReclaimer
+	reverser  *fakeReverser
 	audit     *fakeAudit
 	now       time.Time
 }
 
-func newFixture(t *testing.T, nilReclaimer bool) *fixture {
+func newFixture(t *testing.T, nilReclaimer, nilReverser bool) *fixture {
 	t.Helper()
 	orders := &fakeOrders{orders: map[string]api.PaymentOrder{}}
 	shop := &fakeShop{products: map[string]api.Product{}}
 	reclaimer := &fakeReclaimer{records: map[string]api.StorageGrantReclaimRequest{}}
+	reverser := &fakeReverser{entries: map[string]billingapi.ReversalEntry{}}
 	audit := &fakeAudit{}
 	now := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
 	var seq atomic.Int64
@@ -215,11 +260,14 @@ func newFixture(t *testing.T, nilReclaimer bool) *fixture {
 	if !nilReclaimer {
 		deps.Reclaimer = reclaimer
 	}
+	if !nilReverser {
+		deps.Reverser = reverser
+	}
 	built, err := refund.New(deps)
 	if err != nil {
 		t.Fatalf("refund.New: %v", err)
 	}
-	return &fixture{built: built, orders: orders, shop: shop, reclaimer: reclaimer, audit: audit, now: now}
+	return &fixture{built: built, orders: orders, shop: shop, reclaimer: reclaimer, reverser: reverser, audit: audit, now: now}
 }
 
 func seedPaidOrder(f *fixture, orderID, productID, kind string) {
@@ -237,13 +285,24 @@ func seedOrder(f *fixture, orderID, productID, kind, status string) {
 	f.orders.orders[orderID] = order
 }
 
+// seedCreditsOrder seeds a paid credits order carrying the given credited
+// microcredit value, so the reversal branch has a positive amount to deduct.
+func seedCreditsOrder(f *fixture, orderID, productID string, microcredits int64) {
+	f.shop.products[productID] = api.Product{ID: productID, Kind: "credits", Active: true, Microcredits: microcredits}
+	f.orders.orders[orderID] = api.PaymentOrder{
+		ID: orderID, UserID: "u1", ProductID: productID, Provider: "testpay",
+		AmountCents: 1000, Status: "paid", PaidAt: f.now, CreatedAt: f.now, UpdatedAt: f.now,
+		CreditedMicrocredits: microcredits,
+	}
+}
+
 // TestRefund_StorageOrderReclaimsAndCompletes is the facade-edge happy path: a
 // paid storage order moves to refunded, its grant is reclaimed once under the
 // payment:<orderID> reference key, and both the initiate and complete audit
 // entries are recorded.
 func TestRefund_StorageOrderReclaimsAndCompletes(t *testing.T) {
 	ctx := context.Background()
-	f := newFixture(t, false)
+	f := newFixture(t, false, false)
 	seedPaidOrder(f, "o1", "p-storage", "storage")
 
 	order, err := f.built.RefundOrder(ctx, "admin-1", "o1", api.RefundOrderRequest{Reason: "operator reversal"})
@@ -275,7 +334,7 @@ func TestRefund_StorageOrderReclaimsAndCompletes(t *testing.T) {
 // reclaim and no second audit entry; the original receipt is returned unchanged.
 func TestRefund_ReplayIsIdempotent(t *testing.T) {
 	ctx := context.Background()
-	f := newFixture(t, false)
+	f := newFixture(t, false, false)
 	seedPaidOrder(f, "o2", "p-storage", "storage")
 
 	if _, err := f.built.RefundOrder(ctx, "admin-1", "o2", api.RefundOrderRequest{Reason: "first"}); err != nil {
@@ -296,26 +355,189 @@ func TestRefund_ReplayIsIdempotent(t *testing.T) {
 	}
 }
 
-// TestRefund_CreditsOrderRejected refuses a credits order before any state
-// change: no reclaim, no audit, the order stays paid. The billing top-up
-// reversal port does not exist yet, so this branch fails closed.
-func TestRefund_CreditsOrderRejected(t *testing.T) {
+// TestRefund_CreditsOrderReversesAndCompletes reverses a paid credits order
+// through the billing seam: the whole credited amount is reversed under the
+// payment_reversal:<orderID> key, the order closes refunded, and both audit
+// entries are recorded. The storage reclaim seam is untouched.
+func TestRefund_CreditsOrderReversesAndCompletes(t *testing.T) {
 	ctx := context.Background()
-	f := newFixture(t, false)
-	seedPaidOrder(f, "o3", "p-credits", "credits")
+	f := newFixture(t, false, false)
+	seedCreditsOrder(f, "o3", "p-credits", 1500000)
 
-	_, err := f.built.RefundOrder(ctx, "admin-1", "o3", api.RefundOrderRequest{Reason: "reversal"})
+	order, err := f.built.RefundOrder(ctx, "admin-1", "o3", api.RefundOrderRequest{Reason: "operator reversal"})
+	if err != nil {
+		t.Fatalf("RefundOrder: %v", err)
+	}
+	if order.Status != "refunded" {
+		t.Fatalf("status = %q, want refunded", order.Status)
+	}
+	if f.reverser.ReversalCount() != 1 {
+		t.Fatalf("reversal count = %d, want 1", f.reverser.ReversalCount())
+	}
+	entry, ok := f.reverser.byReference("payment_reversal:o3")
+	if !ok {
+		t.Fatal("reversal recorded under payment_reversal:o3")
+	}
+	if entry.UserID != "u1" || entry.OrderID != "o3" || entry.ActorUserID != "admin-1" ||
+		entry.Reason != "operator reversal" || entry.AmountMicrocredits != 1500000 {
+		t.Fatalf("reversal entry = %+v", entry)
+	}
+	if entry.Memo == "" {
+		t.Fatal("reversal memo must carry the provider/order note")
+	}
+	if f.reclaimer.ReclaimCount() != 0 {
+		t.Fatalf("reclaim count = %d, want 0 (credits order)", f.reclaimer.ReclaimCount())
+	}
+	if f.audit.Count() != 2 {
+		t.Fatalf("audit entries = %d, want 2", f.audit.Count())
+	}
+}
+
+// TestRefund_CreditsReplayIsIdempotent replays an already refunded credits
+// order: no second reversal, no second audit entry; the original receipt is
+// returned unchanged.
+func TestRefund_CreditsReplayIsIdempotent(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, false, false)
+	seedCreditsOrder(f, "o3b", "p-credits", 1500000)
+
+	if _, err := f.built.RefundOrder(ctx, "admin-1", "o3b", api.RefundOrderRequest{Reason: "first"}); err != nil {
+		t.Fatalf("first RefundOrder: %v", err)
+	}
+	order, err := f.built.RefundOrder(ctx, "admin-1", "o3b", api.RefundOrderRequest{Reason: "replay"})
+	if err != nil {
+		t.Fatalf("replay RefundOrder: %v", err)
+	}
+	if order.Status != "refunded" {
+		t.Fatalf("status = %q, want refunded", order.Status)
+	}
+	if f.reverser.ReversalCount() != 1 || f.reverser.Calls() != 1 {
+		t.Fatalf("reversal count = %d calls = %d, want 1/1", f.reverser.ReversalCount(), f.reverser.Calls())
+	}
+	if f.audit.Count() != 2 {
+		t.Fatalf("audit entries = %d, want 2", f.audit.Count())
+	}
+}
+
+// TestRefund_CreditsResumeReplaysReversal resumes a reversal that stopped in
+// refunding: the resume re-runs the idempotent reversal (AlreadyReversed) and
+// then closes the order into refunded; one reversal record survives.
+func TestRefund_CreditsResumeReplaysReversal(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, false, false)
+	seedCreditsOrder(f, "o3c", "p-credits", 1500000)
+	// Simulate an earlier attempt that reversed the credits but did not finish
+	// the terminal write: the order sits in refunding and the reversal record
+	// already exists.
+	order := f.orders.snapshot("o3c")
+	order.Status = "refunding"
+	f.orders.orders["o3c"] = order
+	if _, err := f.reverser.ReverseCredits(ctx, billingapi.ReversalEntry{
+		UserID: "u1", OrderID: "o3c", ReferenceKey: "payment_reversal:o3c",
+		ActorUserID: "admin-1", Reason: "operator reversal", AmountMicrocredits: 1500000,
+	}); err != nil {
+		t.Fatalf("seed reversal: %v", err)
+	}
+
+	finished, err := f.built.RefundOrder(ctx, "admin-1", "o3c", api.RefundOrderRequest{Reason: "operator reversal"})
+	if err != nil {
+		t.Fatalf("resume RefundOrder: %v", err)
+	}
+	if finished.Status != "refunded" {
+		t.Fatalf("status = %q, want refunded", finished.Status)
+	}
+	if f.reverser.ReversalCount() != 1 {
+		t.Fatalf("reversal count = %d, want 1 (idempotent replay)", f.reverser.ReversalCount())
+	}
+	if f.audit.Count() != 1 {
+		t.Fatalf("audit entries = %d, want 1 (resume rides the completion entry)", f.audit.Count())
+	}
+}
+
+// TestRefund_CreditsInsufficientBalanceStaysRefunding fails closed when the
+// ledger cannot deduct the reversal: the billing insufficient-credits error
+// keeps its classification chain, no refunded fact is written, and the order
+// stays refunding for a retry.
+func TestRefund_CreditsInsufficientBalanceStaysRefunding(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, false, false)
+	seedCreditsOrder(f, "o3d", "p-credits", 1500000)
+	f.reverser.failOnce = billingapi.ErrInsufficientCredits
+
+	_, err := f.built.RefundOrder(ctx, "admin-1", "o3d", api.RefundOrderRequest{Reason: "operator reversal"})
+	if !errors.Is(err, billingapi.ErrInsufficientCredits) {
+		t.Fatalf("err = %v, want billingapi.ErrInsufficientCredits", err)
+	}
+	if got := f.orders.snapshot("o3d").Status; got != "refunding" {
+		t.Fatalf("order status = %q, want refunding", got)
+	}
+	stored := f.orders.snapshot("o3d")
+	if !stored.RefundedAt.IsZero() || stored.RefundedBy != "" || stored.RefundReason != "" {
+		t.Fatalf("refunded facts leaked = %+v", stored)
+	}
+	if f.reverser.ReversalCount() != 0 {
+		t.Fatalf("reversal count = %d, want 0", f.reverser.ReversalCount())
+	}
+	if f.audit.Count() != 1 {
+		t.Fatalf("audit entries = %d, want 1 initiate entry", f.audit.Count())
+	}
+}
+
+// TestRefund_CreditsNilReverserFailsClosed refuses a credits order with no
+// reversal seam before any state change.
+func TestRefund_CreditsNilReverserFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, false, true)
+	seedCreditsOrder(f, "o3e", "p-credits", 1500000)
+
+	_, err := f.built.RefundOrder(ctx, "admin-1", "o3e", api.RefundOrderRequest{Reason: "reversal"})
 	if !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("err = %v, want ErrInvalidRequest", err)
 	}
-	if got := f.orders.snapshot("o3").Status; got != "paid" {
+	if got := f.orders.snapshot("o3e").Status; got != "paid" {
 		t.Fatalf("order status = %q, want paid", got)
 	}
-	if f.reclaimer.ReclaimCount() != 0 {
-		t.Fatalf("reclaim count = %d, want 0", f.reclaimer.ReclaimCount())
+	if f.reverser.ReversalCount() != 0 || f.audit.Count() != 0 {
+		t.Fatalf("reversal %d audit %d, want 0/0", f.reverser.ReversalCount(), f.audit.Count())
 	}
-	if f.audit.Count() != 0 {
-		t.Fatalf("audit entries = %d, want 0", f.audit.Count())
+}
+
+// TestRefund_CreditsZeroAmountRejected refuses a credits order whose recorded
+// credited microcredit value is not positive: there is nothing to reverse.
+func TestRefund_CreditsZeroAmountRejected(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, false, false)
+	seedCreditsOrder(f, "o3f", "p-credits", 0)
+
+	_, err := f.built.RefundOrder(ctx, "admin-1", "o3f", api.RefundOrderRequest{Reason: "reversal"})
+	if !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("err = %v, want ErrInvalidRequest", err)
+	}
+	if got := f.orders.snapshot("o3f").Status; got != "paid" {
+		t.Fatalf("order status = %q, want paid", got)
+	}
+	if f.reverser.ReversalCount() != 0 || f.audit.Count() != 0 {
+		t.Fatalf("reversal %d audit %d, want 0/0", f.reverser.ReversalCount(), f.audit.Count())
+	}
+}
+
+// TestRefund_CreditsEmptyReasonRejected refuses a credits order without an
+// audit reason: the billing reversal seam requires one, so the refund front
+// refuses before moving the order to refunding.
+func TestRefund_CreditsEmptyReasonRejected(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, false, false)
+	seedCreditsOrder(f, "o3g", "p-credits", 1500000)
+
+	_, err := f.built.RefundOrder(ctx, "admin-1", "o3g", api.RefundOrderRequest{})
+	if !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("err = %v, want ErrInvalidRequest", err)
+	}
+	if got := f.orders.snapshot("o3g").Status; got != "paid" {
+		t.Fatalf("order status = %q, want paid", got)
+	}
+	if f.reverser.ReversalCount() != 0 || f.audit.Count() != 0 {
+		t.Fatalf("reversal %d audit %d, want 0/0", f.reverser.ReversalCount(), f.audit.Count())
 	}
 }
 
@@ -324,7 +546,7 @@ func TestRefund_CreditsOrderRejected(t *testing.T) {
 func TestRefund_NonPaidStatusRejected(t *testing.T) {
 	ctx := context.Background()
 	for _, status := range []string{"pending", "closed", "failed"} {
-		f := newFixture(t, false)
+		f := newFixture(t, false, false)
 		seedOrder(f, "o-"+status, "p-storage", "storage", status)
 		_, err := f.built.RefundOrder(ctx, "admin-1", "o-"+status, api.RefundOrderRequest{})
 		if !errors.Is(err, api.ErrIllegalTransition) {
@@ -341,7 +563,7 @@ func TestRefund_NonPaidStatusRejected(t *testing.T) {
 // idempotent reclaim and completes the refund.
 func TestRefund_ReclaimFailureLeavesRefundingResumable(t *testing.T) {
 	ctx := context.Background()
-	f := newFixture(t, false)
+	f := newFixture(t, false, false)
 	f.reclaimer.failOnce = errors.New("quota service unavailable")
 	seedPaidOrder(f, "o4", "p-storage", "storage")
 
@@ -378,7 +600,7 @@ func TestRefund_ReclaimFailureLeavesRefundingResumable(t *testing.T) {
 // cannot be refunded; the call refuses before any state change.
 func TestRefund_NilReclaimerFailsClosed(t *testing.T) {
 	ctx := context.Background()
-	f := newFixture(t, true)
+	f := newFixture(t, true, false)
 	seedPaidOrder(f, "o5", "p-storage", "storage")
 
 	_, err := f.built.RefundOrder(ctx, "admin-1", "o5", api.RefundOrderRequest{})
@@ -397,7 +619,7 @@ func TestRefund_NilReclaimerFailsClosed(t *testing.T) {
 // order id that does not exist.
 func TestRefund_UnknownOrderNotFound(t *testing.T) {
 	ctx := context.Background()
-	f := newFixture(t, false)
+	f := newFixture(t, false, false)
 
 	_, err := f.built.RefundOrder(ctx, "admin-1", "missing", api.RefundOrderRequest{})
 	if !errors.Is(err, api.ErrNotFound) {
@@ -416,7 +638,7 @@ func TestRefund_UnknownOrderNotFound(t *testing.T) {
 // D3 resume path that a real interleaving can take.
 func TestRefund_ConcurrentSingleWinner(t *testing.T) {
 	ctx := context.Background()
-	f := newFixture(t, false)
+	f := newFixture(t, false, false)
 	seedPaidOrder(f, "o6", "p-storage", "storage")
 
 	const runners = 2

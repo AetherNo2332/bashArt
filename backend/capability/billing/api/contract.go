@@ -22,6 +22,7 @@
 //	order_reserve         magnitude R          -R          +R
 //	order_settle          magnitude A          -supplement -min(A,R)
 //	order_refund          magnitude X          +X          -X
+//	payment_topup_reversal magnitude R          -R          0
 //
 // For a settlement, A is the charged amount (measured usage or an operator's
 // declared amount on AdminResolve), supplement = max(A-R, 0) is the part taken
@@ -108,6 +109,11 @@ const (
 	// in the U5 recharge total, which sums only EntryTypePaymentTopup.
 	EntryTypeSignupBonus  = "signup_bonus"
 	EntryTypeCheckinBonus = "checkin_bonus"
+	// EntryTypePaymentTopupReversal is the negative landing point of one
+	// fully reversed paid top-up: it deducts the credited magnitude back from
+	// available balance. It is never an income type and never a manual
+	// administrator adjustment.
+	EntryTypePaymentTopupReversal = "payment_topup_reversal"
 )
 
 // Audit vocabulary owned by this capability (target_type / action). The
@@ -118,6 +124,7 @@ const (
 	AuditTargetBillingOrder       = "billing_order"
 	AuditActionAdminRestoreCharge = "billing.admin_restore_charge"
 	AuditActionAdminWaive         = "billing.admin_waive"
+	AuditActionTopupReversal      = "billing.topup_reversal"
 )
 
 // Quoter is the only pricing implementation in the repository. Business
@@ -1164,12 +1171,52 @@ type TopupEntry struct {
 	Memo               string
 }
 
-// TopupResult is the outcome of a top-up credit. AlreadyCredited is true when
+// ReversalResult is the outcome of a top-up credit. AlreadyCredited is true when
 // the reference key was recorded by an earlier call.
 // seam: billing/topup / 充值记账结果端口
 type TopupResult struct {
 	AvailableMicrocredits int64
 	AlreadyCredited       bool
+}
+
+// ReversalEntry is the idempotent negative ledger landing point a paid top-up
+// reversal calls through. The whole credited amount is reversed; no partial
+// reversal exists. The reference key is "payment_reversal:<orderID>": a repeat
+// call carrying the same body applies nothing a second time and returns the
+// already-reversed result; the same key with a different body (different user,
+// order or amount) is a classified conflict, never a second row. The payment
+// capability owns the refund decision and the reconciliation; billing only owns
+// the fail-closed wallet deduction, its same-transaction audit entry and the
+// ledger row.
+// seam: billing/topup-reversal / 支付充值冲正幂等账本落点（payment 跨域 seam）
+type ReversalEntry struct {
+	UserID       string
+	OrderID      string
+	ReferenceKey string
+	// ActorUserID records the caller the audit entry attributes the reversal
+	// to; it is required, so the audit entry is never anonymous.
+	ActorUserID string
+	// Reason is the required audit reason recorded in the same transaction.
+	Reason string
+	Memo   string
+	// AmountMicrocredits is the positive magnitude deducted back from the
+	// available balance.
+	AmountMicrocredits int64
+}
+
+// ReversalResult is the outcome of a top-up reversal. AlreadyReversed is true
+// when the reference key was recorded by an earlier call.
+// seam: billing/topup-reversal / 充值冲正结果端口
+type ReversalResult struct {
+	AvailableMicrocredits int64
+	AlreadyReversed      bool
+}
+
+// Reverser is the billing public contract used by capability/payment to reverse
+// a credited top-up after its refund, over the contract edge with the billing
+// api ReversalEntry / ReversalResult types directly.
+type Reverser interface {
+	ReverseCredits(ctx context.Context, req ReversalEntry) (ReversalResult, error)
 }
 
 // Thresholds are the two operations clocks and are configurable per capability

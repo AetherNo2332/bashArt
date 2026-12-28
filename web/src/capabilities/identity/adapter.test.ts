@@ -166,6 +166,37 @@ describe('capabilities/identity adapter', () => {
     } satisfies Partial<IdentityError>)
   })
 
+  test('selectAvatarPreset / resetAvatar 走对应端点并返回资料投影', async () => {
+    const profile = {
+      user_id: 'u1',
+      username: 'alice',
+      email: 'alice@example.com',
+      email_verified: true,
+      display_name: 'Alice',
+      role: 'user',
+      status: 'active',
+      avatar_mode: 'preset',
+      avatar_preset: 'cat',
+      avatar_version: 1,
+      created_at: '2026-12-01T00:00:00Z',
+    }
+    const { fetchImpl, calls } = fakeFetch((input) =>
+      input.endsWith('/default') ? jsonResponse(200, { ...profile, avatar_preset: 'person' }) : jsonResponse(200, profile),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const selected = await adapter.selectAvatarPreset('cat')
+    expect(selected).toEqual(profile)
+    expect(calls[0]?.input).toBe('/identity/avatar/preset')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.body).toBe(JSON.stringify({ preset: 'cat' }))
+
+    const reset = await adapter.resetAvatar()
+    expect(reset.avatar_preset).toBe('person')
+    expect(calls[1]?.input).toBe('/identity/avatar/default')
+    expect(calls[1]?.init.method).toBe('POST')
+  })
+
   test('错误 code → 分类 kind 映射，保留 status 与原始 code', async () => {
     const cases: Array<[number, string, IdentityErrorCode]> = [
       [400, 'identity.invalid', 'invalid'],

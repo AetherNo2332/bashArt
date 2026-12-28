@@ -67,6 +67,9 @@ export function OssConfigCard({ ports }: { ports: AccountPorts }) {
       : ''
   const persistedTestedDigest = settings.config?.testedDigest ?? ''
   const history = settings.history
+  // 后台未开放用户自有 S3 兼容存储：禁用 S3 提供方选项并拦截“启用 + S3”保存。
+  const s3Closed = settings.allowUserS3 === false
+  const s3Blocked = s3Closed && draft.enabled && draft.provider === 's3'
 
   const providerLabel = (value: string): string => {
     const match = PROVIDERS.find((option) => option.value === value)
@@ -75,6 +78,7 @@ export function OssConfigCard({ ports }: { ports: AccountPorts }) {
 
   return (
     <SettingsCard title={t('account.oss.title')} description={t('account.oss.description')}>
+      {s3Closed ? <Notice radius="lg" tone="warning">{t('account.oss.s3ClosedHint')}</Notice> : null}
       <div className="grid gap-4 sm:grid-cols-2">
         <FieldRow label={t('account.oss.provider')} htmlFor="account-oss-provider">
           <Select
@@ -84,6 +88,7 @@ export function OssConfigCard({ ports }: { ports: AccountPorts }) {
             options={PROVIDERS.map((option) => ({
               value: option.value,
               label: t(option.labelKey),
+              disabled: option.value === 's3' && s3Closed,
             }))}
             onValueChange={(next) => patch('provider', next)}
           />
@@ -255,7 +260,12 @@ export function OssConfigCard({ ports }: { ports: AccountPorts }) {
       {dirty ? <Notice tone="warning">{t('account.oss.dirtyHint')}</Notice> : null}
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="default" size="sm" disabled={locked || !dirty} onClick={ctrl.save}>
+        <Button
+          variant="default"
+          size="sm"
+          disabled={locked || !dirty || s3Blocked}
+          onClick={ctrl.save}
+        >
           {t('account.oss.save')}
         </Button>
         <Button variant="outline" size="sm" disabled={locked} onClick={ctrl.test}>

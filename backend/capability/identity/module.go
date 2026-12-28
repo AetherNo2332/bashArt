@@ -27,14 +27,12 @@ import (
 // Account constants. They are values, not configuration: a role is one of two
 // strings, a status is "active" or it is not.
 const (
-	roleAdmin    = "admin"
-	roleMember   = "member"
-	roleUser     = "user"
-	statusActive = "active"
+	roleAdmin      = "admin"
+	roleMember     = "member"
+	roleUser       = "user"
+	statusActive   = "active"
 	statusDisabled = "disabled"
-	avatarPreset = "preset"
-	avatarUpload = "upload"
-	userGroup    = "default"
+	userGroup      = "default"
 )
 
 // purposeVerifyEmail mirrors verification/internal.PurposeVerifyEmail. The
@@ -271,7 +269,7 @@ func (m *Module) Register(ctx context.Context, username, email, password, displa
 		Username:     username,
 		Email:        email,
 		DisplayName:  displayNameOf(displayName, username),
-		AvatarMode:   avatarPreset,
+		AvatarMode:   api.AvatarModePreset,
 		Role:         roleAdmin,
 		Status:       statusActive,
 		UserGroup:    userGroup,
@@ -371,7 +369,7 @@ func (m *Module) registerVerified(ctx context.Context, username, email, password
 		Username:     username,
 		Email:        email,
 		DisplayName:  displayNameOf(displayName, username),
-		AvatarMode:   avatarPreset,
+		AvatarMode:   api.AvatarModePreset,
 		Role:         roleAdmin,
 		Status:       statusActive,
 		UserGroup:    userGroup,
@@ -946,8 +944,10 @@ func (m *Module) BeginOAuth(ctx context.Context, request api.OAuthBegin) (api.Au
 }
 
 // CompleteOAuth finishes the flow. A binding is only ever reused, never merged by
-// email: an unlinked provider identity either creates a fresh account or is
-// refused with ErrConflict when the email already belongs to somebody.
+// email: an unlinked provider identity either creates a fresh account (anonymous
+// flow) or, when the flow began from a signed-in session, attaches to that
+// existing account after re-authentication. A subject already bound to another
+// account is refused with ErrConflict: there is no merge, takeover or relink.
 func (m *Module) CompleteOAuth(ctx context.Context, request api.OAuthComplete) (api.Session, error) {
 	result, err := m.federation.Exchange(ctx, oauth.ExchangeRequest{
 		Provider: request.Provider,
@@ -985,18 +985,31 @@ func (m *Module) CompleteOAuth(ctx context.Context, request api.OAuthComplete) (
 		m.recordLoginActivity(ctx, user.ID)
 		return account, nil
 	}
-	created, err := m.createFederatedAccount(ctx, result)
+	if result.ReauthUserID == "" || result.ReauthSessionID == "" {
+		created, err := m.createFederatedAccount(ctx, result)
+		if err != nil {
+			return api.Session{}, err
+		}
+		account, err := m.sessions.Issue(ctx, session.IssueRequest{UserID: created.ID, Snapshot: created})
+		if err != nil {
+			return api.Session{}, err
+		}
+		m.recordEvent(ctx, created.ID, api.ActionOAuthLogin, auditmodel.TargetTypeIdentityUser, created.ID, "OAuth account registered",
+			accountSnapshot(created), &created, withSessionRef(request.Fingerprint, account.ID), "",
+			map[string]string{auditmodel.MetadataMethod: result.Provider, auditmodel.MetadataResult: auditmodel.ResultSuccess})
+		m.recordLoginActivity(ctx, created.ID)
+		return account, nil
+	}
+	bound, err := m.attachFederatedIdentity(ctx, result, request.CurrentPassword, request.Fingerprint)
 	if err != nil {
 		return api.Session{}, err
 	}
-	account, err := m.sessions.Issue(ctx, session.IssueRequest{UserID: created.ID, Snapshot: created})
+	account, err := m.sessions.Issue(ctx, session.IssueRequest{
+		UserID: bound.ID, Snapshot: bound, ReauthenticatedAt: m.deps.Now().UTC(),
+	})
 	if err != nil {
 		return api.Session{}, err
 	}
-	m.recordEvent(ctx, created.ID, api.ActionOAuthLogin, auditmodel.TargetTypeIdentityUser, created.ID, "OAuth account registered",
-		accountSnapshot(created), &created, withSessionRef(request.Fingerprint, account.ID), "",
-		map[string]string{auditmodel.MetadataMethod: result.Provider, auditmodel.MetadataResult: auditmodel.ResultSuccess})
-	m.recordLoginActivity(ctx, created.ID)
 	return account, nil
 }
 
@@ -1072,7 +1085,7 @@ func (m *Module) createFederatedAccount(ctx context.Context, result oauth.Result
 		Username:    federatedUsername(result.Provider, result.Subject, result.Username),
 		Email:       email,
 		DisplayName: displayNameOf(result.DisplayName, result.Username),
-		AvatarMode:  avatarPreset,
+		AvatarMode:  api.AvatarModePreset,
 		Role:        roleUser,
 		Status:      statusActive,
 		UserGroup:   userGroup,
@@ -1122,6 +1135,70 @@ func (m *Module) createFederatedAccount(ctx context.Context, result oauth.Result
 		return api.User{}, fmt.Errorf("%w: identity binding could not be stored", api.ErrUnavailable)
 	}
 	return user, nil
+}
+
+// attachFederatedIdentity is the rebind completion branch: a flow that began
+// from a signed-in session attaches the still-unbound provider identity to
+// that existing account. It never creates a second account, never merges two
+// accounts and never moves a binding off another account.
+//
+// Re-authentication gate (the same rule as the profile credential changes): a
+// password account must present the current password; a passwordless account
+// must hold a session re-authenticated within the profile step-up window.
+//
+// Recoverable-path invariant: attaching a provider identity never removes the
+// account's existing password, email or other provider bindings and never
+// revokes its sessions; this branch only adds, so it cannot orphan an account.
+// A future detach/replace operation must refuse to drop the last login
+// credential (password, email or another provider) until another recoverable
+// credential exists; this branch has no detach path to enforce that on.
+func (m *Module) attachFederatedIdentity(ctx context.Context, result oauth.Result, currentPassword string, fingerprint api.RequestFingerprint) (api.User, error) {
+	account, current, err := m.accountSession(ctx, result.ReauthUserID, result.ReauthSessionID)
+	if err != nil {
+		return api.User{}, err
+	}
+	if err := m.authorizeProfileChange(account, current, currentPassword); err != nil {
+		return api.User{}, err
+	}
+	now := m.deps.Now().UTC()
+	identityID, err := m.deps.NewID()
+	if err != nil {
+		return api.User{}, fmt.Errorf("%w: identity id: %v", api.ErrUnavailable, err)
+	}
+	binding := api.Identity{
+		ID:               identityID,
+		UserID:           account.ID,
+		Provider:         result.Provider,
+		Subject:          result.Subject,
+		ProviderUsername: result.Username,
+		AvatarURL:        result.AvatarURL,
+		CreatedAt:        now,
+		UpdatedAt:        now,
+	}
+	if err := m.deps.Identities.Upsert(ctx, binding); err != nil {
+		// A concurrent winner already bound the subject. Re-read: a binding that
+		// won for another account is an explicit conflict, never a takeover; one
+		// already on this account is idempotent success.
+		existing, found, lookupErr := m.deps.Identities.FindByProvider(ctx, result.Provider, result.Subject)
+		if lookupErr != nil {
+			return api.User{}, fmt.Errorf("%w: identity binding lookup failed", api.ErrUnavailable)
+		}
+		if found {
+			if existing.UserID != account.ID {
+				return api.User{}, fmt.Errorf("%w: provider identity already bound to another account", api.ErrConflict)
+			}
+			return account, nil
+		}
+		if errors.Is(err, api.ErrConflict) {
+			return api.User{}, fmt.Errorf("%w: identity binding changed concurrently", api.ErrConflict)
+		}
+		return api.User{}, fmt.Errorf("%w: identity binding could not be stored", api.ErrUnavailable)
+	}
+	m.recordEvent(ctx, account.ID, api.ActionOAuthBind, auditmodel.TargetTypeIdentityUser, account.ID,
+		"bound "+result.Provider+" identity", accountSnapshot(account), &account,
+		withSessionRef(fingerprint, current.ID), "",
+		map[string]string{auditmodel.MetadataMethod: result.Provider, auditmodel.MetadataResult: auditmodel.ResultSuccess})
+	return account, nil
 }
 
 // PublicAuthUser projects the account's real bound identity. With no binding the
@@ -1231,7 +1308,8 @@ func (m *Module) UpdateAvatar(ctx context.Context, userID string, data []byte) (
 		return api.Profile{}, err
 	}
 	snapshot := user
-	user.AvatarMode = avatarUpload
+	user.AvatarMode = api.AvatarModeUpload
+	user.AvatarPreset = ""
 	user.AvatarVersion++
 	user.UpdatedAt = m.deps.Now().UTC()
 	if _, err := m.deps.Registrar.Update(ctx, user, snapshot, false); err != nil {
@@ -1240,6 +1318,38 @@ func (m *Module) UpdateAvatar(ctx context.Context, userID string, data []byte) (
 	projection := m.project(user)
 	projection.Avatar = normalized
 	return projection, nil
+}
+
+// SelectAvatarPreset switches the account avatar to a built-in preset. The
+// uploaded image leaves the projection; the surface adapter removes the
+// versioned avatar object after the write commits.
+func (m *Module) SelectAvatarPreset(ctx context.Context, userID, preset string) (api.Profile, error) {
+	user, err := m.deps.Directory.UserByID(ctx, strings.TrimSpace(userID))
+	if err != nil {
+		return api.Profile{}, accountReadFailure(err)
+	}
+	preset = strings.TrimSpace(preset)
+	if !api.AvatarPreset(preset).IsKnown() {
+		return api.Profile{}, fmt.Errorf("%w: unknown avatar preset %q", api.ErrInvalid, preset)
+	}
+	snapshot := user
+	user.AvatarMode = api.AvatarModePreset
+	user.AvatarPreset = preset
+	user.AvatarVersion++
+	user.UpdatedAt = m.deps.Now().UTC()
+	if _, err := m.deps.Registrar.Update(ctx, user, snapshot, false); err != nil {
+		return api.Profile{}, classify(api.ErrUnavailable, err)
+	}
+	m.recordEvent(ctx, user.ID, api.ActionAvatarPreset, auditmodel.TargetTypeIdentityUser, user.ID,
+		"avatar preset selected", accountSnapshot(user), &user, api.RequestFingerprint{}, "",
+		map[string]string{auditmodel.MetadataMethod: preset, auditmodel.MetadataResult: auditmodel.ResultSuccess})
+	return m.project(user), nil
+}
+
+// ResetAvatar restores the default preset avatar; it is the default preset
+// selection and clears the uploaded image the same way.
+func (m *Module) ResetAvatar(ctx context.Context, userID string) (api.Profile, error) {
+	return m.SelectAvatarPreset(ctx, userID, string(api.DefaultAvatarPreset))
 }
 
 // Logout revokes every session of the account.

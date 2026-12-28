@@ -37,6 +37,8 @@ const maxJSONBody = 1 << 20
 //	GET  /api/tasks/{id}/provider-query  read-only local provider facts (no upstream request)
 //	POST /api/tasks/{id}/cancel  authorized cancellation, optional {"reason": "..."}
 //	POST /api/tasks/{id}/retry   authorized retry gate (no state mutation)
+//	POST /api/tasks/{id}/recover-media  owner self-service resave of a produced
+//	media that failed to persist (no billing decision, no regeneration)
 const BasePath = "/api/tasks"
 
 // adminTasksPath is the administrator read route. It is mounted by assembly
@@ -79,6 +81,7 @@ type Tasks interface {
 	ProviderQuery(ctx context.Context, principal api.Principal, taskID string) (api.ProviderQuery, error)
 	CancelTask(ctx context.Context, principal api.Principal, taskID, reason string) (api.Handle, error)
 	RetryTask(ctx context.Context, principal api.Principal, taskID string) (api.RetryAuthorization, error)
+	RescueMedia(ctx context.Context, principal api.Principal, taskID string) (api.TaskRescueResult, error)
 }
 
 // Compile-time wiring check: the task capability module is the direct service
@@ -211,6 +214,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.serveCancel(w, r, taskID)
 		case "retry":
 			h.serveRetry(w, r, taskID)
+		case "recover-media":
+			h.serveRescue(w, r, taskID)
 		default:
 			h.routeNotFound(w)
 		}
@@ -592,6 +597,7 @@ func (h *Handler) serveList(w http.ResponseWriter, r *http.Request) {
 		Capability:     values.Get("capability"),
 		LogicalModelID: values.Get("logical_model_id"),
 		Model:          values.Get("model"),
+		Keyword:        values.Get("keyword"),
 		Page:           page,
 		PageSize:       pageSize,
 	})
@@ -726,6 +732,26 @@ func (h *Handler) serveRetry(w http.ResponseWriter, r *http.Request, taskID stri
 	writeJSON(w, http.StatusOK, result)
 }
 
+// serveRescue re-persists the already-produced media for one of the caller's own
+// failed, result-persistence-failed tasks. It takes no body: the salvage source,
+// eligibility and attempt gate all come from the durable task facts.
+func (h *Handler) serveRescue(w http.ResponseWriter, r *http.Request, taskID string) {
+	principal, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, http.MethodPost)
+		return
+	}
+	result, err := h.tasks.RescueMedia(r.Context(), principal, taskID)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 // authenticate resolves the live session caller. The capability principal is
 // built only from that resolved session: OwnerKind is always user and no
 // request field can name or widen the owner.
@@ -835,6 +861,8 @@ func classify(err error) (int, string, string) {
 		return http.StatusConflict, "task.fingerprint_mismatch", "task idempotency key was used with a different request"
 	case errors.Is(err, api.ErrChargeLimitExceeded):
 		return http.StatusConflict, "task.charge_limit_exceeded", "task charge exceeds the authorized limit"
+	case errors.Is(err, api.ErrInsufficientCredits):
+		return http.StatusForbidden, "task.insufficient_credits", "account balance is insufficient"
 	case errors.Is(err, api.ErrActiveTaskLimitExceeded):
 		return http.StatusConflict, "task.active_task_limit_exceeded", "too many tasks are queued or running for this account"
 	case errors.Is(err, api.ErrRetryCapUnavailable):

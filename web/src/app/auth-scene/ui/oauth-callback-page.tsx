@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
+import { Input } from '@/shared/ui/input'
 import { useRefreshIdentitySession } from '../../providers/identity-session'
 import type { AuthPorts } from '../api/ports'
 import { clearOAuthPending, loadOAuthPending } from '../model/oauth-pending'
@@ -19,6 +20,13 @@ interface CallbackError {
   reason: CallbackErrorReason
 }
 
+interface PendingRef {
+  provider: string
+  code: string
+  state: string
+  next: string
+}
+
 export interface OAuthCallbackPageProps {
   ports: AuthPorts
 }
@@ -28,6 +36,9 @@ export interface OAuthCallbackPageProps {
  *
  * 读取会话 pending 并校验一次性 state：缺参 / 无 pending / state 不符 / 完成失败给分类提示，
  * 成功后刷新单一真源并回跳安全 next。不在页面内直连后端；完成经 `ports.completeOAuth`。
+ *
+ * 重绑当前账号时，后端按 401 `unauthenticated` 要求当前密码：页面在失败后收集当前密码并
+ * 带 `currentPassword` 重放完成请求；匿名登录 / 注册流程不下发密码。
  */
 export function OAuthCallbackPage({ ports }: OAuthCallbackPageProps) {
   const t = useT()
@@ -35,7 +46,19 @@ export function OAuthCallbackPage({ ports }: OAuthCallbackPageProps) {
   const [searchParams] = useSearchParams()
   const refreshIdentitySession = useRefreshIdentitySession()
   const [error, setError] = useState<CallbackError | null>(null)
+  const [pendingRef, setPendingRef] = useState<PendingRef | null>(null)
+  const [password, setPassword] = useState('')
+  const [retrying, setRetrying] = useState(false)
   const ranRef = useRef(false)
+
+  const finishSuccess = useCallback(
+    (next: string) => {
+      clearOAuthPending()
+      void refreshIdentitySession()
+      navigate(resolveSafeNext(next), { replace: true })
+    },
+    [navigate, refreshIdentitySession],
+  )
 
   useEffect(() => {
     if (ranRef.current) return
@@ -60,23 +83,38 @@ export function OAuthCallbackPage({ ports }: OAuthCallbackPageProps) {
       return
     }
 
+    const ref: PendingRef = { provider: pending.provider, code, state, next: pending.next }
+    setPendingRef(ref)
     ports
-      .completeOAuth(pending.provider, code, state)
+      .completeOAuth(ref.provider, ref.code, ref.state)
       .then((outcome) => {
         if (outcome.ok) {
-          clearOAuthPending()
-          void refreshIdentitySession()
-          navigate(resolveSafeNext(pending.next), { replace: true })
+          finishSuccess(ref.next)
         } else {
-          clearOAuthPending()
           setError({ kind: outcome.failure.kind, detail: outcome.failure.detail, reason: 'completeFailed' })
         }
       })
       .catch((err: AuthFailure) => {
-        clearOAuthPending()
         setError({ kind: err.kind, detail: err.detail, reason: 'completeFailed' })
       })
-  }, [ports, searchParams, navigate, refreshIdentitySession])
+  }, [ports, searchParams, finishSuccess])
+
+  async function retryWithPassword() {
+    if (!pendingRef || !password.trim() || retrying) return
+    setRetrying(true)
+    const outcome = await ports.completeOAuth(
+      pendingRef.provider,
+      pendingRef.code,
+      pendingRef.state,
+      password,
+    )
+    setRetrying(false)
+    if (outcome.ok) {
+      finishSuccess(pendingRef.next)
+    } else {
+      setError({ kind: outcome.failure.kind, detail: outcome.failure.detail, reason: 'completeFailed' })
+    }
+  }
 
   const structuralError = error !== null && error.reason !== 'completeFailed'
   const scenario = error ? scenarioForFailure(error.kind) : null
@@ -85,6 +123,7 @@ export function OAuthCallbackPage({ ports }: OAuthCallbackPageProps) {
     : scenario
       ? noticeTitleKey(scenario)
       : 'auth.oauth.callbackInvalidTitle'
+  const needsPassword = error?.kind === 'passwordRequired' && pendingRef !== null
 
   return (
     <div className="flex h-dvh flex-col items-center justify-center gap-5 bg-app px-4">
@@ -99,6 +138,28 @@ export function OAuthCallbackPage({ ports }: OAuthCallbackPageProps) {
             title={t(titleKey as Parameters<typeof t>[0])}
             description={structuralError ? t('auth.oauth.callbackInvalidBody') : error.detail}
           />
+          {needsPassword ? (
+            <form
+              className="flex flex-col gap-3"
+              onSubmit={(event) => {
+                event.preventDefault()
+                void retryWithPassword()
+              }}
+            >
+              <Input
+                type="password"
+                aria-label={t('auth.oauth.currentPasswordLabel')}
+                placeholder={t('auth.oauth.currentPasswordPlaceholder')}
+                autoComplete="current-password"
+                value={password}
+                disabled={retrying}
+                onChange={(event) => setPassword(event.target.value)}
+              />
+              <Button type="submit" variant="default" size="md" disabled={retrying || !password.trim()}>
+                {t('auth.oauth.passwordConfirm')}
+              </Button>
+            </form>
+          ) : null}
           <Button type="button" variant="outline" size="md" onClick={() => navigate('/login')}>
             {t('auth.oauth.backToLogin')}
           </Button>

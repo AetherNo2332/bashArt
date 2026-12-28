@@ -1,6 +1,11 @@
 package api
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+
+	billingapi "bashart/backend/capability/billing/api"
+)
 
 // Classified task control-plane failures. Callers branch with errors.Is; no
 // caller parses driver or provider text to decide what happened.
@@ -22,6 +27,12 @@ var (
 	ErrLeaseLost                   = errors.New("task: execution lease was lost")
 	ErrNoTask                      = errors.New("task: no claimable task")
 	ErrBillingUnavailable          = errors.New("task: billing evidence unavailable")
+	// ErrInsufficientCredits wraps the billing insufficient-credit sentinel.
+	// The task capability owns no second same-shaped balance error; errors.Is
+	// still reaches the billing owner through the wrap chain. This is the
+	// account-balance refusal, distinct from ErrChargeLimitExceeded (the
+	// per-task authorized charge ceiling).
+	ErrInsufficientCredits = fmt.Errorf("%w: task cannot cover the reserve", billingapi.ErrInsufficientCredits)
 	ErrInvalidPolicy               = errors.New("task: invalid policy")
 	ErrRevisionConflict            = errors.New("task: policy revision conflict")
 	ErrPolicyStoreUnavailable      = errors.New("task: policy store unavailable")

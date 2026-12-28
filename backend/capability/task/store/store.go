@@ -823,6 +823,63 @@ func (s *S) TaskFactForOrder(ctx context.Context, orderID string) (status string
 	return statusRaw, strings.TrimSpace(media) != "", providerSucceeded, resultPersistenceFailed, true, nil
 }
 
+// LoadRescueFacts reads the owner-scoped rescue eligibility projection. The row
+// must belong to userID; a missing or foreign row answers found=false. The
+// produced resources are read back from the persisted result envelope, the
+// same shape the snapshot read projects.
+func (s *S) LoadRescueFacts(ctx context.Context, userID, taskID string) (api.RescueFacts, bool, error) {
+	rows, err := s.db.Query(ctx, `SELECT status, billing_order_id, target_kind, target_id, consumer_kind,
+ provider_succeeded, result_persist_failed, media_recovery_json, result_json
+ FROM tasks WHERE id = ? AND user_id = ?`, taskID, userID)
+	if err != nil {
+		return api.RescueFacts{}, false, fmt.Errorf("task/store: load rescue facts: %w", err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return api.RescueFacts{}, false, fmt.Errorf("task/store: load rescue facts: %w", err)
+		}
+		return api.RescueFacts{}, false, nil
+	}
+	var facts api.RescueFacts
+	var mediaJSON, resultJSON string
+	if err := rows.Scan(&facts.Status, &facts.OrderID, &facts.TargetKind, &facts.TargetID, &facts.ConsumerKind,
+		&facts.ProviderSucceeded, &facts.ResultPersistFailed, &mediaJSON, &resultJSON); err != nil {
+		return api.RescueFacts{}, false, fmt.Errorf("task/store: scan rescue facts: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return api.RescueFacts{}, false, fmt.Errorf("task/store: load rescue facts: %w", err)
+	}
+	facts.CheckpointJSON = strings.TrimSpace(mediaJSON)
+	if strings.TrimSpace(resultJSON) != "" {
+		var envelope struct {
+			Resources []api.TaskResource `json:"resources"`
+		}
+		if err := json.Unmarshal([]byte(resultJSON), &envelope); err == nil && len(envelope.Resources) > 0 {
+			facts.Resources = envelope.Resources
+		}
+	}
+	if facts.Resources == nil {
+		facts.Resources = []api.TaskResource{}
+	}
+	return facts, true, nil
+}
+
+// SaveRescueCheckpoint persists the manual-attempt gate checkpoint on the
+// owner's own row. The guarded update leaves another owner's row untouched;
+// a zero matched rows answers ErrNotFound.
+func (s *S) SaveRescueCheckpoint(ctx context.Context, userID, taskID, checkpointJSON string, now time.Time) error {
+	affected, err := s.db.Exec(ctx, `UPDATE tasks SET media_recovery_json = ?, updated_at = ?
+ WHERE id = ? AND user_id = ?`, checkpointJSON, sqldb.TimeText(now), taskID, userID)
+	if err != nil {
+		return fmt.Errorf("task/store: save rescue checkpoint: %w", err)
+	}
+	if affected == 0 {
+		return api.ErrNotFound
+	}
+	return nil
+}
+
 // ListInFlightByTarget returns every non-terminal (queued/running) task of
 // one owner for one target, oldest first. It is deliberately not paged: a
 // delete gate must see the complete occupancy set, not a list's first page.
@@ -1018,6 +1075,13 @@ func (s *S) ListTasks(ctx context.Context, userID string, query api.TaskListQuer
 	addFilter("capability", query.Capability)
 	addFilter("logical_model_id", query.LogicalModelID)
 	addFilter("model", query.Model)
+	if keyword := strings.TrimSpace(query.Keyword); keyword != "" {
+		like := "%" + sqldb.EscapeLike(keyword) + "%"
+		where += ` AND (input_json LIKE ? ESCAPE '\' OR model LIKE ? ESCAPE '\' OR logical_model_id LIKE ? ESCAPE '\' OR type LIKE ? ESCAPE '\' OR capability LIKE ? ESCAPE '\' OR operation LIKE ? ESCAPE '\' OR target_id LIKE ? ESCAPE '\' OR business_ref LIKE ? ESCAPE '\')`
+		for range 8 {
+			args = append(args, like)
+		}
+	}
 
 	countRows, err := s.db.Query(ctx, `SELECT COUNT(*) FROM tasks`+where, args...)
 	if err != nil {

@@ -90,7 +90,16 @@ export function createUnavailableAccountPorts(): AccountPorts {
       async changeEmail() {
         return { ok: false, kind: 'unavailable', message: '' }
       },
+      async getAvatarBlob() {
+        return null
+      },
       async updateAvatar() {
+        return null
+      },
+      async selectAvatarPreset() {
+        return null
+      },
+      async resetAvatar() {
         return null
       },
       async beginOAuthRebind() {

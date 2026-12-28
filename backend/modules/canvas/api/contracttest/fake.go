@@ -331,6 +331,43 @@ func (s *MemoryStore) List(ctx context.Context, ownerScope string) ([]api.Canvas
 	return out, nil
 }
 
+// SummariesByIDs 实现 api.Directory：按归属范围与 ID 集合过滤，失配 / 软删 /
+// 跨账号条目不出现在结果中，排序与 List 一致（updated_at desc, id asc）。
+func (s *MemoryStore) SummariesByIDs(ctx context.Context, ownerScope string, canvasIDs []string) ([]api.CanvasSummary, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if ownerScope == "" {
+		return nil, fmt.Errorf("contracttest: ownerScope 不得为空（fail-closed）")
+	}
+	if len(canvasIDs) == 0 {
+		return []api.CanvasSummary{}, nil
+	}
+	want := make(map[string]struct{}, len(canvasIDs))
+	for _, id := range canvasIDs {
+		want[id] = struct{}{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []api.CanvasSummary{}
+	for key, st := range s.canvases {
+		if key.ownerScope != ownerScope || st.deleted {
+			continue
+		}
+		if _, ok := want[key.canvasID]; !ok {
+			continue
+		}
+		out = append(out, summaryOf(st))
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].UpdatedAt != out[j].UpdatedAt {
+			return out[i].UpdatedAt > out[j].UpdatedAt
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
 // Create 实现 api.Directory。
 func (s *MemoryStore) Create(ctx context.Context, ownerScope, canvasID, title, now string) (api.CanvasSummary, error) {
 	if err := ctx.Err(); err != nil {

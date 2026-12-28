@@ -26,6 +26,7 @@ const (
 	EntryTypeOrderReserve       = "order_reserve"
 	EntryTypeOrderSettle        = "order_settle"
 	EntryTypeOrderRefund        = "order_refund"
+	EntryTypePaymentReversal    = api.EntryTypePaymentTopupReversal
 )
 
 // Reference key prefixes. The unique index on reference_key is the capability's
@@ -36,6 +37,7 @@ const (
 	ReferenceReferralCommission = "referral_commission:"
 	ReferenceSignupBonus        = "signup:"
 	ReferenceCheckinBonus       = "checkin:"
+	ReferencePaymentReversal    = "payment_reversal:"
 )
 
 // IncomeEntryType is the aggregate filter value documented in api.
@@ -114,6 +116,8 @@ func Deltas(entryType string, amount int64) (int64, int64, error) {
 	case EntryTypeOrderRefund:
 		available = amount
 		reserved = -amount
+	case EntryTypePaymentReversal:
+		available = -amount
 	default:
 		return 0, 0, Invalid("wallet: unknown ledger entry type %q", entryType)
 	}
@@ -276,9 +280,34 @@ func ValidateBonusCredit(req api.BonusCreditRequest) error {
 	return nil
 }
 
-// ValidateGrantMicrocredits validates a signed grant / dock amount against the
-// pricing facade's shared symmetric bounds. The facade delegates here so it
-// never takes a sibling pricing import; internal may import pricing.
+// ValidateReversalEntry checks one top-up reversal submitted through the
+// billing public contract: a payee, the reversed order, an actor and audit
+// reason, an idempotent reference key bound to the order, and a positive amount.
+// The reversal deducts the whole credited magnitude back; no partial reversal
+// exists, so a zero or negative amount is rejected.
+func ValidateReversalEntry(req api.ReversalEntry) error {
+	switch {
+	case strings.TrimSpace(req.UserID) == "":
+		return Invalid("wallet: reversal user_id is required")
+	case strings.TrimSpace(req.OrderID) == "":
+		return Invalid("wallet: reversal order_id is required")
+	case strings.TrimSpace(req.ReferenceKey) == "":
+		return Invalid("wallet: reversal reference_key is required")
+	case !strings.HasPrefix(req.ReferenceKey, ReferencePaymentReversal):
+		return Invalid("wallet: reversal reference_key must start with %q", ReferencePaymentReversal)
+	case strings.TrimSpace(req.ActorUserID) == "":
+		return Invalid("wallet: reversal actor_user_id is required")
+	case strings.TrimSpace(req.Reason) == "":
+		return Invalid("wallet: reversal reason is required")
+	case req.AmountMicrocredits <= 0:
+		return Invalid("wallet: reversal amount must be positive")
+	}
+	if err := pricing.CheckNonNegativeMicrocredits(req.AmountMicrocredits); err != nil {
+		return Invalid("wallet: reversal amount: %v", err)
+	}
+	return nil
+}
+
 func ValidateGrantMicrocredits(amount int64) error {
 	return pricing.CheckSignedMicrocredits(amount)
 }
@@ -379,6 +408,7 @@ func StoreError(err error) error {
 		api.ErrStoreUnavailable, api.ErrInvalidRequest, api.ErrLimitExceeded,
 		api.ErrNotFound, api.ErrIllegalTransition, api.ErrRefundExceeds,
 		api.ErrInsufficientCredits, api.ErrRedeemCodeExpired,
+		api.ErrReferenceKeyConflict,
 	} {
 		if errors.Is(err, sentinel) {
 			return err

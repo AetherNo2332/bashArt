@@ -164,5 +164,9 @@ func (b billingBackoff) Clear(ctx context.Context, key string) error {
 // between the two capabilities.
 var _ paymentapi.Creditor = (*billing.Module)(nil)
 
+// The billing module also satisfies payment's Reverser seam: a refunded
+// credits order lands the idempotent negative ledger row on the billing wallet.
+var _ paymentapi.Reverser = (*billing.Module)(nil)
+
 // noEvidence reports no task/media evidence for any order.
 func noEvidence(context.Context, []string) ([]billingapi.Incident, error) { return nil, nil }

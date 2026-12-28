@@ -677,6 +677,7 @@ describe('capabilities/assets PR#40 资源列表 / 回收站 / 文件夹 / scope
           created_at: '2026-12-20T00:00:00Z',
         },
       ],
+      allow_user_s3: true,
     }
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { settings: view }))
     const adapter = makeAdapter(fetchImpl)

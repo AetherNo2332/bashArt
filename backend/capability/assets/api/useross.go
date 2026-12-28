@@ -57,6 +57,12 @@ type UserOSSVersionMeta struct {
 type UserOSSSettingsView struct {
 	Config  *UserOSSConfig        `json:"config"`
 	History []UserOSSVersionMeta `json:"history"`
+	// AllowUserS3 reports whether the platform permits users to bind their own
+	// S3-compatible placement. It is a read-only platform gate, not part of the
+	// masked config: an absent or failing lookup projects closed (false) so the
+	// S3 option is never released on an uncertain read. No credential or other
+	// sensitive platform configuration travels with this boolean.
+	AllowUserS3 bool `json:"allow_user_s3"`
 }
 
 // SaveUserOSSRequest is the user OSS save body. AccessKeyID/SecretAccessKey are

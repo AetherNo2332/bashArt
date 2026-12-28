@@ -93,7 +93,7 @@ func (m *Module) Create(ctx context.Context, actorID string, req api.AdminUserCr
 		Email:        email,
 		Phone:        strings.TrimSpace(req.Phone),
 		DisplayName:  displayNameOf(req.DisplayName, username),
-		AvatarMode:   avatarPreset,
+		AvatarMode:   api.AvatarModePreset,
 		Role:         role,
 		Status:       status,
 		UserGroup:    group,

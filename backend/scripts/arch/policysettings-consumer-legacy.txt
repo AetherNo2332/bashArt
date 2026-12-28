@@ -20,8 +20,10 @@ type PlatformStorageConfigInput  # owner: assets/infra; batch: B3
 type PlatformStorageRuntime      # owner: assets/infra; batch: B3
 type ProviderCredentials         # owner: assets/infra; batch: B3
 type PublicAppearance            # owner: policysettings (site_appearance projection); review: B3
+type AppearanceUpdateAnnouncement # owner: policysettings (site_appearance updates sub-structure); review: B3
+type AppearanceUpdateRelease      # owner: policysettings (site_appearance updates sub-structure); review: B3
+type AppearanceUpdateBlock        # owner: policysettings (site_appearance updates sub-structure); review: B3
 type RowRemover                  # owner: policysettings (appearance reset axis persistence port); review: B3
-type RegistrationPolicy          # owner: identity; batch: B3
 const KeyAutoRefundEnabled           # owner: billing; batch: B3
 const KeyEmailDomainWhitelist        # owner: mail; batch: B3
 const KeyAllowUserS3                 # owner: assets; batch: B3
@@ -32,16 +34,8 @@ const KeyWorkbenchVideoEnabled       # owner: workbench; batch: B3
 const KeyFeatureAvailability         # owner: policysettings (retained)
 const KeyDrawingEngine               # owner: policysettings (retained)
 const KeyResponseInterception        # owner: policysettings (retained)
-const KeyRequireEmailOnRegister      # owner: identity; batch: B3
-const KeyVerificationCodeEnabled     # owner: identity; batch: B3
-const KeyLoginMode                   # owner: identity; batch: B3
-const KeyAgreementTitle              # owner: identity; batch: B3
-const KeyAgreementContent            # owner: identity; batch: B3
-const KeyLinuxDOEnabled              # owner: identity; batch: B3
 const KeyLinuxDOConfig               # owner: identity; batch: B3
 const KeySiteAppearance              # owner: policysettings (retained)
-const LoginModeModal                 # owner: identity; batch: B3
-const LoginModePage                  # owner: identity; batch: B3
 const DriverLocal                    # owner: assets/infra; batch: B3
 const DriverAliyun                   # owner: assets/infra; batch: B3
 const DriverTencent                  # owner: assets/infra; batch: B3
@@ -55,6 +49,3 @@ const PresetR2                       # owner: assets/infra; batch: B3
 const PresetB2                       # owner: assets/infra; batch: B3
 const PresetRustFS                   # owner: assets/infra; batch: B3
 const PresetCustom                   # owner: assets/infra; batch: B3
-const StorageProbeOK                 # owner: assets/infra; batch: B3
-const StorageProbeReadBackMismatch   # owner: assets/infra; batch: B3
-const StorageProbeSkipped            # owner: assets/infra; batch: B3

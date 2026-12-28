@@ -42,6 +42,7 @@ const messages = {
   'app.account.guest': '访客',
   'app.account.wallet': '钱包',
   'app.account.referral': '推广中心',
+  'app.changelog.title': '更新日志',
   'app.loading.boot': '正在打开创作空间',
   'app.loading.slow': '加载较慢，仍在继续…',
   'app.loading.offline': '网络连接中断，请检查连接。',
@@ -70,6 +71,10 @@ const messages = {
   'app.notFound.title': '页面不存在',
   'app.notFound.body': '该地址没有对应页面。',
   'app.notFound.back': '返回首页',
+  'app.storage.meterUsage': '已用 {used} / {granted}',
+  'app.storage.overLimit': '已超容量',
+  'app.storage.graceExpired': '宽限期已结束',
+  'app.storage.readOnly': '只读',
 } as const;
 
 export default messages;

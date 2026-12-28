@@ -142,6 +142,12 @@ export function useOssSettings(ports: AccountPorts): OssSettingsController {
 
   const save = useCallback(() => {
     if (saving || probing) return
+    // fail-closed：后台未开放用户自有 S3 时，拦截“启用 + S3 提供方”的保存草稿。
+    const s3Blocked = settings?.allowUserS3 === false && draft.enabled && draft.provider === 's3'
+    if (s3Blocked) {
+      setNotice({ tone: 'warning', messageKey: 'account.oss.notice.s3NotAllowed' })
+      return
+    }
     setSaving(true)
     setNotice(null)
     void (async () => {
@@ -167,7 +173,7 @@ export function useOssSettings(ports: AccountPorts): OssSettingsController {
         detail: result.message,
       })
     })()
-  }, [draft, ports, probing, saving, load])
+  }, [draft, ports, probing, saving, load, settings])
 
   const test = useCallback(() => {
     if (saving || probing) return

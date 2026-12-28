@@ -20,6 +20,9 @@
 // ---------------------------------------------------------------------------
 
 import type {
+  AppearanceUpdateAnnouncement as AppearanceUpdatesWireGen,
+  AppearanceUpdateBlock as AppearanceUpdateBlockWireGen,
+  AppearanceUpdateRelease as AppearanceUpdateReleaseWireGen,
   MaskedPlatformStorageConfig as MaskedStorageWireGen,
   PlatformStorageConfigInput as StorageInputWireGen,
   PublicAppearance as PublicAppearanceWireGen,
@@ -66,6 +69,71 @@ export interface PolicySettingStored {
   revision: number
 }
 
+/** 版本更新块类型闭词表（服务端校验；wire 仍为普通字符串，不在生成物注册枚举组）。 */
+export const APPEARANCE_UPDATE_BLOCK_TYPES = ['text', 'image', 'video'] as const
+export type AppearanceUpdateBlockType = (typeof APPEARANCE_UPDATE_BLOCK_TYPES)[number]
+
+/** 版本更新块布局闭词表（空值按 full 读侧回落）。 */
+export const APPEARANCE_UPDATE_LAYOUTS = ['full', 'half'] as const
+export type AppearanceUpdateLayout = (typeof APPEARANCE_UPDATE_LAYOUTS)[number]
+
+/** 承载正文文本的块类型闭集；其余块类型（image / video）承载媒体 URL。 */
+export const APPEARANCE_UPDATE_TEXT_TYPES: readonly AppearanceUpdateBlockType[] = ['text']
+
+/**
+ * 判断块类型是否承载正文文本；其余类型承载媒体 URL。
+ * 口径与后端 `validateAppearanceUpdates`（module.go）一致，分类描述归能力包，前端不二次判断类型。
+ */
+export function isAppearanceTextBlockType(type: string): boolean {
+  return (APPEARANCE_UPDATE_TEXT_TYPES as readonly string[]).includes(type)
+}
+
+/** 一条版本更新块（前端 camelCase 投影）。 */
+export interface AppearanceUpdateBlock {
+  id: string
+  type: string
+  text: string
+  mediaUrl: string
+  caption: string
+  layout: string
+}
+
+/** 一个版本发布（前端 camelCase 投影；`blocks` 数组顺序即展示顺序）。 */
+export interface AppearanceUpdateRelease {
+  id: string
+  version: string
+  title: string
+  date: string
+  blocks: AppearanceUpdateBlock[]
+}
+
+/**
+ * 站点外观内的版本更新公告子结构（前端 camelCase 投影）。
+ *
+ * 无已读标记 / 级别 / 置顶 / 发布时间戳；排序由 `releases` / `blocks` 数组顺序承载。
+ * 未配置时 `enabled=false`、`currentVersion=''`、`releases=[]`。
+ */
+export interface AppearanceUpdates {
+  enabled: boolean
+  currentVersion: string
+  releases: AppearanceUpdateRelease[]
+}
+
+/** 安全空更新公告：失败 / 缺行时 fail-closed 隐藏全部版本块。 */
+export const EMPTY_APPEARANCE_UPDATES: AppearanceUpdates = {
+  enabled: false,
+  currentVersion: '',
+  releases: [],
+}
+
+/**
+ * 公开端可展示的发布条目：仅当公告开启时按 `releases` 数组顺序返回。
+ * 不做已读 / 未读、置顶或级别排序；顺序即展示顺序。
+ */
+export function publicChangelogReleases(appearance: PublicAppearance): AppearanceUpdateRelease[] {
+  return appearance.updates.enabled ? appearance.updates.releases : []
+}
+
 /**
  * 公开外观投影（DTO，前端 camelCase）。
  *
@@ -89,6 +157,7 @@ export interface PublicAppearance {
   icpEnabled: boolean
   icpNumber: string
   purchaseLink: string
+  updates: AppearanceUpdates
 }
 
 /** 公开特性开关投影（与后端 `policy.PublicFeatures` 字段一一对应）。 */

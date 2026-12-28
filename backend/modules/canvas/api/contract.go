@@ -98,6 +98,9 @@ type Lifecycle interface {
 	Create(ctx context.Context, p Principal, title string) (CanvasCreated, error)
 	Rename(ctx context.Context, p Principal, canvasID, title string) (CanvasSummary, error)
 	Delete(ctx context.Context, p Principal, canvasID string) error
+	// SummariesByIDs 按 ID 批量取当前账号下未软删画布摘要；失配 / 越权 / 已软删的
+	// ID 不出现在结果中，避免存在性侧信道。
+	SummariesByIDs(ctx context.Context, p Principal, canvasIDs []string) ([]CanvasSummary, error)
 }
 
 // ResourceReferenceCheck 是删除仲裁用的只读引用投影：某条存储资源是否仍被

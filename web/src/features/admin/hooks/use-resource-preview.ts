@@ -21,13 +21,15 @@ export function useResourcePreview(ports: AdminPorts) {
   const [preview, setPreview] = useState<ResourcePreview | null>(null)
 
   const open = useCallback(
-    async (row: { id?: unknown; kind?: unknown }): Promise<boolean> => {
+    async (row: { id?: unknown; kind?: unknown; objectKey?: unknown }): Promise<boolean> => {
       const blob = await ports.readStorageResourceFile(String(row.id))
       if (blob === null) return false
       const url = device.download.createObjectUrl(blob)
+      const objectKey = typeof row.objectKey === 'string' ? row.objectKey : ''
+      const filename = objectKey.split('/').filter(Boolean).at(-1) ?? String(row.id)
       setPreview((current) => {
         if (current) device.download.revokeObjectUrl(current.url)
-        return { id: String(row.id), kind: String(row.kind), url, filename: String(row.id) }
+        return { id: String(row.id), kind: String(row.kind), url, filename }
       })
       return true
     },

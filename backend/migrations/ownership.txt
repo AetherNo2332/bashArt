@@ -85,6 +85,7 @@ workbench_submissions workbench
 project_projects project
 project_folders project
 project_asset_links project
+project_canvas_links project
 project_events project
 project_write_claims project
 project_delete_claims project

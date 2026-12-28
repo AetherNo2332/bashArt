@@ -289,6 +289,23 @@ func (a avatarStore) Load(ctx context.Context, userID string) ([]byte, bool, err
 	return body, true, nil
 }
 
+// Delete removes the stored avatar object for one user versioned by the
+// profile version. A missing object is the already-deleted normal state: the
+// delete is idempotent. Any other object-store failure propagates so the
+// surface can report avatar storage as unavailable.
+func (a avatarStore) Delete(ctx context.Context, userID string, version int64) error {
+	if a.objects == nil {
+		return errclass.NewError(errclass.ClassUnavailable, "assembly.identity.avatar", "no object store wired")
+	}
+	if err := a.objects.Delete(ctx, avatarKey(userID, version)); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
 // sessionUserID is the cross-capability adapter for the assets write guard: the
 // caller is always the account the identity module resolved, never a request field.
 func sessionUserID(auth *identity.Module) func(r *http.Request) (string, bool) {

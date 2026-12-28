@@ -52,6 +52,29 @@ export interface MaskedPlatformStorageConfig {
   updated_at?: string
 }
 
+export interface AppearanceUpdateBlock {
+  id?: string
+  type?: string
+  text?: string
+  media_url?: string
+  caption?: string
+  layout?: string
+}
+
+export interface AppearanceUpdateRelease {
+  id?: string
+  version?: string
+  title?: string
+  date?: string
+  blocks?: AppearanceUpdateBlock[]
+}
+
+export interface AppearanceUpdateAnnouncement {
+  enabled: boolean
+  current_version?: string
+  releases?: AppearanceUpdateRelease[]
+}
+
 export interface PublicAppearance {
   brand_name?: string
   login_title?: string
@@ -68,6 +91,7 @@ export interface PublicAppearance {
   icp_enabled: boolean
   icp_number?: string
   purchase_link?: string
+  updates?: AppearanceUpdateAnnouncement
 }
 
 export interface KeyDescriptor {

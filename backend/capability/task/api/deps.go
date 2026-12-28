@@ -153,6 +153,15 @@ type Store interface {
 	ListTaskLogs(ctx context.Context, taskID string, query TaskLogQuery) (TaskLogPage, error)
 	LoadRetry(ctx context.Context, userID, taskID string) (maxCharge int64, maxChargeSet, mediaRecovery bool, billingOrderID string, found bool, err error)
 	TaskFactForOrder(ctx context.Context, orderID string) (status string, mediaRestored, providerSucceeded, resultPersistenceFailed, found bool, err error)
+	// LoadRescueFacts reads the owner-scoped rescue eligibility projection: the
+	// terminal status, billing order id, target identity, the provider-succeeded
+	// / result-persistence-failed evidence, the persisted manual-attempt
+	// checkpoint and the registered produced resources. found is false when no
+	// row belongs to this owner.
+	LoadRescueFacts(ctx context.Context, userID, taskID string) (RescueFacts, bool, error)
+	// SaveRescueCheckpoint persists the manual-attempt gate checkpoint on the
+	// owner's own task row. The guarded update never touches another owner's row.
+	SaveRescueCheckpoint(ctx context.Context, userID, taskID, checkpointJSON string, now time.Time) error
 	// Durable terminal-result delivery: a terminal write enqueues the task in
 	// the same transaction; dispatchers claim due rows with a lease, then mark
 	// them delivered or record a retryable failure.

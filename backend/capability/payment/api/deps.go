@@ -241,6 +241,16 @@ type Creditor interface {
 	CreditTopup(ctx context.Context, credit billingapi.TopupEntry) (billingapi.TopupResult, error)
 }
 
+// Reverser is the idempotent top-up reversal landing point owned by billing.
+// Payment calls it through the contract edge: the port passes the billing api
+// ReversalEntry and ReversalResult types directly, no payment-owned mirror DTO.
+// A repeat call with the same ReferenceKey returns the already-reversed result
+// and never writes a second row, so a resume retry or a reconciliation repair
+// cannot deduct the balance twice.
+type Reverser interface {
+	ReverseCredits(ctx context.Context, entry billingapi.ReversalEntry) (billingapi.ReversalResult, error)
+}
+
 // CommissionSink records the affiliate commission after a paid credits order.
 // It is injected by assembly, which adapts this port onto the affiliate
 // capability (commission rule and idempotency stay in affiliate). The port
@@ -276,11 +286,15 @@ type StorageGrantReclaimer interface {
 // narrow ports plus the injected pure functions and provider name. There is
 // no option bag and no post-construction injection.
 type Deps struct {
-	Payments    Payments
-	Shop        ShopProduct
-	Gateway     Gateway
-	Patrol      Patrol
-	Creditor    Creditor
+	Payments Payments
+	Shop     ShopProduct
+	Gateway  Gateway
+	Patrol   Patrol
+	Creditor Creditor
+	// Reverser is the top-up reversal ledger seam. It is optional like the
+	// reclaim seam: a nil port makes credits orders refuse their refund at the
+	// use site fail-closed instead of deducting a balance nobody reverses.
+	Reverser    Reverser
 	Commissions CommissionSink
 	// StorageGrant is the storage-capacity ledger seam. It is optional: a nil
 	// port means storage products stay refused at checkout; the order completion

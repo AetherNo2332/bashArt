@@ -68,6 +68,7 @@ func wirePayment(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID 
 		Gateway:               routing,
 		Patrol:                store,
 		Creditor:              billingModule,
+		Reverser:              billingModule,
 		Commissions:           affiliateCommissionSink{module: affiliateModule},
 		StorageGrant:          paymentStorageGrant{quota: quotaModule},
 		StorageGrantReclaimer: paymentStorageGrant{quota: quotaModule},

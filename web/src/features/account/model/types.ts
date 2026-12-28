@@ -33,6 +33,10 @@ export interface AccountProfile {
   email: string
   emailVerified: boolean
   avatarUrl: string | null
+  /** 头像模式：`preset` 预设 / `upload` 上传图；空串表示后端未声明。 */
+  avatarMode: string
+  /** 当前预设标识（`avatarMode=preset` 时有效）；空串表示未选预设。 */
+  avatarPreset: string
   /** 第三方登录提供方标识（如 oauth provider），未绑定为 null。 */
   oauthProvider: string | null
 }
@@ -175,6 +179,8 @@ export interface AccountUserOSSVersionMeta {
 export interface AccountUserOSSSettings {
   config: AccountUserOSSConfig | null
   history: AccountUserOSSVersionMeta[]
+  /** 后台是否开放用户自有 S3 兼容存储；关闭时 S3 选项禁用、保存拦截。 */
+  allowUserS3: boolean
 }
 
 /** 保存用户 OSS 草稿；凭证成对留空保留既有密封凭证。 */

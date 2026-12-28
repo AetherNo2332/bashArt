@@ -91,6 +91,9 @@ func TestPolicysettingsContractsMappingShapes(t *testing.T) {
 		"export interface PolicysettingsSnapshot {",
 		"export interface KeyDescriptor {",
 		"export interface PublicAppearance {",
+		"export interface AppearanceUpdateAnnouncement {",
+		"export interface AppearanceUpdateRelease {",
+		"export interface AppearanceUpdateBlock {",
 		"export interface MaskedPlatformStorageConfig {",
 		"export interface PlatformStorageConfigInput {",
 	} {

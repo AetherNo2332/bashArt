@@ -9,40 +9,12 @@ import type {
 } from './types'
 
 /**
- * 关键词本地匹配（显式降级：后端任务列表没有 keyword 查询参数）。
- * 只对当前已加载页的任务做大小写不敏感包含匹配，命中真实读面字段与派生标题，
- * 不声称服务端检索，也不改变服务端总数。
+ * 条件筛选（画布 / 类别 / 模型均为后端已支持的精确筛选；关键词由服务端检索，不在页内过滤）。
  */
-export function matchesKeyword(task: TaskItem, keyword: string): boolean {
-  const query = keyword.trim().toLowerCase()
-  if (query === '') return true
-  const haystack = [
-    task.title,
-    task.operation ?? '',
-    task.businessRef ?? '',
-    task.type,
-    task.capability,
-    task.consumerKind,
-    task.targetKind,
-    task.targetId,
-    task.modelId,
-    task.modelKey,
-    task.modelName,
-    task.canvasId,
-    task.canvasName,
-    task.prompt,
-    task.id,
-  ]
-    .join(' ')
-    .toLowerCase()
-  return haystack.includes(query)
-}
-
 export function matchesFilter(task: TaskItem, filters: TaskFilters): boolean {
   if (filters.canvasId !== null && task.canvasId !== filters.canvasId) return false
   if (filters.kind !== null && task.kind !== filters.kind) return false
   if (filters.modelId !== null && task.modelId !== filters.modelId) return false
-  if (!matchesKeyword(task, filters.keyword)) return false
   return true
 }
 

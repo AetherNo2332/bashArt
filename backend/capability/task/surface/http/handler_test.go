@@ -40,6 +40,10 @@ type fakeTasks struct {
 	retryID          string
 	retryAuth        api.RetryAuthorization
 	retryErr         error
+	rescueCalls      int
+	rescueID         string
+	rescueResult     api.TaskRescueResult
+	rescueErr        error
 	adminCalls       int
 	adminUserID      string
 	adminQuery       api.AdminTaskQuery
@@ -97,6 +101,13 @@ func (f *fakeTasks) RetryTask(_ context.Context, principal api.Principal, taskID
 	return f.retryAuth, f.retryErr
 }
 
+func (f *fakeTasks) RescueMedia(_ context.Context, principal api.Principal, taskID string) (api.TaskRescueResult, error) {
+	f.rescueCalls++
+	f.lastCaller = principal
+	f.rescueID = taskID
+	return f.rescueResult, f.rescueErr
+}
+
 func (f *fakeTasks) AdminUserTasks(_ context.Context, userID string, query api.AdminTaskQuery) (api.TaskListPage, error) {
 	f.adminCalls++
 	f.adminUserID = userID
@@ -116,7 +127,7 @@ func (f *fakeTasks) QueuedTasks(_ context.Context, query api.AdminQueueQuery) (a
 }
 
 func (f *fakeTasks) calls() int {
-	return f.listCalls + f.snapshotCall + f.logsCalls + f.providerCalls + f.cancelCalls + f.retryCalls + f.adminCalls
+	return f.listCalls + f.snapshotCall + f.logsCalls + f.providerCalls + f.cancelCalls + f.retryCalls + f.rescueCalls + f.adminCalls
 }
 
 func newTestHandler(t *testing.T, fake *fakeTasks, caller string) *Handler {
@@ -243,7 +254,7 @@ func TestListRouteForwardsSessionAndFilters(t *testing.T) {
 	}}
 	handler := newTestHandler(t, fake, "user-1")
 	rec := serve(handler, http.MethodGet,
-		"/api/tasks?status=failed&canvas_id=canvas-1&target_kind=canvas&target_id=canvas-1&consumer_kind=canvas&type=canvas_image&capability=image&logical_model_id=model-1&model=mock-image&page=2&page_size=5&user_id=user-2&owner_kind=admin", "")
+		"/api/tasks?status=failed&canvas_id=canvas-1&target_kind=canvas&target_id=canvas-1&consumer_kind=canvas&type=canvas_image&capability=image&logical_model_id=model-1&model=mock-image&keyword=mock-image&page=2&page_size=5&user_id=user-2&owner_kind=admin", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
 	}
@@ -260,7 +271,7 @@ func TestListRouteForwardsSessionAndFilters(t *testing.T) {
 	want := api.TaskListQuery{
 		Status: "failed", CanvasID: "canvas-1", TargetKind: "canvas", TargetID: "canvas-1",
 		ConsumerKind: "canvas", Type: "canvas_image", Capability: "image",
-		LogicalModelID: "model-1", Model: "mock-image", Page: 2, PageSize: 5,
+		LogicalModelID: "model-1", Model: "mock-image", Keyword: "mock-image", Page: 2, PageSize: 5,
 	}
 	if fake.lastQuery != want {
 		t.Fatalf("query = %+v, want %+v", fake.lastQuery, want)
@@ -561,6 +572,7 @@ func TestCancelRouteErrorClassification(t *testing.T) {
 		{api.ErrRetryCapUnavailable, http.StatusConflict, "task.retry_cap_unavailable"},
 		{api.ErrMediaRecoveryRefunded, http.StatusConflict, "task.media_recovery_refunded"},
 		{api.ErrChargeLimitExceeded, http.StatusConflict, "task.charge_limit_exceeded"},
+		{api.ErrInsufficientCredits, http.StatusForbidden, "task.insufficient_credits"},
 		{errors.New("boom"), http.StatusInternalServerError, "task.internal"},
 	}
 	for _, tc := range cases {
@@ -626,6 +638,7 @@ func TestRetryRouteErrorClassificationAndMethod(t *testing.T) {
 		{api.ErrRetryCapUnavailable, http.StatusConflict, "task.retry_cap_unavailable"},
 		{api.ErrMediaRecoveryRefunded, http.StatusConflict, "task.media_recovery_refunded"},
 		{api.ErrChargeLimitExceeded, http.StatusConflict, "task.charge_limit_exceeded"},
+		{api.ErrInsufficientCredits, http.StatusForbidden, "task.insufficient_credits"},
 		{api.ErrBillingUnavailable, http.StatusServiceUnavailable, "task.billing_unavailable"},
 		{errors.New("boom"), http.StatusInternalServerError, "task.internal"},
 	}
@@ -647,6 +660,64 @@ func TestRetryRouteErrorClassificationAndMethod(t *testing.T) {
 	rec := serve(newTestHandler(t, fake, "user-1"), http.MethodGet, "/api/tasks/task-1/retry", "")
 	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "POST" || fake.calls() != 0 {
 		t.Fatalf("retry GET status=%d allow=%q calls=%d", rec.Code, rec.Header().Get("Allow"), fake.calls())
+	}
+	if env := decodeError(t, rec); env.Code != "task.method" {
+		t.Fatalf("code = %q", env.Code)
+	}
+}
+
+func TestRescueRouteForwardsAndReturnsResult(t *testing.T) {
+	fake := &fakeTasks{rescueResult: api.TaskRescueResult{
+		TaskID: "task-1", Status: "recovered", Resource: &api.TaskResource{ID: "asset-1", Kind: "image"},
+	}}
+	rec := serve(newTestHandler(t, fake, "user-1"), http.MethodPost, "/api/tasks/task-1/recover-media", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if fake.rescueCalls != 1 || fake.rescueID != "task-1" || fake.lastCaller.UserID != "user-1" || fake.lastCaller.OwnerKind != "user" {
+		t.Fatalf("rescue call = calls %d id %q principal %+v", fake.rescueCalls, fake.rescueID, fake.lastCaller)
+	}
+	var result api.TaskRescueResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+		t.Fatalf("response JSON: %v", err)
+	}
+	if result.TaskID != "task-1" || result.Status != "recovered" || result.Resource == nil || result.Resource.ID != "asset-1" {
+		t.Fatalf("rescue result = %+v", result)
+	}
+}
+
+func TestRescueRouteErrorClassificationAndMethod(t *testing.T) {
+	cases := []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{api.ErrInvalid, http.StatusBadRequest, "task.invalid"},
+		{api.ErrDenied, http.StatusForbidden, "task.forbidden"},
+		{api.ErrNotFound, http.StatusNotFound, "task.not_found"},
+		{api.ErrConflict, http.StatusConflict, "task.conflict"},
+		{api.ErrMediaRecoveryRefunded, http.StatusConflict, "task.media_recovery_refunded"},
+		{api.ErrRecoveryStateConflict, http.StatusConflict, "task.recovery_state_conflict"},
+		{errors.New("boom"), http.StatusInternalServerError, "task.internal"},
+	}
+	for _, tc := range cases {
+		fake := &fakeTasks{rescueErr: tc.err}
+		rec := serve(newTestHandler(t, fake, "user-1"), http.MethodPost, "/api/tasks/task-1/recover-media", "")
+		if rec.Code != tc.status {
+			t.Fatalf("err %v status = %d, want %d", tc.err, rec.Code, tc.status)
+		}
+		env := decodeError(t, rec)
+		if env.Code != tc.code {
+			t.Fatalf("err %v code = %q, want %q", tc.err, env.Code, tc.code)
+		}
+		if strings.Contains(env.Message, "boom") {
+			t.Fatalf("internal error text leaked: %q", env.Message)
+		}
+	}
+	fake := &fakeTasks{}
+	rec := serve(newTestHandler(t, fake, "user-1"), http.MethodGet, "/api/tasks/task-1/recover-media", "")
+	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "POST" || fake.calls() != 0 {
+		t.Fatalf("rescue GET status=%d allow=%q calls=%d", rec.Code, rec.Header().Get("Allow"), fake.calls())
 	}
 	if env := decodeError(t, rec); env.Code != "task.method" {
 		t.Fatalf("code = %q", env.Code)

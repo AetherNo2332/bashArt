@@ -277,4 +277,41 @@ describe('PlatformStoragePane 交互', () => {
       await view.cleanup()
     }
   })
+
+  test('C3：按驱动条件显隐字段，页脚展示保存时间与更新人', async () => {
+    const zh = await loadMessages()
+    const volcConfig: AdminPlatformStorageConfig = {
+      ...CONFIG,
+      driver: 'volcengine',
+      endpoint: 'https://tos-cn-beijing.example.com',
+      updatedAt: '2026-12-27T10:00:00Z',
+      updatedBy: 'admin@example.com',
+    }
+    const view = await mount({ config: volcConfig })
+    try {
+      // volcengine 不落 session token：令牌字段不渲染；保存时间 / 更新人在页脚可见。
+      expect(view.inputById('ps-session-token')).toBeNull()
+      expect(win.document.body.textContent).toContain('admin@example.com')
+    } finally {
+      await view.cleanup()
+    }
+
+    const localConfig: AdminPlatformStorageConfig = {
+      ...CONFIG,
+      driver: 'local',
+      endpoint: '',
+      bucket: '',
+      region: '',
+    }
+    const local = await mount({ config: localConfig })
+    try {
+      // local 不渲染远端位置与凭据字段；公开访问地址必填错误就近标注；未保存配置落占位文案。
+      expect(local.inputById('ps-bucket')).toBeNull()
+      expect(local.inputById('ps-access-key-id')).toBeNull()
+      expect(local.errorById('ps-public-url-error')).toBe(zh['admin.platformStorage.error.empty'])
+      expect(win.document.body.textContent).toContain(zh['admin.platformStorage.notSaved'])
+    } finally {
+      await local.cleanup()
+    }
+  })
 })

@@ -225,7 +225,7 @@ func (a *taskBillingAdapter) Reserve(ctx context.Context, request taskapi.OrderR
 	order, err := a.billing.Reserve(ctx, req)
 	if err != nil {
 		if errors.Is(err, billingapi.ErrInsufficientCredits) {
-			return "", wrote, fmt.Errorf("%w: %w", taskapi.ErrChargeLimitExceeded, err)
+			return "", wrote, fmt.Errorf("%w: %w", taskapi.ErrInsufficientCredits, err)
 		}
 		return "", wrote, fmt.Errorf("%w: %w", taskapi.ErrBillingUnavailable, err)
 	}
@@ -255,7 +255,7 @@ func (a *taskBillingAdapter) Settle(ctx context.Context, orderID string, usage t
 		Quantity:             usage.Quantity,
 	}); err != nil {
 		if errors.Is(err, billingapi.ErrInsufficientCredits) {
-			return fmt.Errorf("%w: %w", taskapi.ErrChargeLimitExceeded, err)
+			return fmt.Errorf("%w: %w", taskapi.ErrInsufficientCredits, err)
 		}
 		return fmt.Errorf("%w: %w", taskapi.ErrBillingUnavailable, err)
 	}
@@ -327,10 +327,7 @@ func (a *taskSalvage) Salvage(ctx context.Context, req taskapi.TaskSalvageReques
 	if err != nil {
 		return taskapi.SalvageResult{}, err
 	}
-	return taskapi.SalvageResult{
-		Resource: taskapi.TaskResource{ID: result.Resource.ID, Kind: result.Resource.Kind},
-		Existing: result.Existing,
-	}, nil
+	return result, nil
 }
 
 // taskWake publishes the best-effort worker wake hint through the shared KV.

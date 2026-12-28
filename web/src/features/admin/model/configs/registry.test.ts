@@ -320,6 +320,22 @@ describe('admin 配置对象注册表', () => {
     ])
   })
 
+  test('referral 佣金表列对齐行投影七字段（推广人 / 被推广人 / 订单积分 / 倍率 / 金额 / 充值金额 / 时间）', () => {
+    const config = configById('referral')
+    expect(config).toBeDefined()
+    expect(config?.port).toBe('listAffiliateCommissions')
+    expect(config?.columns?.map((column) => column.key)).toEqual([
+      'referrerName',
+      'referredName',
+      'orderCredits',
+      'rate',
+      'amount',
+      'rechargeCents',
+      'time',
+    ])
+    expect(config?.gap).toBeUndefined()
+  })
+
   test('referral-settings 表单覆盖 affiliate.enabled / mode / rate_bps 三个策略键', () => {
     const config = configById('referral-settings')
     expect(config).toBeDefined()

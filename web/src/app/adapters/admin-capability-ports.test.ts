@@ -91,6 +91,27 @@ const unusedWorkbench = {
 /** 协议目录读轴占位：多数用例不消费目录，真调用返回空目录。 */
 const fakeProtocol: ProtocolCatalogPort = { listProtocols: async () => [] }
 
+/** 只接 assets 管理面适配器的最小装配占位（其余轴未注入，真调用走 fallback）。 */
+function makeAssetsPorts(
+  assetsAdmin: Parameters<typeof createAdminCapabilityPorts>[4],
+  fallback: AdminPorts,
+): AdminPorts {
+  return createAdminCapabilityPorts(
+    {} as never,
+    {} as never,
+    {} as never,
+    fakeGroups().port,
+    assetsAdmin,
+    {} as never,
+    {} as never,
+    {} as never,
+    {} as never,
+    unusedWorkbench,
+    fakeProtocol,
+    fallback,
+  )
+}
+
 interface StoredRow {
   value: unknown
   revision: number
@@ -2767,26 +2788,6 @@ describe('admin 适配器：assets.policy 策略轴（资产运行策略）', ()
     recycleBinRetentionDays: null,
   }
 
-  function makeAssetsPorts(
-    assetsAdmin: Parameters<typeof createAdminCapabilityPorts>[4],
-    fallback: AdminPorts,
-  ): AdminPorts {
-    return createAdminCapabilityPorts(
-      {} as never,
-      {} as never,
-      {} as never,
-      fakeGroups().port,
-      assetsAdmin,
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      unusedWorkbench,
-      fakeProtocol,
-      fallback,
-    )
-  }
-
   test('注入策略方法时读轴透传快照、写轴回传新 revision；可空叶子 null 原样传参', async () => {
     const saved: Array<[unknown, number]> = []
     const reset: number[] = []
@@ -2860,6 +2861,160 @@ describe('admin 适配器：assets.policy 策略轴（资产运行策略）', ()
       ok: false,
       kind: 'conflict',
       message: 'policy revision conflict',
+    })
+  })
+})
+
+describe('admin 适配器：asset-resource 资源目录轴（行投影 / 查询 / 仲裁摘要 / 统计）', () => {
+  const RESOURCE_WIRE = {
+    id: 'res1',
+    user_id: 'u1',
+    kind: 'image',
+    object_key: 'uploads/a.png',
+    stored_bytes: 1024,
+    ingest_mode: '',
+    playback_status: '',
+    playback_object_key: '',
+    upload_key: '',
+    created_at: '2026-12-18T00:00:00Z',
+    storage_location: 'local',
+    container: '',
+    video_codec: '',
+    audio_codec: '',
+    width: 1280,
+    height: 720,
+    duration_millis: 0,
+    fast_start: false,
+    needs_transcode: false,
+    probed_at: '',
+    probe_error: '',
+    trashed_at: '',
+    deletion_pending: false,
+    deletion_error: '',
+    mime_type: 'image/png',
+    size_bytes: 1024,
+    provider: 'local',
+    bucket: '',
+    public_url: '',
+    status: 'ready',
+    storage_loc_id: '',
+    user_name: 'Alice',
+  }
+
+  test('资源行投影带出对象键 / 归属人 / 宽高 / 时长（wire 既有字段，不另造字段清单）', async () => {
+    const captured: unknown[] = []
+    const assetsAdmin = {
+      async listResources(filter: unknown) {
+        captured.push(filter)
+        return { items: [RESOURCE_WIRE], total: 1, page: 1, page_size: 20 }
+      },
+    } as never
+    const ports = makeAssetsPorts(assetsAdmin, {} as AdminPorts)
+
+    const page = await ports.listStorageResources()
+    expect(page.rows[0]).toMatchObject({
+      id: 'res1',
+      user: 'u1',
+      userName: 'Alice',
+      objectKey: 'uploads/a.png',
+      width: 1280,
+      height: 720,
+      durationMillis: 0,
+      kind: 'image',
+    })
+  })
+
+  test('用户文字查询 / 用户 ID 清单透传 wire 既有字段 user_query / user_ids', async () => {
+    const captured: unknown[] = []
+    const assetsAdmin = {
+      async listResources(filter: unknown) {
+        captured.push(filter)
+        return { items: [], total: 0, page: 1, page_size: 20 }
+      },
+    } as never
+    const ports = makeAssetsPorts(assetsAdmin, {} as AdminPorts)
+
+    await ports.listStorageResources({ userQuery: 'alice', userIds: ['u1', 'u2'], page: 1, pageSize: 20 })
+    expect(captured[0]).toMatchObject({ user_query: 'alice', user_ids: ['u1', 'u2'] })
+  })
+
+  test('删除仲裁 references 逐条映射 resource_id / kind / id / title（标题缺失留空）', async () => {
+    const assetsAdmin = {
+      async deleteResources() {
+        return {
+          deleted: ['res1'],
+          failed: [],
+          referenced: ['res2'],
+          not_found: [],
+          outcomes: [],
+          references: [
+            { resource_id: 'res2', kind: 'canvas', id: 'cv1', title: '海报' },
+            { resource_id: 'res2', kind: 'task', id: 'tk1', title: '' },
+          ],
+          reference_total: 2,
+        }
+      },
+    } as never
+    const ports = makeAssetsPorts(assetsAdmin, {} as AdminPorts)
+
+    const summary = await ports.deleteStorageResources(['res1', 'res2'])
+    expect(summary.references).toEqual([
+      { resourceId: 'res2', kind: 'canvas', id: 'cv1', title: '海报' },
+      { resourceId: 'res2', kind: 'task', id: 'tk1', title: '' },
+    ])
+    expect(summary.referenceTotal).toBe(2)
+  })
+
+  test('统计分组与告警明细全量带出；deletion pendingBytes 维持 0 不造假', async () => {
+    const statsWire = {
+      total_resources: 3,
+      total_stored_bytes: 4096,
+      by_kind: [{ key: 'image', resources: 2, stored_bytes: 2048 }],
+      by_location: [{ key: 'local', resources: 1, stored_bytes: 1024 }],
+      by_provider: [{ key: 'oss', resources: 2, stored_bytes: 3072 }],
+      ready_count: 3,
+      logical_bytes: 4096,
+      physical_bytes: 4096,
+      local_bytes: 1024,
+      remote_bytes: 3072,
+      ready_resources: 3,
+      uploading_resources: 0,
+      blocked_resources: 0,
+      offload: {
+        pending: 2,
+        failed: 1,
+        pending_bytes: 512,
+        oldest_pending: '2026-12-18T00:00:00Z',
+        last_error_code: 'object_store_failed',
+      },
+      deletion: { pending: 1, failed: 0, oldest_pending: '2026-12-18T01:00:00Z', last_error_code: '' },
+      pending_offload: 2,
+      failed_deletion: 0,
+    }
+    const assetsAdmin = {
+      async storageStats() {
+        return statsWire
+      },
+    } as never
+    const ports = makeAssetsPorts(assetsAdmin, {} as AdminPorts)
+
+    const stats = await ports.storageStats()
+    expect(stats?.byKind).toEqual([{ key: 'image', resources: 2, storedBytes: 2048 }])
+    expect(stats?.byLocation).toEqual([{ key: 'local', resources: 1, storedBytes: 1024 }])
+    expect(stats?.byProvider).toEqual([{ key: 'oss', resources: 2, storedBytes: 3072 }])
+    expect(stats?.offload).toMatchObject({
+      pending: 2,
+      failed: 1,
+      pendingBytes: 512,
+      oldestPending: '2026-12-18T00:00:00Z',
+      lastErrorCode: 'object_store_failed',
+    })
+    expect(stats?.deletion).toMatchObject({
+      pending: 1,
+      failed: 0,
+      pendingBytes: 0,
+      oldestPending: '2026-12-18T01:00:00Z',
+      lastErrorCode: '',
     })
   })
 })
@@ -3223,6 +3378,59 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     await expect(ports.readStorageResourceFile('r1')).resolves.toBeNull()
     await expect(ports.getUserStorageOverview('u1')).resolves.toBeNull()
     await expect(ports.getPlatformStorageConfig()).resolves.toBeNull()
+  })
+
+  test('用户存储概览投影透传后端状态事实与已购 / 到期字段，前端不重算规则', async () => {
+    const overview = {
+      userId: 'u1',
+      usedBytes: 1024,
+      reservedBytes: 256,
+      effectiveBytes: 10_737_418_240,
+      baseBytes: 21_474_836_480,
+      overLimit: true,
+      overLimitSince: '2026-12-23T08:00:00Z',
+      graceExpired: false,
+      readOnly: false,
+      purchasedBytes: 5 * 1024 ** 3,
+      nextExpiresAt: '2027-01-01T00:00:00Z',
+      grants: [
+        {
+          id: 'g1',
+          userId: 'u1',
+          source: 'admin',
+          paymentOrderId: '',
+          productId: '',
+          productName: '',
+          bytes: 1024,
+          durationDays: 30,
+          startsAt: null,
+          expiresAt: null,
+          revokedAt: null,
+          revokedBy: '',
+          revokeReason: '',
+          referenceKey: '',
+          note: '',
+          createdBy: '',
+          createdAt: null,
+        },
+      ],
+    }
+    const ports = portsWith({ storageQuota: { overview: async () => overview } })
+    const got = await ports.getUserStorageOverview('u1')
+    expect(got).toMatchObject({
+      userId: 'u1',
+      usedBytes: 1024,
+      reservedBytes: 256,
+      effectiveBytes: 10_737_418_240,
+      baseBytes: 21_474_836_480,
+      overLimit: true,
+      overLimitSince: '2026-12-23T08:00:00Z',
+      graceExpired: false,
+      readOnly: false,
+      purchasedBytes: 5 * 1024 ** 3,
+      nextExpiresAt: '2027-01-01T00:00:00Z',
+    })
+    expect(got?.grants).toHaveLength(1)
   })
 
   test('写轴失败归一为分类化回执（不假成功、不吞分类）', async () => {

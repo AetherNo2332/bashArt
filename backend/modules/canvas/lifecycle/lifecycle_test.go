@@ -159,6 +159,78 @@ func TestLifecycle_AuthFailClosed(t *testing.T) {
 	}
 }
 
+func TestLifecycle_SummariesByIDs(t *testing.T) {
+	svc, store := newService(t, nil)
+	ctx := context.Background()
+	alice := ownerPrincipal("alice")
+	bob := ownerPrincipal("bob")
+
+	c1, err := svc.Create(ctx, alice, "画布一")
+	if err != nil {
+		t.Fatalf("Create c1: %v", err)
+	}
+	c2, err := svc.Create(ctx, alice, "画布二")
+	if err != nil {
+		t.Fatalf("Create c2: %v", err)
+	}
+	store.PutNode("alice", c1.CanvasID, api.NodeRecord{ID: "n1", Type: "text", Version: 1})
+
+	// 部分缺失、空串、越权 ID 都不出现在结果中。
+	got, err := svc.SummariesByIDs(ctx, alice, []string{c1.CanvasID, "missing", c2.CanvasID, "", "  "})
+	if err != nil {
+		t.Fatalf("SummariesByIDs: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("结果数量 = %d, %+v", len(got), got)
+	}
+	byID := map[string]api.CanvasSummary{}
+	for _, item := range got {
+		byID[item.ID] = item
+	}
+	if byID[c1.CanvasID].Title != "画布一" || byID[c1.CanvasID].NodeCount != 1 {
+		t.Fatalf("c1 摘要 = %+v", byID[c1.CanvasID])
+	}
+	if byID[c2.CanvasID].Title != "画布二" || byID[c2.CanvasID].NodeCount != 0 {
+		t.Fatalf("c2 摘要 = %+v", byID[c2.CanvasID])
+	}
+
+	// 空列表返回非 nil 空切片。
+	empty, err := svc.SummariesByIDs(ctx, alice, nil)
+	if err != nil || len(empty) != 0 || empty == nil {
+		t.Fatalf("空列表 = %#v, %v", empty, err)
+	}
+
+	// bob 越权：alice 的画布不出现在结果中。
+	foreign, err := svc.SummariesByIDs(ctx, bob, []string{c1.CanvasID, c2.CanvasID})
+	if err != nil || len(foreign) != 0 {
+		t.Fatalf("跨账号结果 = %+v, %v", foreign, err)
+	}
+
+	// 软删后批量摘要排除该画布。
+	if err := svc.Delete(ctx, alice, c1.CanvasID); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	after, err := svc.SummariesByIDs(ctx, alice, []string{c1.CanvasID, c2.CanvasID})
+	if err != nil || len(after) != 1 || after[0].ID != c2.CanvasID {
+		t.Fatalf("软删后 = %+v, %v", after, err)
+	}
+}
+
+func TestLifecycle_SummariesByIDsAuthFailClosed(t *testing.T) {
+	ctx := context.Background()
+	alice := ownerPrincipal("alice")
+
+	denyRead, _ := newService(t, contracttest.Policy{DenyRead: true})
+	if _, err := denyRead.SummariesByIDs(ctx, alice, []string{"c1"}); api.ReasonOf(err) != api.ReasonEntityDeleted {
+		t.Fatalf("读被拒绝 reason = %q, err=%v", api.ReasonOf(err), err)
+	}
+
+	failAuth, _ := newService(t, contracttest.Policy{Fail: errors.New("authz down")})
+	if _, err := failAuth.SummariesByIDs(ctx, alice, []string{"c1"}); api.ReasonOf(err) != api.ReasonEntityDeleted {
+		t.Fatalf("授权端口报错必须 fail-closed，reason = %q, err=%v", api.ReasonOf(err), err)
+	}
+}
+
 func TestNewRejectsIncompleteDeps(t *testing.T) {
 	if _, err := lifecycle.New(lifecycle.Deps{}); err == nil {
 		t.Fatal("缺端口必须拒绝构造")

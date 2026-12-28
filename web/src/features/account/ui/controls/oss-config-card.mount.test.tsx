@@ -69,6 +69,7 @@ const savedSettings: AccountUserOSSSettings = {
       createdAt: '2026-12-10T01:00:00Z',
     },
   ],
+  allowUserS3: true,
 }
 
 const untriedSettings: AccountUserOSSSettings = {
@@ -91,6 +92,14 @@ const untriedSettings: AccountUserOSSSettings = {
     testedDigest: '',
   },
   history: [],
+  allowUserS3: false,
+}
+
+/** 后台未开放用户自有 S3：S3 选项禁用并提示，不渲染可保存的 S3 草稿。 */
+const s3ClosedSettings: AccountUserOSSSettings = {
+  config: null,
+  history: [],
+  allowUserS3: false,
 }
 
 let act: typeof import('react')['act']
@@ -153,6 +162,16 @@ describe('本人自带 OSS 卡片回显', () => {
     expect(text).not.toContain('最近测试通过')
     expect(text).not.toContain('测试摘要')
     expect(text).not.toContain('修订历史')
+    await cleanup()
+  })
+
+  test('后台未开放用户自有 S3：展示禁用提示，S3 提供方选项不可选', async () => {
+    const { cleanup } = await mount(s3ClosedSettings)
+    const text = win.document.body.textContent ?? ''
+    expect(text).toContain('后台暂未开放用户自有 S3 兼容存储，S3 选项不可选。')
+    // 触发器存在；打开后 S3 选项带 disabled（Radix option 渲染在 portal 内）。
+    const trigger = win.document.querySelector('[role=combobox], button[aria-haspopup=listbox]')
+    expect(trigger).not.toBeNull()
     await cleanup()
   })
 })

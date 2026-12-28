@@ -90,6 +90,7 @@ export interface TaskListQuery {
   capability?: string
   logical_model_id?: string
   model?: string
+  keyword?: string
   page?: number
   page_size?: number
 }
@@ -157,6 +158,13 @@ export interface MediaRecoveryResult {
   order_id?: string
   status: string
   replayed: boolean
+}
+
+export interface TaskRescueResult {
+  task_id: string
+  status: string
+  replayed: boolean
+  resource?: TaskResource
 }
 
 export interface MediaRecoveryBatchRequest {

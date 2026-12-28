@@ -1,3 +1,4 @@
+import type { AvatarPreset } from './avatar-preset'
 import type { DiagnosticWindow } from './diagnostics'
 import type {
   AccountFeatureFlags,
@@ -114,8 +115,16 @@ export interface AccountPorts extends StorageUsagePort, StorageGrantsPort, UserO
   /** 修改账号邮箱（新邮箱 + 验证码 + 当前密码）。 */
   changeEmail(email: string, code: string, currentPassword: string): Promise<AccountWriteResult>
 
+  /** 读取本人头像 PNG 字节；未存储 / 不可用返回 null（调用方据此回退预设或首字展示）。 */
+  getAvatarBlob(): Promise<ArrayBuffer | null>
   /** 上传头像 PNG 字节；成功返回刷新后的资料投影，未接入返回 null。 */
   updateAvatar(bytes: Uint8Array): Promise<AccountProfile | null>
+
+  /** 选择闭集内预设头像；成功返回刷新后的资料投影，未接入返回 null。 */
+  selectAvatarPreset(preset: AvatarPreset): Promise<AccountProfile | null>
+
+  /** 恢复默认预设头像；成功返回刷新后的资料投影，未接入返回 null。 */
+  resetAvatar(): Promise<AccountProfile | null>
 
   /**
    * 发起第三方重绑定；成功后由装配层跳转提供商授权页。未绑定账号的“首次绑定”流程

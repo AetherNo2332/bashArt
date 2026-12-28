@@ -2,9 +2,11 @@
  * 平台存储配置 / 资源面板的纯校验与门控（S8 / N7）。
  *
  * 口径对齐后端 policysettings 存储校验：
- * - local `public_base_url` 合法 URL；aliyun/tencent/qiniu endpoint 合法；
- *   `cdn_base_url` / `public_base_url` 根 URL；全新 remote 配置 AKID 显式非空；
- *   volcengine 保存强制 `path_style=false`；tencent endpoint 不自动推导（显式填写）。
+ * - local `public_base_url` 必填；aliyun/tencent/qiniu bucket + endpoint 必填；
+ *   s3 region + endpoint 必填；volcengine region 或 endpoint 必填；
+ *   endpoint 合法 http(s)；`cdn_base_url` / `public_base_url` 根 URL；
+ *   全新 remote 配置 AKID 显式非空；volcengine 保存强制 `path_style=false`；
+ *   tencent endpoint 不自动推导（显式填写）。
  * 前端只做提交前形状预检，后端分类化失败如实附带；不在此重算配额 / 权限 / 账本规则。
  */
 
@@ -19,6 +21,13 @@ export const BATCH_DELETE_LIMIT = 100
 /** 资源就绪状态（后端 `ResourceStatusReady`）。 */
 export const RESOURCE_STATUS_READY = 'ready'
 
+/** 本地驱动：无上游对象存储，只服务本地卷。 */
+const DRIVER_LOCAL = 'local'
+/** S3 兼容驱动：region 与 endpoint 均必填。 */
+const DRIVER_S3 = 's3'
+/** 火山引擎 TOS：region 或 endpoint 二选一必填。 */
+const DRIVER_VOLCENGINE = 'volcengine'
+
 /** 存储草稿字段错误码。 */
 export type StorageFieldError =
   | 'empty'
@@ -30,7 +39,7 @@ export type StorageFieldError =
 /** 存储草稿校验结果：字段 key → 错误码；空对象表示通过。 */
 export type StorageDraftErrors = Partial<
   Record<
-    'endpoint' | 'publicBaseURL' | 'cdnBaseURL' | 'accessKeyID' | 'pathStyle',
+    'bucket' | 'region' | 'endpoint' | 'publicBaseURL' | 'cdnBaseURL' | 'accessKeyID' | 'pathStyle',
     StorageFieldError
   >
 >
@@ -64,7 +73,37 @@ function isEndpointUrl(raw: string): boolean {
 
 /** volcengine 驱动锁定 Path Style 为 false（S8：保存强制 `path_style=false`，前端不提供开启入口）。 */
 export function volcenginePathStyleLocked(driver: string): boolean {
-  return driver === 'volcengine'
+  return driver === DRIVER_VOLCENGINE
+}
+
+/** 本地 / volcengine 不落 session token（后端合并时丢弃）：表单按驱动条件显隐。 */
+export function sessionTokenVisible(driver: string): boolean {
+  return driver !== DRIVER_LOCAL && driver !== DRIVER_VOLCENGINE
+}
+
+/**
+ * 切换驱动时重置与原厂商绑定的联动草稿字段。
+ * 对齐后端归档 / 恢复语义：换驱动不沿用旧厂商的 region / endpoint / bucket / CDN 与临时令牌；
+ * 凭证留空仍表示保留既有密封凭证。`pathPrefix` 为站点级前缀，不随驱动切换清空。
+ */
+export function resetDraftForDriver(draft: AdminPlatformStorageDraft, nextDriver: string): AdminPlatformStorageDraft {
+  if (nextDriver === draft.driver) return draft
+  return {
+    ...draft,
+    driver: nextDriver,
+    bucket: '',
+    region: '',
+    endpoint: '',
+    cdnBaseURL: '',
+    cdnAuthMode: '',
+    requireCDN: false,
+    allowPrivateProxy: false,
+    s3Preset: '',
+    pathStyle: false,
+    accessKeyID: '',
+    accessKeySecret: '',
+    sessionToken: '',
+  }
 }
 
 /**
@@ -78,10 +117,27 @@ export function validateStorageDraft(
   const errors: StorageDraftErrors = {}
   const isRemote = REMOTE_DRIVERS.has(draft.driver)
 
-  if (isRemote && draft.endpoint.trim() === '') {
-    errors.endpoint = 'empty'
-  } else if (isRemote && !isEndpointUrl(draft.endpoint.trim())) {
-    errors.endpoint = 'invalid_endpoint'
+  if (draft.driver === DRIVER_LOCAL) {
+    if (draft.publicBaseURL.trim() === '') errors.publicBaseURL = 'empty'
+  } else {
+    if (draft.bucket.trim() === '') errors.bucket = 'empty'
+
+    if (draft.endpoint.trim() === '') {
+      errors.endpoint = 'empty'
+    } else if (!isEndpointUrl(draft.endpoint.trim())) {
+      errors.endpoint = 'invalid_endpoint'
+    }
+
+    if (draft.driver === DRIVER_S3 && draft.region.trim() === '') {
+      errors.region = 'empty'
+    }
+    if (
+      draft.driver === DRIVER_VOLCENGINE &&
+      draft.region.trim() === '' &&
+      draft.endpoint.trim() === ''
+    ) {
+      errors.region = 'empty'
+    }
   }
 
   if (draft.publicBaseURL.trim() !== '' && !isRootHttpUrl(draft.publicBaseURL.trim())) {

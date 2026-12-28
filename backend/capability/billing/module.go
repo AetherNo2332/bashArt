@@ -961,6 +961,55 @@ func (m *Module) CreditBonus(ctx context.Context, req api.BonusCreditRequest) (a
 	return m.wallet.CreditBonus(ctx, req)
 }
 
+// ReverseCredits applies one paid top-up reversal through the wallet facade.
+// The deduction, the ledger row and the audit entry land in the store's single
+// transaction; an insufficient balance refuses the whole write with no ledger
+// or audit residue, and a replay under the same reference key returns the
+// already-reversed snapshot. The payment capability owns the refund decision
+// and the reconciliation; billing owns the fail-closed ledger movement, the
+// audit attribution and the balance invariant.
+func (m *Module) ReverseCredits(ctx context.Context, req api.ReversalEntry) (api.ReversalResult, error) {
+	actor, err := adminActor(req.ActorUserID, "top-up reversal")
+	if err != nil {
+		return api.ReversalResult{}, err
+	}
+	switch {
+	case strings.TrimSpace(req.UserID) == "":
+		return api.ReversalResult{}, fmt.Errorf("%w: reversal: user_id is required", api.ErrInvalidRequest)
+	case strings.TrimSpace(req.OrderID) == "":
+		return api.ReversalResult{}, fmt.Errorf("%w: reversal: order_id is required", api.ErrInvalidRequest)
+	case strings.TrimSpace(req.ReferenceKey) == "":
+		return api.ReversalResult{}, fmt.Errorf("%w: reversal: reference_key is required", api.ErrInvalidRequest)
+	case strings.TrimSpace(req.Reason) == "":
+		return api.ReversalResult{}, fmt.Errorf("%w: reversal: reason is required", api.ErrInvalidRequest)
+	case req.AmountMicrocredits <= 0:
+		return api.ReversalResult{}, fmt.Errorf("%w: reversal: amount must be positive", api.ErrInvalidRequest)
+	}
+	if err := pricing.CheckNonNegativeMicrocredits(req.AmountMicrocredits); err != nil {
+		return api.ReversalResult{}, fmt.Errorf("reversal: %w", err)
+	}
+	requestID, err := m.newID()
+	if err != nil {
+		return api.ReversalResult{}, err
+	}
+	auditEntry := auditmodel.Entry{
+		ActorUserID: actor,
+		Action:      api.AuditActionTopupReversal,
+		TargetType:  "billing_user",
+		TargetID:    strings.TrimSpace(req.UserID),
+		Summary:     fmt.Sprintf("reverse %d microcredits from %s for order %s", req.AmountMicrocredits, req.UserID, req.OrderID),
+		Reason:      strings.TrimSpace(req.Reason),
+		RequestID:   requestID,
+		TraceID:     requestID,
+		Metadata: map[string]string{
+			"order_id":            strings.TrimSpace(req.OrderID),
+			"amount_microcredits": strconv.FormatInt(req.AmountMicrocredits, 10),
+		},
+	}
+	then := func(txn tx.Tx) error { return m.audit.AppendTx(ctx, txn, auditEntry) }
+	return m.wallet.ReverseCredits(ctx, req, then)
+}
+
 // Patrol is the operations entry point: it counts every in-flight order past
 // its capability's patrol clock (15 minutes by default). It is an alarm only.
 func (m *Module) Patrol(ctx context.Context, now time.Time) (order.ReviewStats, error) {

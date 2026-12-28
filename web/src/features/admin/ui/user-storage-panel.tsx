@@ -5,7 +5,8 @@ import { Button } from '@/shared/ui/button'
 import { ConfirmDialog } from '@/shared/ui/dialog'
 import { EmptyState } from '@/shared/ui/empty-state'
 import { Input } from '@/shared/ui/input'
-import { Notice } from '@/shared/ui/notice'
+import { Notice, type NoticeTone } from '@/shared/ui/notice'
+import { Tag, type TagTone } from '@/shared/ui/tag'
 import { Textarea } from '@/shared/ui/textarea'
 import { formatBytes, formatStorageDate, isZeroTime } from '../model/format'
 import {
@@ -15,6 +16,7 @@ import {
   parseGrantDraft,
   type GrantFormError,
 } from '../model/grant-form'
+import { quotaStateView, type QuotaStateCode } from '../model/storage-quota-view'
 import { useUserStorage } from '../hooks/use-user-storage'
 import { StatCard } from './controls/stat-card'
 import { StatusBadge } from './controls/status-badge'
@@ -45,6 +47,33 @@ const FORM_ERROR_KEY: Record<GrantFormError, MessageKey> = {
   invalidNote: 'admin.userStorage.form.error.invalidNote',
 }
 
+/** 概览状态档位 → 徽章语义色；状态码由 model 纯求值派生，不在这里重判规则。 */
+const STATE_TONE: Record<QuotaStateCode, TagTone> = {
+  unknown: 'default',
+  ok: 'success',
+  warn: 'warning',
+  over_limit: 'warning',
+  grace: 'danger',
+  read_only: 'info',
+}
+
+const STATE_LABEL_KEY: Record<QuotaStateCode, MessageKey> = {
+  unknown: 'admin.userStorage.state.unknown',
+  ok: 'admin.userStorage.state.ok',
+  warn: 'admin.userStorage.state.warn',
+  over_limit: 'admin.userStorage.state.overLimit',
+  grace: 'admin.userStorage.state.grace',
+  read_only: 'admin.userStorage.state.readOnly',
+}
+
+/** 状态 → 通知文案；仅非正常档位落 Notice，参数由渲染期求值。 */
+const STATE_NOTICE_KEY: Partial<Record<QuotaStateCode, MessageKey>> = {
+  warn: 'admin.userStorage.notice.warn',
+  over_limit: 'admin.userStorage.notice.overLimit',
+  grace: 'admin.userStorage.notice.grace',
+  read_only: 'admin.userStorage.notice.readOnly',
+}
+
 /** 来源展示：商品名优先；admin / payment 回落到本地来源文案，其余原样展示。 */
 function sourceLabel(row: AdminStorageGrantRow, t: ReturnType<typeof useT>): string {
   if (row.productName.trim().length > 0) return row.productName
@@ -65,6 +94,22 @@ function validityLabel(row: AdminStorageGrantRow, t: ReturnType<typeof useT>): s
 export function UserStoragePanel(props: { ports: AdminPorts; userId?: string }) {
   const t = useT()
   const storage = useUserStorage(props.ports, { initialUserId: props.userId })
+  const overview = storage.overview
+  const view = overview === null ? null : quotaStateView(overview)
+  const expiryLabel =
+    overview === null || overview.nextExpiresAt === undefined || isZeroTime(overview.nextExpiresAt)
+      ? '—'
+      : formatStorageDate(overview.nextExpiresAt)
+  const stateNotice = (() => {
+    if (overview === null || view === null) return null
+    const baseKey = STATE_NOTICE_KEY[view.code]
+    if (baseKey === undefined) return null
+    const hasSince = view.code === 'over_limit' && !isZeroTime(overview.overLimitSince ?? '')
+    const key: MessageKey = hasSince ? 'admin.userStorage.notice.overLimitSince' : baseKey
+    const params = hasSince ? { since: formatStorageDate(overview.overLimitSince ?? '') } : undefined
+    const tone: NoticeTone = view.code === 'grace' ? 'danger' : view.code === 'read_only' ? 'info' : 'warning'
+    return { tone, key, params }
+  })()
   const fixedUser = props.userId !== undefined
 
   const [gb, setGb] = useState('10')
@@ -125,13 +170,49 @@ export function UserStoragePanel(props: { ports: AdminPorts; userId?: string }) 
         />
       ) : null}
 
-      {storage.overview !== null ? (
+      {overview !== null && view !== null ? (
         <>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <StatCard label={t('admin.userStorage.stats.used')} value={formatBytes(storage.overview.usedBytes)} />
-            <StatCard label={t('admin.userStorage.stats.reserved')} value={formatBytes(storage.overview.reservedBytes)} />
-            <StatCard label={t('admin.userStorage.stats.effective')} value={formatBytes(storage.overview.effectiveBytes)} />
-            <StatCard label={t('admin.userStorage.stats.base')} value={formatBytes(storage.overview.baseBytes)} />
+          <div className="flex flex-col gap-3 rounded-md border border-line bg-surface p-4">
+            <div className="flex flex-wrap items-center gap-3">
+              {view.code === 'unknown' ? (
+                <span role="status" className="min-w-32 flex-1 text-caption text-muted">
+                  {t('admin.userStorage.overview.unknown')}
+                </span>
+              ) : (
+                <div
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={view.percent}
+                  aria-label={t('admin.userStorage.stats.used')}
+                  className="h-1 min-w-32 flex-1 overflow-hidden rounded-full bg-control-surface"
+                >
+                  <div
+                    className={
+                      view.code === 'over_limit' || view.code === 'grace'
+                        ? 'h-full rounded-full bg-danger'
+                        : view.code === 'warn'
+                          ? 'h-full rounded-full bg-warning'
+                          : 'h-full rounded-full bg-accent'
+                    }
+                    style={{ width: `${view.percent}%` }}
+                  />
+                </div>
+              )}
+              <Tag tone={STATE_TONE[view.code]}>{t(STATE_LABEL_KEY[view.code])}</Tag>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <StatCard label={t('admin.userStorage.stats.used')} value={formatBytes(overview.usedBytes)} />
+              <StatCard label={t('admin.userStorage.stats.remaining')} value={formatBytes(view.remainingBytes)} />
+              <StatCard label={t('admin.userStorage.stats.effective')} value={formatBytes(overview.effectiveBytes)} />
+              <StatCard label={t('admin.userStorage.stats.base')} value={formatBytes(overview.baseBytes)} />
+              <StatCard label={t('admin.userStorage.stats.reserved')} value={formatBytes(overview.reservedBytes)} />
+              <StatCard label={t('admin.userStorage.stats.purchased')} value={formatBytes(overview.purchasedBytes)} />
+              <StatCard label={t('admin.userStorage.stats.nextExpiresAt')} value={expiryLabel} />
+            </div>
+            {stateNotice ? (
+              <Notice tone={stateNotice.tone}>{t(stateNotice.key, stateNotice.params)}</Notice>
+            ) : null}
           </div>
 
           <div className="flex flex-col gap-3 rounded-md border border-line bg-surface p-4">
@@ -214,14 +295,14 @@ export function UserStoragePanel(props: { ports: AdminPorts; userId?: string }) 
                 </tr>
               </thead>
               <tbody>
-                {storage.overview.grants.length === 0 ? (
+                {overview.grants.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="px-3 py-8 text-center text-caption text-muted">
                       {t('admin.common.emptyHint')}
                     </td>
                   </tr>
                 ) : (
-                  storage.overview.grants.map((row) => {
+                  overview.grants.map((row) => {
                     const noteText = row.revokeReason.trim().length > 0
                       ? t('admin.userStorage.note.revoked', { reason: row.revokeReason.trim() })
                       : row.note.trim() || '—'

@@ -83,6 +83,9 @@ type Directory interface {
 	Create(ctx context.Context, ownerScope, canvasID, title, now string) (CanvasSummary, error)
 	Rename(ctx context.Context, ownerScope, canvasID, title, now string) (CanvasSummary, error)
 	Delete(ctx context.Context, ownerScope, canvasID, now string) error
+	// SummariesByIDs 按 ID 批量取未软删画布摘要；归属范围锁定 ownerScope，
+	// 失配 / 已软删 / 不属于本账号的 ID 不出现在结果中（不泄露存在性）。
+	SummariesByIDs(ctx context.Context, ownerScope string, canvasIDs []string) ([]CanvasSummary, error)
 }
 
 // TargetCanvas 是 canvas 传给身份授权器的目标种类。identity 的授权是 kind 白名单制，

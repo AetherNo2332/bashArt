@@ -18,14 +18,19 @@ const StatusPaid = "paid"
 // Product kinds stored in topup_products.kind. Empty means credits for rows
 // written before the kind columns existed.
 const (
-	ProductKindCredits  = "credits"
-	ProductKindStorage  = "storage"
+	ProductKindCredits = "credits"
+	ProductKindStorage = "storage"
 )
 
 // ReferencePayment is the shared ledger reference-key prefix; the reclaim key is
 // "payment:<orderID>", matching the issuance key so the provider-side revoke
 // resolves the same issued grant.
 const ReferencePayment = "payment:"
+
+// ReferencePaymentReversal is the billing ledger reference-key prefix for a
+// credits-order reversal: "payment_reversal:<orderID>", so a resume replay hits
+// the same idempotent reversal record and never deducts twice.
+const ReferencePaymentReversal = "payment_reversal:"
 
 // Administrator write audit vocabulary of the refund axis. The action name
 // follows the payment.admin_* convention and is the only place this string

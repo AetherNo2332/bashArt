@@ -180,7 +180,7 @@ func TestListTasks_NormalizesCanvasScopeFiltersAndPagination(t *testing.T) {
 	}}
 	page, err := svc.ListTasks(context.Background(), api.Principal{UserID: "user-1", OwnerKind: "user"}, api.TaskListQuery{
 		Status: " failed ", CanvasID: " canvas-1 ", ConsumerKind: " canvas ", Type: " canvas_image ",
-		Capability: " image ", LogicalModelID: " model-1 ", Model: " mock-image ",
+		Capability: " image ", LogicalModelID: " model-1 ", Model: " mock-image ", Keyword: " mock-image ",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -191,6 +191,7 @@ func TestListTasks_NormalizesCanvasScopeFiltersAndPagination(t *testing.T) {
 	want := api.TaskListQuery{
 		Status: "failed", TargetKind: "canvas", TargetID: "canvas-1", ConsumerKind: "canvas",
 		Type: "canvas_image", Capability: "image", LogicalModelID: "model-1", Model: "mock-image",
+		Keyword: "mock-image",
 		Page: 1, PageSize: api.DefaultTaskPageSize,
 	}
 	if store.listQuery != want {

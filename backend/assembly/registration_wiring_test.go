@@ -32,6 +32,7 @@ import (
 
 	"bashart/backend/assembly"
 	"bashart/backend/capability/identity"
+	identityapi "bashart/backend/capability/identity/api"
 	policysettingsapi "bashart/backend/capability/policysettings/api"
 	mailmodel "bashart/backend/foundation/mail"
 	"bashart/backend/migrations"
@@ -280,7 +281,7 @@ func TestSlice1_RegistrationGateIsWiredThroughPolicy(t *testing.T) {
 	// 3b) The registration switch alone is not enough: the verification-code
 	// switch is seeded false (default off), so the anonymous registration code is
 	// still refused fail-closed and no message leaves the process.
-	if enabled, err := g.graph.Policy.Feature(ctx, policysettingsapi.KeyVerificationCodeEnabled); err != nil || enabled {
+	if enabled, err := g.graph.Policy.Feature(ctx, identityapi.KeyVerificationCodeEnabled); err != nil || enabled {
 		t.Fatalf("seeded verification_code_enabled = (%v, %v), want (false, nil)", enabled, err)
 	}
 	rec = g.postJSON("/identity/codes", map[string]any{
@@ -292,7 +293,7 @@ func TestSlice1_RegistrationGateIsWiredThroughPolicy(t *testing.T) {
 	}
 
 	// 3c) Turn on the verification-code switch through the same admin surface.
-	rec = g.putSetting(policysettingsapi.KeyVerificationCodeEnabled, "true", admin)
+	rec = g.putSetting(identityapi.KeyVerificationCodeEnabled, "true", admin)
 	registrationExpectStatus(t, rec, http.StatusOK)
 
 	// 4) Both switches open: the verify_email code request goes through the injected
@@ -382,7 +383,7 @@ func TestSlice1_RegistrationGateFailsClosedWhenPolicyIsUnreadable(t *testing.T) 
 	if _, err := g.graph.Policy.Set(ctx, adminProfile.UserID, switchKey, json.RawMessage(`true`), 2); err != nil {
 		t.Fatalf("repair switch: %v", err)
 	}
-	if _, err := g.graph.Policy.Set(ctx, adminProfile.UserID, policysettingsapi.KeyVerificationCodeEnabled, json.RawMessage(`true`), 1); err != nil {
+	if _, err := g.graph.Policy.Set(ctx, adminProfile.UserID, identityapi.KeyVerificationCodeEnabled, json.RawMessage(`true`), 1); err != nil {
 		t.Fatalf("enable verification code: %v", err)
 	}
 	rec = g.postJSON("/identity/codes", map[string]any{
@@ -406,7 +407,7 @@ func TestSlice1_UnwiredMailTransportKeepsThe503Contract(t *testing.T) {
 
 	rec := g.putSetting(switchKey, "true", admin)
 	registrationExpectStatus(t, rec, http.StatusOK)
-	rec = g.putSetting(policysettingsapi.KeyVerificationCodeEnabled, "true", admin)
+	rec = g.putSetting(identityapi.KeyVerificationCodeEnabled, "true", admin)
 	registrationExpectStatus(t, rec, http.StatusOK)
 
 	rec = g.postJSON("/identity/codes", map[string]any{
