@@ -21,12 +21,12 @@ import (
 //     declaration plus `type X = ownerapi.X` alias is the only accepted shape
 //     (X13 ①). Alias declarations are skipped, so the alias itself never hits.
 //  2. OBSERVE advisory "contract-shape-advisory" (never a Finding, never changes
-//     the exit code) classifies every exported api/ struct as wire or seam:
+//     the exit code) inspects exported api/ struct shapes without requiring
+//     doc-comment annotations (code shape is self-describing):
 //     - wire DTO (>=1 explicit json tag): fields still missing an explicit json
 //       tag are reported (wire casing would silently follow the Go name);
-//     - seam candidate (zero json tags): silent when the doc comment carries the
-//       marker `// seam: <owner> / <reason>`; otherwise reported as an
-//       "unannotated seam candidate" (未标注 seam 候选);
+//     - zero-tag structs are internal/seam shapes by construction: no comment
+//       marker is required and none is reported;
 //     - raw JSON text fields (*JSON string) and big.Int money fields in api/
 //       DTOs stay reported as before;
 //     - the same type NAME (struct or interface) declared with DIFFERENT shapes
@@ -65,7 +65,6 @@ type apiShapeDecl struct {
 	untagged   []string // labels (Type.Field) of exported fields without a json tag
 	jsonText   []string // labels of string/*string fields whose Go name contains JSON
 	bigInt     []string // labels of math/big.Int fields
-	seamMarked bool     // doc comment carries `// seam: <owner> / <reason>`
 	shapeKey   string   // sorted shape of the exported fields / interface methods
 }
 
@@ -107,11 +106,11 @@ func apiShapeDecls(p *Project) []apiShapeDecl {
 					}
 					switch typ := ts.Type.(type) {
 					case *ast.StructType:
-						if decl, ok := structShapeDecl(pkg.Rel, sf, gd, ts, typ, alias); ok {
+						if decl, ok := structShapeDecl(pkg.Rel, sf, ts, typ, alias); ok {
 							out = append(out, decl)
 						}
 					case *ast.InterfaceType:
-						if decl, ok := interfaceShapeDecl(pkg.Rel, sf, gd, ts, typ); ok {
+						if decl, ok := interfaceShapeDecl(pkg.Rel, sf, ts, typ); ok {
 							out = append(out, decl)
 						}
 					}
@@ -122,14 +121,13 @@ func apiShapeDecls(p *Project) []apiShapeDecl {
 	return out
 }
 
-func structShapeDecl(pkgRel string, sf *SourceFile, gd *ast.GenDecl, ts *ast.TypeSpec, st *ast.StructType, alias map[string]string) (apiShapeDecl, bool) {
+func structShapeDecl(pkgRel string, sf *SourceFile, ts *ast.TypeSpec, st *ast.StructType, alias map[string]string) (apiShapeDecl, bool) {
 	decl := apiShapeDecl{
-		pkg:        pkgRel,
-		file:       sf.Rel,
-		name:       ts.Name.Name,
-		kind:       "struct",
-		line:       lineOf(sf, ts),
-		seamMarked: hasSeamMarker(gd.Doc, ts.Doc, ts.Comment),
+		pkg:  pkgRel,
+		file: sf.Rel,
+		name: ts.Name.Name,
+		kind: "struct",
+		line: lineOf(sf, ts),
 	}
 	decl.where = sf.Rel + ":" + itoa(decl.line)
 	var shape []string
@@ -167,14 +165,13 @@ func structShapeDecl(pkgRel string, sf *SourceFile, gd *ast.GenDecl, ts *ast.Typ
 	return decl, true
 }
 
-func interfaceShapeDecl(pkgRel string, sf *SourceFile, gd *ast.GenDecl, ts *ast.TypeSpec, it *ast.InterfaceType) (apiShapeDecl, bool) {
+func interfaceShapeDecl(pkgRel string, sf *SourceFile, ts *ast.TypeSpec, it *ast.InterfaceType) (apiShapeDecl, bool) {
 	decl := apiShapeDecl{
-		pkg:        pkgRel,
-		file:       sf.Rel,
-		name:       ts.Name.Name,
-		kind:       "interface",
-		line:       lineOf(sf, ts),
-		seamMarked: hasSeamMarker(gd.Doc, ts.Doc, ts.Comment),
+		pkg:  pkgRel,
+		file: sf.Rel,
+		name: ts.Name.Name,
+		kind: "interface",
+		line: lineOf(sf, ts),
 	}
 	decl.where = sf.Rel + ":" + itoa(decl.line)
 	var shape []string
@@ -196,26 +193,6 @@ func interfaceShapeDecl(pkgRel string, sf *SourceFile, gd *ast.GenDecl, ts *ast.
 	sort.Strings(shape)
 	decl.shapeKey = strings.Join(shape, ",")
 	return decl, true
-}
-
-// hasSeamMarker reports whether a struct's doc comment carries the X13 seam
-// annotation `// seam: <owner> / <reason>` on its own comment line.
-func hasSeamMarker(groups ...*ast.CommentGroup) bool {
-	for _, cg := range groups {
-		if cg == nil {
-			continue
-		}
-		for _, c := range cg.List {
-			text := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(c.Text), "//"))
-			if !strings.HasPrefix(text, "seam:") {
-				continue
-			}
-			if strings.TrimSpace(strings.TrimPrefix(text, "seam:")) != "" {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // g5DuplicateWireShape is the hard rule behind X13 ①: a wire DTO shape
@@ -287,7 +264,6 @@ func contractShapeNotes(p *Project, scope string) []string {
 		wireUntagged int
 		wireTotal    int
 		wireSamples  []string
-		seamCand     []string
 		jsonSamples  []string
 		bigSamples   []string
 	}
@@ -316,9 +292,6 @@ func contractShapeNotes(p *Project, scope string) []string {
 					fs.wireSamples = append(fs.wireSamples, s)
 				}
 			}
-		} else if !d.seamMarked {
-			// Zero json tags and no `// seam: <owner> / <reason>` marker.
-			fs.seamCand = append(fs.seamCand, fmt.Sprintf("%s (%d fields, %s)", d.name, d.fields, itoa(d.line)))
 		}
 		for _, s := range d.jsonText {
 			if len(fs.jsonSamples) < 3 {
@@ -339,15 +312,6 @@ func contractShapeNotes(p *Project, scope string) []string {
 			notes = append(notes, fmt.Sprintf(
 				"%s: %d/%d exported wire DTO fields lack an explicit json tag (wire casing follows the Go name; e.g. %s): declare snake_case json tags so the wire shape is part of the contract",
 				file, fs.wireUntagged, fs.wireTotal, strings.Join(fs.wireSamples, ", ")))
-		}
-		if len(fs.seamCand) > 0 {
-			names := fs.seamCand
-			if len(names) > 6 {
-				names = append(append([]string{}, names[:6]...), fmt.Sprintf("… (+%d more)", len(fs.seamCand)-6))
-			}
-			notes = append(notes, fmt.Sprintf(
-				"%s: 未标注 seam 候选 (unannotated seam candidate) %d struct(s): %s — add `// seam: <owner> / <reason>` when this is a deliberate seam type, or explicit snake_case json tags when it is a wire DTO (X13)",
-				file, len(fs.seamCand), strings.Join(names, ", ")))
 		}
 		if len(fs.jsonSamples) > 0 {
 			notes = append(notes, fmt.Sprintf(

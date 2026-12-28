@@ -173,7 +173,7 @@ func check(key string) bool { return strings.Contains(key, "..") }
 	}
 }
 
-func TestContractShapeAdvisory_WireAndSeamClassification(t *testing.T) {
+func TestContractShapeAdvisory_WireTagsWithoutCommentRequirement(t *testing.T) {
 	files := map[string]string{
 		// Wire DTO with one untagged field: wire gap note.
 		"capability/foo/api/wire.go": `package api
@@ -186,7 +186,8 @@ type Wire struct {
 	Amount int64  ` + "`json:\"amount\"`" + `
 }
 `,
-		// Zero tags WITH the X13 seam marker: silent.
+		// Zero-tag structs are internal/seam shapes by code shape alone:
+		// no doc-comment annotation is required, annotated or not.
 		"capability/foo/api/seam.go": `package api
 
 // SeamEntry is the ledger entry seam.
@@ -199,7 +200,6 @@ type SeamEntry struct {
 	Key     string
 }
 `,
-		// Zero tags WITHOUT the marker: unannotated seam candidate (observe).
 		"capability/foo/api/candidate.go": `package api
 
 type Candidate struct {
@@ -217,15 +217,15 @@ type Candidate struct {
 		"capability/foo/api/wire.go",
 		"exported wire DTO fields lack an explicit json tag",
 		"Wire.Title",
-		"capability/foo/api/candidate.go",
-		"未标注 seam 候选 (unannotated seam candidate) 1 struct(s): Candidate",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("expected note containing %q, got:\n%s", want, joined)
 		}
 	}
-	if strings.Contains(joined, "SeamEntry") {
-		t.Fatalf("seam marker must silence the seam candidate note, got:\n%s", joined)
+	for _, unwanted := range []string{"seam", "SeamEntry", "Candidate", "注释"} {
+		if strings.Contains(joined, unwanted) {
+			t.Fatalf("zero-tag struct must not require a seam comment, got:\n%s", joined)
+		}
 	}
 	obs := captureObserve(t, func() { runContractShapeAdvisory(fixture(t, files), "") })
 	if !strings.Contains(obs, "arch: observe: contract-shape-advisory:") {

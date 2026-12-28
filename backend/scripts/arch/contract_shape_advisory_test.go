@@ -144,7 +144,6 @@ type Port struct {
 `
 	const fiveUntagged = `package api
 
-// seam: billing / ledger entry request
 type Entry struct {
 	OrderID string
 	UserID  string
@@ -153,7 +152,7 @@ type Entry struct {
 	Key     string
 }
 `
-	// Zero json tags (seam candidates) are advisory only, never hard findings.
+	// Zero json tags (internal/seam shapes) are outside the wire DTO hard rule.
 	seam := map[string]string{
 		"capability/foo/api/contract.go": fiveUntagged,
 		"capability/bar/api/contract.go": fiveUntagged,

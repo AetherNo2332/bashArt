@@ -24,7 +24,7 @@
 
 逐条分诊见 Archived triage（[`../Archive/opt-ledger-2026-12-25/`](../Archive/opt-ledger-2026-12-25/)：`triage-01…04` 与 `route-auth-triage-2026-12-25.md`）。
 
-> 附（2026-12-28 裁定）：OPT-I-04 路由授权候选分诊记录见 [route-auth-triage-2026-12-25.md](../Archive/opt-ledger-2026-12-25/route-auth-triage-2026-12-25.md)（`G5-OBS-ROUTE-AUTH` 候选 17 条 → 公共路由 16 / 误报 1 / 真缺口 0）；`G5-ROUTE-AUTH` 已降回 advisory（仅保留 `G5-OBS-ROUTE-AUTH` 观测通道与 `guard-ledger.txt` 理由台账），原分诊记录见归档文件。
+> 附（2026-12-28 裁定）：OPT-I-04 路由授权候选分诊记录见 [route-auth-triage-2026-12-25.md](../Archive/opt-ledger-2026-12-25/route-auth-triage-2026-12-25.md)（`G5-OBS-ROUTE-AUTH` 候选 17 条 → 公共路由 16 / 误报 1 / 真缺口 0）；`G5-ROUTE-AUTH` 已降回 advisory（仅保留 `G5-OBS-ROUTE-AUTH` 观测通道与 `guard-ledger.txt` 理由台账），原分诊记录见归档文件。同日另裁定后续不设硬性注释要求：`contract-shape-advisory` 已移除「未标注 seam 候选」注释门槛，代码形状自解释；口径详见 `admin-handoff-2026-12-24.md` 顶部「注释口径」。
 
 ## 波次回填
 

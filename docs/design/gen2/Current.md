@@ -2,6 +2,7 @@
 
 > **性质**：本文件是仓库「现在在哪、下一步做什么」的唯一热档（<10KB）。稳定判据在根 `AGENTS.md`；历史 / 已落地 / 口径出入 / 提交哈希在 `docs/design/gen2/Archive/` 与既有台账。**更新纪律**：每次收口由账本 owner 更新本文件一次（不写进 AGENTS.md）；只写活跃里程碑与在办项，完成的里程碑压成一行并指向台账。
 > **读取基线**：2026-12-28，HEAD `36b1a0698`（波 9 收口提交；其上基线 `eb298bd30` 波 8 同名不同形收尾 + 功能缺口收口；更早波次提交链见 handoff 各波回填）。行号与提交以实读为准；提交哈希只作证据指针。
+> **注释口径（2026-12-28）**：后续不设硬性注释要求，代码形状自解释；`G5-ROUTE-AUTH` 与 `contract-shape-advisory` 的 seam 注释门槛均已移除。详见 `admin-handoff-2026-12-24.md` 顶部「注释口径」。
 > **状态词**（沿用 `admin-rulings-2026-12-24.md` 词表）：`已裁定` / `已落盘·已提交` / `施工中（面控）` / `移交 channel 专项` / `待用户` / `待裁定` / `排除不碰`。
 > **流程减负口径（2026-12-27，X24）**：A 档机械变更免面控、B / C 档保留复核；槽内只跑窄测，收口全量验证归集成面一次跑；H-FOLLOW 阻塞 / 冻结池二选一、每波净收口；账本状态详述只在 handoff，本文件只留指针。细则见 `admin-handoff-2026-12-24.md` 派工与验证规范节、rulings §1 X24。
 > **最近收口（2026-12-28 波 9）**：billing 冲正端口 / payment 退款接入 / assets `allow_user_s3` / policysettings appearance updates + RegistrationPolicy 退场 / canvas 批量摘要 / task 检索·打捞·余额语义 / identity 重绑·头像预设 / project 头字段·画布绑定 / 前端 admin·account·tasks 切片 + 集成装配与守卫收口；各槽状态、生成物 SHA、裁决口径、未收口项与已知遗留详见 handoff「波 9 收口回填」节；生成物 SHA 见 `declaration-ledger.md` §8.2 波 9 记录。
