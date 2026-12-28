@@ -1,6 +1,5 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
-import type { ChannelWorkspaceView } from '../../model/channel-workspace'
 import type { AdminPorts } from '../../model/ports'
 import type { ChannelsWorkspace } from './channels-workspace'
 
@@ -134,7 +133,7 @@ function portsWith(overrides: Partial<AdminPorts>): AdminPorts {
   }
 }
 
-async function mount(ports: AdminPorts, initialView: ChannelWorkspaceView = 'channels') {
+async function mount(ports: AdminPorts, initialView: string = 'channels') {
   const host = win.document.createElement('div')
   win.document.body.appendChild(host)
   const root = createRoot(host as unknown as HTMLDivElement)

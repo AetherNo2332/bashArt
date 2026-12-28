@@ -6,6 +6,13 @@
 import type { MessageKey } from '@/i18n'
 import type { CapabilityFilter } from './channel-workspace'
 
+/** 工作区视图 key → 显示名 i18n key 的覆写表（文案逐字沿用既有 key）；先查此处，未命中再退回承载配置的 titleKey。 */
+export const CHANNEL_WORKSPACE_VIEW_KEYS: Record<string, MessageKey> = {
+  channels: 'admin.channelWorkspace.viewChannels',
+  models: 'admin.channelWorkspace.viewModels',
+  'logical-models': 'admin.channelWorkspace.viewLogicalModels',
+}
+
 export const CHANNEL_WORKSPACE_FAILURE_KEYS: Record<string, MessageKey> = {
   invalid: 'admin.channelWorkspace.error.invalid',
   unauthenticated: 'admin.channelWorkspace.error.unauthenticated',

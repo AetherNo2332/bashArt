@@ -31,6 +31,60 @@ function placeholderLines(n: number): string {
   return Array.from({ length: n }, (_, i) => `export const v${i} = ${i}`).join('\n')
 }
 
+/**
+ * 管理员工作区夹具：configs/registry.ts（带 route 的导航配置 + 无 route 的嵌入配置，与真实注册表同形）
+ * 与可选的 configs/workspaces.ts（工作区声明单一真源）。
+ */
+const ADMIN_WORKSPACE_CONFIGS = [
+  'export const ADMIN_CONFIGS = [',
+  "  { id: 'payments', route: '/admin/payments', kind: 'payments-workspace', titleKey: 'admin.config.payments.title' },",
+  "  { id: 'settings', route: '/admin/settings', kind: 'settings-center', titleKey: 'admin.config.settings.title' },",
+  "  { id: 'channels', route: '/admin/channels', kind: 'channels-workspace', titleKey: 'admin.config.channels.title' },",
+  ']',
+  '',
+  'export const EMBEDDED_CONFIGS = [',
+  "  { id: 'payment-channels', kind: 'form', titleKey: 'admin.config.payment-channels.title' },",
+  "  { id: 'appearance', kind: 'form', titleKey: 'admin.config.appearance.title' },",
+  "  { id: 'access', kind: 'form', titleKey: 'admin.config.access.title' },",
+  ']',
+].join('\n')
+
+/** 合规工作区声明：三条工作区恰好覆盖全部无 route 配置（settings 带 sections，channels 带 paneKey）。 */
+const ADMIN_WORKSPACES_GREEN = [
+  'export const WORKSPACES: readonly WorkspaceDecl[] = [',
+  '  {',
+  "    id: 'payments',",
+  "    hostConfigId: 'payments',",
+  "    members: [{ configId: 'payment-channels' }, { configId: 'payments' }],",
+  '  },',
+  '  {',
+  "    id: 'settings',",
+  "    hostConfigId: 'settings',",
+  '    members: [',
+  "      { configId: 'appearance', sectionKey: 'appearance' },",
+  "      { configId: 'access', sectionKey: 'appearance' },",
+  '    ],',
+  "    sections: [{ key: 'appearance', titleKey: 'admin.config.appearance.title' }],",
+  '  },',
+  '  {',
+  "    id: 'channels',",
+  "    hostConfigId: 'channels',",
+  "    members: [{ configId: 'channels' }, { paneKey: 'models' }],",
+  '  },',
+  ']',
+].join('\n')
+
+/** 写管理员工作区夹具：registry.ts 必有；workspaces 传 null 表示未落盘（fail-closed 用例）。 */
+function writeAdminWorkspaceFixture(
+  configsDir: string,
+  workspaces: string | null,
+  registry: string = ADMIN_WORKSPACE_CONFIGS,
+) {
+  mkdirSync(configsDir, { recursive: true })
+  writeFileSync(join(configsDir, 'registry.ts'), `${registry}\n`)
+  if (workspaces !== null) writeFileSync(join(configsDir, 'workspaces.ts'), `${workspaces}\n`)
+}
+
 /** 从守卫输出里抽出指定规则的观测行（`- [Gxx] file:line message`）。 */
 function observeLines(output: string, rule: string): string[] {
   return output
@@ -1925,6 +1979,225 @@ describe('架构守卫', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   }, 15000)
+
+  test('G52 G53 工作区声明完整性：三条工作区覆盖全部内嵌配置即绿，workspaces.ts 不被 G43 误吞（id settings 不计重复）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g52-green-'))
+    try {
+      writeAdminWorkspaceFixture(join(dir, 'features', 'admin', 'model', 'configs'), ADMIN_WORKSPACES_GREEN)
+      const green = runGuard(dir)
+      const out = green.stdout + green.stderr
+      expect(green.status, out).toBe(0)
+      expect(reportedRuleIds(green).has('G52')).toBe(false)
+      expect(reportedRuleIds(green).has('G53')).toBe(false)
+      // WorkspaceDecl 元素只有 id（如 settings）而无 kind / titleKey，不得被 G43 条目聚合吞入。
+      expect(reportedRuleIds(green).has('G43')).toBe(false)
+      expect(out).not.toContain('管理员配置对象 id 重复')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30000)
+
+  test('G53 唯一挂载：同一 configId 在两个工作区重复挂载即红', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g53-dup-'))
+    const workspaces = ADMIN_WORKSPACES_GREEN.replace(
+      "    members: [{ configId: 'payment-channels' }, { configId: 'payments' }],",
+      "    members: [{ configId: 'payment-channels' }, { configId: 'appearance' }, { configId: 'payments' }],",
+    )
+    try {
+      writeAdminWorkspaceFixture(join(dir, 'features', 'admin', 'model', 'configs'), workspaces)
+      const red = runGuard(dir)
+      const out = red.stdout + red.stderr
+      expect(red.status, out).toBe(1)
+      expect(reportedRuleIds(red).has('G53')).toBe(true)
+      expect(out).toContain('重复挂载')
+      expect(out).toContain('appearance')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30000)
+
+  test('G53 无孤儿：无 route 配置未被任何工作区声明即红（删一行声明 = 配置静默不可达）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g53-orphan-'))
+    const workspaces = ADMIN_WORKSPACES_GREEN.replace("      { configId: 'access', sectionKey: 'appearance' },\n", '')
+    try {
+      writeAdminWorkspaceFixture(join(dir, 'features', 'admin', 'model', 'configs'), workspaces)
+      const red = runGuard(dir)
+      const out = red.stdout + red.stderr
+      expect(red.status, out).toBe(1)
+      expect(reportedRuleIds(red).has('G53')).toBe(true)
+      expect(out).toContain('无 route 配置未归属任何工作区：access')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30000)
+
+  test('G53 fail-closed：workspaces.ts 缺失但存在无 route 配置即红（工作区声明缺失或形状不可静态识别）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g53-missing-'))
+    try {
+      writeAdminWorkspaceFixture(join(dir, 'features', 'admin', 'model', 'configs'), null)
+      const red = runGuard(dir)
+      const out = red.stdout + red.stderr
+      expect(red.status, out).toBe(1)
+      expect(reportedRuleIds(red).has('G53')).toBe(true)
+      expect(out).toContain('工作区声明缺失或形状不可静态识别')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30000)
+
+  test('G52 引用完整性：hostConfigId 不存在或该条无 route 即红', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g52-host-'))
+    const configsDir = join(dir, 'features', 'admin', 'model', 'configs')
+    try {
+      const missingHost = ADMIN_WORKSPACES_GREEN.replace("    hostConfigId: 'payments',", "    hostConfigId: 'ghost-host',")
+      writeAdminWorkspaceFixture(configsDir, missingHost)
+      const redMissing = runGuard(dir)
+      const missingOut = redMissing.stdout + redMissing.stderr
+      expect(redMissing.status, missingOut).toBe(1)
+      expect(reportedRuleIds(redMissing).has('G52')).toBe(true)
+      expect(missingOut).toContain('hostConfigId 不在 ADMIN_CONFIGS')
+
+      const routeLessHost = ADMIN_WORKSPACES_GREEN.replace("    hostConfigId: 'payments',", "    hostConfigId: 'appearance',")
+      writeAdminWorkspaceFixture(configsDir, routeLessHost)
+      const redRoute = runGuard(dir)
+      const routeOut = redRoute.stdout + redRoute.stderr
+      expect(redRoute.status, routeOut).toBe(1)
+      expect(reportedRuleIds(redRoute).has('G52')).toBe(true)
+      expect(routeOut).toContain('hostConfigId 无 route')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30000)
+
+  test('G52 引用完整性：成员 configId 不在注册表即红', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g52-member-'))
+    const workspaces = ADMIN_WORKSPACES_GREEN.replace(
+      "    members: [{ configId: 'payment-channels' }, { configId: 'payments' }],",
+      "    members: [{ configId: 'ghost-pane' }, { configId: 'payments' }],",
+    )
+    try {
+      writeAdminWorkspaceFixture(join(dir, 'features', 'admin', 'model', 'configs'), workspaces)
+      const red = runGuard(dir)
+      const out = red.stdout + red.stderr
+      expect(red.status, out).toBe(1)
+      expect(reportedRuleIds(red).has('G52')).toBe(true)
+      expect(out).toContain('引用不存在的配置 id：ghost-pane')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30000)
+
+  test('G54 视图清单只能来自声明：ui 层全为已知配置 id 的联合类型 / 字面量数组 / 非函数值对象键集即红', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g54-hard-'))
+    const ui = join(dir, 'features', 'admin', 'ui', 'setting-tabs.ts')
+    try {
+      writeAdminWorkspaceFixture(join(dir, 'features', 'admin', 'model', 'configs'), ADMIN_WORKSPACES_GREEN)
+      mkdirSync(dirname(ui), { recursive: true })
+
+      // 1) 联合类型成员全是已知配置 id → 红（视图清单应来自 configs/workspaces.ts）。
+      writeFileSync(ui, ['export type SettingId =', "  | 'appearance'", "  | 'access'", ''].join('\n'))
+      const unionRed = runGuard(dir)
+      const unionOut = unionRed.stdout + unionRed.stderr
+      expect(unionRed.status, unionOut).toBe(1)
+      expect(reportedRuleIds(unionRed).has('G54')).toBe(true)
+      expect(unionOut).toContain('configs/workspaces.ts')
+
+      // 2) 字符串字面量数组元素全是已知配置 id → 红。
+      writeFileSync(ui, "export const SETTING_TABS = ['appearance', 'access']\n")
+      const arrayRed = runGuard(dir)
+      const arrayOut = arrayRed.stdout + arrayRed.stderr
+      expect(arrayRed.status, arrayOut).toBe(1)
+      expect(reportedRuleIds(arrayRed).has('G54')).toBe(true)
+      expect(arrayOut).toContain('SETTING_TABS')
+
+      // 3) 键全是已知配置 id、值是组件 / 函数的渲染分派表 → 绿（不是视图清单，合法装配）。
+      writeFileSync(
+        ui,
+        [
+          "import type { ReactNode } from 'react'",
+          'declare function AppearancePane(): ReactNode',
+          'declare function AccessPane(): ReactNode',
+          'export const PANE_BY_ID: Record<string, () => ReactNode> = {',
+          '  appearance: AppearancePane,',
+          "  'access': () => null,",
+          '}',
+          '',
+        ].join('\n'),
+      )
+      const dispatchGreen = runGuard(dir)
+      expect(dispatchGreen.status, dispatchGreen.stdout + dispatchGreen.stderr).toBe(0)
+      expect(reportedRuleIds(dispatchGreen).has('G54')).toBe(false)
+
+      // 3b) 键全是已知配置 id、值是字符串文案（key→文案表）→ 红（值不是函数 / 组件）。
+      writeFileSync(
+        ui,
+        [
+          'export const PANE_LABELS: Record<string, string> = {',
+          "  appearance: 'admin.config.appearance.title',",
+          "  access: 'admin.config.access.title',",
+          '}',
+          '',
+        ].join('\n'),
+      )
+      const labelRed = runGuard(dir)
+      const labelOut = labelRed.stdout + labelRed.stderr
+      expect(labelRed.status, labelOut).toBe(1)
+      expect(reportedRuleIds(labelRed).has('G54')).toBe(true)
+      expect(labelOut).toContain('PANE_LABELS')
+
+      // 4) 正常声明派生形态：从 WORKSPACES 遍历取视图键，无字面量清单 → 绿。
+      writeFileSync(
+        ui,
+        [
+          'declare const WORKSPACES: readonly { id: string; members: readonly Record<string, string>[] }[]',
+          "const settings = WORKSPACES.find((workspace) => workspace.id === 'settings')",
+          'export const VIEW_IDS = (settings?.members ?? []).map((member) => member.configId ?? member.paneKey)',
+          '',
+        ].join('\n'),
+      )
+      const derivedGreen = runGuard(dir)
+      expect(derivedGreen.status, derivedGreen.stdout + derivedGreen.stderr).toBe(0)
+      expect(reportedRuleIds(derivedGreen).has('G54')).toBe(false)
+
+      // 非配置 id 的联合类型 / 字面量数组不受影响（只判与聚合配置 id 集合完全重合的清单）。
+      writeFileSync(ui, ["export type Kind = 'alpha' | 'beta'", "export const TABS = ['alpha', 'beta']", ''].join('\n'))
+      const otherGreen = runGuard(dir)
+      expect(otherGreen.status, otherGreen.stdout + otherGreen.stderr).toBe(0)
+      expect(reportedRuleIds(otherGreen).has('G54')).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 60000)
+
+  test('G55 字面量引用可解析：ui 引用未挂载的无 route 配置即红，引用有 route / 已挂载 id 即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g55-'))
+    const configsDir = join(dir, 'features', 'admin', 'model', 'configs')
+    const ui = join(dir, 'features', 'admin', 'ui', 'view-tabs.ts')
+    try {
+      mkdirSync(dirname(ui), { recursive: true })
+      writeAdminWorkspaceFixture(configsDir, ADMIN_WORKSPACES_GREEN)
+      // 单条字面量引用（不是视图清单）：列表形态会同时触发 G54 硬判，故 G55 绿例用单条引用。
+      writeFileSync(ui, "export const VIEW_TAB = 'payments'\n")
+      const green = runGuard(dir)
+      expect(green.status, green.stdout + green.stderr).toBe(0)
+      expect(reportedRuleIds(green).has('G55')).toBe(false)
+
+      // 新增一条无 route 配置但不在任何工作区声明 → G55（同时 G53 孤儿）判红。
+      const withUnmounted = ADMIN_WORKSPACE_CONFIGS.replace(
+        "  { id: 'access', kind: 'form', titleKey: 'admin.config.access.title' },",
+        "  { id: 'access', kind: 'form', titleKey: 'admin.config.access.title' },\n  { id: 'unmounted-pane', kind: 'form', titleKey: 'admin.config.unmounted.title' },",
+      )
+      writeAdminWorkspaceFixture(configsDir, ADMIN_WORKSPACES_GREEN, withUnmounted)
+      writeFileSync(ui, "export const VIEW_TABS = ['unmounted-pane']\n")
+      const red = runGuard(dir)
+      const out = red.stdout + red.stderr
+      expect(red.status, out).toBe(1)
+      expect(reportedRuleIds(red).has('G55')).toBe(true)
+      expect(out).toContain('配置 id 字面量无工作区归属：unmounted-pane')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30000)
 
   test('元测试：每条硬判规则都有夹具覆盖（新增硬判规则缺夹具即红）', () => {
     const listed = runGuardList()

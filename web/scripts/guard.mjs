@@ -132,6 +132,22 @@
  *  G47 公告 / 富文本禁 HTML 裸渲染：生产文件（测试 / 生成物除外）不得直接写 `.innerHTML =`
  *      赋值或裸用 `dangerouslySetInnerHTML`；公告 / 反馈 / 协议正文的 Markdown 渲染统一走
  *      `shared/ui/Markdown`。「纯文本长正文未走 Markdown」属语义判定，不在本规则静态覆盖面。
+ *  G52 管理员工作区声明引用完整性（单一声明 = `features/admin/model/configs/workspaces.ts` 的
+ *      `WORKSPACES` 对象字面量数组）：hostConfigId 必须存在于 ADMIN_CONFIGS 且带 route；成员 configId
+ *      必须可解析；声明 sections 时成员 sectionKey 必须落在本工作区 sections 内、未声明时成员不得带
+ *      sectionKey；paneKey 非空且同一工作区内不重复；工作区 id 与 hostConfigId 各自唯一。
+ *  G53 管理员工作区唯一挂载 + 无孤儿：同一 configId 在所有工作区中最多出现一次；每条无 route 的配置
+ *      （EMBEDDED_CONFIGS 全部条目）必须恰好归属一个工作区——这是「删掉一行声明导致配置静默不可达」
+ *      的唯一拦截点。fail-closed：workspaces.ts 缺失或静态解析 0 条工作区，而仓库确实存在无 route
+ *      配置条目时判红（声明缺失或形状不可静态识别）。
+ *  G55 配置 id 字面量引用可解析：`features/admin/ui/**` 出现与聚合配置 id 集合完全相等的字符串
+ *      字面量时，无 route 的 id 必须已在 WORKSPACES 声明为成员；有 route 的顶层配置（如 overview）
+ *      被 configById 引用属合法。不做任意字符串模糊匹配。
+ *
+ *  G54 管理员视图清单只能来自声明：`features/admin/ui/**` 出现「成员全部是已知配置 id」的联合类型、
+ *      字符串字面量数组，或「键全是已知配置 id 且值不是函数 / 组件」的对象常量 / Record 键集 → 判红
+ *      （该视图清单应来自 configs/workspaces.ts）。值类型是函数 / 组件的对象表是渲染分派表，不是
+ *      视图清单，放行：视图清单用数组 / 联合类型表达，渲染分派用函数值对象表达。
  *
  *  端口类规则的扫描范围（G20 / G21 / G22a / G22b / G24 / G24b）：= feature 域的端口声明区——
  *      位置形态由 `PORT_AREA_NAMES` 一处登记派生（单文件形态 `model/ports.ts`、`api/ports.ts`，
@@ -232,6 +248,10 @@ const HARD_RULES = new Map([
   ['G44', '管理员策略入口冻结：runtime_policy（已退场）/ 单 json 文本域 / mapperFor 任意 key 形状分支'],
   ['G47', '公告 / 富文本禁 HTML 裸渲染：禁 innerHTML 赋值 / dangerouslySetInnerHTML，正文走 shared/ui/Markdown'],
   ['G51', '单一 URL 链路：能力包只写后端相对路径，装配层单一 VITE_API_BASE 运行时'],
+  ['G52', '管理员工作区声明引用完整性：hostConfigId / configId / sectionKey / paneKey 必须可解析且唯一'],
+  ['G53', '管理员工作区唯一挂载：无 route 配置必须恰好归属一个工作区（缺失即静默不可达）'],
+  ['G55', '配置 id 字面量引用必须可解析：无 route 的 id 必须已在工作区声明为成员'],
+  ['G54', '管理员视图清单只能来自声明：ui 层禁全为已知配置 id 的联合类型 / 字面量数组 / 非函数值对象键集'],
   ['declaration-mirror', '字段清单唯一真源（后端声明生成物）'],
   ['handwritten-limit-mirror', '手写跨端数值清单（真源在后端生成物）'],
   ['no-hardcoded-type', '硬编码排版（字号 / 行高）'],
@@ -1683,6 +1703,384 @@ const adminConfigEntries = collectAdminConfigEntries(scanRoot)
         'G45',
         `列表分页档位 defaultPageSize=${entry.defaultPageSize} 不在允许档位 ${[...ADMIN_LIST_PAGE_SIZES].join('/')}（档位由 config-list 从声明消费）`,
       )
+    }
+  }
+}
+
+/* ---------- G52 / G53 / G54 / G55：管理员工作区声明（单入口工作区的挂载关系） ---------- */
+
+/** G52 / G53：工作区声明位置（声明单一真源：挂载顺序与分节只写在这里）。 */
+const ADMIN_WORKSPACES_REL = 'features/admin/model/configs/workspaces.ts'
+/** G54 / G55：工作区视图消费面（ui 层的配置 id 字面量与手写视图清单）。 */
+const ADMIN_WORKSPACE_UI_REL = 'features/admin/ui/'
+
+/** 解析数组属性：内联数组字面量，或同文件顶层 const 数组引用；解析不到返回 null。 */
+function resolveArrayPropRange(code, prop, arrayConsts) {
+  if (prop.text.startsWith('[')) {
+    const open = prop.start + prop.text.indexOf('[')
+    const end = findBalancedEnd(code, open, '[', ']')
+    return end === -1 ? null : { open, end }
+  }
+  const ident = prop.text.match(/^([A-Za-z_$][\w$]*)$/)
+  if (ident !== null && arrayConsts.has(ident[1])) return arrayConsts.get(ident[1])
+  return null
+}
+
+/**
+ * 解析联合类型里的字符串字面量成员（`type X = 'a' | 'b'` 与多行 `| 'a'` 两种形态都容忍）。
+ * 从 `=` 之后起只收集 `| '<字面量>'` 片段，遇到非字面量成员即停止；解析不到返回 []。
+ */
+function parseUnionLiteralIds(code, start) {
+  const items = []
+  let i = start
+  for (;;) {
+    while (i < code.length && /[\s|]/.test(code[i])) i += 1
+    const quote = code[i]
+    if (quote !== "'" && quote !== '"') return items
+    const end = skipQuoted(code, i)
+    items.push(code.slice(i + 1, end - 1))
+    i = end
+    while (i < code.length && /\s/.test(code[i])) i += 1
+    if (code[i] !== '|') return items
+    i += 1
+  }
+}
+
+/**
+ * 解析 configs/workspaces.ts 的 `export const WORKSPACES` 对象字面量数组。
+ * 工作区元素与 members 元素都必须是对象字面量（容忍 `as const` / 类型注解差异）；静态不可识别的
+ * 一律跳过，由 G53 fail-closed 兜底（解析 0 条且仓库存在无 route 配置即红）。
+ */
+function parseAdminWorkspaces(code) {
+  const arrayConsts = collectArrayConstants(code)
+  const match = /\bexport\s+const\s+WORKSPACES\b[^=]*=\s*\[/.exec(code)
+  if (match === null) return []
+  const open = code.indexOf('[', match.index + match[0].length - 1)
+  const end = findBalancedEnd(code, open, '[', ']')
+  if (end === -1) return []
+  const workspaces = []
+  for (const part of splitTopLevel(code, open + 1, end)) {
+    const brace = part.text.indexOf('{')
+    if (brace === -1) continue
+    const braceIndex = part.start + brace
+    const parsed = parseObjectProps(code, braceIndex)
+    if (parsed === null) continue
+    const idProp = parsed.props.get('id')
+    const hostProp = parsed.props.get('hostConfigId')
+    const membersProp = parsed.props.get('members')
+    const sectionsProp = parsed.props.get('sections')
+    const members = []
+    const memberRange = membersProp === undefined ? null : resolveArrayPropRange(code, membersProp, arrayConsts)
+    if (memberRange !== null) {
+      for (const item of splitTopLevel(code, memberRange.open + 1, memberRange.end)) {
+        const itemBrace = item.text.indexOf('{')
+        if (itemBrace === -1) continue
+        const itemIndex = item.start + itemBrace
+        const itemParsed = parseObjectProps(code, itemIndex)
+        if (itemParsed === null) continue
+        const configIdProp = itemParsed.props.get('configId')
+        const paneKeyProp = itemParsed.props.get('paneKey')
+        const sectionKeyProp = itemParsed.props.get('sectionKey')
+        members.push({
+          line: lineOf(code, itemIndex),
+          configId: configIdProp === undefined ? null : literalStringValue(configIdProp.text),
+          paneKey: paneKeyProp === undefined ? null : literalStringValue(paneKeyProp.text),
+          sectionKey: sectionKeyProp === undefined ? null : literalStringValue(sectionKeyProp.text),
+          hasSectionKey: sectionKeyProp !== undefined,
+        })
+      }
+    }
+    const sections = []
+    const sectionRange = sectionsProp === undefined ? null : resolveArrayPropRange(code, sectionsProp, arrayConsts)
+    if (sectionRange !== null) {
+      for (const item of splitTopLevel(code, sectionRange.open + 1, sectionRange.end)) {
+        const itemBrace = item.text.indexOf('{')
+        if (itemBrace === -1) continue
+        const itemIndex = item.start + itemBrace
+        const itemParsed = parseObjectProps(code, itemIndex)
+        if (itemParsed === null) continue
+        const keyProp = itemParsed.props.get('key')
+        const titleKeyProp = itemParsed.props.get('titleKey')
+        sections.push({
+          line: lineOf(code, itemIndex),
+          key: keyProp === undefined ? null : literalStringValue(keyProp.text),
+          titleKey: titleKeyProp === undefined ? null : literalStringValue(titleKeyProp.text),
+        })
+      }
+    }
+    workspaces.push({
+      line: lineOf(code, braceIndex),
+      id: idProp === undefined ? null : literalStringValue(idProp.text),
+      hostConfigId: hostProp === undefined ? null : literalStringValue(hostProp.text),
+      members,
+      sections,
+      sectionsDeclared: sectionsProp !== undefined,
+    })
+  }
+  return workspaces
+}
+
+const adminWorkspacesPath = join(scanRoot, ADMIN_WORKSPACES_REL)
+const adminWorkspaces = existsSync(adminWorkspacesPath)
+  ? parseAdminWorkspaces(stripComments(readFileSync(adminWorkspacesPath, 'utf8')))
+  : []
+
+/** 聚合条目按 id 建索引（首条为准；重复 id 由 G43 报）。 */
+const adminConfigsById = new Map()
+for (const entry of adminConfigEntries) {
+  if (entry.id !== null && !adminConfigsById.has(entry.id)) adminConfigsById.set(entry.id, entry)
+}
+
+/** 已声明为工作区成员的配置 id → 首个挂载点（G53 孤儿判定与 G55 引用判定共用）。 */
+const adminWorkspaceMounts = new Map()
+for (const workspace of adminWorkspaces) {
+  for (const member of workspace.members) {
+    if (member.configId === null) continue
+    if (!adminWorkspaceMounts.has(member.configId)) {
+      adminWorkspaceMounts.set(member.configId, { workspaceId: workspace.id, line: member.line })
+    }
+  }
+}
+
+// G52 工作区声明引用完整性（hard）：hostConfigId 必须在 ADMIN_CONFIGS 且带 route；成员 configId 必须
+// 可解析；声明 sections 时成员 sectionKey 必须落在本节内、未声明时不得带 sectionKey；paneKey 非空且
+// 工作区内唯一；工作区 id 与 hostConfigId 各自唯一。
+{
+  const seenWorkspaceIds = new Map()
+  const seenHosts = new Map()
+  for (const workspace of adminWorkspaces) {
+    if (workspace.id === null) {
+      report(adminWorkspacesPath, workspace.line, 'G52', '工作区声明缺少字符串字面量 id（元素必须是对象字面量）')
+    } else if (seenWorkspaceIds.has(workspace.id)) {
+      report(adminWorkspacesPath, workspace.line, 'G52', `工作区 id 重复：${workspace.id}（工作区 id 必须唯一）`)
+    } else seenWorkspaceIds.set(workspace.id, workspace.line)
+
+    const label = workspace.id ?? '<未识别 id>'
+    if (workspace.hostConfigId === null) {
+      report(adminWorkspacesPath, workspace.line, 'G52', `工作区 ${label} 缺少字符串字面量 hostConfigId`)
+    } else {
+      const host = adminConfigsById.get(workspace.hostConfigId)
+      if (host === undefined) {
+        report(
+          adminWorkspacesPath,
+          workspace.line,
+          'G52',
+          `工作区 ${label} 的 hostConfigId 不在 ADMIN_CONFIGS ∪ EMBEDDED_CONFIGS：${workspace.hostConfigId}`,
+        )
+      } else if (host.route === null) {
+        report(
+          adminWorkspacesPath,
+          workspace.line,
+          'G52',
+          `工作区 ${label} 的 hostConfigId 无 route（宿主必须是带路由的导航配置）：${workspace.hostConfigId}`,
+        )
+      }
+      const firstHost = seenHosts.get(workspace.hostConfigId)
+      if (firstHost !== undefined) {
+        report(
+          adminWorkspacesPath,
+          workspace.line,
+          'G52',
+          `hostConfigId 重复挂载多个工作区：${workspace.hostConfigId}（首次声明在 ${firstHost} 行）`,
+        )
+      } else seenHosts.set(workspace.hostConfigId, workspace.line)
+    }
+
+    const sectionKeys = new Set(workspace.sections.map((section) => section.key).filter((key) => key !== null))
+    const paneKeys = new Set()
+    for (const member of workspace.members) {
+      if (member.configId === null && member.paneKey === null) {
+        report(adminWorkspacesPath, member.line, 'G52', `工作区 ${label} 的成员必须有 configId 或 paneKey 字符串字面量`)
+      }
+      if (member.configId !== null && !adminConfigsById.has(member.configId)) {
+        report(
+          adminWorkspacesPath,
+          member.line,
+          'G52',
+          `工作区 ${label} 引用不存在的配置 id：${member.configId}（必须存在于 ADMIN_CONFIGS ∪ EMBEDDED_CONFIGS）`,
+        )
+      }
+      if (member.paneKey !== null) {
+        if (member.paneKey.trim() === '') {
+          report(adminWorkspacesPath, member.line, 'G52', `工作区 ${label} 出现空 paneKey`)
+        } else if (paneKeys.has(member.paneKey)) {
+          report(adminWorkspacesPath, member.line, 'G52', `工作区 ${label} 的 paneKey 重复：${member.paneKey}`)
+        } else paneKeys.add(member.paneKey)
+      }
+      if (workspace.sectionsDeclared) {
+        if (member.sectionKey === null) {
+          report(
+            adminWorkspacesPath,
+            member.line,
+            'G52',
+            `工作区 ${label} 声明了 sections，成员缺少 sectionKey（必须落在本节 key 内）`,
+          )
+        } else if (!sectionKeys.has(member.sectionKey)) {
+          report(
+            adminWorkspacesPath,
+            member.line,
+            'G52',
+            `工作区 ${label} 的 sectionKey 未在 sections 声明：${member.sectionKey}`,
+          )
+        }
+      } else if (member.hasSectionKey) {
+        report(
+          adminWorkspacesPath,
+          member.line,
+          'G52',
+          `工作区 ${label} 未声明 sections，成员不得带 sectionKey：${member.sectionKey ?? '<非字面量>'}`,
+        )
+      }
+    }
+  }
+}
+
+// G53 唯一挂载 + 无孤儿（hard）：同一 configId 在所有工作区最多出现一次；每条无 route 配置
+// （EMBEDDED_CONFIGS 全部条目）必须恰好归属一个工作区。fail-closed：声明缺失或静态解析 0 条，
+// 而仓库确实存在无 route 配置时判红——否则删掉一行声明会让配置静默不可达且守卫全绿。
+{
+  const mounted = new Map()
+  for (const workspace of adminWorkspaces) {
+    for (const member of workspace.members) {
+      if (member.configId === null) continue
+      const first = mounted.get(member.configId)
+      if (first !== undefined) {
+        report(
+          adminWorkspacesPath,
+          member.line,
+          'G53',
+          `配置 ${member.configId} 重复挂载：已在工作区 ${first.workspaceId ?? '<未识别 id>'} 声明`,
+        )
+      } else mounted.set(member.configId, { workspaceId: workspace.id, line: member.line })
+    }
+  }
+  const embeddedEntries = [...adminConfigsById.values()].filter((entry) => entry.route === null)
+  if (adminWorkspaces.length === 0 && embeddedEntries.length > 0) {
+    report(
+      adminWorkspacesPath,
+      1,
+      'G53',
+      '工作区声明缺失或形状不可静态识别：仓库存在无 route 的配置条目，但 configs/workspaces.ts 未静态解析出任何工作区（须 export const WORKSPACES 对象字面量数组）',
+    )
+  } else {
+    for (const entry of embeddedEntries) {
+      if (mounted.has(entry.id)) continue
+      report(
+        entry.file,
+        entry.idLine,
+        'G53',
+        `无 route 配置未归属任何工作区：${entry.id}（删掉工作区声明会让该配置静默不可达）`,
+      )
+    }
+  }
+}
+
+// G55 配置 id 字面量引用可解析（hard）：ui 层出现与聚合配置 id 集合**完全相等**的字符串字面量时，
+// 无 route 的 id 必须已在 WORKSPACES 声明为成员；有 route 的顶层配置（如 overview）被 configById
+// 引用属合法。不做任意字符串模糊匹配。
+{
+  for (const file of files) {
+    const rel = relative(scanRoot, file).split(sep).join('/')
+    if (!rel.startsWith(ADMIN_WORKSPACE_UI_REL)) continue
+    if (/\.(test|spec)\.(ts|tsx)$/.test(rel)) continue
+    const code = stripComments(readFileSync(file, 'utf8'))
+    const reportedIds = new Set()
+    for (const match of code.matchAll(/(['"])([^'"\n\\]*)\1/g)) {
+      const value = match[2]
+      const entry = adminConfigsById.get(value)
+      if (entry === undefined || entry.route !== null) continue
+      if (adminWorkspaceMounts.has(value) || reportedIds.has(value)) continue
+      reportedIds.add(value)
+      report(
+        file,
+        lineOf(code, match.index),
+        'G55',
+        `配置 id 字面量无工作区归属：${value}（无 route 配置必须先在 configs/workspaces.ts 声明为某工作区成员）`,
+      )
+    }
+  }
+}
+
+// G54 视图清单只能来自声明（hard）：ui 层出现「成员全部是已知配置 id」的联合类型、字符串字面量数组，
+// 或「键全是已知配置 id 且值不是函数 / 组件」的对象常量 / Record 键集 → 手写平行清单判红，该视图清单
+// 应来自 configs/workspaces.ts。
+// 放行区分：值类型是函数 / 组件的对象表是渲染分派表（视图键 → 面板组件），不是视图清单——视图清单用
+// 数组 / 联合类型表达，渲染分派用函数值对象表达。
+{
+  /** 值是否按函数 / 组件放行：箭头函数、JSX、function / async，或组件引用标识符。 */
+  const isFunctionLikeValue = (text) => {
+    const value = text.trim()
+    if (value === '') return false
+    if (value.startsWith('(') || value.startsWith('<') || value.startsWith('function') || value.startsWith('async')) {
+      return true
+    }
+    return /^[A-Za-z_$][\w$]*(?:\s*<[^<>]*>)?$/.test(value)
+  }
+  for (const file of files) {
+    const rel = relative(scanRoot, file).split(sep).join('/')
+    if (!rel.startsWith(ADMIN_WORKSPACE_UI_REL)) continue
+    if (/\.(test|spec)\.(ts|tsx)$/.test(rel)) continue
+    const code = stripComments(readFileSync(file, 'utf8'))
+    const mirrorMessage = (name, ids) =>
+      `视图清单手写平行清单：${name} 全是已知配置 id（${ids.join(' / ')}），该视图清单应来自 configs/workspaces.ts`
+    // 1) 联合类型别名：成员全部是已知配置 id。
+    for (const match of code.matchAll(/\btype\s+([A-Za-z_$][\w$]*)\s*=\s*/g)) {
+      const items = parseUnionLiteralIds(code, match.index + match[0].length)
+      if (items.length < 2) continue
+      if (!items.every((value) => adminConfigsById.has(value))) continue
+      report(file, lineOf(code, match.index), 'G54', mirrorMessage(`type ${match[1]}`, items))
+    }
+    // 2) 字符串字面量数组：元素全部是已知配置 id。
+    for (const match of code.matchAll(/\b(?:const|let)\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]*)?=\s*\[/g)) {
+      const open = code.indexOf('[', match.index + match[0].length - 1)
+      const end = findBalancedEnd(code, open, '[', ']')
+      if (end === -1) continue
+      const values = []
+      let allLiteral = true
+      for (const part of splitTopLevel(code, open + 1, end)) {
+        const value = literalStringValue(part.text)
+        if (value === null) {
+          allLiteral = false
+          break
+        }
+        values.push(value)
+      }
+      if (!allLiteral || values.length < 2) continue
+      if (!values.every((value) => adminConfigsById.has(value))) continue
+      report(file, lineOf(code, match.index), 'G54', mirrorMessage(match[1], values))
+    }
+    // 3) 对象常量 / Record 键集：键全部是已知配置 id，且值不是函数 / 组件（key→文案表这类平行清单）。
+    for (const match of code.matchAll(/\b(?:const|let)\s+([A-Za-z_$][\w$]*)\b/g)) {
+      const start = match.index + match[0].length
+      let braceIndex = -1
+      for (let i = start; i < Math.min(start + 400, code.length); i += 1) {
+        const ch = code[i]
+        if (ch === ';') break
+        if (ch !== '=' || code[i + 1] === '>') continue
+        let j = i + 1
+        while (j < code.length && /\s/.test(code[j])) j += 1
+        if (code[j] === '{') braceIndex = j
+        break
+      }
+      if (braceIndex === -1) continue
+      const end = findBalancedEnd(code, braceIndex, '{', '}')
+      if (end === -1) continue
+      const keys = []
+      const values = []
+      let allKeyed = true
+      for (const part of splitTopLevel(code, braceIndex + 1, end)) {
+        const keyed = /^\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z_$][\w$]*))\s*:/.exec(part.text)
+        if (keyed === null) {
+          allKeyed = false
+          break
+        }
+        keys.push(keyed[1] ?? keyed[2] ?? keyed[3])
+        values.push(part.text.slice(keyed[0].length))
+      }
+      if (!allKeyed || keys.length < 2) continue
+      if (!keys.every((key) => adminConfigsById.has(key))) continue
+      if (values.every((value) => isFunctionLikeValue(value))) continue
+      report(file, lineOf(code, match.index), 'G54', mirrorMessage(match[1], keys))
     }
   }
 }
