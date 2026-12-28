@@ -5,6 +5,8 @@
 > **状态基准（2026-12-24 二次回填）**：后端波次 1 共 13 包已落盘·已提交（含迁移 `00082/83/84/85/87/88`、assembly 接线、`G5-AUDIT-VOCAB`；施工笔次见 handoff H-INTEG-04）；前端波次 2 七面控并行施工中（框架 / 守卫与声明 / 用户与分组 / 交易 / 营销 / 日志与反馈 / 站点设置公告资源）；channel 专项（channeladmin / logicalmodel / provider / model-defaults / 概览与分析日志整面）待交接；PG DSN 与 push 属外部环境，待用户提供 / 触发。**channel 口径对齐（2026-12-24）**：U9–U12 分组管理前端归我方用户与分组面（等 channel 后端合同接线，不改 `logicalmodel` 后端）；Operation 词表三件套落点归集成面；其余 channel 后端与面板前端仍移交专项。**2026-12-25 收口**：gateway requestmeta 读取点已落地，`DEBT-ADMIN-REQID-01` 已销（pg_live harness 断言已按新口径更新）；feedback 附件闭环侦察后裁定不改代码——上传链已存在，缺前端入口接线，存在性/归属/类型门禁推迟；dev 路由家族已按方案 A 收口（后端用户轴挂 `/feedback`，前端零改动）。移交专项明细与状态见 `docs/design/gen2/admin-handoff-2026-12-24.md`（H-CHANNEL / H-ACCOUNT / H-GATEWAY / H-USER / H-EXCL / H-INTEG）。
 >
 > **2026-12-26 后置状态注记**：H-CHANNEL-20/21/22 已由 channel 专项落地并提交（`ab848e55c` logicalmodel、`963063b41` channeladmin、`3453fc265` providercatalog、`e154d5554` 前端契约、`d3b32ad89` assembly、`aec1a4ae4` web-admin）；R4 的 `capability/providercatalog` 四端点 + 三步向导已落并挂载 `channels-workspace`。下文「无向导 / 新建 providercatalog / 待交接」为 2026-12-24 记录，现状以 handoff H-CHANNEL 为准。
+>
+> **2026-12-28 路由口径修订**：系统性能从 `/admin/settings` 的 `SettingsCenter` 迁出，定为 admin 下**单独路由 `/admin/system-performance`**（导航归「运营监控」，非设置子项）。下文 §0「已接通 system-performance」指 12-24 旧挂载，§1 R1「清除运行时缓存不迁」与 A9/A10 裁定继续有效、不重开；对齐边界、前后端缺口与子 agent 分包施工安排见 `docs/design/gen2/admin-system-performance-alignment-2026-12-28.md`。agent 整族排除不施工。
 
 ---
 
