@@ -315,6 +315,17 @@ export const ADMIN_CONFIGS: readonly AdminNavConfig[] = [
     port: 'listAnalyticsLogs',
     columns: [COL_TIME, COL_MODEL, COL_USER, COL_CHANNEL, COL_KIND, COL_STATUS],
   },
+  {
+    id: 'system-performance',
+    group: 'H',
+    route: '/admin/system-performance',
+    titleKey: 'admin.config.system-performance.title',
+    descriptionKey: 'admin.config.system-performance.description',
+    // 系统性能（observability 能力包）：只读快照（进程 / 装配摘要 / 数据库连接池 / Redis），
+    // 独立路由与面板承载；后端没有写端点与缓存清理端点，故不声明字段与动作。
+    kind: 'system-performance',
+    port: 'getSystemPerformance',
+  },
   // ── A 用户 / 权限 ─────────────────────────────────────────────────────────
   {
     id: 'users',
@@ -596,7 +607,7 @@ export const ADMIN_CONFIGS: readonly AdminNavConfig[] = [
     route: '/admin/settings',
     titleKey: 'admin.config.settings.title',
     descriptionKey: 'admin.config.settings.description',
-    // 设置中心外壳：17 项系统设置由 SettingsCenter 按子域分组承载，
+    // 设置中心外壳：16 项系统设置由 SettingsCenter 按子域分组承载，
     // 各项声明仍留在 ADMIN_CONFIGS 作为单一真源，仅从导航派生集中排除（见文件末尾）。
     kind: 'settings-center',
     port: 'getPolicySetting',
@@ -1057,15 +1068,5 @@ export const EMBEDDED_CONFIGS: readonly AdminConfig[] = [
     port: 'getPolicySetting',
     fields: REFERRAL_SETTINGS_FIELDS,
     actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
-  },
-  {
-    id: 'system-performance',
-    group: 'F',
-    titleKey: 'admin.config.system-performance.title',
-    descriptionKey: 'admin.config.system-performance.description',
-    // 系统性能（observability 能力包）：只读快照（进程 / 装配摘要 / 数据库连接池 / Redis），
-    // 独立面板承载；后端没有写端点与缓存清理端点，故不声明字段与动作。
-    kind: 'system-performance',
-    port: 'getSystemPerformance',
   },
 ]

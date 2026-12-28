@@ -19,6 +19,7 @@ import { AffiliatePolicyPane } from './affiliate/affiliate-policy-pane'
 import { ChannelsWorkspace } from './channels/channels-workspace'
 import { PaymentsWorkspace } from './payments/payments-workspace'
 import { SettingsCenter } from './settings/settings-center'
+import { SystemPerformancePane } from './system-performance-pane'
 
 /**
  * 后台外壳：半透明顶栏（品牌 / 当前区域 / 搜索 / 分类下拉 / 更新日志 / 账户 / 返回工作台）
@@ -81,6 +82,9 @@ function ConfigBody(props: {
   }
   if (props.config.kind === 'affiliate-policy') {
     return <AffiliatePolicyPane ports={props.ports} />
+  }
+  if (props.config.kind === 'system-performance') {
+    return <SystemPerformancePane ports={props.ports} />
   }
   if (props.config.kind === 'form') return <ConfigForm config={props.config} data={props.data} ports={props.ports} />
   if (props.config.id === 'users') return <UsersPane config={props.config} data={props.data} ports={props.ports} currentActor={props.currentActor} />

@@ -6,16 +6,35 @@ import { Notice } from '@/shared/ui/notice'
 import { Tag } from '@/shared/ui/tag'
 import { useSystemPerformance } from '../hooks/use-system-performance'
 import { formatBytes, formatStorageDate, formatUptime } from '../model/format'
+import { viewObservabilityStatus } from '../model/observability-view'
 import type { AdminPorts } from '../model/ports'
+import type { AdminPerformanceSnapshot } from '../model/types'
 
 /**
  * 系统性能只读面板（observability 能力包）。
  *
- * 信息层级：进程运行时 → 装配摘要 → 数据库连接池 → Redis。
+ * 信息层级：状态徽章 + 采集时刻 + 进程运行时 → 装配摘要 → 数据库连接池 → Redis。
  * 后端对完整快照的 503 是「某项上游不可用」的事实：此时只展示进程 + 装配摘要两段，
  * 数据库 / Redis 段整段不渲染（不留 0 值卡片），并用 Notice 携带后端 wire code。
+ * 刷新失败保留上次成功快照并以 stale 徽标 / Notice 明示非当前状态。
  * 无写动作（后端本就没有缓存清理端点），无自动刷新，只有手工重读。
  */
+
+/** 状态徽标由后端 `snapshot.status` 与本地 stale 事实派生；不重算健康度。 */
+function statusBadge(snapshot: AdminPerformanceSnapshot | null, stale: boolean) {
+  if (stale) return { tone: 'warning' as const, key: 'admin.systemPerformance.status.stale' as const }
+  if (snapshot === null) {
+    return { tone: 'warning' as const, key: 'admin.systemPerformance.status.partial' as const }
+  }
+  const view = viewObservabilityStatus(snapshot)
+  if (view.status === 'healthy') {
+    return { tone: 'success' as const, key: 'admin.systemPerformance.status.healthy' as const }
+  }
+  if (view.status === 'degraded') {
+    return { tone: 'warning' as const, key: 'admin.systemPerformance.status.degraded' as const }
+  }
+  return { tone: 'warning' as const, key: 'admin.systemPerformance.status.partial' as const }
+}
 
 function Metric(props: { label: string; value: string }) {
   return (
@@ -38,7 +57,7 @@ function Section(props: { title: string; children: ReactNode }) {
 export function SystemPerformancePane(props: { ports: AdminPorts }) {
   const t = useT()
   const ctrl = useSystemPerformance(props.ports)
-  const { status, snapshot, process, notice } = ctrl
+  const { status, snapshot, process, notice, refreshing, stale } = ctrl
 
   if (status === 'loading' || process === null) {
     return (
@@ -53,11 +72,13 @@ export function SystemPerformancePane(props: { ports: AdminPorts }) {
   const runtime = process.process
   const build = process.build
   const subsystems = build.subsystems ?? []
+  const badge = statusBadge(snapshot, stale)
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
+          <Tag tone={badge.tone}>{t(badge.key)}</Tag>
           <Tag tone="default">
             {t('admin.systemPerformance.collectedAt', {
               time: formatStorageDate(process.collected_at),
@@ -65,8 +86,8 @@ export function SystemPerformancePane(props: { ports: AdminPorts }) {
           </Tag>
           <Tag tone="info">{t('admin.systemPerformance.readonly')}</Tag>
         </div>
-        <Button variant="ghost" size="sm" onClick={ctrl.reload}>
-          {t('admin.systemPerformance.refresh')}
+        <Button variant="ghost" size="sm" disabled={refreshing} onClick={ctrl.reload}>
+          {refreshing ? t('admin.systemPerformance.refreshing') : t('admin.systemPerformance.refresh')}
         </Button>
       </div>
 

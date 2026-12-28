@@ -112,7 +112,7 @@ async function invokePort(
   switch (config.port) {
     case 'getPolicySetting':
       if (config.kind === 'settings-center') {
-        // 设置中心外壳不统一取数：17 项设置各由工作区内的独立面板按需加载。
+        // 设置中心外壳不统一取数：16 项设置各由工作区内的独立面板按需加载。
         return { kind: 'record', row: null }
       }
       return { kind: 'record', row: await ports.getPolicySetting(config.policyKey ?? config.id) }

@@ -173,10 +173,14 @@ describe('admin 配置对象注册表', () => {
     ])
   })
 
-  test('system-performance 改为只读专用面板：无缺口 / 无字段 / 无动作', () => {
+  test('system-performance 独立路由归 H 分析看板：只读声明 / 无缺口 / 无字段 / 无动作', () => {
+    // 锁的是数据事实而非行为：路由 / 分组 / 端口与无写面声明均来自注册表。
     const config = configById('system-performance')
     expect(config).toBeDefined()
-    expect(config?.group).toBe('F')
+    expect(config?.group).toBe('H')
+    expect(config?.route).toBe('/admin/system-performance')
+    expect(config?.titleKey).toBe('admin.config.system-performance.title')
+    expect(config?.descriptionKey).toBe('admin.config.system-performance.description')
     expect(config?.kind).toBe('system-performance')
     expect(config?.port).toBe('getSystemPerformance')
     expect(config?.gap).toBeUndefined()
@@ -184,6 +188,10 @@ describe('admin 配置对象注册表', () => {
     // 后端没有写端点与缓存清理端点，故不声明字段与动作。
     expect(config?.fields).toBeUndefined()
     expect(config?.actions).toBeUndefined()
+    expect(configsByGroup('H').map((item) => item.id)).toEqual(['overview', 'logs', 'system-performance'])
+    expect(ADMIN_CONFIGS.filter((item) => item.route === '/admin/system-performance')).toHaveLength(1)
+    expect(ADMIN_CONFIGS.filter((item) => item.id === 'system-performance')).toHaveLength(1)
+    expect(EMBEDDED_CONFIGS.filter((item) => item.id === 'system-performance')).toHaveLength(0)
   })
 
   test('feedbacks 改为专用收件箱面板：无缺口 / 列表读端口 / 唯一路由', () => {
@@ -538,7 +546,8 @@ describe('admin 配置对象注册表', () => {
     expect(routes).not.toContain('/admin/model-defaults')
   })
 
-  test('C 组支付五视图与 F 组 17 项设置收敛为工作区内嵌声明，不再注册旧独立路由', () => {
+  test('C 组支付五视图与 F 组 16 项设置收敛为工作区内嵌声明，系统性能独立路由', () => {
+    // 锁的是数据事实而非行为：注册表条目集合变化只更新期望值。
     expect(configsByGroup('C').map((config) => config.id)).toEqual([
       'payments',
       'credit-operations',
@@ -548,9 +557,11 @@ describe('admin 配置对象注册表', () => {
     ])
     expect(configsByGroup('F').map((config) => config.id)).toEqual(['settings'])
     expect(configById('settings')?.route).toBe('/admin/settings')
-    expect(EMBEDDED_CONFIGS).toHaveLength(21)
+    expect(ADMIN_CONFIGS).toHaveLength(24)
+    expect(EMBEDDED_CONFIGS).toHaveLength(20)
     expect(EMBEDDED_CONFIGS.every((config) => config.route === undefined)).toBe(true)
     const routes = ADMIN_CONFIGS.map((config) => config.route)
+    expect(routes.filter((route) => route === '/admin/system-performance')).toHaveLength(1)
     for (const oldRoute of [
       '/admin/payment-reconciliations',
       '/admin/payment-channels',

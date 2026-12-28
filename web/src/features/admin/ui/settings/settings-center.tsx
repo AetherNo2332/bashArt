@@ -12,11 +12,10 @@ import { IdentityPolicyPane } from '../identity-policy-pane'
 import { PlatformStoragePane } from '../platform-storage-pane'
 import { ResponseInterceptionPane } from '../response-interception-pane'
 import { StorageQuotaPolicyPane } from '../storage-quota-policy-pane'
-import { SystemPerformancePane } from '../system-performance-pane'
 import { TaskPolicyPane } from '../task-policy-pane'
 
 /**
- * F 组「系统设置」单入口工作区：左侧按四个子域列出 17 个设置项，右侧渲染选中项面板。
+ * F 组「系统设置」单入口工作区：左侧按四个子域列出 16 个设置项，右侧渲染选中项面板。
  *
  * 采用 master-detail 而非弹窗嵌套：专有面板内部已有自己的对话框（规则预览、草稿自检等），
  * 塞进 Dialog 会形成弹窗叠弹窗。每个需要取数的条目由固定映射的独立子组件调用
@@ -41,7 +40,6 @@ type SettingId =
   | 'storage-access'
   | 'ark-private-assets'
   | 'agent'
-  | 'system-performance'
 
 type SettingPane = (props: { ports: AdminPorts }) => ReactNode
 
@@ -85,7 +83,6 @@ const SETTING_PANES: Readonly<Record<SettingId, SettingPane>> = {
   'storage-access': formPane('storage-access'),
   'ark-private-assets': formPane('ark-private-assets'),
   agent: formPane('agent'),
-  'system-performance': ({ ports }) => <SystemPerformancePane ports={ports} />,
 }
 
 const SETTINGS_GROUPS: readonly {
@@ -114,7 +111,7 @@ const SETTINGS_GROUPS: readonly {
   },
   {
     titleKey: 'admin.group.skills',
-    items: ['agent', 'system-performance'],
+    items: ['agent'],
   },
 ]
 
