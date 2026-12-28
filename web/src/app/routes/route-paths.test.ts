@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
-import { isGuestWorkspacePath, resolveRouteFeature, type FeatureKey } from './route-paths'
+import {
+  isGuestWorkspacePath,
+  resolveRouteFeature,
+  type FeatureKey,
+  type RouteHandle,
+} from './route-paths'
 
 const win = new Window({ url: 'http://localhost/' })
 const scope = globalThis as unknown as Record<string, unknown>
@@ -10,7 +15,7 @@ scope.document = win.document
 interface RouteLike {
   path?: string
   index?: boolean
-  handle?: { feature?: FeatureKey }
+  handle?: Partial<RouteHandle>
   children?: RouteLike[]
 }
 
@@ -79,6 +84,9 @@ describe('路由路径 → 域解析', () => {
       const sample = sampleOf(path)
       const expected: FeatureKey | null = route.handle?.feature ?? null
       expect(resolveRouteFeature(sample), `${expected ?? '?'} ${sample}`).toBe(expected)
+      expect(route.handle?.requirePageLogin === true, `${expected ?? '?'} ${sample}`).toBe(
+        path === '/admin/*',
+      )
     }
   })
 })
