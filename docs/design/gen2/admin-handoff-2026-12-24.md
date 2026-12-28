@@ -109,7 +109,7 @@
 | H-EXCL-07 | 集成面（专项集成 agent） | 五组清单后端契约 / 常量已落，三件套未建 | DEBT-ADMIN-DECL-01 声明三件套欠账（audit 词表 / 公告枚举与长度 / 存储驱动枚举 / 策略三段 / 营销策略键）归集成面收口 | rulings §7 DEBT-ADMIN-DECL-01；`declaration-ledger.md` §2 | 五组三件套齐备或债务按口径退出 | 排除不碰（归集成面） |
 | H-EXCL-08 | channel 专项 | 面板主体未排期 | 概览 / 分析日志面板主体移交 channel 专项，集成面与 admin 前端不重复施工 | rulings §2.9、§6.1 | 面板实现归专项会话 | 排除不碰（移交专项） |
 | H-EXCL-09 | workbench 重设计会话 | 未开工（workbench 暂缓，见 H-EXCL-03） | §8.6 判 `Principal` workbench 副本「延后」：重设计时收敛到 `foundation/identity/identity.go:36` 单源，删 `modules/workbench/api/contract.go:29` 副本，不再新增同形主体副本 | `adapter-contract-alignment-2026-12-25.md` §8.6（L282）；`modules/workbench/api/contract.go:29`；`foundation/identity/identity.go:36` | 重设计产物直接引用 `foundation/identity.Principal`，无同形副本 | 排除不碰（暂缓，待重设计） |
-| H-EXCL-10 | 排除·不施工（agent 相关；2026-12-27 总控指令，立即生效，广播全部子 agent / 后续波次） | 未开工·封存 | **agent 相关整族不施工**：顶层 `agent/`、`web/src/features/skills`、skills 族（`skill-edit` / `skill-curation` / `agent-lessons` 等）、memory 相关、`backend/capability/agentgateway`、agentworker（`assembly/agentworker_wiring.go` 等）、agent 模型选择（`agent/model/model-selection.ts` / B-06 `DEBT-PROTO-03`），以及一切名字或归属带 agent / skill / memory 的目录、能力包、文件与待办；**一律不改、不派、不补、不修、不排期，仅可只读参照**。覆盖并锁定 H-EXCL-01；B-06 / DEBT-PROTO-03 由「挂起」改「排除·不施工（agent 相关）」；H-FOLLOW-20 的 agentgateway 部分封存不再推进（仅保留 eventbus / generation 不切链豁免记录与 tsdeclgen 核心 fail-closed 待办）；B-03 中 agentworker（`DEBT-R02B-01`）同属本排除，eventbus 背板（`DEBT-EVENTBUS-01`）不属 agent 族仍挂起 | 用户 2026-12-27 总控指令；原 H-EXCL-01；`admin-rulings-2026-12-24.md` §0 / §3；`Current.md` 排除面行 | 本仓不出现上述写域改动、不产生 agent / skill / memory 相关派工 | 排除·不施工（agent 相关） |
+| H-EXCL-10 | 排除·不施工（agent 相关；2026-12-27 总控指令，立即生效，广播全部子 agent / 后续波次） | 未开工·封存 | **agent 相关整族不施工**：顶层 `agent/`、`web/src/features/skills`、skills 族（`skill-edit` / `skill-curation` / `agent-lessons` 等）、memory 相关、`backend/capability/agentgateway`、agentworker（`assembly/agentworker_wiring.go` 等）、agent 模型选择（`agent/model/model-selection.ts` / B-06 `DEBT-PROTO-03`），以及一切名字或归属带 agent / skill / memory 的目录、能力包、文件与待办；**一律不改、不派、不补、不修、不排期，仅可只读参照**。覆盖并锁定 H-EXCL-01；B-06 / DEBT-PROTO-03 由「挂起」改「排除·不施工（agent 相关）」；H-FOLLOW-20 的 agentgateway 部分封存不再推进（仅保留 eventbus / generation 不切链豁免记录与 tsdeclgen 核心 fail-closed 待办）；B-03 中 agentworker（`DEBT-R02B-01`）同属本排除，[DEBT-EVENTBUS-01](#debt-eventbus-01) 不属 agent 族 | 用户 2026-12-27 总控指令；原 H-EXCL-01；`admin-rulings-2026-12-24.md` §0 / §3；`Current.md` 排除面行 | 本仓不出现上述写域改动、不产生 agent / skill / memory 相关派工 | 排除·不施工（agent 相关） |
 
 ---
 
@@ -321,6 +321,18 @@
 - **前端错误文案**：`AuthFailure.detail` 不透传后端原始 message（既有 `toEqual({kind})` 口径依赖）；顶栏头像仍仅显示名字首字（既有行为）。
 - **tasks 产物预览/下载**：内联 `TaskMediaResource`，未抽跨 feature 共用组件；后续 admin/account 复用再按轴抽能力包。
 - 未触碰排除面：H-EXCL-02 channel 三包、H-EXCL-03 drama/workbench/ecommerce、H-EXCL-10 agent/skill/memory 整族。
+
+---
+
+## DEBT-EVENTBUS-01
+
+**2026-12-28 用户已裁定架构，尚未施工。** 2026-12-18 PR #24 的进程内唤醒只覆盖单实例。保留 `capability/eventbus` 做轻量后端变化通知，替代 B-03 旧口径。通用 `Sequence`、`Cursor`、持久化日志、全站统一 SSE 和前端总线均不列为本债务的退出条件。判据见[域包纪律 §6.3](domain-package-discipline-2026-12-14.md)，派工见[实时通知方案](eventbus-realtime-plan-2026-12-28.md)。
+
+- **归属与验收**　eventbus 负责按已授权的 owner 范围及资源或主题分发，契约测试覆盖隔离、通知合并、订阅清理及失败语义。业务方负责授权、权威状态或日志、顺序、游标和回放，可独立提供 SSE，帧复用 `foundation/sseframe`。浏览器契约按公开生产方生成。
+- **阻塞多实例上线**　eventbus 与装配方须验证跨实例扇出，各业务方须验证断链或漏掉最后一条通知后，即使没有后续通知，也能从权威源恢复到最新状态。两项均通过方可解除阻塞。
+- **优先阻塞画布订阅接入**　[跨端水位问题](eventbus-realtime-plan-2026-12-28.md)已由窄测确认，业务代码未修。问题归属画布订阅契约，与 eventbus 内部分发无关。先验证快照到订阅衔接无缺口、客户端能接收水位帧且水位不会越过尚未安装的变更，再由任务中心和图视频工作台共用 Task SSE。管理面独立鉴权，Agent 保持独立。具体 wire、权限及数据模型变动须先裁定合同。
+
+[五包浏览器契约调查与施工建议](frontend-five-contracts-plan-2026-12-28.md)仅供后续评估。**先核对 protocol 默认目录归属**（窄测已确认能力规格覆盖缺口，业务代码未修），再核对注册、声明、允许写入的 ID 与浏览器手写 DTO。其余调查涉及 generation 经 logicalmodel 暴露的嵌套规格 `unknown`，以及 agentgateway、provider 的内外契约边界。H-FOLLOW-20 的历史结论限于当时的直接生成链，不据此推断间接消费。未批准逐包补五套生成物或变更具体合同，既有 H-EXCL-02 / 03 / 10 写域限制不变。
 
 ---
 

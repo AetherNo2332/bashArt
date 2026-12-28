@@ -4,7 +4,7 @@
 > **基线（2026-12-26 只读核对刷新）**：`HEAD f59bed513`；原盘点基线 `e904b4b62`。路径相对仓库根 `F:\Trae projects\bashArt-greenfield\`；行号以核对时仓库状态为准。
 > **核对结论标记**：✅ 已收口（代码/提交/测试/生成物实证）｜◐ 部分收口（注明残余）｜✗ 未动｜◐? 疑似已收口·待复核。逐条证据见 §8。
 
-> **2026-12-27 总控指令 · 排除面（agent 相关一律不施工；立即生效，广播全部子 agent / 后续所有波次）**：顶层 `agent/`、`web/src/features/skills`、skills 族（`skill-edit` / `skill-curation` / `agent-lessons` 等）、memory 相关、`backend/capability/agentgateway`、agentworker（`assembly/agentworker_wiring.go` 等）、agent 模型选择（`agent/model/model-selection.ts` / B-06 `DEBT-PROTO-03`），以及一切名字或归属带 agent / skill / memory 的目录、能力包、文件与待办——**一律不改、不派、不补、不修、不排期，仅可只读参照**。已有状态调整：B-06 / `DEBT-PROTO-03` 由「挂起」改标「排除·不施工（agent 相关）」；B-03 的 agentworker 部分（`DEBT-R02B-01`）同属排除，`DEBT-EVENTBUS-01`（eventbus 背板）不属 agent 族仍挂起；H-FOLLOW-20 的 agentgateway 部分封存不再推进（eventbus / generation 不切链豁免记录保留）。正式条目见 `admin-handoff-2026-12-24.md` H-EXCL-10。**波 4 暂不开工**：清单待总控向用户确认后再发派。
+> **2026-12-27 总控指令 · 排除面（agent 相关一律不施工；立即生效，广播全部子 agent / 后续所有波次）**：顶层 `agent/`、`web/src/features/skills`、skills 族（`skill-edit` / `skill-curation` / `agent-lessons` 等）、memory 相关、`backend/capability/agentgateway`、agentworker（`assembly/agentworker_wiring.go` 等）、agent 模型选择（`agent/model/model-selection.ts` / B-06 `DEBT-PROTO-03`），以及一切名字或归属带 agent / skill / memory 的目录、能力包、文件与待办——**一律不改、不派、不补、不修、不排期，仅可只读参照**。已有状态调整：B-06 / `DEBT-PROTO-03` 由「挂起」改标「排除·不施工（agent 相关）」；B-03 的 agentworker 部分（`DEBT-R02B-01`）同属排除，[DEBT-EVENTBUS-01](admin-handoff-2026-12-24.md#debt-eventbus-01) 不属 agent 族；H-FOLLOW-20 的 agentgateway 部分封存不再推进（eventbus / generation 不切链豁免记录保留）。正式条目见 `admin-handoff-2026-12-24.md` H-EXCL-10。**波 4 暂不开工**：清单待总控向用户确认后再发派。
 
 > **2026-12-27 波 3 原地勾销批注（账本 owner；本文件保持未跟踪、不提交）**：波 3 六槽已收口（`44d07a02c` → `495e11aa5`；正式状态以 `admin-handoff-2026-12-24.md` §H-FOLLOW / `Current.md` 为准）：已勾销 A1-05→✅ `44d07a02c`、A1-06→✅ `10ab79fe2`、A1-08→✅ `160353784`（不切生成链）、A1-09→✅ 裁决 C 不切生成链（零改动）、A2-03→✅ `859fdeeae`、A4-04→✅ `859fdeeae`（闭包联合残留接 H-FOLLOW-21）、A4-02→◐（可落项 billing `8924507ea`；其余撞 channel 专项接 H-FOLLOW-19）、G50→维持 advisory（H-FOLLOW-07）。波 3 新接账：H-FOLLOW-19 / 20 / 21。待办：波 4 预留 = H-FOLLOW-01 / 02 / 04 / 05 / 06 / 11、A1-10、A3-05、A4-06/07、H-FOLLOW-14/15/16/17/18；待用户 = U-01 / U-02；挂起 = B-01..B-06。
 
@@ -131,7 +131,7 @@
 | --- | --- | --- | --- |
 | B-01 ✗ | **H-CHANNEL-23**：`resources.provider/bucket/public_url` 三列删列（冻结中） | 挂起·延后冻结；需用户二次确认 | 前置：① 消费方切 location 派生 ② `storage_locations` 补可读 bucket 列 ③ 签发 URL 覆盖老站直链；`admin-handoff:37`；`adapter-contract-alignment:308-314,525` |
 | B-02 ✗ | **H-EXCL-09** workbench `Principal` 副本收敛 | 挂起（workbench 暂缓） | 重设计批次再随 `foundation/identity` 真源；`admin-handoff:92`；`adapter-contract-alignment:286` |
-| B-03 ◐ | **DEBT-EVENTBUS-01**（背板 / 持久化 / 契约测试）仍挂起；**DEBT-R02B-01**（agentworker v1 manifest 三件套）→ **排除·不施工（agent 相关，2026-12-27 总控指令，H-EXCL-10）** | 挂起（仅 eventbus 背板） | 多实例前必补 eventbus 背板；agentworker 族不施工；`declaration-ledger.md:38-39` |
+| B-03 | **DEBT-EVENTBUS-01** 后端变化通知 · **DEBT-R02B-01** agentworker v1 manifest 三件套 | [移交账本](admin-handoff-2026-12-24.md#debt-eventbus-01) / H-EXCL-10 | [实时通知方案](eventbus-realtime-plan-2026-12-28.md) · agentworker 族不施工 |
 | B-04 ✗ | **DEBT-ADMIN-LIMIT-01** / **ACTIVITY-01** / **REFCOUNT-01** | 后续批次 | `admin-rulings:344,346,347`；`Current.md`（deferred） |
 | B-05 ✗ | **S-01..S-08** 环境联调项（真实 provider 联调 / multipart Join / 双源一致性 / 大对象流式 Put 等） | 后续·环境项 | `adapter-contract-alignment:588,601` |
 | B-06 ⛔ | **DEBT-PROTO-03**（agent 模型选择从 protocol 派生）→ **排除·不施工（agent 相关）**：2026-12-27 总控指令，代理模型选择属 agent 相关整族，不派、不补、不修、不排期，仅可只读参照（原「挂起」口径作废） | 排除·不施工（agent 相关） | `admin-handoff-2026-12-24.md` H-EXCL-10；`model-protocol-alignment:208-220` |
@@ -277,7 +277,7 @@
 | R-07 ✅ 已裁定 A（2026-12-27）：维持挂起 | OD-04/05/06/07（`stores/` 归属、前端 drama/project/workbench 无后端对应物、drama 双份 wire、drama 死端口 `DramaApiPort`） | 已裁定：维持挂起，随 drama/workbench 重设计再裁 | 挂起 |
 | B-01 | H-CHANNEL-23 三列冻结；前置①消费方切 location 派生 ②`storage_locations` 补 bucket 列 ③签发 URL 覆盖老站直链 未全绿 | 挂起冻结 | 前置全绿 + 用户二次确认后才删列 |
 | B-02 | `workbench/api/contract.go:29` `Principal` 副本仍在 | 挂起（workbench 暂缓） | 重设计批次随 `foundation/identity` 真源 |
-| B-03 | DEBT-EVENTBUS-01：仅进程内唤醒总线（`Topic string`/`Payload []byte`），无 `OwnerScope/Sequence/Cursor`、持久化、`api/contracttest/`（仍挂起）；DEBT-R02B-01（agentworker manifest）→ 排除·不施工（agent 相关，H-EXCL-10） | 挂起（仅 eventbus 背板） | 多实例前补 eventbus 背板；agentworker 不施工 |必补 |
+| B-03 | 盘点时 eventbus 仅进程内唤醒，agentworker 见 H-EXCL-10 | [DEBT-EVENTBUS-01](admin-handoff-2026-12-24.md#debt-eventbus-01) | 见 §3 B-03 |
 | B-04 | DEBT-ADMIN-LIMIT-01（进程内 limiter）/ ACTIVITY-01（活动台账，维持默认不补）/ REFCOUNT-01（引用计数另批） | 保持待后续 | 后续基础设施 / 产品立项 |
 | B-05 | S-01..S-08 环境联调项（真实 provider 联调 / multipart Join / 双源一致性 / PG 活库 / 大对象流式 Put / 故障注入等） | 环境债 | 另行排期，E2E 不做 |
 | B-06 ⛔ 排除·不施工（agent 相关） | DEBT-PROTO-03：`agent/model/model-selection.ts:8-15` 仍 4 个 bool 需求过滤（text/toolCalling/streamOutput/vision），无 protocol/能力维度——agent 相关整族不施工（2026-12-27 总控指令，H-EXCL-10） | 排除·不施工（agent 相关） | 不派、不补、不修、不排期，仅可只读参照 |
@@ -302,7 +302,7 @@
 | DEBT-PROTO-02 | model-protocol-alignment §8 | ✅ 已销项（波 2 `a8c34bc73`：16 份 manifest；建模裁剪接 H-FOLLOW-17） | `protocol/manifests/` 16 json |
 | DEBT-PROTO-03 | model-protocol-alignment §8 | ⛔ 排除·不施工（agent 相关；B-06，2026-12-27 总控指令 H-EXCL-10，原挂起口径作废） | `agent/model/model-selection.ts:8-15` |
 | DEBT-CANVAS-AX-01 | technical-debt-ledger | ✅ 已销·已关闭（R-02 B，波 2 `df9945bf7`：outputs 带基线 + superseded 通知）；LWW 尾巴接 H-FOLLOW-15 待域负责人裁 | `writeback.go:135-137,169`；`write/write.go:560` |
-| DEBT-EVENTBUS-01 | declaration-ledger §2 | ✗ 挂起（B-03，仅 eventbus 背板；不属 agent 族） | eventbus 无持久化 / 契约测试 |
+| DEBT-EVENTBUS-01 | [移交账本](admin-handoff-2026-12-24.md#debt-eventbus-01) | 见 §3 B-03 | [实时通知方案](eventbus-realtime-plan-2026-12-28.md) |
 | DEBT-R02B-01 | declaration-ledger §2 | ⛔ 排除·不施工（agent 相关，agentworker manifest，2026-12-27 总控指令 H-EXCL-10） | — |
 
 ### 8.5 口径修正清单（原描述错在哪 → 改成什么）
@@ -334,13 +334,13 @@
 - A4-04 D-CANVAS-09 前端节点类型联合派生（前端串行槽）
 
 **波 4+**
-- A1-08 generation、A1-09 agentgateway/eventbus 契约链
+- A1-08 / A1-09 见 H-FOLLOW-20，后续评估见[五包浏览器契约调查与施工建议](frontend-five-contracts-plan-2026-12-28.md)。
 - A1-10 跨能力同形 DTO 收敛（task/project Principal 等；串行单 agent）
 - A3-05 五组三件套（按组拆，等前端消费方落齐）
 - A5-03 退款状态机 + assets 退款回收 seam（串行，涉迁移 PG live）
 - A4-06 / A4-07 清点类（可先降债务）；A4-08 七条盲区仅登记债务
 
 **待裁定**：R-01..R-07 已于 2026-12-27 全部拍板（`debt-rulings-2026-12-21.md` §7）：R-01 债务登记（OD-21，维持不销项）；R-02 / R-03 / R-06 已销；R-04 默认包（②③④⑥⑧ 待字段集合裁决）；R-05 D-5 债务登记；R-07 维持挂起。
-**挂起**：B-01 / B-02 / B-03（仅 eventbus 背板 DEBT-EVENTBUS-01）/ B-04 / B-05。**排除·不施工（agent 相关，2026-12-27 总控指令，H-EXCL-10）**：B-06 / DEBT-PROTO-03（原挂起口径作废）、DEBT-R02B-01（agentworker）、`agent/`、`web/src/features/skills`、skills 族、memory 相关、`backend/capability/agentgateway`、agentworker 与一切名字或归属带 agent / skill / memory 的目录、能力包、文件与待办（仅可只读参照）。**待用户**：U-01 / U-02。**波 4 暂不开工**，清单待总控向用户确认后再发派。
+**挂起**：B-01 / B-02 / B-04 / B-05。B-03 见 [DEBT-EVENTBUS-01](admin-handoff-2026-12-24.md#debt-eventbus-01) 与 H-EXCL-10。**排除·不施工（agent 相关，2026-12-27 总控指令，H-EXCL-10）**：B-06 / DEBT-PROTO-03（原挂起口径作废）、DEBT-R02B-01（agentworker）、`agent/`、`web/src/features/skills`、skills 族、memory 相关、`backend/capability/agentgateway`、agentworker 与一切名字或归属带 agent / skill / memory 的目录、能力包、文件与待办（仅可只读参照）。**待用户**：U-01 / U-02。**波 4 暂不开工**，清单待总控向用户确认后再发派。
 
 **波 7（2026-12-27）原地勾销**：分类槽（A 23 组同名不同形分诊 + B 40 文件 seam 候选清点）+ 施工槽 1–5（task Order 选项 A、PlatformStorage 三→一、ReserveRequest 计费 seam 三包拆分、非排除面 seam 注释清零、前端 Admin*View 派生）已收口（提交 `4c57256da` → `e1c246a3f`）；需用户拍板 9 项与待裁项见 `admin-rulings-2026-12-24.md` §1 X20–X23、`admin-handoff-2026-12-24.md` 波 7 收口回填。本文件未跟踪、不提交。

@@ -134,7 +134,7 @@
 - **能力包**：提供**泛化的单次能力**，以及**这次能力自己的**单价、计价、扣减、退款边界与账本落账。能力包不关心“业务上为什么要跑它”。
 - **业务包（域包）**：只保留**编排**——把哪几次能力、按什么顺序、什么条件下组合成一次业务操作；以及领域语义映射（业务对象 → 能力入参）、失败处理与补偿顺序。
 
-**一句话原则**：域包只做“**领域语义 + 编排**”。凡属通用能力（鉴权、计费、资产、任务、生成、事件、审计、模型目录、幂等、游标、帧编码、价格计算、媒体探测、资源 URL）一律消费能力包的 `api`，**域内不得实现第二份**——包括**不得替某个能力重算它那笔钱**。
+**一句话原则**：域包只做“**领域语义 + 编排**”。鉴权、计费、资产、任务、生成、变化通知、审计、模型目录、幂等、价格计算、媒体探测、资源 URL 等通用能力一律消费能力包的 `api`，公共 SSE 帧编码复用 `foundation/sseframe`（业务游标归属见 §6.3）。**域内不得实现第二份**，包括**不得替某个能力重算它那笔钱**。
 
 **一句话判据**：业务包里出现“**某个能力的实现，或它自己那笔钱怎么算**”，就是越界；出现“**A 之后才能 B、C 失败要退 A**”这类顺序与补偿，就是本分。
 
@@ -155,7 +155,7 @@
 | `assets` + `storage` | 资源 URL 签发、媒体元数据（尺寸/时长/类型）、版本钉住、按 scope（`canvasId` / project / `userId` 等）查询归属（scope 语义由调用处编排） | canvas / shortplay / drama / ecommerce / workbench | 自己拼 `https://…/files/…`；自己探测图片尺寸或视频时长；自己缓存签名 URL；自己写 asset 表 |
 | `task` | 幂等键、租约、状态机、重试 / 取消、结果路由 | canvas / drama / shortplay / ecommerce / workbench | 自己的 `op_id` 表；自己的 `lease_id` 心跳；自己的重试计数；自己的 cancel 标记 |
 | `generation` | 提交冻结（依据 `logicalmodel` 能力规格）、执行与上游调用；比 canvas 更底层，不与 canvas 直连 | task / worker / drama / shortplay / ecommerce / workbench（经 task 提交） | 自己判“这个模型支不支持 image”；自己冻结请求快照；自己直连 provider |
-| `eventbus` | 事件发布 / 订阅、`Event{OwnerScope,Stream,Sequence,Payload}`、游标 | canvas / drama / shortplay / handler 侧 | 自己手搓 SSE 帧；自己维护 `Last-Event-ID` 游标；开一张通知表当总线 |
+| `eventbus` | 按已授权的 owner 范围和资源或主题发布、订阅可合并的后端变化通知（§6.3） | canvas / task 等业务生产方与订阅方 | 将通知当权威日志或授权凭据，手搓公共 SSE 帧 |
 | `audit` | 审计追加（谁、做什么、结果、耗时） | workbench（`AdminGate`）、admin 面、`platform` 拆出的审计 | 用 `log.Printf` 当审计；自己开 `admin_logs` 表 |
 | `logicalmodel` + `provider` | 模型目录、模型能力规格与默认值、渠道清单、协议 adapter 注册表（**模型内容唯一来源**） | generation / task / drama / canvas（选模型） | 自己维护“模型 ID → 渠道 / 价格 / 能力”映射表；自己写第二份渠道清单 |
 | `policysettings` | 策略与限额快照（`Get` / `Set` / `Snapshot`） | `platform` 拆出的 policy、channeladmin、各域限额判断 | 自己读 `os.Getenv` 判限额；自己开 `feature_flags` 表 |
@@ -730,7 +730,7 @@ func TestCanvasContract(t *testing.T) { contracttest.Run(t, canvas.New) }
 
 **【新·目标】本节结论**：后端那套“单端口 + N adapter + 显式注册表”直接沿用为 `capability/protocol` 的形状；前端必须用同一个“单端口 + N adapter + 显式表”收口（旧实现“新增 provider 要改 ≥3 处”即是未收口的证据）。
 
-### 6.3 【新·目标】事件总线（能力包，合法）
+### 6.3 【新·目标】事件总线（轻量后端变化通知，2026-12-28 裁决）
 
 **为什么它满足“第二个真实消费者已出现”**（下面这张表是**旧实现侧的消费者证据**，属 `【旧·病灶】` 的观察，不是新实现的形状）：
 
@@ -742,36 +742,14 @@ func TestCanvasContract(t *testing.T) { contracttest.Run(t, canvas.New) }
 | 中转与通用 SSE | `handler/relay_sse.go`、`handler/routes.go` |
 | 前端订阅 | `web/src/services/event-bus/*`（frame / sse-parser / sse-transport / ws-transport）、`web/src/lib/event-sync` |
 
-> **时态说明**：**上表是旧证据**（证明“消费者已存在、且各自手搓”），**下面的代码块与禁止项是目标**（新实现应有的 `Publish` / `Subscribe` 形状）。
+**【历史方案，已由 2026-12-28 裁决取代】** 原方案由总线统一提供 `Event{OwnerScope,Stream,Sequence,Payload}`、`Cursor`、持久追加日志、缺口检查和 SSE 出口。上表只说明旧实现有多处订阅需求。
 
-**形状（能力包标准件）**：
+**【新·目标】** `capability/eventbus` 只通知订阅方哪些资源可能有变化。业务方通过授权能力核定 owner 范围和资源或主题，总线在该范围内分发。通知允许合并，契约测试须覆盖范围隔离、合并、订阅清理和失败语义。总线不承接命令、跨域编排、重试或补偿。
 
-```go
-// eventbus/api
-type Event struct {
-    OwnerScope string    // 谁拥有的数据：发布域写入，订阅方只读
-    Stream     string    // 命名流，编译期常量，不是任意 topic 字符串
-    Sequence   int64     // 单调、只前进
-    Payload    DTO       // 类型化事件载荷（发布域拥有的 DTO）
-}
+- 业务方负责授权、权威状态或日志、顺序、游标和回放。订阅方从业务权威源恢复，不能假定每条通知都能到达。业务域只依赖 `eventbus/api`，由 `assembly` 注入实现，`eventbus` 不导入业务域。
+- 业务可独立提供 SSE，公共帧复用 `foundation/sseframe`，浏览器契约从对应公开生产方的声明生成。无需全站统一 SSE 或前端总线。详见[实时通知方案](eventbus-realtime-plan-2026-12-28.md)。
 
-Publish(ctx context.Context, e Event) error
-Subscribe(ctx context.Context, stream Stream, from Cursor) (<chan Event, error)   // 游标：单调、只前进、缺口显式报错
-```
-
-分层：`eventbus/api`（契约 + 类型）；`eventbus/internal/log`（持久追加、游标推进、锁内 CAS、缺口报错）；`eventbus/surface/sse/`（只做帧编码，不做业务判断）。前端对应 `frame`（字节布局）+ `sse-transport`（传输），与后端同口径。
-
-**禁止项（出现任一即不再是能力包）**：
-
-1. **任意 topic 字符串路由**（`Publish(topic string, payload any)`）——路由变字符串，总线就必须认识所有域的命名。
-2. **无类型 payload**（`map[string]any`、`json.RawMessage` 当唯一形态）——消费方开始猜字段名，等于跨域读别人的内部。
-3. **跨域扇出编排**（总线决定“A 事件要触发 B、C 动作”）——那已经是工作流引擎。
-4. **把命令/调用当消息走总线**（事件只做通知与观察，**不承担命令派发**）——一旦承担，总线会需要权限、幂等、回滚，等于第二个 task。
-5. **工作流 / 重试语义**（重投、退避、补偿进总线）——那是 `task` 控制面的职责。
-
-**它为什么不会长成 Host**：发布方在自己的 `api/deps.go` 里声明 `ChangeSink`（canvas2 已如此，见 `canvas2/05-facades-and-consumers.md` §3），由 assembly 把 eventbus 适配注入；**eventbus 不得 import 任何业务域**，业务域也不得 import eventbus 实现（只许契约）；事件负载永远是发布域拥有的 DTO。三条合起来的效果：总线只认识“不透明的事件”，不认识任何域的内部——它没有能力去当宿主。
-
-**反面提醒（层分得细 ≠ 接得对）**：`eventbus/frame` 现有“伪消费者”——`application/zip` 下载路径只借 `Flush()` 当 flusher（`AGENTS.md §11.6`）。这说明判据不能只看“有没有人 import”，要看“它被用来做什么”。`ReplayWindow` 是进程内内存态，多实例接入会产生错误的“我这里有历史”，属**不接入清单**。
+**【旧·病灶】** `eventbus/frame` 曾有“伪消费者”，`application/zip` 下载路径只借 `Flush()` 当 flusher。进程内 `ReplayWindow` 无法证明多实例间的历史完整性。
 
 ### 6.4 【新·目标】工具如何进入 agent（契约面设计）
 
@@ -1031,7 +1009,7 @@ modules/canvas/
 | 计费与支付 | `billing`/`payment`/`referral`（capability） | `Charge`/`Refund`/`Quote`、`ValidatePublicBaseURL` | `pricing`（`Quote(sel)`）、`ledger`（`Post(entry)` 唯一账本写）、`refund`（`Boundary(task)` 退款边界） | `task` 调 `billing`（经端口），不反向 | 计价被各域各写一份（drama / ecommerce） |
 | 资产与媒体 | `assets`/`storage`/`transcode`/`poselibrary`/`inspirations`（capability） | `Resolve`/`Register`/`URL` | `registry`（`Register(asset)`）、`url`（`FileURL()` 单一签名）、`versions`（`Pin(v)` 版本钉住） | → `storage`；`assets` 不 import 业务域 | 资源 URL 自拼、媒体元数据自探测 |
 | 生成与协议 | `generation`/`protocol`/`provider`/`providercatalog`/`logicalmodel`/`channeladmin`/`outbound`/`prompts`（capability） | `Execute`/`Capabilities`/`Adapter` 注册表 | `generation`: `capability`/`submission`(冻结)/`engine`；`protocol`: `adapter`/`registry`/`manifest`；`provider`: `text`/`image`/`video`/`audio`/`transport` | `generation` → `protocol`；`provider` 实现 `protocol.Adapter` | 前端 provider 分派 ≥3 处（`image/video/audio.ts` 的 `apiFormat` 分支） |
-| 事件与同步 | `eventbus`/`eventsync`/`correlation`（capability） | `Publish`/`Subscribe` + `Event`/`Cursor` | `log`（`Append` 持久追加 + 游标）、`gaps`（`Check` 缺口显式报错）；`surface/sse/` 只做帧 | 业务域只 import `eventbus/api`；`eventbus` 不 import 任何业务域（§6.3） | 各端点各自手搓 SSE 帧与游标 |
+| 事件与同步 | `eventbus`（capability） | `Publish` / `Subscribe` 后端变化通知 | 按授权范围隔离、合并通知、清理订阅，业务方维护顺序与回放 | 业务域经 `eventbus/api` 订阅，公共帧复用 `foundation/sseframe`（§6.3） | 各端点各自手搓 SSE 帧与游标 |
 | 技能与工具合同 | `skills`/`tools`（capability） | `Catalog`/`Invoke` + 工具 schema | `catalog`（`List(scope)`）、`schema`（`Export()` 与 `agent/harness/` 制品比对） | `agent` → `skills.api` | 工具清单在 agent 侧，域工具没有统一落点 |
 | 策略与配置 | `policysettings`/`config`/`appearance`（capability） | `Get`/`Set`/`Snapshot` | `snapshot`（`Load()` 只读快照）、`effective`（`Resolve(scope)` 合并顺序唯一） | 只被读；反向无依赖 | 限额读 env、特性开关散在各域 |
 
