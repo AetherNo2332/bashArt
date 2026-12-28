@@ -115,12 +115,14 @@
  *      或成员全是「同文件端口 interface」引用的端口轴聚合类型；命名 / 文件语义为 `*Port(s)`
  *      结尾或落在 `ports.ts`。React 上下文（`extends` 外部类型 / `createContext<X>` 实参 /
  *      `*Context*` 命名）不算端口轴。
- *  G43 管理员配置注册表完整性：扫 `features/admin/model/configs/registry.ts` 的导出表
- *      `ADMIN_CONFIGS`，每条声明的 `id` 与 `route` 模板必须各自全局唯一（可靠静态判定）。
+ *  G43 管理员配置注册表完整性：扫 `features/admin/model/configs/` 目录下全部 `*.ts`（排除测试 /
+ *      声明文件）的顶层导出对象字面量数组，条目跨文件聚合成一张注册表；每条条目的 `id` 与
+ *      `route` 模板必须全局唯一（可靠静态判定）。registry.ts 仍导出 `ADMIN_CONFIGS` 但目录
+ *      聚合 0 条（如 `[...A, ...B]` 静态不可识别）即 fail-closed 判红，避免规则空转。
  *      疑似重复对（logs/overview、login-logs/email-logs、access/email、storage/storage-access、
  *      workbench-tools/pose-library）实读均为不同路径，不是别名 / 重定向；注册表不维护老地址
  *      重定向，因此按 route 模板字面值判唯一、不同路径一律允许。
- *  G44 管理员策略入口冻结（OD-2026-12-23-13，B4 已退场 runtime_policy）：扫 registry.ts 条目——
+ *  G44 管理员策略入口冻结（OD-2026-12-23-13，B4 已退场 runtime_policy）：扫 configs 目录聚合条目——
  *      出现 `policyKey === 'runtime_policy'`（该聚合键已退场，出现即红），或 `fields` 仅含单个
  *      `kind: 'json'` 文本域承载复合策略 → 判红；存量条目 legacy 清单已清空，任何条目均按新增判。
  *      同时对 `app/adapters/admin-capability-ports.ts` 的 `mapperFor` 按策略 key 分支的
@@ -1491,46 +1493,6 @@ function resolveFieldsProp(code, fieldsProp, arrayConsts) {
   return null
 }
 
-/** 解析 registry.ts 的 ADMIN_CONFIGS 数组条目（只认字符串字面量属性，解析不到留 null）。 */
-function parseAdminConfigs(code) {
-  const match = /\bexport\s+const\s+ADMIN_CONFIGS\b[^=]*=\s*\[/.exec(code)
-  if (!match) return null
-  const open = code.indexOf('[', match.index + match[0].length - 1)
-  const end = findBalancedEnd(code, open, '[', ']')
-  if (end === -1) return null
-  const arrayConsts = collectArrayConstants(code)
-  const entries = []
-  for (const part of splitTopLevel(code, open + 1, end)) {
-    const brace = part.text.indexOf('{')
-    if (brace === -1) continue
-    const braceIndex = part.start + brace
-    const parsed = parseObjectProps(code, braceIndex)
-    if (parsed === null) continue
-    const idProp = parsed.props.get('id')
-    const routeProp = parsed.props.get('route')
-    const policyKeyProp = parsed.props.get('policyKey')
-    const fieldsProp = parsed.props.get('fields')
-    const filtersProp = parsed.props.get('filters')
-    const pageSizeProp = parsed.props.get('defaultPageSize')
-    entries.push({
-      line: lineOf(code, braceIndex),
-      id: idProp ? literalStringValue(idProp.text) : null,
-      idLine: idProp ? lineOf(code, idProp.start) : lineOf(code, braceIndex),
-      route: routeProp ? literalStringValue(routeProp.text) : null,
-      routeLine: routeProp ? lineOf(code, routeProp.start) : lineOf(code, braceIndex),
-      policyKey: policyKeyProp ? literalStringValue(policyKeyProp.text) : null,
-      policyKeyLine: policyKeyProp ? lineOf(code, policyKeyProp.start) : lineOf(code, braceIndex),
-      fields: fieldsProp ? resolveFieldsProp(code, fieldsProp, arrayConsts) : null,
-      fieldsLine: fieldsProp ? lineOf(code, fieldsProp.start) : lineOf(code, braceIndex),
-      filters: filtersProp !== undefined,
-      filtersLine: filtersProp ? lineOf(code, filtersProp.start) : lineOf(code, braceIndex),
-      defaultPageSize: pageSizeProp ? literalNumberValue(pageSizeProp.text) : null,
-      defaultPageSizeLine: pageSizeProp ? lineOf(code, pageSizeProp.start) : lineOf(code, braceIndex),
-    })
-  }
-  return entries
-}
-
 /** 只接受整数字面量（可靠静态判定；解析不到返回 null）。 */
 function literalNumberValue(text) {
   const trimmed = text.trim()
@@ -1562,6 +1524,169 @@ function localDeclaredTypeNames(source) {
   return names
 }
 
+/* ---------- G43 / G44 / G45（registry 侧）：configs 目录跨文件聚合 ---------- */
+
+/**
+ * G43：注册表条目来源目录。registry 按域拆成多个文件后，registry.ts 只保留 import + 数组展开，
+ * 条目分散在目录下各文件里，故扫描面从单文件改为目录聚合（目录由 registry 路径派生，不写第二份）。
+ */
+const ADMIN_CONFIGS_DIR_REL = ADMIN_REGISTRY_REL.slice(0, ADMIN_REGISTRY_REL.lastIndexOf('/'))
+
+/**
+ * 解析单个文件里所有顶层导出对象字面量数组中的配置条目。入条目判定按形状而非文件名：元素必须同时含
+ * 定位键（`id` / `route` 字符串字面量）与配置语义键（`kind` / `titleKey` 字符串字面量）——分组元数据
+ * （GROUPS：id + labelKey）与列定义因此天然排除。解析不到的一律跳过，由 fail-closed 兜底。
+ */
+function parseAdminConfigEntriesInFile(code) {
+  const arrayConsts = collectArrayConstants(code)
+  const entries = []
+  const exportRe = /\bexport\s+const\s+[A-Za-z_$][\w$]*\b[^=]*=\s*\[/g
+  let match
+  while ((match = exportRe.exec(code)) !== null) {
+    const open = code.indexOf('[', match.index + match[0].length - 1)
+    const end = findBalancedEnd(code, open, '[', ']')
+    if (end === -1) continue
+    for (const part of splitTopLevel(code, open + 1, end)) {
+      const brace = part.text.indexOf('{')
+      if (brace === -1) continue
+      const braceIndex = part.start + brace
+      const parsed = parseObjectProps(code, braceIndex)
+      if (parsed === null) continue
+      const idProp = parsed.props.get('id')
+      const routeProp = parsed.props.get('route')
+      const id = idProp ? literalStringValue(idProp.text) : null
+      const route = routeProp ? literalStringValue(routeProp.text) : null
+      if (id === null && route === null) continue
+      // 形状判据（不用文件名黑名单）：配置条目必须同时有定位键（id / route）与配置语义键
+      // （kind / titleKey）。分组元数据表（GROUPS 只有 id + labelKey）与列定义因此不计入条目，
+      // 否则 fail-closed 会被这些非配置对象填满、永不触发（守卫全绿但全盲）。
+      const kindProp = parsed.props.get('kind')
+      const titleKeyProp = parsed.props.get('titleKey')
+      const kindValue = kindProp ? literalStringValue(kindProp.text) : null
+      const titleKeyValue = titleKeyProp ? literalStringValue(titleKeyProp.text) : null
+      if (kindValue === null && titleKeyValue === null) continue
+      const policyKeyProp = parsed.props.get('policyKey')
+      const fieldsProp = parsed.props.get('fields')
+      const filtersProp = parsed.props.get('filters')
+      const pageSizeProp = parsed.props.get('defaultPageSize')
+      entries.push({
+        line: lineOf(code, braceIndex),
+        id,
+        idLine: idProp ? lineOf(code, idProp.start) : lineOf(code, braceIndex),
+        route,
+        routeLine: routeProp ? lineOf(code, routeProp.start) : lineOf(code, braceIndex),
+        policyKey: policyKeyProp ? literalStringValue(policyKeyProp.text) : null,
+        policyKeyLine: policyKeyProp ? lineOf(code, policyKeyProp.start) : lineOf(code, braceIndex),
+        fields: fieldsProp ? resolveFieldsProp(code, fieldsProp, arrayConsts) : null,
+        fieldsLine: fieldsProp ? lineOf(code, fieldsProp.start) : lineOf(code, braceIndex),
+        filters: filtersProp !== undefined,
+        filtersLine: filtersProp ? lineOf(code, filtersProp.start) : lineOf(code, braceIndex),
+        defaultPageSize: pageSizeProp ? literalNumberValue(pageSizeProp.text) : null,
+        defaultPageSizeLine: pageSizeProp ? lineOf(code, pageSizeProp.start) : lineOf(code, braceIndex),
+      })
+    }
+    exportRe.lastIndex = end + 1
+  }
+  return entries
+}
+
+/** 遍历 configs 目录聚合注册表条目（排除 `*.test.ts` / `*.d.ts`），每条记录来源文件。 */
+function collectAdminConfigEntries(root) {
+  const dir = join(root, ADMIN_CONFIGS_DIR_REL)
+  if (!existsSync(dir)) return []
+  const entries = []
+  for (const name of readdirSync(dir).sort()) {
+    if (!name.endsWith('.ts') || name.endsWith('.test.ts') || name.endsWith('.d.ts')) continue
+    const full = join(dir, name)
+    if (!statSync(full).isFile()) continue
+    const code = stripComments(readFileSync(full, 'utf8'))
+    for (const entry of parseAdminConfigEntriesInFile(code)) entries.push({ ...entry, file: full })
+  }
+  return entries
+}
+
+/** registry.ts 是否声明 `export const ADMIN_CONFIGS`（用于「声明了却聚合不到条目」的 fail-closed）。 */
+function adminRegistryDeclaresConfigs(root) {
+  const path = join(root, ADMIN_REGISTRY_REL)
+  if (!existsSync(path)) return false
+  return /\bexport\s+const\s+ADMIN_CONFIGS\b/.test(stripComments(readFileSync(path, 'utf8')))
+}
+
+const adminConfigEntries = collectAdminConfigEntries(scanRoot)
+
+// G43 / G44 / G45（registry 侧）：判据语义不变，数据来源改为目录聚合（G43 跨文件判重）。
+{
+  const seenIds = new Map()
+  const seenRoutes = new Map()
+  for (const entry of adminConfigEntries) {
+    if (entry.id !== null) {
+      const first = seenIds.get(entry.id)
+      if (first) {
+        report(
+          entry.file,
+          entry.idLine,
+          'G43',
+          `管理员配置对象 id 重复：${entry.id}（首次声明在 ${relative(webRoot, first.file).split(sep).join('/')}:${first.line} 行；id 必须全局唯一）`,
+        )
+      } else seenIds.set(entry.id, { file: entry.file, line: entry.idLine })
+    }
+    if (entry.route !== null) {
+      const first = seenRoutes.get(entry.route)
+      if (first) {
+        report(
+          entry.file,
+          entry.routeLine,
+          'G43',
+          `管理员配置对象 route 模板重复：${entry.route}（首次声明在 ${relative(webRoot, first.file).split(sep).join('/')}:${first.line} 行；route 模板必须全局唯一）`,
+        )
+      } else seenRoutes.set(entry.route, { file: entry.file, line: entry.routeLine })
+    }
+  }
+  // fail-closed：registry.ts 声明了 ADMIN_CONFIGS，但目录聚合 0 条（如 `[...A, ...B]` 静态不可识别）
+  // 时判红——否则按域拆分后三条规则会全部空转（守卫全绿但全盲）。
+  if (adminConfigEntries.length === 0 && adminRegistryDeclaresConfigs(scanRoot)) {
+    report(
+      join(scanRoot, ADMIN_REGISTRY_REL),
+      1,
+      'G43',
+      '注册表形状不可静态识别：ADMIN_CONFIGS 必须由对象字面量数组装配（按域拆分时每个文件导出对象字面量数组，registry.ts 只做 import + 数组展开）',
+    )
+  }
+  // G44 registry 侧：条目使用已退场的 runtime_policy 聚合键，或 fields 仅含单个 kind: 'json' 文本域即红。
+  for (const entry of adminConfigEntries) {
+    const legacy = entry.id !== null && ADMIN_POLICY_ENTRY_LEGACY.has(entry.id)
+    if (legacy) continue
+    const label = entry.id ?? '<未识别 id>'
+    if (entry.policyKey === 'runtime_policy') {
+      report(
+        entry.file,
+        entry.policyKeyLine,
+        'G44',
+        `新增管理员配置条目使用 runtime_policy 聚合键：${label}（该聚合键已退场，不得出现入口）`,
+      )
+    }
+    if (entry.fields !== null && entry.fields.length === 1 && entry.fields[0].kind === 'json') {
+      report(
+        entry.file,
+        entry.fieldsLine,
+        'G44',
+        `新增管理员配置条目用单个 kind: 'json' 文本域承载复合策略：${label}（字段按能力包声明组织，不得新增整包 JSON 入口）`,
+      )
+    }
+  }
+  // G45 registry 侧：defaultPageSize 档位必须 ∈ {20,50,100}（声明一旦出现才观测；框架面落地中）。
+  for (const entry of adminConfigEntries) {
+    if (entry.defaultPageSize !== null && !ADMIN_LIST_PAGE_SIZES.has(entry.defaultPageSize)) {
+      observe(
+        entry.file,
+        entry.defaultPageSizeLine,
+        'G45',
+        `列表分页档位 defaultPageSize=${entry.defaultPageSize} 不在允许档位 ${[...ADMIN_LIST_PAGE_SIZES].join('/')}（档位由 config-list 从声明消费）`,
+      )
+    }
+  }
+}
+
 for (const file of files) {
   const rel = relative(scanRoot, file).split(sep).join('/')
   const source = readFileSync(file, 'utf8')
@@ -1575,78 +1700,6 @@ for (const file of files) {
   const isMessages = /^(?:features\/[^/]+\/messages|app\/messages|app\/auth-scene\/messages)\//.test(rel)
   const isFacade = /^features\/[^/]+\/index\.ts$/.test(rel)
   const submodule = rel.match(/^features\/[^/]+\/([^/]+)\//)?.[1]
-
-  // G43 管理员配置注册表完整性：id 与 route 模板各自全局唯一（可靠静态判定，只认字符串字面量）。
-  if (rel === ADMIN_REGISTRY_REL) {
-    const entries = parseAdminConfigs(code)
-    if (entries !== null) {
-      const seenIds = new Map()
-      const seenRoutes = new Map()
-      for (const entry of entries) {
-        if (entry.id !== null) {
-          if (seenIds.has(entry.id)) {
-            report(
-              file,
-              entry.idLine,
-              'G43',
-              `管理员配置对象 id 重复：${entry.id}（首次声明在 ${seenIds.get(entry.id)} 行；id 必须全局唯一）`,
-            )
-          } else seenIds.set(entry.id, entry.idLine)
-        }
-        if (entry.route !== null) {
-          if (seenRoutes.has(entry.route)) {
-            report(
-              file,
-              entry.routeLine,
-              'G43',
-              `管理员配置对象 route 模板重复：${entry.route}（首次声明在 ${seenRoutes.get(entry.route)} 行；route 模板必须全局唯一）`,
-            )
-          } else seenRoutes.set(entry.route, entry.routeLine)
-        }
-      }
-    }
-    // G44 registry 侧：条目使用已退场的 runtime_policy 聚合键，或 fields 仅含单个 kind: 'json' 文本域即红。
-    if (entries !== null) {
-      for (const entry of entries) {
-        const legacy = entry.id !== null && ADMIN_POLICY_ENTRY_LEGACY.has(entry.id)
-        if (legacy) continue
-        const label = entry.id ?? '<未识别 id>'
-        if (entry.policyKey === 'runtime_policy') {
-          report(
-            file,
-            entry.policyKeyLine,
-            'G44',
-            `新增管理员配置条目使用 runtime_policy 聚合键：${label}（该聚合键已退场，不得出现入口）`,
-          )
-        }
-        if (
-          entry.fields !== null &&
-          entry.fields.length === 1 &&
-          entry.fields[0].kind === 'json'
-        ) {
-          report(
-            file,
-            entry.fieldsLine,
-            'G44',
-            `新增管理员配置条目用单个 kind: 'json' 文本域承载复合策略：${label}（字段按能力包声明组织，不得新增整包 JSON 入口）`,
-          )
-        }
-      }
-    }
-    // G45 registry 侧：defaultPageSize 档位必须 ∈ {20,50,100}（声明一旦出现才观测；框架面落地中）。
-    if (entries !== null) {
-      for (const entry of entries) {
-        if (entry.defaultPageSize !== null && !ADMIN_LIST_PAGE_SIZES.has(entry.defaultPageSize)) {
-          observe(
-            file,
-            entry.defaultPageSizeLine,
-            'G45',
-            `列表分页档位 defaultPageSize=${entry.defaultPageSize} 不在允许档位 ${[...ADMIN_LIST_PAGE_SIZES].join('/')}（档位由 config-list 从声明消费）`,
-          )
-        }
-      }
-    }
-  }
 
   // G44 adapter 侧：mapperFor 的 key 分支冻结——legacy 清单已清空，出现任何 key→形状分支即红。
   if (rel === ADMIN_PORTS_REL) {
@@ -2838,26 +2891,27 @@ function collectScriptFiles(dir) {
 }
 
 {
-  // G45 跨文件消费核对（advisory，框架面落地中）：registry 条目声明 filters 后，
-  // config-list 必须消费该声明渲染；registry 未声明 filters 时本块跳过（不算红）。
+  // G45 跨文件消费核对（advisory，框架面落地中）：目录聚合的 registry 条目声明 filters 后，
+  // config-list 必须消费该声明渲染；未声明 filters 时本块跳过（不算红）。
   const registryPath = join(scanRoot, ADMIN_REGISTRY_REL)
   const listPath = join(scanRoot, ADMIN_CONFIG_LIST_REL)
-  if (existsSync(registryPath)) {
-    const registryEntries = parseAdminConfigs(stripComments(readFileSync(registryPath, 'utf8')))
-    const declaresFilters = (registryEntries ?? []).some((entry) => entry.filters)
-    if (declaresFilters) {
-      if (!existsSync(listPath)) {
-        observe(registryPath, 1, 'G45', 'registry 声明了 filters，但 config-list 渲染消费方不存在（筛选声明须由 config-list 消费）')
-      } else {
-        const listCode = stripComments(readFileSync(listPath, 'utf8'))
-        if (!/\b\w*filters?\w*\b/i.test(listCode)) {
-          observe(
-            registryPath,
-            1,
-            'G45',
-            'registry 声明了 filters，但 config-list 未消费该声明（筛选词表 / 列须从注册表派生渲染）',
-          )
-        }
+  const declaresFilters = adminConfigEntries.some((entry) => entry.filters)
+  if (declaresFilters) {
+    // 条目可能来自多个文件：报在首个声明 filters 的文件上（registry.ts 优先，保持既有报文落点）。
+    const reportPath = existsSync(registryPath)
+      ? registryPath
+      : adminConfigEntries.find((entry) => entry.filters)?.file ?? registryPath
+    if (!existsSync(listPath)) {
+      observe(reportPath, 1, 'G45', 'registry 声明了 filters，但 config-list 渲染消费方不存在（筛选声明须由 config-list 消费）')
+    } else {
+      const listCode = stripComments(readFileSync(listPath, 'utf8'))
+      if (!/\b\w*filters?\w*\b/i.test(listCode)) {
+        observe(
+          reportPath,
+          1,
+          'G45',
+          'registry 声明了 filters，但 config-list 未消费该声明（筛选词表 / 列须从注册表派生渲染）',
+        )
       }
     }
   }

@@ -1457,8 +1457,8 @@ describe('架构守卫', () => {
         file,
         [
           'export const ADMIN_CONFIGS = [',
-          "  { id: 'alpha', route: '/admin/alpha' },",
-          "  { id: 'alpha', route: '/admin/alpha' },",
+          "  { id: 'alpha', route: '/admin/alpha', titleKey: 'admin.config.alpha.title' },",
+          "  { id: 'alpha', route: '/admin/alpha', titleKey: 'admin.config.alpha.title' },",
           ']',
           '',
         ].join('\n'),
@@ -1472,8 +1472,8 @@ describe('架构守卫', () => {
         file,
         [
           'export const ADMIN_CONFIGS = [',
-          "  { id: 'alpha', route: '/admin/alpha' },",
-          "  { id: 'beta', route: '/admin/beta' },",
+          "  { id: 'alpha', route: '/admin/alpha', titleKey: 'admin.config.alpha.title' },",
+          "  { id: 'beta', route: '/admin/beta', titleKey: 'admin.config.beta.title' },",
           ']',
           '',
         ].join('\n'),
@@ -1514,6 +1514,7 @@ describe('架构守卫', () => {
           '  {',
           "    id: 'appearance',",
           "    route: '/admin/settings/appearance',",
+          "    titleKey: 'admin.config.appearance.title',",
           "    policyKey: 'site_appearance',",
           '  },',
           ']',
@@ -1567,6 +1568,7 @@ describe('架构守卫', () => {
           '  {',
           "    id: 'runtime-policy',",
           "    route: '/admin/settings/runtime-policy',",
+          "    titleKey: 'admin.config.runtime-policy.title',",
           "    policyKey: 'runtime_policy',",
           '    fields: PAYLOAD_FIELDS,',
           '  },',
@@ -1587,6 +1589,7 @@ describe('架构守卫', () => {
           '  {',
           "    id: 'composite-v2',",
           "    route: '/admin/settings/composite-v2',",
+          "    titleKey: 'admin.config.composite-v2.title',",
           '    fields: PAYLOAD_FIELDS,',
           '  },',
           ']',
@@ -1720,6 +1723,161 @@ describe('架构守卫', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   }, 15000)
+
+  test('G43 多文件注册表：跨文件重复 id 即红（目录聚合判重）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g43-multi-id-'))
+    const configs = join(dir, 'features', 'admin', 'model', 'configs')
+    try {
+      mkdirSync(configs, { recursive: true })
+      writeFileSync(
+        join(configs, 'alpha.ts'),
+        ["export const ALPHA_CONFIGS = [", "  { id: 'shared', route: '/admin/alpha', titleKey: 'admin.config.shared.title' },", ']', ''].join('\n'),
+      )
+      writeFileSync(
+        join(configs, 'beta.ts'),
+        ["export const BETA_CONFIGS = [", "  { id: 'shared', route: '/admin/beta', titleKey: 'admin.config.shared.title' },", ']', ''].join('\n'),
+      )
+      const red = runGuard(dir)
+      const redOut = red.stdout + red.stderr
+      expect(red.status, redOut).toBe(1)
+      expect(reportedRuleIds(red).has('G43')).toBe(true)
+      expect(redOut).toContain('管理员配置对象 id 重复：shared')
+      expect(redOut).toContain('alpha.ts')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30000)
+
+  test('G43 多文件注册表：跨文件重复 route 模板即红（目录聚合判重）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g43-multi-route-'))
+    const configs = join(dir, 'features', 'admin', 'model', 'configs')
+    try {
+      mkdirSync(configs, { recursive: true })
+      writeFileSync(
+        join(configs, 'alpha.ts'),
+        ["export const ALPHA_CONFIGS = [", "  { id: 'alpha', route: '/admin/shared', titleKey: 'admin.config.alpha.title' },", ']', ''].join('\n'),
+      )
+      writeFileSync(
+        join(configs, 'beta.ts'),
+        ["export const BETA_CONFIGS = [", "  { id: 'beta', route: '/admin/shared', titleKey: 'admin.config.beta.title' },", ']', ''].join('\n'),
+      )
+      const red = runGuard(dir)
+      const redOut = red.stdout + red.stderr
+      expect(red.status, redOut).toBe(1)
+      expect(reportedRuleIds(red).has('G43')).toBe(true)
+      expect(redOut).toContain('管理员配置对象 route 模板重复：/admin/shared')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30000)
+
+  test('G43 多文件注册表：registry.ts 只做数组展开且各域文件为对象字面量数组即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g43-multi-green-'))
+    const configs = join(dir, 'features', 'admin', 'model', 'configs')
+    try {
+      mkdirSync(configs, { recursive: true })
+      writeFileSync(
+        join(configs, 'alpha.ts'),
+        [
+          'export const ALPHA_CONFIGS = [',
+          '  {',
+          "    id: 'alpha',",
+          "    route: '/admin/alpha',",
+          "    titleKey: 'admin.config.alpha.title',",
+          '  },',
+          ']',
+          '',
+        ].join('\n'),
+      )
+      writeFileSync(
+        join(configs, 'beta.ts'),
+        [
+          'export const BETA_CONFIGS = [',
+          '  {',
+          "    id: 'beta',",
+          "    route: '/admin/beta',",
+          "    titleKey: 'admin.config.beta.title',",
+          '  },',
+          ']',
+          '',
+        ].join('\n'),
+      )
+      writeFileSync(
+        join(configs, 'registry.ts'),
+        [
+          "import { ALPHA_CONFIGS } from './alpha'",
+          "import { BETA_CONFIGS } from './beta'",
+          '',
+          'export const ADMIN_CONFIGS = [...ALPHA_CONFIGS, ...BETA_CONFIGS]',
+          '',
+        ].join('\n'),
+      )
+      const green = runGuard(dir)
+      expect(green.status, green.stdout + green.stderr).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30000)
+
+  test('G43 fail-closed：ADMIN_CONFIGS 为数组展开但目录聚合 0 条即红（注册表形状不可静态识别）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g43-failclosed-'))
+    const configs = join(dir, 'features', 'admin', 'model', 'configs')
+    try {
+      mkdirSync(configs, { recursive: true })
+      writeFileSync(join(configs, 'alpha.ts'), "export const ALPHA = createAlphaConfigs('alpha')\n")
+      writeFileSync(join(configs, 'beta.ts'), "export const BETA = createBetaConfigs('beta')\n")
+      writeFileSync(
+        join(configs, 'registry.ts'),
+        [
+          "import { ALPHA } from './alpha'",
+          "import { BETA } from './beta'",
+          '',
+          'export const ADMIN_CONFIGS = [...ALPHA, ...BETA]',
+          '',
+        ].join('\n'),
+      )
+      const red = runGuard(dir)
+      const redOut = red.stdout + red.stderr
+      expect(red.status, redOut).toBe(1)
+      expect(reportedRuleIds(red).has('G43')).toBe(true)
+      expect(redOut).toContain('注册表形状不可静态识别：ADMIN_CONFIGS 必须由对象字面量数组装配')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30000)
+
+  test('G43 形状判据：只有分组元数据数组（GROUPS，无 kind / titleKey）不计入条目，fail-closed 仍判红', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g43-groups-'))
+    const configs = join(dir, 'features', 'admin', 'model', 'configs')
+    try {
+      mkdirSync(configs, { recursive: true })
+      // 分组元数据：有 id 但无 kind / titleKey，不是配置条目（计入就会把 fail-closed 填满而失效）。
+      writeFileSync(
+        join(configs, 'groups.ts'),
+        [
+          'export const GROUPS = [',
+          "  { id: 'A', labelKey: 'admin.group.users', descriptionKey: 'admin.group.users.desc' },",
+          "  { id: 'M', labelKey: 'admin.group.mail', descriptionKey: 'admin.group.mail.desc' },",
+          '] as const',
+          '',
+        ].join('\n'),
+      )
+      // 零个真实配置条目文件，registry.ts 只做数组展开。
+      writeFileSync(
+        join(configs, 'registry.ts'),
+        ["import { GROUPS } from './groups'", '', 'export const ADMIN_CONFIGS = [...GROUPS]', ''].join('\n'),
+      )
+      const red = runGuard(dir)
+      const redOut = red.stdout + red.stderr
+      expect(red.status, redOut).toBe(1)
+      expect(reportedRuleIds(red).has('G43')).toBe(true)
+      expect(redOut).toContain('注册表形状不可静态识别：ADMIN_CONFIGS 必须由对象字面量数组装配')
+      // 分组 id 不得进入条目判重域。
+      expect(redOut).not.toContain('id 重复：A')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30000)
 
   test('G46 表单 dirty 纪律：未落地 dirty 声明跳过；出现声明后缺导出 / 凭证排除即观测（advisory）', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g46-'))
