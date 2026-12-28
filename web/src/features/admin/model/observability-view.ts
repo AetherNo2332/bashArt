@@ -8,7 +8,6 @@
 import type {
   DatabaseStatsDTO,
   PerformanceSnapshotDTO,
-  RedisPoolStatsDTO,
   RedisStatsDTO,
 } from '@/capabilities/observability'
 
@@ -36,29 +35,18 @@ export function databaseConnected(db: DatabaseStatsDTO | undefined): boolean {
   return db?.connected ?? false
 }
 
-/** Redis 运行时视图：部署装配事实、服务端连通事实、键数与连接池投影。 */
+/** Redis 运行时视图：部署装配事实、服务端连通事实与键数。 */
 export interface RedisRuntimeView {
   configured: boolean
   connected: boolean
   keys: number
-  pool: RedisPoolStatsDTO
 }
 
-/** Redis INFO 投影 → 运行时视图；未暴露池/键数的适配器各项保持零值。 */
+/** Redis INFO 投影 → 运行时视图；未暴露键数的适配器保持零值。 */
 export function viewRedis(redis: RedisStatsDTO | undefined): RedisRuntimeView {
-  const pool: RedisPoolStatsDTO = redis?.pool ?? {
-    hits: 0,
-    misses: 0,
-    timeouts: 0,
-    total: 0,
-    idle: 0,
-    stale: 0,
-    pending: 0,
-  }
   return {
     configured: redis?.configured ?? false,
     connected: redis?.connected ?? false,
     keys: redis?.keys ?? 0,
-    pool,
   }
 }

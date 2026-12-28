@@ -32,12 +32,13 @@ function snapshot(status: 'healthy' | 'degraded'): PerformanceSnapshotDTO {
       wait_duration_ms: 0,
       max_idle_closed: 0,
       max_lifetime_closed: 0,
+      database_bytes: 1048576,
     },
     redis: {
       configured: true,
       connected: true,
       keys: 42,
-      pool: { hits: 9, misses: 1, timeouts: 0, total: 10, idle: 2, stale: 0, pending: 0 },
+      latency_ms: 1,
       version: '7.4.0',
       uptime_seconds: 10,
       used_memory_bytes: 1024,
@@ -53,6 +54,7 @@ function snapshot(status: 'healthy' | 'degraded'): PerformanceSnapshotDTO {
       expired_keys: 0,
       evicted_keys: 0,
     },
+    schema: { current: '00002', expected: '00002', ready: true, pending: [] },
   }
 }
 
@@ -68,9 +70,9 @@ describe('observability 状态视图', () => {
     expect(databaseConnected(undefined)).toBe(false)
   })
 
-  test('Redis 运行时视图取装配 / 连通 / 键数 / 池计数，缺省归零', () => {
+  test('Redis 运行时视图取装配 / 连通 / 键数，缺省归零', () => {
     const view = viewRedis(snapshot('healthy').redis)
-    expect(view).toMatchObject({ configured: true, connected: true, keys: 42, pool: { total: 10, idle: 2 } })
-    expect(viewRedis(undefined)).toMatchObject({ configured: false, connected: false, keys: 0, pool: { total: 0 } })
+    expect(view).toMatchObject({ configured: true, connected: true, keys: 42 })
+    expect(viewRedis(undefined)).toMatchObject({ configured: false, connected: false, keys: 0 })
   })
 })

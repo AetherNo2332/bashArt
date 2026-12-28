@@ -20,7 +20,6 @@ export interface BuildSummary {
   revision: string
   build_time: string
   database_driver: string
-  subsystems?: string[]
 }
 
 export interface DatabaseStats {
@@ -34,23 +33,14 @@ export interface DatabaseStats {
   wait_duration_ms: number
   max_idle_closed: number
   max_lifetime_closed: number
-}
-
-export interface RedisPoolStats {
-  hits: number
-  misses: number
-  timeouts: number
-  total: number
-  idle: number
-  stale: number
-  pending: number
+  database_bytes: number
 }
 
 export interface RedisStats {
   configured: boolean
   connected: boolean
   keys: number
-  pool: RedisPoolStats
+  latency_ms: number
   version: string
   uptime_seconds: number
   used_memory_bytes: number
@@ -67,6 +57,13 @@ export interface RedisStats {
   evicted_keys: number
 }
 
+export interface SchemaStats {
+  current: string
+  expected: string
+  ready: boolean
+  pending: string[]
+}
+
 export interface ObservabilitySnapshot {
   collected_at: string
   process: ProcessRuntime
@@ -74,6 +71,7 @@ export interface ObservabilitySnapshot {
   status: string
   database: DatabaseStats
   redis: RedisStats
+  schema: SchemaStats
 }
 
 export interface ProcessSnapshot {

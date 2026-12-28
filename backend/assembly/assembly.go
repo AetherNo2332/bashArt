@@ -373,7 +373,7 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	// The performance surface is read-only: process runtime, database pool and
 	// Redis INFO. A deployment without a Redis INFO source still serves the
 	// process subset and answers 503 on the full snapshot.
-	observabilityHandler, err := wireObservability(deps, now, identityModule)
+	observabilityHandler, err := wireObservability(deps, handle, now, identityModule)
 	if err != nil {
 		return nil, err
 	}

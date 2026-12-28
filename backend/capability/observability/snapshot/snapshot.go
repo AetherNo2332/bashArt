@@ -1,8 +1,9 @@
 // axis: observability.snapshot | root: T
 
 // Package snapshot enforces the read-only performance snapshot invariant: one
-// collection reads the process runtime axis, the database pool and the Redis
-// INFO reply, and either projects all three or fails with a classified error.
+// collection reads the process runtime axis, the database pool, the migration
+// state and the Redis INFO reply, and either projects every axis or fails with a
+// classified error.
 //
 // It owns no persistence, no cache and no timer: a snapshot is read on request,
 // never polled, and nothing here mutates the process or its backends.
@@ -22,25 +23,33 @@ type databaseProbe interface {
 	DatabaseStats(ctx context.Context) (api.DatabaseStats, error)
 }
 
-// redisProbe is the snapshot's own narrow port over the Redis INFO reply.
+// redisProbe is the snapshot's own narrow port over the Redis INFO read.
 type redisProbe interface {
-	RedisInfo(ctx context.Context) (string, error)
+	RedisInfo(ctx context.Context) (api.RedisInfo, error)
 }
 
-// redisRuntime is the snapshot's own narrow port over the optional Redis DBSize
-// read and client pool counters. It mirrors api.RedisRuntimeStats without naming
-// the deps.go port type in this subpackage.
+// redisRuntime is the snapshot's own narrow port over the Redis client runtime
+// read: the DBSize key count. It mirrors api.RedisKeysReader without naming the
+// deps.go port type in this subpackage.
 type redisRuntime interface {
 	RedisKeys(ctx context.Context) (int64, error)
-	RedisPool(ctx context.Context) (api.RedisPoolStats, error)
 }
 
-// Deps is the snapshot invariant's dependency statement. Both probes are
-// optional; a nil probe means that axis is not wired.
+// schemaProbe is the snapshot's own narrow port over the database migration
+// state. It mirrors api.SchemaProbe without naming the deps.go port type here.
+type schemaProbe interface {
+	SchemaVersions(ctx context.Context) (api.SchemaVersions, error)
+}
+
+// Deps is the snapshot invariant's dependency statement. The database and Redis
+// probes are optional; a nil probe means that axis is not wired. Schema is
+// optional too: a nil schema probe reads as "not verified" (fail-closed), never
+// as up to date.
 type Deps struct {
 	Database     databaseProbe
 	Redis        redisProbe
 	RedisRuntime redisRuntime
+	Schema       schemaProbe
 	Build        api.BuildSummary
 	StartedAt    time.Time
 	Now          func() time.Time
@@ -52,6 +61,7 @@ type T struct {
 	database  databaseProbe
 	redis     redisProbe
 	runtime   redisRuntime
+	schema    schemaProbe
 	build     api.BuildSummary
 	startedAt time.Time
 	now       func() time.Time
@@ -70,6 +80,7 @@ func New(deps Deps) (*T, error) {
 		database:  deps.Database,
 		redis:     deps.Redis,
 		runtime:   deps.RedisRuntime,
+		schema:    deps.Schema,
 		build:     deps.Build,
 		startedAt: startedAt,
 		now:       deps.Now,
@@ -91,6 +102,10 @@ func (t *T) Process() api.ProcessSnapshot {
 // Snapshot reads every axis and projects them into one snapshot. A missing probe
 // is ErrUnavailable and a failing probe keeps its own sentinel; a caller never
 // receives a partial snapshot, because zeros read as a healthy backend.
+//
+// The schema axis is the exception: an unwired or failing schema probe does not
+// fail the whole snapshot, it reports Ready=false with an empty version pair, and
+// the aggregate status degrades.
 func (t *T) Snapshot(ctx context.Context) (api.ObservabilitySnapshot, error) {
 	process := t.Process()
 
@@ -112,24 +127,27 @@ func (t *T) Snapshot(ctx context.Context) (api.ObservabilitySnapshot, error) {
 	if err != nil {
 		return api.ObservabilitySnapshot{}, fmt.Errorf("%w: %w", api.ErrRedisUnavailable, err)
 	}
-	redis := projectRedis(info)
+	redis := projectRedisInfo(info)
 	redis.Configured = true
 	redis.Connected = true
 	t.projectRedisRuntime(ctx, &redis)
 
-	status := deriveStatus(database.Connected, redis.Configured, redis.Connected, true)
+	schema := t.projectSchema(ctx)
+
+	status := deriveStatus(database.Connected, redis.Configured, redis.Connected, true, schema.Ready)
 	return api.ObservabilitySnapshot{
 		ProcessSnapshot: process,
 		Status:          status,
 		Database:        database,
 		Redis:           redis,
+		Schema:          schema,
 	}, nil
 }
 
-// projectRedisRuntime fills the DBSize read and pool counters from the optional
-// runtime port. A missing port or a failing runtime read leaves those counters at
-// zero; the INFO axis already answered, so a pool read failure does not degrade
-// the whole snapshot.
+// projectRedisRuntime fills the DBSize read from the optional runtime port. A
+// missing port or a failing runtime read leaves the key count at zero; the INFO
+// axis already answered, so a runtime read failure does not degrade the whole
+// snapshot.
 func (t *T) projectRedisRuntime(ctx context.Context, redis *api.RedisStats) {
 	if t.runtime == nil {
 		return
@@ -137,7 +155,20 @@ func (t *T) projectRedisRuntime(ctx context.Context, redis *api.RedisStats) {
 	if keys, err := t.runtime.RedisKeys(ctx); err == nil {
 		redis.Keys = keys
 	}
-	if pool, err := t.runtime.RedisPool(ctx); err == nil {
-		redis.Pool = pool
+}
+
+// projectSchema projects the migration state onto the schema axis. An unwired
+// probe is treated as not verified, not as up to date: Ready=false with empty
+// current / expected and an empty pending list (fail-closed). A failing read
+// takes the same shape so the diagnostic page stays readable while the aggregate
+// status degrades.
+func (t *T) projectSchema(ctx context.Context) api.SchemaStats {
+	if t.schema == nil {
+		return api.SchemaStats{Pending: []string{}}
 	}
+	versions, err := t.schema.SchemaVersions(ctx)
+	if err != nil {
+		return api.SchemaStats{Pending: []string{}}
+	}
+	return projectSchemaVersions(versions)
 }

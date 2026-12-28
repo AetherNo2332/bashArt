@@ -46,7 +46,6 @@ const PROCESS: ProcessSnapshotDTO = {
     revision: 'abcdef0',
     build_time: '2026-12-23T08:00:00Z',
     database_driver: 'postgres',
-    subsystems: ['identity', 'feedback'],
   },
 }
 
@@ -66,12 +65,13 @@ describe('capabilities/observability adapter', () => {
         wait_duration_ms: 0,
         max_idle_closed: 0,
         max_lifetime_closed: 0,
+        database_bytes: 2048,
       },
       redis: {
         configured: true,
         connected: true,
         keys: 42,
-        pool: { hits: 9, misses: 1, timeouts: 0, total: 10, idle: 2, stale: 0, pending: 0 },
+        latency_ms: 3,
         version: '7.4.0',
         uptime_seconds: 10,
         used_memory_bytes: 1024,
@@ -87,6 +87,7 @@ describe('capabilities/observability adapter', () => {
         expired_keys: 0,
         evicted_keys: 0,
       },
+      schema: { current: '00002', expected: '00002', ready: true, pending: [] },
     }
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, wire))
     const adapter = createObservabilityAdapter({ baseUrl: '/api', fetchImpl })

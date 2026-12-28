@@ -13,7 +13,7 @@ import type { AdminPerformanceSnapshot } from '../model/types'
 /**
  * 系统性能只读面板（observability 能力包）。
  *
- * 信息层级：状态徽章 + 采集时刻 + 进程运行时 → 装配摘要 → 数据库连接池 → Redis。
+ * 信息层级：状态徽章 + 采集时刻 + 进程运行时 → 装配摘要 → 数据库连接池 → Redis → 迁移状态。
  * 后端对完整快照的 503 是「某项上游不可用」的事实：此时只展示进程 + 装配摘要两段，
  * 数据库 / Redis 段整段不渲染（不留 0 值卡片），并用 Notice 携带后端 wire code。
  * 刷新失败保留上次成功快照并以 stale 徽标 / Notice 明示非当前状态。
@@ -71,7 +71,6 @@ export function SystemPerformancePane(props: { ports: AdminPorts }) {
 
   const runtime = process.process
   const build = process.build
-  const subsystems = build.subsystems ?? []
   const badge = statusBadge(snapshot, stale)
 
   return (
@@ -129,10 +128,6 @@ export function SystemPerformancePane(props: { ports: AdminPorts }) {
           label={t('admin.systemPerformance.databaseDriver')}
           value={build.database_driver || '—'}
         />
-        <Metric
-          label={t('admin.systemPerformance.subsystems')}
-          value={subsystems.length === 0 ? '—' : subsystems.join(', ')}
-        />
       </Section>
 
       {snapshot !== null ? (
@@ -171,9 +166,18 @@ export function SystemPerformancePane(props: { ports: AdminPorts }) {
               label={t('admin.systemPerformance.db.maxLifetimeClosed')}
               value={String(snapshot.database.max_lifetime_closed)}
             />
+            <Metric
+              label={t('admin.systemPerformance.db.databaseBytes')}
+              value={formatBytes(snapshot.database.database_bytes)}
+            />
           </Section>
 
           <Section title={t('admin.systemPerformance.section.redis')}>
+            <Metric
+              label={t('admin.systemPerformance.redis.latency')}
+              value={`${snapshot.redis.latency_ms} ms`}
+            />
+            <Metric label={t('admin.systemPerformance.redis.keys')} value={String(snapshot.redis.keys)} />
             <Metric label={t('admin.systemPerformance.redis.version')} value={snapshot.redis.version || '—'} />
             <Metric
               label={t('admin.systemPerformance.redis.uptime')}
@@ -229,6 +233,26 @@ export function SystemPerformancePane(props: { ports: AdminPorts }) {
             <Metric
               label={t('admin.systemPerformance.redis.evictedKeys')}
               value={String(snapshot.redis.evicted_keys)}
+            />
+          </Section>
+
+          <Section title={t('admin.systemPerformance.section.schema')}>
+            <Metric
+              label={t('admin.systemPerformance.schema.current')}
+              value={snapshot.schema.current || '—'}
+            />
+            <Metric
+              label={t('admin.systemPerformance.schema.expected')}
+              value={snapshot.schema.expected || '—'}
+            />
+            <Metric
+              label={t('admin.systemPerformance.schema.ready')}
+              value={snapshot.schema.ready ? t('admin.common.yes') : t('admin.common.no')}
+            />
+            {/* 后端约定 pending 永远是列表：空列表渲染占位，不臆造「无待应用」。 */}
+            <Metric
+              label={t('admin.systemPerformance.schema.pending')}
+              value={snapshot.schema.pending.length === 0 ? '—' : snapshot.schema.pending.join(', ')}
             />
           </Section>
         </>

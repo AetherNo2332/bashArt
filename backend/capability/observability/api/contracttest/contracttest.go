@@ -1,9 +1,9 @@
 // axis: none
 
 // Package contracttest runs the observability contract against the wired module.
-// It depends only on api/ plus two zero-IO probes, so a consumer proves two
-// things at once: the contract is implementable without a database handle or a
-// Redis client, and the documented construction rules hold.
+// It depends only on api/ plus zero-IO probes, so a consumer proves two things at
+// once: the contract is implementable without a database handle or a Redis
+// client, and the documented construction rules hold.
 //
 // Run is generic so a consumer can pass its own constructor directly
 // (contracttest.Run(t, observability.New)) without naming api.Deps in its test
@@ -47,12 +47,21 @@ expired_keys:7
 evicted_keys:3`
 
 // Ports are the zero-IO probes: they answer with the configured snapshot and
-// fail only when a test asks them to.
+// fail only when a test asks them to. One value satisfies every read port of the
+// capability, so a consumer never has to build four fakes to test one axis.
 type Ports struct {
 	Database    api.DatabaseStats
 	DatabaseErr error
-	RedisText   string
-	RedisErr    error
+
+	RedisText      string
+	RedisLatencyMs int64
+	RedisErr       error
+
+	Keys    int64
+	KeysErr error
+
+	Schema    api.SchemaVersions
+	SchemaErr error
 }
 
 // DatabaseStats answers with the configured pool counters or failure.
@@ -63,17 +72,35 @@ func (p *Ports) DatabaseStats(context.Context) (api.DatabaseStats, error) {
 	return p.Database, nil
 }
 
-// RedisInfo answers with the configured INFO reply or failure.
-func (p *Ports) RedisInfo(context.Context) (string, error) {
+// RedisInfo answers with the configured INFO reply and round trip, or failure.
+func (p *Ports) RedisInfo(context.Context) (api.RedisInfo, error) {
 	if p.RedisErr != nil {
-		return "", p.RedisErr
+		return api.RedisInfo{}, p.RedisErr
 	}
-	return p.RedisText, nil
+	return api.RedisInfo{Text: p.RedisText, LatencyMs: p.RedisLatencyMs}, nil
+}
+
+// RedisKeys answers with the configured DBSize or failure.
+func (p *Ports) RedisKeys(context.Context) (int64, error) {
+	if p.KeysErr != nil {
+		return 0, p.KeysErr
+	}
+	return p.Keys, nil
+}
+
+// SchemaVersions answers with the configured applied / expected sets or failure.
+func (p *Ports) SchemaVersions(context.Context) (api.SchemaVersions, error) {
+	if p.SchemaErr != nil {
+		return api.SchemaVersions{}, p.SchemaErr
+	}
+	return p.Schema, nil
 }
 
 // NewDeps returns a valid dependency statement plus the probes it is wired to. A
 // consumer replaces the part it cares about and never has to name api.Deps
-// directly (guard G3).
+// directly (guard G3). The default schema sample has applied == expected, so the
+// ready path is exercised by default and a test that wants a pending version
+// overrides ports.Schema.
 func NewDeps() (api.Deps, *Ports) {
 	ports := &Ports{
 		Database: api.DatabaseStats{
@@ -84,15 +111,24 @@ func NewDeps() (api.Deps, *Ports) {
 			Idle:               1,
 			WaitCount:          3,
 			WaitDurationMs:     6,
+			DatabaseBytes:      1048576,
 		},
-		RedisText: RedisSampleInfo,
+		RedisText:      RedisSampleInfo,
+		RedisLatencyMs: 2,
+		Keys:           42,
+		Schema: api.SchemaVersions{
+			Applied:  []string{"00001", "00002"},
+			Expected: []string{"00001", "00002"},
+		},
 	}
 	return api.Deps{
-		Database:  ports,
-		Redis:     ports,
-		Build:     api.BuildSummary{Version: "test", Revision: "deadbeef", DatabaseDriver: "sqlite"},
-		StartedAt: time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC),
-		Now:       func() time.Time { return time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC) },
+		Database:     ports,
+		Redis:        ports,
+		RedisRuntime: ports,
+		Schema:       ports,
+		Build:        api.BuildSummary{Version: "test", Revision: "deadbeef", DatabaseDriver: "sqlite"},
+		StartedAt:    time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC),
+		Now:          func() time.Time { return time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC) },
 	}, ports
 }
 

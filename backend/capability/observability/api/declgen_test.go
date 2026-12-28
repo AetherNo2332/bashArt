@@ -71,7 +71,9 @@ func TestObservabilityContractsArtifactCurrent(t *testing.T) {
 // TestObservabilityContractsMappingShapes pins the generator's embedding
 // flattening, named-string mapping and optional/nullable branches on the
 // observability shapes, and that the excluded seam types (probes, Deps, the
-// SnapshotReader interface, error sentinels) never reach the artifact.
+// SnapshotReader interface, the port payload structs and error sentinels) never
+// reach the artifact. The Redis client pool is excluded from the wire by the
+// 2026-12-28 ruling, so its shape must stay out of the artifact as well.
 func TestObservabilityContractsMappingShapes(t *testing.T) {
 	cfg := observabilityConfig(t)
 	artifact, err := tsdeclgen.Generate(cfg)
@@ -84,11 +86,11 @@ func TestObservabilityContractsMappingShapes(t *testing.T) {
 		"export interface ProcessRuntime {",
 		"  last_gc_at?: string",
 		"export interface BuildSummary {",
-		"  subsystems?: string[]",
 		"export interface DatabaseStats {",
-		"export interface RedisPoolStats {",
+		"  database_bytes: number",
 		"export interface RedisStats {",
-		"  pool: RedisPoolStats",
+		"  keys: number",
+		"  latency_ms: number",
 		"export interface ProcessSnapshot {",
 		"  collected_at: string",
 		"  process: ProcessRuntime",
@@ -97,6 +99,10 @@ func TestObservabilityContractsMappingShapes(t *testing.T) {
 		"  status: string",
 		"  database: DatabaseStats",
 		"  redis: RedisStats",
+		"  schema: SchemaStats",
+		"export interface SchemaStats {",
+		"  ready: boolean",
+		"  pending: string[]",
 	} {
 		if !strings.Contains(got, present) {
 			t.Fatalf("artifact is missing %s:\n%s", present, got)
@@ -108,7 +114,12 @@ func TestObservabilityContractsMappingShapes(t *testing.T) {
 		"export interface SnapshotReader",
 		"export interface DatabaseProbe",
 		"export interface RedisProbe",
-		"export interface RedisRuntimeStats",
+		"export interface RedisKeysReader",
+		"export interface SchemaProbe",
+		"export interface SchemaVersions",
+		"export interface RedisPoolStats",
+		"  pool: RedisPoolStats",
+		"  subsystems?: string[]",
 	} {
 		if strings.Contains(got, forbidden) {
 			t.Fatalf("artifact must not expose the excluded seam %s:\n%s", forbidden, got)

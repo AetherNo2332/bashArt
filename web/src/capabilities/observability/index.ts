@@ -9,6 +9,5 @@ export type {
   PerformanceSnapshotDTO,
   ProcessRuntimeDTO,
   ProcessSnapshotDTO,
-  RedisPoolStatsDTO,
   RedisStatsDTO,
 } from './contracts'

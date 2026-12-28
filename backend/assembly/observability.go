@@ -11,14 +11,18 @@ import (
 	observabilityapi "bashart/backend/capability/observability/api"
 	observabilitysurface "bashart/backend/capability/observability/surface/http"
 	"bashart/backend/foundation/errclass"
+	"bashart/backend/foundation/sqldb"
+	"bashart/backend/migrations"
 )
 
 // Compile-time contract bindings between capability/observability and the
 // composition root's adapters.
 var (
-	_ observabilityapi.SnapshotReader = (*observability.Module)(nil)
-	_ observabilityapi.DatabaseProbe  = databasePoolProbe{}
-	_ observabilityapi.RedisProbe     = redisInfoProbe{}
+	_ observabilityapi.SnapshotReader  = (*observability.Module)(nil)
+	_ observabilityapi.DatabaseProbe   = databasePoolProbe{}
+	_ observabilityapi.RedisProbe      = redisInfoProbe{}
+	_ observabilityapi.RedisKeysReader = redisRuntimeProbe{}
+	_ observabilityapi.SchemaProbe     = schemaProbe{}
 )
 
 // ObservabilityDeps carries the process-level read-only probes of the
@@ -32,7 +36,7 @@ type ObservabilityDeps struct {
 	RedisInfo func(context.Context) (string, error)
 	// RedisDBSize returns the number of keys in the configured logical database
 	// (DBSize). A nil function leaves the key count at zero; the capability
-	// never fabricates a pool or key-count verdict.
+	// never fabricates a key-count verdict.
 	RedisDBSize func(context.Context) (int64, error)
 	// Version, Revision and BuildTime describe the running process image. Empty
 	// strings report "unknown" rather than a zero value.
@@ -44,21 +48,27 @@ type ObservabilityDeps struct {
 	StartedAt time.Time
 }
 
-// databasePoolProbe adapts the process *sql.DB pool to the read port. The
-// capability never sees database/sql; every counter is copied as-is and the
-// ping round trip is measured here.
+// databasePoolProbe adapts the process *sql.DB pool and the dialect-aware
+// handle to the read port. The capability never sees database/sql; every counter
+// is copied as-is, the ping round trip and the on-disk size are measured here.
 type databasePoolProbe struct {
-	db *sql.DB
+	db     *sql.DB
+	handle *sqldb.DB
 }
 
-// DatabaseStats returns the pool counters plus one ping. A failing ping is an
-// error so the snapshot never reports an idle pool as healthy.
+// DatabaseStats returns the pool counters, the database size plus one ping. A
+// failing ping or size read is an error so the snapshot never reports an idle
+// pool or an empty database as healthy.
 func (p databasePoolProbe) DatabaseStats(ctx context.Context) (observabilityapi.DatabaseStats, error) {
-	if p.db == nil {
+	if p.db == nil || p.handle == nil {
 		return observabilityapi.DatabaseStats{}, observabilityapi.ErrUnavailable
 	}
 	started := time.Now()
 	if err := p.db.PingContext(ctx); err != nil {
+		return observabilityapi.DatabaseStats{}, err
+	}
+	size, err := p.handle.DatabaseBytes(ctx)
+	if err != nil {
 		return observabilityapi.DatabaseStats{}, err
 	}
 	stats := p.db.Stats()
@@ -76,26 +86,36 @@ func (p databasePoolProbe) DatabaseStats(ctx context.Context) (observabilityapi.
 		WaitDurationMs:     stats.WaitDuration.Milliseconds(),
 		MaxIdleClosed:      stats.MaxIdleClosed,
 		MaxLifetimeClosed:  stats.MaxLifetimeClosed,
+		DatabaseBytes:      size,
 	}, nil
 }
 
-// redisInfoProbe adapts the process RESP client's INFO command to the read port.
+// redisInfoProbe adapts the process Redis client's INFO command to the read
+// port. The measured round trip is the INFO command this diagnostic path
+// depends on, not a separate PING.
 type redisInfoProbe struct {
 	info func(context.Context) (string, error)
 }
 
-// RedisInfo returns the raw INFO reply. The projection stays in the capability.
-func (p redisInfoProbe) RedisInfo(ctx context.Context) (string, error) {
+// RedisInfo returns the raw INFO reply plus its round trip. The projection stays
+// in the capability.
+func (p redisInfoProbe) RedisInfo(ctx context.Context) (observabilityapi.RedisInfo, error) {
 	if p.info == nil {
-		return "", observabilityapi.ErrUnavailable
+		return observabilityapi.RedisInfo{}, observabilityapi.ErrUnavailable
 	}
-	return p.info(ctx)
+	started := time.Now()
+	text, err := p.info(ctx)
+	if err != nil {
+		return observabilityapi.RedisInfo{}, err
+	}
+	latencyMs := time.Since(started).Milliseconds()
+	if latencyMs < 1 {
+		latencyMs = 1
+	}
+	return observabilityapi.RedisInfo{Text: text, LatencyMs: latencyMs}, nil
 }
 
-// redisRuntimeProbe adapts the optional DBSize read onto the richer Redis
-// runtime port. Pool counters stay zero: the in-process client tracks no
-// connection pool, so the capability reports zero rather than a fabricated
-// pool verdict.
+// redisRuntimeProbe adapts the optional DBSize read onto the Redis runtime port.
 type redisRuntimeProbe struct {
 	dbSize func(context.Context) (int64, error)
 }
@@ -108,27 +128,41 @@ func (p redisRuntimeProbe) RedisKeys(ctx context.Context) (int64, error) {
 	return p.dbSize(ctx)
 }
 
-// RedisPool returns the client pool counters. The current RESP client owns a
-// single dialed connection and tracks no pool, so every counter is zero.
-func (p redisRuntimeProbe) RedisPool(_ context.Context) (observabilityapi.RedisPoolStats, error) {
-	return observabilityapi.RedisPoolStats{}, nil
+// schemaProbe reads the applied and expected migration version sets from the
+// process database. The capability never imports the migration package: this
+// adapter fills the sets, and the projection compares them.
+type schemaProbe struct {
+	db *sql.DB
+}
+
+// SchemaVersions returns the applied and expected version sets of this process.
+func (p schemaProbe) SchemaVersions(ctx context.Context) (observabilityapi.SchemaVersions, error) {
+	if p.db == nil {
+		return observabilityapi.SchemaVersions{}, observabilityapi.ErrUnavailable
+	}
+	versions, err := migrations.ReadVersions(ctx, p.db)
+	if err != nil {
+		return observabilityapi.SchemaVersions{}, err
+	}
+	return observabilityapi.SchemaVersions{Applied: versions.Applied, Expected: versions.Expected}, nil
 }
 
 // wireObservability builds the read-only performance module and its surface.
 // Every route is GET: the capability performs no write and clears no cache.
-func wireObservability(deps Slice1Deps, now func() time.Time, auth *identity.Module) (http.Handler, error) {
+func wireObservability(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, auth *identity.Module) (http.Handler, error) {
 	var redisProbe observabilityapi.RedisProbe
 	if deps.Observability.RedisInfo != nil {
 		redisProbe = redisInfoProbe{info: deps.Observability.RedisInfo}
 	}
-	var redisRuntime observabilityapi.RedisRuntimeStats
+	var redisRuntime observabilityapi.RedisKeysReader
 	if deps.Observability.RedisDBSize != nil {
 		redisRuntime = redisRuntimeProbe{dbSize: deps.Observability.RedisDBSize}
 	}
 	module, err := observability.New(observabilityapi.Deps{
-		Database:  databasePoolProbe{db: deps.DB},
-		Redis:     redisProbe,
+		Database:     databasePoolProbe{db: deps.DB, handle: handle},
+		Redis:        redisProbe,
 		RedisRuntime: redisRuntime,
+		Schema:       schemaProbe{db: deps.DB},
 		Build: observabilityapi.BuildSummary{
 			Version:        deps.Observability.Version,
 			Revision:       deps.Observability.Revision,

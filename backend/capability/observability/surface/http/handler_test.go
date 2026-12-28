@@ -41,7 +41,6 @@ func sampleSnapshot() api.ObservabilitySnapshot {
 		Database: api.DatabaseStats{Connected: true, MaxOpenConnections: 20, InUse: 3},
 		Redis: api.RedisStats{
 			Configured: true, Connected: true, Keys: 42, Version: "7.2.4", HitRatePercent: 75,
-			Pool: api.RedisPoolStats{Hits: 30, Misses: 10, Timeouts: 2, Total: 8, Idle: 5, Stale: 1, Pending: 0},
 		},
 	}
 }
@@ -80,7 +79,7 @@ func TestSnapshotRoute_ServesEveryAxis(t *testing.T) {
 		t.Fatalf("status = %d, want 200 (body %s)", recorder.Code, recorder.Body.String())
 	}
 	body := decodeBody(t, recorder)
-	for _, axis := range []string{"collected_at", "process", "build", "status", "database", "redis"} {
+	for _, axis := range []string{"collected_at", "process", "build", "status", "database", "redis", "schema"} {
 		if _, ok := body[axis]; !ok {
 			t.Fatalf("body %v lacks the %q axis", body, axis)
 		}
@@ -95,10 +94,6 @@ func TestSnapshotRoute_ServesEveryAxis(t *testing.T) {
 	redis, _ := body["redis"].(map[string]any)
 	if redis["configured"] != true || redis["connected"] != true || redis["keys"] != float64(42) {
 		t.Fatalf("redis = %+v, want configured/connected/keys", redis)
-	}
-	pool, _ := redis["pool"].(map[string]any)
-	if pool["hits"] != float64(30) || pool["misses"] != float64(10) || pool["pending"] != float64(0) {
-		t.Fatalf("redis.pool = %+v, want the pool projection", pool)
 	}
 	if reader.calls != 1 {
 		t.Fatalf("snapshot reads = %d, want 1", reader.calls)

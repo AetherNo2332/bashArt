@@ -3,6 +3,7 @@ package snapshot
 import (
 	"math"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -47,20 +48,34 @@ func uptimeSeconds(startedAt, collectedAt time.Time) int64 {
 	return int64(age.Seconds())
 }
 
-// deriveStatus projects the three axis health facts into one aggregate status.
-// It is a pure derivation: the snapshot is healthy only when the database ping
-// succeeded, Redis is configured and connected, and the runtime axis is valid.
-// Every other combination degrades. No axis is probed again here.
-func deriveStatus(dbConnected, redisConfigured, redisConnected, runtimeValid bool) api.Status {
-	if dbConnected && redisConfigured && redisConnected && runtimeValid {
+// deriveStatus projects the axis health facts into one aggregate status. It is a
+// pure derivation: the snapshot is healthy only when the database ping
+// succeeded, Redis is configured and connected, the runtime axis is valid and the
+// applied schema equals the expected one. Every other combination degrades. No
+// axis is probed again here.
+func deriveStatus(dbConnected, redisConfigured, redisConnected, runtimeValid, schemaReady bool) api.Status {
+	if dbConnected && redisConfigured && redisConnected && runtimeValid && schemaReady {
 		return api.StatusHealthy
 	}
 	return api.StatusDegraded
 }
 
-// projectRedis projects one INFO reply onto the Redis axis. A counter the reply
-// does not carry stays zero instead of being invented.
-func projectRedis(info string) api.RedisStats {
+// projectRedisInfo projects one INFO read onto the Redis axis: the reply text
+// plus the measured command round trip. The latency is the INFO round trip the
+// diagnostic path actually depends on, clamped to at least 1 ms so a fast reply
+// never reads as "no measurement".
+func projectRedisInfo(info api.RedisInfo) api.RedisStats {
+	redis := projectInfoReply(info.Text)
+	redis.LatencyMs = info.LatencyMs
+	if redis.LatencyMs < 1 {
+		redis.LatencyMs = 1
+	}
+	return redis
+}
+
+// projectInfoReply projects the INFO text onto the Redis axis. A counter the
+// reply does not carry stays zero instead of being invented.
+func projectInfoReply(info string) api.RedisStats {
 	values := parseInfoReply(info)
 	hits := infoInt(values, "keyspace_hits")
 	misses := infoInt(values, "keyspace_misses")
@@ -118,4 +133,55 @@ func hitRatePercent(hits, misses int64) float64 {
 		return 0
 	}
 	return math.Round(float64(hits)/float64(total)*10000) / 100
+}
+
+// projectSchemaVersions compares the applied and expected version sets. Versions
+// are zero-padded strings, so the lexicographic maximum is the numeric maximum.
+// Ready is strict set equality; Pending is expected minus applied in ascending
+// order and is always a list, never nil.
+//
+// The set comparison lives here, in the projection: the capability never imports
+// the migration package and never re-derives the expected list.
+func projectSchemaVersions(versions api.SchemaVersions) api.SchemaStats {
+	applied := make(map[string]struct{}, len(versions.Applied))
+	current := ""
+	for _, version := range versions.Applied {
+		applied[version] = struct{}{}
+		if version > current {
+			current = version
+		}
+	}
+	expected := make(map[string]struct{}, len(versions.Expected))
+	expectedTop := ""
+	for _, version := range versions.Expected {
+		expected[version] = struct{}{}
+		if version > expectedTop {
+			expectedTop = version
+		}
+	}
+
+	pending := make([]string, 0, len(expected))
+	for version := range expected {
+		if _, ok := applied[version]; !ok {
+			pending = append(pending, version)
+		}
+	}
+	sort.Strings(pending)
+
+	ready := len(applied) == len(expected)
+	if ready {
+		for version := range expected {
+			if _, ok := applied[version]; !ok {
+				ready = false
+				break
+			}
+		}
+	}
+
+	return api.SchemaStats{
+		Current:  current,
+		Expected: expectedTop,
+		Ready:    ready,
+		Pending:  pending,
+	}
 }

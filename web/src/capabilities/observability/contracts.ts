@@ -2,7 +2,7 @@
  * observability 能力包 wire 合同（只读性能快照）。
  *
  * 对齐口径：
- * - wire DTO（`ProcessRuntime` / `BuildSummary` / `DatabaseStats` / `RedisPoolStats` /
+ * - wire DTO（`ProcessRuntime` / `BuildSummary` / `DatabaseStats` /
  *   `RedisStats` / `ObservabilitySnapshot` / `ProcessSnapshot`）由后端声明生成物提供，落点
  *   `./generated/contracts.ts`（`// Code generated` 标记，真源
  *   `backend/capability/observability/api/contract.go`）；本文件以 `*Wire` 别名转发，
@@ -21,7 +21,6 @@ import type {
   ProcessRuntime as ProcessRuntimeWire,
   BuildSummary as BuildSummaryWire,
   DatabaseStats as DatabaseStatsWire,
-  RedisPoolStats as RedisPoolStatsWire,
   RedisStats as RedisStatsWire,
 } from './generated/contracts'
 
@@ -31,7 +30,6 @@ export type {
   ProcessRuntimeWire,
   BuildSummaryWire,
   DatabaseStatsWire,
-  RedisPoolStatsWire,
   RedisStatsWire,
 }
 
@@ -50,9 +48,6 @@ export type ProcessSnapshotDTO = ProcessSnapshotWire
 
 /** 进程数据库连接池快照（计数自句柄打开起累计）。 */
 export type DatabaseStatsDTO = DatabaseStatsWire
-
-/** Redis 客户端连接池只读投影；未暴露池的适配器各项计数保持零值。 */
-export type RedisPoolStatsDTO = RedisPoolStatsWire
 
 /** Redis INFO 的只读投影；未上报的计数保持零值，命中率未上报时为 0。 */
 export type RedisStatsDTO = RedisStatsWire

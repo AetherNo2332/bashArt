@@ -4,13 +4,17 @@
 //
 // It declares one read-only snapshot of the running process: the process
 // runtime axis (goroutines, heap, GC, uptime), the database connection pool,
-// the projection of the Redis INFO reply and the static build summary. Every
-// type here is evidence an administrator reads; none of them is a control, so
-// the capability holds no write path, no cache and no timer.
+// the database migration state, the projection of the Redis INFO reply and the
+// static build summary. Every type here is evidence an administrator reads; none
+// of them is a control, so the capability holds no write path, no cache and no
+// timer.
 //
 // Excluded by design (A10): host / disk / load-average / host memory, database
 // internal statistics, Redis cacheGroups, hostname, pid, and any cache-clear
-// write endpoint. There is no automatic refresh: a snapshot is read on request.
+// write endpoint. The Redis client connection pool is excluded as well: it is a
+// driver implementation detail, so the wire carries no pool counters instead of
+// seven fields that can only read zero. There is no automatic refresh: a
+// snapshot is read on request.
 package api
 
 import (
@@ -29,6 +33,10 @@ type ObservabilitySnapshot struct {
 	Database DatabaseStats `json:"database"`
 	// Redis is the projection of the server INFO reply.
 	Redis RedisStats `json:"redis"`
+	// Schema is the applied-versus-expected migration state. It sits on the
+	// snapshot layer, not inside DatabaseStats, because the process-only subset
+	// must stay readable with no injected port.
+	Schema SchemaStats `json:"schema"`
 }
 
 // ProcessSnapshot is the always-available axis: the process runtime plus the
@@ -74,9 +82,6 @@ type BuildSummary struct {
 	// filled by the composition root; an empty string means unknown, not zero.
 	BuildTime      string `json:"build_time"`
 	DatabaseDriver string `json:"database_driver"`
-	// Subsystems are the subsystems this process actually enabled, named by the
-	// composition root in wiring order.
-	Subsystems []string `json:"subsystems,omitempty"`
 }
 
 // DatabaseStats is the read-only snapshot of the process database connection
@@ -97,26 +102,38 @@ type DatabaseStats struct {
 	WaitDurationMs    int64 `json:"wait_duration_ms"`
 	MaxIdleClosed     int64 `json:"max_idle_closed"`
 	MaxLifetimeClosed int64 `json:"max_lifetime_closed"`
+	// DatabaseBytes is the on-disk size of the whole database. A failed read is
+	// an axis error rather than zero, because zero reads as "the database is
+	// empty".
+	DatabaseBytes int64 `json:"database_bytes"`
 }
 
-// RedisPoolStats is the read-only projection of the RESP client's connection
-// pool. Counters are cumulative since the handle was opened; an adapter that
-// exposes no pool leaves every counter at zero rather than reporting a full
-// idle pool as a fact.
-type RedisPoolStats struct {
-	Hits     int64 `json:"hits"`
-	Misses   int64 `json:"misses"`
-	Timeouts int64 `json:"timeouts"`
-	Total    int64 `json:"total"`
-	Idle     int64 `json:"idle"`
-	Stale    int64 `json:"stale"`
-	Pending  int64 `json:"pending"`
+// SchemaStats is the migration-state projection of the process database: the
+// applied and expected top versions plus the pending set. It is a set comparison
+// performed by the projection, so the capability never imports the migration
+// package.
+//
+// An unwired schema probe is not a ready schema: the snapshot reports Ready=false
+// with empty Current / Expected and an empty Pending list, so a deployment that
+// injected no probe reads as "not verified" instead of "up to date"
+// (fail-closed).
+type SchemaStats struct {
+	// Current is the highest applied version. Empty means nothing is applied.
+	Current string `json:"current"`
+	// Expected is the highest version this binary ships.
+	Expected string `json:"expected"`
+	// Ready reports the applied and expected sets are strictly equal.
+	Ready bool `json:"ready"`
+	// Pending is expected minus applied in ascending order. It is always a list,
+	// never null.
+	Pending []string `json:"pending"`
 }
 
 // RedisStats is the read-only projection of one Redis INFO reply (server,
-// clients, memory and stats sections) plus the client pool read. A counter the
-// server does not report stays zero, and HitRatePercent stays zero when the
-// server reported no lookup at all, so a reader is never shown an invented rate.
+// clients, memory and stats sections) plus the client-side key count and the
+// measured INFO round trip. A counter the server does not report stays zero, and
+// HitRatePercent stays zero when the server reported no lookup at all, so a
+// reader is never shown an invented rate.
 type RedisStats struct {
 	// Configured reports a Redis probe was wired for this process. It is the
 	// deployment-level fact, independent of whether the server answered.
@@ -126,8 +143,11 @@ type RedisStats struct {
 	// Keys is the number of keys in the configured logical database (DBSize). It
 	// stays zero when the adapter exposes no such read.
 	Keys int64 `json:"keys"`
-	// Pool is the client connection pool projection.
-	Pool RedisPoolStats `json:"pool"`
+	// LatencyMs is the round trip of the INFO command in milliseconds, at least 1
+	// on the success path. It is not a separate PING: the INFO read is the command
+	// this diagnostic path actually depends on. A failed read is an axis error, so
+	// the field is meaningful only when Connected is true.
+	LatencyMs int64 `json:"latency_ms"`
 
 	Version         string `json:"version"`
 	UptimeSeconds   int64  `json:"uptime_seconds"`
@@ -155,10 +175,11 @@ type Status string
 
 const (
 	// StatusHealthy reports every wired axis answered: the database ping
-	// succeeded, Redis is configured and connected, and the runtime axis is
-	// valid.
+	// succeeded, Redis is configured and connected, the schema is ready and the
+	// runtime axis is valid.
 	StatusHealthy Status = "healthy"
-	// StatusDegraded reports at least one axis did not answer its read.
+	// StatusDegraded reports at least one axis did not answer its read, or the
+	// applied schema does not match the expected one.
 	StatusDegraded Status = "degraded"
 )
 

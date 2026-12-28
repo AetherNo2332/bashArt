@@ -23,12 +23,15 @@ var _ api.SnapshotReader = (*Module)(nil)
 
 // New validates the dependency statement and wires the snapshot subpackage. A
 // nil probe is accepted: that axis is simply not wired, and reading the full
-// snapshot then fails closed with api.ErrUnavailable.
+// snapshot then fails closed with api.ErrUnavailable. The schema probe is the
+// exception: a nil schema probe keeps the snapshot readable and reports the
+// schema axis as not ready (fail-closed).
 func New(deps api.Deps) (*Module, error) {
 	snapshots, err := snapshot.New(snapshot.Deps{
 		Database:     deps.Database,
 		Redis:        deps.Redis,
 		RedisRuntime: deps.RedisRuntime,
+		Schema:       deps.Schema,
 		Build:        deps.Build,
 		StartedAt:    deps.StartedAt,
 		Now:          deps.Now,
