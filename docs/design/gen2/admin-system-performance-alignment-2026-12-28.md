@@ -46,7 +46,7 @@
 | **F-ROUTE** | 系统性能从 `SettingsCenter` 迁出为 `/admin/system-performance` 独立路由；`group` 由 `F` 改为 `H`（分析看板，对应老仓「运营监控」） | 前端 `features/admin` | **可直接派工**（本轮用户已裁定） |
 | **F-UI** | 独立页按老仓语义补齐展示结构：状态徽章 + 采集时刻 + 手工刷新 + 按四轴分区（进程 / 装配 / DB 池 / Redis）+ 503 局部不可用提示；不引入自动刷新、不清缓存、不造 A10 字段 | 前端 `features/admin` | **可直接派工**（复用 `SystemPerformancePane`） |
 | **B-WIRE-1** | `BuildSummary.Subsystems` 契约已声明但 `assembly` 未注入、前端未消费 | 后端 `assembly` + 前端 | 需确认真源（装配已知启用子系统清单）后补，不伪造 |
-| **B-WIRE-2** | `RedisPoolStats` 契约已声明但装配恒零（单连接 RESP 无池） | 后端 `assembly` + `capability/observability/api` | 真源不存在 → **默认不补**，若补须先裁决是否改端口语义 |
+| **B-WIRE-2** | `RedisPoolStats` 契约已声明但装配恒零（当时单连接 RESP 无池） | 后端 `assembly` + `capability/observability/api` | **已解决（2026-12-28）**：真源已存在（go-redis v9 客户端自带真实连接池，`8d610a40e`），已恢复 6 项 int64（`total_conns`/`idle_conns`/`pending_requests`/`hits`/`misses`/`timeouts`），装配经 `ObservabilityDeps.RedisPool` 注入（`ca721e903`/`9536093a5`/`e3f4150ac`）；`stale_conns`/`wait_count`/`unusable`/`wait_duration_ns` 无消费方不补 |
 | **B-DECIDE-1** | `activeWorkerTasks`（老仓进程区显示「N 个 Worker 正在执行」），新仓无全局活跃任务读口 | 需新增跨 `capability/task` 只读端口 + assembly 注入 | **待用户裁决**（补则跨包扩端口，不补则维持现状） |
 | **B-DECIDE-2** | `databaseBytes` / `schema{current,expected,ready}`（老仓数据库区展示库大小与迁移版本） | 扩 `DatabaseProbe` 或新增迁移只读端口 | **待用户裁决**（`migrations/migrations.go` 可提供期望/已应用版本） |
 | **B-DECIDE-3** | Redis `mode`（装配已知 `cfg.Redis.Driver`）与 `latencyMs`（装配 Ping 计时） | `api/contract.go` + `snapshot/projection.go` + `assembly/observability.go` | **待用户裁决**（属 A10 未列项，改动会变更生成物 SHA 与陈旧注册） |
