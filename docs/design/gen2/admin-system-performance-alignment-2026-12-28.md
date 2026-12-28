@@ -64,6 +64,8 @@
 | **S2 前端展示面** | `web/src/features/admin/ui/system-performance-pane.tsx`、`hooks/use-system-performance.ts`（仅展示与状态提示） | 对齐老仓可观察布局与状态语义（状态徽章 / 采集时刻 / 四轴分区 / 503 局部提示），沿用现有 `admin.systemPerformance.*` i18n key；**不改** `model/axes/`、`app/adapters/`，不引入轮询、A10 字段与清缓存按钮 | `bun test --isolate src/features/admin`、`bun run guard`（G37 绿灯） |
 
 > S1 与 S2 写域零交集，可并行；两者都避开 `web/scripts/guard.mjs` 等并发会话写域。
+>
+> **阶段一已落盘·已提交（`c74b11b8a`，2026-12-28）**：S1 把 `system-performance` 从 `EMBEDDED_CONFIGS` 迁入 `ADMIN_CONFIGS`（`group:'H'`、`route:'/admin/system-performance'`），`admin-shell.tsx` 按 `kind` 分发 `SystemPerformancePane`，`SettingsCenter` 移除该 id（`agent` 原样保留），`registry.test.ts` 同步数据事实断言（24 / 20 条）；S2 补 `healthy`/`degraded`/`stale`/`partial` 状态徽章、刷新中禁用态、刷新失败保留上次成功快照与 stale Notice（6 条 i18n key 经 `bun run i18n:gen` 同步）。集成验收 `bun run verify` 全绿（2411 pass / 0 fail，i18n 4690 keys × 2，guard 1299 文件，B1/B2/B3 通过）。
 
 ### 阶段二（待用户对 B-DECIDE-1/2/3 裁决后派）
 
