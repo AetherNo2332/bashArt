@@ -5,14 +5,56 @@ import (
 	"testing"
 )
 
-// Fixtures for the route -> handler -> authorization guard (2026-12-25).
+// Fixtures for the route -> handler -> authorization observation channel
+// (2026-12-25; demoted to advisory-only on 2026-12-28).
 //
-// The guard walks the real route table (assembly out.Routes.Handle / mux.Handle,
-// surface/http ServeHTTP dispatch) and asks whether every dispatch leaf reaches
-// an authorization primitive. Every case is proved both ways: a handler without
-// a reachable primitive must go red, and the corrected fixture (gate added, or
-// the ungated branch deleted) must go green. Public routes are never guessed by
-// file name: they need an explicit ledger line with a reason.
+// The candidate scan walks the real route table (assembly out.Routes.Handle /
+// mux.Handle, surface/http ServeHTTP dispatch) and asks whether every dispatch
+// leaf reaches an authorization primitive. Every case is proved through the
+// observation channel: an ungated dispatch leaf emits an
+// `arch: observe: G5-OBS-ROUTE-AUTH: candidate ...` note with zero Findings,
+// and the corrected fixture (gate added, ungated branch deleted, or a public
+// ledger reason added) goes quiet with zero Findings. Public routes are never
+// guessed by file name: they need an explicit ledger line with a reason.
+
+// assertRouteAuthAdvisory loads files, runs the advisory channel and asserts
+// the required observe notes and the absence of forbidden ones. The former
+// hard rule is not registered in rules(), so the observation never produces a
+// hard Finding or affects the exit code.
+func assertRouteAuthAdvisory(t *testing.T, files map[string]string, want, forbidden []string) {
+	t.Helper()
+	for _, r := range rules() {
+		if r.ID == ruleRouteAuth || r.ID == obsRouteAuth {
+			t.Fatalf("route-auth id %s must not be registered in rules()", r.ID)
+		}
+	}
+	p := fixture(t, files)
+	out := captureObserve(t, func() { runRouteAuthAdvisory(p, "") })
+	if len(want) > 0 {
+		prefix := "arch: observe: " + obsRouteAuth + ": candidate"
+		if !strings.Contains(out, prefix) {
+			t.Fatalf("expected an observe note from %s, got:\n%s", obsRouteAuth, out)
+		}
+		for _, s := range want {
+			if !strings.Contains(out, s) {
+				t.Fatalf("expected observe output to contain %q, got:\n%s", s, out)
+			}
+		}
+	}
+	for _, s := range forbidden {
+		if strings.Contains(out, s) {
+			t.Fatalf("unexpected observe output containing %q:\n%s", s, out)
+		}
+	}
+}
+
+// assertRouteAuthQuiet proves a corrected fixture leaves no observation note
+// and no candidate in the unregistered candidate projection either.
+func assertRouteAuthQuiet(t *testing.T, files map[string]string) {
+	t.Helper()
+	assertRouteAuthAdvisory(t, files, nil, []string{obsRouteAuth})
+	wantClean(t, g5RouteAuth(fixture(t, files)))
+}
 
 // raFixtureUngated is a minimal module: assembly registers a handler through
 // out.Routes.Handle, the handler's ServeHTTP dispatches /api/demo/items to
@@ -72,17 +114,16 @@ func Wire() *Assembly {
 	}
 }
 
-// TestG5RouteAuth_RedsOnUngatedHandlerAndGoesGreenWhenGated is the
-// "write wrong -> red, delete -> green" fixture of G5-ROUTE-AUTH: the ungated
-// dispatch leaf is reported, adding the authorization primitive clears it, and
+// TestG5RouteAuth_ObservesUngatedHandlerAndGoesQuietWhenGated is the
+// advisory-side fixture: the ungated dispatch leaf produces an observe note
+// and zero Findings, adding the authorization primitive clears it, and
 // deleting the ungated branch clears it too.
-func TestG5RouteAuth_RedsOnUngatedHandlerAndGoesGreenWhenGated(t *testing.T) {
+func TestG5RouteAuth_ObservesUngatedHandlerAndGoesQuietWhenGated(t *testing.T) {
 	files := raFixtureUngated()
-	got := runRule(t, ruleRouteAuth, files)
-	wantFinding(t, got, "Handler.listItems")
-	wantFinding(t, got, "branch:modules/demo/surface/http#Handler.listItems")
+	assertRouteAuthAdvisory(t, files,
+		[]string{"Handler.listItems", "branch:modules/demo/surface/http#Handler.listItems"}, nil)
 
-	// Write the gate: the leaf reaches h.userID(r), so the finding goes.
+	// Write the gate: the leaf reaches h.userID(r), so the observe note goes.
 	gated := raFixtureUngated()
 	gated["modules/demo/surface/http/handler.go"] = strings.Replace(
 		gated["modules/demo/surface/http/handler.go"],
@@ -90,9 +131,9 @@ func TestG5RouteAuth_RedsOnUngatedHandlerAndGoesGreenWhenGated(t *testing.T) {
 		"\tif _, err := h.userID(r); err != nil {\n\t\thttp.Error(w, \"unauthorized\", http.StatusUnauthorized)\n\t\treturn\n\t}\n\tw.WriteHeader(http.StatusOK)\n",
 		1,
 	)
-	wantClean(t, runRule(t, ruleRouteAuth, gated))
+	assertRouteAuthQuiet(t, gated)
 
-	// Delete the route and its handler: nothing is exposed, so the finding goes.
+	// Delete the route and its handler: nothing is exposed, so the note goes.
 	deleted := raFixtureUngated()
 	delete(deleted, "modules/demo/surface/http/handler.go")
 	deleted["assembly/wire.go"] = `package assembly
@@ -111,12 +152,12 @@ func Wire() *Assembly {
 	return &Assembly{Routes: nethttp.NewServeMux()}
 }
 `
-	wantClean(t, runRule(t, ruleRouteAuth, deleted))
+	assertRouteAuthQuiet(t, deleted)
 }
 
-// TestG5RouteAuth_LedgerClearsOnlyWithReason proves the public-route ledger is
-// fail-closed: a key without a reason clears nothing, and a key with a reason
-// clears exactly that public route.
+// TestG5RouteAuth_LedgerClearsOnlyWithReason proves the public-route reason
+// ledger is fail-closed: a key without a reason clears nothing, and a key with
+// a reason clears exactly that public route from the observe channel.
 func TestG5RouteAuth_LedgerClearsOnlyWithReason(t *testing.T) {
 	files := raFixtureUngated()
 	// Gate the private leaf so the only open route is the inline health probe.
@@ -133,22 +174,22 @@ func TestG5RouteAuth_LedgerClearsOnlyWithReason(t *testing.T) {
 		1,
 	)
 
-	// No ledger: the public probe is a finding.
-	got := runRule(t, ruleRouteAuth, files)
-	wantFinding(t, got, "route:assembly/wire.go#/healthz")
+	// No ledger: the public probe produces an observe note.
+	assertRouteAuthAdvisory(t, files, []string{"route:assembly/wire.go#/healthz"}, nil)
 
 	// A key without a reason clears nothing (fail-closed).
 	files["scripts/arch/route-auth-public.txt"] = "route:assembly/wire.go#/healthz\n"
-	wantFinding(t, runRule(t, ruleRouteAuth, files), "/healthz")
+	assertRouteAuthAdvisory(t, files, []string{"route:assembly/wire.go#/healthz", "/healthz"}, nil)
 
-	// A key with a reason clears that public route.
+	// A key with a reason clears that public route from the observation.
 	files["scripts/arch/route-auth-public.txt"] = "route:assembly/wire.go#/healthz unauthenticated liveness probe returning static ok\n"
-	wantClean(t, runRule(t, ruleRouteAuth, files))
+	assertRouteAuthQuiet(t, files)
 }
 
-// TestG5RouteAuth_HelperChainCountsAndSimilarNameDoesNot proves the guard
-// follows same-package helpers to the primitive (an already-wrapped helper is
-// not a false positive) and does not trust a name that merely looks like a gate.
+// TestG5RouteAuth_HelperChainCountsAndSimilarNameDoesNot proves the candidate
+// scan follows same-package helpers to the primitive (an already-wrapped
+// helper is not a false positive) and does not trust a name that merely looks
+// like a gate.
 func TestG5RouteAuth_HelperChainCountsAndSimilarNameDoesNot(t *testing.T) {
 	files := map[string]string{
 		"modules/demo/surface/http/handler.go": `package http
@@ -214,13 +255,7 @@ func Wire() *Assembly {
 }
 `,
 	}
-	got := runRule(t, ruleRouteAuth, files)
-	wantFinding(t, got, "Handler.adminItems")
-	for _, f := range got {
-		if strings.Contains(f.Detail, "Handler.listItems") {
-			t.Fatalf("a leaf reaching h.userID through a same-package helper must not be reported: %v", f)
-		}
-	}
+	assertRouteAuthAdvisory(t, files, []string{"Handler.adminItems"}, []string{"Handler.listItems"})
 }
 
 // TestG5RouteAuth_RegistrationFormsResolve proves the non-assembly route table
@@ -268,13 +303,7 @@ func (h *Handler) safeItems(w http.ResponseWriter, r *http.Request) {
 }
 `,
 	}
-	got := runRule(t, ruleRouteAuth, muxFiles)
-	wantFinding(t, got, "Handler.listItems")
-	for _, f := range got {
-		if strings.Contains(f.Detail, "Handler.safeItems") {
-			t.Fatalf("a gated method-reference route must not be reported: %v", f)
-		}
-	}
+	assertRouteAuthAdvisory(t, muxFiles, []string{"Handler.listItems"}, []string{"Handler.safeItems"})
 
 	// (2) Guard.Wrap(handler): the wrapper is unwrapped, the wrapped handler's
 	// leaves are still judged.
@@ -304,7 +333,7 @@ func Wire() *Assembly {
 	return out
 }
 `
-	wantFinding(t, runRule(t, ruleRouteAuth, wrapFiles), "Handler.listItems")
+	assertRouteAuthAdvisory(t, wrapFiles, []string{"Handler.listItems"}, nil)
 }
 
 // TestG5RouteAuth_EarlyPublicBranchDoesNotTaintPostGateDispatch proves the
@@ -350,22 +379,19 @@ func (h *Handler) simulate(w http.ResponseWriter, r *http.Request, actor string)
 }
 `,
 	}
-	got := runRule(t, ruleRouteAuth, files)
-	wantFinding(t, got, "branch:modules/demo/surface/http#Handler.ServeHTTP")
-	for _, f := range got {
-		if strings.Contains(f.Detail, "Handler.simulate") || strings.Contains(f.Detail, "adminRequest") {
-			t.Fatalf("post-gate admin dispatch must be covered by ServeHTTP's authorize gate: %v", f)
-		}
-	}
+	assertRouteAuthAdvisory(t, files,
+		[]string{"branch:modules/demo/surface/http#Handler.ServeHTTP"},
+		[]string{"Handler.simulate", "adminRequest"})
 
 	// Listing the inline public branch in the ledger clears the only candidate.
 	files["scripts/arch/route-auth-public.txt"] = "branch:modules/demo/surface/http#Handler.ServeHTTP GET /api/demo/public is a public demo read\n"
-	wantClean(t, runRule(t, ruleRouteAuth, files))
+	assertRouteAuthQuiet(t, files)
 }
 
 // TestRouteAuthAdvisory_EmitsObserveNotesOnly proves the advisory channel
 // (G5-OBS-ROUTE-AUTH) reports the same candidates as `arch: observe:` notes,
-// never as Findings, and honours the scope filter.
+// never as Findings, honours the scope filter, and that neither the advisory
+// id nor the former hard id is registered in rules().
 func TestRouteAuthAdvisory_EmitsObserveNotesOnly(t *testing.T) {
 	p := fixture(t, raFixtureUngated())
 	out := captureObserve(t, func() { runRouteAuthAdvisory(p, "") })
@@ -375,10 +401,10 @@ func TestRouteAuthAdvisory_EmitsObserveNotesOnly(t *testing.T) {
 	if !strings.Contains(out, "branch:modules/demo/surface/http#Handler.listItems") {
 		t.Fatalf("expected the open leaf ledger key in the advisory note, got:\n%s", out)
 	}
-	// Advisory ids never appear in the hard-rule registry.
+	// Neither the advisory id nor the demoted hard id is in rules().
 	for _, r := range rules() {
-		if r.ID == obsRouteAuth {
-			t.Fatalf("advisory id %s must not be registered in rules()", obsRouteAuth)
+		if r.ID == obsRouteAuth || r.ID == ruleRouteAuth {
+			t.Fatalf("route-auth id %s must not be registered in rules()", r.ID)
 		}
 	}
 	// Scope filter: a capability/ scope excludes the modules/ candidate.

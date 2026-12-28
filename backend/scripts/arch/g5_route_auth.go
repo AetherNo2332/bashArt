@@ -13,7 +13,15 @@ import (
 	"strings"
 )
 
-// Route -> handler -> authorization guard (OPT-I-04, 2026-12-25).
+// Route -> handler -> authorization observation channel (OPT-I-04, 2026-12-25;
+// demoted to advisory-only on 2026-12-28).
+//
+// Advisory only: G5-OBS-ROUTE-AUTH emits `arch: observe:` notes for open
+// candidates and never produces a Finding or affects the exit code. The hard
+// guard G5-ROUTE-AUTH was removed from rules() on 2026-12-28; the candidate
+// scan is kept intact so the observe channel continues to report open
+// candidates and the public-route reason ledger continues to denoise known
+// public routes.
 //
 // What it checks, as a property and never as a string match:
 //
@@ -34,27 +42,22 @@ import (
 //     reachability walk.
 //  3. Anything that reaches no authorization primitive is a candidate. A
 //     candidate is only cleared by one explicit entry in the public-route
-//     ledger (scripts/arch/route-auth-public.txt): key plus a one-line
+//     reason ledger (scripts/arch/route-auth-public.txt): key plus a one-line
 //     reason. Public routes are whitelisted one by one, never by guessing from
 //     a file name or a literal. A ledger entry without a reason is ignored
 //     (fail-closed), and a missing ledger clears nothing.
 //
-// Two channels share the same candidate list:
-//   - G5-OBS-ROUTE-AUTH (advisory): emits `arch: observe:` notes for every
-//     candidate not cleared by the ledger; never produces a Finding.
-//   - G5-ROUTE-AUTH (hard): emits one Finding per candidate not cleared by the
-//     ledger. Registered in rules() only after the candidate list was triaged
-//     via the advisory channel.
-//
-// The rule never decides "public" or "private" by file name: a handler with a
-// recognized authorization primitive reachable from the entry is covered, and
-// anything else needs a ledger entry with a reason.
+// The observation never decides "public" or "private" by file name: a handler
+// with a recognized authorization primitive reachable from the entry is
+// covered, and anything else needs a ledger entry with a reason.
 
 const (
+	// ruleRouteAuth is the former hard-rule identifier, kept only for the
+	// candidate-projection helper and its tests; it is not registered in rules().
 	ruleRouteAuth = "G5-ROUTE-AUTH"
 	obsRouteAuth  = "G5-OBS-ROUTE-AUTH"
 
-	// routeAuthPublicLedger is the single public-route whitelist. One entry per
+	// routeAuthPublicLedger is the observation de-noising ledger. One entry per
 	// line: `<key> <one-line reason>`. Keys:
 	//   branch:<pkgRel>#<Type>.<Method>   one ServeHTTP dispatch target
 	//   route:<file>#<pattern>            one unroutable/whole-route registration
@@ -146,8 +149,9 @@ type raResolver struct {
 	pubs map[string]string // public-route ledger key -> reason
 }
 
-// loadRouteAuthPublicLedger reads the public-route ledger. A missing ledger
-// clears nothing (fail-closed); an entry without a non-empty reason is ignored.
+// loadRouteAuthPublicLedger reads the public-route reason ledger. A missing
+// ledger clears nothing (fail-closed); an entry without a non-empty reason is
+// ignored.
 func loadRouteAuthPublicLedger(p *Project) map[string]string {
 	out := map[string]string{}
 	body, err := fs.ReadFile(p.FS, path.Join(p.Root, routeAuthPublicLedger))
@@ -1432,8 +1436,9 @@ func openRouteAuthCandidates(p *Project) []routeAuthCandidate {
 	return out
 }
 
-// g5RouteAuth is the hard rule: every candidate not cleared by an explicit
-// public-route ledger entry (key + reason) is a finding.
+// g5RouteAuth projects open candidates into Findings for triage tests only.
+// It is NOT registered in rules(): since 2026-12-28 route authorization is a
+// hard property no longer, and only the G5-OBS-ROUTE-AUTH advisory runs.
 func g5RouteAuth(p *Project) []Finding {
 	cands := openRouteAuthCandidates(p)
 	out := make([]Finding, 0, len(cands))

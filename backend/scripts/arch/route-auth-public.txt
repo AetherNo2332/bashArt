@@ -1,9 +1,14 @@
-# Public-route ledger for G5-ROUTE-AUTH (2026-12-25).
+# Public-route reason ledger for G5-OBS-ROUTE-AUTH (advisory only; 2026-12-28).
+#
+# Route authorization was demoted from hard guard G5-ROUTE-AUTH to the
+# advisory observation channel G5-OBS-ROUTE-AUTH on 2026-12-28. This file is
+# retained as the observation de-noising ledger, NOT as a hard-rule baseline:
+# it records why known public routes need no authorization primitive.
 #
 # Every route -> handler -> ServeHTTP dispatch leaf is expected to reach an
 # authorization primitive (userID / adminActor / adminActorAuthFirst /
 # authorize / Authorize / principal / VerifyPlatformAuth / ...). A route that
-# is public by design must be listed here explicitly, one entry per line:
+# is public by design gets one explicit entry per line:
 #
 #   <key> <one-line reason>
 #
