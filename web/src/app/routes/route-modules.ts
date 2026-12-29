@@ -348,6 +348,7 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     observabilityRuntime,
     feedbackRuntime,
     providerCatalogRuntime,
+    skillsRuntime,
   ] = await Promise.all([
     import('../adapters/policysettings-runtime'),
     import('../adapters/assets-runtime'),
@@ -368,6 +369,7 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     import('../adapters/observability-runtime'),
     import('../adapters/feedback-runtime'),
     import('../adapters/provider-catalog-runtime'),
+    import('../adapters/skills-runtime'),
   ])
   const taskAdapter = taskCapability.createTaskAdapter(capabilityRuntime.createCapabilityRuntime())
   // 组合链：policysettings / identity / audit / logicalmodel / assets / affiliate / mail / channeladmin / announcements → workbench / payment → billing → 未接通回退。
@@ -400,6 +402,7 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     observabilityRuntime.appObservabilityAdapter,
     feedbackRuntime.appFeedbackAdapter,
     providerCatalogRuntime.appProviderCatalogAdapter,
+    skillsRuntime.appSkillsAdapter,
   )
   return (props) => {
     const { profile, role } = useIdentitySession()

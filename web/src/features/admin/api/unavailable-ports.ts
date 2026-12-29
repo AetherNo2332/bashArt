@@ -54,6 +54,13 @@ const UNAVAILABLE_WRITE: AdminWriteResult = { ok: false, kind: 'unavailable', me
 /** 未接通动作结果：明确分类为 unavailable，不造假成功回执。 */
 const UNAVAILABLE_ACTION: AdminActionResult = { ok: false, kind: 'unavailable', message: '' }
 
+/** 未接通技能写操作：明确分类为 unavailable。 */
+const UNAVAILABLE_MUTATION: { ok: false } & AdminFailure = {
+  ok: false,
+  kind: 'unavailable',
+  message: '',
+}
+
 /** 未接通批量写结果：不伪造受影响行数。 */
 const UNAVAILABLE_BATCH: AdminBatchResult = { ok: false, kind: 'unavailable', message: '' }
 
@@ -268,6 +275,16 @@ listAffiliateCommissions: emptyPage,
 
     listWorkbenchTools: emptyPage,
     listSkills: emptyPage,
+    getAdminSkill: async () => null,
+    updateAdminSkill: async () => UNAVAILABLE_MUTATION,
+    updateAdminSkillStatus: async () => UNAVAILABLE_MUTATION,
+    deleteAdminSkill: async () => UNAVAILABLE_ACTION,
+    readAdminSkillFiles: async () => null,
+    saveAdminSkillFiles: async () => UNAVAILABLE_MUTATION,
+    getAdminCuration: async () => null,
+    updateAdminCuration: async () => UNAVAILABLE_MUTATION,
+    getAgentSkillDefaults: async () => null,
+    updateAgentSkillDefaults: async () => UNAVAILABLE_MUTATION,
     listSkillCategories: emptyPage,
 
     getPolicySetting: nullRow,

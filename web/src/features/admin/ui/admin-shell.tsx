@@ -28,6 +28,9 @@ import { ProviderCatalogWizard } from './provider-catalog-wizard'
 import { ResponseInterceptionPane } from './response-interception-pane'
 import { StorageResourcesPanel } from './storage-resources-panel'
 import { UserStoragePanel } from './user-storage-panel'
+import { SkillsAdminPanel } from './skills-admin-panel'
+import { SkillEditPanel } from './skill-edit-panel'
+import { SkillCurationPanel } from './skill-curation-panel'
 import { ChannelsWorkspace } from './channels/channels-workspace'
 import { LogicalModelsPane } from './logical-models/logical-models-pane'
 import { PaymentChannelsPane, PaymentProductsPane, PaymentSettingsPane } from './panes/payment-channels-pane'
@@ -39,6 +42,8 @@ import { PaymentChannelsPane, PaymentProductsPane, PaymentSettingsPane } from '.
 
 function ConfigBody(props: {
   config: AdminConfig
+  params: Record<string, string>
+  search?: string
   data: AdminConfigData
   ports: AdminPorts
   onReload: () => void
@@ -49,6 +54,23 @@ function ConfigBody(props: {
 }) {
   if (props.config.id === 'resources') return <StorageResourcesPanel ports={props.ports} />
   if (props.config.id === 'user-storage') return <UserStoragePanel ports={props.ports} />
+  if (props.config.id === 'skills') {
+    return <SkillsAdminPanel ports={props.ports} onNavigate={props.onNavigate} />
+  }
+  if (props.config.id === 'skill-edit') {
+    return (
+      <SkillEditPanel
+        skillId={props.params.skillId ?? ''}
+        ports={props.ports}
+        onNavigate={props.onNavigate}
+      />
+    )
+  }
+  if (props.config.id === 'skill-curation') {
+    const initialTab =
+      new URLSearchParams(props.search ?? '').get('tab') === 'defaults' ? 'defaults' : 'curation'
+    return <SkillCurationPanel ports={props.ports} initialTab={initialTab} />
+  }
   if (props.config.id === 'logical-models') return <LogicalModelsPane ports={props.ports} />
   if (props.config.id === 'payment-channels') return <PaymentChannelsPane ports={props.ports} />
   if (props.config.id === 'payment-products') return <PaymentProductsPane ports={props.ports} />
@@ -138,6 +160,7 @@ function ConfigBody(props: {
 
 export function AdminShell(props: {
   route: ResolvedRoute
+  search?: string
   ports?: AdminPorts
   headerAccount?: ReactNode
   currentActor?: AdminCurrentActor
@@ -159,6 +182,8 @@ export function AdminShell(props: {
     <PageFrame config={props.route.config}>
       <ConfigBody
         config={props.route.config}
+        params={props.route.params}
+        search={props.search}
         data={data}
         ports={resolvedPorts}
         onReload={reload}

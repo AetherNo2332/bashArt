@@ -60,6 +60,7 @@ import type {
   IdentityActivityPeriodWire,
   IdentityActivityTrendDayWire,
 } from '@/capabilities/identity'
+import type { SkillsAdminConfigPort, SkillsAdminPort } from '@/capabilities/skills'
 import type {
   ChannelAdminPort,
   ChannelAdminWorkspacePort,
@@ -172,6 +173,24 @@ import type {
   PaymentChannelPorts,
   BillingPorts,
   SkillToolPorts,
+  AdminAgentSkillDefaultsResult,
+  AdminAgentSkillDefaultsSnapshot,
+  AdminAgentSkillDefaultsUpdateDraft,
+  AdminFailure,
+  AdminSkillCurationResult,
+  AdminSkillCurationSnapshot,
+  AdminSkillCurationUpdateDraft,
+  AdminSkillDefaultScope,
+  AdminSkillDetail,
+  AdminSkillDetailResult,
+  AdminSkillFilesResult,
+  AdminSkillFilesSaveResult,
+  AdminSkillQuery,
+  AdminSkillSaveFilesDraft,
+  AdminSkillStatus,
+  AdminSkillSummary,
+  AdminSkillSummaryResult,
+  AdminSkillUpdateDraft,
   PolicySettingPorts,
   PolicySettingUnavailable,
   AssetResourcePorts,
@@ -1369,6 +1388,101 @@ function auditToRow(entry: AuditEntry): AdminRow {
 
 const DEFAULT_PAGE_SIZE = 20
 
+function skillSummaryToAdmin(item: {
+  id: string
+  slug: string
+  ownerUserId: string
+  scope: AdminSkillSummary['scope']
+  name: string
+  summary: string
+  status: AdminSkillStatus
+  tags: string[]
+  iconResourceId: string
+  categoryId: string
+  currentVersionId: string
+  versionLabel: string
+  fileCount: number
+  totalBytes: number
+  revision: number
+  createdAt: string
+  updatedAt: string
+}): AdminSkillSummary {
+  return {
+    id: item.id,
+    slug: item.slug,
+    ownerUserId: item.ownerUserId,
+    scope: item.scope,
+    name: item.name,
+    summary: item.summary,
+    status: item.status,
+    tags: [...item.tags],
+    iconResourceId: item.iconResourceId,
+    categoryId: item.categoryId,
+    currentVersionId: item.currentVersionId,
+    versionLabel: item.versionLabel,
+    fileCount: item.fileCount,
+    totalBytes: item.totalBytes,
+    revision: item.revision,
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+  }
+}
+
+function skillDetailToAdmin(item: Parameters<typeof skillSummaryToAdmin>[0] & {
+  versions: AdminSkillDetail['versions']
+  files: AdminSkillDetail['files']
+}): AdminSkillDetail {
+  return {
+    ...skillSummaryToAdmin(item),
+    versions: item.versions.map((v) => ({ ...v })),
+    files: item.files.map((f) => ({ ...f })),
+  }
+}
+
+function skillFilesToAdmin(res: AdminSkillFilesResult): AdminSkillFilesResult {
+  return {
+    skillId: res.skillId,
+    versionId: res.versionId,
+    versionLabel: res.versionLabel,
+    revision: res.revision,
+    fileCount: res.fileCount,
+    totalBytes: res.totalBytes,
+    files: res.files.map((f) => ({ ...f })),
+  }
+}
+
+function curationToAdmin(snap: AdminSkillCurationSnapshot): AdminSkillCurationSnapshot {
+  return {
+    revision: snap.revision,
+    roots: snap.roots.map((r) => ({ ...r })),
+    categories: snap.categories.map((c) => ({ ...c })),
+    assignments: snap.assignments.map((a) => ({ ...a })),
+    updatedBy: snap.updatedBy,
+    updatedAt: snap.updatedAt,
+  }
+}
+
+function defaultsToAdmin(snap: AdminAgentSkillDefaultsSnapshot): AdminAgentSkillDefaultsSnapshot {
+  return {
+    scope: snap.scope,
+    revision: snap.revision,
+    items: snap.items.map((item) => ({ ...item })),
+    totalBytes: snap.totalBytes,
+    estimatedTokens: snap.estimatedTokens,
+    danglingCount: snap.danglingCount,
+    updatedBy: snap.updatedBy,
+    updatedAt: snap.updatedAt,
+  }
+}
+
+function classifiedFailure(err: unknown): AdminFailure {
+  const classified = err as Partial<{ kind: string; message: string }>
+  return {
+    kind: typeof classified.kind === 'string' ? (classified.kind as AdminFailure['kind']) : 'unknown',
+    message: typeof classified.message === 'string' ? classified.message : '',
+  }
+}
+
 /** 能力包分类化错误归一为域动作结果；不吞成假成功。 */
 function classifiedAction(err: unknown): AdminActionResult {
   const classified = err as Partial<{ kind: string; message: string }>
@@ -2013,6 +2127,23 @@ export function createAdminCapabilityPorts(
    * 的分类化 unavailable，不伪造目录或安装成功。
    */
   providerCatalog?: ProviderCatalogPort,
+  skillsAdmin?: Pick<
+    SkillsAdminPort,
+    | 'listAdminSkills'
+    | 'getAdminSkill'
+    | 'updateAdminSkill'
+    | 'updateAdminSkillStatus'
+    | 'deleteAdminSkill'
+    | 'readAdminSkillFiles'
+    | 'saveAdminSkillFiles'
+  > &
+    Pick<
+      SkillsAdminConfigPort,
+      | 'getAdminCuration'
+      | 'updateAdminCuration'
+      | 'getAgentSkillDefaults'
+      | 'updateAgentSkillDefaults'
+    >,
 ): AdminPorts {
   // ── UserPorts 轴实现 ───────────────────────────────────────────
   const axisUser: UserPorts = {
@@ -3119,8 +3250,155 @@ export function createAdminCapabilityPorts(
       return { rows: tools.map(workbenchToolToRow), total: tools.length, page: 1 }
     },
 
-    listSkills: fallback.listSkills,
-    listSkillCategories: fallback.listSkillCategories,
+    async listSkills(query?: AdminSkillQuery): Promise<AdminListPage<AdminRow>> {
+      if (skillsAdmin === undefined) return fallback.listSkills(query)
+      const page = await skillsAdmin.listAdminSkills({
+        page: query?.page ?? 1,
+        pageSize: query?.pageSize ?? 50,
+        keyword: query?.keyword,
+        status: query?.status,
+        scope: query?.scope,
+        tag: query?.tag,
+      })
+      return {
+        rows: page.items.map((item) => ({
+          id: item.id,
+          name: item.name,
+          kind: item.scope,
+          status: item.status,
+          time: item.updatedAt,
+          summary: item.summary,
+          slug: item.slug,
+          versionLabel: item.versionLabel,
+          fileCount: item.fileCount,
+          revision: item.revision,
+        })),
+        total: page.total,
+        page: page.page,
+      }
+    },
+    async getAdminSkill(id: string): Promise<AdminSkillDetail | null> {
+      if (skillsAdmin === undefined) return fallback.getAdminSkill(id)
+      try {
+        const detail = await skillsAdmin.getAdminSkill(id)
+        return skillDetailToAdmin(detail)
+      } catch {
+        return null
+      }
+    },
+    async updateAdminSkill(
+      id: string,
+      draft: AdminSkillUpdateDraft,
+    ): Promise<AdminSkillDetailResult> {
+      if (skillsAdmin === undefined) return fallback.updateAdminSkill(id, draft)
+      try {
+        const detail = await skillsAdmin.updateAdminSkill(id, draft)
+        return { ok: true, detail: skillDetailToAdmin(detail) }
+      } catch (err) {
+        return { ok: false, ...classifiedFailure(err) }
+      }
+    },
+    async updateAdminSkillStatus(
+      id: string,
+      status: AdminSkillStatus,
+      expectedRevision?: number,
+    ): Promise<AdminSkillSummaryResult> {
+      if (skillsAdmin === undefined) {
+        return fallback.updateAdminSkillStatus(id, status, expectedRevision)
+      }
+      try {
+        const item = await skillsAdmin.updateAdminSkillStatus(id, { status, expectedRevision })
+        return { ok: true, item: skillSummaryToAdmin(item) }
+      } catch (err) {
+        return { ok: false, ...classifiedFailure(err) }
+      }
+    },
+    async deleteAdminSkill(id: string): Promise<AdminActionResult> {
+      if (skillsAdmin === undefined) return fallback.deleteAdminSkill(id)
+      try {
+        await skillsAdmin.deleteAdminSkill(id)
+        return { ok: true }
+      } catch (err) {
+        return classifiedAction(err)
+      }
+    },
+    async readAdminSkillFiles(id: string): Promise<AdminSkillFilesResult | null> {
+      if (skillsAdmin === undefined) return fallback.readAdminSkillFiles(id)
+      try {
+        const res = await skillsAdmin.readAdminSkillFiles(id)
+        return skillFilesToAdmin(res)
+      } catch {
+        return null
+      }
+    },
+    async saveAdminSkillFiles(
+      id: string,
+      draft: AdminSkillSaveFilesDraft,
+    ): Promise<AdminSkillFilesSaveResult> {
+      if (skillsAdmin === undefined) return fallback.saveAdminSkillFiles(id, draft)
+      try {
+        const res = await skillsAdmin.saveAdminSkillFiles(id, draft)
+        return { ok: true, result: skillFilesToAdmin(res) }
+      } catch (err) {
+        return { ok: false, ...classifiedFailure(err) }
+      }
+    },
+    async getAdminCuration(): Promise<AdminSkillCurationSnapshot | null> {
+      if (skillsAdmin === undefined) return fallback.getAdminCuration()
+      try {
+        const snap = await skillsAdmin.getAdminCuration()
+        return curationToAdmin(snap)
+      } catch {
+        return null
+      }
+    },
+    async updateAdminCuration(
+      draft: AdminSkillCurationUpdateDraft,
+    ): Promise<AdminSkillCurationResult> {
+      if (skillsAdmin === undefined) return fallback.updateAdminCuration(draft)
+      try {
+        const snap = await skillsAdmin.updateAdminCuration(draft)
+        return { ok: true, snapshot: curationToAdmin(snap) }
+      } catch (err) {
+        return { ok: false, ...classifiedFailure(err) }
+      }
+    },
+    async getAgentSkillDefaults(
+      scope?: AdminSkillDefaultScope,
+    ): Promise<AdminAgentSkillDefaultsSnapshot | null> {
+      if (skillsAdmin === undefined) return fallback.getAgentSkillDefaults(scope)
+      try {
+        const snap = await skillsAdmin.getAgentSkillDefaults(scope)
+        return defaultsToAdmin(snap)
+      } catch {
+        return null
+      }
+    },
+    async updateAgentSkillDefaults(
+      draft: AdminAgentSkillDefaultsUpdateDraft,
+    ): Promise<AdminAgentSkillDefaultsResult> {
+      if (skillsAdmin === undefined) return fallback.updateAgentSkillDefaults(draft)
+      try {
+        const snap = await skillsAdmin.updateAgentSkillDefaults(draft)
+        return { ok: true, snapshot: defaultsToAdmin(snap) }
+      } catch (err) {
+        return { ok: false, ...classifiedFailure(err) }
+      }
+    },
+    async listSkillCategories(): Promise<AdminListPage<AdminRow>> {
+      if (skillsAdmin === undefined) return fallback.listSkillCategories()
+      const curation = await skillsAdmin.getAdminCuration()
+      const rows: AdminRow[] = curation.categories.map((cat) => ({
+        id: cat.id,
+        name: cat.name,
+        kind: cat.rootTag,
+        description: cat.enabled ? 'enabled' : 'disabled',
+        rootTag: cat.rootTag,
+        sortOrder: cat.sortOrder,
+        enabled: cat.enabled,
+      }))
+      return { rows, total: rows.length, page: 1 }
+    },
     listAgentLessons: fallback.listAgentLessons,
   }
 

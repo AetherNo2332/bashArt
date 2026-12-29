@@ -1850,3 +1850,194 @@ export type AdminProviderCatalogVerifyOutcome =
 export type AdminProviderCatalogInstallOutcome =
   | { ok: true; receipt: AdminProviderCatalogInstallReceipt }
   | ({ ok: false } & AdminProviderCatalogFailure)
+
+export type AdminSkillScope = 'system' | 'marketplace' | 'user'
+export type AdminSkillStatus = 'draft' | 'published' | 'disabled'
+export type AdminSkillDefaultScope = 'global' | 'canvas' | 'drama' | 'platform'
+
+export interface AdminSkillQuery {
+  keyword?: string
+  status?: AdminSkillStatus
+  scope?: AdminSkillScope
+  tag?: string
+  page?: number
+  pageSize?: number
+}
+
+export interface AdminSkillFile {
+  id: string
+  skillId: string
+  versionId: string
+  path: string
+  content: string
+  mimeType: string
+  sizeBytes: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AdminSkillFileInput {
+  path: string
+  content: string
+  mimeType?: string
+}
+
+export interface AdminSkillVersion {
+  id: string
+  skillId: string
+  versionLabel: string
+  summary: string
+  createdBy: string
+  createdAt: string
+}
+
+export interface AdminSkillSummary {
+  id: string
+  slug: string
+  ownerUserId: string
+  scope: AdminSkillScope
+  name: string
+  summary: string
+  status: AdminSkillStatus
+  tags: string[]
+  iconResourceId: string
+  categoryId: string
+  currentVersionId: string
+  versionLabel: string
+  fileCount: number
+  totalBytes: number
+  revision: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AdminSkillDetail extends AdminSkillSummary {
+  versions: AdminSkillVersion[]
+  files: AdminSkillFile[]
+}
+
+export interface AdminSkillFilesResult {
+  skillId: string
+  versionId: string
+  versionLabel: string
+  revision: number
+  fileCount: number
+  totalBytes: number
+  files: AdminSkillFile[]
+}
+
+export interface AdminSkillUpdateDraft {
+  name?: string
+  summary?: string
+  tags?: string[]
+  iconResourceId?: string
+  categoryId?: string
+  expectedRevision?: number
+}
+
+export interface AdminSkillSaveFilesDraft {
+  baseVersionId: string
+  versionLabel?: string
+  summary?: string
+  files: AdminSkillFileInput[]
+}
+
+export interface AdminSkillCurationRoot {
+  id: string
+  rootTag: string
+  label: string
+  icon: string
+  sortOrder: number
+  enabled: boolean
+}
+
+export interface AdminSkillCurationCategory {
+  id: string
+  rootTag: string
+  name: string
+  sortOrder: number
+  enabled: boolean
+}
+
+export interface AdminSkillCurationAssignment {
+  skillId: string
+  rootTag: string
+  categoryId: string
+}
+
+export interface AdminSkillCurationSnapshot {
+  revision: number
+  roots: AdminSkillCurationRoot[]
+  categories: AdminSkillCurationCategory[]
+  assignments: AdminSkillCurationAssignment[]
+  updatedBy: string
+  updatedAt: string
+}
+
+export interface AdminSkillCurationUpdateDraft {
+  expectedRevision: number
+  roots: AdminSkillCurationRoot[]
+  categories: AdminSkillCurationCategory[]
+  assignments: AdminSkillCurationAssignment[]
+}
+
+export interface AdminAgentSkillDefaultItem {
+  scope: AdminSkillDefaultScope | string
+  skillId: string
+  versionId: string
+  sortOrder: number
+  enabled: boolean
+  revision: number
+  updatedBy: string
+  updatedAt: string
+  skillName: string
+  skillStatus: AdminSkillStatus | string
+  fileCount: number
+  totalBytes: number
+  estimatedTokens: number
+  dangling: boolean
+}
+
+export interface AdminAgentSkillDefaultInput {
+  skillId: string
+  versionId?: string
+  sortOrder: number
+  enabled: boolean
+}
+
+export interface AdminAgentSkillDefaultsSnapshot {
+  scope: AdminSkillDefaultScope | string
+  revision: number
+  items: AdminAgentSkillDefaultItem[]
+  totalBytes: number
+  estimatedTokens: number
+  danglingCount: number
+  updatedBy: string
+  updatedAt: string
+}
+
+export interface AdminAgentSkillDefaultsUpdateDraft {
+  scope: AdminSkillDefaultScope | string
+  expectedRevision: number
+  items: AdminAgentSkillDefaultInput[]
+}
+
+export type AdminSkillDetailResult =
+  | { ok: true; detail: AdminSkillDetail }
+  | ({ ok: false } & AdminFailure)
+
+export type AdminSkillSummaryResult =
+  | { ok: true; item: AdminSkillSummary }
+  | ({ ok: false } & AdminFailure)
+
+export type AdminSkillFilesSaveResult =
+  | { ok: true; result: AdminSkillFilesResult }
+  | ({ ok: false } & AdminFailure)
+
+export type AdminSkillCurationResult =
+  | { ok: true; snapshot: AdminSkillCurationSnapshot }
+  | ({ ok: false } & AdminFailure)
+
+export type AdminAgentSkillDefaultsResult =
+  | { ok: true; snapshot: AdminAgentSkillDefaultsSnapshot }
+  | ({ ok: false } & AdminFailure)
