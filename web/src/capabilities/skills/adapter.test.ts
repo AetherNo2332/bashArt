@@ -24,8 +24,8 @@ function jsonResponse(status: number, body: unknown): Response {
   })
 }
 
-function makeAdapter(fetchImpl: FetchLike, baseUrl?: string): SkillsAdapter {
-  return createSkillsAdapter(baseUrl !== undefined ? { baseUrl, fetchImpl } : { fetchImpl })
+function makeAdapter(fetchImpl: FetchLike, baseUrl = '/api'): SkillsAdapter {
+  return createSkillsAdapter({ baseUrl, fetchImpl })
 }
 
 const FILE_WIRE = {

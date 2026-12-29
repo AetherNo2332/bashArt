@@ -5,7 +5,7 @@
  * - 调后端 `/skills/*`、`/admin/skills/*`、`/admin/skill-curation`、`/admin/agent/skill-defaults` 端点，
  *   完成 wire DTO ↔ 端口类型与错误分类映射；
  * - 不含 React / feature 依赖；不重算权限、版本冲突或默认规则；
- * - 默认 `baseUrl = '/api'`；所有请求带 `credentials: 'include'`；
+ * - `baseUrl` 由装配层单一 `createCapabilityRuntime()` 注入（缺省 `''`）；所有请求带 `credentials: 'include'`；
  * - `AbortSignal` 原样透传给注入的 `fetchImpl`。
  */
 
@@ -536,7 +536,7 @@ function saveFilesBody(input: SaveSkillFilesRequest): Record<string, unknown> {
 
 export function createSkillsAdapter(deps: SkillsAdapterDeps): SkillsAdapter {
   const fetchImpl = deps.fetchImpl
-  const baseUrl = deps.baseUrl ?? '/api'
+  const baseUrl = deps.baseUrl ?? ''
 
   async function run<T>(fn: () => Promise<T>): Promise<T> {
     try {
