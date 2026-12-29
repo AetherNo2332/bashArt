@@ -90,11 +90,7 @@ func (m *Module) AgentQuote(ctx context.Context, principal api.Principal, reques
 	if err := validateAgentRequest(request); err != nil {
 		return api.AgentQuote{}, err
 	}
-	quoter, ok := m.tasks.(api.AgentTaskQuoter)
-	if !ok {
-		return api.AgentQuote{}, fmt.Errorf("%w: task quote is unavailable", api.ErrUnavailable)
-	}
-	return quoter.Quote(ctx, principal, request)
+	return m.tasks.Quote(ctx, principal, request)
 }
 
 // AgentSubmit pins task source to Home Agent, independent of caller input.

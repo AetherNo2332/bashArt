@@ -212,12 +212,12 @@ FROM tasks WHERE id = ?`, taskID)
 	var (
 		snap                                                api.TaskSnapshot
 		progress, attempts, deliveryAttempts                int
-		providerRequestID, errText, resultJSON, billingKind string
+		providerRequestID, errText, inputJSON, resultJSON, billingKind string
 		createdRaw, updatedRaw, completedRaw, cancelRaw     string
 		deliveryState, deliveryLastError                    string
 	)
 	if err := rows.Scan(&snap.ID, &snap.UserID, &snap.Type, &snap.ConsumerKind, &snap.TargetKind,
-		&snap.TargetID, &snap.WorkbenchKind, &snap.Application, &snap.BusinessRef, &snap.InputJSON,
+		&snap.TargetID, &snap.WorkbenchKind, &snap.Application, &snap.BusinessRef, &inputJSON,
 		&snap.Execution.Status, &snap.Execution.Stage, &progress, &attempts, &providerRequestID,
 		&errText, &resultJSON, &snap.Billing.OrderID, &billingKind, &createdRaw, &updatedRaw, &completedRaw,
 		&cancelRaw, &snap.Execution.CancelReason, &snap.Execution.ProviderCancelStatus,
@@ -244,6 +244,9 @@ FROM tasks WHERE id = ?`, taskID)
 		return api.TaskSnapshot{}, err
 	}
 	snap.Execution.CancelRequested = !snap.Execution.CancelRequestedAt.IsZero()
+	if strings.TrimSpace(inputJSON) != "" {
+		snap.Input = json.RawMessage(inputJSON)
+	}
 	if strings.TrimSpace(resultJSON) != "" {
 		snap.Result = json.RawMessage(resultJSON)
 		var envelope struct {

@@ -22,7 +22,6 @@ import (
 	channeladminapi "bashart/backend/capability/channeladmin/api"
 	channeladmincontract "bashart/backend/capability/channeladmin/api/contracttest"
 	channeladminstore "bashart/backend/capability/channeladmin/store"
-	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 	"bashart/backend/capability/generation"
 	generationapi "bashart/backend/capability/generation/api"

@@ -26,10 +26,6 @@ type Store interface {
 type Tasks interface {
 	Submit(ctx context.Context, principal Principal, request TaskSubmission) (TaskHandle, error)
 	Snapshot(ctx context.Context, principal Principal, taskID string) (TaskView, error)
-}
-
-// AgentTaskQuoter is the optional Task quote port used by Home Agent.
-type AgentTaskQuoter interface {
 	Quote(ctx context.Context, principal Principal, request TaskRequest) (AgentQuote, error)
 }
 

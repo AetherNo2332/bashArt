@@ -484,7 +484,7 @@ func agentWorkerClaimFromClaim(claim taskapi.Claim, workerID string) (*agentWork
 		lease.ExpiresAt.IsZero() {
 		return nil, agentgatewayhttp.NewPlatformError(http.StatusInternalServerError, "internal", "claimed task is not a valid agent control lease", false)
 	}
-	scope, ok := agentWorkerControlScopeFromInput(string(task.InputJSON), task.BusinessRef)
+	scope, ok := agentWorkerControlScopeFromInput(task.InputJSON, task.BusinessRef)
 	if !ok {
 		return nil, agentWorkerExecutionLeaseLostError("control lease scope binding is invalid")
 	}
@@ -509,20 +509,20 @@ func agentWorkerClaimFromRenewedLease(lease taskapi.Lease, workerID, owner, runI
 	}, nil
 }
 
-func agentWorkerControlScopeFromInput(raw, runID string) (agentWorkerScopeRef, bool) {
+func agentWorkerControlScopeFromInput(raw json.RawMessage, runID string) (agentWorkerScopeRef, bool) {
 	var input struct {
 		RunID   string `json:"run_id"`
 		Options struct {
 			Scope *agentWorkerScopeRef `json:"scope"`
 		} `json:"options"`
 	}
-	if json.Unmarshal([]byte(raw), &input) != nil || input.RunID != runID || input.Options.Scope == nil || !agentWorkerScopeUsable(*input.Options.Scope) {
+	if json.Unmarshal(raw, &input) != nil || input.RunID != runID || input.Options.Scope == nil || !agentWorkerScopeUsable(*input.Options.Scope) {
 		return agentWorkerScopeRef{}, false
 	}
 	return *input.Options.Scope, true
 }
 
-func agentWorkerControlScopeMatchesInput(raw, runID string, scope agentWorkerScopeRef) bool {
+func agentWorkerControlScopeMatchesInput(raw json.RawMessage, runID string, scope agentWorkerScopeRef) bool {
 	bound, ok := agentWorkerControlScopeFromInput(raw, runID)
 	return ok && bound == scope
 }

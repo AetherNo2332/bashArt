@@ -455,11 +455,10 @@ func (d workbenchAgentModelDirectory) Models(ctx context.Context, kind string) (
 			if !ok {
 				continue
 			}
-			item.Seconds = &workbenchapi.AgentSeconds{Min: seconds.Min, Max: seconds.Max, Step: seconds.Step}
 			if len(seconds.Values) > 0 {
 				item.Seconds = &workbenchapi.AgentSeconds{}
 				for _, v := range seconds.Values {
-					n, err := strconv.Atoi(fmt.Sprint(v))
+					n, err := strconv.ParseInt(fmt.Sprint(v), 10, 64)
 					if err == nil && n > 0 {
 						item.Seconds.Values = append(item.Seconds.Values, n)
 					}
@@ -467,13 +466,34 @@ func (d workbenchAgentModelDirectory) Models(ctx context.Context, kind string) (
 				if len(item.Seconds.Values) == 0 {
 					continue
 				}
-			} else if seconds.Step != nil && *seconds.Step == 1 && seconds.Min != nil && math.Trunc(*seconds.Min) == *seconds.Min {
-				item.Seconds.Step = nil
+			} else {
+				minVal, okMin := wholePositiveInt64(seconds.Min)
+				maxVal, okMax := wholePositiveInt64(seconds.Max)
+				stepVal, okStep := wholePositiveInt64(seconds.Step)
+				if !okMin || !okMax || !okStep {
+					continue
+				}
+				if stepVal != nil && *stepVal == 1 && minVal != nil {
+					stepVal = nil
+				}
+				item.Seconds = &workbenchapi.AgentSeconds{Min: minVal, Max: maxVal, Step: stepVal}
 			}
 		}
 		result = append(result, item)
 	}
 	return result, nil
+}
+
+func wholePositiveInt64(v *float64) (*int64, bool) {
+	if v == nil {
+		return nil, true
+	}
+	f := *v
+	if math.IsNaN(f) || math.IsInf(f, 0) || f <= 0 || math.Trunc(f) != f || f > math.MaxInt64 {
+		return nil, false
+	}
+	n := int64(f)
+	return &n, true
 }
 
 func mapTaskToWorkbenchError(err error) error {

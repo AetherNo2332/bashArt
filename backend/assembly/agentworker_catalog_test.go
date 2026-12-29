@@ -86,7 +86,7 @@ func TestAgentWorkerProfile_ProjectsModelReasoningCapability(t *testing.T) {
 		},
 	})
 	env.models.revisions = map[string]logicalmodelapi.Revision{
-		"rev-a": {ID: "rev-a", CapabilitySpecJSON: `{"reasoning":{"supported":true,"levels":["low","medium","high"],"default":"medium"}}`},
+		"rev-a": {ID: "rev-a", CapabilitySpec: json.RawMessage(`{"reasoning":{"supported":true,"levels":["low","medium","high"],"default":"medium"}}`)},
 	}
 	wire := env.profile(agentWorkerTestOwner, "drama", "work-1")
 	if len(wire.Models) != 2 {
@@ -598,11 +598,11 @@ func TestAgentWorkerProfile_ProjectsDeclaredTokenWindows(t *testing.T) {
 		limits: AgentWorkerLimits{MaxSteps: 12, MaxTokensPerStep: 4096, MaxCostMicrocredits: 50000, ContextWindow: 8192},
 	})
 	env.models.revisions = map[string]logicalmodelapi.Revision{
-		"rev-full":    {ID: "rev-full", CapabilitySpecJSON: `{"version":1,"capability":"text","context_window":200000,"max_output_tokens":16384,"reasoning":{"supported":true,"levels":["low","high"],"default":"low"},"custom_block":{"ignored":true}}`},
-		"rev-context": {ID: "rev-context", CapabilitySpecJSON: `{"capability":"text","context_window":65536}`},
-		"rev-output":  {ID: "rev-output", CapabilitySpecJSON: `{"capability":"text","max_output_tokens":2048}`},
-		"rev-none":    {ID: "rev-none", CapabilitySpecJSON: `{}`},
-		"rev-null":    {ID: "rev-null", CapabilitySpecJSON: `{"context_window":null,"max_output_tokens":null}`},
+		"rev-full":    {ID: "rev-full", CapabilitySpec: json.RawMessage(`{"version":1,"capability":"text","context_window":200000,"max_output_tokens":16384,"reasoning":{"supported":true,"levels":["low","high"],"default":"low"},"custom_block":{"ignored":true}}`)},
+		"rev-context": {ID: "rev-context", CapabilitySpec: json.RawMessage(`{"capability":"text","context_window":65536}`)},
+		"rev-output":  {ID: "rev-output", CapabilitySpec: json.RawMessage(`{"capability":"text","max_output_tokens":2048}`)},
+		"rev-none":    {ID: "rev-none", CapabilitySpec: json.RawMessage(`{}`)},
+		"rev-null":    {ID: "rev-null", CapabilitySpec: json.RawMessage(`{"context_window":null,"max_output_tokens":null}`)},
 	}
 
 	rec := env.do(agentgateway.PlatformBasePath+"/profile", env.headers(agentWorkerTestOwner),

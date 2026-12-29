@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"math"
 	"slices"
 	"strings"
 
@@ -95,13 +94,13 @@ type args struct {
 	Model           string `json:"model"`
 	Prompt          string `json:"prompt"`
 	Resolution      string `json:"resolution,omitempty"`
-	DurationSeconds int    `json:"duration_seconds,omitempty"`
+	DurationSeconds int64  `json:"duration_seconds,omitempty"`
 }
 
 type modelQuery struct {
 	Kind       string `json:"kind"`
 	Resolution string `json:"resolution"`
-	Duration   *int   `json:"duration_seconds"`
+	Duration   *int64 `json:"duration_seconds"`
 }
 
 func (a modelQuery) menu(models []workbenchapi.AgentModel) map[string]any {
@@ -129,20 +128,18 @@ func (a modelQuery) menu(models []workbenchapi.AgentModel) map[string]any {
 	return out
 }
 
-func acceptsDuration(s *workbenchapi.AgentSeconds, n int) bool {
+func acceptsDuration(s *workbenchapi.AgentSeconds, n int64) bool {
 	if s == nil {
 		return false
 	}
 	if len(s.Values) > 0 {
 		return slices.Contains(s.Values, n)
 	}
-	v := float64(n)
-	if (s.Min != nil && v < *s.Min) || (s.Max != nil && v > *s.Max) {
+	if (s.Min != nil && n < *s.Min) || (s.Max != nil && n > *s.Max) {
 		return false
 	}
 	if s.Step != nil && *s.Step > 0 && s.Min != nil {
-		steps := (v - *s.Min) / *s.Step
-		return math.Abs(steps-math.Round(steps)) <= 1e-9
+		return (n-*s.Min)%*s.Step == 0
 	}
 	return true
 }

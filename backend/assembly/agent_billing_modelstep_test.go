@@ -170,8 +170,6 @@ func TestResolveModelStepTools(t *testing.T) {
 	}
 }
 
-func int64Ptr(value int64) *int64 { return &value }
-
 // usageJSONMap decodes the "usage" object of a serialized Task result or
 // model-step response. Key presence is part of the assertion: an omitted key
 // is absent from the map while an explicit zero is present as 0.

@@ -35,12 +35,12 @@ type AgentModel struct {
 	Seconds     *AgentSeconds `json:"seconds,omitempty"`
 }
 
-// AgentSeconds preserves discrete choices or the published duration range.
+// AgentSeconds preserves discrete choices or the published duration range in whole seconds.
 type AgentSeconds struct {
-	Values []int    `json:"values,omitempty"`
-	Min    *float64 `json:"min,omitempty"`
-	Max    *float64 `json:"max,omitempty"`
-	Step   *float64 `json:"step,omitempty"`
+	Values []int64 `json:"values,omitempty"`
+	Min    *int64  `json:"min,omitempty"`
+	Max    *int64  `json:"max,omitempty"`
+	Step   *int64  `json:"step,omitempty"`
 }
 
 // AgentQuote exposes only the payable total.

@@ -702,7 +702,7 @@ func execTestExecutionTask(owner string) taskapi.ExecutionTask {
 		TaskID: execTestLeaseID, UserID: owner, OwnerKind: "user",
 		Capability: "agent.run", Operation: "run", TaskType: "agent_run",
 		ConsumerKind: "agent", TargetKind: "agent", TargetID: owner,
-		BusinessRef: execTestRunID, InputJSON: `{"run_id":"run_1","options":{"scope":{"type":"home","id":"self"}}}`, Unbilled: true,
+		BusinessRef: execTestRunID, InputJSON: json.RawMessage(`{"run_id":"run_1","options":{"scope":{"type":"home","id":"self"}}}`), Unbilled: true,
 		TaskEpoch: execTestFence, BindingEpoch: execTestFence, Status: "running",
 	}
 }
@@ -715,7 +715,7 @@ func execTestSnapshot(owner, runID string) taskapi.TaskSnapshot {
 	return taskapi.TaskSnapshot{
 		ID: execTestLeaseID, UserID: owner, Type: "agent_run",
 		ConsumerKind: "agent", TargetKind: "agent", TargetID: owner,
-		BusinessRef: runID, InputJSON: `{"run_id":"run_1","options":{"scope":{"type":"home","id":"self"}}}`,
+		BusinessRef: runID, Input: json.RawMessage(`{"run_id":"run_1","options":{"scope":{"type":"home","id":"self"}}}`),
 		Execution: taskapi.Execution{Status: "running", Unbilled: true},
 	}
 }

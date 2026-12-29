@@ -372,7 +372,7 @@ func (h *AgentWorkerExecutionHandler) handleControlRenew(w http.ResponseWriter, 
 		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionUnavailableError("control lease state is unavailable"))
 		return
 	}
-	if !agentWorkerExecutionControlSnapshotValid(snapshot, owner, body.RunID) || !agentWorkerControlScopeMatchesInput(snapshot.InputJSON, snapshot.BusinessRef, body.Scope) {
+	if !agentWorkerExecutionControlSnapshotValid(snapshot, owner, body.RunID) || !agentWorkerControlScopeMatchesInput(snapshot.Input, snapshot.BusinessRef, body.Scope) {
 		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionForbiddenError("control lease binding mismatch"))
 		return
 	}
@@ -450,7 +450,7 @@ func (h *AgentWorkerExecutionHandler) handleControlRelease(w http.ResponseWriter
 		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionUnavailableError("control lease state is unavailable"))
 		return
 	}
-	if !agentWorkerExecutionControlSnapshotValid(snapshot, owner, body.RunID) || !agentWorkerControlScopeMatchesInput(snapshot.InputJSON, snapshot.BusinessRef, body.Scope) {
+	if !agentWorkerExecutionControlSnapshotValid(snapshot, owner, body.RunID) || !agentWorkerControlScopeMatchesInput(snapshot.Input, snapshot.BusinessRef, body.Scope) {
 		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionForbiddenError("control lease binding mismatch"))
 		return
 	}

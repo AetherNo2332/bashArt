@@ -316,9 +316,9 @@ type TaskSnapshot struct {
 	WorkbenchKind string          `json:"workbench_kind,omitempty"`
 	Application   string          `json:"application,omitempty"`
 	BusinessRef   string          `json:"business_ref,omitempty"`
-	// InputJSON is available to trusted in-process readers only and is never
+	// Input is available to trusted in-process readers only and is never
 	// serialized by the Task HTTP surface.
-	InputJSON     string          `json:"-"`
+	Input         json.RawMessage `json:"-"`
 	Execution     Execution       `json:"execution"`
 	Billing       Billing         `json:"billing"`
 	Resources     []TaskResource  `json:"resources"`

@@ -292,7 +292,7 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 			} `json:"scope"`
 		} `json:"options"`
 	}
-	inputErr := json.Unmarshal([]byte(runSnapshot.InputJSON), &frozenControlInput)
+	inputErr := json.Unmarshal(runSnapshot.Input, &frozenControlInput)
 	if err != nil || inputErr != nil || runSnapshot.Execution.Status != "succeeded" || !runSnapshot.Execution.Unbilled ||
 		runSnapshot.Billing.OrderID != "" || frozenControlInput.RunID != "run-2" ||
 		frozenControlInput.Options.Scope.Type != "home" || frozenControlInput.Options.Scope.ID != "self" {

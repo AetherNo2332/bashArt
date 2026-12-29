@@ -10,17 +10,18 @@ import (
 )
 
 func TestMenuSixModels(t *testing.T) {
-	min, max, step := 2., 10., 2.
+	min, max, step := int64(2), int64(10), int64(2)
 	models := make([]workbenchapi.AgentModel, 6)
 	for i := range models {
 		models[i] = workbenchapi.AgentModel{Code: "video-" + string(rune('a'+i)), Resolutions: []string{"720p"}, Seconds: &workbenchapi.AgentSeconds{Min: &min, Max: &max, Step: &step}}
 	}
-	models[0].Seconds = &workbenchapi.AgentSeconds{Values: []int{3, 5}}
+	models[0].Seconds = &workbenchapi.AgentSeconds{Values: []int64{3, 5}}
 	models[1].Resolutions = []string{"720p", "1080p"}
 	models[1].Name = "Studio"
 	for _, tc := range []struct {
-		r        string
-		n, count int
+		r     string
+		n     int64
+		count int
 	}{
 		{"", 0, 6}, {"720p", 5, 1}, {"720p", 6, 5}, {"1080P", 4, 1}, {"4k", 4, 0}, {"", 12, 0}, {"", 1, 0},
 	} {
