@@ -77,7 +77,7 @@ export function NodePanelFooter(props: {
               disabled
               aria-pressed="true"
               title={t('canvas.nodePanel.gap.generation')}
-              className="inline-flex h-7 items-center justify-center gap-1 rounded-[6px] bg-node px-2 text-label font-medium text-fg"
+              className="inline-flex h-7 items-center justify-center gap-1 rounded-sm bg-node px-2 text-label font-medium text-fg"
             >
               <FileText size={12} aria-hidden />
               {t('canvas.nodePanel.text.modeText')}

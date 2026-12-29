@@ -1,7 +1,8 @@
 import { Blocks, Layers3 } from 'lucide-react'
+import { useStore } from 'zustand'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
-import { useAgentStore } from '../model/store'
+import { useAgentStore, type AgentStoreApi } from '../model/store'
 
 /**
  * 场景起步胶囊：技能 / 常用场景快捷入口，点击回填草稿。
@@ -15,9 +16,15 @@ const SOURCE_META_KEY: Record<string, string> = {
   market: 'agent.scene.skill.pending',
 }
 
-export function AgentSceneCapsules({ onPick }: { onPick: (text: string) => void }) {
+export function AgentSceneCapsules({
+  onPick,
+  store = useAgentStore,
+}: {
+  onPick: (text: string) => void
+  store?: AgentStoreApi
+}) {
   const t = useT()
-  const skills = useAgentStore((state) => state.skills)
+  const skills = useStore(store, (state) => state.skills)
   if (skills.length === 0) return null
 
   const stopPointer = (event: React.SyntheticEvent) => event.stopPropagation()

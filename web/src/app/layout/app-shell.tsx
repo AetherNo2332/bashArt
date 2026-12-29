@@ -1,27 +1,8 @@
-import { useState, type UIEvent } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type UIEvent } from 'react'
 import { Outlet, useLocation, useMatch } from 'react-router-dom'
-import type { AgentPanelDeclaration } from '@/features/agent'
 import { AgentPanelMount } from './agent-panel-mount'
+import { resolveAgentPanelMount } from './agent-panel-declaration'
 import { AppTopNav } from './app-top-nav'
-
-/** 页面级 agent 声明：非画布页面用平台助手；画布路由绑定当前画布作用域。 */
-const PLATFORM_DECLARATION: AgentPanelDeclaration = {
-  configId: 'platform',
-  businessType: 'platform',
-  definitionId: 'platform.default',
-  scope: { kind: 'platform', id: 'self' },
-  enabled: true,
-}
-
-function canvasDeclaration(canvasId: string): AgentPanelDeclaration {
-  return {
-    configId: 'canvas',
-    businessType: 'canvas',
-    definitionId: 'canvas.default',
-    scope: { kind: 'canvas', id: canvasId },
-    enabled: true,
-  }
-}
 
 /**
  * Workspace shell.
@@ -30,22 +11,46 @@ function canvasDeclaration(canvasId: string): AgentPanelDeclaration {
  * product controls and real account menu. Canvas keeps its own independent
  * 64px CanvasTopBar (ProductControls is injected there through headerActions)
  * and never renders a second chrome strip.
+ *
+ * 每页的 Agent 面板声明由“路由 → 声明 + 绑定”纯解析给出：platform/self 只用于
+ * 无业务对象的页面；画布、短剧作品、短剧分集各自绑定自己的 scope 与定位选择。
  */
 export function AppShell() {
-  const canvasMatch = useMatch('/canvas/:canvasId')
+  const skillIdeMatch = useMatch('/skills/:skillId/edit')
   const { pathname } = useLocation()
-  const isCanvas = canvasMatch !== null
-  const declaration = canvasMatch ? canvasDeclaration(canvasMatch.params.canvasId ?? '') : PLATFORM_DECLARATION
+  // 同一 pathname 的声明/绑定保持引用稳定：避免 AppShell 其它状态变化触发面板数据重载。
+  const { declaration, bindings } = useMemo(() => resolveAgentPanelMount(pathname), [pathname])
+  const isCanvas = declaration.configId === 'canvas'
+  const isSkillIde = skillIdeMatch !== null
   const [scrolled, setScrolled] = useState(false)
+  const scrollRef = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0
+      setScrolled(false)
+    }
+  }, [pathname])
 
   if (isCanvas) {
     return (
       <div className="relative flex h-full min-h-0 flex-col bg-app text-fg">
-        <Outlet />
-        <AgentPanelMount
-          declaration={declaration}
-          bindings={{ scopeId: canvasMatch.params.canvasId ?? '', extensions: [] }}
-        />
+        <div key={bindings?.scopeId ?? 'canvas'} className="bc-page-fade flex min-h-0 flex-1 flex-col">
+          <Outlet />
+        </div>
+        <AgentPanelMount declaration={declaration} bindings={bindings} />
+      </div>
+    )
+  }
+
+  // /agent/* 为独立整页 Agent 工作区：保留公共顶栏、固定视口高度，内容与顶栏 1280px 安全区对齐，不挂载第二个 platform/self 浮窗。
+  if (pathname === '/agent' || pathname.startsWith('/agent/')) {
+    return (
+      <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-app text-fg">
+        <AppTopNav scrolled={false} />
+        <main className="relative flex min-h-0 w-full flex-1 overflow-hidden">
+          <Outlet />
+        </main>
       </div>
     )
   }
@@ -54,7 +59,7 @@ export function AppShell() {
   if (pathname === '/admin' || pathname.startsWith('/admin/')) {
     return (
       <div className="relative flex h-full min-h-0 flex-col bg-app text-fg">
-        <div className="min-h-0 flex-1">
+        <div className="bc-page-fade min-h-0 flex-1">
           <Outlet />
         </div>
         <AgentPanelMount declaration={declaration} />
@@ -62,21 +67,37 @@ export function AppShell() {
     )
   }
 
+  // 首页与短剧列表页自带 max-w-[1280px] px-6（首页 footer 需要满幅顶边）；Skill IDE 为满幅编辑器。
+  const isFullBleedMain = pathname === '/' || pathname === '/projects' || isSkillIde
+
   const handleScroll = (event: UIEvent<HTMLDivElement>) => {
     const next = event.currentTarget.scrollTop > 0
     setScrolled((current) => (current === next ? current : next))
   }
 
   return (
-    <div
-      className="app-workspace-scroll relative flex h-full min-h-0 flex-col overflow-y-auto bg-app text-fg"
-      onScroll={handleScroll}
-    >
+    <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-app text-fg">
+      {/* 顶栏独立于滚动容器之外，切换任何页面（含 /agent 与长/短页）都不因滚动条槽位产生左右抖动。 */}
       <AppTopNav scrolled={scrolled} />
-      <main className="relative min-w-0 flex-1 shrink-0">
-        <Outlet />
-      </main>
-      <AgentPanelMount declaration={declaration} />
+      <div
+        ref={scrollRef}
+        className="app-workspace-scroll relative flex min-h-0 flex-1 flex-col overflow-y-auto"
+        onScroll={handleScroll}
+      >
+        <main
+          key={pathname}
+          className={
+            isFullBleedMain
+              ? isSkillIde
+                ? 'bc-page-fade relative min-w-0 flex-1 shrink-0'
+                : 'bc-page-enter relative min-w-0 flex-1 shrink-0'
+              : 'bc-page-enter relative mx-auto w-full min-w-0 max-w-[1280px] flex-1 shrink-0 px-2'
+          }
+        >
+          <Outlet />
+        </main>
+      </div>
+      <AgentPanelMount declaration={declaration} bindings={bindings} />
     </div>
   )
 }

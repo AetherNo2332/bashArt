@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"bashart/backend/capability/protocol"
 	"bashart/backend/capability/protocol/api"
+	"bashart/backend/capability/protocol/api/contracttest"
 )
 
 type fakeRegistry struct {
@@ -61,6 +63,12 @@ func sampleCapabilitySpec() *api.CapabilitySpec {
 		},
 		MaxOutputs: &api.FieldSpec{
 			Control: "number", Kind: "count", Min: &min, Max: &max, Step: &step, Default: 1.0,
+		},
+		ContextWindow: &api.FieldSpec{
+			Control: "number", Kind: "context_window", Min: &min, Step: &step, Integer: true,
+		},
+		MaxOutputTokens: &api.FieldSpec{
+			Control: "number", Kind: "max_output_tokens", Min: &min, Step: &step, Integer: true,
 		},
 	}
 }
@@ -116,6 +124,12 @@ func TestGetProtocolsProjectsCatalog(t *testing.T) {
 	if !ok || ratios["kind"] != "ratio" {
 		t.Fatalf("capabilities.ratios = %#v, want ratio field spec", capabilities["ratios"])
 	}
+	for _, key := range []string{"context_window", "max_output_tokens"} {
+		field, ok := capabilities[key].(map[string]any)
+		if !ok || field["control"] != "number" || field["kind"] != key || field["integer"] != true {
+			t.Fatalf("capabilities.%s = %#v", key, capabilities[key])
+		}
+	}
 	// json:"-" fields must never be projected to the client.
 	for _, key := range []string{
 		"legacyAliases", "unavailableReason", "execution",
@@ -127,6 +141,59 @@ func TestGetProtocolsProjectsCatalog(t *testing.T) {
 	}
 	if reg.listCalls != 1 {
 		t.Fatalf("List calls = %d, want 1", reg.listCalls)
+	}
+}
+
+func TestGetProtocolsProjectsManifestTokenLimitDeclarations(t *testing.T) {
+	module, err := protocol.New(contracttest.DepsWithManifests(nil))
+	if err != nil {
+		t.Fatalf("protocol.New: %v", err)
+	}
+	ids := []string{"chat-completion", "deepseek-chat", "newapi-chat"}
+	items := make([]api.Metadata, 0, len(ids))
+	for _, id := range ids {
+		items = append(items, api.Metadata{
+			ID: id, Version: "2.0.0", Name: id, Vendor: "test",
+			Categories: []api.Capability{api.CapabilityText},
+			Scopes:     []api.Surface{api.SurfaceAdminSystemChannel},
+			Enabled:    true,
+		})
+	}
+	h := testHandlerWithCapabilities(t, &fakeRegistry{items: items}, module, allowAdmin)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/protocols", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var got []map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode body: %v; body=%s", err, rec.Body.String())
+	}
+	if len(got) != len(ids) {
+		t.Fatalf("items = %d, want %d", len(got), len(ids))
+	}
+	for i, id := range ids {
+		item := got[i]
+		if item["id"] != id {
+			t.Fatalf("item %d id = %v, want %v", i, item["id"], id)
+		}
+		capabilities, ok := item["capabilities"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s capabilities missing: %#v", id, item["capabilities"])
+		}
+		for _, key := range []string{"context_window", "max_output_tokens"} {
+			field, ok := capabilities[key].(map[string]any)
+			if !ok {
+				t.Fatalf("%s capabilities.%s missing: %#v", id, key, capabilities)
+			}
+			if field["control"] != "number" || field["kind"] != key || field["integer"] != true ||
+				field["min"] != float64(1) || field["step"] != float64(1) {
+				t.Fatalf("%s capabilities.%s = %#v", id, key, field)
+			}
+			if _, exists := field["default"]; exists {
+				t.Fatalf("%s capabilities.%s must not declare a default: %#v", id, key, field)
+			}
+		}
 	}
 }
 

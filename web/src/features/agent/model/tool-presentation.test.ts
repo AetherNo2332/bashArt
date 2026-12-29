@@ -13,6 +13,11 @@ function call(overrides: Partial<ToolCallEntry> = {}): ToolCallEntry {
 }
 
 describe('toolCategory', () => {
+  test('Home 生成工具区分图片与视频', () => {
+    expect(CATEGORY_KEY[toolCategory(call({ toolName: 'workbench.image.generate' }))]).toBe('agent.mediaTask.image')
+    expect(CATEGORY_KEY[toolCategory(call({ toolName: 'workbench.video.generate' }))]).toBe('agent.mediaTask.video')
+  })
+
   test('显式声明的类别优先', () => {
     expect(toolCategory(call({ category: 'vision' }))).toBe<ToolCategory>('vision')
   })

@@ -14,6 +14,8 @@ export function AdminPage(props: {
   headerAccount?: ReactNode
   currentActor?: AdminCurrentActor
   onNavigate?: (to: string) => void
+  onOpenWorkspace?: () => void
+  onOpenSettings?: () => void
 }) {
   const route = useAdminRoute()
   const resolvedPorts = props.ports ?? createUnavailableAdminPorts()
@@ -24,6 +26,8 @@ export function AdminPage(props: {
       headerAccount={props.headerAccount}
       currentActor={props.currentActor}
       onNavigate={props.onNavigate}
+      onOpenWorkspace={props.onOpenWorkspace}
+      onOpenSettings={props.onOpenSettings}
     />
   )
 }

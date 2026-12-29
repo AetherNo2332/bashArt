@@ -143,7 +143,8 @@ func run() error {
 		return err
 	}
 	allowInsecureChannels := valueOr(os.Getenv("BASHART_ALLOW_INSECURE_CHANNEL_BASE_URL"), "false") == "true"
-	providerOutbound, err := assembly.NewProviderOutbound(allowInsecureChannels)
+	allowPrivateChannels := valueOr(os.Getenv("BASHART_ALLOW_PRIVATE_CHANNEL_BASE_URL"), "false") == "true"
+	providerOutbound, err := assembly.NewProviderOutbound(allowInsecureChannels, allowPrivateChannels)
 	if err != nil {
 		return err
 	}
@@ -208,7 +209,7 @@ func run() error {
 				},
 				Identity: assembly.IdentityDeps{
 					Providers:         providers,
-					Scopes:            splitList(valueOr(os.Getenv("BASHART_AUTHZ_SCOPES"), "user,asset,audit,settings,workbench,project,drama,agent,canvas")),
+					Scopes:            splitList(valueOr(os.Getenv("BASHART_AUTHZ_SCOPES"), "user,asset,audit,settings,workbench,project,drama,agent,canvas,skill")),
 					GrantKeys:         grantKeys("BASHART_GRANT_KEYS"),
 					AcceptedGrantKeys: grantKeys("BASHART_ACCEPTED_GRANT_KEYS"),
 					Outbound:          outboundClient,
@@ -236,6 +237,7 @@ func run() error {
 			},
 			ProviderOutbound:            providerOutbound,
 			AllowInsecureChannelBaseURL: allowInsecureChannels,
+			AllowPrivateChannelBaseURL:  allowPrivateChannels,
 		},
 		DramaFFmpeg: strings.TrimSpace(valueOr(os.Getenv("BASHART_DRAMA_FFMPEG"), "ffmpeg")),
 	}
@@ -303,6 +305,7 @@ func run() error {
 			listenErr = fmt.Errorf("listen: %w", serveErr)
 		}
 	}
+	cancelRun()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()

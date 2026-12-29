@@ -14,9 +14,17 @@
 -- Status vocabulary mirrors api.Status*: pending -> processing -> resolved,
 -- with closed as the terminal "won't act" state. kind mirrors api.Kind*.
 --
+-- Column semantics:
+--   admin_note  internal administrator note (never returned to the submitter).
+--   reply       the administrator answer the submitter is allowed to read.
+--               Empty string means "no reply yet".
+--   replied_at  the instant the current reply was written; NULL whenever reply
+--               is empty (clearing a reply clears the stamp with it).
+--
 -- List query shapes: the caller's own page filters by user_id and orders by
 -- created_at descending; the administrator page filters by status and/or kind
--- with the same ordering. The three indexes below are exactly those shapes.
+-- with the same ordering. Keyword search matches title/content with LIKE and
+-- intentionally adds no B-tree index. The three indexes below are exact matches.
 --
 -- Portable SQLite + Postgres: plain DDL with IF NOT EXISTS guards, plain
 -- CREATE INDEX IF NOT EXISTS, no partial index and no dialect-specific syntax.
@@ -31,6 +39,8 @@ CREATE TABLE IF NOT EXISTS user_feedback (
   status                  TEXT NOT NULL DEFAULT 'pending'
                           CHECK (status IN ('pending', 'processing', 'resolved', 'closed')),
   admin_note              TEXT NOT NULL DEFAULT '',
+  reply                   TEXT NOT NULL DEFAULT '',
+  replied_at              TEXT,
   handled_by              TEXT NOT NULL DEFAULT '',
   handled_at              TEXT,
   attachment_resource_ids TEXT NOT NULL DEFAULT '[]',

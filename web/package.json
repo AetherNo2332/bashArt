@@ -13,7 +13,7 @@
     "i18n:gen": "node scripts/gen-i18n.mjs",
     "i18n:check": "node scripts/gen-i18n.mjs --check",
     "size": "node scripts/bundle-guard.mjs",
-    "verify": "bun run i18n:check && bun run typecheck && bun run test && bun run build && bun run guard && bun run size"
+    "verify": "bun run i18n:check && bun run typecheck && bun run build && bun run test && bun run guard && bun run size"
   },
   "dependencies": {
     "@fontsource-variable/geist": "5.3.1",
@@ -26,6 +26,7 @@
     "@radix-ui/react-switch": "1.4.4",
     "@radix-ui/react-tooltip": "1.4.4",
     "@tanstack/react-query": "5.108.7",
+    "ascii.rest": "0.4.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "localforage": "1.10.0",

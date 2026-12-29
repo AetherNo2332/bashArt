@@ -113,6 +113,7 @@ export function AgentPanelChrome(props: AgentPanelChromeProps) {
             disabled={props.skillsDisabled}
             onClick={props.onOpenSkills}
             aria-label={t('agent.header.skills')}
+            data-skill-count={props.selectedSkillCount}
             aria-expanded={props.skillsOpen}
             aria-haspopup="dialog"
           >

@@ -32,6 +32,15 @@ function usePromptInput(): PromptInputContextValue {
   return context
 }
 
+/** 首页主输入框外壳，统一负责描边、渐变与阴影。 */
+export function InputBezel({ className, children, ...props }: ComponentProps<'div'>) {
+  return (
+    <div className={cn('bc-bezel-shell w-full motion-reduce:transition-none', className)} {...props}>
+      {children}
+    </div>
+  )
+}
+
 export interface PromptInputProps extends ComponentProps<'div'> {
   isLoading?: boolean
   value?: string
@@ -78,8 +87,8 @@ export function PromptInput({
       <div
         onClick={handleClick}
         className={cn(
-          'cursor-text rounded-3xl border border-line bg-app p-2 shadow-xs transition-colors duration-150 ease-out-soft',
-          disabled && 'cursor-not-allowed border-line-subtle bg-control-surface-disabled',
+          'relative cursor-text rounded-xl p-2 transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
+          disabled && 'cursor-not-allowed border-line-subtle bg-control-surface-disabled shadow-none',
           className,
         )}
         {...props}

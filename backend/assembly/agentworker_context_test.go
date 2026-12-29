@@ -326,7 +326,7 @@ func TestAgentWorkerContextFetch_ValidationAndAuthGates(t *testing.T) {
 		"missing_scope_id": map[string]any{
 			"owner_user_id": agentWorkerTestOwner, "scope": map[string]any{"type": "asset"},
 		},
-		"unknown_scope": agentWorkerContextBody(agentWorkerTestOwner, "canvas", "c-1", nil),
+		"unknown_scope": agentWorkerContextBody(agentWorkerTestOwner, "workbench", "wb-1", nil),
 		"selection_missing_id": agentWorkerContextBody(agentWorkerTestOwner, "asset", "asset-1",
 			[]map[string]any{{"kind": "asset_image", "ref": "a"}}),
 		"selection_missing_kind": agentWorkerContextBody(agentWorkerTestOwner, "asset", "asset-1",
@@ -427,5 +427,27 @@ func TestAgentWorkerContextFetch_RealDramaProvider(t *testing.T) {
 	dramaFragments := wire.fragmentsFor(t, 0)
 	if len(dramaFragments) != 1 || dramaFragments[0].Provider != "drama.episode.context" {
 		t.Fatalf("drama fragments = %+v", dramaFragments)
+	}
+}
+
+func TestAgentWorkerContextFetch_PlatformSelfIsIsolated(t *testing.T) {
+	provider := &agentWorkerTestContextProvider{name: "gate.provider", requirement: agentcontextapi.Optional}
+	env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{contextProviders: []agentcontextapi.Provider{provider}})
+	path := agentgateway.PlatformBasePath + "/context/fetch"
+
+	wire := env.contextFetch(agentWorkerTestOwner, agentWorkerContextBody(agentWorkerTestOwner, "platform", "self", nil))
+	if len(wire.Providers) != 0 {
+		t.Fatalf("platform/self providers = %+v, want []", wire.Providers)
+	}
+
+	withSelection := agentWorkerContextBody(agentWorkerTestOwner, "platform", "self",
+		[]map[string]any{{"id": "s1", "kind": "asset_image", "ref": "asset-1"}})
+	requireAgentWorkerError(t, env.do(path, env.headers(agentWorkerTestOwner), withSelection), http.StatusBadRequest, "invalid")
+
+	wrongScope := agentWorkerContextBody(agentWorkerTestOwner, "platform", "other", nil)
+	requireAgentWorkerError(t, env.do(path, env.headers(agentWorkerTestOwner), wrongScope), http.StatusForbidden, "scope_not_enabled")
+
+	if calls, _ := provider.snapshot(); calls != 0 {
+		t.Fatalf("platform context leaked into business provider: calls=%d", calls)
 	}
 }

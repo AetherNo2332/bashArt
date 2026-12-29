@@ -21,6 +21,7 @@ import {
   type ManagementHandler,
 } from '../src/management/index.js';
 import { createTestEnv, seedRunningRun, type TestEnv } from './store-helpers.js';
+import { DEFAULT_PROFILE, createFakePlatform } from './scheduler-helpers.js';
 import {
   TEST_DELEGATION_KEY,
   TEST_NOW,
@@ -40,7 +41,13 @@ interface Harness {
   handler: ManagementHandler;
 }
 
-async function createHarness(t: TestContext, options: { ssePollIntervalMs?: number } = {}): Promise<Harness> {
+async function createHarness(
+  t: TestContext,
+  options: {
+    ssePollIntervalMs?: number;
+    platform?: ReturnType<typeof createFakePlatform>['platform'];
+  } = {},
+): Promise<Harness> {
   const env = await createTestEnv();
   const handler = createManagementHandler({
     store: env.store,
@@ -50,6 +57,7 @@ async function createHarness(t: TestContext, options: { ssePollIntervalMs?: numb
       now: () => env.clock.value,
       ssePollIntervalMs: options.ssePollIntervalMs ?? 10,
     },
+    ...(options.platform ? { platform: options.platform } : {}),
   });
   const server = handler.createServer();
   const port = await listen(server);
@@ -179,6 +187,8 @@ test('routing and auth contract: contract version, trusted user, delegation, old
   for (const [method, path] of [
     ['PUT', '/agent/sessions/sess-1/queue'],
     ['DELETE', '/agent/sessions/sess-1/queue'],
+    ['POST', '/agent/sessions/sess-1/events'],
+    ['PUT', '/agent/sessions/sess-1/events'],
     ['PUT', '/agent/sessions/sess-1/messages/msg-1'],
     ['POST', '/agent/sessions/sess-1/messages/msg-1'],
   ] as Array<[string, string]>) {
@@ -227,6 +237,9 @@ test('route matcher mirrors the legacy Go TrimSuffix(TrimPrefix(...)) id extract
   assert.deepEqual(matchPublicRoute('GET', '/agent/sessions/s1/runs'), { kind: 'listSessionRuns', sessionId: 's1' });
   assert.deepEqual(matchPublicRoute('GET', '/agent/sessions/runs'), { kind: 'listSessionRuns', sessionId: 'runs' });
   assert.deepEqual(matchPublicRoute('GET', '/agent/sessions/s1/queue'), { kind: 'getQueue', sessionId: 's1' });
+  assert.deepEqual(matchPublicRoute('GET', '/agent/sessions/s1/events'), { kind: 'sessionEvents', sessionId: 's1' });
+  assert.deepEqual(matchPublicRoute('POST', '/agent/sessions/s1/events'), { kind: 'methodNotAllowed' });
+  assert.deepEqual(matchPublicRoute('GET', '/agent/sessions/s1/events/extra'), { kind: 'notFound' });
   assert.deepEqual(matchPublicRoute('POST', '/agent/sessions/s1/queue'), { kind: 'updateQueue', sessionId: 's1' });
   assert.deepEqual(matchPublicRoute('PATCH', '/agent/sessions/s1/queue'), { kind: 'updateQueue', sessionId: 's1' });
   assert.deepEqual(matchPublicRoute('DELETE', '/agent/sessions/s1/queue'), { kind: 'methodNotAllowed' });
@@ -836,11 +849,12 @@ test('runs: GET run DTO has no events/lease state, list by session, approvals vi
   await h.env.store.runs.appendRunEvent(seed.guard, 'alice', runId, 'text_delta', JSON.stringify({ text: 'hi' }));
   await h.env.store.runs.appendRunEvent(seed.guard, 'alice', runId, 'status', JSON.stringify({ status: 'running' }));
 
-  // A bound active run appears as active_run_id on the queue; claimed messages stay visible.
+  // A bound active run appears as active_run_id + active_run_message_id on the queue; claimed messages stay visible.
   const queueWithRun = await request(h, 'GET', `/agent/sessions/${sid}/queue`, alice());
   assert.equal(queueWithRun.res.status, 200, queueWithRun.res.body);
-  assert.deepEqual(Object.keys(queueWithRun.json), ['session_id', 'paused', 'revision', 'active_run_id', 'items']);
+  assert.deepEqual(Object.keys(queueWithRun.json), ['session_id', 'paused', 'revision', 'active_run_id', 'active_run_message_id', 'items']);
   assert.equal(queueWithRun.json.active_run_id, runId);
+  assert.equal(queueWithRun.json.active_run_message_id, queueWithRun.json.items[0].id);
   assert.equal(queueWithRun.json.items.length, 1);
   assert.equal(queueWithRun.json.items[0].status, 'claimed');
   // mode was empty for this message, so omitempty drops it.
@@ -853,6 +867,7 @@ test('runs: GET run DTO has no events/lease state, list by session, approvals vi
   assert.deepEqual(Object.keys(got.json.run), [
     'id',
     'session_id',
+    'message_id',
     'scope',
     'status',
     'latest_seq',
@@ -1018,6 +1033,7 @@ test('runs: GET run DTO has no events/lease state, list by session, approvals vi
   assert.deepEqual(Object.keys(rich.json.run), [
     'id',
     'session_id',
+    'message_id',
     'scope',
     'status',
     'model',
@@ -1450,6 +1466,17 @@ test('createManagementHandler fails closed on missing configuration before servi
       () => createManagementHandler({ store: env.store, config: { delegationKey: 'k', sseBatchLimit: 0 } }),
       /sseBatchLimit/,
     );
+    for (const bad of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      assert.throws(
+        () => createManagementHandler({ store: env.store, config: { delegationKey: 'k', sessionEventsHeartbeatMs: bad } }),
+        /sessionEventsHeartbeatMs/,
+      );
+      assert.throws(
+        () =>
+          createManagementHandler({ store: env.store, config: { delegationKey: 'k', sessionEventsFallbackPollMs: bad } }),
+        /sessionEventsFallbackPollMs/,
+      );
+    }
     assert.throws(
       () => createManagementHandler({ store: env.store, config: { delegationKey: 'k', defaultDefinitionId: ' ' } }),
       /defaultDefinitionId/,
@@ -1700,4 +1727,76 @@ test('Sessions.List/Get/History/Rename: scope filter, cursor pages, owner isolat
     assert.equal(wrongMethod.res.status, 405);
     assert.deepEqual(wrongMethod.json, { error: 'method_not_allowed' });
   }
+});
+
+test('send freezes skill_versions from the resolved profile defaults and explicit selection; replay preserves them', async (t) => {
+  const fake = createFakePlatform({
+    async profile() {
+      return {
+        ...DEFAULT_PROFILE,
+        limits: { ...DEFAULT_PROFILE.limits, max_read_calls_per_run: 6 },
+        skills: [
+          {
+            id: 'skill-a',
+            name: 'Skill A',
+            version: '1.0',
+            version_id: 'ver-a-1',
+            summary: 'Skill A summary',
+            entry_path: 'SKILL.md',
+            source: 'default',
+            files: ['SKILL.md'],
+          },
+          {
+            id: 'skill-b',
+            name: 'Skill B',
+            version: '2.0',
+            version_id: 'ver-b-2',
+            summary: 'Skill B summary',
+            entry_path: 'SKILL.md',
+            source: 'user',
+            files: ['SKILL.md', 'references/b.md'],
+          },
+        ],
+      };
+    },
+  });
+  const h = await createHarness(t, { platform: fake.platform });
+  const firstBody = {
+    scope: { type: 'drama', id: 'work_1' },
+    idempotency_key: 'send-freeze-1',
+    text: 'use defaults',
+    selections: [],
+    model_id: '',
+    reasoning_level: '',
+    skill_ids: [],
+    budget_microcredits: 0,
+    queue_mode: '',
+  };
+  const first = await request(h, 'POST', '/agent/conversations/messages', alice(), firstBody);
+  assert.equal(first.res.status, 200, first.res.body);
+  const sid: string = first.json.session_id;
+  const firstMessage = await h.env.store.sessions.getMessage('alice', first.json.message_id);
+  assert.deepEqual(JSON.parse(firstMessage.skillIdsJson), ['skill-a']);
+  assert.deepEqual(JSON.parse(firstMessage.skillVersionsJson), { 'skill-a': 'ver-a-1' });
+  assert.equal(firstMessage.skillVersionsJson, '{"skill-a":"ver-a-1"}');
+
+  const second = await request(h, 'POST', '/agent/conversations/messages', alice(), {
+    ...firstBody,
+    session_id: sid,
+    idempotency_key: 'send-freeze-2',
+    text: 'add user skill',
+    skill_ids: ['skill-b'],
+  });
+  assert.equal(second.res.status, 200, second.res.body);
+  const secondMessage = await h.env.store.sessions.getMessage('alice', second.json.message_id);
+  assert.deepEqual(JSON.parse(secondMessage.skillIdsJson), ['skill-a', 'skill-b']);
+  assert.deepEqual(JSON.parse(secondMessage.skillVersionsJson), { 'skill-a': 'ver-a-1', 'skill-b': 'ver-b-2' });
+
+  // Exact replay returns the original receipt and never re-resolves against a
+  // changed profile (frozen skill ids and version pins stay intact).
+  const replay = await request(h, 'POST', '/agent/conversations/messages', alice(), firstBody);
+  assert.equal(replay.res.status, 200, replay.res.body);
+  assert.deepEqual(replay.json, { session_id: sid, message_id: first.json.message_id, revision: 1, replayed: true });
+  const firstAfterReplay = await h.env.store.sessions.getMessage('alice', first.json.message_id);
+  assert.equal(firstAfterReplay.skillVersionsJson, '{"skill-a":"ver-a-1"}');
 });

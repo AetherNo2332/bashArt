@@ -23,6 +23,11 @@ export interface SendFingerprintInput {
   text: string;
   selections: readonly { id: string; kind: string; ref: string }[];
   modelId: string;
+  /**
+   * Optional; when non-empty it is appended as a separate member so legacy
+   * fingerprints (no reasoning level) stay byte-for-byte compatible.
+   */
+  reasoningLevel?: string;
   skillIds: readonly string[];
   budgetMicrocredits: number;
   queueMode: string;
@@ -37,7 +42,7 @@ export function sendFingerprintBody(input: SendFingerprintInput): string {
     )
     .join(',');
   const skills = input.skillIds.map((id) => goJsonString(id)).join(',');
-  return (
+  const base =
     `{"scope":{"type":${goJsonString(input.scope.type)},"id":${goJsonString(input.scope.id)}},` +
     `"session_id":${goJsonString(input.sessionId)},` +
     `"text":${goJsonString(input.text)},` +
@@ -45,8 +50,10 @@ export function sendFingerprintBody(input: SendFingerprintInput): string {
     `"model_id":${goJsonString(input.modelId)},` +
     `"skill_ids":[${skills}],` +
     `"budget_microcredits":${JSON.stringify(input.budgetMicrocredits)},` +
-    `"queue_mode":${goJsonString(input.queueMode)}}`
-  );
+    `"queue_mode":${goJsonString(input.queueMode)}}`;
+  const reasoningLevel = input.reasoningLevel ?? "";
+  if (reasoningLevel === "") return base;
+  return `${base.slice(0, -1)},"reasoning_level":${goJsonString(reasoningLevel)}}`;
 }
 
 /** Lowercase SHA-256 hex digest of the canonical send body. */

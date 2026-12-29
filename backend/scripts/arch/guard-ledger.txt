@@ -234,11 +234,13 @@ affiliate.mode assembly
 affiliate.rate_bps assembly
 affiliate.signup_bonus assembly
 affiliate.checkin_bonus assembly
+agent.policy assembly
 assets.policy assembly
 auto_refund_enabled assembly
 agreement_content assembly
 agreement_title assembly
 allow_user_s3 assembly
+billing.credit_policy assembly
 drama.enabled assembly
 email_domain_whitelist assembly
 identity.policy assembly

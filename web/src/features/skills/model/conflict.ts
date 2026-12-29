@@ -36,16 +36,18 @@ export function requestConfirm(state: ConflictState, resolution: ConflictResolut
   return { ...state, status: 'confirming', resolution }
 }
 
-/** 开始提交：登记飞行引用；同一引用重复 begin 不覆盖。 */
+/** 开始提交：允许从 idle（普通保存）或 confirming（冲突重试）进入 submitting；拒绝重复提交。 */
 export function beginSubmit(state: ConflictState, flightRef: string): ConflictState {
-  if (state.status !== 'confirming') return state
+  if (state.status === 'submitting') return state
+  if (isFlightActive(state, flightRef)) return state
+  if (state.status !== 'idle' && state.status !== 'confirming') return state
   return { ...state, status: 'submitting', flightRef }
 }
 
-/** 提交收口：成功回 idle；失败保持 detected 供 keepDraft 重试。 */
+/** 提交收口：成功回 idle；普通保存失败回 idle（交 saveError 处理）；冲突重试失败保持 detected。 */
 export function settleSubmit(state: ConflictState, ok: boolean): ConflictState {
   if (state.status !== 'submitting') return state
-  if (ok) return initialConflictState()
+  if (ok || state.reason === null) return initialConflictState()
   return { ...state, status: 'detected', flightRef: null }
 }
 

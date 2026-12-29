@@ -4,6 +4,7 @@ import { NotFound, RouteError } from './pages/errors'
 import { ReferralRoute } from './routes/affiliate-route'
 import { SettingsRoute } from './routes/account-route'
 import { AdminRoute } from './routes/admin-route'
+import { AgentRoute } from './routes/agent-route'
 import { AssetsRoute } from './routes/assets-route'
 import {
   ForgotPasswordRoute,
@@ -28,7 +29,7 @@ import { EcommerceRoute } from './routes/ecommerce-route'
 import { RequireAuth, RequireFeature, RequireRole } from './routes/route-guards'
 import type { RouteHandle } from './routes/route-paths'
 import { ADMIN_ROLE } from './providers/identity-session'
-import { PluginsRoute, SkillIdeRoute, SkillsRoute } from './routes/skills-route'
+import { SkillIdeRoute, SkillsRoute } from './routes/skills-route'
 import { TasksRoute } from './routes/tasks-route'
 import { ImageWorkbenchRoute, VideoWorkbenchRoute } from './routes/workbench-route'
 
@@ -51,6 +52,9 @@ export const router = createBrowserRouter([
     children: [
       { index: true, element: <CreationHomeRoute />, handle: { feature: 'creation' } },
       { path: 'create', element: <CreationSessionRoute />, handle: { feature: 'creation' } },
+      { path: 'agent', element: <AgentRoute />, handle: { feature: 'agent' } },
+      { path: 'agent/new', element: <AgentRoute />, handle: { feature: 'agent' } },
+      { path: 'agent/:sessionId', element: <AgentRoute />, handle: { feature: 'agent' } },
       { path: 'canvas', element: <CanvasLibraryRoute />, handle: { feature: 'canvas' } },
       { path: 'canvas/:canvasId', element: <CanvasRoute />, handle: { feature: 'canvas' } },
       { path: 'assets', element: <AssetsRoute />, handle: { feature: 'assets' } },
@@ -83,7 +87,6 @@ export const router = createBrowserRouter([
       },
       { path: 'skills', element: <SkillsRoute />, handle: { feature: 'skills' } },
       { path: 'skills/:skillId/edit', element: <SkillIdeRoute />, handle: { feature: 'skills' } },
-      { path: 'plugins', element: <PluginsRoute />, handle: { feature: 'skills' } },
       { path: 'settings', element: <SettingsRoute />, handle: { feature: 'account' } },
       { path: 'referral', element: <ReferralRoute />, handle: { feature: 'affiliate' } },
       {

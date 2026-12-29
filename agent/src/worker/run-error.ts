@@ -3,7 +3,7 @@
 
 import { BridgeError } from "../bridge.js";
 import { FrameError, classOf, type ErrorCode } from "../protocol.js";
-import { RecoveryError } from "./recovery.js";
+import { RecoveryError } from "../loop/host/recovery.js";
 
 export interface TerminalErrorInfo {
   code: string;

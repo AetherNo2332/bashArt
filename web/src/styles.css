@@ -5,8 +5,8 @@
 @import "@fontsource-variable/noto-sans-sc";
 @import "@fontsource-variable/noto-serif-sc";
 @import "@fontsource-variable/jetbrains-mono";
-@import "./styles/legacy-visual.css";
 @import "tailwindcss" source("../src");
+@import "./styles/legacy-visual.css";
 
 /* 深色主题由 `html.dark` 决定（唯一开关），不跟随系统 `prefers-color-scheme`：
    `system` 档在 theme-provider 里被解析成具体档位后落到同一个 class 上。 */
@@ -34,7 +34,7 @@
     SFMono-Regular, Menlo, Consolas, monospace;
 
   /* --- 可配置品牌图标资源（唯一品牌源；不在代码中引第三方厂商图标库）--- */
-  --bc-brand-logo: url("/logo.svg");
+  --bc-brand-logo: url("/logo-mark.png");
 
   /* --- 间距：4px 栅格（与 Tailwind 默认 spacing 同源，组件直接用 p-4 / gap-2 等数值）--- */
   --space-0: 0px;
@@ -67,11 +67,15 @@
   --ls-title: -0.015em;
   --ls-caps: 0.04em;
 
-  /* --- 圆角：4 徽章 / 8 按钮输入 / 12 卡片浮层 / 16 大容器弹窗 --- */
+  /* --- 圆角：4 徽章 / 6 小内嵌 / 8 按钮输入 / 10 工具条组 / 12 卡片浮层 / 14 中型容器 / 16 大容器 / 20 首页倒角外壳 --- */
   --r-xs: 4px;
+  --r-sm: 6px;
   --r-md: 8px;
+  --r-chip: 10px;
   --r-lg: 12px;
+  --r-xl: 14px;
   --r-2xl: 16px;
+  --r-shell: 20px;
   --r-full: 9999px;
 
   /* --- z 序（画布与浮层唯一分层表）--- */
@@ -88,7 +92,7 @@
   --loader-z: 490;
 
   /* --- 加载信号（index.html 启动壳与 app 内 loader 共用同一节奏）--- */
-  --loader-dur: 1100ms;
+  --loader-dur: 2200ms;
   --loader-ease: ease-in-out;
 
   /* --- 动效：时长与缓动（motion 与 CSS 共用同一组数值）--- */
@@ -116,7 +120,7 @@
   --canvas-grid-size: 24px;
 
   /* --- 节点尺寸（外观常量，不是主题）--- */
-  --node-radius: 12px;
+  --node-radius: var(--r-lg);
   --node-header-height: 24px;
   --node-title-fs: 12px;
   --node-badge-fs: 10px;
@@ -127,8 +131,8 @@
   --node-title-opacity-dim: 0.78;
 
   /* --- 面板 / 弹窗尺寸 --- */
-  --panel-radius: 16px;
-  --modal-radius: 12px;
+  --panel-radius: var(--r-2xl);
+  --modal-radius: var(--r-lg);
   --modal-width-compact: 480px;
   --modal-width-standard: 640px;
   --modal-width-wide: 920px;
@@ -146,6 +150,7 @@
   --control-h: 36px;
   --control-h-sm: 30px;
   --control-h-lg: 42px;
+  --topbar-control-h: 32px;
   --bc-menu-item-h: 36px;
   --btn-icon-gap: 6px;
   --btn-icon-stroke: 1.75;
@@ -162,21 +167,21 @@
   --node-tone-frame: oklch(0.7 0.15 155);
 
   /* ===== ② 语义色 · light ===== */
-  --bc-bg: #f8f8fa;
-  --bc-surface: #ffffff;
+  --bc-bg: #f4f4f6;
+  --bc-surface: #ececef;
   --bc-raised: #ffffff;
-  --bc-sunken: #f1f1f3;
-  --bc-surface-hover: #f3f3f5;
-  --bc-glass: rgb(255 255 255 / 0.72);
-  --bc-glass-strong: rgb(255 255 255 / 0.94);
+  --bc-sunken: #e7e7eb;
+  --bc-surface-hover: #eaecef;
+  --bc-glass: rgb(255 255 255 / 0.8);
+  --bc-glass-strong: rgb(255 255 255 / 0.96);
   --bc-overlay: rgb(15 23 42 / 0.45);
-  --bc-fg: #1d1d21;
-  --bc-fg-muted: #4b5563;
-  --bc-fg-faint: #767a82;
+  --bc-fg: #141417;
+  --bc-fg-muted: #3f3f46;
+  --bc-fg-faint: #5c606a;
   --bc-fg-inverse: #ffffff;
-  --bc-line: rgb(25 25 30 / 0.1);
-  --bc-line-subtle: rgb(15 23 42 / 0.06);
-  --bc-line-strong: rgb(25 25 30 / 0.17);
+  --bc-line: rgb(24 24 27 / 0.085);
+  --bc-line-subtle: rgb(24 24 27 / 0.055);
+  --bc-line-strong: rgb(24 24 27 / 0.24);
   --bc-accent: #17171a;
   --bc-accent-hover: #2a2a2e;
   --bc-accent-active: #0d0d0f;
@@ -199,11 +204,9 @@
   --bc-info: #1d4ed8;
   --bc-info-soft: rgb(37 99 235 / 0.12);
   --bc-focus: rgb(17 17 17 / 0.55);
-  --bc-shadow-xs: 0 1px 2px rgb(20 20 32 / 0.06);
-  --bc-shadow-sm:
-    0 1px 2px rgb(20 20 32 / 0.06), 0 2px 8px rgb(20 20 32 / 0.04);
-  --bc-shadow-md:
-    0 1px 2px rgb(20 20 32 / 0.06), 0 4px 16px rgb(20 20 32 / 0.06);
+  --bc-shadow-xs: 0 1px 2px rgb(20 20 32 / 0.035);
+  --bc-shadow-sm: 0 2px 6px rgb(20 20 32 / 0.055);
+  --bc-shadow-md: 0 4px 16px rgb(20 20 32 / 0.08);
   --bc-shadow-lg:
     0 1px 3px rgb(20 20 32 / 0.07), 0 8px 24px rgb(20 20 32 / 0.08);
   --bc-shadow-xl:
@@ -232,31 +235,31 @@
   --bc-control-surface-hover: rgb(17 17 17 / 0.1);
   --bc-control-surface-active: rgb(17 17 17 / 0.12);
   --bc-control-surface-disabled: rgb(17 17 17 / 0.05);
-  --bc-control-border: rgb(25 25 30 / 0.14);
-  --bc-control-border-hover: rgb(25 25 30 / 0.24);
-  --bc-control-border-focus: rgb(25 25 30 / 0.38);
+  --bc-control-border: rgb(24 24 27 / 0.12);
+  --bc-control-border-hover: rgb(24 24 27 / 0.2);
+  --bc-control-border-focus: rgb(24 24 27 / 0.48);
   /* 浮层 / 面板（老 globals.css:9751-9802） */
   --bc-elevated-bg: var(--bc-raised);
   --bc-rim: inset 0 1px 0 rgb(255 255 255 / 0.72);
-  --bc-inset: inset 0 1px 0 rgb(255 255 255 / 0.86);
-  --bc-overlay-shadow: 0 20px 64px rgb(20 20 32 / 0.16);
+  --bc-inset: inset 0 1px 0 rgb(255 255 255 / 0.4);
+  --bc-overlay-shadow: 0 12px 36px rgb(20 20 32 / 0.085);
   /* 实体键纹理（老 studio-theme.css / studio-primitives.css，light 用同义高光面） */
   --bc-texture-top: #ffffff;
-  --bc-texture-bottom: #f4f4f5;
+  --bc-texture-bottom: #ededf0;
   --bc-texture-hover-top: #ffffff;
-  --bc-texture-hover-bottom: #fafafa;
+  --bc-texture-hover-bottom: #f5f5f7;
   /* Tag（老 globals.css:18397-18401：border fg 18% / bg fg 7% / fg fg 76%） */
-  --bc-tag-border: rgb(17 17 17 / 0.18);
+  --bc-tag-border: var(--bc-line);
   --bc-tag-bg: rgb(17 17 17 / 0.07);
   --bc-tag-fg: rgb(17 17 17 / 0.76);
   /* Button 次要 / 幽灵 / 浅底（老 button-tokens.css:31-46） */
   --bc-button-secondary-bg: #ffffff;
-  --bc-button-secondary-hover: #f6f6f7;
-  --bc-button-secondary-active: #efeff1;
-  --bc-button-secondary-fg: #18181b;
-  --bc-button-secondary-border: rgb(24 24 27 / 0.12);
-  --bc-button-secondary-border-hover: rgb(24 24 27 / 0.2);
-  --bc-button-ghost-fg: rgb(24 24 27 / 0.68);
+  --bc-button-secondary-hover: #f4f4f6;
+  --bc-button-secondary-active: #ebebef;
+  --bc-button-secondary-fg: #141417;
+  --bc-button-secondary-border: var(--bc-line);
+  --bc-button-secondary-border-hover: var(--bc-control-border-hover);
+  --bc-button-ghost-fg: rgb(24 24 27 / 0.78);
   --bc-button-ghost-hover-fg: #18181b;
   --bc-button-ghost-hover-bg: rgb(24 24 27 / 0.055);
   --bc-button-ghost-active-bg: rgb(24 24 27 / 0.085);
@@ -270,6 +273,30 @@
   --bc-button-danger-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.16), 0 1px 2px rgb(127 29 29 / 0.22);
   --bc-button-disabled-opacity: 0.42;
+  --bc-home-doodle-opacity: 0.16;
+  --bc-home-prompt-top: var(--bc-raised);
+  --bc-home-prompt-bottom: #fafafc;
+  /* 推理强度气泡选择器与精简上下文环（light） */
+  --bc-reasoning-surface: var(--bc-raised);
+  --bc-reasoning-border: var(--bc-line);
+  --bc-reasoning-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.92), 0 10px 28px rgb(24 24 27 / 0.12);
+  --bc-reasoning-track: rgb(24 24 27 / 0.08);
+  --bc-reasoning-dot: rgb(24 24 27 / 0.24);
+  --bc-reasoning-dot-active: rgb(255 255 255 / 0.68);
+  --bc-reasoning-fill: #0d82ff;
+  --bc-reasoning-label: #0c6ce4;
+  --bc-reasoning-max-start: #215cff;
+  --bc-reasoning-max-mid: #6e59ff;
+  --bc-reasoning-max-end: #b456ff;
+  --bc-reasoning-max-label-start: #2457f5;
+  --bc-reasoning-max-label-end: #923bfa;
+  --bc-reasoning-thumb: #ffffff;
+  --bc-reasoning-thumb-shadow:
+    0 1px 4px rgb(24 24 27 / 0.18), 0 0 0 1px rgb(24 24 27 / 0.06);
+  --bc-reasoning-sparkle: #ffffff;
+  --bc-ring-track: rgb(24 24 27 / 0.15);
+  --bc-ring-fg: rgb(24 24 27 / 0.56);
 
   /* ===== ③ 画布语义 · light ===== */
   --canvas-bg: #f0f0f0;
@@ -280,19 +307,19 @@
   --canvas-selection-fill: rgb(17 17 17 / 0.1);
   --canvas-selection-stroke: #111827;
   --canvas-node-fill: #ffffff;
-  --canvas-node-stroke: #e2e4e8;
+  --canvas-node-stroke: rgb(17 24 39 / 0.085);
   --canvas-node-active-stroke: #111827;
   --canvas-node-label: #4b5563;
   --canvas-node-text: #111827;
   --canvas-node-muted: #6b7280;
   --canvas-node-placeholder: #9ca3af;
-  --canvas-node-shadow: 0 6px 18px rgb(15 23 42 / 0.08);
+  --canvas-node-shadow: 0 4px 16px rgb(15 23 42 / 0.065);
   --canvas-node-hover-shadow: 0 10px 24px rgb(15 23 42 / 0.12);
   --canvas-panel-fill: rgb(255 255 255 / 0.94);
-  --canvas-panel-stroke: rgb(17 24 39 / 0.1);
-  --canvas-panel-shadow: 0 12px 30px rgb(15 23 42 / 0.16);
+  --canvas-panel-stroke: var(--bc-line);
+  --canvas-panel-shadow: var(--bc-overlay-shadow);
   --canvas-toolbar-fill: rgb(255 255 255 / 0.94);
-  --canvas-toolbar-stroke: rgb(17 24 39 / 0.1);
+  --canvas-toolbar-stroke: var(--bc-line);
   --canvas-toolbar-item: #4b5563;
   --canvas-toolbar-item-hover: rgb(17 24 39 / 0.06);
   --canvas-toolbar-active-bg: rgb(17 24 39 / 0.1);
@@ -304,9 +331,8 @@
     0 1px 2px rgb(15 23 42 / 0.12), 0 1px 1px rgb(15 23 42 / 0.06);
   /* 顶栏视图切换（老 canvas-theme.ts:22,40-47 + globals.css:2249-2322） */
   --canvas-topbar-cluster-fill: rgb(255 255 255 / 0.53);
-  --canvas-topbar-cluster-border: rgb(17 24 39 / 0.08);
-  --canvas-topbar-cluster-shadow:
-    0 1px 2px rgb(0 0 0 / 0.08), 0 10px 28px rgb(0 0 0 / 0.16);
+  --canvas-topbar-cluster-border: var(--bc-line-subtle);
+  --canvas-topbar-cluster-shadow: var(--bc-shadow-md);
   --canvas-view-switch-active-bg: #111827;
   --canvas-view-switch-active-fg: #f0f0f0;
   --canvas-view-switch-active-shadow: 0 1px 2px rgb(0 0 0 / 0.24);
@@ -329,8 +355,8 @@
   --bc-fg-muted: #a1a1aa;
   --bc-fg-faint: #8a8a8a;
   --bc-fg-inverse: #131313;
-  --bc-line: #27272a;
-  --bc-line-subtle: rgb(255 255 255 / 0.06);
+  --bc-line: rgb(255 255 255 / 0.07);
+  --bc-line-subtle: rgb(255 255 255 / 0.045);
   --bc-line-strong: #3f3f46;
   --bc-accent: #f5f5f7;
   --bc-accent-hover: #ffffff;
@@ -354,9 +380,9 @@
   --bc-info: #60a5fa;
   --bc-info-soft: rgb(96 165 250 / 0.16);
   --bc-focus: rgb(245 245 245 / 0.6);
-  --bc-shadow-xs: 0 1px 2px rgb(0 0 0 / 0.32);
-  --bc-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.32), 0 2px 8px rgb(0 0 0 / 0.2);
-  --bc-shadow-md: 0 1px 2px rgb(0 0 0 / 0.34), 0 4px 16px rgb(0 0 0 / 0.26);
+  --bc-shadow-xs: 0 1px 2px rgb(0 0 0 / 0.2);
+  --bc-shadow-sm: 0 2px 8px rgb(0 0 0 / 0.24);
+  --bc-shadow-md: 0 4px 16px rgb(0 0 0 / 0.3);
   --bc-shadow-lg: 0 1px 3px rgb(0 0 0 / 0.36), 0 8px 24px rgb(0 0 0 / 0.32);
   --bc-shadow-xl: 0 2px 4px rgb(0 0 0 / 0.38), 0 16px 40px rgb(0 0 0 / 0.4);
 
@@ -382,21 +408,21 @@
   --bc-control-surface-hover: rgb(255 255 255 / 0.1);
   --bc-control-surface-active: rgb(255 255 255 / 0.12);
   --bc-control-surface-disabled: rgb(255 255 255 / 0.06);
-  --bc-control-border: #27272a;
-  --bc-control-border-hover: #3f3f46;
+  --bc-control-border: rgb(255 255 255 / 0.1);
+  --bc-control-border-hover: rgb(255 255 255 / 0.17);
   --bc-control-border-focus: #52525b;
   /* 浮层 / 面板（老 globals.css:9751-9802） */
   --bc-elevated-bg: var(--bc-raised);
   --bc-rim: inset 0 1px 0 rgb(255 255 255 / 0.04);
-  --bc-inset: inset 0 1px 0 rgb(255 255 255 / 0.04);
-  --bc-overlay-shadow: 0 20px 64px rgb(0 0 0 / 0.48);
+  --bc-inset: inset 0 1px 0 rgb(255 255 255 / 0.02);
+  --bc-overlay-shadow: 0 16px 48px rgb(0 0 0 / 0.4);
   /* 实体键纹理（老 studio-primitives.css / studio-theme.css） */
   --bc-texture-top: #1b1b1e;
   --bc-texture-bottom: #111113;
   --bc-texture-hover-top: #242427;
   --bc-texture-hover-bottom: #18181b;
   /* Tag（fg 18% / 7% / 76%） */
-  --bc-tag-border: rgb(255 255 255 / 0.18);
+  --bc-tag-border: var(--bc-line);
   --bc-tag-bg: rgb(255 255 255 / 0.07);
   --bc-tag-fg: rgb(255 255 255 / 0.76);
   /* Button 次要 / 幽灵 / 浅底（老 button-tokens.css:61-81） */
@@ -404,8 +430,8 @@
   --bc-button-secondary-hover: rgb(255 255 255 / 0.085);
   --bc-button-secondary-active: rgb(255 255 255 / 0.065);
   --bc-button-secondary-fg: #f4f4f5;
-  --bc-button-secondary-border: rgb(255 255 255 / 0.1);
-  --bc-button-secondary-border-hover: rgb(255 255 255 / 0.16);
+  --bc-button-secondary-border: var(--bc-line);
+  --bc-button-secondary-border-hover: var(--bc-control-border-hover);
   --bc-button-ghost-fg: rgb(244 244 245 / 0.7);
   --bc-button-ghost-hover-fg: #f4f4f5;
   --bc-button-ghost-hover-bg: rgb(255 255 255 / 0.07);
@@ -419,6 +445,30 @@
   --bc-button-secondary-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04);
   --bc-button-danger-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.12), 0 1px 2px rgb(0 0 0 / 0.32);
+  --bc-home-doodle-opacity: 0.21;
+  --bc-home-prompt-top: #18181b;
+  --bc-home-prompt-bottom: #121214;
+  /* 推理强度气泡选择器与精简上下文环（dark） */
+  --bc-reasoning-surface: var(--bc-raised);
+  --bc-reasoning-border: var(--bc-line);
+  --bc-reasoning-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.08), 0 14px 34px rgb(0 0 0 / 0.56);
+  --bc-reasoning-track: rgb(255 255 255 / 0.09);
+  --bc-reasoning-dot: rgb(255 255 255 / 0.26);
+  --bc-reasoning-dot-active: rgb(255 255 255 / 0.62);
+  --bc-reasoning-fill: #0d82ff;
+  --bc-reasoning-label: #7cc4ff;
+  --bc-reasoning-max-start: #1258ff;
+  --bc-reasoning-max-mid: #6e59ff;
+  --bc-reasoning-max-end: #b75eff;
+  --bc-reasoning-max-label-start: #6aa2ff;
+  --bc-reasoning-max-label-end: #bd6bff;
+  --bc-reasoning-thumb: #ffffff;
+  --bc-reasoning-thumb-shadow:
+    0 1px 5px rgb(0 0 0 / 0.42), 0 0 0 1px rgb(255 255 255 / 0.16);
+  --bc-reasoning-sparkle: #ffffff;
+  --bc-ring-track: rgb(255 255 255 / 0.18);
+  --bc-ring-fg: rgb(255 255 255 / 0.56);
 
   /* ===== ③ 画布语义 · dark ===== */
   --canvas-bg: #000000;
@@ -429,19 +479,19 @@
   --canvas-selection-fill: rgb(255 255 255 / 0.12);
   --canvas-selection-stroke: #f1f1f1;
   --canvas-node-fill: #181818;
-  --canvas-node-stroke: rgb(255 255 255 / 0.12);
+  --canvas-node-stroke: rgb(255 255 255 / 0.085);
   --canvas-node-active-stroke: #f1f1f1;
   --canvas-node-label: #a3a3a3;
   --canvas-node-text: #ededed;
   --canvas-node-muted: #a3a3a3;
   --canvas-node-placeholder: #737373;
-  --canvas-node-shadow: 0 8px 24px rgb(0 0 0 / 0.34);
+  --canvas-node-shadow: 0 6px 20px rgb(0 0 0 / 0.26);
   --canvas-node-hover-shadow: 0 12px 30px rgb(0 0 0 / 0.46);
   --canvas-panel-fill: rgb(15 15 15 / 0.97);
-  --canvas-panel-stroke: rgb(255 255 255 / 0.1);
-  --canvas-panel-shadow: 0 12px 30px rgb(0 0 0 / 0.6);
+  --canvas-panel-stroke: var(--bc-line);
+  --canvas-panel-shadow: var(--bc-overlay-shadow);
   --canvas-toolbar-fill: rgb(20 20 20 / 0.97);
-  --canvas-toolbar-stroke: rgb(255 255 255 / 0.1);
+  --canvas-toolbar-stroke: var(--bc-line);
   --canvas-toolbar-item: #d4d4d4;
   --canvas-toolbar-item-hover: rgb(255 255 255 / 0.07);
   --canvas-toolbar-active-bg: rgb(255 255 255 / 0.1);
@@ -451,9 +501,8 @@
   --canvas-toolbar-thumb-shadow:
     0 1px 2px rgb(15 23 42 / 0.12), 0 1px 1px rgb(15 23 42 / 0.06);
   --canvas-topbar-cluster-fill: rgb(18 18 18 / 0.55);
-  --canvas-topbar-cluster-border: rgb(237 237 237 / 0.08);
-  --canvas-topbar-cluster-shadow:
-    0 1px 2px rgb(0 0 0 / 0.08), 0 10px 28px rgb(0 0 0 / 0.16);
+  --canvas-topbar-cluster-border: var(--bc-line-subtle);
+  --canvas-topbar-cluster-shadow: var(--bc-shadow-md);
   --canvas-view-switch-active-bg: #ededed;
   --canvas-view-switch-active-fg: #000000;
   --canvas-view-switch-active-shadow: 0 1px 2px rgb(0 0 0 / 0.24);
@@ -583,9 +632,13 @@
   --color-canvas-view-switch-active-fg: var(--canvas-view-switch-active-fg);
 
   --radius-xs: var(--r-xs);
+  --radius-sm: var(--r-sm);
   --radius-md: var(--r-md);
+  --radius-chip: var(--r-chip);
   --radius-lg: var(--r-lg);
+  --radius-xl: var(--r-xl);
   --radius-2xl: var(--r-2xl);
+  --radius-shell: var(--r-shell);
   --radius-full: var(--r-full);
 
   --text-label: var(--fs-label);
@@ -670,6 +723,9 @@
 @utility z-modal {
   z-index: var(--z-modal);
 }
+@utility z-toast {
+  z-index: var(--z-toast);
+}
 
 /* 浮层材质：画布上的浮动面板 / dock 共用一套（模糊 + 半透明 + 1px 描边）。 */
 @utility surface-float {
@@ -685,7 +741,7 @@
   backdrop-filter: blur(var(--canvas-dock-blur)) saturate(140%);
 }
 
-/* 画布顶栏浮簇材质（老 .canvas-topbar-cluster）：半透 dock 表面 + 发丝边 + 双层阴影 + 22px 模糊。 */
+/* 画布顶栏浮簇材质（老 .canvas-topbar-cluster）：半透 dock 表面 + 发丝边 + 柔和阴影 + 22px 模糊。 */
 @utility surface-topbar-cluster {
   background: var(--canvas-topbar-cluster-fill);
   border: 1px solid var(--canvas-topbar-cluster-border);
@@ -766,39 +822,105 @@ body {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+  }
+  .animate-agent-sheen {
+    background-image: none;
+    color: var(--bc-fg-muted);
+    -webkit-text-fill-color: currentColor;
+  }
 }
 
 /* ---------- agent 对话面板动效（对齐老 agent-panel.css 的节奏与名字语义） ---------- */
 @keyframes agent-chat-rise {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translate3d(0, 12px, 0);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes agent-chat-slide-in {
-  from {
+  0% {
     opacity: 0;
-    transform: translateX(8px);
+    transform: translate3d(0, 18px, 0) scale(0.975);
   }
-  to {
+  65% {
     opacity: 1;
-    transform: translateX(0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
-@keyframes agent-caret-blink {
-  0%,
-  49% {
+@keyframes bc-send-btn-pop {
+  0% {
+    transform: scale(0.86);
+  }
+  55% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes bc-agent-sidebar-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(-14px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes bc-agent-stage-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes bc-vt-root-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.992);
+  }
+}
+
+@keyframes bc-vt-root-in {
+  from {
+    opacity: 0;
+  }
+  to {
     opacity: 1;
   }
-  50%,
-  100% {
+}
+
+@keyframes agent-delta-in {
+  from {
     opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }
 
@@ -853,21 +975,63 @@ body {
 }
 
 @utility animate-agent-rise {
-  animation: agent-chat-rise var(--motion-dur-base) var(--motion-ease-out) both;
+  animation: agent-chat-rise 280ms var(--motion-ease-out) both;
 }
 
 @utility animate-agent-slide-in {
-  animation: agent-chat-slide-in var(--motion-dur-base) var(--motion-ease-out)
-    both;
+  animation: agent-chat-slide-in 320ms var(--motion-ease-out) both;
+}
+
+.bc-send-btn[data-sending="true"] {
+  animation: bc-send-btn-pop 280ms var(--motion-ease-out);
+}
+
+.bc-agent-sidebar-enter {
+  animation: bc-agent-sidebar-enter 320ms var(--motion-ease-out) backwards;
+}
+
+.bc-agent-stage-enter {
+  animation: bc-agent-stage-enter 300ms var(--motion-ease-out) 40ms backwards;
+}
+
+.bc-vt-top-nav {
+  view-transition-name: bc-top-nav;
+}
+
+.bc-vt-composer {
+  view-transition-name: bc-agent-composer;
+}
+
+::view-transition-group(bc-top-nav) {
+  animation-duration: 0ms;
+}
+
+::view-transition-group(bc-agent-composer) {
+  animation-duration: 380ms;
+  animation-timing-function: var(--motion-ease-out);
+}
+
+::view-transition-old(bc-agent-composer),
+::view-transition-new(bc-agent-composer) {
+  height: 100%;
+  overflow: clip;
+  border-radius: var(--radius-shell);
+}
+
+::view-transition-old(root) {
+  animation: bc-vt-root-out 180ms var(--motion-ease-out) both;
+}
+
+::view-transition-new(root) {
+  animation: bc-vt-root-in 260ms var(--motion-ease-out) 60ms both;
 }
 
 @utility animate-agent-panel-in {
   animation: agent-panel-in var(--motion-dur-slow) var(--motion-ease-out) both;
 }
 
-@utility animate-agent-caret {
-  animation: agent-caret-blink calc(var(--motion-dur-base) * 5) steps(1, end)
-    infinite;
+@utility animate-agent-delta-in {
+  animation: agent-delta-in 240ms var(--motion-ease-out) both;
 }
 
 @utility animate-agent-breathe {
@@ -879,13 +1043,16 @@ body {
   background-image: linear-gradient(
     90deg,
     var(--bc-fg-muted) 0%,
+    var(--bc-fg-muted) 34%,
     var(--bc-fg) 50%,
+    var(--bc-fg-muted) 66%,
     var(--bc-fg-muted) 100%
   );
-  background-size: 220% 100%;
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: agent-operation-sheen 3.6s linear infinite;
+  animation: agent-operation-sheen 1.9s linear infinite;
 }
 
 @utility animate-agent-progress {
@@ -894,6 +1061,188 @@ body {
 
 @utility animate-agent-ring-spin {
   animation: agent-ring-spin 1.4s linear infinite;
+}
+
+/* Codex 风格模型 / 推理强度气泡选择器：流畅位移、流动蓝紫渐变与星尘闪烁。 */
+@keyframes bc-reasoning-label-pop {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes bc-reasoning-view-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes bc-reasoning-flow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes bc-reasoning-sparkle {
+  0%,
+  100% {
+    opacity: 0.28;
+    transform: translate3d(0, 0, 0) scale(0.75);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(0, -1px, 0) scale(1.18);
+  }
+}
+
+@keyframes bc-reasoning-hint-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -3px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@layer components {
+  .bc-reasoning-popover {
+    background: var(--bc-reasoning-surface);
+    border: 1px solid var(--bc-reasoning-border);
+    box-shadow: var(--bc-reasoning-shadow);
+    border-radius: 16px;
+  }
+
+  .bc-reasoning-popover[data-state="open"] {
+    animation: bc-popup-in 170ms var(--motion-ease-out);
+  }
+
+  .bc-reasoning-label-pop {
+    animation: bc-reasoning-label-pop 180ms var(--motion-ease-out) both;
+  }
+
+  .bc-reasoning-view-in {
+    animation: bc-reasoning-view-in 180ms var(--motion-ease-out) both;
+  }
+
+  .bc-reasoning-hint-in {
+    animation: bc-reasoning-hint-in 200ms var(--motion-ease-out) both;
+  }
+
+  .bc-reasoning-label-accent {
+    color: var(--bc-reasoning-label);
+  }
+
+  .bc-reasoning-label-max {
+    background-image: linear-gradient(
+      90deg,
+      var(--bc-reasoning-max-label-start),
+      var(--bc-reasoning-max-label-end),
+      var(--bc-reasoning-max-label-start)
+    );
+    background-size: 200% 100%;
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+    animation: bc-reasoning-flow 3.6s ease-in-out infinite;
+  }
+
+  .bc-reasoning-track {
+    background: var(--bc-reasoning-track);
+  }
+
+  .bc-reasoning-fill {
+    background: var(--bc-reasoning-fill);
+    transition:
+      width 240ms var(--motion-ease-out),
+      opacity 180ms var(--motion-ease-out);
+  }
+
+  .bc-reasoning-fill[data-dragging="true"] {
+    transition: opacity 160ms var(--motion-ease-out);
+  }
+
+  .bc-reasoning-fill-max {
+    background-image: linear-gradient(
+      90deg,
+      var(--bc-reasoning-max-start),
+      var(--bc-reasoning-max-mid),
+      var(--bc-reasoning-max-end),
+      var(--bc-reasoning-max-mid),
+      var(--bc-reasoning-max-start)
+    );
+    background-size: 240% 100%;
+    animation: bc-reasoning-flow 3.8s ease-in-out infinite;
+  }
+
+  .bc-reasoning-dot {
+    background: var(--bc-reasoning-dot);
+    transition:
+      background-color 200ms var(--motion-ease-out),
+      opacity 200ms var(--motion-ease-out),
+      transform 200ms var(--motion-ease-out);
+  }
+
+  .bc-reasoning-dot[data-active="true"] {
+    background: var(--bc-reasoning-dot-active);
+  }
+
+  .bc-reasoning-sparkle {
+    background: var(--bc-reasoning-sparkle);
+    box-shadow: 0 0 6px var(--bc-reasoning-sparkle);
+    animation: bc-reasoning-sparkle var(--sparkle-dur, 2.2s) ease-in-out infinite;
+    animation-delay: var(--sparkle-delay, 0s);
+  }
+
+  .bc-reasoning-thumb {
+    background: var(--bc-reasoning-thumb);
+    box-shadow: var(--bc-reasoning-thumb-shadow);
+    transition:
+      left 240ms var(--motion-ease-out),
+      scale 160ms var(--motion-ease-out),
+      box-shadow 180ms var(--motion-ease-out);
+  }
+
+  .bc-reasoning-thumb[data-dragging="true"] {
+    transition:
+      scale 120ms var(--motion-ease-out),
+      box-shadow 120ms var(--motion-ease-out);
+    scale: 1.08;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bc-reasoning-popover[data-state="open"],
+  .bc-reasoning-label-pop,
+  .bc-reasoning-view-in,
+  .bc-reasoning-hint-in,
+  .bc-reasoning-label-max,
+  .bc-reasoning-fill-max,
+  .bc-reasoning-sparkle {
+    animation: none;
+  }
+
+  .bc-reasoning-fill,
+  .bc-reasoning-thumb,
+  .bc-reasoning-dot {
+    transition: none;
+  }
 }
 
 /* 消息操作条：hover / focus-within 显现，触屏常显（对齐老 agent-message-actions）。 */
@@ -915,8 +1264,8 @@ body {
 
 /* =============================================================================
    加载态：全屏加载器 / 路由内容区 fallback / 统一信号条（docs §10.1）
-   - 唯一发丝进度规格沿用 index.html 启动壳 .boot-hairline（160×1、1.1s ease-in-out、
-     translateX(-100% → 350%)）；--loader-clock 与 --boot-signal-clock 同为 performance.now()，
+   - 唯一发丝进度规格沿用 index.html 启动壳 .boot-hairline（全宽 2px、2.2s ease-in-out、
+     translateX(-100% → 250%)）；--loader-clock 与 --boot-signal-clock 同为 performance.now()，
      负延迟对齐扫光相位，启动壳切到 app 内 loader 时视觉连续、不出现第二套动画。
    - 入场动画延迟 calc(120ms - var(--loader-elapsed)) + both：400ms 会话窗口内换状态不重播。
    - 降级：prefers-reduced-motion 下停扫光，保留静态满条（与启动壳一致）。
@@ -926,7 +1275,7 @@ body {
     transform: translateX(-100%);
   }
   100% {
-    transform: translateX(350%);
+    transform: translateX(250%);
   }
 }
 
@@ -941,11 +1290,18 @@ body {
   }
 }
 
+.loading-strip {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: var(--loader-z);
+  pointer-events: none;
+}
+
 .loading-signal {
   position: relative;
   display: block;
-  width: 160px;
-  height: 1px;
+  width: 100%;
+  height: 2px;
   overflow: hidden;
   background: color-mix(in srgb, var(--bc-fg) 14%, transparent);
 }
@@ -1017,8 +1373,6 @@ body {
 .route-loading-fallback {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
   background: var(--bc-bg);
   color: var(--bc-fg);
   opacity: 0;
@@ -1036,17 +1390,6 @@ body {
   z-index: var(--loader-z);
 }
 
-.route-loading-fallback-content {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-3);
-  font-size: var(--fs-caption);
-  color: var(--bc-fg-muted);
-  animation: loader-copy-enter 0.56s var(--motion-ease-out)
-    calc(120ms - var(--loader-elapsed, 0ms)) both;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .loading-signal > i,
   .boot-hairline::after {
@@ -1055,8 +1398,7 @@ body {
     width: 100% !important;
   }
 
-  .full-screen-loader-copy,
-  .route-loading-fallback-content {
+  .full-screen-loader-copy {
     animation: none !important;
   }
 }
@@ -1108,6 +1450,172 @@ body {
     border-color: var(--bc-line-subtle);
     background-color: var(--bc-control-surface-disabled);
     box-shadow: none;
+  }
+
+  /* 首屏为标签、筛选栏和半张封面留位。高度不足时按内容自然撑开。 */
+  .bc-home-scroll {
+    --home-nav: 64px;
+    --hero-top: 6rem;
+    --gallery-columns: 1;
+    --canvas-columns: 2;
+    --gallery-tools: 158px;
+    --gallery-width: min(100vw, 1280px);
+    /* 网格两侧各 24px，列间距 16px。灵感封面 16:10，画布 16:9。 */
+    --gallery-preview: calc(((var(--gallery-width) - 32px) / var(--gallery-columns) - 16px) * 5 / 16);
+    --canvas-preview: calc(((var(--gallery-width) - 32px) / var(--canvas-columns) - 16px) * 4.5 / 16);
+    --showcase-space: calc(var(--gallery-tools) + var(--gallery-preview));
+  }
+
+  .bc-home-hero {
+    padding-top: var(--hero-top);
+    min-height: calc(100svh - var(--home-nav) - var(--showcase-space));
+  }
+
+  /* 共用相同的标签起点；画布缩略图较矮，差值留给“浏览全部”操作行。 */
+  .bc-home-scroll [data-recent-canvases] > :first-child {
+    min-height: calc(var(--showcase-space) - 78px - var(--canvas-preview));
+  }
+
+  @media (max-width: 620px) {
+    .bc-home-scroll { --home-nav: 56px; }
+  }
+
+  @media (max-width: 440px) {
+    .bc-home-scroll { --gallery-tools: 196px; }
+  }
+
+  @media (min-width: 640px) {
+    .bc-home-scroll {
+      --hero-top: clamp(9.5rem, 15svh + 2.5rem, 12.5rem);
+      --gallery-columns: 2;
+      --canvas-columns: 3;
+      --gallery-tools: 114px;
+    }
+  }
+
+  @media (min-width: 768px) {
+    .bc-home-scroll { --canvas-columns: 4; }
+  }
+
+  @media (min-width: 1024px) {
+    .bc-home-scroll { --gallery-columns: 3; --canvas-columns: 5; }
+  }
+
+  @media (min-width: 1280px) {
+    .bc-home-scroll { --gallery-columns: 4; }
+  }
+
+  /* 标题周围的留白跟随顶部间距，不随输入框增高而偏移。 */
+  .bc-home-doodles {
+    opacity: var(--bc-home-doodle-opacity);
+    mask-image:
+      radial-gradient(ellipse 64% 52% at 50% 51%, currentColor 48%, transparent 100%),
+      radial-gradient(ellipse 320px 112px at 50% calc(var(--hero-top) + 2rem), transparent 42%, currentColor 100%);
+    mask-composite: intersect;
+  }
+
+  /* 首页主输入框：一圈轮廓，渐变和阴影只落在外壳。 */
+  .bc-bezel-shell {
+    position: relative;
+    border: 1px solid var(--bc-line);
+    border-radius: var(--r-shell);
+    padding: 5px;
+    background: linear-gradient(to bottom, var(--bc-home-prompt-top), var(--bc-home-prompt-bottom)) padding-box;
+    box-shadow: var(--bc-shadow-sm);
+    transition: border-color var(--motion-dur-fast) var(--motion-ease-out);
+  }
+
+  .bc-bezel-shell:hover {
+    border-color: var(--bc-control-border-hover);
+  }
+
+  .bc-bezel-shell:focus-within {
+    border-color: var(--bc-control-border-focus);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bc-bezel-shell {
+      transition: none;
+    }
+  }
+
+  /* 品牌舞台点阵波纹背景：纯 CSS 语义 token，无视频/海报时替代灰块占位。 */
+  .bc-dot-matrix-stage {
+    position: relative;
+    overflow: hidden;
+    background: var(--bc-sunken);
+  }
+
+  .bc-dot-matrix-grid {
+    position: absolute;
+    inset: -20%;
+    background-image: radial-gradient(
+      circle,
+      color-mix(in srgb, var(--bc-fg) 30%, transparent) 1.35px,
+      transparent 1.65px
+    );
+    background-size: 20px 20px;
+    opacity: 0.72;
+    animation: bc-dot-matrix-drift 14s var(--motion-ease-in-out) infinite;
+    will-change: transform, opacity;
+  }
+
+  .bc-dot-matrix-pulse {
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(
+        circle at 30% 35%,
+        color-mix(in srgb, var(--bc-fg) 14%, transparent) 0%,
+        transparent 52%
+      ),
+      radial-gradient(
+        circle at 72% 68%,
+        color-mix(in srgb, var(--bc-fg) 10%, transparent) 0%,
+        transparent 56%
+      );
+    animation: bc-dot-matrix-breathe 8s var(--motion-ease-in-out) infinite;
+    pointer-events: none;
+  }
+
+  .bc-dot-matrix-mask {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(
+      circle at 50% 50%,
+      transparent 28%,
+      color-mix(in srgb, var(--bc-sunken) 88%, transparent) 100%
+    );
+    pointer-events: none;
+  }
+
+  @keyframes bc-dot-matrix-drift {
+    0%,
+    100% {
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+    50% {
+      transform: translate3d(10px, 10px, 0) scale(1.03);
+    }
+  }
+
+  @keyframes bc-dot-matrix-breathe {
+    0%,
+    100% {
+      opacity: 0.45;
+      transform: scale(0.96);
+    }
+    50% {
+      opacity: 0.95;
+      transform: scale(1.08);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bc-dot-matrix-grid,
+    .bc-dot-matrix-pulse {
+      animation: none;
+    }
   }
 
   /* 次要实体键的上下微纹理（老 studio texture），由主题 token 驱动。 */
@@ -1186,11 +1694,93 @@ body {
       var(--bc-sunken);
   }
 
+  /* 工作区主滚动区常驻滚动条槽位，防止短页/长页切换时顶栏与内容左右抖动。 */
+  .app-workspace-scroll {
+    scrollbar-gutter: stable;
+    overflow-x: clip;
+  }
+
   @media (prefers-reduced-motion: no-preference) {
     .bc-popup[data-state="open"],
     .bc-quiet[data-state="open"] {
       animation: bc-popup-in var(--motion-dur-instant) var(--motion-ease-out);
     }
+
+    .bc-dialog-overlay[data-state="open"] {
+      animation: bc-overlay-in var(--motion-dur-base) var(--motion-ease-out) both;
+    }
+
+    .bc-dialog-overlay[data-state="closed"] {
+      animation: bc-overlay-out var(--motion-dur-fast) var(--motion-ease-in-out) forwards;
+    }
+
+    .bc-dialog-content[data-state="open"] {
+      animation: bc-dialog-in var(--motion-dur-base) var(--motion-ease-out) both;
+    }
+
+    .bc-dialog-content[data-state="closed"] {
+      animation: bc-dialog-out var(--motion-dur-fast) var(--motion-ease-in-out) forwards;
+    }
+
+    /* 页面与面板切换：fill-mode 用 backwards，结束后不残留 transform（不破坏 sticky / fixed）。
+       入场仅做淡入与极轻收缩→复位，绝不向下撑高容器引发滚动条闪烁。 */
+    .bc-page-enter {
+      animation: bc-page-enter var(--motion-dur-base) var(--motion-ease-out) backwards;
+    }
+
+    .bc-page-fade {
+      animation: bc-page-fade var(--motion-dur-base) var(--motion-ease-out) backwards;
+    }
+
+    [data-inspiration-card][data-appended] {
+      animation: bc-inspiration-enter 440ms var(--motion-ease-out) backwards;
+    }
+
+    .bc-pane-enter {
+      animation: bc-pane-enter var(--motion-dur-base) var(--motion-ease-out) backwards;
+    }
+  }
+}
+
+@keyframes bc-page-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.996);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes bc-page-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes bc-inspiration-enter {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes bc-pane-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
   }
 }
 
@@ -1200,6 +1790,46 @@ body {
   }
   to {
     opacity: 1;
+  }
+}
+
+@keyframes bc-overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes bc-overlay-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes bc-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes bc-dialog-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.975);
   }
 }
 

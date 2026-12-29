@@ -189,10 +189,17 @@ type CostSource interface {
 // pure functions. There is no option bag and no post-construction injection.
 // Top-up checkout, provider callbacks, reconciliation, affiliate binding and
 // commissions belong to their own capabilities.
+// CreditPolicyStore is the persistence slice for the credit policy document.
+type CreditPolicyStore interface {
+	Load(ctx context.Context) (CreditPolicy, int64, error)
+	Save(ctx context.Context, actor string, policy CreditPolicy, expectedRevision int64) (int64, error)
+}
+
 type Deps struct {
-	Ledger  Ledger
-	Orders  Orders
-	Patrol  Patrol
+	Ledger       Ledger
+	Orders       Orders
+	Patrol       Patrol
+	CreditPolicy CreditPolicyStore
 	Backoff Backoff
 	Shop    Shop
 

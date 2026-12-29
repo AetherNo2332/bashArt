@@ -43,6 +43,7 @@ type CostHint struct {
 
 // Spec is one tool declaration in the assembly catalog.
 type Spec struct {
+	Description  string          `json:"description,omitempty"`
 	Name         Name            `json:"name"`
 	Version      int             `json:"version"`
 	Surfaces     []string        `json:"surfaces,omitempty"`
@@ -56,10 +57,11 @@ type Spec struct {
 
 // RunRef identifies the run and lease a call belongs to.
 type RunRef struct {
-	RunID   string `json:"run_id"`
-	LeaseID string `json:"lease_id"`
-	Surface string `json:"surface"`
-	ScopeID string `json:"scope_id"`
+	RunID     string `json:"run_id"`
+	LeaseID   string `json:"lease_id"`
+	Surface   string `json:"surface"`
+	ScopeType string `json:"scope_type,omitempty"`
+	ScopeID   string `json:"scope_id"`
 }
 
 // PrincipalView is minted by auth and only forwarded by the agent: it is never
@@ -70,13 +72,31 @@ type PrincipalView struct {
 	Roles    []string `json:"roles,omitempty"`
 }
 
+// ApprovalPreview is a side-effect-free, provider-owned description of a write.
+// The platform signs a digest over both the original arguments and this quote.
+type ApprovalPreview struct {
+	Summary               string `json:"summary"`
+	MaxChargeMicrocredits int64  `json:"max_charge_microcredits"`
+}
+
+// ApprovalPreviewer is implemented by providers that must price a write before approval.
+type ApprovalPreviewer interface {
+	PreviewApproval(context.Context, Call) (ApprovalPreview, error)
+}
+
 // Call is one tool invocation. IdemKey is required for write tools.
 type Call struct {
-	Name    Name            `json:"name"`
-	Run     RunRef          `json:"run"`
-	Caller  PrincipalView   `json:"caller"`
-	Args    json.RawMessage `json:"args,omitempty"`
-	IdemKey string          `json:"idem_key,omitempty"`
+	// Supplied by the platform only after checking the approval against a fresh quote.
+	MaxChargeMicrocredits int64           `json:"-"`
+	Name                  Name            `json:"name"`
+	Run                   RunRef          `json:"run"`
+	Caller                PrincipalView   `json:"caller"`
+	Args                  json.RawMessage `json:"args,omitempty"`
+	IdemKey               string          `json:"idem_key,omitempty"`
+	// VersionPin is an optional immutable-version identifier supplied by the
+	// trusted caller envelope (never by model arguments). Providers that read
+	// pinned content require it and must fail closed when it is empty.
+	VersionPin string `json:"version_pin,omitempty"`
 }
 
 // Content is one result fragment: text, json or a media reference.

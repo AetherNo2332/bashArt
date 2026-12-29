@@ -76,7 +76,7 @@ export function Segmented<T extends string = string>({
               'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
               appearance === 'pill'
                 ? 'h-8 rounded-full px-3 font-medium hover:text-fg data-[selected=true]:bg-surface data-[selected=true]:text-fg data-[selected=true]:shadow-xs data-[selected=true]:ring-1 data-[selected=true]:ring-line'
-                : 'h-full rounded-[6px] px-3 hover:bg-control-selected-bg hover:text-control-selected-fg active:bg-control-selected-active data-[selected=true]:bg-control-selected-bg data-[selected=true]:text-control-selected-fg data-[selected=true]:hover:bg-control-selected-hover',
+                : 'h-full rounded-sm px-3 hover:bg-control-selected-bg hover:text-control-selected-fg active:bg-control-selected-active data-[selected=true]:bg-control-selected-bg data-[selected=true]:text-control-selected-fg data-[selected=true]:hover:bg-control-selected-hover',
               'disabled:cursor-not-allowed disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted',
             )}
           >

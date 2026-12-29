@@ -267,10 +267,7 @@ func TestRun_PersistedStorageSystemIsAdoptedWithoutEnvConflict(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal persisted config: %v", err)
 	}
-	db, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
+	db := openSQLiteForTest(t, dsn)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err = db.Exec(`INSERT INTO system_settings (key, value_json, updated_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
 		"storage.system", string(body), "test", now, now)

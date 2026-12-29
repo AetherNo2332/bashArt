@@ -253,7 +253,7 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 	runHandle, err := graph.Task.SubmitControlLease(ctx, principal, taskapi.Submission{
 		Target: taskapi.Target{Kind: "agent", ID: userID}, ConsumerKind: "agent",
 		BusinessRef: "run-2", IdempotencyKey: "agent.run:run-2",
-		Intent: taskapi.Intent{Capability: "agent.run", Operation: "run"},
+		Intent: taskapi.Intent{Capability: "agent.run", Operation: "run", Options: map[string]any{"scope": map[string]any{"type": "home", "id": "self"}}},
 	})
 	if err != nil {
 		t.Fatalf("submit control lease: %v", err)
@@ -283,9 +283,20 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 		t.Fatalf("control lease delivery delivered=%d err=%v sink.calls=%d", delivered, err, sink.calls)
 	}
 	runSnapshot, err := graph.Task.Snapshot(ctx, principal, runHandle.TaskID)
-	if err != nil || runSnapshot.Execution.Status != "succeeded" || !runSnapshot.Execution.Unbilled ||
-		runSnapshot.Billing.OrderID != "" {
-		t.Fatalf("control lease snapshot = %+v err=%v", runSnapshot, err)
+	var frozenControlInput struct {
+		RunID   string `json:"run_id"`
+		Options struct {
+			Scope struct {
+				Type string `json:"type"`
+				ID   string `json:"id"`
+			} `json:"scope"`
+		} `json:"options"`
+	}
+	inputErr := json.Unmarshal([]byte(runSnapshot.InputJSON), &frozenControlInput)
+	if err != nil || inputErr != nil || runSnapshot.Execution.Status != "succeeded" || !runSnapshot.Execution.Unbilled ||
+		runSnapshot.Billing.OrderID != "" || frozenControlInput.RunID != "run-2" ||
+		frozenControlInput.Options.Scope.Type != "home" || frozenControlInput.Options.Scope.ID != "self" {
+		t.Fatalf("control lease snapshot = %+v inputErr=%v err=%v", runSnapshot, inputErr, err)
 	}
 	// The paid path must refuse an unbilled plan and the control path must
 	// refuse a priced plan: zero price never masquerades as a reservation.

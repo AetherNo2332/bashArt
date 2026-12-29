@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,14 +19,15 @@ import (
 	"bashart/backend/capability/billing"
 	billingapi "bashart/backend/capability/billing/api"
 	channeladminapi "bashart/backend/capability/channeladmin/api"
+	generationapi "bashart/backend/capability/generation/api"
 	identityapi "bashart/backend/capability/identity/api"
 	identitysession "bashart/backend/capability/identity/session"
+	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
 	policysettingsapi "bashart/backend/capability/policysettings/api"
 	providerapi "bashart/backend/capability/provider/api"
 	"bashart/backend/capability/task"
 	taskapi "bashart/backend/capability/task/api"
 	"bashart/backend/foundation/errclass"
-	"bashart/backend/foundation/identity"
 	"bashart/backend/foundation/outbound"
 	"bashart/backend/foundation/tx"
 	workbenchapi "bashart/backend/modules/workbench/api"
@@ -44,6 +46,16 @@ func (s auditSink) Record(ctx context.Context, actor, action, targetType, target
 		return errclassInternal("assembly.audit", "audit recorder is not wired")
 	}
 	return s.recorder.Append(ctx, auditapi.Entry{
+		ActorUserID: actor, Action: action, TargetType: targetType, TargetID: targetID,
+		Summary: summary, Metadata: metadata,
+	})
+}
+
+func (s auditSink) RecordTx(ctx context.Context, txn tx.Tx, actor, action, targetType, targetID, summary string, metadata map[string]string) error {
+	if s.recorder == nil {
+		return errclassInternal("assembly.audit", "audit recorder is not wired")
+	}
+	return s.recorder.AppendTx(ctx, txn, auditapi.Entry{
 		ActorUserID: actor, Action: action, TargetType: targetType, TargetID: targetID,
 		Summary: summary, Metadata: metadata,
 	})
@@ -348,9 +360,13 @@ func (a *workbenchTasksAdapter) Submit(ctx context.Context, principal workbencha
 	for _, ref := range request.References {
 		refs = append(refs, taskapi.Reference{ResourceID: ref.ResourceID, Kind: ref.Kind, Role: ref.Role, SlotKey: ref.SlotKey})
 	}
+	application := strings.TrimSpace(request.Application)
+	if application == "" {
+		application = "workbench"
+	}
 	handle, err := a.tasks.SubmitForPrincipal(ctx, taskPrincipalFromWorkbench(principal), taskapi.Submission{
 		Target:       taskapi.Target{Kind: "workbench", ID: principal.UserID},
-		ConsumerKind: "workbench", WorkbenchKind: request.Kind, Application: "workbench",
+		ConsumerKind: "workbench", WorkbenchKind: request.Kind, Application: application,
 		BusinessRef: request.Metadata["batch_id"], IdempotencyKey: request.IdempotencyKey,
 		ClientID: request.ClientID, OperationID: request.OperationID, Metadata: request.Metadata,
 		Intent: taskapi.Intent{Capability: request.Kind, Operation: request.Operation,
@@ -373,9 +389,91 @@ func (a *workbenchTasksAdapter) Snapshot(ctx context.Context, principal workbenc
 	if err != nil {
 		return workbenchapi.TaskView{}, fmt.Errorf("%w: snapshot encode failed", workbenchapi.ErrUnavailable)
 	}
-	return workbenchapi.TaskView{TaskID: snapshot.ID, Status: snapshot.Execution.Status,
+	return workbenchapi.TaskView{TaskID: snapshot.ID, UserID: snapshot.UserID, Application: snapshot.Application, Status: snapshot.Execution.Status,
 		Stage: snapshot.Execution.Stage, Progress: snapshot.Execution.Progress,
 		BillingStatus: snapshot.Billing.Status, Snapshot: encoded}, nil
+}
+
+func (a *workbenchTasksAdapter) Quote(ctx context.Context, principal workbenchapi.Principal, request workbenchapi.TaskRequest) (workbenchapi.AgentQuote, error) {
+	options := make(map[string]any, len(request.Parameters)+2)
+	for key, value := range request.Parameters {
+		options[key] = value
+	}
+	quote, err := a.tasks.QuoteTask(ctx, taskPrincipalFromWorkbench(principal),
+		taskapi.Target{Kind: "workbench", ID: principal.UserID}, taskapi.Intent{
+			Capability: request.Kind, Operation: request.Operation, Model: request.Model, Prompt: request.Prompt,
+			Width: request.Width, Height: request.Height, Resolution: request.Resolution, Options: options,
+		})
+	if err != nil {
+		return workbenchapi.AgentQuote{}, mapTaskToWorkbenchError(err)
+	}
+	return workbenchapi.AgentQuote{AmountMicrocredits: quote.AmountMicrocredits}, nil
+}
+
+type workbenchAgentModelDirectory struct{ logical logicalmodelapi.Directory }
+
+func (d workbenchAgentModelDirectory) Models(ctx context.Context, kind string) ([]workbenchapi.AgentModel, error) {
+	models, err := d.logical.Models(ctx, false)
+	if err != nil {
+		return nil, fmt.Errorf("%w: logical model list: %v", workbenchapi.ErrUnavailable, err)
+	}
+	result := make([]workbenchapi.AgentModel, 0, len(models))
+	for _, model := range models {
+		if !model.Enabled || model.Capability != kind || model.ActiveRevisionID == "" {
+			continue
+		}
+		revision, err := d.logical.Revision(ctx, model.ActiveRevisionID)
+		if err != nil {
+			return nil, fmt.Errorf("%w: active model profile unavailable", workbenchapi.ErrUnavailable)
+		}
+		var profile generationapi.CapabilitySpec
+		if err := json.Unmarshal(revision.CapabilitySpec, &profile); err != nil || profile.Capability != kind {
+			continue
+		}
+		if !slices.Contains(profile.Operations, "text_to_"+kind) || len(profile.Resolutions) == 0 {
+			continue
+		}
+		needsReference := false
+		for _, input := range profile.Inputs {
+			if input.Min > 0 {
+				needsReference = true
+				break
+			}
+		}
+		if needsReference {
+			continue
+		}
+		item := workbenchapi.AgentModel{Code: model.Code}
+		if !strings.EqualFold(model.Name, model.Code) {
+			item.Name = model.Name
+		}
+		for _, resolution := range profile.Resolutions {
+			item.Resolutions = append(item.Resolutions, resolution.Name)
+		}
+		if kind == "video" {
+			seconds, ok := profile.Options["videoSeconds"]
+			if !ok {
+				continue
+			}
+			item.Seconds = &workbenchapi.AgentSeconds{Min: seconds.Min, Max: seconds.Max, Step: seconds.Step}
+			if len(seconds.Values) > 0 {
+				item.Seconds = &workbenchapi.AgentSeconds{}
+				for _, v := range seconds.Values {
+					n, err := strconv.Atoi(fmt.Sprint(v))
+					if err == nil && n > 0 {
+						item.Seconds.Values = append(item.Seconds.Values, n)
+					}
+				}
+				if len(item.Seconds.Values) == 0 {
+					continue
+				}
+			} else if seconds.Step != nil && *seconds.Step == 1 && seconds.Min != nil && math.Trunc(*seconds.Min) == *seconds.Min {
+				item.Seconds.Step = nil
+			}
+		}
+		result = append(result, item)
+	}
+	return result, nil
 }
 
 func mapTaskToWorkbenchError(err error) error {
@@ -511,35 +609,15 @@ func workbenchPrincipalResolver(auth interface {
 }
 
 func workbenchPrincipalFromIdentity(p identityapi.Principal) workbenchapi.Principal {
-	capabilities := make([]string, 0, len(p.Capabilities))
-	for _, capability := range p.Capabilities {
-		capabilities = append(capabilities, string(capability))
-	}
-	return workbenchapi.Principal{UserID: p.UserID, SessionID: p.SessionID, OwnerKind: p.OwnerKind,
-		Actor: p.Actor, Role: p.Role, Status: p.Status, Capabilities: capabilities,
-		IssuedAt: p.IssuedAt, ExpiresAt: p.ExpiresAt}
+	return p
 }
 
 func identityPrincipalFromWorkbench(p workbenchapi.Principal) identityapi.Principal {
-	out := identityapi.Principal{UserID: p.UserID, SessionID: p.SessionID, OwnerKind: p.OwnerKind,
-		Actor: p.Actor, Role: p.Role, Status: p.Status, IssuedAt: p.IssuedAt, ExpiresAt: p.ExpiresAt}
-	for _, capability := range p.Capabilities {
-		out.Capabilities = append(out.Capabilities, identityapi.Capability(capability))
-	}
-	return out
+	return p
 }
 
-// taskapi.Principal is foundation/identity.Principal; workbenchapi.Principal
-// keeps its own []string copy until H-EXCL-09 is lifted, so only the
-// capability list is re-encoded here.
 func taskPrincipalFromWorkbench(p workbenchapi.Principal) taskapi.Principal {
-	out := taskapi.Principal{UserID: p.UserID, SessionID: p.SessionID, OwnerKind: p.OwnerKind,
-		Actor: p.Actor, Role: p.Role, Status: p.Status,
-		IssuedAt: p.IssuedAt, ExpiresAt: p.ExpiresAt}
-	for _, capability := range p.Capabilities {
-		out.Capabilities = append(out.Capabilities, identity.Capability(capability))
-	}
-	return out
+	return p
 }
 
 // taskapi.Principal and identityapi.Principal are the same type alias

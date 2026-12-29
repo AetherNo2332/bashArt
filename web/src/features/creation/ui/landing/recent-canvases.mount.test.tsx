@@ -87,7 +87,7 @@ describe('首页最近访问画布区', () => {
     }
   })
 
-  test('加载中：同尺寸骨架 6 张，无假标题/节点/时间；完成后按 updatedAt 降序且可打开与查看全部', async () => {
+  test('加载中：同尺寸骨架 5 张，无假标题/节点/时间；完成后按 updatedAt 降序且可打开与查看全部', async () => {
     const { act, createElement } = await import('react')
     const { RecentCanvases } = await import('./recent-canvases')
     let resolveList!: (value: CanvasSummary[]) => void
@@ -108,7 +108,7 @@ describe('首页最近访问画布区', () => {
     try {
       const loading = view.host.querySelector('[data-recent-canvases-loading]')
       expect(loading?.getAttribute('aria-busy')).toBe('true')
-      expect(loading?.querySelectorAll('.aspect-video').length).toBe(6)
+      expect(loading?.querySelectorAll('.aspect-video').length).toBe(5)
       expect(loading?.textContent?.includes('Canvas ')).toBe(false)
 
       await act(async () => {

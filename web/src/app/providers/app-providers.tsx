@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { createBrowserDevicePorts } from '@/foundation/device/browser-device'
 import { DeviceProvider } from '@/shared/device/device-context'
 import { TooltipProvider } from '@/shared/ui/tooltip'
+import { ToastProvider } from '@/shared/ui/toast'
 import { CanvasSessionProvider } from './canvas-session'
 import { IdentitySessionProvider } from './identity-session'
 import { PublicSettingsProvider } from './public-settings-provider'
@@ -32,13 +33,15 @@ export function AppProviders({ children }: { children: ReactNode }) {
         <LazyMotion features={domAnimation} strict>
           <DeviceProvider ports={browserDevicePorts}>
             <TooltipProvider>
-              <QueryClientProvider client={queryClient}>
-                <IdentitySessionProvider>
-                  <PublicSettingsProvider>
-                    <CanvasSessionProvider>{children}</CanvasSessionProvider>
-                  </PublicSettingsProvider>
-                </IdentitySessionProvider>
-              </QueryClientProvider>
+              <ToastProvider>
+                <QueryClientProvider client={queryClient}>
+                  <IdentitySessionProvider>
+                    <PublicSettingsProvider>
+                      <CanvasSessionProvider>{children}</CanvasSessionProvider>
+                    </PublicSettingsProvider>
+                  </IdentitySessionProvider>
+                </QueryClientProvider>
+              </ToastProvider>
             </TooltipProvider>
           </DeviceProvider>
         </LazyMotion>

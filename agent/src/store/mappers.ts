@@ -64,7 +64,7 @@ export function mapQueue(row: Row): Queue {
   };
 }
 
-export const MESSAGE_COLUMNS = `id, session_id, user_id, text, selections_json, model_id, skill_ids_json,
+export const MESSAGE_COLUMNS = `id, session_id, user_id, text, selections_json, model_id, reasoning_level, skill_ids_json, skill_versions_json,
   budget_microcredits, status, mode, revision, promoted, created_at, updated_at,
   claimed_at, completed_at, withdrawn_at`;
 
@@ -76,7 +76,9 @@ export function mapMessage(row: Row): Message {
     text: toText(row['text']),
     selectionsJson: toText(row['selections_json']),
     modelId: toText(row['model_id']),
+    reasoningLevel: toText(row['reasoning_level']),
     skillIdsJson: toText(row['skill_ids_json']),
+    skillVersionsJson: toText(row['skill_versions_json']),
     budgetMicrocredits: toInt(row['budget_microcredits']),
     status: toText(row['status']),
     mode: toText(row['mode']),
@@ -91,7 +93,7 @@ export function mapMessage(row: Row): Message {
 }
 
 export const RUN_COLUMNS = `id, session_id, user_id, scope_type, scope_id, message_id, status, model,
-  skill_ids_json, budget_microcredits, definition_id, definition_version, latest_seq, event_count,
+  skill_ids_json, skill_versions_json, budget_microcredits, definition_id, definition_version, latest_seq, event_count,
   confirmed_seq, cleanup_pending, error_code, error_message, error_retryable, created_at, updated_at,
   started_at, completed_at,
   control_task_id, control_lease_id, control_worker_id, control_fence, control_epoch,
@@ -124,6 +126,7 @@ export function mapRun(row: Row): Run {
     status: toText(row['status']) as RunStatus,
     model: toText(row['model']),
     skillIdsJson: toText(row['skill_ids_json']),
+    skillVersionsJson: toText(row['skill_versions_json']),
     budgetMicrocredits: toInt(row['budget_microcredits']),
     definitionId: toText(row['definition_id']),
     definitionVersion: toInt(row['definition_version']),

@@ -65,6 +65,10 @@ import (
 	"bashart/backend/foundation/tx"
 )
 
+// KeyCreditPolicy is the billing-owned policysettings key storing the
+// CreditPolicy JSON document.
+const KeyCreditPolicy = "billing.credit_policy"
+
 // BillingReviewStaleAfter is the default age at which an in-flight order shows
 // up on the operations patrol. It is an alarm clock, not a refund rule.
 const BillingReviewStaleAfter = 15 * time.Minute
@@ -1281,4 +1285,59 @@ type BillingAdminOverviewReader interface {
 	// balance. Reserved credits are excluded; an empty account table yields
 	// zero.
 	TotalAvailableMicrocredits(ctx context.Context) (int64, error)
+}
+
+// CreditPolicy is the administrator-configurable credit issuance policy
+// document. SignupBonusMicrocredits and CheckinBonusMicrocredits default to 0
+// so no bonus credits are minted until explicitly configured. Enabled defaults
+// to true when evaluating the policy; DailyCheckinEnabled defaults to false.
+type CreditPolicy struct {
+	SignupBonusMicrocredits  int64 `json:"signup_bonus_microcredits"`
+	CheckinBonusMicrocredits int64 `json:"checkin_bonus_microcredits"`
+	Enabled                  bool  `json:"enabled"`
+	DailyCheckinEnabled      bool  `json:"daily_checkin_enabled"`
+}
+
+// CreditPolicyManager owns the administrator read/write path for the credit
+// policy document. Reads return the policy plus its revision; writes are CAS
+// against expectedRevision and reject negative bonus amounts with
+// ErrInvalidRequest.
+type CreditPolicyManager interface {
+	CreditPolicy(ctx context.Context) (CreditPolicy, int64, error)
+	SaveCreditPolicy(ctx context.Context, actorUserID string, policy CreditPolicy, expectedRevision int64) (int64, error)
+	ResetCreditPolicy(ctx context.Context, actorUserID string, expectedRevision int64) (int64, error)
+}
+
+// PrepareRetryRequest re-arms an in-flight billing order (reserved or running)
+// for a task retry without placing a second hold or writing a ledger row.
+//
+// Only reserved and running orders keep an intact hold that can be re-armed in
+// place; settled, uncertain and refunded orders are refused with
+// ErrRetryNotAllowed (uncertain orders must be resolved by an operator first,
+// and settled or refunded orders require a new reserve order).
+//
+// IdempotencyKey is required and identifies this retry request. Because
+// billing_orders has no retry-log table and PrepareRetry moves no ledger entry,
+// durable deduplication of IdempotencyKey belongs to the caller's Then
+// callback (for example task_retry_requests written through the same tx.Tx).
+//
+// Now overrides the refreshed updated_at timestamp on the order; the zero time
+// uses the capability's injected clock.
+//
+// Then, when non-nil, runs last inside the billing store's atomic transaction
+// after the conditional order lock/update; returning a non-nil error rolls
+// back the updated_at touch and every write the callback made.
+type PrepareRetryRequest struct {
+	OrderID        string
+	IdempotencyKey string
+	Now            time.Time
+	Then           func(tx.Tx) error
+}
+
+// RetryPreparer is the narrow billing contract used by task retry flows to
+// verify an intact hold and run the task's retry transition inside one store
+// transaction. It is kept separate from OrderManager so existing OrderManager
+// consumers and fakes stay unchanged.
+type RetryPreparer interface {
+	PrepareRetry(ctx context.Context, req PrepareRetryRequest) (Order, error)
 }

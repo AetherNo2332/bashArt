@@ -9,6 +9,7 @@
  * Routes (identical methods/paths/statuses/bodies to the retired Go handler):
  *   POST   /agent/conversations/messages
  *   GET    /agent/sessions/{sid}/queue
+ *   GET    /agent/sessions/{sid}/events              (SSE: queue + active-run state)
  *   POST   /agent/sessions/{sid}/queue
  *   PATCH  /agent/sessions/{sid}/queue
  *   PATCH  /agent/sessions/{sid}/messages/{mid}
@@ -56,7 +57,7 @@ import {
 } from './dto.js';
 import { httpStatusForError } from './errors.js';
 import { createManagementService, ManagementService } from './service.js';
-import { parseAfterCursor, streamRunEvents } from './sse.js';
+import { parseAfterCursor, streamRunEvents, streamSessionEvents, type SessionEventsHub } from './sse.js';
 import {
   MAX_LARGE_BODY_BYTES,
   MAX_SMALL_BODY_BYTES,
@@ -83,6 +84,7 @@ export type RouteMatch =
   | { kind: 'getRun'; runId: string }
   | { kind: 'listSessionRuns'; sessionId: string }
   | { kind: 'getQueue'; sessionId: string }
+  | { kind: 'sessionEvents'; sessionId: string }
   | { kind: 'updateQueue'; sessionId: string }
   | { kind: 'editMessage'; sessionId: string; messageId: string }
   | { kind: 'withdrawMessage'; sessionId: string; messageId: string }
@@ -140,6 +142,10 @@ function matchSessionRoutes(method: string, rest: string): RouteMatch {
   if (parts.length === 2 && parts[1] === 'queue') {
     if (method === 'GET') return { kind: 'getQueue', sessionId };
     if (method === 'POST' || method === 'PATCH') return { kind: 'updateQueue', sessionId };
+    return { kind: 'methodNotAllowed' };
+  }
+  if (parts.length === 2 && parts[1] === 'events') {
+    if (method === 'GET') return { kind: 'sessionEvents', sessionId };
     return { kind: 'methodNotAllowed' };
   }
   if (parts.length === 2 && parts[1] === 'archive' && method === 'POST') {
@@ -267,6 +273,7 @@ interface SendWire {
   text: string;
   selections: JsonSelection[];
   modelId: string;
+  reasoningLevel: string;
   skillIds: string[];
   budgetMicrocredits: number;
   queueMode: string;
@@ -275,6 +282,7 @@ interface SendWire {
 interface HandlerContext {
   service: ManagementService;
   config: ResolvedManagementConfig;
+  sessionEvents?: SessionEventsHub;
 }
 
 function parseJsonBody<T>(body: BodyReadResult, parse: (text: string) => T): T | 'invalid_json' {
@@ -298,6 +306,7 @@ async function handleSend(ctx: HandlerContext, req: IncomingMessage, res: Server
       text: readStringField(obj, 'text'),
       selections: readSelectionsField(obj, 'selections'),
       modelId: readStringField(obj, 'model_id'),
+      reasoningLevel: readStringField(obj, 'reasoning_level'),
       skillIds: readStringArrayField(obj, 'skill_ids'),
       budgetMicrocredits: readOptionalInt64Field(obj, 'budget_microcredits') ?? 0,
       queueMode: readStringField(obj, 'queue_mode'),
@@ -319,6 +328,7 @@ async function handleSend(ctx: HandlerContext, req: IncomingMessage, res: Server
       text: wire.text,
       selections: wire.selections,
       modelId: wire.modelId,
+      reasoningLevel: wire.reasoningLevel,
       skillIds: wire.skillIds,
       budgetMicrocredits: wire.budgetMicrocredits,
       queueMode: wire.queueMode,
@@ -844,6 +854,39 @@ async function handleStreamRunEvents(
   });
 }
 
+async function handleSessionEvents(
+  ctx: HandlerContext,
+  req: IncomingMessage,
+  res: ServerResponse,
+  auth: GatewayAuth,
+  sessionId: string,
+): Promise<void> {
+  let initialState;
+  try {
+    initialState = await ctx.service.sessionEventsState(auth.userId, sessionId);
+  } catch (error) {
+    // Same owner-scoped fail-closed read as GET .../queue: foreign, missing,
+    // deleted or purged sessions are all an indistinguishable 404 before any
+    // SSE header is committed.
+    const notFound = error instanceof AgentStoreError && error.code === 'not_found';
+    writePublicError(res, httpStatusForError(error), notFound ? 'session_not_found' : 'session_events_failed');
+    return;
+  }
+  const service = ctx.service;
+  await streamSessionEvents({
+    port: { readState: (ownerUserId, id) => service.sessionEventsState(ownerUserId, id) },
+    ownerUserId: auth.userId,
+    sessionId,
+    initialState,
+    req,
+    res,
+    now: ctx.config.now,
+    ...(ctx.sessionEvents ? { events: ctx.sessionEvents } : {}),
+    heartbeatMs: ctx.config.sessionEventsHeartbeatMs,
+    fallbackPollMs: ctx.config.sessionEventsFallbackPollMs,
+  });
+}
+
 async function handleInternalApproval(
   ctx: HandlerContext,
   res: ServerResponse,
@@ -970,6 +1013,9 @@ async function route(
     case 'getQueue':
       await handleGetQueue(ctx, res, auth, matched.sessionId);
       return;
+    case 'sessionEvents':
+      await handleSessionEvents(ctx, req, res, auth, matched.sessionId);
+      return;
     case 'updateQueue':
       await handleUpdateQueue(ctx, req, res, auth, matched.sessionId);
       return;
@@ -1012,8 +1058,17 @@ export function createManagementHandler(options: ManagementHandlerOptions): Mana
   if (!options || typeof options !== 'object') throw new Error('management: options are required');
   validateStore(options.store);
   const config = resolveManagementConfig(options.config);
-  const service = createManagementService({ store: options.store, config, ...(options.platform ? { platform: options.platform } : {}) });
-  const ctx: HandlerContext = { service, config };
+  const service = createManagementService({
+    store: options.store,
+    config,
+    ...(options.platform ? { platform: options.platform } : {}),
+    ...(options.sessionEvents ? { sessionEvents: options.sessionEvents } : {}),
+  });
+  const ctx: HandlerContext = {
+    service,
+    config,
+    ...(options.sessionEvents ? { sessionEvents: options.sessionEvents } : {}),
+  };
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     // Early auth/decode errors answer before the request body is consumed.
     // Drain any remaining body once the response is finished so a keep-alive

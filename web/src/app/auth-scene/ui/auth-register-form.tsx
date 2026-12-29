@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type FormEvent } from 'react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
@@ -35,33 +35,37 @@ export interface AuthRegisterFormProps {
 }
 
 /**
- * 独立注册表单：username + 密码 + 确认密码 + 邮箱 + 邮箱验证码（后两项按策略显隐）。
- * 不渲染登录方式 Segmented；验证码用途固定 `verify_email`，6 位数字。
- * 首账号（`settings.firstUser`）走提示分支并免邮箱验证码；协议未勾不可提交。
+ * 极简注册表单（OpenCode 韵律）：
+ * 推广码默认收起（若 URL `?ref=` 已带入则自动展开）；第三方分隔线仅在有真实 provider 时渲染。
  */
 export function AuthRegisterForm({ ports, settings, nextPath, onSuccess, onNavigate }: AuthRegisterFormProps) {
   const t = useT()
   const requirements = registrationRequirements(settings)
   const countdown = useVerificationCountdown()
 
+  const [initialRef] = useState(() => readReferralCode())
   const [account, setAccount] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [email, setEmail] = useState('')
   const [code, setCode] = useState('')
-  const [referralCode, setReferralCode] = useState(() => readReferralCode())
+  const [referralCode, setReferralCode] = useState(initialRef)
+  const [showReferral, setShowReferral] = useState(() => initialRef.trim().length > 0)
   const [agreementAccepted, setAgreementAccepted] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [failure, setFailure] = useState<AuthFailure | null>(null)
   const [agreementOpen, setAgreementOpen] = useState(false)
 
+  const hasOAuth = settings.oidcProviders.length > 0 || settings.linuxDoEnabled
   const emailRequired = requirements.email
-  // 首账号免邮箱验证码；其余策略开启时才要求填写。
   const codeRequired = requirements.verificationCode && !settings.firstUser
   const blocked =
     countdown.remaining > 0 || !agreementAccepted || (codeRequired && !isVerificationCodeValid(code))
 
   const noticeScenario: AuthNoticeScenario | null = failure ? scenarioForFailure(failure.kind) : null
+  const formDisabled = !settings.available
+  const sendDisabled = formDisabled || email.trim().length === 0 || countdown.active
+  const agreementTitle = settings.agreementTitle || t('auth.agreement.defaultTitle')
 
   const sendCode = () => {
     const target = email.trim()
@@ -87,8 +91,8 @@ export function AuthRegisterForm({ ports, settings, nextPath, onSuccess, onNavig
       .catch((err: AuthFailure) => setFailure(err))
   }
 
-  const submitRegister = () => {
-    if (submitting || blocked) return
+  const submit = () => {
+    if (submitting || blocked || formDisabled) return
 
     if (account.trim().length === 0) {
       setFailure({ kind: 'registrationInvalid', detail: t('auth.validation.accountRequired') })
@@ -135,11 +139,13 @@ export function AuthRegisterForm({ ports, settings, nextPath, onSuccess, onNavig
       .finally(() => setSubmitting(false))
   }
 
-  const formDisabled = !settings.available
-  const sendDisabled = formDisabled || email.trim().length === 0 || countdown.active
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    submit()
+  }
 
   return (
-    <div className="flex flex-col gap-4">
+    <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
       {noticeScenario ? (
         <AuthNotice
           tone={noticeToneFor(noticeScenario)}
@@ -148,179 +154,203 @@ export function AuthRegisterForm({ ports, settings, nextPath, onSuccess, onNavig
         />
       ) : null}
 
-      <div className="flex flex-col gap-1.5">
-        <label htmlFor="auth-register-account" className="text-ui text-fg">
-          {t('auth.login.accountLabel')}
-        </label>
-        <Input
-          id="auth-register-account"
-          value={account}
-          disabled={formDisabled}
-          onChange={(event) => setAccount(event.target.value)}
-          placeholder={t('auth.login.accountPlaceholder')}
-          autoComplete="username"
-        />
-      </div>
-
-      <div className="flex flex-col gap-1.5">
-        <label htmlFor="auth-register-password" className="text-ui text-fg">
-          {t('auth.login.passwordLabel')}
-        </label>
-        <Input
-          id="auth-register-password"
-          type="password"
-          value={password}
-          disabled={formDisabled}
-          onChange={(event) => setPassword(event.target.value)}
-          placeholder={t('auth.login.passwordPlaceholder')}
-          autoComplete="new-password"
-        />
-      </div>
-
-      <div className="flex flex-col gap-1.5">
-        <label htmlFor="auth-register-confirm" className="text-ui text-fg">
-          {t('auth.register.confirmPasswordLabel')}
-        </label>
-        <Input
-          id="auth-register-confirm"
-          type="password"
-          value={confirmPassword}
-          disabled={formDisabled}
-          onChange={(event) => setConfirmPassword(event.target.value)}
-          placeholder={t('auth.register.confirmPasswordPlaceholder')}
-          autoComplete="new-password"
-        />
-      </div>
-
-      {emailRequired || requirements.verificationCode ? (
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="auth-register-email" className="text-ui text-fg">
-            {t('auth.register.emailLabel')}
-          </label>
-          <Input
-            id="auth-register-email"
-            type="email"
-            value={email}
-            disabled={formDisabled}
-            onChange={(event) => setEmail(event.target.value)}
-            placeholder={t('auth.register.emailPlaceholder')}
-            autoComplete="email"
-          />
-        </div>
-      ) : null}
-
-      {requirements.verificationCode ? (
-        <div className="flex items-stretch gap-2">
-          <Input
-            value={code}
-            disabled={formDisabled}
-            onChange={(event) => setCode(event.target.value)}
-            placeholder={t('auth.login.verificationCodePlaceholder')}
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            aria-label={t('auth.login.verificationCodeLabel')}
-          />
-          <Button type="button" variant="outline" size="md" disabled={sendDisabled} onClick={sendCode}>
-            {countdown.active
-              ? t('auth.login.codeCountdown', { seconds: countdown.remaining })
-              : t('auth.login.sendCode')}
-          </Button>
-        </div>
-      ) : null}
-
-      <div className="flex flex-col gap-1.5">
-        <label htmlFor="auth-register-referral" className="text-ui text-fg">
-          {t('auth.login.referralLabel')}
-        </label>
-        <Input
-          id="auth-register-referral"
-          value={referralCode}
-          disabled={formDisabled}
-          onChange={(event) => setReferralCode(event.target.value)}
-          placeholder={t('auth.login.referralPlaceholder')}
-          autoComplete="off"
-        />
-      </div>
-
-      <label className="flex items-start gap-2 text-ui text-fg">
-        <input
-          type="checkbox"
-          checked={agreementAccepted}
-          disabled={formDisabled}
-          onChange={(event) => setAgreementAccepted(event.target.checked)}
-          className="mt-1 size-4"
-        />
-        <span>
-          {t('auth.login.agreementPrefix')}
-          <button
-            type="button"
-            onClick={() => setAgreementOpen(true)}
-            className="font-medium text-fg underline-offset-2 hover:underline"
-          >
-            {settings.agreementTitle || t('auth.agreement.defaultTitle')}
-          </button>
-        </span>
-      </label>
-
-      <Button
-        type="button"
-        variant="default"
-        size="lg"
-        disabled={formDisabled || submitting || blocked}
-        onClick={submitRegister}
-      >
-        {submitting ? t('auth.login.submitting') : t('auth.register.submit')}
-      </Button>
-
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center gap-3">
-          <span className="h-px flex-1 bg-line-subtle" />
-          <span className="text-caption text-muted">{t('auth.login.thirdPartyDivider')}</span>
-          <span className="h-px flex-1 bg-line-subtle" />
-        </div>
-        <div className="grid grid-cols-2 gap-2">
+      {hasOAuth ? (
+        <div className="flex flex-col gap-2.5">
           {settings.oidcProviders.map((provider) => (
             <Button
               key={provider.id}
               type="button"
               variant="outline"
-              size="md"
+              size="lg"
               disabled={formDisabled}
               onClick={() => beginOAuthFlow(provider.id)}
+              className="h-10 w-full justify-center rounded-lg border-line bg-surface text-ui font-medium text-fg shadow-none hover:border-line-strong hover:bg-surface-hover"
             >
-              {provider.label}
+              {t('auth.login.oauthContinue', { provider: provider.label })}
             </Button>
           ))}
           {settings.linuxDoEnabled ? (
             <Button
               type="button"
               variant="outline"
-              size="md"
+              size="lg"
               disabled={formDisabled}
               onClick={() => beginOAuthFlow('linuxdo')}
+              className="h-10 w-full justify-center rounded-lg border-line bg-surface text-ui font-medium text-fg shadow-none hover:border-line-strong hover:bg-surface-hover"
             >
-              {t('auth.login.linuxDoProvider')}
+              {t('auth.login.oauthContinue', { provider: 'Linux.do' })}
             </Button>
           ) : null}
+          <div className="my-1 flex items-center gap-3">
+            <span className="h-px flex-1 bg-line-subtle" />
+            <span className="text-caption text-faint">{t('auth.login.orDivider')}</span>
+            <span className="h-px flex-1 bg-line-subtle" />
+          </div>
         </div>
+      ) : null}
+
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="auth-register-account" className="text-caption font-medium text-muted">
+            {t('auth.login.accountLabel')}
+          </label>
+          <Input
+            id="auth-register-account"
+            value={account}
+            disabled={formDisabled}
+            onChange={(event) => setAccount(event.target.value)}
+            placeholder={t('auth.login.accountPlaceholder')}
+            autoComplete="username"
+            className="h-10 rounded-lg bg-surface hover:bg-surface-hover focus:bg-raised"
+          />
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="auth-register-password" className="text-caption font-medium text-muted">
+            {t('auth.login.passwordLabel')}
+          </label>
+          <Input
+            id="auth-register-password"
+            type="password"
+            value={password}
+            disabled={formDisabled}
+            onChange={(event) => setPassword(event.target.value)}
+            placeholder={t('auth.login.passwordPlaceholder')}
+            autoComplete="new-password"
+            className="h-10 rounded-lg bg-surface hover:bg-surface-hover focus:bg-raised"
+          />
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="auth-register-confirm" className="text-caption font-medium text-muted">
+            {t('auth.register.confirmPasswordLabel')}
+          </label>
+          <Input
+            id="auth-register-confirm"
+            type="password"
+            value={confirmPassword}
+            disabled={formDisabled}
+            onChange={(event) => setConfirmPassword(event.target.value)}
+            placeholder={t('auth.register.confirmPasswordPlaceholder')}
+            autoComplete="new-password"
+            className="h-10 rounded-lg bg-surface hover:bg-surface-hover focus:bg-raised"
+          />
+        </div>
+
+        {emailRequired || requirements.verificationCode ? (
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="auth-register-email" className="text-caption font-medium text-muted">
+              {t('auth.register.emailLabel')}
+            </label>
+            <Input
+              id="auth-register-email"
+              type="email"
+              value={email}
+              disabled={formDisabled}
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder={t('auth.register.emailPlaceholder')}
+              autoComplete="email"
+              className="h-10 rounded-lg bg-surface hover:bg-surface-hover focus:bg-raised"
+            />
+          </div>
+        ) : null}
+
+        {requirements.verificationCode ? (
+          <div className="flex items-stretch gap-2">
+            <Input
+              value={code}
+              disabled={formDisabled}
+              onChange={(event) => setCode(event.target.value)}
+              placeholder={t('auth.login.verificationCodePlaceholder')}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              aria-label={t('auth.login.verificationCodeLabel')}
+              className="h-10 rounded-lg bg-surface hover:bg-surface-hover focus:bg-raised"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="md"
+              disabled={sendDisabled}
+              onClick={sendCode}
+              className="h-10 rounded-lg px-3.5"
+            >
+              {countdown.active
+                ? t('auth.login.codeCountdown', { seconds: countdown.remaining })
+                : t('auth.login.sendCode')}
+            </Button>
+          </div>
+        ) : null}
+
+        {showReferral ? (
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="auth-register-referral" className="text-caption font-medium text-muted">
+              {t('auth.login.referralLabel')}
+            </label>
+            <Input
+              id="auth-register-referral"
+              value={referralCode}
+              disabled={formDisabled}
+              onChange={(event) => setReferralCode(event.target.value)}
+              placeholder={t('auth.login.referralPlaceholder')}
+              autoComplete="off"
+              className="h-10 rounded-lg bg-surface hover:bg-surface-hover focus:bg-raised"
+            />
+          </div>
+        ) : (
+          <div className="flex justify-start">
+            <button
+              type="button"
+              disabled={formDisabled}
+              onClick={() => setShowReferral(true)}
+              className="text-caption text-faint transition-colors hover:text-fg disabled:cursor-not-allowed"
+            >
+              + {t('auth.register.addReferral')}
+            </button>
+          </div>
+        )}
       </div>
 
-      <div className="flex items-center justify-between text-ui">
+      <label className="mt-0.5 flex items-center gap-2 text-caption text-muted">
+        <input
+          type="checkbox"
+          checked={agreementAccepted}
+          disabled={formDisabled}
+          onChange={(event) => setAgreementAccepted(event.target.checked)}
+          className="size-3.5 shrink-0 rounded-xs border-line accent-accent"
+        />
+        <span>
+          {t('auth.login.agreementPrefix')}
+          <button
+            type="button"
+            onClick={() => setAgreementOpen(true)}
+            className="text-fg underline underline-offset-2 transition-opacity hover:opacity-80"
+          >
+            {agreementTitle}
+          </button>
+        </span>
+      </label>
+
+      <Button
+        type="submit"
+        variant="default"
+        size="lg"
+        disabled={formDisabled || submitting || blocked}
+        className="h-10 w-full justify-center rounded-lg text-ui font-medium"
+      >
+        {submitting ? t('auth.login.submitting') : t('auth.register.submit')}
+      </Button>
+
+      <p className="pt-1 text-center text-caption text-faint">
+        {t('auth.login.hasAccount')}{' '}
         <button
           type="button"
-          className="text-muted hover:text-fg"
-          onClick={() => onNavigate?.('recovery')}
-        >
-          {t('auth.login.forgotPassword')}
-        </button>
-        <button
-          type="button"
-          className="text-muted hover:text-fg"
+          className="font-medium text-fg underline underline-offset-4 transition-opacity hover:opacity-80"
           onClick={() => onNavigate?.('login')}
         >
           {t('auth.login.backToLogin')}
         </button>
-      </div>
+      </p>
 
       <AuthAgreementDialog
         open={agreementOpen}
@@ -328,6 +358,6 @@ export function AuthRegisterForm({ ports, settings, nextPath, onSuccess, onNavig
         content={settings.agreementContent}
         onClose={() => setAgreementOpen(false)}
       />
-    </div>
+    </form>
   )
 }

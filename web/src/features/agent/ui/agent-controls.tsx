@@ -2,9 +2,8 @@ import { Check, ShieldCheck, Sparkles } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
 import { Dropdown, DropdownItem } from '@/shared/ui/dropdown'
-import { Select } from '@/shared/ui/select'
+import { ModelReasoningPicker } from '@/shared/ui/model-reasoning-picker'
 import { controlEnabled } from '../model/panel-config'
-import { REASONING_LEVEL_OPTIONS } from '../model/reasoning-options'
 import type {
   AgentPanelConfig,
   AgentPermissionMode,
@@ -12,9 +11,8 @@ import type {
 } from '../model/types'
 
 /**
- * 对话控件：模型选择 / 推理强度 / 执行权限（对齐老 `AgentComposerControls` 的槽位，不复刻其滑杆）。
- * 嵌在输入器工具栏左组「+」之后：单行不换行、模型占剩余宽度、推理强度为下拉选项、权限为彩色图标钮 + 菜单。
- * 控件可见性由静态 config 的 controls 决定；目录缺口时选项空 + disabled。
+ * 对话控件：模型选择 + 推理强度（Codex 风格一体化分段滑块气泡）/ 执行权限。
+ * 嵌在输入器工具栏左组「+」之后；控件可见性由静态 config 的 controls 决定。
  */
 
 const PERMISSION_OPTIONS: readonly {
@@ -62,7 +60,6 @@ export function AgentControls(props: AgentControlsProps) {
   const enabled = (key: 'modelPicker' | 'reasoning' | 'permissions') =>
     props.config ? controlEnabled(props.config, key) : false
 
-  const modelOptions = props.models.map((model) => ({ value: model.id, label: model.label }))
   const availablePermissions = PERMISSION_OPTIONS.filter((option) =>
     props.capabilities.permissionModes.includes(option.value),
   )
@@ -71,40 +68,28 @@ export function AgentControls(props: AgentControlsProps) {
     availablePermissions.find((option) => option.value === props.permissionMode) ??
     permissionFallback
   const PermissionIcon = permissionActive.icon
+  const showModel = enabled('modelPicker')
+  const showReasoning = enabled('reasoning')
 
   return (
     <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-0.5">
-      {enabled('modelPicker') ? (
-        <Select
-          value={props.modelId}
-          options={modelOptions}
-          disabled={modelOptions.length === 0}
-          placeholder={
-            modelOptions.length === 0
-              ? t('agent.control.modelUnavailable')
-              : t('agent.control.modelPlaceholder')
-          }
-          onValueChange={props.onModelChange}
-          aria-label={t('agent.control.model')}
-          className="h-8! min-w-0! max-w-52! flex-1! border-0! bg-transparent! px-1.5!"
+      {showModel || showReasoning ? (
+        <ModelReasoningPicker
+          models={props.models}
+          modelId={props.modelId}
+          reasoningLevel={props.reasoningLevel}
+          onModelChange={props.onModelChange}
+          onReasoningChange={props.onReasoningChange}
+          showModelPicker={showModel}
+          showReasoning={showReasoning}
+          modelPlaceholder={t('agent.control.modelPlaceholder')}
+          modelUnavailableLabel={t('agent.control.modelUnavailable')}
+          modelAriaLabel={t('agent.control.model')}
+          reasoningAriaLabel={t('agent.control.reasoning')}
         />
       ) : null}
 
-      {enabled('reasoning') ? (
-        <Select
-          value={props.reasoningLevel}
-          options={REASONING_LEVEL_OPTIONS.map((option) => ({
-            value: option.value,
-            label: t(option.labelKey),
-          }))}
-          onValueChange={props.onReasoningChange}
-          aria-label={t('agent.control.reasoning')}
-          // 新项目裁决：推理强度固定为下拉选项（对齐老 `.agent-thinking-trigger` 的 28px 胶囊外观，不搬滑杆）。
-          className="h-7! w-auto! min-w-0! shrink-0! gap-1! whitespace-nowrap rounded-full! border-0! bg-control-surface! px-2! text-label! text-muted! hover:bg-control-surface-hover! hover:text-fg! [&>svg]:size-3!"
-        />
-      ) : null}
-
-      {enabled('permissions') ? (
+      {enabled('permissions') && availablePermissions.length > 0 ? (
         <Dropdown
           align="end"
           trigger={

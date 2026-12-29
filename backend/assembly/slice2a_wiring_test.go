@@ -22,6 +22,8 @@ import (
 	channeladminapi "bashart/backend/capability/channeladmin/api"
 	channeladmincontract "bashart/backend/capability/channeladmin/api/contracttest"
 	channeladminstore "bashart/backend/capability/channeladmin/store"
+	"bashart/backend/foundation/sqldb"
+	"bashart/backend/foundation/tx"
 	"bashart/backend/capability/generation"
 	generationapi "bashart/backend/capability/generation/api"
 	generationcontract "bashart/backend/capability/generation/api/contracttest"
@@ -69,6 +71,13 @@ type slice2AAuditSink struct {
 
 func (s slice2AAuditSink) Record(ctx context.Context, actor, action, targetType, targetID, summary string, metadata map[string]string) error {
 	return s.recorder.Append(ctx, api.Entry{
+		ActorUserID: actor, Action: action, TargetType: targetType, TargetID: targetID,
+		Summary: summary, Metadata: metadata,
+	})
+}
+
+func (s slice2AAuditSink) RecordTx(ctx context.Context, txn tx.Tx, actor, action, targetType, targetID, summary string, metadata map[string]string) error {
+	return s.recorder.AppendTx(ctx, txn, api.Entry{
 		ActorUserID: actor, Action: action, TargetType: targetType, TargetID: targetID,
 		Summary: summary, Metadata: metadata,
 	})

@@ -8,6 +8,7 @@
 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { parseLoopProviderId, type LoopProviderId } from "../loop/provider-selection.js";
 
 export class SchedulerConfigError extends Error {
   constructor(message: string) {
@@ -29,6 +30,8 @@ export interface SchedulerConfig {
   maintenanceIntervalMs: number;
   /** Optional explicit renewal cadence; default is one third of the local write TTL. */
   leaseRenewMs?: number;
+  /** Closed loop provider selection; unknown values are a startup error. */
+  loopProvider: LoopProviderId;
   workRoot: string;
   drainGraceMs: number;
   platformTimeoutMs: number;
@@ -52,6 +55,7 @@ const RUNTIME_ENV_KEYS = [
   "BASHART_AGENT_MODEL_TIMEOUT_MS",
   "BASHART_AGENT_PLATFORM_TIMEOUT_MS",
   "BASHART_AGENT_CLAIM_RETRY_MS",
+  "BASHART_AGENT_LOOP_PROVIDER",
 ] as const;
 
 function envText(env: Record<string, string | undefined>, key: string): string {
@@ -167,6 +171,9 @@ export function readSchedulerConfig(env: Record<string, string | undefined>): Sc
     throw new SchedulerConfigError("BASHART_AGENT_MODEL_TIMEOUT_MS must not be shorter than BASHART_AGENT_PLATFORM_TIMEOUT_MS");
   }
   const approvalTtlMs = positiveInt(env, "BASHART_AGENT_APPROVAL_TTL_MS", 1_800_000, 1000, 86_400_000);
+  const loopProvider = parseLoopProviderId(env["BASHART_AGENT_LOOP_PROVIDER"], (message) => {
+    throw new SchedulerConfigError(message);
+  });
   const rawWorkRoot = envText(env, "BASHART_AGENT_WORK_ROOT");
   if (rawWorkRoot.includes("\0")) throw new SchedulerConfigError("BASHART_AGENT_WORK_ROOT is not a valid path");
   const workRoot = rawWorkRoot !== "" ? resolve(rawWorkRoot) : join(tmpdir(), "bashart-agent-worker");
@@ -182,6 +189,7 @@ export function readSchedulerConfig(env: Record<string, string | undefined>): Sc
     claimRetryMs,
     maintenanceIntervalMs,
     ...(leaseRenewMs !== undefined ? { leaseRenewMs } : {}),
+    loopProvider,
     workRoot,
     drainGraceMs,
     platformTimeoutMs,

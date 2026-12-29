@@ -152,6 +152,10 @@ type Store interface {
 	// never exposes another owner's rows.
 	ListTaskLogs(ctx context.Context, taskID string, query TaskLogQuery) (TaskLogPage, error)
 	LoadRetry(ctx context.Context, userID, taskID string) (maxCharge int64, maxChargeSet, mediaRecovery bool, billingOrderID string, found bool, err error)
+	GetRetryRequest(ctx context.Context, taskID, idempotencyKey string) (RequeueResult, bool, error)
+	RequeueTx(ctx context.Context, txn tx.Tx, draft RequeueDraft) (RequeueResult, error)
+	RequeueTask(ctx context.Context, draft RequeueDraft) (RequeueResult, error)
+	ListAttempts(ctx context.Context, taskID string) ([]AttemptRecord, error)
 	TaskFactForOrder(ctx context.Context, orderID string) (status string, mediaRestored, providerSucceeded, resultPersistenceFailed, found bool, err error)
 	// LoadRescueFacts reads the owner-scoped rescue eligibility projection: the
 	// terminal status, billing order id, target identity, the provider-succeeded
@@ -216,6 +220,11 @@ type PolicyStore interface {
 
 // Deps is the complete dependency statement of capability/task. The clock and
 // id generator are the only function fields; the rest are narrow ports.
+// retryPreparer is the single-transaction billing seam used by RequeueTask.
+type retryPreparer interface {
+	PrepareRetry(ctx context.Context, orderID, taskID, idempotencyKey string, then func(tx.Tx) error) error
+}
+
 type Deps struct {
 	Store            Store
 	Policy           PolicyStore
@@ -223,6 +232,7 @@ type Deps struct {
 	CancelAuthorizer cancelAuthorizer
 	Preparer         preparer
 	Billing          Orders
+	RetryPreparer    retryPreparer
 	Wake             wake
 	Sinks            sinkRouter
 	Recovery         RecoveryDecision

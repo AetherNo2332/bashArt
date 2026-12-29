@@ -33,6 +33,7 @@ import (
 	policysettingsapi "bashart/backend/capability/policysettings/api"
 	policypolicy "bashart/backend/capability/policysettings/policy"
 	policysurface "bashart/backend/capability/policysettings/surface/http"
+	"bashart/backend/capability/skills"
 	"bashart/backend/capability/storagequota"
 	storagequotaapi "bashart/backend/capability/storagequota/api"
 	quotastore "bashart/backend/capability/storagequota/store"
@@ -203,6 +204,7 @@ type Slice1 struct {
 	Payment       *payment.Module
 	Canvas        *canvas.Module
 	Announcements *announcements.Module
+	Skills        *skills.Module
 	// StorageQuota is the storage-capacity capability: grant ledger, upload
 	// admission and the used-counter lifecycle. assets consumes it through the
 	// assembly quota adapter; payment reaches the grant ledger through its own
@@ -534,6 +536,18 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	// (POST /payment/notify) and the administrator read routes
 	// (/payment/admin/*). No legacy /billing/* alias is kept.
 	out.Routes.Handle("/payment/", paymentHandler)
+
+	skillsModule, skillsHandler, err := wireSkills(handle, now, newID, identityModule, auditModule)
+	if err != nil {
+		return nil, err
+	}
+	out.Skills = skillsModule
+	out.Routes.Handle("/skills", skillsHandler)
+	out.Routes.Handle("/skills/", skillsHandler)
+	out.Routes.Handle("/admin/skills", skillsHandler)
+	out.Routes.Handle("/admin/skills/", skillsHandler)
+	out.Routes.Handle("/admin/skill-curation", skillsHandler)
+	out.Routes.Handle("/admin/agent/skill-defaults", skillsHandler)
 
 	out.Routes.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")

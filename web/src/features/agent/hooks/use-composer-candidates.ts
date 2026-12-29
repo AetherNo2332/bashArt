@@ -3,6 +3,8 @@ import {
   filterComposerCandidates,
   insertToken,
   parseComposerToken,
+  removeComposerToken,
+  selectableSkillCandidates,
   type ComposerTokenCandidate,
 } from '../model/composer-tokens'
 import type { SkillSummary } from '../model/types'
@@ -11,6 +13,8 @@ import type { SkillSummary } from '../model/types'
  * 输入器候选浮层状态：token 解析、候选过滤、高亮下标与键盘导航。
  * 监听全部走 React capture 属性（onKeyDownCapture），不在此挂 window 监听；
  * 选定后由调用方回填草稿并恢复输入框焦点。
+ * `/` 选中技能是结构化选择：只移除触发 token 并回调 `onSelectSkill`，不向草稿写字面技能 token；
+ * `@` 仍按原行为把 `@label` 插入草稿。
  */
 
 export interface MentionCandidate {
@@ -18,11 +22,17 @@ export interface MentionCandidate {
   label: string
 }
 
+const NO_SELECTED_SKILLS: readonly string[] = []
+
 export interface UseComposerCandidatesArgs {
   draft: string
   skills: readonly SkillSummary[]
   mentions: readonly MentionCandidate[]
+  /** 已选用户技能 id：`/` 候选排除它们，默认 / 锁定技能也不进入候选。 */
+  selectedSkillIds?: readonly string[]
   onInsert: (draft: string) => void
+  /** 结构化选中技能：由调用方写入会话 `skillIds`。 */
+  onSelectSkill?: (id: string) => void
 }
 
 export interface ComposerCandidates {
@@ -40,7 +50,9 @@ export function useComposerCandidates({
   draft,
   skills,
   mentions,
+  selectedSkillIds = NO_SELECTED_SKILLS,
   onInsert,
+  onSelectSkill,
 }: UseComposerCandidatesArgs): ComposerCandidates {
   const [activeIndex, setActiveIndex] = useState(0)
   const [dismissed, setDismissed] = useState(false)
@@ -55,15 +67,15 @@ export function useComposerCandidates({
     if (!token) return []
     const source: ComposerTokenCandidate[] =
       token.kind === 'skill'
-        ? skills.map((skill) => ({
-            id: skill.id,
+        ? selectableSkillCandidates(skills, selectedSkillIds).map((skill) => ({
+            id: skill.id.trim(),
             label: skill.label,
             description: skill.description,
-            kind: 'skill',
+            kind: 'skill' as const,
           }))
         : mentions.map((mention) => ({ id: mention.id, label: mention.label, kind: 'mention' }))
     return filterComposerCandidates(token.query, source)
-  }, [token, skills, mentions])
+  }, [token, skills, mentions, selectedSkillIds])
 
   const close = useCallback(() => {
     setDismissed(true)
@@ -77,12 +89,17 @@ export function useComposerCandidates({
       if (!token) return
       const item = items[index]
       if (!item) return
-      const replacement = token.kind === 'skill' ? `@[skill:${item.id}]` : `@${item.label}`
-      onInsert(insertToken(draft, token, replacement))
+      if (token.kind === 'skill') {
+        if (!onSelectSkill) return
+        onInsert(removeComposerToken(draft, token))
+        onSelectSkill(item.id)
+      } else {
+        onInsert(insertToken(draft, token, `@${item.label}`))
+      }
       setDismissed(false)
       setActiveIndex(0)
     },
-    [token, items, draft, onInsert],
+    [token, items, draft, onInsert, onSelectSkill],
   )
 
   const onKeyDownCapture = useCallback(

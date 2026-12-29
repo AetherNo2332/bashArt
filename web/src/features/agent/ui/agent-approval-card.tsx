@@ -1,5 +1,8 @@
+import { Confirmation, ConfirmationAction, ConfirmationActions, ConfirmationRequest, ConfirmationTitle } from '@/shared/ui/ai-elements/confirmation'
+import { ArtifactHeader, ArtifactContent, ArtifactActions } from '@/shared/ui/ai-elements/artifact'
+import { Textarea } from '@/shared/ui/textarea'
+import { Film, ImagePlus, LoaderCircle, MessageSquare, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
-import { LoaderCircle, ShieldCheck } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
@@ -14,7 +17,11 @@ import {
 import type { AgentApprovalSnapshot, ApprovalObject } from '../model/types'
 
 /**
- * 审批卡：标题 / 徽标 / 对象清单（逐项允许或跳过）/ 拒绝理由折叠 / 同意或暂不执行。
+ * 审批卡：标题 / 徽标 / 对象清单（逐项允许或跳过）/ 拒绝理由（可选）/ 同意或暂不执行。
+ *
+ * 拒绝理由不进入审批合同：拒绝成功后由对话 hook 以用户消息发给 Agent（见
+ * use-agent-conversation 的 decideApproval）。审批链本身（gateway → Node → store）
+ * 保持只认 decision + idempotency_key。
  * 审批合同缺口 B-06：未接入时操作 disabled，仅展示示例 / 空态。
  * 外观对齐老 AgentApprovalCard：raised 表面卡、30px 图标块、10px 圆角对象卡、116px 主按钮。
  */
@@ -71,17 +78,17 @@ function ObjectRow({
     )
 
   return (
-    <div className="grid min-w-0 gap-1.5 rounded-[10px] bg-line-subtle/60 px-2.5 py-2">
+    <div className="grid min-w-0 gap-1.5 rounded-chip bg-line-subtle/60 px-2.5 py-2">
       <div className="flex min-w-0 items-center gap-1.5">
         <span
-          className={`flex-none rounded-[5px] px-1.5 py-0.5 text-label font-bold leading-4 ${OP_TONE_CLASS[opTone]}`}
+          className={`flex-none rounded-sm px-1.5 py-0.5 text-label font-bold leading-4 ${OP_TONE_CLASS[opTone]}`}
         >
           {t(opLabelKey as MessageKey)}
         </span>
         <div className="flex min-w-0 items-center gap-1.5">
           {title}
           {object.nodeTypeLabel ? (
-            <span className="flex-none rounded-[4px] bg-line-subtle px-1.5 text-label leading-tight text-muted">
+            <span className="flex-none rounded-xs bg-line-subtle px-1.5 text-label leading-tight text-muted">
               {object.nodeTypeLabel}
             </span>
           ) : null}
@@ -91,7 +98,7 @@ function ObjectRow({
       {object.fields && object.fields.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
           {object.fields.map((field) => (
-            <span key={field} className="rounded-[4px] bg-line-subtle px-1.5 py-0.5 text-label text-muted">
+            <span key={field} className="rounded-xs bg-line-subtle px-1.5 py-0.5 text-label text-muted">
               {field}
             </span>
           ))}
@@ -101,7 +108,7 @@ function ObjectRow({
       {object.details && object.details.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
           {object.details.map((detail) => (
-            <span key={detail} className="rounded-[4px] bg-line-subtle px-1.5 py-0.5 text-label text-muted">
+            <span key={detail} className="rounded-xs bg-line-subtle px-1.5 py-0.5 text-label text-muted">
               {detail}
             </span>
           ))}
@@ -126,8 +133,8 @@ function ObjectRow({
           <span
             className={
               object.decision === 'allow'
-                ? 'rounded-[4px] bg-success-soft px-1.5 py-0.5 text-label text-success'
-                : 'rounded-[4px] bg-line-subtle px-1.5 py-0.5 text-label text-muted'
+                ? 'rounded-xs bg-success-soft px-1.5 py-0.5 text-label text-success'
+                : 'rounded-xs bg-line-subtle px-1.5 py-0.5 text-label text-muted'
             }
           >
             {object.decision === 'allow'
@@ -148,12 +155,65 @@ export function AgentApprovalCard({
   onFocusNode,
 }: AgentApprovalCardProps) {
   const t = useT()
-  const [reason, setReason] = useState(approval.reason)
+  // 拒绝理由是用户输入，不能用服务端审批原因（approval.reason）预填；否则不展开
+  // 直接跳过也会把 Agent 的"为什么需要审批"当作用户消息发给模型。
+  const [reason, setReason] = useState('')
   const [reasonOpen, setReasonOpen] = useState(false)
   const decidedCount = approvalDecidedCount(approval.objects)
   const canApprove = approvalCanApprove(approval.objects, connected, submitting)
   const allowAllLabel = decidedCount > 0 ? t('agent.approval.allowAll') : t('agent.approval.confirm')
   const reasonText = reason.trim()
+
+  if (approval.generationRequired || approval.generation) {
+    const item = approval.generation
+    const Icon = item?.kind === 'video' ? Film : ImagePlus
+    const busy = !connected || submitting
+    return (
+      <Confirmation state="approval-requested" approval={{ id: approval.approvalId }}
+        role="region" aria-label={t('agent.approval.badge')} data-agent-generation-confirmation>
+        <ConfirmationRequest>
+          <ArtifactHeader className="flex-wrap justify-start gap-2 border-0 p-0">
+            <Icon className="size-5 text-muted" />
+            <ConfirmationTitle className="text-body font-semibold">
+              {item ? t(item.kind === 'image' ? 'agent.mediaTask.image' : 'agent.mediaTask.video') : t('agent.activity.confirm')}
+            </ConfirmationTitle>
+            {item && <span className="ml-auto text-ui font-semibold tabular-nums text-fg">
+              {t('agent.approval.generation.microcredits', { n: item.amountMicrocredits.toLocaleString() })}
+            </span>}
+          </ArtifactHeader>
+          <ArtifactContent className="flex-none space-y-2 p-0">
+            {item ? <>
+              <p className="break-words text-caption text-muted">
+                {[item.model, item.resolution, item.durationSeconds && t('agent.approval.generation.seconds', { n: item.durationSeconds })].filter(Boolean).join(' · ')}
+              </p>
+              <p className="max-h-[22vh] overflow-auto whitespace-pre-wrap break-words text-ui leading-relaxed text-fg">{item.prompt}</p>
+            </> : <p role="alert" className="text-caption text-danger">{t('agent.approval.generationSummaryInvalid')}</p>}
+            {reasonOpen && <>
+              <Textarea value={reason} maxLength={REASON_MAX_LENGTH} disabled={busy}
+                onChange={(event) => setReason(event.target.value)}
+                placeholder={t('agent.approval.reasonPlaceholder')} aria-label={t('agent.approval.reasonLabel')} />
+              <p className="text-caption text-muted">{t('agent.approval.reasonHint')}</p>
+            </>}
+            {!connected && <p role="status">{t('agent.approval.disabled')}</p>}
+          </ArtifactContent>
+          <ArtifactActions className="flex-wrap gap-2">
+            <Button variant="ghost" size="sm" disabled={busy} aria-expanded={reasonOpen}
+              onClick={() => setReasonOpen(!reasonOpen)}>
+              <MessageSquare className="size-3.5" />{t('agent.activity.reason')}
+            </Button>
+            <ConfirmationActions className="ml-auto">
+              <ConfirmationAction variant="ghost" disabled={busy} onClick={() => onDecide('skip', reasonText)}>
+                {t('agent.activity.decline')}
+              </ConfirmationAction>
+              <ConfirmationAction variant="default" disabled={busy || !item} onClick={() => onDecide('allow', '')}>
+                {submitting ? t('agent.approval.submitting') : t('agent.activity.generate')}
+              </ConfirmationAction>
+            </ConfirmationActions>
+          </ArtifactActions>
+        </ConfirmationRequest>
+      </Confirmation>
+    )
+  }
 
   return (
     <section
@@ -161,7 +221,7 @@ export function AgentApprovalCard({
       className="flex min-w-0 flex-col gap-2 rounded-xl bg-raised p-5"
     >
       <div className="flex min-w-0 items-center gap-2.5">
-        <span className="grid size-[30px] flex-none place-items-center rounded-[9px] bg-info-soft text-info">
+        <span className="grid size-[30px] flex-none place-items-center rounded-md bg-info-soft text-info">
           <ShieldCheck className="size-4" />
         </span>
         <h3 className="min-w-0 flex-1 truncate text-body font-semibold leading-5 text-fg">
@@ -179,8 +239,8 @@ export function AgentApprovalCard({
           <ObjectRow
             key={object.opId}
             object={object}
-            disabled={!connected}
-            onAllow={() => onDecide('allow', reasonText)}
+            disabled={!connected || submitting}
+            onAllow={() => onDecide('allow', '')}
             onSkip={() => onDecide('skip', reasonText)}
             onFocusNode={onFocusNode}
           />
@@ -192,20 +252,24 @@ export function AgentApprovalCard({
         aria-expanded={reasonOpen}
         disabled={submitting}
         onClick={() => setReasonOpen((value) => !value)}
-        className="mt-2.5 inline-flex self-start rounded-[5px] px-1 py-0.5 text-caption text-info hover:underline"
+        className="mt-2.5 inline-flex self-start rounded-sm px-1 py-0.5 text-caption text-info hover:underline"
       >
         {reasonOpen ? t('agent.approval.reasonToggle.hide') : t('agent.approval.reasonToggle.show')}
       </button>
 
       {reasonOpen ? (
-        <textarea
-          value={reason}
-          maxLength={REASON_MAX_LENGTH}
-          disabled={!connected}
-          onChange={(event) => setReason(event.target.value)}
-          placeholder={t('agent.approval.reasonPlaceholder')}
-          className="mt-1.5 w-full resize-none rounded-md border border-line bg-surface px-2.5 py-2 text-ui leading-relaxed text-fg placeholder:text-faint focus:shadow-none focus-visible:outline-none! disabled:bg-control-surface-disabled disabled:text-muted"
-        />
+        <>
+          <textarea
+            value={reason}
+            maxLength={REASON_MAX_LENGTH}
+            disabled={!connected}
+            onChange={(event) => setReason(event.target.value)}
+            placeholder={t('agent.approval.reasonPlaceholder')}
+            aria-label={t('agent.approval.reasonLabel')}
+            className="mt-1.5 w-full resize-none rounded-md border border-line bg-surface px-2.5 py-2 text-ui leading-relaxed text-fg placeholder:text-faint focus:shadow-none focus-visible:outline-none! disabled:bg-control-surface-disabled disabled:text-muted"
+          />
+          <p className="text-caption leading-5 text-muted">{t('agent.approval.reasonHint')}</p>
+        </>
       ) : null}
 
       <div className="mt-3 flex items-center justify-end gap-2">
@@ -215,18 +279,18 @@ export function AgentApprovalCard({
         <Button
           variant="outline"
           size="md"
-          className="min-h-9 rounded-[9px] px-3.5 text-ui font-semibold"
+          className="min-h-9 rounded-md px-3.5 text-ui font-semibold"
           disabled={!connected}
-          onClick={() => onDecide('defer', reasonText)}
+          onClick={() => onDecide('defer', '')}
         >
           {t('agent.approval.defer')}
         </Button>
         <Button
           variant="default"
           size="md"
-          className="min-h-9 min-w-[116px] rounded-[9px] px-3.5 text-ui font-semibold"
+          className="min-h-9 min-w-[116px] rounded-md px-3.5 text-ui font-semibold"
           disabled={!canApprove}
-          onClick={() => onDecide('allow', reasonText)}
+          onClick={() => onDecide('allow', '')}
         >
           {submitting ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
           {submitting ? t('agent.approval.submitting') : allowAllLabel}

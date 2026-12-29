@@ -19,4 +19,6 @@ type (
 	TaskHandle     = api.TaskHandle
 	TaskView       = api.TaskView
 	TaskSubmission = api.TaskSubmission
+	AgentModel     = api.AgentModel
+	AgentQuote     = api.AgentQuote
 )

@@ -10,7 +10,12 @@ export function AdminRoute() {
   const navigate = useNavigate()
   return (
     <Suspense fallback={<RouteLoadingFallback />}>
-      <AdminPage headerAccount={<TopNavAccount />} onNavigate={navigate} />
+      <AdminPage
+        headerAccount={<TopNavAccount variant="sidebar" />}
+        onNavigate={navigate}
+        onOpenWorkspace={() => navigate('/')}
+        onOpenSettings={() => navigate('/settings')}
+      />
     </Suspense>
   )
 }

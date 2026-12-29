@@ -55,6 +55,12 @@ export interface AgentComposerProps {
   controls?: ReactNode
   /** 提交按钮左侧的附属控件（上下文用量环），对齐老 `submitAccessory` 插槽。 */
   submitAccessory?: ReactNode
+  /** 整页模式下约束输入卡片最大宽度。 */
+  innerClassName?: string
+  /** 仅整页 /agent/* 开启共享元素 View Transition 名称，避免与首页输入框或浮窗冲突。 */
+  viewTransition?: boolean
+  /** 挂载时自动聚焦输入框。 */
+  autoFocus?: boolean
 }
 
 export function AgentComposer(props: AgentComposerProps) {
@@ -67,6 +73,7 @@ export function AgentComposer(props: AgentComposerProps) {
     draft: conversation.draft,
     skills: props.skills,
     mentions: [],
+    selectedSkillIds: conversation.skillIds,
     onInsert: (next) => {
       conversation.setDraft(next)
       requestAnimationFrame(() => {
@@ -76,6 +83,7 @@ export function AgentComposer(props: AgentComposerProps) {
         el.selectionStart = el.selectionEnd = next.length
       })
     },
+    onSelectSkill: (id) => conversation.selectSkill(id),
   })
 
   useDismissOnOutside({
@@ -137,11 +145,16 @@ export function AgentComposer(props: AgentComposerProps) {
     <div
       data-agent-composer
       onWheelCapture={(event) => event.stopPropagation()}
-      className="min-w-0 shrink-0 px-3 pb-3 pt-2 max-sm:pb-[max(var(--space-4),env(safe-area-inset-bottom))]"
+      className="min-w-0 shrink-0 px-4 pb-6 pt-2 max-sm:pb-[max(var(--space-4),env(safe-area-inset-bottom))]"
     >
-      {/* 有队列条时外壳托住托盘与输入卡片，形成一张整卡；无队列时外壳透明。 */}
+      {/* 有队列条时外壳托住托盘与双层倒角输入卡，形成一张整卡；无队列时外壳透明。 */}
       <div
-        className={cn('relative rounded-xl', hasTray && 'bg-sunken/60')}
+        className={cn(
+          'relative rounded-shell',
+          props.viewTransition && 'bc-vt-composer',
+          hasTray && 'bg-sunken/60',
+          props.innerClassName,
+        )}
         data-has-footer={hasTray ? '' : undefined}
       >
         {hasTray ? (
@@ -153,7 +166,6 @@ export function AgentComposer(props: AgentComposerProps) {
               onEdit={conversation.queueEdit}
               onPromote={conversation.queuePromote}
               onRemove={conversation.queueRemove}
-              onRetry={conversation.queueRetry}
               onTogglePause={conversation.toggleQueuePaused}
             />
           </div>
@@ -165,10 +177,14 @@ export function AgentComposer(props: AgentComposerProps) {
           </div>
         ) : null}
 
-        <div className="relative flex flex-col gap-2 rounded-xl bg-raised p-3 pb-2">
+        <div className="relative rounded-2xl border border-line bg-raised p-1.5 shadow-sm transition-colors hover:not-focus-within:border-control-border-hover focus-within:border-control-border-focus motion-reduce:transition-none">
+        <div className="relative flex flex-col gap-2 p-3 pb-2.5">
           <div className="relative">
             {candidates.open ? (
-              <div className="absolute bottom-full left-0 z-modal mb-2 flex max-h-40 w-full max-w-xs flex-col overflow-y-auto rounded-2xl bg-raised p-2 shadow-2xl">
+              <div
+                data-composer-candidates
+                className="absolute bottom-full left-0 z-modal mb-2 flex max-h-60 w-full max-w-sm flex-col overflow-y-auto rounded-2xl bg-raised p-2 shadow-2xl"
+              >
                 {candidates.items.length === 0 ? (
                   <span className="px-2 py-1.5 text-caption text-faint">
                     {t('agent.composer.candidates.empty')}
@@ -178,21 +194,30 @@ export function AgentComposer(props: AgentComposerProps) {
                   <button
                     key={candidate.id}
                     type="button"
+                    data-candidate-id={candidate.id}
+                    data-candidate-kind={candidate.kind}
                     aria-selected={candidates.activeIndex === index}
                     onMouseEnter={() => candidates.onHover(index)}
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => candidates.onPick(index)}
                     className={cn(
-                      'flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left text-caption text-fg',
+                      'flex w-full min-w-0 flex-col gap-0.5 rounded-md px-2 py-2 text-left text-caption text-fg',
                       candidates.activeIndex === index && 'bg-control-surface-hover',
                     )}
                   >
-                    <span className="min-w-0 flex-1 truncate font-medium">{candidate.label}</span>
-                    <span className="shrink-0 text-label text-muted">
-                      {candidate.kind === 'skill'
-                        ? t('agent.composer.candidate.skill')
-                        : t('agent.composer.candidate.model')}
+                    <span className="flex w-full min-w-0 items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate font-medium">{candidate.label}</span>
+                      <span className="shrink-0 text-label text-muted">
+                        {candidate.kind === 'skill'
+                          ? t('agent.composer.candidate.skill')
+                          : t('agent.composer.candidate.model')}
+                      </span>
                     </span>
+                    {candidate.description ? (
+                      <span className="w-full truncate text-label text-faint">
+                        {candidate.description}
+                      </span>
+                    ) : null}
                   </button>
                 ))}
               </div>
@@ -210,11 +235,12 @@ export function AgentComposer(props: AgentComposerProps) {
               onKeyDown={onResizeKey}
               className="group grid h-3 w-full cursor-ns-resize touch-none place-items-center rounded-none border-0 bg-transparent p-0 focus-visible:outline-none"
             >
-              <span className="h-[3px] w-[34px] rounded-full bg-fg/20 transition-[width,background-color] duration-150 group-hover:w-[46px] group-hover:bg-fg/50 group-focus-visible:w-[46px] group-focus-visible:bg-fg/50 group-active:w-[46px] group-active:bg-fg/50" />
+              <span className="h-[3px] w-[30px] rounded-full bg-fg/10 transition-[width,background-color] duration-150 group-hover:w-[44px] group-hover:bg-fg/40 group-focus-visible:w-[44px] group-focus-visible:bg-fg/40 group-active:w-[44px] group-active:bg-fg/40" />
             </button>
 
             <textarea
               ref={ref}
+              autoFocus={props.autoFocus}
               value={conversation.draft}
               onChange={(event) => {
                 conversation.setDraft(event.target.value)
@@ -230,7 +256,7 @@ export function AgentComposer(props: AgentComposerProps) {
               aria-label={t('agent.composer.input')}
               style={{ height }}
               rows={1}
-              className="max-h-[min(240px,34vh)] min-h-[60px] w-full resize-none overflow-x-hidden overflow-y-auto scrollbar-gutter-stable border-0 bg-transparent px-1 py-1 text-body leading-5 text-fg transition-[height] duration-[180ms] ease-out placeholder:text-faint focus:shadow-none focus-visible:outline-none!"
+              className="thin-scrollbar max-h-[min(240px,34vh)] min-h-[60px] w-full resize-none overflow-x-hidden overflow-y-auto border-0 bg-transparent px-1 py-1 text-body leading-5 text-fg transition-[height] duration-[180ms] ease-out placeholder:text-faint focus:shadow-none focus-visible:outline-none!"
             />
           </div>
 
@@ -311,40 +337,38 @@ export function AgentComposer(props: AgentComposerProps) {
 
               {props.submitAccessory}
 
-              <span className="grid size-7 shrink-0 place-items-center">
-                {conversation.running ? (
-                  <button
-                    type="button"
-                    disabled={conversation.stopping || !conversation.canStop}
-                    onClick={conversation.stopRun}
-                    aria-label={t('agent.composer.stop')}
-                    title={t('agent.composer.stopTitle')}
-                    className="grid size-7 shrink-0 place-items-center rounded-full border border-line-subtle bg-transparent p-0 text-danger transition-colors duration-[var(--motion-dur-fast)] ease-out hover:border-danger hover:bg-danger-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bc-focus)] disabled:cursor-not-allowed disabled:text-muted disabled:hover:border-line-subtle disabled:hover:bg-transparent"
-                  >
-                    {conversation.stopping ? (
-                      <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Square className="size-3" fill="currentColor" aria-hidden="true" />
-                    )}
-                  </button>
-                ) : null}
-              </span>
+              {conversation.running ? (
+                <button
+                  type="button"
+                  disabled={conversation.stopping || !conversation.canStop}
+                  onClick={conversation.stopRun}
+                  aria-label={t('agent.composer.stop')}
+                  title={t('agent.composer.stopTitle')}
+                  className="grid size-7 shrink-0 place-items-center rounded-full border border-line-subtle bg-transparent p-0 text-danger transition-colors duration-[var(--motion-dur-fast)] ease-out hover:border-danger hover:bg-danger-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bc-focus)] disabled:cursor-not-allowed disabled:text-muted disabled:hover:border-line-subtle disabled:hover:bg-transparent"
+                >
+                  {conversation.stopping ? (
+                    <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Square className="size-3" fill="currentColor" aria-hidden="true" />
+                  )}
+                </button>
+              ) : null}
 
               <button
                 type="button"
                 disabled={submitDisabled}
                 aria-busy={button.busy}
                 aria-label={t(button.labelKey as MessageKey)}
+                title={t(button.labelKey as MessageKey)}
+                data-sending={conversation.sending || undefined}
                 onClick={() => conversation.send(conversation.sendMode)}
-                className="inline-grid h-7 w-16 shrink-0 place-items-center rounded-full border-0 bg-accent p-0 text-label font-medium text-accent-fg shadow-button-primary outline-none transition-[background-color,color] duration-[var(--motion-dur-fast)] ease-out hover:bg-accent-hover active:bg-accent-active active:shadow-button-primary-active focus-visible:ring-2 focus-visible:ring-current/35 disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted disabled:shadow-none disabled:hover:bg-control-surface-disabled disabled:active:bg-control-surface-disabled"
+                className="bc-send-btn grid size-8 shrink-0 place-items-center rounded-full border-0 bg-accent p-0 text-accent-fg shadow-button-primary outline-none transition-[background-color,color,transform] duration-[var(--motion-dur-fast)] ease-out hover:bg-accent-hover active:scale-90 active:bg-accent-active active:shadow-button-primary-active focus-visible:ring-2 focus-visible:ring-current/35 disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted disabled:shadow-none disabled:hover:bg-control-surface-disabled disabled:active:scale-100 disabled:active:bg-control-surface-disabled"
               >
-                <span className="pointer-events-none inline-flex items-center justify-center gap-1 whitespace-nowrap">
-                  <ButtonIcon className="size-3.5" aria-hidden="true" />
-                  <span>{t(button.labelKey as MessageKey)}</span>
-                </span>
+                <ButtonIcon className={cn('size-4', button.busy && 'animate-spin')} aria-hidden="true" />
               </button>
             </div>
           </div>
+        </div>
         </div>
       </div>
     </div>

@@ -40,6 +40,8 @@ export interface BuiltSnapshot {
   snapshot: Snapshot;
   /** Exact JSON persisted with `startRunForMessage`. */
   snapshotJson: string;
+  /** Optional runtime-only system prompt; never included in `snapshot`/`snapshotJson`. */
+  systemPrompt?: string;
 }
 
 export type BuildSnapshot = (input: SnapshotBuildRequest) => Promise<BuiltSnapshot>;

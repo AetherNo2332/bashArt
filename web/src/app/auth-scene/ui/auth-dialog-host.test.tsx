@@ -27,8 +27,10 @@ mock.module('@radix-ui/react-dialog', () => ({
   Root: ({ open, children }: { open: boolean; children: unknown }) =>
     open ? (children as ReactElement) : null,
   Portal: ({ children }: { children: unknown }) => children as ReactElement,
-  Overlay: () => null,
-  Content: ({ children }: { children: unknown }) => createElement('div', null, children as ReactElement),
+  Overlay: ({ className }: { className?: string }) =>
+    createElement('div', { 'data-dialog-overlay': 'true', className }),
+  Content: ({ className, children }: { className?: string; children: unknown }) =>
+    createElement('div', { 'data-dialog-content': 'true', className }, children as ReactElement),
   Title: () => null,
 }))
 
@@ -45,9 +47,10 @@ async function mountDialog() {
   const { act } = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query')
+  const { ToastProvider } = await import('@/shared/ui/toast')
   const { AuthDialogHost } = await import('./auth-dialog-host')
 
-  useAuthDialogStore.setState({ open: false, view: 'login', next: null })
+  useAuthDialogStore.setState({ open: false, view: 'login', next: null, dismissedNext: null })
   const host = win.document.createElement('div')
   win.document.body.appendChild(host)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -57,7 +60,13 @@ async function mountDialog() {
   // 没有 RouterProvider：若宿主误用 useNavigate/useLocation，这里就会抛错。
   const root = createRoot(host as unknown as HTMLDivElement)
   await act(async () => {
-    root.render(createElement(QueryClientProvider, { client }, createElement(AuthDialogHost)))
+    root.render(
+      createElement(
+        ToastProvider,
+        null,
+        createElement(QueryClientProvider, { client }, createElement(AuthDialogHost)),
+      ),
+    )
   })
 
   return {
@@ -68,6 +77,15 @@ async function mountDialog() {
         button?.click()
       })
     },
+    clickClose: async () => {
+      const button = host.querySelector('button[aria-label]') as HTMLButtonElement | null
+      expect(button).not.toBeNull()
+      await act(async () => {
+        button?.click()
+      })
+    },
+    overlayClassName: () => host.querySelector('[data-dialog-overlay]')?.className ?? '',
+    contentClassName: () => host.querySelector('[data-dialog-content]')?.className ?? '',
     isInvalidated: () =>
       client.getQueryCache().find({ queryKey: IDENTITY_PROFILE_QUERY_KEY })?.state.isInvalidated === true,
     navigateTo: (view: AuthView) => capturedNavigate?.(view),
@@ -76,7 +94,7 @@ async function mountDialog() {
       host.remove()
       client.clear()
       capturedNavigate = undefined
-      useAuthDialogStore.setState({ open: false, view: 'login', next: null })
+      useAuthDialogStore.setState({ open: false, view: 'login', next: null, dismissedNext: null })
     },
   }
 }
@@ -89,7 +107,21 @@ describe('AuthDialogHost 登录成功闭环', () => {
       expect(useAuthDialogStore.getState().next).toBe('/workspace?from=nav')
       await h.clickSuccess()
       expect(useAuthDialogStore.getState().open).toBe(false)
+      expect(useAuthDialogStore.getState().dismissedNext).toBeNull()
       expect(h.isInvalidated()).toBe(true)
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('主动关闭（×）记录 dismissedNext，且挂载过渡动画类名', async () => {
+    const h = await mountDialog()
+    try {
+      expect(h.overlayClassName()).toContain('bc-dialog-overlay')
+      expect(h.contentClassName()).toContain('bc-dialog-content')
+      await h.clickClose()
+      expect(useAuthDialogStore.getState().open).toBe(false)
+      expect(useAuthDialogStore.getState().dismissedNext).toBe('/workspace?from=nav')
     } finally {
       await h.cleanup()
     }

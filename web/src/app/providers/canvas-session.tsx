@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { CanvasPortsProvider } from '@/features/canvas'
 import type {
   CanvasFileSink,
@@ -53,11 +53,22 @@ export function CanvasSessionProvider({ children }: { children: ReactNode }) {
       : null
   const [ports, setPorts] = useState<CanvasSessionPorts | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const prevAccountScopeRef = useRef<string | null | undefined>(undefined)
+  const portsRef = useRef<CanvasSessionPorts | null>(null)
 
   useEffect(() => {
     if (isLoading) return
     let alive = true
-    setPorts(null)
+    const prevScope = prevAccountScopeRef.current
+    prevAccountScopeRef.current = accountScope
+    // 游客态登录弹窗完成（null -> userId）且当前已有挂载端口时保留路由树，
+    // 避免卸载首页 Hero 导致草稿与模型/推理选择丢失；新端口就绪后原子替换。
+    // 退出登录（userId -> null）与跨账号切换（u1 -> u2）立即清空并卸载，杜绝跨账号泄漏。
+    const isGuestLogin = prevScope === null && accountScope !== null && portsRef.current !== null
+    if (!isGuestLogin) {
+      portsRef.current = null
+      setPorts(null)
+    }
     setError(null)
     void (async () => {
       try {
@@ -100,7 +111,7 @@ export function CanvasSessionProvider({ children }: { children: ReactNode }) {
           .drawingEngine()
           .catch(() => 'excalidraw' as const)
         if (!alive) return
-        setPorts({
+        const nextPorts: CanvasSessionPorts = {
           transport,
           clock: {
             now: () => Date.now(),
@@ -112,9 +123,13 @@ export function CanvasSessionProvider({ children }: { children: ReactNode }) {
           drawingEngine,
           modelCatalog,
           ...(library ? { library } : {}),
-        })
+        }
+        portsRef.current = nextPorts
+        setPorts(nextPorts)
       } catch (cause) {
         if (!alive) return
+        portsRef.current = null
+        setPorts(null)
         setError(cause instanceof Error ? cause.message : String(cause))
       }
     })()
@@ -155,13 +170,11 @@ function CanvasSessionFallback({ error }: { error: string | null }) {
       role="status"
       aria-live="polite"
       aria-busy="true"
-      className="grid h-full place-items-center"
+      aria-label={t('app.loading.boot')}
+      className="loading-strip"
       style={style}
     >
-      <div className="flex flex-col items-center gap-[var(--space-3)]">
-        <LoadingSignal />
-        <span className="text-ui text-fg">{t('app.loading.boot')}</span>
-      </div>
+      <LoadingSignal />
     </div>
   )
 }

@@ -59,6 +59,7 @@ type Deps struct {
 	// policy values (default false/empty). They exist so a composition root can
 	// test or run an internal gateway without weakening the default URL policy.
 	AllowInsecureBaseURL bool
+	AllowPrivateBaseURL  bool
 	AllowedProxyHosts    []string
 	// AllowedProtocols optionally overrides the built-in registry-derived
 	// protocol allowlist used by batch protocol updates. When empty the

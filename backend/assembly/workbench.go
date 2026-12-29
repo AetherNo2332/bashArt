@@ -61,6 +61,7 @@ type WorkbenchDeps struct {
 	// 5m/64 MiB envelope without weakening other outbound traffic.
 	ProviderOutbound            *outbound.Client
 	AllowInsecureChannelBaseURL bool
+	AllowPrivateChannelBaseURL  bool
 	// ProviderCatalogURL is the https URL of the hosted static provider catalog.
 	// Empty (the default) leaves the catalog fail-closed with source=unavailable;
 	// no legacy host is hardcoded here.
@@ -115,12 +116,13 @@ func ApplyMigrations(ctx context.Context, db *sql.DB) error {
 
 // NewProviderOutbound builds the provider egress client with the transport's
 // documented 5m timeout and 64 MiB response bound. Channel URL validation and
-// actual egress share the same AllowInsecure setting.
-func NewProviderOutbound(allowInsecure bool) (*outbound.Client, error) {
+// actual egress share the same AllowInsecure and AllowPrivate settings.
+func NewProviderOutbound(allowInsecure, allowPrivate bool) (*outbound.Client, error) {
 	return outbound.New(outbound.Deps{Policy: outbound.Policy{
 		Timeout:       5 * time.Minute,
 		MaxBodyBytes:  64 << 20,
 		AllowInsecure: allowInsecure,
+		AllowPrivate:  allowPrivate,
 	}})
 }
 
@@ -222,6 +224,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		ModelNames:           callLogModelNames{holder: logicalNames},
 		MediaRecovery:        callLogMediaRecovery{holder: taskRecoveryPort},
 		AllowInsecureBaseURL: deps.AllowInsecureChannelBaseURL,
+		AllowPrivateBaseURL:  deps.AllowPrivateChannelBaseURL,
 	})
 	if err != nil {
 		return nil, err
@@ -327,8 +330,11 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	}
 	taskModule, err := task.New(taskapi.Deps{
 		Store: taskSQL, Authorizer: authorizer, CancelAuthorizer: authorizer, Preparer: preparer,
-		Billing: &taskBillingAdapter{billing: slice1.Billing}, Wake: taskWake{kv: deps.Slice1.KV},
-		Sinks: taskSinks, Policy: &taskPolicyStore{policy: slice1.Policy},
+		Billing:       &taskBillingAdapter{billing: slice1.Billing},
+		RetryPreparer: taskRetryPreparerAdapter{billing: slice1.Billing, now: now},
+		Wake:          taskWake{kv: deps.Slice1.KV},
+		Sinks:         taskSinks,
+		Policy:        &taskPolicyStore{policy: slice1.Policy},
 		Recovery:      &taskRecoveryDecision{billing: slice1.Billing},
 		Salvage:       &taskSalvage{assets: func() *assets.Module { return slice1.Assets }},
 		UpstreamQuery: taskUpstreamQuery{channels: channelModule, provider: providerModule},
@@ -350,12 +356,13 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		return nil, err
 	}
 	workbenchModule, err := workbench.New(workbenchapi.Deps{
-		Store:     workbenchSQL,
-		Tasks:     &workbenchTasksAdapter{tasks: taskModule},
-		Access:    &workbenchAccessGate{identity: slice1.Identity, now: now},
-		Resources: &workbenchResourceGate{assets: slice1.Assets},
-		Features:  &workbenchFeatureGate{policy: slice1.Policy},
-		Audit:     auditSink, Now: now, NewID: newID,
+		Store:       workbenchSQL,
+		Tasks:       &workbenchTasksAdapter{tasks: taskModule},
+		AgentModels: workbenchAgentModelDirectory{logical: logicalModule},
+		Access:      &workbenchAccessGate{identity: slice1.Identity, now: now},
+		Resources:   &workbenchResourceGate{assets: slice1.Assets},
+		Features:    &workbenchFeatureGate{policy: slice1.Policy},
+		Audit:       auditSink, Now: now, NewID: newID,
 	})
 	if err != nil {
 		return nil, err
@@ -490,6 +497,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	if pollTimeout < 0 {
 		pollTimeout = 0
 	}
+	channelLimiter := NewChannelLimiter()
 	out.Worker = &WorkerRuntime{
 		tasks: taskModule, provider: providerModule, protocol: protocolModule,
 		channels: channelModule, generation: generationModule, assets: slice1.Assets,
@@ -500,6 +508,14 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		// the workbench consumer queue.
 		consumerKind: "workbench",
 		interceptor:  policyInterceptor,
+		Limiter:      channelLimiter,
+		ChannelLimit: func(ctx context.Context, channelID string) (int, error) {
+			ch, err := channelModule.Channel(ctx, channelID)
+			if err != nil {
+				return 0, err
+			}
+			return ch.ConcurrencyLimit, nil
+		},
 		Report: func(err error) {
 			log.Printf("assembly: worker: %v", err)
 		},

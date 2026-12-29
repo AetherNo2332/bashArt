@@ -14,9 +14,9 @@ export function Textarea({ className, ...rest }: TextareaProps) {
   return (
     <textarea
       className={cn(
-        'w-full resize-none rounded-md bc-field border bg-control-surface p-3 text-ui text-fg',
+        'w-full resize-none rounded-md bc-field border border-line bg-control-surface p-3 text-ui text-fg',
         'leading-[var(--lh-body)] placeholder:text-faint',
-        'hover:bg-control-surface-hover focus:bg-control-surface-active',
+        'hover:border-line-strong hover:bg-control-surface-hover focus:border-line-strong focus:bg-control-surface-active focus-visible:border-line-strong',
         'disabled:bg-control-surface-disabled disabled:text-muted disabled:cursor-not-allowed disabled:hover:bg-control-surface-disabled disabled:focus:bg-control-surface-disabled',
         className,
       )}

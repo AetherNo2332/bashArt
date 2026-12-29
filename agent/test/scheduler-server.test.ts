@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { main } from "../src/server.js";
+import { RunEvents } from "../src/worker/event-scheduler.js";
 import {
   SchedulerConfigError,
   createPlatformOwnerGate,
@@ -18,6 +19,13 @@ import {
   seedQueuedMessage,
   type TestEnv,
 } from "./scheduler-helpers.js";
+import {
+  TEST_DELEGATION_KEY,
+  gatewayHeaders,
+  httpCall,
+  openStream,
+  parseSseFrames,
+} from "./auth-helpers.js";
 
 const RUNTIME_ENV: Record<string, string> = {
   BASHART_AGENT_PLATFORM_URL: "http://127.0.0.1:9",
@@ -34,9 +42,9 @@ const RUNTIME_ENV: Record<string, string> = {
 
 type StartedInfo = Parameters<NonNullable<NodeRuntimeOptions["onStarted"]>>[0];
 
-async function waitFor(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
+async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs = 3000): Promise<void> {
   const start = Date.now();
-  while (!predicate()) {
+  while (!(await predicate())) {
     if (Date.now() - start > timeoutMs) throw new Error("waitFor timed out");
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
@@ -294,6 +302,119 @@ test("runNodeRuntime auto-wires the B07 management handler from BASHART_AGENT_DE
     assert.equal(response.status, 426, "B07's handler answers the request (missing contract header)");
     const body = (await response.json()) as { error?: string };
     assert.equal(body.error, "contract_version_unsupported");
+    controller.abort();
+    assert.equal(await runtime, "stopped");
+  } finally {
+    await env.close();
+  }
+});
+
+test("runNodeRuntime shares one session wake hub between the auto-wired management handler and the scheduler", async () => {
+  const env: TestEnv = await createTestEnv();
+  try {
+    const probe = createSnapshotBuilder();
+    const fake = createFakePlatform();
+    const sharedHub = new RunEvents();
+    const controller = new AbortController();
+    let started: StartedInfo | undefined;
+    const runtime = runNodeRuntime(
+      {
+        ...RUNTIME_ENV,
+        BASHART_AGENT_PRIVATE_PORT: "0",
+        BASHART_AGENT_DELEGATION_KEY: TEST_DELEGATION_KEY,
+      },
+      {
+        store: env.store,
+        platform: fake.platform,
+        buildSnapshot: probe.buildSnapshot,
+        sessionEvents: sharedHub,
+        executeRun: async () => {
+          throw new Error("no claim is served in this test");
+        },
+        now: () => env.clock.value.getTime(),
+        installSignals: false,
+        signal: controller.signal,
+        listen: { host: "127.0.0.1", port: 0 },
+        log: () => {},
+        onStarted: (info: StartedInfo) => {
+          started = info;
+        },
+      },
+    );
+    await waitFor(() => started !== undefined);
+    const info = started!;
+    assert.equal(info.sessionEvents, sharedHub, "the runtime reuses the injected hub for both sides");
+
+    const headers = { ...gatewayHeaders({ sub: "alice" }), "Content-Type": "application/json" };
+    const first = await httpCall(info.port, {
+      method: "POST",
+      path: "/agent/conversations/messages",
+      headers,
+      body: JSON.stringify({
+        scope: { type: "asset", id: "asset-1" },
+        idempotency_key: "runtime-wake-1",
+        text: "first message",
+      }),
+    });
+    assert.equal(first.status, 200, first.body);
+    const sid = JSON.parse(first.body).session_id as string;
+    // Wait for the scheduler's first pass to claim the message and bind the
+    // active run; the queue is then stable until we write again.
+    await waitFor(async () => (await env.store.runs.listSessionRuns("alice", sid, 10)).length === 1);
+    const runs = await env.store.runs.listSessionRuns("alice", sid, 10);
+    const run = runs[0]!;
+    assert.equal(run.status, "queued");
+
+    const stream = await openStream(info.port, {
+      path: `/agent/sessions/${sid}/events`,
+      headers: gatewayHeaders({ sub: "alice" }),
+    });
+    assert.equal(stream.status, 200);
+    const snapshotRaw = await stream.waitFor((text) => text.includes("event: snapshot") && text.includes("\n\n"), 3000);
+    const snapshot = parseSseFrames(snapshotRaw)[0]!;
+    assert.equal(snapshot.event, "snapshot");
+    const snapshotData = snapshot.data as any;
+    assert.equal(snapshotData.active_run.id, run.id);
+    assert.equal(snapshotData.active_run.status, "queued");
+    assert.equal(snapshotData.active_run.message_id, run.messageId);
+    const revision = snapshotData.revision as number;
+
+    // A management continuation commit wakes the same hub the stream waits on;
+    // the contract default fallback poll is 5000ms, so a state frame within
+    // this short window proves the wake hint reached the shared stream.
+    env.clock.advance(1000);
+    const second = await httpCall(info.port, {
+      method: "POST",
+      path: "/agent/conversations/messages",
+      headers,
+      body: JSON.stringify({
+        session_id: sid,
+        scope: { type: "asset", id: "asset-1" },
+        idempotency_key: "runtime-wake-2",
+        text: "second message",
+      }),
+    });
+    assert.equal(second.status, 200, second.body);
+    const raw = await stream.waitFor(
+      (text) =>
+        parseSseFrames(text).some(
+          (frame) =>
+            frame.event === "state" &&
+            (frame.data as any).revision === revision + 1 &&
+            (frame.data as any).queue.items.some((item: any) => item.text === "second message"),
+        ),
+      2500,
+    );
+    const frames = parseSseFrames(raw);
+    const state = frames.find((frame) => frame.event === "state" && (frame.data as any).revision === revision + 1)!;
+    assert.equal(state.id, String(revision + 1));
+    const data = state.data as any;
+    assert.equal(data.kind, "state");
+    assert.equal(data.session_id, sid);
+    assert.equal(data.active_run.id, run.id, "active run is unchanged by a queued continuation");
+    assert.equal(data.queue.items.some((item: any) => item.text === "second message"), true);
+
+    stream.abort();
     controller.abort();
     assert.equal(await runtime, "stopped");
   } finally {

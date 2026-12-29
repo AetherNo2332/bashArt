@@ -12,18 +12,20 @@ import (
 // Deps is the immutable URL policy.
 type Deps struct {
 	AllowInsecure     bool
+	AllowPrivate      bool
 	AllowedProxyHosts []string
 }
 
 // T validates and projects system channels.
 type T struct {
 	allowInsecure bool
+	allowPrivate  bool
 	proxyHosts    map[string]bool
 }
 
 // New freezes the policy.
 func New(deps Deps) (*T, error) {
-	t := &T{allowInsecure: deps.AllowInsecure, proxyHosts: map[string]bool{}}
+	t := &T{allowInsecure: deps.AllowInsecure, allowPrivate: deps.AllowPrivate, proxyHosts: map[string]bool{}}
 	for _, raw := range deps.AllowedProxyHosts {
 		host := strings.ToLower(strings.TrimSpace(raw))
 		if host != "" {
@@ -45,19 +47,22 @@ func (t *T) Validate(channel api.ChannelWrite) error {
 	if channel.ConcurrencyLimit < 0 {
 		return fmt.Errorf("%w: concurrency limit cannot be negative", api.ErrInvalidChannel)
 	}
-	if err := validateBaseURL(channel.BaseURL, t.allowInsecure); err != nil {
+	if err := validateBaseURL(channel.BaseURL, t.allowInsecure, t.allowPrivate); err != nil {
 		return err
 	}
 	return t.ValidateProxy(channel.ProxyURL)
 }
 
-func validateBaseURL(raw string, allowInsecure bool) error {
+func validateBaseURL(raw string, allowInsecure, allowPrivate bool) error {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return fmt.Errorf("%w: base URL is required", api.ErrUnsafeURL)
 	}
-	u, err := outbound.CheckURL(raw, outbound.Policy{AllowInsecure: allowInsecure})
+	u, err := outbound.CheckURL(raw, outbound.Policy{AllowInsecure: allowInsecure, AllowPrivate: allowPrivate})
 	if err != nil {
+		if allowPrivate {
+			return fmt.Errorf("%w: base URL must be an allowed http(s) URL", api.ErrUnsafeURL)
+		}
 		return fmt.Errorf("%w: base URL must be an allowed http(s) URL with a public host", api.ErrUnsafeURL)
 	}
 	if u.Hostname() == "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {

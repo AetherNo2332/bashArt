@@ -37,7 +37,7 @@ export function VerificationFields({
     <div className="flex flex-col gap-3">
       <div className="flex items-stretch gap-2">
         {isSms ? (
-          <span className="inline-flex h-9 shrink-0 items-center rounded-md border border-transparent bg-control-surface px-3 text-ui text-muted">
+          <span className="inline-flex h-10 shrink-0 items-center rounded-lg border border-line bg-surface px-3 text-ui text-muted">
             +86
           </span>
         ) : null}
@@ -49,6 +49,7 @@ export function VerificationFields({
           inputMode={isSms ? 'tel' : 'email'}
           autoComplete={isSms ? 'tel' : 'email'}
           aria-label={isSms ? t('auth.login.phoneLabel') : t('auth.login.emailLabel')}
+          className="h-10 rounded-lg bg-surface hover:bg-surface-hover focus:bg-raised"
         />
       </div>
       <div className="flex items-stretch gap-2">
@@ -60,8 +61,16 @@ export function VerificationFields({
           inputMode="numeric"
           autoComplete="one-time-code"
           aria-label={t('auth.login.verificationCodeLabel')}
+          className="h-10 rounded-lg bg-surface hover:bg-surface-hover focus:bg-raised"
         />
-        <Button type="button" variant="outline" size="md" disabled={sendDisabled} onClick={onSendCode}>
+        <Button
+          type="button"
+          variant="outline"
+          size="md"
+          disabled={sendDisabled}
+          onClick={onSendCode}
+          className="h-10 rounded-lg px-3.5"
+        >
           {remaining > 0 ? t('auth.login.codeCountdown', { seconds: remaining }) : t('auth.login.sendCode')}
         </Button>
       </div>

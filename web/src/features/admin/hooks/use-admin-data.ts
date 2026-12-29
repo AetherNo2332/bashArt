@@ -109,6 +109,15 @@ async function invokePort(
   pageSize: number,
   filters: Record<string, string>,
 ): Promise<PortResult> {
+  if (
+    config.id === 'feedbacks' ||
+    config.id === 'skills' ||
+    config.id === 'skill-edit' ||
+    config.id === 'skill-curation'
+  ) {
+    // 这四个页面挂载独立面板与 hook，自管读/写轴，避免外壳重复发起请求。
+    return { kind: 'list', page: null }
+  }
   switch (config.port) {
     case 'getAnalyticsOverview':
       return { kind: 'overview', overview: await ports.getAnalyticsOverview() }

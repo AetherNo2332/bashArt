@@ -36,7 +36,11 @@ import {
   type AccountUserOSSProbe,
   type AccountUserOSSSettings,
   type AccountWriteResult,
+  type FeedbackDraft,
   type FeedbackItem,
+  type FeedbackListResult,
+  type FeedbackStatus,
+  type FeedbackSubmitResult,
   type ModelDefaultOption,
   type WalletBalance,
   type WalletLedgerEntry,
@@ -55,8 +59,9 @@ import {
  * - billing `GET /billing/account`（本人余额）、`GET /billing/ledger`（本人流水）、
  *   `POST /billing/redeem`（自助兑换码核销）。
  *
- * 其余账号能力（偏好 / 模型默认 / 提示词模板 / Agent 记忆 / 反馈 / 推广 / 诊断）在
- * identity 合同无对应端点，保持 fallback（不伪造成功）。
+ * 其余账号能力（偏好 / 提示词模板 / Agent 记忆 / 诊断）在当前装配无对应端点，
+ * 保持 fallback（不伪造成功）。反馈（`POST /feedbacks` / `GET /feedbacks/mine`）经可选
+ * 尾部参数 `feedback?: FeedbackUserPort` 注入，未传时回落 fallback。
  *
  * 头像 blob URL 的生命周期由面板在读取头像时装配；端口不持有 object URL。
  */
@@ -248,6 +253,27 @@ function toGrantEntry(grant: StorageQuotaGrant, now: Date): AccountStorageGrantE
   }
 }
 
+function toEpochMs(iso: string | null | undefined): number | null {
+  if (!iso) return null
+  const ms = Date.parse(iso)
+  return Number.isFinite(ms) ? ms : null
+}
+
+/** feedback 能力包投影 → account 域反馈条目（词表已直接对齐，仅时间转 epoch ms）。 */
+function feedbackToDomain(item: CapabilityFeedbackDTO): FeedbackItem {
+  return {
+    id: item.id,
+    category: item.kind,
+    title: item.title,
+    content: item.content,
+    status: item.status as FeedbackStatus,
+    reply: item.reply ?? '',
+    repliedAt: toEpochMs(item.replied_at),
+    createdAt: toEpochMs(item.created_at) ?? 0,
+    updatedAt: toEpochMs(item.updated_at) ?? 0,
+  }
+}
+
 export function createAccountCapabilityPorts(
   identity: AccountIdentityCapability,
   billing: AccountBillingCapability,
@@ -256,7 +282,12 @@ export function createAccountCapabilityPorts(
   storageQuota: AccountStorageQuotaCapability,
   assets: AccountOssCapability,
   fallback: AccountPorts,
-  options: { now?: () => number; redirect?: (url: string) => void } = {},
+<<<<<<< HEAD
+  options: {
+    now?: () => number
+    redirect?: (url: string) => void
+    refreshIdentity?: () => Promise<void>
+  } = {},
   feedback: AccountFeedbackCapability = {},
 ): AccountPorts {
   const now = options.now ?? (() => Date.now())
@@ -371,6 +402,7 @@ export function createAccountCapabilityPorts(
           code,
           current_password: currentPassword,
         })
+        void options.refreshIdentity?.()
         return { ok: true }
       } catch (err) {
         return failure(err)
@@ -388,6 +420,7 @@ export function createAccountCapabilityPorts(
     async updateAvatar(bytes: Uint8Array): Promise<AccountProfile | null> {
       try {
         await identity.updateAvatar(bytes)
+        void options.refreshIdentity?.()
         const profile = await identity.getProfile()
         return projectProfile(profile)
       } catch {
@@ -551,6 +584,52 @@ export function createAccountCapabilityPorts(
         return ossProbeToDomain(await assets.testConnection())
       } catch {
         return null
+      }
+    },
+
+    async listFeedbacks(
+      query?: { page?: number; pageSize?: number; status?: FeedbackStatus },
+      signal?: AbortSignal,
+    ): Promise<FeedbackListResult> {
+      if (!feedback) return fallback.listFeedbacks(query, signal)
+      try {
+        const page = await feedback.myFeedbacks(
+          { page: query?.page, page_size: query?.pageSize },
+          signal,
+        )
+        const mapped = page.items.map(feedbackToDomain)
+        const items = query?.status
+          ? mapped.filter((item) => item.status === query.status)
+          : mapped
+        return {
+          ok: true,
+          items,
+          total: query?.status ? items.length : page.total,
+          page: page.page,
+          pageSize: page.page_size,
+        }
+      } catch (err) {
+        return failure(err)
+      }
+    },
+
+    async submitFeedback(
+      draft: FeedbackDraft,
+      signal?: AbortSignal,
+    ): Promise<FeedbackSubmitResult> {
+      if (!feedback) return fallback.submitFeedback(draft, signal)
+      try {
+        const created = await feedback.submitFeedback(
+          {
+            kind: draft.category,
+            title: draft.title,
+            content: draft.content,
+          },
+          signal,
+        )
+        return { ok: true, item: feedbackToDomain(created) }
+      } catch (err) {
+        return failure(err)
       }
     },
   }

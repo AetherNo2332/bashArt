@@ -7,5 +7,5 @@ import { resolveAdminRoute } from '../model/route'
  */
 export function useAdminRoute() {
   const location = useLocation()
-  return resolveAdminRoute(location.pathname)
+  return { ...resolveAdminRoute(location.pathname), search: location.search }
 }

@@ -12,7 +12,7 @@ export function buildPlatformRequest(
   _capabilities: AgentCapabilities,
 ): AgentRunRequest {
   return {
-    definitionId: 'platform.default',
+    definitionId: 'platform.agent',
     scope: { kind: 'platform', id: 'self' },
     mode: selection.mode,
     prompt: selection.prompt,
@@ -20,6 +20,7 @@ export function buildPlatformRequest(
     budget: 20,
     requirements: baseModelRequirements(),
     ...(selection.modelId ? { modelId: selection.modelId } : {}),
+    ...(selection.reasoningLevel ? { reasoningLevel: selection.reasoningLevel } : {}),
   }
 }
 

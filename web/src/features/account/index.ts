@@ -6,7 +6,13 @@
 export { SettingsPage } from './ui/settings-page'
 export { createUnavailableAccountPorts } from './api/unavailable'
 
-export type { AccountPorts, AccountWriteResult } from './model/ports'
+export type {
+  AccountFeedbackPort,
+  AccountPorts,
+  AccountWriteResult,
+  FeedbackListResult,
+  FeedbackSubmitResult,
+} from './model/ports'
 export { microcreditsToCredits } from './model/format'
 export { resolveStorageGrantStatus } from './model/storage-grant'
 export { feedbackAttachmentKind } from './model/validation'
@@ -22,6 +28,8 @@ export type {
   AccountUserOSSDraft,
   AccountUserOSSProbe,
   AccountUserOSSSettings,
+  FeedbackCategory,
+  FeedbackDraft,
   FeedbackItem,
   FeedbackStatus,
   MemoryItem,

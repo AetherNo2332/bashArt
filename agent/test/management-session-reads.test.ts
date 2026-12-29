@@ -392,6 +392,8 @@ test('session transcript/context/trace: real messages, pagination, owner isolati
     created_at: '2026-12-17T12:10:00Z',
     run_id: 'run-read-1',
     run_status: 'succeeded',
+    started_at: '2026-12-17T12:10:00Z',
+    completed_at: '2026-12-17T12:10:06Z',
     tool_calls: [
       {
         id: 'call-1',
@@ -410,6 +412,8 @@ test('session transcript/context/trace: real messages, pagination, owner isolati
     created_at: '2026-12-17T12:11:00Z',
     run_id: 'run-read-2',
     run_status: 'succeeded',
+    started_at: '2026-12-17T12:11:00Z',
+    completed_at: '2026-12-17T12:11:02Z',
   });
   assert.equal(full.json.messages[4].status, 'queued');
   assert.equal(full.json.messages[4].text, 'queued third');
@@ -654,6 +658,8 @@ test('session reads: multi-step run without checkpoint stays unmeasured; failed 
     created_at: '2026-12-17T12:21:00Z',
     run_id: 'run-failed',
     run_status: 'failed',
+    started_at: '2026-12-17T12:21:00Z',
+    completed_at: '2026-12-17T12:21:00Z',
     error: { code: 'provider_error', message: 'upstream failed', retryable: true },
   });
 
@@ -775,4 +781,133 @@ test('session reads: multi-step run with a checkpoint reports an estimate readin
   assert.equal(trace.json.rows[0].cache_hit_ratio, 0.1);
   assert.equal(trace.json.stats.requests, 1);
   assert.equal(trace.json.stats.total_used, 900);
+});
+
+test('session transcript: projects model_id and reasoning_level on user messages when stored', async (t) => {
+  const h = await createHarness(t);
+  const headers = alice();
+  h.env.clock.set(new Date('2026-12-17T12:40:00.000Z'));
+  const sent1 = await request(h, 'POST', '/agent/conversations/messages', headers, {
+    scope: { type: 'asset', id: 'asset-1' },
+    idempotency_key: 'reads-model-1',
+    text: 'first message',
+    model_id: 'deepseek-flash',
+    reasoning_level: 'high',
+    selections: [],
+    skill_ids: [],
+    budget_microcredits: 0,
+    queue_mode: 'queue',
+  });
+  assert.equal(sent1.res.status, 200, sent1.res.body);
+  const sid = sent1.json.session_id;
+
+  h.env.clock.set(new Date('2026-12-17T12:40:01.000Z'));
+  const sent2 = await request(h, 'POST', '/agent/conversations/messages', headers, {
+    session_id: sid,
+    scope: { type: 'asset', id: 'asset-1' },
+    idempotency_key: 'reads-model-2',
+    text: 'second message without selection',
+    selections: [],
+    skill_ids: [],
+    budget_microcredits: 0,
+    queue_mode: 'queue',
+  });
+  assert.equal(sent2.res.status, 200, sent2.res.body);
+
+  const page = await request(h, 'GET', `/agent/sessions/${sid}/messages`, headers);
+  assert.equal(page.res.status, 200, page.res.body);
+  assert.equal(page.json.messages.length, 2);
+  assert.equal(page.json.messages[0].model_id, 'deepseek-flash');
+  assert.equal(page.json.messages[0].reasoning_level, 'high');
+  assert.equal('model_id' in page.json.messages[1], false);
+  assert.equal('reasoning_level' in page.json.messages[1], false);
+});
+
+test('session context: multi-step run uses terminal last_usage when no checkpoint exists', async (t) => {
+  const h = await createHarness(t);
+  const headers = alice();
+  h.env.clock.set(new Date('2026-12-17T12:50:00.000Z'));
+  const sent = await sendViaHttp(h, headers, 'last-usage-m1', 'inspect');
+  const seeded = await startRun(h, {
+    sessionId: sent.sessionId,
+    messageId: sent.messageId,
+    runId: 'run-last-usage',
+    model: 'model-x',
+    contextWindow: 10000,
+  });
+  await h.env.store.runs.appendRunEvent(
+    seeded.guard,
+    'alice',
+    'run-last-usage',
+    'tool_call',
+    JSON.stringify({ call_id: 'c1', name: 'skill.file.read' }),
+  );
+  await h.env.store.runs.appendRunEvent(
+    seeded.guard,
+    'alice',
+    'run-last-usage',
+    'tool_result',
+    JSON.stringify({ call_id: 'c1', name: 'skill.file.read', status: 'ok', text: 'content' }),
+  );
+  await h.env.store.runs.finishRunTerminal(seeded.guard, 'alice', 'run-last-usage', {
+    status: 'succeeded',
+    usage: { inputTokens: 1164, outputTokens: 200, cachedTokens: 512 },
+    lastUsage: { inputTokens: 640, outputTokens: 80, cachedTokens: 512 },
+  });
+
+  const context = await request(h, 'GET', `/agent/sessions/${sent.sessionId}/context`, headers);
+  assert.equal(context.res.status, 200, context.res.body);
+  assert.deepEqual(context.json, {
+    session_id: sent.sessionId,
+    measured: true,
+    used: 640,
+    budget: 10000,
+    remaining: 9360,
+    cache_hit_ratio: 512 / 640,
+    source: 'provider',
+    run_id: 'run-last-usage',
+    model: { id: 'model-x', context_window: 10000, max_output_tokens: 100 },
+    usage: { input_tokens: 1164, output_tokens: 200, cached_tokens: 512 },
+  });
+});
+
+test('session context: checkpoint keeps estimate source while using last_usage cache ratio', async (t) => {
+  const h = await createHarness(t);
+  const headers = alice();
+  h.env.clock.set(new Date('2026-12-17T12:55:00.000Z'));
+  const sent = await sendViaHttp(h, headers, 'last-usage-cp-m1', 'compact');
+  const seeded = await startRun(h, {
+    sessionId: sent.sessionId,
+    messageId: sent.messageId,
+    runId: 'run-last-usage-cp',
+    model: 'model-x',
+    contextWindow: 10000,
+  });
+  await h.env.store.runs.appendRunEvent(
+    seeded.guard,
+    'alice',
+    'run-last-usage-cp',
+    'tool_call',
+    JSON.stringify({ call_id: 'c1', name: 'skill.file.read' }),
+  );
+  await h.env.store.runs.appendRunEvent(
+    seeded.guard,
+    'alice',
+    'run-last-usage-cp',
+    'checkpoint',
+    JSON.stringify({ tokens_before: 8000, tokens_after: 1200 }),
+  );
+  await h.env.store.runs.finishRunTerminal(seeded.guard, 'alice', 'run-last-usage-cp', {
+    status: 'succeeded',
+    usage: { inputTokens: 1500, outputTokens: 200, cachedTokens: 300 },
+    lastUsage: { inputTokens: 600, outputTokens: 80, cachedTokens: 300 },
+  });
+
+  const context = await request(h, 'GET', `/agent/sessions/${sent.sessionId}/context`, headers);
+  assert.equal(context.res.status, 200, context.res.body);
+  assert.equal(context.json.measured, true);
+  assert.equal(context.json.source, 'estimate');
+  assert.equal(context.json.used, 1200);
+  assert.equal(context.json.remaining, 8800);
+  assert.equal(context.json.cache_hit_ratio, 0.5);
 });

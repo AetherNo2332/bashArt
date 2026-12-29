@@ -44,10 +44,22 @@ func (p *capabilityTaskPreparer) Prepare(ctx context.Context, request taskapi.Pr
 // its execution lease lifetime. The frozen input is the caller's control
 // options plus the Run association so a replay stays byte-identical.
 func (p *capabilityTaskPreparer) prepareRunControlLease(request taskapi.PrepareRequest) (taskapi.Prepared, error) {
+	rawScope, ok := request.Options["scope"]
+	if !ok {
+		return taskapi.Prepared{}, fmt.Errorf("%w: agent.run requires a frozen scope", taskapi.ErrInvalid)
+	}
+	scopeJSON, err := json.Marshal(rawScope)
+	if err != nil {
+		return taskapi.Prepared{}, fmt.Errorf("%w: agent.run scope is not JSON serialisable", taskapi.ErrInvalid)
+	}
+	var scope agentWorkerScopeRef
+	if err := json.Unmarshal(scopeJSON, &scope); err != nil || !agentWorkerScopeUsable(scope) {
+		return taskapi.Prepared{}, fmt.Errorf("%w: agent.run scope is invalid", taskapi.ErrInvalid)
+	}
 	input, err := json.Marshal(struct {
 		RunID   string         `json:"run_id,omitempty"`
-		Options map[string]any `json:"options,omitempty"`
-	}{RunID: request.BusinessRef, Options: cloneOptions(request.Options)})
+		Options map[string]any `json:"options"`
+	}{RunID: request.BusinessRef, Options: map[string]any{"scope": map[string]string{"type": scope.Type, "id": scope.ID}}})
 	if err != nil {
 		return taskapi.Prepared{}, fmt.Errorf("%w: run control lease input cannot be frozen", taskapi.ErrInvalid)
 	}

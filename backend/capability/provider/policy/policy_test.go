@@ -63,7 +63,7 @@ func TestDefaultPolicyMatchesLegacyCaliber(t *testing.T) {
 		t.Fatalf("policy key = %q, want provider.policy", api.KeyProviderPolicy)
 	}
 	policy := DefaultPolicy()
-	want := api.ProviderPolicy{UpstreamRequestTimeoutSeconds: 300}
+	want := api.ProviderPolicy{UpstreamRequestTimeoutSeconds: 300, MaxErrorBodyKB: 64}
 	if policy != want {
 		t.Fatalf("default policy = %+v, want %+v", policy, want)
 	}
@@ -78,7 +78,7 @@ func TestProviderPolicyJSONShape(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	want := "{\"upstream_request_timeout_seconds\":300}"
+	want := "{\"upstream_request_timeout_seconds\":300,\"max_error_body_kb\":64}"
 	if string(encoded) != want {
 		t.Fatalf("json = %s, want %s", encoded, want)
 	}
@@ -107,6 +107,10 @@ func TestValidateBoundaries(t *testing.T) {
 		{"negative", api.ProviderPolicy{UpstreamRequestTimeoutSeconds: -1}, true},
 		{"below floor", api.ProviderPolicy{UpstreamRequestTimeoutSeconds: 9}, true},
 		{"over ceiling", api.ProviderPolicy{UpstreamRequestTimeoutSeconds: 601}, true},
+		{"max_error_body_kb min", api.ProviderPolicy{MaxErrorBodyKB: 4}, false},
+		{"max_error_body_kb max", api.ProviderPolicy{MaxErrorBodyKB: 1024}, false},
+		{"max_error_body_kb below floor", api.ProviderPolicy{MaxErrorBodyKB: 3}, true},
+		{"max_error_body_kb over ceiling", api.ProviderPolicy{MaxErrorBodyKB: 1025}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -137,9 +141,9 @@ func TestNormalizeFallsBack(t *testing.T) {
 		{"negative", api.ProviderPolicy{UpstreamRequestTimeoutSeconds: -5}, defaults},
 		{"below floor", api.ProviderPolicy{UpstreamRequestTimeoutSeconds: 9}, defaults},
 		{"over ceiling", api.ProviderPolicy{UpstreamRequestTimeoutSeconds: 601}, defaults},
-		{"min kept", api.ProviderPolicy{UpstreamRequestTimeoutSeconds: 10}, api.ProviderPolicy{UpstreamRequestTimeoutSeconds: 10}},
-		{"configured kept", api.ProviderPolicy{UpstreamRequestTimeoutSeconds: 120}, api.ProviderPolicy{UpstreamRequestTimeoutSeconds: 120}},
-		{"max kept", api.ProviderPolicy{UpstreamRequestTimeoutSeconds: 600}, api.ProviderPolicy{UpstreamRequestTimeoutSeconds: 600}},
+		{"min kept", api.ProviderPolicy{UpstreamRequestTimeoutSeconds: 10}, api.ProviderPolicy{UpstreamRequestTimeoutSeconds: 10, MaxErrorBodyKB: 64}},
+		{"configured kept", api.ProviderPolicy{UpstreamRequestTimeoutSeconds: 120, MaxErrorBodyKB: 128}, api.ProviderPolicy{UpstreamRequestTimeoutSeconds: 120, MaxErrorBodyKB: 128}},
+		{"max kept", api.ProviderPolicy{UpstreamRequestTimeoutSeconds: 600}, api.ProviderPolicy{UpstreamRequestTimeoutSeconds: 600, MaxErrorBodyKB: 64}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

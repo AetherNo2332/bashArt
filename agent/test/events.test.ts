@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BridgeError } from "../src/bridge.js";
 import type { BridgeEvent, EventsResult, Lease } from "../src/frames.js";
-import { EventOutbox, eventIdFor } from "../src/worker/events.js";
+import { EventOutbox, eventIdFor } from "../src/loop/host/events.js";
 
 const PROTOCOL = "agentprotocol/v1";
 const lease: Lease = { run_id: "run_01", lease_id: "lease_01", fence: 1 };

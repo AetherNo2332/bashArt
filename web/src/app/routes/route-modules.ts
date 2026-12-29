@@ -1,4 +1,4 @@
-import { createElement, useMemo, type ComponentType, type ReactNode } from 'react'
+import { createElement, useEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react'
 import { createAccountCapabilityPorts } from '../adapters/account-capability-ports'
 import { createAdminCapabilityPorts } from '../adapters/admin-capability-ports'
 import { createAssetsCapabilityPorts } from '../adapters/assets-capability-ports'
@@ -8,10 +8,21 @@ import { createBillingAdminPorts } from '../adapters/billing-admin-ports'
 import { createCreationCapabilityPorts } from '../adapters/creation-capability-ports'
 import { createPaymentAdminPorts } from '../adapters/payment-admin-ports'
 import { createWorkbenchCapabilityPorts } from '../adapters/workbench-capability-ports'
-import { useIdentitySession } from '../providers/identity-session'
-import type { AgentPanelBindings, AgentPanelDeclaration, AgentPorts } from '@/features/agent'
+import { useIdentitySession, useRefreshIdentitySession } from '../providers/identity-session'
+import type {
+  AgentPageHostProps,
+  AgentPanelBindings,
+  AgentPanelDeclaration,
+  AgentPorts,
+} from '@/features/agent'
 import type { CanvasLibraryPorts } from '@/features/canvas'
-import type { CreationPorts } from '@/features/creation'
+import type {
+  CreationPorts,
+  HomeAgentModelOption,
+  HomeAgentStartOptions,
+  InspirationPorts,
+} from '@/features/creation'
+import type { SkillIdePageProps, SkillsPageProps } from '@/features/skills'
 import type { TasksPageProps } from '@/features/tasks'
 import type { PublicAppearance } from '@/capabilities/policysettings'
 import { loadFeature, type FeatureModule } from './route-loaders'
@@ -36,10 +47,24 @@ function componentFrom<K extends FeatureKey, P extends object>(
 type CreationPageProps = {
   ports?: CreationPorts
   onRequireAuth?: () => boolean | Promise<boolean>
+  onStartAgentConversation?: (prompt: string, options?: HomeAgentStartOptions) => void
+  modelOptions?: readonly HomeAgentModelOption[]
   appearance?: PublicAppearance
   canvasLibrary?: CanvasLibraryPorts
   onOpenCanvas?: (canvasId: string) => void
   onBrowseCanvases?: () => void
+  inspirations?: InspirationPorts
+  onNotify?: (notice: { tone: 'success' | 'warning'; title: string }) => void
+  greetingName?: string
+}
+
+async function loadPublicTextModels(signal: AbortSignal): Promise<HomeAgentModelOption[]> {
+  const [{ appAgentAdapter }, { toAgentPublicModelOptions }] = await Promise.all([
+    import('../adapters/agent-runtime'),
+    import('../adapters/agent-capability-ports'),
+  ])
+  const models = await appAgentAdapter.listModels(signal)
+  return toAgentPublicModelOptions(models)
 }
 
 async function loadDramaPorts() {
@@ -50,8 +75,30 @@ async function loadDramaPorts() {
 
 // creation
 export const CreationHomePage = componentFrom<'creation', CreationPageProps>('creation', async (module) => {
-  const ports = createCreationCapabilityPorts(module.createUnavailableCreationPorts())
-  return (props) => createElement(module.HomePage, { ports, ...props })
+  return function CreationHomePageWithSession(props) {
+    const { profile } = useIdentitySession()
+    const [loadedModels, setLoadedModels] = useState<readonly HomeAgentModelOption[]>([])
+    useEffect(() => {
+      if (props.modelOptions !== undefined) return
+      const controller = new AbortController()
+      void loadPublicTextModels(controller.signal)
+        .then((models) => {
+          if (!controller.signal.aborted) setLoadedModels(models)
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setLoadedModels([])
+        })
+      return () => controller.abort()
+    }, [props.modelOptions])
+    const displayName =
+      (typeof profile?.display_name === 'string' ? profile.display_name.trim() : '') ||
+      (typeof profile?.username === 'string' ? profile.username.trim() : '')
+    return createElement(module.HomePage, {
+      ...props,
+      modelOptions: props.modelOptions ?? loadedModels,
+      greetingName: props.greetingName ?? (displayName || undefined),
+    })
+  }
 })
 export const CreationSessionPage = componentFrom<'creation', CreationPageProps>('creation', async (module) => {
   const ports = createCreationCapabilityPorts(module.createUnavailableCreationPorts())
@@ -187,9 +234,43 @@ export const VideoWorkbenchPage = componentFrom<'workbench', Record<string, neve
 )
 
 // skills
-export const SkillsPage = componentFrom('skills', (module) => module.SkillsPage)
-export const SkillIdePage = componentFrom('skills', (module) => module.SkillIdePage)
-export const PluginsPage = componentFrom('skills', (module) => module.PluginsPage)
+async function loadSkillsRuntime() {
+  return Promise.all([
+    import('../adapters/skills-runtime'),
+    import('../adapters/skills-capability-ports'),
+  ])
+}
+
+export const SkillsPage = componentFrom<'skills', SkillsPageProps>('skills', async (module) => {
+  const [runtime, capabilityPorts] = await loadSkillsRuntime()
+  return function SkillsPageWithPorts(props) {
+    const { profile } = useIdentitySession()
+    const accountScope = profile?.user_id ?? ''
+    const ports = useMemo(
+      () =>
+        capabilityPorts.createSkillsCapabilityPorts(runtime.appSkillsAdapter, {
+          accountScope,
+        }),
+      [accountScope],
+    )
+    return createElement(module.SkillsPage, { ...props, ports: props.ports ?? ports })
+  }
+})
+export const SkillIdePage = componentFrom<'skills', SkillIdePageProps>('skills', async (module) => {
+  const [runtime, capabilityPorts] = await loadSkillsRuntime()
+  return function SkillIdePageWithPorts(props) {
+    const { profile } = useIdentitySession()
+    const accountScope = profile?.user_id ?? ''
+    const ports = useMemo(
+      () =>
+        capabilityPorts.createSkillsCapabilityPorts(runtime.appSkillsAdapter, {
+          accountScope,
+        }),
+      [accountScope],
+    )
+    return createElement(module.SkillIdePage, { ...props, ports: props.ports ?? ports })
+  }
+})
 
 // ecommerce
 export const EcommercePage = componentFrom('ecommerce', (module) => module.EcommercePage)
@@ -213,18 +294,21 @@ export const SettingsPage = componentFrom<'account', Record<string, never>>('acc
     import('../adapters/assets-runtime'),
     import('../adapters/feedback-runtime'),
   ])
-  const ports = createAccountCapabilityPorts(
-    identityRuntime.appIdentityAdapter,
-    billingRuntime.appBillingAdapter,
-    policyRuntime.appPolicySettingsAdapter,
-    logicalModelRuntime.appLogicalModelAdapter,
-    storageQuotaRuntime.appStorageQuotaAdapter,
-    assetsRuntime.appAssetsAdapter,
-    module.createUnavailableAccountPorts(),
-    {},
-    feedbackRuntime.appFeedbackAdapter,
-  )
-  return () => createElement(module.SettingsPage, { ports })
+  return function SettingsPageWithPorts() {
+    const refreshIdentity = useRefreshIdentitySession()
+    const ports = useMemo(() => createAccountCapabilityPorts(
+      identityRuntime.appIdentityAdapter,
+      billingRuntime.appBillingAdapter,
+      policyRuntime.appPolicySettingsAdapter,
+      logicalModelRuntime.appLogicalModelAdapter,
+      storageQuotaRuntime.appStorageQuotaAdapter,
+      assetsRuntime.appAssetsAdapter,
+      module.createUnavailableAccountPorts(),
+      { refreshIdentity },
+      feedbackRuntime.appFeedbackAdapter,
+    ), [refreshIdentity])
+    return createElement(module.SettingsPage, { ports })
+  }
 })
 export const ReferralPage = componentFrom<'affiliate', Record<string, never>>('affiliate', async (module) => {
   const [runtime, { createAffiliateFeaturePorts }] = await Promise.all([
@@ -236,7 +320,12 @@ export const ReferralPage = componentFrom<'affiliate', Record<string, never>>('a
 })
 
 // admin（需要 policysettings / assets / affiliate / payment / billing / identity / audit / logicalmodel / mail / channeladmin / announcements 能力适配器提供真实端口）
-type AdminPageProps = { headerAccount?: ReactNode; onNavigate?: (to: string) => void }
+type AdminPageProps = {
+  headerAccount?: ReactNode
+  onNavigate?: (to: string) => void
+  onOpenWorkspace?: () => void
+  onOpenSettings?: () => void
+}
 
 export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (module) => {
   const [
@@ -319,11 +408,76 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
   }
 })
 
-// agent（全局面板宿主，首屏后挂载）
+// agent（全局面板宿主 + 首页整页对话，首屏后挂载/按需懒加载）
 type AgentPanelHostProps = {
   declaration?: AgentPanelDeclaration | null
   ports?: AgentPorts
   bindings?: AgentPanelBindings
+  onNavigate?: (to: string) => void
+}
+
+type AgentPageHostRouteProps = Omit<AgentPageHostProps, 'ports'> & {
+  ports?: AgentPorts
+}
+
+async function loadAgentProductionDeps() {
+  const [runtime, skillsRuntime, capabilityPorts] = await Promise.all([
+    import('../adapters/agent-runtime'),
+    import('../adapters/skills-runtime'),
+    import('../adapters/agent-capability-ports'),
+  ])
+  return { runtime, skillsRuntime, capabilityPorts }
+}
+
+async function loadHomeMediaDeps() {
+  const [taskCapability, taskPorts, assetsRuntime, capabilityRuntimeModule] = await Promise.all([
+    import('@/capabilities/task'),
+    import('../adapters/tasks-capability-ports'),
+    import('../adapters/assets-runtime'),
+    import('../adapters/capability-runtime'),
+  ])
+  return { taskCapability, taskPorts, assetsRuntime, capabilityRuntimeModule }
+}
+
+type AgentProductionDeps = Awaited<ReturnType<typeof loadAgentProductionDeps>>
+
+function useAgentProductionPorts(deps: AgentProductionDeps, accountScope: string, media?: Awaited<ReturnType<typeof loadHomeMediaDeps>>): AgentPorts {
+  const { runtime, skillsRuntime, capabilityPorts } = deps
+  return useMemo(
+    () => {
+      const options = { accountScope, skills: skillsRuntime.appSkillsAdapter }
+      if (!media) return capabilityPorts.createAgentCapabilityPorts(runtime.appAgentAdapter, options)
+      const { taskCapability, taskPorts, assetsRuntime, capabilityRuntimeModule } = media
+      const capabilityRuntime = capabilityRuntimeModule.createCapabilityRuntime()
+      const taskAdapter = taskCapability.createTaskAdapter(capabilityRuntime)
+      const tasks = taskPorts.createTasksCapabilityPorts(taskAdapter, { ...capabilityRuntime, accountScope })
+      const mediaTasks = {
+        async get(taskId: string, signal?: AbortSignal) {
+          const task = await tasks.catalog.get(taskId, signal)
+          return {
+            status: task.status,
+            media: task.media.filter((item) => item.kind === 'image' || item.kind === 'video').map((item) => ({
+              resourceId: item.mediaId,
+              kind: item.kind === 'video' ? 'video' as const : 'image' as const,
+              label: item.label,
+            })),
+          }
+        },
+        async cancel(taskId: string, signal?: AbortSignal) {
+          await tasks.actions.cancel(taskId, {}, signal)
+        },
+        async resolve(resourceId: string, signal?: AbortSignal) {
+          const resolved = await assetsRuntime.appAssetsAdapter.resolve(resourceId, 'file', signal)
+          return resolved.URL
+        },
+      }
+      return capabilityPorts.createAgentCapabilityPorts(runtime.appAgentAdapter, {
+        ...options,
+        mediaTasks,
+      })
+    },
+    [accountScope, capabilityPorts, runtime.appAgentAdapter, skillsRuntime.appSkillsAdapter, media],
+  )
 }
 
 /**
@@ -332,20 +486,34 @@ type AgentPanelHostProps = {
  * 仍优先演示端口，不污染生产链路。未接通的子轴由 agent-capability-ports 诚实回退。
  */
 export const AgentPanelHost = componentFrom<'agent', AgentPanelHostProps>('agent', async (module) => {
-  const [runtime, capabilityPorts] = await Promise.all([
-    import('../adapters/agent-runtime'),
-    import('../adapters/agent-capability-ports'),
-  ])
+  const deps = await loadAgentProductionDeps()
   return function AgentPanelHostWithPorts(props) {
     const { profile } = useIdentitySession()
     const accountScope = profile?.user_id ?? ''
-    const productionPorts = useMemo(
-      () => capabilityPorts.createAgentCapabilityPorts(runtime.appAgentAdapter, { accountScope }),
-      [accountScope],
-    )
+    const productionPorts = useAgentProductionPorts(deps, accountScope)
     return createElement(module.AgentPanelHost, { ...props, ports: props.ports ?? productionPorts })
   }
 })
+
+/**
+ * 整页 Agent 工作区：与 AgentPanelHost 共用同一生产端口装配；
+ * 页面本身使用局部 store，与悬浮面板全局单例隔离。
+ */
+export const AgentPageHost = componentFrom<'agent', AgentPageHostRouteProps>(
+  'agent',
+  async (module) => {
+    const [deps, media] = await Promise.all([loadAgentProductionDeps(), loadHomeMediaDeps()])
+    return function AgentPageHostWithPorts(props) {
+      const { profile } = useIdentitySession()
+      const accountScope = profile?.user_id ?? ''
+      const productionPorts = useAgentProductionPorts(deps, accountScope, media)
+      return createElement(module.AgentPageHost, {
+        ...props,
+        ports: props.ports ?? productionPorts,
+      })
+    }
+  },
+)
 
 // auth-scene（独立场景 + 全局登录弹窗宿主）
 async function loadAuthScene(): Promise<{ module: FeatureModule<'auth'>; ports: ReturnType<typeof createAuthCapabilityPorts> }> {
@@ -395,12 +563,12 @@ const FEATURE_PAGES: Readonly<Record<FeatureKey, readonly Preloadable[]>> = {
   assets: [AssetsPage],
   tasks: [TasksPage],
   workbench: [ImageWorkbenchPage, VideoWorkbenchPage],
-  skills: [SkillsPage, SkillIdePage, PluginsPage],
+  skills: [SkillsPage, SkillIdePage],
   ecommerce: [EcommercePage],
   account: [SettingsPage],
   affiliate: [ReferralPage],
   admin: [AdminPage],
-  agent: [AgentPanelHost],
+  agent: [AgentPanelHost, AgentPageHost],
   auth: [LoginPage, RegisterPage, ForgotPasswordPage, OAuthCallbackPage, ShareCanvasScene, AuthDialogHost],
 }
 

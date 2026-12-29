@@ -46,6 +46,7 @@ export interface AgentCoreBridgeMapping {
 }
 
 const BRIDGE_CODES: Partial<Record<AgentCoreErrorCode, AgentCoreBridgeMapping>> = {
+  skill_not_allowed: { code: "invalid_value", retryable: false },
   context_required_error: { code: "unavailable", retryable: true },
   context_required_missing: { code: "unavailable", retryable: true },
   context_budget_exceeded: { code: "invalid_value", retryable: false },

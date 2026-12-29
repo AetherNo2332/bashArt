@@ -5,6 +5,11 @@
 
 export { AgentPanelHost } from './ui/agent-panel-host'
 export { AgentPanel } from './ui/agent-panel'
+export { AgentPageHost } from './ui/agent-page-host'
+export type {
+  AgentPageHostProps,
+  AgentPageStart,
+} from './ui/agent-page-host'
 export { createUnavailableAgentPorts, isUnavailableTransport } from './api/unavailable-ports'
 
 // 配置注册表（静态声明 + 服务端覆盖规则单点）
@@ -30,6 +35,7 @@ export type { AgentPanelAdapter } from './model/run-request/contract'
 // 端口声明
 export type {
   AgentPorts,
+  AgentMediaTaskPort,
   AgentTransport,
   ApprovalDecision,
   AgentSessionSnapshot,
@@ -53,6 +59,7 @@ export type {
   ContextPhase,
   ApprovalObject,
   AgentApprovalSnapshot,
+  AgentGenerationRequest,
   MediaAttachment,
   AgentMessageKind,
   ReasoningEntry,
@@ -69,6 +76,7 @@ export type {
   AgentRunDetail,
   AgentRunStatus,
   AgentQueueView,
+  AgentSessionEvent,
   AgentQueueUpdate,
   AgentQueueEditResult,
   AgentSessionDeleteResult,
@@ -87,6 +95,8 @@ export type {
   AgentPanelBindings,
   AgentTraceStats,
   AgentTraceRow,
+  AgentUsageBucket,
+  AgentUsageBreakdown,
   AgentSessionSummary,
 } from './model/types'
 
@@ -105,7 +115,6 @@ export {
   removeQueueEntry,
   editQueueEntry,
   promoteQueueEntry,
-  retryQueueEntry,
   setQueueEntryStatus,
 } from './model/queue'
 export {
@@ -126,4 +135,4 @@ export {
   isActiveRunStatus,
   isTerminalRunStatus,
 } from './model/run-status'
-export { mapToolResultStatus } from './model/run-stream'
+export { mapToolResultStatus, parseAgentMediaTaskResult } from './model/run-stream'

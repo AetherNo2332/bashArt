@@ -92,7 +92,7 @@ export function createFakePlatform(overrides: Partial<PlatformPort> = {}): FakeP
     async controlSubmit(input) {
       calls.controlSubmit.push(input);
       if (overrides.controlSubmit) return overrides.controlSubmit(input);
-      return { task_id: `task-${input.runId}`, run_id: input.runId, owner_user_id: input.ownerUserId };
+      return { task_id: `task-${input.runId}`, run_id: input.runId, owner_user_id: input.ownerUserId, scope: input.scope };
     },
     async controlClaim(input) {
       calls.controlClaim.push(input);
@@ -141,6 +141,7 @@ export function claimFor(input: {
   fence?: number;
   expiresAt?: string;
   cancelRequested?: boolean;
+  scope?: { type: string; id: string };
 }): PlatformClaim {
   const taskId = input.taskId ?? `task-${input.runId}`;
   return {
@@ -149,6 +150,7 @@ export function claimFor(input: {
     fence: input.fence ?? 1,
     run_id: input.runId,
     owner_user_id: input.ownerUserId ?? "alice",
+    scope: input.scope ?? { type: "asset", id: "asset-1" },
     expires_at: input.expiresAt ?? new Date(Date.now() + 120_000).toISOString(),
     cancel_requested: input.cancelRequested ?? false,
   };
@@ -222,7 +224,12 @@ export async function seedQueuedMessage(
   env: TestEnv,
   ownerUserId = "alice",
   text = "hello agent",
-  options: { delegation?: string | null; delegationTtlMs?: number } = {},
+  options: {
+    delegation?: string | null;
+    delegationTtlMs?: number;
+    skillIdsJson?: string;
+    skillVersionsJson?: string;
+  } = {},
 ): Promise<{ sessionId: string; messageId: string; revision: number }> {
   const send = await env.store.sessions.sendFirst({
     ownerUserId,
@@ -233,6 +240,8 @@ export async function seedQueuedMessage(
     scopeId: "asset-1",
     definitionId: "platform.agent",
     definitionVersion: 1,
+    ...(options.skillIdsJson !== undefined ? { skillIdsJson: options.skillIdsJson } : {}),
+    ...(options.skillVersionsJson !== undefined ? { skillVersionsJson: options.skillVersionsJson } : {}),
   });
   if (options.delegation !== null) {
     await env.store.delegations.saveSessionDelegation({
@@ -258,10 +267,11 @@ export async function listRuns(env: TestEnv, ownerUserId = "alice", sessionId?: 
 
 export const unusedClaimResponse: PlatformClaimResponse = { claim: null, retry_after_ms: 0 };
 export const convergedRelease: PlatformReleaseResponse = { converged: true, already: false };
-export const submitOk = (runId: string, ownerUserId = "alice"): PlatformSubmitResponse => ({
+export const submitOk = (runId: string, ownerUserId = "alice", scope = { type: "asset", id: "asset-1" }): PlatformSubmitResponse => ({
   task_id: `task-${runId}`,
   run_id: runId,
   owner_user_id: ownerUserId,
+  scope,
 });
 
 export const modelStepOk = (stepId: string, text = "hi"): PlatformModelStepResponse => ({

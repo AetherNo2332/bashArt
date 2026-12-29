@@ -71,7 +71,10 @@ export interface Message {
   text: string;
   selectionsJson: string;
   modelId: string;
+  reasoningLevel: string;
   skillIdsJson: string;
+  /** Send-time frozen skill version pins (`skillId -> versionId` JSON object). */
+  skillVersionsJson: string;
   budgetMicrocredits: number;
   status: string;
   mode: string;
@@ -99,9 +102,15 @@ export interface SendInput {
   title?: string;
   selectionsJson?: string;
   modelId?: string;
+  reasoningLevel?: string;
   skillIdsJson?: string;
+  skillVersionsJson?: string;
   budgetMicrocredits?: number;
   mode?: string;
+  /** Optional per-session queued+claimed message cap enforced inside the send transaction. */
+  maxQueuePerSession?: number;
+  /** Optional per-user queued+claimed message cap across sessions enforced inside the send transaction. */
+  maxQueuePerUser?: number;
   /**
    * Per-call trusted owner answer. When omitted the injected `OwnerGate` is
    * consulted. `false` refuses new sends but a committed replay still returns
@@ -204,6 +213,8 @@ export interface Run {
   status: RunStatus;
   model: string;
   skillIdsJson: string;
+  /** Send-time frozen skill version pins copied from the message; never re-resolved. */
+  skillVersionsJson: string;
   budgetMicrocredits: number;
   definitionId: string;
   definitionVersion: number;
@@ -231,6 +242,7 @@ export interface CreateRunInput {
   status?: RunStatus;
   model?: string;
   skillIdsJson?: string;
+  skillVersionsJson?: string;
   budgetMicrocredits?: number;
   definitionId: string;
   definitionVersion: number;
@@ -248,6 +260,7 @@ export interface StartRunForMessageInput {
   runId?: string;
   model?: string;
   skillIdsJson?: string;
+  skillVersionsJson?: string;
   budgetMicrocredits?: number;
   snapshotJson?: string;
   ownerActive?: boolean;
@@ -290,13 +303,36 @@ export interface TerminalUsage {
   cacheWriteTokens?: number;
 }
 
+export interface TerminalUsageBucket {
+  steps: number;
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens?: number;
+  cacheWriteTokens?: number;
+  /** Input of steps that reported `cached_tokens`; zero means no valid cache denominator. */
+  cacheCountableInputTokens: number;
+}
+
+export interface TerminalUsageBreakdown {
+  chat: TerminalUsageBucket;
+  compaction: TerminalUsageBucket;
+}
+
 export interface TerminalInput {
+  /** Apply only while the original automatic title is still present. */
+  suggestedTitle?: { title: string; firstText: string };
   status: TerminalRunStatus;
   finalText?: string;
   errorCode?: string;
   errorMessage?: string;
   errorRetryable?: boolean;
   usage?: TerminalUsage;
+  /** Last completed model step's provider usage (not a run sum); drives context occupancy. */
+  lastUsage?: TerminalUsage;
+  /** Last completed conversation (non-compaction) model call's usage. */
+  lastChatUsage?: TerminalUsage;
+  /** Completed model calls and usage split by purpose (chat / compaction). */
+  usageBreakdown?: TerminalUsageBreakdown;
   /** Optional reason recorded for the control-Task release (defaults to errorMessage/status). */
   reason?: string;
 }
@@ -444,6 +480,7 @@ export interface ControlReleasePort {
   release(input: {
     ownerUserId: string;
     runId: string;
+    scope: { type: string; id: string };
     taskId: string;
     leaseId: string;
     workerId: string;

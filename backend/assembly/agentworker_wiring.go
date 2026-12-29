@@ -14,6 +14,7 @@ import (
 	agentgatewayapi "bashart/backend/capability/agentgateway/api"
 	agentgatewayhttp "bashart/backend/capability/agentgateway/surface/http"
 	identityapi "bashart/backend/capability/identity/api"
+	"bashart/backend/capability/skills"
 	taskapi "bashart/backend/capability/task/api"
 )
 
@@ -59,10 +60,10 @@ func AgentWorkerWiringConfigFromEnv(lookup func(string) string) (AgentWorkerWiri
 		ClockSkew:           agentgateway.DefaultClockSkew,
 		DelegationTTL:       agentgateway.DefaultDelegationTTL,
 		ApprovalTTL:         agentgateway.DefaultApprovalTTL,
-		MaxSteps:            agentWorkerDefaultMaxSteps,
-		MaxTokensPerStep:    agentWorkerDefaultMaxTokensPerStep,
-		MaxCostMicrocredits: agentWorkerDefaultMaxCostMicrocredits,
-		ContextWindow:       agentWorkerDefaultContextWindow,
+		MaxSteps:            12,
+		MaxTokensPerStep:    16_384,
+		MaxCostMicrocredits: 50000,
+		ContextWindow:       131072,
 		DefinitionID:        agentWorkerDefaultDefinitionID,
 		DefinitionVersion:   agentWorkerDefaultDefinitionVersion,
 		Now:                 time.Now,
@@ -181,6 +182,7 @@ func AttachAgentWorker(p *Platform, deps PlatformDeps, cfg AgentWorkerWiringConf
 
 	execution, err := NewAgentWorkerExecutionHandler(AgentWorkerExecutionDeps{
 		Workbench: p.Workbench,
+		Catalog:   p.AgentToolCatalog(),
 		Config: AgentWorkerExecutionConfig{
 			PlatformToken:   cfg.PlatformToken,
 			DelegationKey:   cfg.DelegationKey,
@@ -198,6 +200,7 @@ func AttachAgentWorker(p *Platform, deps PlatformDeps, cfg AgentWorkerWiringConf
 		return nil, fmt.Errorf("assembly: agent platform operation journal: %w", err)
 	}
 	verifyControl := newAgentWorkerVerifyControl(p)
+	var _ AgentWorkerSkillResolver = (*skills.Module)(nil)
 	platformHandler, err := NewAgentWorkerPlatform(AgentWorkerPlatformDeps{
 		ServiceToken:     cfg.PlatformToken,
 		DelegationKey:    cfg.DelegationKey,
@@ -207,6 +210,7 @@ func AttachAgentWorker(p *Platform, deps PlatformDeps, cfg AgentWorkerWiringConf
 		Catalog:          p.AgentToolCatalog(),
 		Models:           p.Workbench.LogicalModel,
 		Owners:           p.Workbench.Slice1.Identity,
+		Skills:           p.Workbench.Slice1.Skills,
 		ContextProviders: p.AgentContextProviders(),
 		Journal:          journal,
 		VerifyControl:    verifyControl,
@@ -215,6 +219,23 @@ func AttachAgentWorker(p *Platform, deps PlatformDeps, cfg AgentWorkerWiringConf
 			MaxTokensPerStep:    cfg.MaxTokensPerStep,
 			MaxCostMicrocredits: cfg.MaxCostMicrocredits,
 			ContextWindow:       cfg.ContextWindow,
+			MaxToolCallsPerStep: agentgatewayapi.DefaultMaxToolCallsPerStep,
+			MaxQueuePerSession:  agentgatewayapi.DefaultMaxQueuePerSession,
+			MaxQueuePerUser:     agentgatewayapi.DefaultMaxQueuePerUser,
+		},
+		Policy: func(ctx context.Context) agentgatewayapi.AgentPolicy {
+			if p.Workbench.Slice1.Policy == nil {
+				return agentgatewayapi.AgentPolicy{}
+			}
+			setting, ok, err := p.Workbench.Slice1.Policy.Get(ctx, agentgatewayapi.KeyAgentPolicy)
+			if err != nil || !ok || len(setting.Value) == 0 {
+				return agentgatewayapi.AgentPolicy{}
+			}
+			var doc agentgatewayapi.AgentPolicy
+			if err := json.Unmarshal(setting.Value, &doc); err != nil {
+				return agentgatewayapi.AgentPolicy{}
+			}
+			return doc
 		},
 		DefinitionID:      cfg.DefinitionID,
 		DefinitionVersion: cfg.DefinitionVersion,
@@ -239,7 +260,7 @@ func AttachAgentWorker(p *Platform, deps PlatformDeps, cfg AgentWorkerWiringConf
 // and the live owner/target binding on every tool invocation. It never trusts
 // the Node-supplied control triple on its own.
 func newAgentWorkerVerifyControl(p *Platform) AgentWorkerVerifyControl {
-	return func(ctx context.Context, ownerUserID, runID string, control AgentWorkerControlRef) error {
+	return func(ctx context.Context, ownerUserID, runID string, scope agentWorkerScopeRef, control AgentWorkerControlRef) error {
 		if strings.TrimSpace(ownerUserID) == "" || strings.TrimSpace(runID) == "" ||
 			!agentWorkerExecutionValidID(control.WorkerID) || !agentWorkerExecutionValidID(control.LeaseID) || control.Fence <= 0 {
 			return agentWorkerExecutionLeaseLostError("control lease is no longer valid")
@@ -268,7 +289,7 @@ func newAgentWorkerVerifyControl(p *Platform) AgentWorkerVerifyControl {
 		if err != nil {
 			return agentWorkerExecutionLeaseError(err)
 		}
-		if !agentWorkerExecutionControlSnapshotValid(snapshot, ownerUserID, runID) {
+		if !agentWorkerExecutionControlSnapshotValid(snapshot, ownerUserID, runID) || !agentWorkerControlScopeMatchesInput(snapshot.InputJSON, snapshot.BusinessRef, scope) {
 			return agentWorkerExecutionLeaseLostError("control lease is no longer valid")
 		}
 		if err := p.Workbench.Slice1.Identity.Authorize(ctx, principal, identityapi.AccessRequest{

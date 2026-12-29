@@ -21,14 +21,15 @@ import (
 // Module is the workbench aggregate. Its only state is the frozen set of
 // immutable facades and narrow ports.
 type Module struct {
-	store      api.Store
-	tasks      api.Tasks
-	catalog    *catalog.T
-	batch      *batch.T
-	governance *governance.T
-	views      *views.T
-	now        func() time.Time
-	newID      func() (string, error)
+	store       api.Store
+	tasks       api.Tasks
+	agentModels api.AgentModelDirectory
+	catalog     *catalog.T
+	batch       *batch.T
+	governance  *governance.T
+	views       *views.T
+	now         func() time.Time
+	newID       func() (string, error)
 }
 
 // New is the only constructor of modules/workbench.
@@ -58,13 +59,88 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Module{store: deps.Store, tasks: deps.Tasks, catalog: catalogSvc, batch: batchSvc,
+	return &Module{store: deps.Store, tasks: deps.Tasks, agentModels: deps.AgentModels, catalog: catalogSvc, batch: batchSvc,
 		governance: governanceSvc, views: viewsSvc, now: deps.Now, newID: deps.NewID}, nil
 }
 
 // Submit validates the workbench request, resolves its tool/preset contract,
 // submits one task through the assembly adapter and persists the batch slot.
 func (m *Module) Submit(ctx context.Context, principal api.Principal, request api.TaskRequest) (api.Result, error) {
+	return m.submit(ctx, principal, request, "workbench")
+}
+
+// AgentModels returns the enabled, profile-backed image or video model menu.
+func (m *Module) AgentModels(ctx context.Context, kind string) ([]api.AgentModel, error) {
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	if kind != "image" && kind != "video" {
+		return nil, fmt.Errorf("%w: kind must be image or video", api.ErrInvalid)
+	}
+	if m.agentModels == nil {
+		return nil, fmt.Errorf("%w: agent model directory is unavailable", api.ErrUnavailable)
+	}
+	models, err := m.agentModels.Models(ctx, kind)
+	if err != nil {
+		return nil, err
+	}
+	return models, nil
+}
+
+// AgentQuote prices the exact text-only single-output request Home Agent submits.
+func (m *Module) AgentQuote(ctx context.Context, principal api.Principal, request api.TaskRequest) (api.AgentQuote, error) {
+	if err := validateAgentRequest(request); err != nil {
+		return api.AgentQuote{}, err
+	}
+	quoter, ok := m.tasks.(api.AgentTaskQuoter)
+	if !ok {
+		return api.AgentQuote{}, fmt.Errorf("%w: task quote is unavailable", api.ErrUnavailable)
+	}
+	return quoter.Quote(ctx, principal, request)
+}
+
+// AgentSubmit pins task source to Home Agent, independent of caller input.
+func (m *Module) AgentSubmit(ctx context.Context, principal api.Principal, request api.TaskRequest) (api.Result, error) {
+	if err := validateAgentRequest(request); err != nil {
+		return api.Result{}, err
+	}
+	return m.submit(ctx, principal, request, "home")
+}
+
+// AgentStatus requires both task owner scope and the trusted Home source fact.
+func (m *Module) AgentStatus(ctx context.Context, principal api.Principal, taskID string) (api.TaskView, error) {
+	if strings.TrimSpace(principal.UserID) == "" || principal.OwnerKind != "user" {
+		return api.TaskView{}, fmt.Errorf("%w: a user principal is required", api.ErrInvalid)
+	}
+	if strings.TrimSpace(taskID) == "" {
+		return api.TaskView{}, fmt.Errorf("%w: invalid task or source", api.ErrInvalid)
+	}
+	view, err := m.tasks.Snapshot(ctx, principal, strings.TrimSpace(taskID))
+	if err != nil {
+		return api.TaskView{}, err
+	}
+	if view.UserID != principal.UserID || view.Application != "home" {
+		return api.TaskView{}, fmt.Errorf("%w: task is outside Home Agent scope", api.ErrNotFound)
+	}
+	return view, nil
+}
+
+func validateAgentRequest(request api.TaskRequest) error {
+	request.Kind = strings.ToLower(strings.TrimSpace(request.Kind))
+	if request.Kind != "image" && request.Kind != "video" {
+		return fmt.Errorf("%w: kind must be image or video", api.ErrInvalid)
+	}
+	if strings.TrimSpace(request.Model) == "" || strings.TrimSpace(request.Prompt) == "" {
+		return fmt.Errorf("%w: model and prompt are required", api.ErrInvalid)
+	}
+	if len(request.References) != 0 || request.Batch != nil || strings.TrimSpace(request.ToolID) != "" || strings.TrimSpace(request.PresetID) != "" {
+		return fmt.Errorf("%w: Home Agent supports one text-only output", api.ErrInvalid)
+	}
+	if err := validateTaskRequest(request); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (m *Module) submit(ctx context.Context, principal api.Principal, request api.TaskRequest, application string) (api.Result, error) {
 	if strings.TrimSpace(principal.UserID) == "" || principal.OwnerKind != "user" {
 		return api.Result{}, fmt.Errorf("%w: a user principal is required", api.ErrInvalid)
 	}
@@ -80,6 +156,10 @@ func (m *Module) Submit(ctx context.Context, principal api.Principal, request ap
 	hash, err := requestHash(request)
 	if err != nil {
 		return api.Result{}, err
+	}
+	if application != "workbench" {
+		sum := sha256.Sum256([]byte(application + ":" + hash))
+		hash = hex.EncodeToString(sum[:])
 	}
 	if request.Batch != nil {
 		if existing, found, err := m.store.SubmissionByBatch(ctx, principal.UserID, request.Batch.ID, request.Batch.Index); err != nil {
@@ -172,7 +252,7 @@ func (m *Module) Submit(ctx context.Context, principal api.Principal, request ap
 		Resolution: resolution, Width: request.Width, Height: request.Height,
 		Parameters: parameters, References: refs, IdempotencyKey: idempotencyKey,
 		ClientID: request.ClientID, OperationID: request.OperationID,
-		MaxChargeMicrocredits: request.MaxChargeMicrocredits, Metadata: metadata,
+		MaxChargeMicrocredits: request.MaxChargeMicrocredits, Metadata: metadata, Application: application,
 	})
 	if err != nil {
 		if request.Batch != nil && errors.Is(err, api.ErrFingerprintMismatch) {

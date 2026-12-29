@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"bashart/backend/foundation/httpx"
+	"bashart/backend/foundation/tx"
 )
 
 const (
@@ -101,6 +102,30 @@ type LogicalModel struct {
 	ArchivedAt                  time.Time `json:"archived_at,omitempty"`
 	CreatedAt                   time.Time `json:"created_at"`
 	UpdatedAt                   time.Time `json:"updated_at"`
+	// Reasoning is a read-side projection of the active revision's
+	// capability_spec_json "reasoning" block. It is never persisted on the
+	// model row; the public catalog handler fills it for /api/models.
+	Reasoning *ReasoningCapability `json:"reasoning,omitempty"`
+}
+
+// ReasoningCapability is the protocol-neutral reasoning declaration of one
+// logical-model revision (capability_spec_json.reasoning). Levels are the Pi
+// canonical ThinkingLevel vocabulary; "off" means no reasoning and is never
+// listed in Levels. Provider wire values (reasoning_effort etc.) are owned by
+// the text protocol adapters, not by this declaration.
+type ReasoningCapability struct {
+	Supported bool     `json:"supported"`
+	Levels    []string `json:"levels,omitempty"`
+	Default   string   `json:"default,omitempty"`
+}
+
+// ModelWindow is the protocol-neutral context/output token window declared by
+// one logical-model revision (capability_spec_json root keys context_window
+// and max_output_tokens). Zero values mean the field is not declared; the
+// revision parser accepts only positive integers for declared fields.
+type ModelWindow struct {
+	ContextWindow   int `json:"context_window,omitempty"`
+	MaxOutputTokens int `json:"max_output_tokens,omitempty"`
 }
 
 // ModelNameProjection is the read-time name snapshot an order or API log
@@ -627,6 +652,9 @@ type Defaults interface {
 }
 
 // Audit is the narrow audit sink adapted by assembly to audit.Recorder.
+// RecordTx runs inside the caller's database transaction so value writes and
+// audit entries commit or roll back atomically (and avoid SQLite self-locks).
 type Audit interface {
 	Record(ctx context.Context, actor, action, targetType, targetID, summary string, metadata map[string]string) error
+	RecordTx(ctx context.Context, txn tx.Tx, actor, action, targetType, targetID, summary string, metadata map[string]string) error
 }

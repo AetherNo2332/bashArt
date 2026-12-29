@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,20 +13,33 @@ import (
 	"testing"
 	"time"
 
+	audit "bashart/backend/capability/audit"
+	auditapi "bashart/backend/capability/audit/api"
+	auditstore "bashart/backend/capability/audit/store"
 	logicalmodel "bashart/backend/capability/logicalmodel"
 	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
 	logicalmodelstore "bashart/backend/capability/logicalmodel/store"
 	logicalsurface "bashart/backend/capability/logicalmodel/surface/http"
+	"bashart/backend/foundation/redact"
 	"bashart/backend/foundation/sqldb"
+	"bashart/backend/foundation/tx"
 	"bashart/backend/migrations"
 
 	_ "modernc.org/sqlite"
 )
 
-type defaultsTestAudit struct{}
+type failingTxAudit struct {
+	sawTx bool
+	err   error
+}
 
-func (defaultsTestAudit) Record(context.Context, string, string, string, string, string, map[string]string) error {
+func (f *failingTxAudit) Record(context.Context, string, string, string, string, string, map[string]string) error {
 	return nil
+}
+
+func (f *failingTxAudit) RecordTx(_ context.Context, txn tx.Tx, _, _, _, _, _ string, _ map[string]string) error {
+	f.sawTx = txn != nil
+	return f.err
 }
 
 type defaultsTestChannels struct{}
@@ -62,8 +76,16 @@ func TestModelDefaultsHTTPRoundTrip(t *testing.T) {
 		seq++
 		return fmt.Sprintf("00000000-0000-7000-8000-%012d", seq), nil
 	}
+	auditStore, err := auditstore.New(auditstore.Deps{DB: handle})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auditMod, err := audit.New(auditapi.Deps{Journal: auditStore, Now: func() time.Time { return now }, NewID: newID, Redact: redact.Scrub})
+	if err != nil {
+		t.Fatal(err)
+	}
 	module, err := logicalmodel.New(logicalmodelapi.Deps{
-		Store: store, Audit: defaultsTestAudit{}, Channels: defaultsTestChannels{},
+		Store: store, Audit: auditSink{recorder: auditMod}, Channels: defaultsTestChannels{},
 		Now: func() time.Time { return now }, NewID: newID,
 		DefaultStore: store, ValidateModel: logicalModelDefaultValidator(store),
 	})
@@ -173,5 +195,68 @@ func TestModelDefaultsHTTPRoundTrip(t *testing.T) {
 	got = resolve(rec)
 	if rec.Code != http.StatusOK || got.Found || got.ModelID != "" {
 		t.Fatalf("unset resolve status=%d dto=%+v body=%s", rec.Code, got, rec.Body.String())
+	}
+
+	// Real SQLite audit rows landed in the same transaction as the 3 successful writes.
+	var auditCount int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM admin_audit_events WHERE action = 'defaultmodels.set'`).Scan(&auditCount); err != nil {
+		t.Fatalf("count defaultmodels audit rows: %v", err)
+	}
+	if auditCount != 3 {
+		t.Fatalf("defaultmodels.set audit count=%d want 3", auditCount)
+	}
+}
+
+// TestModelDefaultsAuditFailureRollsBack proves that Set passes the live tx.Tx
+// to Audit.RecordTx and rolls back the model_defaults write when audit fails.
+func TestModelDefaultsAuditFailureRollsBack(t *testing.T) {
+	ctx := context.Background()
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "defaults-rollback.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	defer func() { _ = db.Close() }()
+	if err := migrations.Apply(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	handle, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := logicalmodelstore.New(logicalmodelstore.Deps{DB: handle})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	var seq int64
+	newID := func() (string, error) {
+		seq++
+		return fmt.Sprintf("00000000-0000-7000-8000-%012d", seq), nil
+	}
+	auditDouble := &failingTxAudit{err: errors.New("audit down")}
+	module, err := logicalmodel.New(logicalmodelapi.Deps{
+		Store: store, Audit: auditDouble, Channels: defaultsTestChannels{},
+		Now: func() time.Time { return now }, NewID: newID,
+		DefaultStore: store, ValidateModel: logicalModelDefaultValidator(store),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	textModel, err := module.CreateModel(ctx, "admin", logicalmodelapi.LogicalModel{
+		Code: "text-default", Name: "Text Default", Capability: "text", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := module.Defaults().Set(ctx, "admin", logicalmodelapi.ScopeSystem, "", "text", textModel.ID, 0); err == nil {
+		t.Fatal("expected audit failure to fail Set")
+	}
+	if !auditDouble.sawTx {
+		t.Fatal("expected RecordTx to receive a non-nil tx.Tx")
+	}
+	_, found, err := module.Defaults().Get(ctx, logicalmodelapi.ScopeSystem, "", "text")
+	if err != nil || found {
+		t.Fatalf("expected model_defaults write to roll back, found=%v err=%v", found, err)
 	}
 }

@@ -18,7 +18,7 @@ export function Input({ className, surface = 'control', ...rest }: InputProps) {
   return (
     <input
       className={cn(
-        'h-control w-full rounded-md bc-field border px-3 text-ui text-fg placeholder:text-faint',
+        'h-control w-full rounded-md bc-field border border-line px-3 text-ui text-fg placeholder:text-faint hover:border-line-strong focus:border-line-strong focus-visible:border-line-strong',
         surface === 'sunken'
           ? 'bg-surface shadow-none hover:bg-surface-hover focus:bg-sunken disabled:bg-surface disabled:hover:bg-surface disabled:focus:bg-surface'
           : surface === 'bare'

@@ -8,7 +8,7 @@ import {
   injectedMessageIds,
   pendingToolCalls,
   requireRecovery,
-} from "../src/worker/recovery.js";
+} from "../src/loop/host/recovery.js";
 
 function sampleEntries(): RecoveryEntry[] {
   return [

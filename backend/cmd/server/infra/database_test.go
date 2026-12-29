@@ -3,6 +3,7 @@ package infra
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -86,5 +87,36 @@ func TestRegisteredDrivers_ContainsBothProductionDrivers(t *testing.T) {
 	}
 	if !sort.StringsAreSorted(drivers) {
 		t.Fatalf("driver list is not sorted: %v", drivers)
+	}
+}
+
+func TestOpenDatabase_SQLiteAppliesSingleWriterAndWAL(t *testing.T) {
+	db, err := OpenDatabase(DatabaseConfig{
+		Driver:       "sqlite",
+		DSN:          filepath.Join(t.TempDir(), "wal-check.db"),
+		MaxOpenConns: 20,
+		MaxIdleConns: 5,
+		PingTimeout:  5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("open sqlite file: %v", err)
+	}
+	defer func() { _ = CloseDatabase(db) }()
+	if got := db.Stats().MaxOpenConnections; got != 1 {
+		t.Fatalf("MaxOpenConnections = %d, want 1", got)
+	}
+	var mode string
+	if err := db.QueryRowContext(context.Background(), `PRAGMA journal_mode`).Scan(&mode); err != nil {
+		t.Fatalf("PRAGMA journal_mode: %v", err)
+	}
+	if !strings.EqualFold(mode, "wal") {
+		t.Fatalf("journal_mode = %q, want wal", mode)
+	}
+	var busyTimeout int
+	if err := db.QueryRowContext(context.Background(), `PRAGMA busy_timeout`).Scan(&busyTimeout); err != nil {
+		t.Fatalf("PRAGMA busy_timeout: %v", err)
+	}
+	if busyTimeout != 5000 {
+		t.Fatalf("busy_timeout = %d, want 5000", busyTimeout)
 	}
 }

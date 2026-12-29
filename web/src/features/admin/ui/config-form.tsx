@@ -136,6 +136,8 @@ export function ConfigForm(props: {
   config: AdminConfig
   data: AdminConfigData
   ports: AdminPorts
+  /** 装配层注入的站内导航；声明式字段提示链接经它跳转（缺省回退原生 href）。 */
+  onNavigate?: (to: string) => void
 }) {
   const t = useT()
   const fields = props.config.fields ?? []
@@ -187,10 +189,24 @@ export function ConfigForm(props: {
     if (locked || Object.keys(errors).length > 0) return
     setSaving(true)
     setNotice(null)
+    // allowEmpty 字段留空视为“未声明”：不下发该键，由后端在缺失 / 0 时回落内置默认。
+    const draftPayload: AdminRow = { ...draft }
+    for (const field of fields) {
+      if (field.allowEmpty !== true) continue
+      const value = draftPayload[field.key]
+      if (value === null || value === undefined || value === '') delete draftPayload[field.key]
+    }
+    const payload: AdminRow =
+      record !== null &&
+      typeof record.rawPolicy === 'object' &&
+      record.rawPolicy !== null &&
+      !Array.isArray(record.rawPolicy)
+        ? { ...draftPayload, rawPolicy: record.rawPolicy }
+        : draftPayload
     const result =
       props.config.port === 'getEmailConfig'
-        ? await props.ports.saveEmailConfig(draft)
-        : await props.ports.savePolicySetting(scope, draft, expectedRevision)
+        ? await props.ports.saveEmailConfig(payload)
+        : await props.ports.savePolicySetting(scope, payload, expectedRevision)
     setSaving(false)
     if (result.ok) {
       // 重读后端真实值作为新基线，避免后续保存沿用旧 revision。
@@ -252,11 +268,13 @@ export function ConfigForm(props: {
         {fields.map((field) => {
           const error = errors[field.key]
           const controlId = `admin-${props.config.id}-${field.key}`
+          const hint = field.hintKey ? t(field.hintKey as MessageKey) : undefined
+          const hintLink = field.hintLink
           return (
             <FieldRow
               key={field.key}
               label={t(field.labelKey as MessageKey)}
-              hint={field.hintKey ? t(field.hintKey as MessageKey) : undefined}
+              hint={hintLink ? undefined : hint}
               htmlFor={controlId}
             >
               <FieldControl
@@ -266,6 +284,22 @@ export function ConfigForm(props: {
                 onChange={(next) => patch(field.key, next)}
               />
               {error ? <p className="text-caption text-danger">{errorText(error)}</p> : null}
+              {hintLink ? (
+                <p className="text-caption text-muted">
+                  {hint ? `${hint} ` : null}
+                  <a
+                    href={hintLink.to}
+                    className="text-info underline underline-offset-2"
+                    onClick={(event) => {
+                      if (props.onNavigate === undefined) return
+                      event.preventDefault()
+                      props.onNavigate(hintLink.to)
+                    }}
+                  >
+                    {t(hintLink.labelKey as MessageKey)}
+                  </a>
+                </p>
+              ) : null}
             </FieldRow>
           )
         })}

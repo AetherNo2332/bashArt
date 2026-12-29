@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
-import { useAgentStore } from '../model/store'
+import { useStore } from 'zustand'
+import { useAgentStore, type AgentStoreApi } from '../model/store'
 
 /**
  * 面板开合表面：Ctrl/⌘+J 全局开合；账号范围切换即关闭并清会话态。
@@ -13,13 +14,17 @@ export interface AgentPanelSurface {
   openPanel: () => void
 }
 
-export function useAgentPanelSurface(args: { accountScope: string }): AgentPanelSurface {
-  const open = useAgentStore((state) => state.open)
-  const togglePanel = useAgentStore((state) => state.togglePanel)
-  const closePanel = useAgentStore((state) => state.closePanel)
-  const setOpen = useAgentStore((state) => state.setOpen)
-  const setAccountScope = useAgentStore((state) => state.setAccountScope)
-  const resetConversation = useAgentStore((state) => state.resetConversation)
+export function useAgentPanelSurface(args: {
+  accountScope: string
+  store?: AgentStoreApi
+}): AgentPanelSurface {
+  const surfaceStore = args.store ?? useAgentStore
+  const open = useStore(surfaceStore, (state) => state.open)
+  const togglePanel = useStore(surfaceStore, (state) => state.togglePanel)
+  const closePanel = useStore(surfaceStore, (state) => state.closePanel)
+  const setOpen = useStore(surfaceStore, (state) => state.setOpen)
+  const setAccountScope = useStore(surfaceStore, (state) => state.setAccountScope)
+  const resetConversation = useStore(surfaceStore, (state) => state.resetConversation)
 
   const scopeRef = useRef(args.accountScope)
 

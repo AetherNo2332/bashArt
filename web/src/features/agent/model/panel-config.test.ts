@@ -13,7 +13,7 @@ import type { AgentCapabilities, AgentPanelConfig } from './types'
 const fixture: AgentPanelConfig = {
   id: 'platform',
   businessType: 'platform',
-  agentDefinitionId: 'platform.default',
+  agentDefinitionId: 'platform.agent',
   titleKey: 'agent.config.platform.title',
   placeholderKey: 'agent.config.platform.placeholder',
   welcomeKey: 'agent.config.platform.welcome',

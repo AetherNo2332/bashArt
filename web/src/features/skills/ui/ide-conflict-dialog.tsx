@@ -20,7 +20,9 @@ export function IdeConflictDialog(props: IdeConflictDialogProps) {
   const t = useT()
   const { conflict, onAdoptServer, onKeepDraft, onExportDraft, onConfirm, onCancel } = props
 
-  if (conflict.status === 'idle') return null
+  if (conflict.status === 'idle' || (conflict.status === 'submitting' && conflict.reason === null)) {
+    return null
+  }
   const submitting = conflict.status === 'submitting'
   const confirming = conflict.status === 'confirming'
 

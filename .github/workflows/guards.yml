@@ -47,3 +47,29 @@ jobs:
       - name: Frontend verification
         working-directory: web
         run: bun run verify
+
+  agent:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: agent/package-lock.json
+
+      - name: Install agent dependencies
+        run: npm ci
+
+      - name: Agent loop contract check
+        run: npm run contracts:check
+
+      - name: Agent typecheck and build
+        run: npm run typecheck && npm run build
+
+      - name: Agent unit tests
+        run: node --test --test-timeout=60000 dist/test/*.test.js

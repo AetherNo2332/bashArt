@@ -15,6 +15,13 @@
 // B10 may replace this with a custom ToolRuntime (e.g. ported agentcontext /
 // cross-step policies) through `toolRuntimeFactory`; the store/platform
 // boundaries stay the same.
+//
+// skill.file.read is the one tool with a trusted version envelope: Node
+// resolves args.skill_id against the run's send-time frozen skill version pins,
+// sends the pin top-level to Go (never inside args), and includes it in the
+// local requestDigest/intent identity so a changed pin conflicts instead of
+// replaying. Its per-run call budget is counted from durable non-failed
+// skill.file.read receipts (see `skillReadCallsUsed`).
 
 import { BridgeError } from "../bridge.js";
 import { argsDigest, canonicalJson, sha256Hex } from "../canonical-json.js";
@@ -44,6 +51,7 @@ import type {
   PlatformToolResult,
 } from "../platform/index.js";
 import { bridgeErrorFromPlatform, bridgeErrorFromStore, isStopBridgeError } from "./error-mapping.js";
+import { DEFAULT_MAX_READ_CALLS_PER_RUN, isSkillVersionTool } from "../agentcore/profile.js";
 
 export { argsDigest, canonicalJson };
 
@@ -63,6 +71,14 @@ export interface ToolRuntimeContext {
   onStop: (reason: unknown) => void;
   now: () => number;
   approvalTtlMs: number;
+  /**
+   * Frozen send-time skill version pins (`skillId -> versionId`), narrowed to
+   * the run's frozen skill list by the runtime policy. Never from the live
+   * profile. Missing pins make skill.file.read fail closed deterministically.
+   */
+  skillVersions?: Readonly<Record<string, string>>;
+  /** Current per-run skill.file.read budget ceiling; defaults to 20. */
+  maxReadCallsPerRun?: number;
   log?: (line: string) => void;
 }
 
@@ -100,6 +116,9 @@ export function operationKeyFor(runId: string, operationId: string): string {
   return `op_${sha256Hex(`${runId}\u0000${operationId}`).slice(0, 32)}`;
 }
 
+const MAX_TOOL_ERROR_MESSAGE_CHARS = 512;
+const SKILL_CALL_WARN_REMAINING = 5;
+
 function clip(value: string, max = 300): string {
   const flat = value.replace(/[\r\n\t]+/g, " ").trim();
   return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
@@ -132,12 +151,18 @@ export class LocalToolRuntime implements ToolRuntime {
   private readonly store: AgentStore;
   private readonly platform: PlatformPort;
   private readonly snapshot: Snapshot;
+  private readonly skillVersions: Readonly<Record<string, string>>;
+  private readonly maxReadCallsPerRun: number;
 
   constructor(ctx: ToolRuntimeContext) {
     this.ctx = ctx;
     this.store = ctx.store;
     this.platform = ctx.platform;
     this.snapshot = ctx.snapshot;
+    this.skillVersions = ctx.skillVersions ?? {};
+    const limit = ctx.maxReadCallsPerRun;
+    this.maxReadCallsPerRun =
+      typeof limit === "number" && Number.isSafeInteger(limit) && limit >= 1 ? limit : DEFAULT_MAX_READ_CALLS_PER_RUN;
   }
 
   private get owner(): string {
@@ -194,7 +219,7 @@ export class LocalToolRuntime implements ToolRuntime {
     );
   }
 
-  private requestDigest(operationId: string, call: ToolCall, spec: ToolSpec): string {
+  private requestDigest(operationId: string, call: ToolCall, spec: ToolSpec, skillVersionId: string | null): string {
     return sha256Hex(
       canonicalJson({
         run_id: this.runId,
@@ -203,6 +228,9 @@ export class LocalToolRuntime implements ToolRuntime {
         tool_version: spec.version,
         args: call.args,
         scope: this.snapshot.scope,
+        // The trusted pin is part of the local request identity: changing the
+        // pin for an existing operation must conflict, not replay the old result.
+        ...(skillVersionId !== null ? { skill_version_id: skillVersionId } : {}),
       }),
     );
   }
@@ -253,7 +281,7 @@ export class LocalToolRuntime implements ToolRuntime {
           next_index: persisted.next_index,
         };
       }
-      const decisions = await this.classify(calls, batchId);
+      const decisions = await this.classify(calls, batchId, signal);
       const nextIndex = decisions.findIndex((decision) => decision.status !== "execute");
       const persistedBatch: PersistedBatch = {
         batch_id: batchId,
@@ -281,7 +309,7 @@ export class LocalToolRuntime implements ToolRuntime {
     }
   }
 
-  private async classify(calls: ToolCall[], batchId: string): Promise<ToolDecision[]> {
+  private async classify(calls: ToolCall[], batchId: string, signal?: AbortSignal): Promise<ToolDecision[]> {
     const decisions: ToolDecision[] = [];
     for (let index = 0; index < calls.length; index++) {
       const call = calls[index]!;
@@ -303,6 +331,30 @@ export class LocalToolRuntime implements ToolRuntime {
         if (!(isAgentStoreError(error) && error.code === "not_found")) throw error;
       }
       if (!view) {
+        let callDigest = argsDigest(call.args);
+        let summary = clip(`${call.name}@${spec.version} on ${this.snapshot.scope.type}:${this.snapshot.scope.id}`, 200);
+        if (spec.write && this.platform.toolsPreview) {
+          const delegation = await this.ctx.readDelegation();
+          if (!delegation) this.stop(new BridgeError("forbidden", "user delegation is missing or expired", false));
+          try {
+            const preview = await this.platform.toolsPreview({
+              ownerUserId: this.owner, runId: this.runId, operationId,
+              idemKey: operationKeyFor(this.runId, operationId),
+              control: { worker_id: this.ctx.workerId, lease_id: this.ctx.lease.lease_id, fence: this.ctx.lease.fence },
+              toolName: call.name, toolVersion: spec.version, args: call.args,
+              scope: this.snapshot.scope, delegation, ...(signal ? { signal } : {}),
+            });
+            callDigest = preview.callDigest;
+            summary = preview.summary;
+          } catch (error) {
+            if (!(error instanceof PlatformError)) throw error;
+            const mapped = bridgeErrorFromPlatform(error, "tool preview");
+            if (mapped.stop) this.stop(mapped.error);
+            if (signal?.aborted) throw new BridgeError("canceled", "run stopped", false);
+            decisions.push({ call_id: call.call_id, status: "denied", reason: clip(error.message) });
+            continue;
+          }
+        }
         try {
           view = await this.store.approvals.createApproval(this.ctx.guard, {
             id: approvalId,
@@ -315,9 +367,9 @@ export class LocalToolRuntime implements ToolRuntime {
             definitionVersion: this.snapshot.definition_version,
             toolName: call.name,
             toolVersion: spec.version,
-            callDigest: argsDigest(call.args),
+            callDigest,
             bindingDigest: this.bindingDigest(operationId, call, spec),
-            summary: clip(`${call.name}@${spec.version} on ${this.snapshot.scope.type}:${this.snapshot.scope.id}`, 200),
+            summary,
             expiresAt: new Date(this.ctx.now() + this.ctx.approvalTtlMs),
           });
         } catch (error) {
@@ -509,8 +561,21 @@ export class LocalToolRuntime implements ToolRuntime {
   ): Promise<{ kind: "result" | "denied" | "unknown"; result: ToolResult }> {
     const operationId = `${batchId}:${index}`;
     const idemKey = operationKeyFor(this.runId, operationId);
-    const requestDigest = this.requestDigest(operationId, call, spec);
     const args = call.args ?? {};
+    const isSkillFileRead = isSkillVersionTool(call.name);
+    const skillVersionId = isSkillFileRead ? this.frozenSkillVersion(args) : null;
+    if (isSkillFileRead && skillVersionId === null) {
+      // Model-correctable tool error: no crash, no dispatch, no budget charge.
+      const detail =
+        Object.keys(this.skillVersions).length === 0
+          ? "skill version is not available for this run; no skills are attached to this run, do not call skill.file.read or skill.file.list again"
+          : "skill version is not available for this run; do not retry skill.file.read or skill.file.list for this skill_id";
+      return {
+        kind: "result",
+        result: errorResult(call, "invalid", detail),
+      };
+    }
+    const requestDigest = this.requestDigest(operationId, call, spec, skillVersionId);
 
     // 1. Settled local receipt: replay it, never invoke again.
     let receipt: Receipt | null = null;
@@ -520,6 +585,12 @@ export class LocalToolRuntime implements ToolRuntime {
       if (!(isAgentStoreError(error) && error.code === "not_found")) throw error;
     }
     if (receipt && (receipt.status === "succeeded" || receipt.status === "failed")) {
+      if (receipt.requestDigest !== requestDigest) {
+        return {
+          kind: "result",
+          result: errorResult(call, "invalid", "tool request conflicts with an existing operation"),
+        };
+      }
       const result = this.receiptResult(receipt, call);
       // A settled denied result still stops its batch on replay (the calls after
       // it were never dispatched); succeeded/error results continue as before.
@@ -528,11 +599,27 @@ export class LocalToolRuntime implements ToolRuntime {
 
     // 2. Existing intent: reconcile through the Go operation record first.
     if (receipt && receipt.status === "intent") {
+      if (receipt.requestDigest !== requestDigest) {
+        return {
+          kind: "result",
+          result: errorResult(call, "invalid", "tool request conflicts with an existing operation"),
+        };
+      }
       const reconciled = await this.reconcile(call, operationId, idemKey, signal);
       if (reconciled.kind !== "not_found") return reconciled;
       // found=false: the prior attempt never reached Go's operation journal, so
       // the same stable idem_key may be submitted for the first time.
     } else {
+      // Budget gate for a brand-new skill.file.read operation, before any
+      // dispatch and before its durable intent exists. Only durable receipts
+      // that are not `failed` consume budget (intent = possibly in flight /
+      // unknown, succeeded = read returned); replays reuse their receipt.
+      if (isSkillFileRead) {
+        const used = await this.skillReadCallsUsed();
+        if (used >= this.maxReadCallsPerRun) {
+          return { kind: "result", result: readBudgetExhaustedResult(call, used, this.maxReadCallsPerRun) };
+        }
+      }
       // 3. Durable local intent before any side effect.
       try {
         await this.store.receipts.beginReceipt(this.ctx.guard, {
@@ -550,6 +637,7 @@ export class LocalToolRuntime implements ToolRuntime {
             tool_version: spec.version,
             args_digest: argsDigest(args),
             scope: this.snapshot.scope,
+            ...(skillVersionId !== null ? { skill_version_id: skillVersionId } : {}),
           }),
         });
       } catch (error) {
@@ -608,6 +696,7 @@ export class LocalToolRuntime implements ToolRuntime {
         toolName: call.name,
         toolVersion: spec.version,
         args,
+        ...(skillVersionId !== null ? { skillVersionId } : {}),
         scope: this.snapshot.scope,
         ...(credential !== undefined ? { approval: { credential } } : {}),
         delegation,
@@ -619,10 +708,18 @@ export class LocalToolRuntime implements ToolRuntime {
     }
 
     if (platformResult !== null) {
-      const result = platformResultToWire(call.call_id, platformResult);
+      let result = platformResultToWire(call.call_id, platformResult);
       if (platformResult.status === "ok") {
+        if (isSkillFileRead) {
+          result = withSkillCalls(result, await this.skillReadCallsUsed(), this.maxReadCallsPerRun);
+        }
         await this.store.receipts.completeReceipt(this.ctx.guard, this.owner, idemKey, JSON.stringify(result));
       } else {
+        if (isSkillFileRead && result.error) {
+          // The current receipt is still pending until failReceipt commits below.
+          const usedExcludingCurrent = Math.max(0, (await this.skillReadCallsUsed()) - 1);
+          result = withSkillCalls(result, usedExcludingCurrent, this.maxReadCallsPerRun);
+        }
         await this.store.receipts.failReceipt(this.ctx.guard, this.owner, idemKey, JSON.stringify(result));
       }
       return { kind: "result", result };
@@ -639,7 +736,7 @@ export class LocalToolRuntime implements ToolRuntime {
       const denied = platformError.code === "approval_required" || platformError.code === "approval_invalid" || platformError.code === "approval_expired";
       const result = denied
         ? deniedResult(call, clip(platformError.message, 240) || "approval was rejected")
-        : errorResult(call, errorClassForPlatform(platformError.code), clip(platformError.message, 240) || "platform rejected the tool call");
+        : errorResult(call, errorClassForPlatform(platformError.code), platformError.message || "platform rejected the tool call");
       await this.failReceiptQuietly(idemKey, result);
       return { kind: denied ? "denied" : "result", result };
     }
@@ -737,6 +834,34 @@ export class LocalToolRuntime implements ToolRuntime {
       this.ctx.log?.(`tool receipt failure record skipped run=${this.runId}`);
     }
   }
+
+  /** Resolve the frozen version pin for args.skill_id; null when absent. */
+  private frozenSkillVersion(args: Record<string, unknown>): string | null {
+    const raw = args["skill_id"];
+    if (typeof raw !== "string") return null;
+    const skillId = raw.trim();
+    if (skillId === "") return null;
+    const pin = this.skillVersions[skillId];
+    return typeof pin === "string" && pin.trim() !== "" ? pin.trim() : null;
+  }
+
+  /**
+   * Durable per-run read-call usage derived from the receipt lifecycle:
+   *  - `intent` (dispatched or possibly in flight / unknown) consumes one unit;
+   *  - `succeeded` consumes one unit;
+   *  - `failed` (local denial, platform definite rejection, provider error or
+   *    denied result) does not consume budget.
+   * Replays/reconciliations reuse the same receipt and therefore never add a
+   * unit. Over-budget rejections create no receipt and consume nothing.
+   */
+  private async skillReadCallsUsed(): Promise<number> {
+    const receipts = await this.store.receipts.listRunReceipts(this.owner, this.runId);
+    let used = 0;
+    for (const receipt of receipts) {
+      if (isSkillVersionTool(receipt.toolName) && receipt.status !== "failed") used += 1;
+    }
+    return used;
+  }
 }
 
 function advanceResult(
@@ -756,11 +881,25 @@ function advanceResult(
 }
 
 function deniedResult(call: ToolCall, message: string): ToolResult {
-  return { call_id: call.call_id, status: "denied", error: { class: "denied", message: clip(message, 300) || "tool call was denied" } };
+  return { call_id: call.call_id, status: "denied", error: { class: "denied", message: clip(message, MAX_TOOL_ERROR_MESSAGE_CHARS) || "tool call was denied" } };
 }
 
 function errorResult(call: ToolCall, errorClass: string, message: string, retryable = false): ToolResult {
-  return { call_id: call.call_id, status: "error", error: { class: errorClass, message: clip(message, 300) || "tool call failed", ...(retryable ? { retryable: true } : {}) } };
+  return {
+    call_id: call.call_id,
+    status: "error",
+    error: { class: errorClass, message: clip(message, MAX_TOOL_ERROR_MESSAGE_CHARS) || "tool call failed", ...(retryable ? { retryable: true } : {}) },
+  };
+}
+
+function withSkillCalls(result: ToolResult, used: number, limit: number, force = false): ToolResult {
+  const remaining = Math.max(0, limit - used);
+  if (!force && remaining > SKILL_CALL_WARN_REMAINING) return result;
+  return { ...result, calls: `${used}/${limit}` };
+}
+
+function readBudgetExhaustedResult(call: ToolCall, used: number, limit: number): ToolResult {
+  return withSkillCalls(errorResult(call, "invalid", "budget exhausted"), used, limit, true);
 }
 
 function platformResultToWire(callId: string, result: PlatformToolResult): ToolResult {
@@ -775,7 +914,7 @@ function platformResultToWire(callId: string, result: PlatformToolResult): ToolR
     call_id: callId,
     status: result.status,
     ...(content.length > 0 ? { content } : {}),
-    ...(result.error ? { error: { class: result.error.class, message: clip(result.error.message, 300), retryable: result.error.retryable } } : {}),
+    ...(result.error ? { error: { class: result.error.class, message: clip(result.error.message, MAX_TOOL_ERROR_MESSAGE_CHARS), retryable: result.error.retryable } } : {}),
     ...(result.cost && result.cost.length > 0
       ? { cost: result.cost.map((cost) => ({ unit: cost.unit, amount: cost.amount, ledger: cost.ledger })) }
       : {}),

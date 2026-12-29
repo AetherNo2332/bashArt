@@ -1,5 +1,5 @@
-// Local-process RunBridge: the adapter the existing Pi worker loop
-// (worker/run.ts -> pi-session/model/tools/events/checkpoint) speaks to, backed
+// Local-process RunBridge: the adapter the host loop runner
+// (worker/run.ts -> loop/host -> LoopProvider) speaks to, backed
 // by the Node Agent store plus the Go platform v1 client instead of the legacy
 // `/internal-agent/*` frames server.
 //
@@ -32,10 +32,22 @@ import type {
   ToolAdvanceResult,
   ToolBatchResult,
   ToolCall,
+  UsageBreakdown,
+  UsagePurpose,
 } from "../frames.js";
 import { PROTOCOL } from "../protocol.js";
 import { PlatformError } from "../platform/index.js";
 import type { PlatformClaim, PlatformPort } from "../platform/index.js";
+import {
+  DEFAULT_MAX_READ_CALLS_PER_RUN,
+  parseSkillIdsJson,
+  parseSkillVersionsJson,
+  selectFrozenSkillVersions,
+  isHomeSession,
+  shouldTitleSession,
+  splitSessionTitle,
+  TITLE_INSTRUCTION,
+} from "../agentcore/index.js";
 import {
   isAgentStoreError,
   isTerminalRunStatus,
@@ -47,7 +59,7 @@ import {
   type TerminalRunStatus,
   type WorkerEvent,
 } from "../store/index.js";
-import type { RunBridge } from "../worker/run.js";
+import type { RunBridge, RunRuntimePolicy } from "../worker/run.js";
 import { bridgeErrorFromPlatform, bridgeErrorFromStore, isStopBridgeError } from "./error-mapping.js";
 import { LocalToolRuntime, type ToolRuntime, type ToolRuntimeFactory } from "./tool-runtime.js";
 import type { ModelStepEnricher, RecoverySnapshotProvider } from "./types.js";
@@ -74,10 +86,20 @@ export interface RuntimeBridgeInput {
   modelStepEnricher?: ModelStepEnricher;
   /** Optional custom tool runtime; defaults to LocalToolRuntime (store receipts/approvals + Go tools). */
   toolRuntimeFactory?: ToolRuntimeFactory;
+  /** Optional pre-resolved per-run skill.file.read budget (runtime-only). */
+  maxReadCallsPerRun?: number;
+  /** Optional pre-resolved frozen skill version pins (runtime-only). */
+  skillVersions?: Readonly<Record<string, string>>;
   approvalTtlMs?: number;
   log?: (line: string) => void;
   /** Abort the run-local work without writing a terminal outcome. */
   onStop?: (reason: unknown) => void;
+  /**
+   * Session-state wake hint (Session SSE): called after a tool batch/advance or
+   * terminal/cancel write commits, so approval suspension/resumption and queue
+   * release are read promptly. Hints never carry state and never fail the write.
+   */
+  onSessionChanged?: () => void;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -151,7 +173,9 @@ export class LocalRuntimeBridge implements RunBridge {
   private readonly log: (line: string) => void;
   private localWriteDeadline: number;
   private loadedSnapshot: Snapshot | undefined;
+  private sessionTitle: string | undefined;
   private toolRuntime: ToolRuntime | undefined;
+  private runtimePolicy: RunRuntimePolicy;
 
   constructor(input: RuntimeBridgeInput) {
     this.input = input;
@@ -165,6 +189,10 @@ export class LocalRuntimeBridge implements RunBridge {
     this.claim = input.claim;
     this.now = input.now ?? Date.now;
     this.log = input.log ?? (() => {});
+    this.runtimePolicy = {
+      ...(input.maxReadCallsPerRun !== undefined ? { maxReadCallsPerRun: input.maxReadCallsPerRun } : {}),
+      ...(input.skillVersions !== undefined ? { skillVersions: input.skillVersions } : {}),
+    };
     const deadline = Date.parse(input.writeExpiresAt);
     if (!Number.isFinite(deadline)) throw new Error("runtime bridge requires a valid writeExpiresAt");
     this.localWriteDeadline = deadline;
@@ -177,6 +205,14 @@ export class LocalRuntimeBridge implements RunBridge {
       this.input.onStop?.(reason);
     } catch {
       // Aborting local work is best effort; the classified error still propagates.
+    }
+  }
+
+  private notifySessionChanged(): void {
+    try {
+      this.input.onSessionChanged?.();
+    } catch {
+      // Wakeups are hints; readers always re-read the durable store.
     }
   }
 
@@ -264,6 +300,8 @@ export class LocalRuntimeBridge implements RunBridge {
   private async getToolRuntime(): Promise<ToolRuntime> {
     const snapshot = this.requireSnapshot();
     if (!this.toolRuntime) {
+      const skillVersions = this.runtimePolicy.skillVersions ?? this.frozenRunSkillVersions();
+      const maxReadCallsPerRun = this.runtimePolicy.maxReadCallsPerRun ?? DEFAULT_MAX_READ_CALLS_PER_RUN;
       const context = {
         store: this.store,
         platform: this.platform,
@@ -278,6 +316,8 @@ export class LocalRuntimeBridge implements RunBridge {
         onStop: (reason: unknown) => this.stopWithoutTerminal(reason),
         now: () => this.now(),
         approvalTtlMs: this.input.approvalTtlMs ?? 1_800_000,
+        skillVersions,
+        maxReadCallsPerRun,
         ...(this.input.log ? { log: this.input.log } : {}),
       };
       this.toolRuntime = this.input.toolRuntimeFactory
@@ -285,6 +325,28 @@ export class LocalRuntimeBridge implements RunBridge {
         : new LocalToolRuntime(context);
     }
     return this.toolRuntime;
+  }
+
+  /** Runtime-only policy resolved by the runner (never persisted in the snapshot). */
+  setRuntimePolicy(policy: RunRuntimePolicy): void {
+    this.runtimePolicy = { ...this.runtimePolicy, ...policy };
+    // The local tool runtime is stateless and caches its context; rebuild it so
+    // a late-resolved limit/pin applies to the next tool call.
+    this.toolRuntime = undefined;
+  }
+
+  /**
+   * Fallback pins for direct bridge use (tests / custom callers that did not go
+   * through the runner): the run row's persisted frozen pins, narrowed to the
+   * frozen skill list. Malformed persisted values yield no pins (fail closed).
+   */
+  private frozenRunSkillVersions(): Readonly<Record<string, string>> {
+    try {
+      const frozenSkillIds = parseSkillIdsJson(this.input.run.skillIdsJson);
+      return selectFrozenSkillVersions(frozenSkillIds, parseSkillVersionsJson(this.input.run.skillVersionsJson));
+    } catch {
+      return {};
+    }
   }
 
   // -- renewal ---------------------------------------------------------------
@@ -299,6 +361,7 @@ export class LocalRuntimeBridge implements RunBridge {
       renewed = await this.platform.controlRenew({
         workerId: this.workerId,
         runId: this.runId,
+        scope: this.claim.scope,
         leaseId: lease.lease_id,
         fence: lease.fence,
         ...(signal ? { signal } : {}),
@@ -311,7 +374,8 @@ export class LocalRuntimeBridge implements RunBridge {
       renewed.lease_id !== this.claim.lease_id ||
       renewed.fence !== this.claim.fence ||
       renewed.run_id !== this.runId ||
-      renewed.owner_user_id !== this.owner
+      renewed.owner_user_id !== this.owner ||
+      renewed.scope.type !== this.claim.scope.type || renewed.scope.id !== this.claim.scope.id
     ) {
       const error = new BridgeError("lease_lost", "renewed control lease does not match this run generation", false);
       this.stopWithoutTerminal(error);
@@ -443,13 +507,14 @@ export class LocalRuntimeBridge implements RunBridge {
     stepIndex: number,
     request: ModelRequest,
     signal?: AbortSignal,
+    purpose: UsagePurpose = "chat",
   ): Promise<ModelStepResult> {
     this.assertClaimShape(lease);
     this.assertLocalTime();
     const snapshot = this.requireSnapshot();
     const delegation = await this.requireDelegation(signal);
     let effectiveRequest = request;
-    if (this.input.modelStepEnricher) {
+    if (purpose !== "compaction" && this.input.modelStepEnricher) {
       try {
         effectiveRequest = await this.input.modelStepEnricher({
           snapshot,
@@ -462,6 +527,20 @@ export class LocalRuntimeBridge implements RunBridge {
       } catch (error) {
         this.fail(error, "step context", signal);
       }
+    }
+    // The Home title instruction is a normal-answer instruction only. A Pi
+    // compaction summary is an internal provider call: it must not receive the
+    // title instruction and its text must not be parsed for title metadata.
+    const homeSession = purpose !== "compaction" && isHomeSession(snapshot);
+    // Every Home round (including tool rounds, retries and recoveries) carries
+    // the same title instruction so the system prefix stays stable; only the
+    // first formal answer is allowed to persist a title (shouldTitleSession).
+    const canWriteTitle = homeSession && shouldTitleSession(snapshot);
+    if (homeSession) {
+      effectiveRequest = {
+        ...effectiveRequest,
+        system: [effectiveRequest.system, TITLE_INSTRUCTION].filter(Boolean).join("\n\n"),
+      };
     }
     try {
       const result = await this.platform.modelStep({
@@ -476,6 +555,12 @@ export class LocalRuntimeBridge implements RunBridge {
         delegation,
         ...(signal ? { signal } : {}),
       });
+      // Strip metadata before host events, transcript replay or final text can see it.
+      if (homeSession && result.message.text) {
+        const { title, text } = splitSessionTitle(result.message.text);
+        if (canWriteTitle && title && result.stop_reason === "stop" && text) this.sessionTitle = title;
+        return { type: "model-step.result", protocol: PROTOCOL, ...result, message: { ...result.message, text } };
+      }
       return { type: "model-step.result", protocol: PROTOCOL, ...result };
     } catch (error) {
       this.fail(error, "model step", signal);
@@ -554,22 +639,31 @@ export class LocalRuntimeBridge implements RunBridge {
     this.assertClaimShape(lease);
     this.assertLocalTime();
     const runtime = await this.getToolRuntime();
+    let result: ToolBatchResult;
     try {
-      return await runtime.toolBatch(lease, batchId, stepId, calls, signal);
+      result = await runtime.toolBatch(lease, batchId, stepId, calls, signal);
     } catch (error) {
       this.fail(error, "tool batch", signal);
     }
+    // Classification may have created pending approval rows; the projected
+    // active-run status (running -> pending_approval) changed.
+    this.notifySessionChanged();
+    return result;
   }
 
   async toolAdvance(lease: Lease, batchId: string, afterIndex: number, signal?: AbortSignal): Promise<ToolAdvanceResult> {
     this.assertClaimShape(lease);
     this.assertLocalTime();
     const runtime = await this.getToolRuntime();
+    let result: ToolAdvanceResult;
     try {
-      return await runtime.toolAdvance(lease, batchId, afterIndex, signal);
+      result = await runtime.toolAdvance(lease, batchId, afterIndex, signal);
     } catch (error) {
       this.fail(error, "tool advance", signal);
     }
+    // A resumed advance may have consumed an approval or settled tool results.
+    this.notifySessionChanged();
+    return result;
   }
 
   // -- terminal + release ----------------------------------------------------
@@ -586,12 +680,28 @@ export class LocalRuntimeBridge implements RunBridge {
         cached_tokens?: number;
         cache_write_tokens?: number;
       };
+      last_usage?: {
+        input_tokens: number;
+        output_tokens: number;
+        cached_tokens?: number;
+        cache_write_tokens?: number;
+      };
+      last_chat_usage?: {
+        input_tokens: number;
+        output_tokens: number;
+        cached_tokens?: number;
+        cache_write_tokens?: number;
+      };
+      usage_breakdown?: UsageBreakdown;
     },
     signal?: AbortSignal,
   ): Promise<TerminalResult> {
     this.assertClaimShape(lease);
     this.assertLocalTime();
     const terminalInput: TerminalInput = {
+      ...(this.sessionTitle && this.loadedSnapshot && input.status === "succeeded"
+        ? { suggestedTitle: { title: this.sessionTitle, firstText: this.loadedSnapshot.input.text } }
+        : {}),
       status: input.status,
       ...(input.final_text !== undefined ? { finalText: input.final_text } : {}),
       ...(input.error
@@ -611,6 +721,61 @@ export class LocalRuntimeBridge implements RunBridge {
             },
           }
         : {}),
+      ...(input.last_usage
+        ? {
+            lastUsage: {
+              inputTokens: input.last_usage.input_tokens,
+              outputTokens: input.last_usage.output_tokens,
+              ...(input.last_usage.cached_tokens !== undefined ? { cachedTokens: input.last_usage.cached_tokens } : {}),
+              ...(input.last_usage.cache_write_tokens !== undefined ? { cacheWriteTokens: input.last_usage.cache_write_tokens } : {}),
+            },
+          }
+        : {}),
+      ...(input.last_chat_usage
+        ? {
+            lastChatUsage: {
+              inputTokens: input.last_chat_usage.input_tokens,
+              outputTokens: input.last_chat_usage.output_tokens,
+              ...(input.last_chat_usage.cached_tokens !== undefined
+                ? { cachedTokens: input.last_chat_usage.cached_tokens }
+                : {}),
+              ...(input.last_chat_usage.cache_write_tokens !== undefined
+                ? { cacheWriteTokens: input.last_chat_usage.cache_write_tokens }
+                : {}),
+            },
+          }
+        : {}),
+      ...(input.usage_breakdown
+        ? {
+            usageBreakdown: {
+              chat: {
+                steps: input.usage_breakdown.chat.steps,
+                inputTokens: input.usage_breakdown.chat.input_tokens,
+                outputTokens: input.usage_breakdown.chat.output_tokens,
+                ...(input.usage_breakdown.chat.cached_tokens !== undefined
+                  ? { cachedTokens: input.usage_breakdown.chat.cached_tokens }
+                  : {}),
+                ...(input.usage_breakdown.chat.cache_write_tokens !== undefined
+                  ? { cacheWriteTokens: input.usage_breakdown.chat.cache_write_tokens }
+                  : {}),
+                cacheCountableInputTokens: input.usage_breakdown.chat.cache_countable_input_tokens,
+              },
+              compaction: {
+                steps: input.usage_breakdown.compaction.steps,
+                inputTokens: input.usage_breakdown.compaction.input_tokens,
+                outputTokens: input.usage_breakdown.compaction.output_tokens,
+                ...(input.usage_breakdown.compaction.cached_tokens !== undefined
+                  ? { cachedTokens: input.usage_breakdown.compaction.cached_tokens }
+                  : {}),
+                ...(input.usage_breakdown.compaction.cache_write_tokens !== undefined
+                  ? { cacheWriteTokens: input.usage_breakdown.compaction.cache_write_tokens }
+                  : {}),
+                cacheCountableInputTokens:
+                  input.usage_breakdown.compaction.cache_countable_input_tokens,
+              },
+            },
+          }
+        : {}),
     };
     const reason = terminalReason(terminalInput);
     let result: Awaited<ReturnType<AgentStore["runs"]["finishRunTerminal"]>>;
@@ -620,6 +785,8 @@ export class LocalRuntimeBridge implements RunBridge {
       this.fail(error, "finish run terminal", signal);
     }
     await this.attemptRelease(result.run, input.status, reason);
+    // Terminal state and queue/message release are now durable.
+    this.notifySessionChanged();
     return {
       type: "terminal.result",
       protocol: PROTOCOL,
@@ -666,6 +833,8 @@ export class LocalRuntimeBridge implements RunBridge {
       }
     }
     await this.attemptRelease(run, "canceled", run.control.cancelReason || reason || "canceled");
+    // Cancel settled the terminal transition and released the queue binding.
+    this.notifySessionChanged();
     return { type: "cancel.result", protocol: PROTOCOL, status };
   }
 
@@ -696,6 +865,7 @@ export class LocalRuntimeBridge implements RunBridge {
       const response = await this.platform.controlRelease({
         workerId: this.workerId,
         runId: this.runId,
+        scope: { type: this.input.run.scopeType, id: this.input.run.scopeId },
         leaseId,
         fence: control.fence,
         status,
@@ -746,6 +916,7 @@ export function createControlReleasePort(platform: PlatformPort): ControlRelease
       const response = await platform.controlRelease({
         workerId: input.workerId,
         runId: input.runId,
+        scope: input.scope,
         leaseId: input.leaseId,
         fence: input.fence,
         status: input.status,

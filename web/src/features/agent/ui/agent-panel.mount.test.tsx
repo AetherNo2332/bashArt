@@ -217,9 +217,10 @@ describe('AgentPanelHost 挂载', () => {
       // 输入器自身：textarea + 工具栏控件行（附件 / 模型 / 推理 / 发送方式 / 上下文环 / 主按钮）。
       expect(composer?.querySelector('textarea')).not.toBeNull()
       expect(composer?.querySelector('[aria-label="添加图片、素材或引用"]')).not.toBeNull()
-      expect(composer?.querySelector('[aria-label="对话模型"]')).not.toBeNull()
-      expect(composer?.querySelector('[aria-label="推理强度"]')).not.toBeNull()
-      expect(composer?.querySelector('[aria-label^="执行权限"]')).not.toBeNull()
+      expect(composer?.querySelector('[aria-label*="对话模型"]')).not.toBeNull()
+      expect(composer?.querySelector('[aria-label*="推理强度"]')).not.toBeNull()
+      // 服务端未声明 permissionModes 时隐藏假权限下拉钮。
+      expect(composer?.querySelector('[aria-label^="执行权限"]')).toBeNull()
       const sendMode = composer?.querySelector('[aria-label^="发送方式"]') as HTMLElement | null
       expect(sendMode).not.toBeNull()
       expect(composer?.querySelector('[data-agent-context-ring]')).not.toBeNull()
@@ -261,7 +262,7 @@ describe('AgentPanelHost 挂载', () => {
       const shell = composer?.querySelector('[data-has-footer]') as HTMLElement | null
       expect(shell).not.toBeNull()
       expect(shell?.textContent).toContain('待发消息')
-      expect(composer?.querySelector('[aria-label="推理强度"]')).not.toBeNull()
+      expect(composer?.querySelector('[aria-label*="推理强度"]')).not.toBeNull()
       expect(composer?.querySelector('[aria-label^="发送方式"]')).not.toBeNull()
       expect(composer?.querySelector('[data-agent-context-ring]')).not.toBeNull()
 

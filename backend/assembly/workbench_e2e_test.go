@@ -23,6 +23,7 @@ import (
 	policysettingsapi "bashart/backend/capability/policysettings/api"
 	taskapi "bashart/backend/capability/task/api"
 	"bashart/backend/foundation/outbound"
+	"bashart/backend/foundation/toolapi"
 	"bashart/backend/migrations"
 	workbenchapi "bashart/backend/modules/workbench/api"
 
@@ -208,7 +209,7 @@ func TestWorkbench_RealHTTP_SQLite_EndToEnd(t *testing.T) {
 		PollInterval:                time.Millisecond,
 		PollTimeout:                 30 * time.Second,
 	}
-	graph, err := assembly.BuildWorkbench(deps)
+	graph, err := assembly.BuildPlatform(assembly.PlatformDeps{Workbench: deps})
 	if err != nil {
 		t.Fatalf("BuildWorkbench: %v", err)
 	}
@@ -565,6 +566,103 @@ func TestWorkbench_RealHTTP_SQLite_EndToEnd(t *testing.T) {
 		t.Fatalf("second refund scan moved money: before=%+v after=%+v", accountAfter, accountAgain)
 	}
 
+	t.Run("Home single media through registered tools", func(t *testing.T) {
+		statusProvider := func(id string) (string, error) {
+			_, provider, err := graph.AgentToolCatalog().Resolve("workbench.generation.status", 1)
+			if err != nil {
+				return "", err
+			}
+			raw, _ := json.Marshal(map[string]string{"task_id": id})
+			result, err := provider.Invoke(ctx, toolapi.Call{Name: "workbench.generation.status", Caller: toolapi.PrincipalView{UserID: adminID}, Run: toolapi.RunRef{ScopeType: "home", ScopeID: "self", Surface: "agent", RunID: "media-run"}, Args: raw})
+			if err != nil {
+				return "", err
+			}
+			var response struct{ Status string }
+			err = json.Unmarshal([]byte(result.Content[0].Text), &response)
+			return response.Status, err
+		}
+		if _, err := statusProvider(imageA.TaskID); err == nil {
+			t.Fatal("Home exposed a manual workbench task")
+		}
+		for _, tc := range []struct {
+			kind, model, res string
+			duration         int
+			price            int64
+		}{
+			{"image", "image-logical", "1024x1024", 0, 1000}, {"video", "video-logical", "720p", 5, videoCharge},
+		} {
+			name := toolapi.Name("workbench." + tc.kind + ".generate")
+			spec, provider, err := graph.AgentToolCatalog().Resolve(name, 1)
+			if err != nil || !spec.Write || spec.Approval != toolapi.ApprovalAlways {
+				t.Fatalf("missing approved write %s: %v", name, err)
+			}
+			args := map[string]any{"model": tc.model, "prompt": "blue ocean", "resolution": tc.res}
+			if tc.duration > 0 {
+				args["duration_seconds"] = tc.duration
+			}
+			raw, _ := json.Marshal(args)
+			call := toolapi.Call{Name: name, Caller: toolapi.PrincipalView{UserID: adminID}, Run: toolapi.RunRef{ScopeType: "home", ScopeID: "self", Surface: "agent", RunID: "media-run"}, IdemKey: "home-test-" + tc.kind, Args: raw}
+			read := func(tool toolapi.Name, params map[string]any) string {
+				t.Helper()
+				spec, reader, err := graph.AgentToolCatalog().Resolve(tool, 1)
+				if err != nil || spec.Write {
+					t.Fatalf("read tool %s: %v", tool, err)
+				}
+				query := call
+				query.Name, query.IdemKey = tool, ""
+				query.Args, _ = json.Marshal(params)
+				res, err := reader.Invoke(ctx, query)
+				if err != nil || len(res.Content) != 1 {
+					t.Fatalf("read %s: %v", tool, err)
+				}
+				return res.Content[0].Text
+			}
+			if models := read("workbench.generation.models", map[string]any{"kind": tc.kind}); !strings.Contains(models, tc.model) {
+				t.Fatalf("missing %s in %s", tc.model, models)
+			}
+			args["kind"] = tc.kind
+			var quote workbenchapi.AgentQuote
+			if err := json.Unmarshal([]byte(read("workbench.generation.quote", args)), &quote); err != nil || quote.AmountMicrocredits != tc.price {
+				t.Fatalf("quote %+v: %v", quote, err)
+			}
+			outside := call
+			outside.Run.ScopeType = "platform"
+			if _, err := provider.(toolapi.ApprovalPreviewer).PreviewApproval(ctx, outside); err == nil {
+				t.Fatal("platform/self received Home preview")
+			}
+			preview, err := provider.(toolapi.ApprovalPreviewer).PreviewApproval(ctx, call)
+			if err != nil || preview.MaxChargeMicrocredits != tc.price {
+				t.Fatalf("%s preview=%+v err=%v", name, preview, err)
+			}
+			if _, err := provider.Invoke(ctx, call); err == nil {
+				t.Fatal("write accepted without approved cap")
+			}
+			call.MaxChargeMicrocredits = preview.MaxChargeMicrocredits
+			result, err := provider.Invoke(ctx, call)
+			if err != nil {
+				t.Fatalf("invoke %s: %v", name, err)
+			}
+			var receipt struct {
+				TaskID string `json:"task_id"`
+			}
+			if err := json.Unmarshal([]byte(result.Content[0].Text), &receipt); err != nil || receipt.TaskID == "" {
+				t.Fatal("missing task receipt", err)
+			}
+			if s, err := statusProvider(receipt.TaskID); err != nil || s != "queued" {
+				t.Fatalf("initial status %s: %v", s, err)
+			}
+			if ok, err := graph.Worker.RunOnce(ctx); !ok || err != nil {
+				t.Fatalf("worker: %v", err)
+			}
+			if s, err := statusProvider(receipt.TaskID); err != nil || s != "succeeded" {
+				t.Fatalf("final status %s: %v", s, err)
+			}
+			snap, err := graph.Task.Snapshot(ctx, taskPrincipal, receipt.TaskID)
+			if err != nil || snap.Application != "home" || snap.Billing.Charged != tc.price || len(snap.Resources) != 1 || snap.Resources[0].Kind != tc.kind {
+				t.Fatalf("incorrect %s output %v", tc.kind, err)
+			}
+		}
+	})
 	// Hard negative: a missing idempotency record refuses retry cap instead of nil.
 	if _, err := graph.Task.ApplyRetryCap(ctx, adminID, "missing-task", "missing-order", 100); err == nil {
 		t.Fatal("ApplyRetryCap accepted a task without a record")

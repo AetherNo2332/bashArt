@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
+import { useStore } from 'zustand'
 import { applyCapabilities, resolveAgentPanelConfig } from '../model/panel-config'
-import { useAgentStore } from '../model/store'
+import { useAgentStore, type AgentStoreApi } from '../model/store'
 import type { AgentPanelDeclaration, AgentPanelConfig } from '../model/types'
 
 /**
@@ -8,8 +9,11 @@ import type { AgentPanelDeclaration, AgentPanelConfig } from '../model/types'
  * 覆盖规则单点在 model/panel-config；本 hook 只做装配与缓存，ui 不直取 model 变换函数。
  */
 
-export function useAgentPanelConfig(declaration: AgentPanelDeclaration | null): AgentPanelConfig | null {
-  const capabilities = useAgentStore((state) => state.capabilities)
+export function useAgentPanelConfig(
+  declaration: AgentPanelDeclaration | null,
+  store: AgentStoreApi = useAgentStore,
+): AgentPanelConfig | null {
+  const capabilities = useStore(store, (state) => state.capabilities)
   return useMemo(() => {
     if (!declaration) return null
     const base = resolveAgentPanelConfig(declaration.configId)

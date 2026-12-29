@@ -99,12 +99,15 @@ export default defineConfig({
   server: {
     port: 5273,
     proxy: {
-      // 前端能力包 baseUrl='/api'，后端路由挂在根路径（如 /identity/profile），
-      // 故转发时必须剥掉 /api 前缀，否则后端收到 /api/identity/* → 404。
+      // 后端实际挂在 /api/* 的路由保留前缀；其余（如 /identity/*、/admin/*、/assets/*）
+      // 挂在根路径，转发时剥掉 /api 前缀避免 404。
       '/api': {
         target: apiTarget,
         changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/api/, ''),
+        rewrite: (path) =>
+          /^\/api\/(models|canvases|tasks|workbench|projects|drama|admin\/projects\/summary)(\/|\?|$)/.test(path)
+            ? path
+            : path.replace(/^\/api/, ''),
       },
     },
   },

@@ -10,6 +10,7 @@
  * not make a run uncancellable). After a terminal transition, every guarded
  * write fails `lease_lost` with zero mutation.
  */
+import { titleFromText } from './sessions.js';
 import { AgentStoreError, isUniqueViolation } from './errors.js';
 import {
   assertLease,
@@ -47,6 +48,8 @@ import type {
   TerminalInput,
   TerminalResult,
   TerminalUsage,
+  TerminalUsageBreakdown,
+  TerminalUsageBucket,
   WorkerEvent,
 } from './types.js';
 import { isTerminalRunStatus } from './types.js';
@@ -122,6 +125,36 @@ function terminalUsagePayload(usage: TerminalUsage): Record<string, number> {
   return payload;
 }
 
+function terminalUsageBucketPayload(bucket: TerminalUsageBucket): Record<string, number> {
+  return {
+    steps: requireNonNegativeInt(bucket.steps, 'usageBreakdown.steps'),
+    input_tokens: requireNonNegativeInt(bucket.inputTokens, 'usageBreakdown.inputTokens'),
+    output_tokens: requireNonNegativeInt(bucket.outputTokens, 'usageBreakdown.outputTokens'),
+    ...(bucket.cachedTokens !== undefined
+      ? { cached_tokens: requireNonNegativeInt(bucket.cachedTokens, 'usageBreakdown.cachedTokens') }
+      : {}),
+    ...(bucket.cacheWriteTokens !== undefined
+      ? {
+          cache_write_tokens: requireNonNegativeInt(
+            bucket.cacheWriteTokens,
+            'usageBreakdown.cacheWriteTokens',
+          ),
+        }
+      : {}),
+    cache_countable_input_tokens: requireNonNegativeInt(
+      bucket.cacheCountableInputTokens,
+      'usageBreakdown.cacheCountableInputTokens',
+    ),
+  };
+}
+
+function terminalUsageBreakdownPayload(breakdown: TerminalUsageBreakdown): Record<string, Record<string, number>> {
+  return {
+    chat: terminalUsageBucketPayload(breakdown.chat),
+    compaction: terminalUsageBucketPayload(breakdown.compaction),
+  };
+}
+
 function buildTerminalPayload(input: TerminalInput): string {
   const payload: Record<string, unknown> = {};
   if (
@@ -138,6 +171,9 @@ function buildTerminalPayload(input: TerminalInput): string {
   if (input.finalText !== undefined && input.finalText.trim() !== '') payload['final_text'] = input.finalText;
   payload['status'] = input.status;
   if (input.usage) payload['usage'] = terminalUsagePayload(input.usage);
+  if (input.lastUsage) payload['last_usage'] = terminalUsagePayload(input.lastUsage);
+  if (input.lastChatUsage) payload['last_chat_usage'] = terminalUsagePayload(input.lastChatUsage);
+  if (input.usageBreakdown) payload['usage_breakdown'] = terminalUsageBreakdownPayload(input.usageBreakdown);
   return JSON.stringify(payload);
 }
 
@@ -168,6 +204,7 @@ export class RunsStore {
       status: 'queued';
       model: string;
       skillIdsJson: string;
+      skillVersionsJson: string;
       budgetMicrocredits: number;
       definitionId: string;
       definitionVersion: number;
@@ -177,11 +214,11 @@ export class RunsStore {
   ): Promise<void> {
     await tx.run(
       `INSERT INTO agent_runs
-       (id, session_id, user_id, scope_type, scope_id, message_id, status, model, skill_ids_json,
+       (id, session_id, user_id, scope_type, scope_id, message_id, status, model, skill_ids_json, skill_versions_json,
         budget_microcredits, definition_id, definition_version, latest_seq, event_count, confirmed_seq,
         cleanup_pending, error_code, error_message, error_retryable, created_at, updated_at,
         started_at, completed_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         input.id,
         input.sessionId,
@@ -192,6 +229,7 @@ export class RunsStore {
         input.status,
         input.model,
         input.skillIdsJson,
+        input.skillVersionsJson,
         input.budgetMicrocredits,
         input.definitionId,
         input.definitionVersion,
@@ -232,6 +270,10 @@ export class RunsStore {
     if (input.snapshotJson !== undefined) {
       snapshotJson = validateJsonText(input.snapshotJson, 'snapshotJson');
     }
+    let skillVersionsJson = '{}';
+    if (input.skillVersionsJson !== undefined && input.skillVersionsJson.trim() !== '') {
+      skillVersionsJson = validateJsonText(input.skillVersionsJson, 'skillVersionsJson');
+    }
     const id = input.id ?? (await this.ctx.newId());
     if (snapshotJson !== '') {
       this.assertSnapshotBelongs(snapshotJson, id, input.sessionId);
@@ -254,6 +296,7 @@ export class RunsStore {
           status: 'queued',
           model: input.model ?? '',
           skillIdsJson: input.skillIdsJson && input.skillIdsJson.trim() !== '' ? input.skillIdsJson : '[]',
+          skillVersionsJson,
           budgetMicrocredits: input.budgetMicrocredits ?? 0,
           definitionId: input.definitionId,
           definitionVersion: input.definitionVersion,
@@ -464,6 +507,12 @@ export class RunsStore {
           : message.skillIdsJson !== ''
             ? message.skillIdsJson
             : '[]';
+      const skillVersionsJson =
+        input.skillVersionsJson !== undefined && input.skillVersionsJson.trim() !== ''
+          ? validateJsonText(input.skillVersionsJson, 'skillVersionsJson')
+          : message.skillVersionsJson !== undefined && message.skillVersionsJson.trim() !== ''
+            ? message.skillVersionsJson
+            : '{}';
       const budget =
         input.budgetMicrocredits !== undefined && input.budgetMicrocredits !== 0
           ? input.budgetMicrocredits
@@ -479,6 +528,7 @@ export class RunsStore {
           status: 'queued',
           model: input.model !== undefined && input.model !== '' ? input.model : message.modelId,
           skillIdsJson: skillIds,
+          skillVersionsJson,
           budgetMicrocredits: budget,
           definitionId: session.definitionId,
           definitionVersion: session.definitionVersion,
@@ -981,6 +1031,14 @@ export class RunsStore {
       );
       if (updated.changes !== 1) throw new AgentStoreError('conflict', 'run terminal transition lost a race');
       await this.releaseQueueAndMessageTx(tx, ownerUserId, run, nowStr);
+      if (input.status === 'succeeded' && input.suggestedTitle && run.scopeType === 'home') {
+        // Same lease and transaction as the terminal event. A concurrent rename wins.
+        await tx.run(
+          `UPDATE agent_sessions SET title=?
+           WHERE id=? AND user_id=? AND status='active' AND deleted_at IS NULL AND title=?`,
+          [input.suggestedTitle.title, run.sessionId, ownerUserId, titleFromText(input.suggestedTitle.firstText)],
+        );
+      }
       const finalRun = await readRun(tx, ctx, ownerUserId, runId);
       return { duplicate: false, run: finalRun, releasePending: hasControlTask };
     });

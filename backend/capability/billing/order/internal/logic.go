@@ -564,6 +564,18 @@ func Illegal(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", api.ErrIllegalTransition, fmt.Sprintf(format, args...))
 }
 
+// CanPrepareRetry reports whether an order's hold is still intact and can be
+// re-armed in place for a task retry without writing any ledger movement.
+func CanPrepareRetry(status string) bool {
+	return status == StatusReserved || status == StatusRunning
+}
+
+// RetryNotAllowed classifies a PrepareRetry refusal when the order is not in
+// reserved or running status.
+func RetryNotAllowed(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", api.ErrRetryNotAllowed, fmt.Sprintf(format, args...))
+}
+
 // NotFound classifies a missing order.
 func NotFound(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", api.ErrNotFound, fmt.Sprintf(format, args...))
@@ -576,7 +588,7 @@ func StoreError(err error) error {
 	}
 	for _, sentinel := range []error{
 		api.ErrStoreUnavailable, api.ErrInvalidRequest, api.ErrLimitExceeded,
-		api.ErrNotFound, api.ErrIllegalTransition, api.ErrRefundExceeds,
+		api.ErrNotFound, api.ErrIllegalTransition, api.ErrRetryNotAllowed, api.ErrRefundExceeds,
 		api.ErrInsufficientCredits,
 	} {
 		if errors.Is(err, sentinel) {

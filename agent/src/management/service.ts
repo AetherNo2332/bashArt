@@ -53,6 +53,7 @@ import {
   type SessionTraceDTO,
 } from './dto.js';
 import { resolveManagementConfig, type ManagementConfig, type ResolvedManagementConfig } from './config.js';
+import type { SessionEventsState, SessionEventsWakeHub } from './sse.js';
 import {
   buildSessionContext,
   buildSessionTrace,
@@ -74,6 +75,7 @@ export interface SendManagementInput {
   text: string;
   selections: readonly { id: string; kind: string; ref: string }[];
   modelId: string;
+  reasoningLevel?: string;
   skillIds: readonly string[];
   budgetMicrocredits: number;
   queueMode: string;
@@ -97,18 +99,45 @@ export interface DecideApprovalManagementInput {
 export class ManagementService {
   readonly store: AgentStore;
   private readonly platform: PlatformPort | undefined;
+  private readonly sessionEvents: SessionEventsWakeHub | undefined;
   private readonly defaultDefinitionId: string;
   private readonly defaultDefinitionVersion: number;
 
-  constructor(store: AgentStore, config: ManagementConfig | ResolvedManagementConfig, platform?: PlatformPort) {
+  constructor(
+    store: AgentStore,
+    config: ManagementConfig | ResolvedManagementConfig,
+    platform?: PlatformPort,
+    sessionEvents?: SessionEventsWakeHub,
+  ) {
     if (!store || typeof store !== 'object') throw new Error('management service: store is required');
     this.store = store;
     this.platform = platform;
+    this.sessionEvents = sessionEvents;
     // Resolve validation/defaults but retain only what the facades need: the
     // delegation key stays in the handler closure that verifies inbound tokens.
     const resolved = resolveManagementConfig(config as ManagementConfig);
     this.defaultDefinitionId = resolved.defaultDefinitionId;
     this.defaultDefinitionVersion = resolved.defaultDefinitionVersion;
+  }
+
+  /** Wake-hint for Session SSE readers; hints never fail a committed write. */
+  private wakeSession(sessionId: string): void {
+    if (sessionId.trim() === '' || !this.sessionEvents) return;
+    try {
+      this.sessionEvents.wake(sessionId);
+    } catch {
+      // Notifications are hints; readers always re-read the durable store.
+    }
+  }
+
+  /** Resolve a run's session after a committed run/approval write and wake its stream. */
+  private async wakeSessionForRun(ownerUserId: string, runId: string): Promise<void> {
+    try {
+      const run = await this.store.runs.getRun(ownerUserId, runId);
+      this.wakeSession(run.sessionId);
+    } catch {
+      // A missing run has no live session stream left to wake.
+    }
   }
 
   // ---------------------------------------------------------------------
@@ -147,6 +176,7 @@ export class ManagementService {
       text: input.text,
       selections: input.selections,
       modelId: input.modelId,
+      reasoningLevel: input.reasoningLevel,
       skillIds: input.skillIds,
       budgetMicrocredits: input.budgetMicrocredits,
       queueMode: input.queueMode,
@@ -185,8 +215,12 @@ export class ManagementService {
     // The idempotency fingerprint above stays over the raw wire request, while
     // the committed message/session carry the effective frozen defaults.
     let modelId = input.modelId;
+    let reasoningLevel = input.reasoningLevel ?? "";
     let skillIds = input.skillIds;
+    let skillVersions: Record<string, string> = {};
     let budgetMicrocredits = input.budgetMicrocredits;
+    let maxQueuePerSession: number | undefined;
+    let maxQueuePerUser: number | undefined;
     if (this.platform) {
       let profile;
       try {
@@ -196,14 +230,19 @@ export class ManagementService {
       }
       if (!profile.owner_active) throw new AgentStoreError('owner_inactive', 'owner is not active');
       if (!profile.scope_enabled) throw new AgentStoreError('invalid', 'scope is not enabled for the agent');
+      maxQueuePerSession = profile.limits.max_queue_per_session;
+      maxQueuePerUser = profile.limits.max_queue_per_user;
       try {
         const resolved = resolveSendWireDefaults(profile, {
           model_id: input.modelId,
+          reasoning_level: input.reasoningLevel,
           budget_microcredits: input.budgetMicrocredits,
           skill_ids: input.skillIds,
         });
         modelId = resolved.model_id;
+        reasoningLevel = resolved.reasoning_level;
         skillIds = resolved.skill_ids;
+        skillVersions = resolved.skill_versions;
         budgetMicrocredits = resolved.budget_microcredits;
       } catch (error) {
         if (isAgentCoreError(error)) {
@@ -227,10 +266,15 @@ export class ManagementService {
         input.selections.map((selection) => ({ id: selection.id, kind: selection.kind, ref: selection.ref })),
       ),
       modelId,
+      reasoningLevel,
       skillIdsJson: JSON.stringify(skillIds),
+      skillVersionsJson: JSON.stringify(skillVersions),
       budgetMicrocredits,
       mode: input.queueMode === '' ? 'queue' : input.queueMode,
+      ...(maxQueuePerSession !== undefined ? { maxQueuePerSession } : {}),
+      ...(maxQueuePerUser !== undefined ? { maxQueuePerUser } : {}),
     });
+    this.wakeSession(stored.sessionId);
     await this.saveDelegationBestEffort(owner, stored.sessionId, input.delegation, input.delegationClaims);
     return sendResultDTO(stored);
   }
@@ -264,7 +308,16 @@ export class ManagementService {
 
   async getQueue(ownerUserId: string, sessionId: string): Promise<QueueDTO> {
     const { queue, messages } = await this.store.sessions.getQueue(ownerUserId, sessionId);
-    return queueDTO(queue, messages);
+    let activeRunMessageId: string | undefined;
+    if (queue.activeRunId !== '') {
+      try {
+        const activeRun = await this.store.runs.getRun(ownerUserId, queue.activeRunId);
+        if (activeRun.messageId !== '') activeRunMessageId = activeRun.messageId;
+      } catch (error) {
+        if (!(error instanceof AgentStoreError && error.code === 'not_found')) throw error;
+      }
+    }
+    return queueDTO(queue, messages, activeRunMessageId);
   }
 
   /**
@@ -288,6 +341,7 @@ export class ManagementService {
         // nothing becomes dispatchable). CAS still rejects a concurrent change.
         ownerActive: true,
       });
+      this.wakeSession(sessionId);
       return;
     }
     await this.store.sessions.updateQueue({
@@ -297,6 +351,7 @@ export class ManagementService {
       paused: input.paused,
       promoteMessageId: promote !== '' ? promote : undefined,
     });
+    this.wakeSession(sessionId);
   }
 
   async editMessage(
@@ -313,6 +368,7 @@ export class ManagementService {
       expectedRevision,
       text,
     });
+    this.wakeSession(sessionId);
     return messageDTO(message);
   }
 
@@ -324,6 +380,7 @@ export class ManagementService {
     expectedRevision: number,
   ): Promise<void> {
     await this.store.sessions.withdrawMessage(ownerUserId, sessionId, messageId, expectedRevision);
+    this.wakeSession(sessionId);
   }
 
   // ---------------------------------------------------------------------
@@ -417,12 +474,23 @@ export class ManagementService {
 
   /** Soft-delete marker only (idempotent re-entrant); cleanup is a separate step. */
   async softDeleteSession(ownerUserId: string, sessionId: string): Promise<void> {
-    await this.store.sessions.softDeleteSession(ownerUserId, sessionId);
+    try {
+      await this.store.sessions.softDeleteSession(ownerUserId, sessionId);
+    } finally {
+      // Subscribers close on the deleted marker (or on a failed delete attempt)
+      // by re-reading the owner-scoped session; waking is always safe.
+      this.wakeSession(sessionId);
+    }
   }
 
   /** Attempt the deferred cleanup; `true` when purged (or already gone), `false` when evidence remains. */
   async cleanupSession(ownerUserId: string, sessionId: string): Promise<boolean> {
-    return this.store.cleanup.cleanupSession(ownerUserId, sessionId);
+    try {
+      return await this.store.cleanup.cleanupSession(ownerUserId, sessionId);
+    } finally {
+      // A purge removes the session row; open streams close honestly on the wake.
+      this.wakeSession(sessionId);
+    }
   }
 
   /** Soft delete + one cleanup attempt, exposed as the legacy Delete result. */
@@ -472,7 +540,52 @@ export class ManagementService {
    */
   async cancelRun(ownerUserId: string, runId: string, reason: string): Promise<CancelResultDTO> {
     const result = await this.store.runs.cancelRun(ownerUserId, runId, reason);
+    this.wakeSession(result.run.sessionId);
     return cancelResultDTO(runId, result.status);
+  }
+
+  /**
+   * Truth state for Session SSE (`GET /agent/sessions/{sid}/events`): the
+   * owner-scoped queue plus the active Run view, if any. A soft-deleted (or
+   * purged / foreign) session is `not_found` so the stream closes cleanly.
+   *
+   * Presentation projection only: when the active run's stored status is
+   * `running` and its approvals include a `pending` row, the returned
+   * `activeRun.status` is `pending_approval`; once no pending approval remains
+   * it reverts to the stored `running` (or the stored terminal status). All
+   * other RunDTO fields (including `message_id`) stay exactly `runDTO(run)`.
+   */
+  async sessionEventsState(ownerUserId: string, sessionId: string): Promise<SessionEventsState> {
+    const session = await this.store.sessions.getSession(ownerUserId, sessionId);
+    if (session.deletedAt !== null) throw new AgentStoreError('not_found', 'session not found');
+    const { queue, messages } = await this.store.sessions.getQueue(ownerUserId, sessionId);
+    let activeRun: RunDTO | null = null;
+    let activeRunMessageId: string | undefined;
+    if (queue.activeRunId !== '') {
+      try {
+        const run = await this.store.runs.getRun(ownerUserId, queue.activeRunId);
+        if (run.messageId !== '') activeRunMessageId = run.messageId;
+        activeRun = runDTO(run);
+        if (run.status === 'running' && (await this.hasPendingApproval(ownerUserId, run.id))) {
+          activeRun = { ...activeRun, status: 'pending_approval' };
+        }
+      } catch (error) {
+        // A queue pointing at a vanished run stays observable (`active_run_id`
+        // is still in the QueueDTO) instead of failing the whole stream.
+        if (!(error instanceof AgentStoreError && error.code === 'not_found')) throw error;
+      }
+    }
+    return { queue: queueDTO(queue, messages, activeRunMessageId), activeRun };
+  }
+
+  private async hasPendingApproval(ownerUserId: string, runId: string): Promise<boolean> {
+    try {
+      const approvals = await this.store.approvals.listRunApprovals(ownerUserId, runId);
+      return approvals.some((approval) => approval.status === 'pending');
+    } catch (error) {
+      if (error instanceof AgentStoreError && error.code === 'not_found') return false;
+      throw error;
+    }
   }
 
   // ---------------------------------------------------------------------
@@ -519,6 +632,7 @@ export class ManagementService {
       credentialExpiresAt: input.decision === 'approve' ? approval.expiresAt : undefined,
       guard,
     });
+    await this.wakeSessionForRun(input.ownerUserId, approval.runId);
     return approvalViewDTO(result.approval);
   }
 
@@ -531,11 +645,11 @@ export class ManagementService {
 
 export function createManagementService(
   options:
-    | { store: AgentStore; config: ManagementConfig; platform?: PlatformPort }
-    | { store: AgentStore; config: ResolvedManagementConfig; platform?: PlatformPort },
+    | { store: AgentStore; config: ManagementConfig; platform?: PlatformPort; sessionEvents?: SessionEventsWakeHub }
+    | { store: AgentStore; config: ResolvedManagementConfig; platform?: PlatformPort; sessionEvents?: SessionEventsWakeHub },
 ): ManagementService {
   if (!options || typeof options !== 'object' || !options.store) {
     throw new Error('management service: store is required');
   }
-  return new ManagementService(options.store, options.config, options.platform);
+  return new ManagementService(options.store, options.config, options.platform, options.sessionEvents);
 }

@@ -1,6 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from 'react'
 import type { IdentityProfile } from '@/capabilities/identity'
+import { joinUrl } from '@/foundation/http'
+import { createCapabilityRuntime } from '../adapters/capability-runtime'
 
 /**
  * Single source of truth for the current session role.
@@ -29,6 +31,12 @@ async function defaultProfileLoader(): Promise<IdentityProfile | null> {
   } catch {
     return null
   }
+}
+
+export function profileAvatarUrl(profile: IdentityProfile): string | undefined {
+  if (profile.avatar_mode !== 'upload' || !profile.avatar_version) return undefined
+  const url = joinUrl(createCapabilityRuntime().baseUrl, '/identity/avatar')
+  return `${url}?user=${encodeURIComponent(profile.user_id)}&v=${profile.avatar_version}`
 }
 
 export interface IdentitySessionState {

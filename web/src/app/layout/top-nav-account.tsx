@@ -1,35 +1,58 @@
-import { CircleUserRound, Gift, LogOut, Settings, ShieldCheck, Wallet } from 'lucide-react'
-import { Link, useNavigate } from 'react-router-dom'
+import type { MouseEvent } from 'react'
+import { ChevronDown, Gift, LogOut, Settings, ShieldCheck, Wallet } from 'lucide-react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useT } from '@/i18n/react'
-import { Avatar, AvatarFallback } from '@/shared/ui/avatar'
+import { Avatar, AvatarFallback, AvatarImage } from '@/shared/ui/avatar'
+import { buttonVariants } from '@/shared/ui/button'
 import { Dropdown, DropdownItem, DropdownLabel, DropdownSeparator } from '@/shared/ui/dropdown'
-import { useIdentitySession, useRefreshIdentitySession } from '../providers/identity-session'
+import { useAuthDialogStore } from '../auth-scene'
+import { profileAvatarUrl, useIdentitySession, useRefreshIdentitySession } from '../providers/identity-session'
 
 /**
  * Top-nav account entry backed by the single identity session source
- * (`IdentitySessionProvider`). A missing session stays a guest link; there is
- * no fabricated user, wallet balance or notification data.
+ * (`IdentitySessionProvider`). Guests see Sign in / Create account links;
+ * there is no fabricated user, wallet balance or notification data.
  */
-export function TopNavAccount() {
+export function TopNavAccount({ variant = 'compact' }: { variant?: 'compact' | 'sidebar' } = {}) {
   const t = useT()
   const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const openAuthDialog = useAuthDialogStore((state) => state.openDialog)
   const { profile, isLoading } = useIdentitySession()
   const refreshIdentitySession = useRefreshIdentitySession()
 
   if (isLoading) {
+    if (variant === 'sidebar') {
+      return <div className="mx-2 my-1 h-11 animate-pulse rounded-lg bg-surface" aria-hidden="true" />
+    }
     return <span className="studio-navigation-account-loading" aria-hidden="true" />
   }
 
   if (profile === null) {
+    const openModal = (view: 'login' | 'register') => (event: MouseEvent<HTMLAnchorElement>) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+      event.preventDefault()
+      openAuthDialog(view, pathname)
+    }
     return (
-      <Link
-        to="/login"
-        className="studio-navigation-icon studio-navigation-account-trigger"
-        aria-label={t('app.account.login')}
-        title={t('app.account.login')}
-      >
-        <CircleUserRound aria-hidden />
-      </Link>
+      <div className="flex shrink-0 items-center gap-2">
+        <Link
+          to="/login"
+          aria-label={t('app.account.login')}
+          onClick={openModal('login')}
+          className={buttonVariants({ variant: 'outline', size: 'sm', className: 'h-8 rounded-md px-3' })}
+        >
+          {t('app.account.login')}
+        </Link>
+        <Link
+          to="/register"
+          aria-label={t('app.account.register')}
+          onClick={openModal('register')}
+          className={buttonVariants({ variant: 'default', size: 'sm', className: 'h-8 rounded-md px-3' })}
+        >
+          {t('app.account.register')}
+        </Link>
+      </div>
     )
   }
 
@@ -38,7 +61,21 @@ export function TopNavAccount() {
     (typeof profile.username === 'string' ? profile.username : '') ||
     '?'
   const initial = Array.from(displayName)[0]?.toUpperCase() || '?'
-  const email = typeof profile.email === 'string' ? profile.email : ''
+  const email = profile.email?.trim() || t('app.account.noEmail')
+  const avatarUrl = profileAvatarUrl(profile)
+  const avatar = (size: 'default' | 'lg') => (
+    <Avatar size={size} aria-hidden="true">
+      {avatarUrl && <AvatarImage src={avatarUrl} alt="" />}
+      <AvatarFallback className="bg-surface-hover font-semibold text-fg">{initial}</AvatarFallback>
+    </Avatar>
+  )
+  const accountSummary = (
+    <span className="min-w-0 flex-1 text-left normal-case tracking-normal">
+      <span className="block truncate text-ui font-semibold text-fg">{displayName}</span>
+      <span className="mt-0.5 block truncate text-caption font-normal text-muted" title={email}>{email}</span>
+    </span>
+  )
+
   const logout = () => {
     void import('../adapters/identity-runtime')
       .then(({ appIdentityAdapter }) => appIdentityAdapter.logout())
@@ -47,29 +84,41 @@ export function TopNavAccount() {
       .catch(() => undefined)
   }
 
+  const trigger =
+    variant === 'sidebar' ? (
+      <button
+        type="button"
+        className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:bg-surface"
+        aria-label={t('app.account.label')}
+        title={displayName}
+      >
+        {avatar('default')}
+        {accountSummary}
+        <ChevronDown aria-hidden className="size-3.5 shrink-0 text-faint" />
+      </button>
+    ) : (
+      <button
+        type="button"
+        className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-caption shadow-xs transition-shadow hover:ring-2 hover:ring-line-strong data-[state=open]:ring-2 data-[state=open]:ring-line-strong"
+        aria-label={t('app.account.label')}
+        title={displayName}
+      >
+        {avatar('default')}
+      </button>
+    )
+
   return (
     <Dropdown
-      align="end"
-      trigger={
-        <button
-          type="button"
-          className="studio-navigation-icon studio-navigation-account-trigger"
-          aria-label={t('app.account.label')}
-          title={displayName}
-        >
-          <Avatar className="border-0 bg-transparent" aria-hidden="true">
-            <AvatarFallback className="bg-transparent font-semibold text-current">
-              {initial}
-            </AvatarFallback>
-          </Avatar>
-        </button>
-      }
+      align={variant === 'sidebar' ? 'start' : 'end'}
+      side={variant === 'sidebar' ? 'top' : 'bottom'}
+      className="w-64 max-w-[calc(100vw-1rem)] border border-line-subtle p-1.5 shadow-lg"
+      trigger={trigger}
     >
       <DropdownLabel>
-        <span className="block truncate normal-case tracking-normal text-fg">{displayName}</span>
-        {email ? (
-          <span className="block truncate text-caption normal-case tracking-normal text-muted">{email}</span>
-        ) : null}
+        <span className="flex items-center gap-3 py-1">
+          {avatar('lg')}
+          {accountSummary}
+        </span>
       </DropdownLabel>
       <DropdownSeparator />
       <DropdownItem onSelect={() => navigate('/settings')}>

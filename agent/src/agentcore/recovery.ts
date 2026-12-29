@@ -37,6 +37,7 @@ import type { PlatformPort } from "../platform/index.js";
 import type { AgentStore, Run, RunEvent } from "../store/index.js";
 import { isTerminalRunStatus } from "../store/types.js";
 import type { RecoverySnapshotProvider, RecoverySnapshotRequest } from "../scheduler/types.js";
+import { recoveryText } from "../loop/host/recovery.js";
 import { AgentCoreError } from "./errors.js";
 import {
   PROTOCOL_ID_RE,
@@ -210,14 +211,6 @@ function toolEntryDraft(
   };
   if (receiptId !== undefined) entry.receipt_id = receiptId;
   return entry;
-}
-
-function recoveryText(content: readonly RecoveryContentPart[]): string {
-  const texts: string[] = [];
-  for (const part of content) {
-    if (part.type === "text" && part.text !== "") texts.push(part.text);
-  }
-  return texts.join("\n");
 }
 
 // ---------------------------------------------------------------------------

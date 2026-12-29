@@ -18,7 +18,17 @@ Object.assign(scope, {
   document: win.document,
   navigator: win.navigator,
   HTMLElement: win.HTMLElement,
+  HTMLButtonElement: win.HTMLButtonElement,
+  HTMLFormElement: win.HTMLFormElement,
   HTMLInputElement: win.HTMLInputElement,
+  HTMLTextAreaElement: win.HTMLTextAreaElement,
+  SVGElement: win.SVGElement,
+  DocumentFragment: win.DocumentFragment,
+  ResizeObserver: class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
   Element: win.Element,
   Node: win.Node,
   Event: win.Event,
@@ -92,8 +102,16 @@ const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 }) as unknown as typeof fetch
 globalThis.fetch = fakeFetch
 
+const originalCanvasBackend = (import.meta.env as Record<string, unknown>).VITE_CANVAS_BACKEND
+;(import.meta.env as Record<string, unknown>).VITE_CANVAS_BACKEND = 'http'
+
 afterAll(() => {
   globalThis.fetch = originalFetch
+  if (originalCanvasBackend === undefined) {
+    delete (import.meta.env as Record<string, unknown>).VITE_CANVAS_BACKEND
+  } else {
+    ;(import.meta.env as Record<string, unknown>).VITE_CANVAS_BACKEND = originalCanvasBackend
+  }
 })
 
 beforeEach(() => {
@@ -107,6 +125,7 @@ beforeEach(() => {
 async function mountCanvasSession(loadProfile: ProfileLoader) {
   const { act, createElement } = await import('react')
   const { createRoot } = await import('react-dom/client')
+  const { MemoryRouter } = await import('react-router-dom')
   const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query')
   const { DeviceProvider } = await import('@/shared/device/device-context')
   const { createFakeDevicePorts } = await import('@/foundation/device')
@@ -133,18 +152,22 @@ async function mountCanvasSession(loadProfile: ProfileLoader) {
   await act(async () => {
     root.render(
       createElement(
-        QueryClientProvider,
-        { client },
+        MemoryRouter,
+        null,
         createElement(
-          IdentitySessionProvider,
-          {
-            loadProfile,
-            children: createElement(
-              DeviceProvider,
-              { ports: device },
-              createElement(CanvasSessionProvider, null, createElement(Probe)),
-            ),
-          },
+          QueryClientProvider,
+          { client },
+          createElement(
+            IdentitySessionProvider,
+            {
+              loadProfile,
+              children: createElement(
+                DeviceProvider,
+                { ports: device },
+                createElement(CanvasSessionProvider, null, createElement(Probe)),
+              ),
+            },
+          ),
         ),
       ),
     )
@@ -158,10 +181,21 @@ async function mountCanvasSession(loadProfile: ProfileLoader) {
     }
   }
 
+  const openCanvasesTab = async () => {
+    const tabs = Array.from(host.querySelectorAll('[role="tab"]'))
+    const canvasesTab = tabs[1] as unknown as HTMLButtonElement | undefined
+    expect(canvasesTab).toBeDefined()
+    await act(async () => {
+      canvasesTab?.click()
+    })
+    await settle()
+  }
+
   return {
     host,
     act,
     settle,
+    openCanvasesTab,
     ports: () => latestPorts,
     switchProfile: async (next: IdentityProfile) => {
       await act(async () => {
@@ -181,6 +215,7 @@ describe('CanvasSessionProvider 游客/登录/切号', () => {
     const view = await mountCanvasSession(async () => null)
     try {
       await view.settle()
+      await view.openCanvasesTab()
       expect(view.ports()).not.toBeNull()
       expect(view.ports()?.library).toBeUndefined()
       expect(view.ports()?.accountScope).toBe('unauthenticated')
@@ -199,6 +234,7 @@ describe('CanvasSessionProvider 游客/登录/切号', () => {
     const view = await mountCanvasSession(async () => profile('user-42'))
     try {
       await view.settle()
+      await view.openCanvasesTab()
       expect(view.ports()?.accountScope).toBe('user-42')
       expect(view.ports()?.library?.accountScope).toBe('user-42')
       expect(view.ports()?.library?.status).toBe('ready')
@@ -215,6 +251,7 @@ describe('CanvasSessionProvider 游客/登录/切号', () => {
     const view = await mountCanvasSession(async () => profile('user-a'))
     try {
       await view.settle()
+      await view.openCanvasesTab()
       expect(view.ports()?.library?.accountScope).toBe('user-a')
       expect(view.host.querySelector('[data-recent-canvas-card="user-a-canvas"]')).not.toBeNull()
       expect(fetchCalls.filter((call) => call === 'GET /api/canvases')).toHaveLength(1)

@@ -1,202 +1,169 @@
-import { ArrowUp, Clapperboard, FileText, Image as ImageIcon, RefreshCw, Sparkles } from 'lucide-react'
-import { m, useReducedMotion } from 'motion/react'
-import { useState } from 'react'
+import { ArrowUp, FolderOpen, ImagePlus, Plus } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
-import { cn } from '@/shared/ui/cn'
-import { motionTokens } from '@/shared/ui/motion-tokens'
-import { PromptInput, PromptInputActions, PromptInputTextarea } from '@/shared/ui/prompt-input'
-import { Select } from '@/shared/ui/select'
+import { Dropdown, DropdownItem } from '@/shared/ui/dropdown'
+import { ModelReasoningPicker } from '@/shared/ui/model-reasoning-picker'
+import { InputBezel, PromptInput, PromptInputActions, PromptInputTextarea } from '@/shared/ui/prompt-input'
 import { SpotlightSurface } from '@/shared/ui/spotlight-surface'
-import { TextureButton } from '@/shared/ui/texture-button'
-import { TextureCard } from '@/shared/ui/texture-card'
-import type { ComposerState } from '../../hooks/use-composer'
-import type { CreationSessionApi } from '../../hooks/use-creation-session'
-import type { CreationPorts } from '../../model/ports'
-import { rotateSuggestions } from '../../model/catalog'
-import { canSubmitDraft } from '../../model/session'
-import type { CreationMode } from '../../model/types'
+import type { HomeAgentEntry } from '../../hooks/use-home-agent-entry'
 
-const MODE_OPTIONS: { value: CreationMode; labelKey: Parameters<ReturnType<typeof useT>>[0] }[] = [
-  { value: 'image', labelKey: 'creation.mode.image' },
-  { value: 'video', labelKey: 'creation.mode.video' },
-  { value: 'text', labelKey: 'creation.mode.text' },
-  { value: 'agent', labelKey: 'creation.mode.agent' },
-]
+const WEEKDAY_KEYS = [
+  'creation.home.weekday.0',
+  'creation.home.weekday.1',
+  'creation.home.weekday.2',
+  'creation.home.weekday.3',
+  'creation.home.weekday.4',
+  'creation.home.weekday.5',
+  'creation.home.weekday.6',
+] as const
 
-const SUGGESTION_ICONS = [Clapperboard, ImageIcon, Sparkles, FileText] as const
+const GREETING_KEYS = {
+  morning: [
+    'creation.home.greetingMorning.1',
+    'creation.home.greetingMorning.2',
+    'creation.home.greetingMorning.3',
+  ],
+  afternoon: [
+    'creation.home.greetingAfternoon.1',
+    'creation.home.greetingAfternoon.2',
+    'creation.home.greetingAfternoon.3',
+  ],
+  evening: [
+    'creation.home.greetingEvening.1',
+    'creation.home.greetingEvening.2',
+    'creation.home.greetingEvening.3',
+  ],
+  lateNight: [
+    'creation.home.greetingLateNight.1',
+    'creation.home.greetingLateNight.2',
+    'creation.home.greetingLateNight.3',
+  ],
+} as const
+
+function greetingKeyForNow(now: Date) {
+  const hour = now.getHours()
+  const day = now.getDay()
+  const bucket =
+    hour >= 5 && hour < 12
+      ? GREETING_KEYS.morning
+      : hour >= 12 && hour < 18
+        ? GREETING_KEYS.afternoon
+        : hour >= 18 && hour < 22
+          ? GREETING_KEYS.evening
+          : GREETING_KEYS.lateNight
+  return bucket[(day + hour) % bucket.length] ?? bucket[0]
+}
 
 /**
- * 着陆主输入区：对齐 legacy V0HomeLaunchpad（TextureCard 四层发丝框 + 紧凑工具栏 + TextureButton 快捷胶囊）。
- * 视图只收 hooks 投影与端口结果；提交与取数规则不在本文件。
+ * 首页创作区：问候语和输入框一起留出顶部空间。
+ * 视图只收 hooks 投影与入口回调；提交与登录门禁规则不在本文件。
  */
 export function LandingHero({
-  ports,
-  session,
-  composer,
+  entry,
+  greetingName,
 }: {
-  ports: CreationPorts
-  session: CreationSessionApi
-  composer: ComposerState
+  entry: HomeAgentEntry
+  greetingName?: string
 }) {
   const t = useT()
-  const reducedMotion = useReducedMotion()
-  const [suggestionBatch, setSuggestionBatch] = useState(0)
-
-  const suggestionKeys = [
-    'creation.suggestion.1',
-    'creation.suggestion.2',
-    'creation.suggestion.3',
-    'creation.suggestion.4',
-    'creation.suggestion.5',
-    'creation.suggestion.6',
-    'creation.suggestion.7',
-    'creation.suggestion.8',
-  ] as const
-  const todayKey = new Date().toISOString().slice(0, 10)
-  const suggestions = rotateSuggestions(
-    suggestionKeys.map((key) => t(key)),
-    todayKey,
-    4,
-    suggestionBatch * 4,
-  )
-  // 发送按钮只由草稿决定是否可点；端口不可用时的拒绝由 use-creation-session.submit 负责。
-  const canSend = canSubmitDraft(session.draft)
+  const now = new Date()
+  const weekdayKey = WEEKDAY_KEYS[now.getDay()] ?? 'creation.home.weekday.0'
+  const greetingKey = greetingKeyForNow(now)
+  const trimmedName = greetingName?.trim() ?? ''
 
   return (
-    <section className="mx-auto flex w-full max-w-[720px] flex-col items-center px-4 pb-8 pt-16 sm:pt-24">
-      <div className="mb-10 flex w-full flex-col items-center gap-2 text-center sm:mb-12">
+    <section className="mx-auto flex w-full max-w-[720px] flex-col items-center px-4 pb-8 sm:pb-10">
+      <div className="mb-7 flex w-full flex-col items-center gap-2 text-center sm:mb-8">
         <h1 className="v0-home-greeting w-full break-words text-display font-semibold leading-tight tracking-[-0.025em] text-fg">
-          {t('creation.home.greeting')}
+          <span>{t(greetingKey, { weekday: t(weekdayKey) })}</span>
+          <span className="v0-home-greeting-accent font-normal">
+            {trimmedName || t('creation.home.greetingFriend')}
+          </span>
         </h1>
         <p className="text-body text-muted">{t('creation.home.subtitle')}</p>
       </div>
 
-      <SpotlightSurface className="w-full rounded-[24px]">
-        <TextureCard className="v0-home-prompt w-full transition-shadow focus-within:ring-1 focus-within:ring-line-strong motion-reduce:transition-none">
-        <PromptInput
-          value={session.draft}
-          onValueChange={session.setDraft}
-          onSubmit={() => {
-            if (canSend) void session.submit()
-          }}
-          className="w-full rounded-[20px] border-0 bg-transparent p-3 shadow-none"
-        >
-          <PromptInputTextarea
-            placeholder={t('creation.home.inputPlaceholder')}
-            rows={2}
-            aria-label={t('creation.home.inputPlaceholder')}
-            className="min-h-14 px-1.5 py-1 text-heading leading-relaxed text-fg placeholder:text-faint"
-          />
-
-          <PromptInputActions className="mt-2 flex flex-wrap items-center justify-between gap-2 pt-1">
-            <div className="flex flex-wrap items-center gap-1">
-              {composer.modes.length > 0 ? (
-                <span data-hero-mode>
-                  <Select
-                    className="h-7 w-auto border-0 bg-transparent px-2 text-caption font-medium text-muted shadow-none hover:bg-surface-hover hover:text-fg"
-                    value={composer.mode}
-                    onValueChange={(value) => composer.setMode(value as CreationMode)}
-                    options={MODE_OPTIONS.filter((option) => composer.modes.includes(option.value)).map((option) => ({
-                      value: option.value,
-                      label: t(option.labelKey),
-                    }))}
-                    aria-label={t('creation.composer.mode')}
-                  />
-                </span>
-              ) : null}
-              {composer.models.length > 0 ? (
-                <span data-hero-model>
-                  <Select
-                    className="h-7 w-auto border-0 bg-transparent px-2 text-caption text-faint shadow-none"
-                    value={composer.modelId ?? undefined}
-                    onValueChange={(value) => composer.setModelId(value)}
-                    placeholder={t('creation.model.placeholder')}
-                    options={composer.models.map((model) => ({ value: model.id, label: model.label }))}
-                    aria-label={t('creation.model.placeholder')}
-                  />
-                </span>
-              ) : null}
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <Button
-                variant={canSend ? 'default' : 'outline'}
-                size="icon-sm"
-                disabled={!canSend}
-                aria-label={t('creation.action.send')}
-                title={t('creation.action.send')}
-                className={cn(
-                  'size-7 rounded-lg transition-colors',
-                  canSend ? 'bg-accent text-accent-fg' : 'border-line bg-sunken text-muted',
-                )}
-                onClick={() => {
-                  void session.submit()
-                }}
-              >
-                <ArrowUp className="size-3.5" />
-              </Button>
-            </div>
-          </PromptInputActions>
-        </PromptInput>
-        </TextureCard>
-      </SpotlightSurface>
-
-      <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-        {suggestions.map((suggestion, index) => {
-          const Icon = SUGGESTION_ICONS[index % SUGGESTION_ICONS.length]!
-          return (
-            <m.span
-              key={suggestion}
-              className="inline-flex"
-              initial={reducedMotion ? false : { opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{
-                duration: reducedMotion ? 0 : motionTokens.duration.state,
-                delay: reducedMotion ? 0 : index * 0.035,
-                ease: motionTokens.easing.enter,
-              }}
-            >
-              <TextureButton
-                variant="secondary"
-                className="h-10 w-auto text-muted hover:text-fg"
-                innerClassName="gap-2 px-3.5 text-body font-medium"
-                onClick={() => session.setDraft(suggestion)}
-              >
-                <Icon aria-hidden className="size-4 text-faint" />
-                <span>{suggestion}</span>
-              </TextureButton>
-            </m.span>
-          )
-        })}
-        <m.span
-          className="inline-flex"
-          initial={reducedMotion ? false : { opacity: 0, y: 4 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{
-            duration: reducedMotion ? 0 : motionTokens.duration.state,
-            delay: reducedMotion ? 0 : 4 * 0.035,
-            ease: motionTokens.easing.enter,
-          }}
-        >
-          <TextureButton
-            variant="minimal"
-            data-suggestions-refresh
-            className="h-10 w-auto text-muted hover:text-fg"
-            innerClassName="gap-1.5 px-3 text-caption font-medium"
-            onClick={() => setSuggestionBatch((batch) => batch + 1)}
+      <SpotlightSurface className="bc-vt-composer w-full rounded-shell">
+        <InputBezel>
+          <PromptInput
+            value={entry.draft}
+            onValueChange={entry.setDraft}
+            onSubmit={() => {
+              if (entry.canSend) void entry.submit()
+            }}
+            className="w-full p-4 pb-3"
           >
-            <RefreshCw aria-hidden className="size-3.5 text-faint" />
-            <span>{t('creation.suggestions.refresh')}</span>
-          </TextureButton>
-        </m.span>
-      </div>
+            <PromptInputTextarea
+              placeholder={t('creation.home.inputPlaceholder')}
+              rows={2}
+              aria-label={t('creation.home.inputPlaceholder')}
+              className="min-h-16 px-1.5 py-1 text-heading leading-relaxed text-fg placeholder:text-faint"
+            />
 
-      {!ports.available ? (
-        <p className="mt-4 max-w-md text-center text-caption leading-[var(--lh-body)] text-faint">
-          {t('creation.generation.unavailableHint')}
-        </p>
-      ) : null}
+            <PromptInputActions
+              className="mt-2 flex min-w-0 items-center gap-2 pt-1"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5">
+                <Dropdown
+                  side="top"
+                  trigger={
+                    <button
+                      type="button"
+                      aria-label={t('creation.home.add')}
+                      title={t('creation.home.add')}
+                      className="grid size-7 shrink-0 place-items-center rounded-full border-0 bg-control-surface p-0 text-muted transition-colors duration-[var(--motion-dur-fast)] ease-out hover:bg-control-surface-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bc-focus)]"
+                    >
+                      <Plus className="size-4" aria-hidden="true" />
+                    </button>
+                  }
+                >
+                  <DropdownItem disabled>
+                    <span className="inline-flex items-center gap-2">
+                      <ImagePlus className="size-3.5" aria-hidden="true" />
+                      {t('creation.home.menu.upload')}
+                    </span>
+                  </DropdownItem>
+                  <DropdownItem disabled>
+                    <span className="inline-flex items-center gap-2">
+                      <FolderOpen className="size-3.5" aria-hidden="true" />
+                      {t('creation.home.menu.assets')}
+                    </span>
+                  </DropdownItem>
+                </Dropdown>
+
+                <ModelReasoningPicker
+                  models={entry.models}
+                  modelId={entry.modelId}
+                  reasoningLevel={entry.reasoningLevel}
+                  onModelChange={entry.setModelId}
+                  onReasoningChange={entry.setReasoningLevel}
+                  modelPlaceholder={t('creation.home.modelPlaceholder')}
+                  modelUnavailableLabel={t('creation.home.modelUnavailable')}
+                  modelAriaLabel={t('creation.home.model')}
+                  reasoningAriaLabel={t('creation.home.reasoning')}
+                />
+              </div>
+
+              <div className="flex shrink-0 items-center justify-end gap-2">
+                <Button
+                  variant="default"
+                  size="icon-sm"
+                  disabled={!entry.canSend}
+                  aria-label={t('creation.home.send')}
+                  title={t('creation.home.send')}
+                  className="size-8! min-h-0 min-w-0 shrink-0 rounded-full p-0 transition-transform duration-[var(--motion-dur-fast)] ease-out active:scale-90"
+                  onClick={() => {
+                    void entry.submit()
+                  }}
+                >
+                  <ArrowUp className="size-4" aria-hidden="true" />
+                </Button>
+              </div>
+            </PromptInputActions>
+          </PromptInput>
+        </InputBezel>
+      </SpotlightSurface>
     </section>
   )
 }

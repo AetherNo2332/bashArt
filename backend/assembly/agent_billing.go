@@ -14,12 +14,15 @@ import (
 	"bashart/backend/capability/channeladmin"
 	channeladminapi "bashart/backend/capability/channeladmin/api"
 	"bashart/backend/capability/identity"
+	identityapi "bashart/backend/capability/identity/api"
 	"bashart/backend/capability/protocol"
 	protocolapi "bashart/backend/capability/protocol/api"
 	"bashart/backend/capability/provider"
 	textadapter "bashart/backend/capability/provider/text"
 	"bashart/backend/capability/task"
 	taskapi "bashart/backend/capability/task/api"
+	"bashart/backend/foundation/toolapi"
+	"bashart/backend/foundation/toolcatalog"
 )
 
 const (
@@ -59,6 +62,7 @@ type agentModelStepRunner struct {
 	channels    *channeladmin.Module
 	identity    *identity.Module
 	assets      *assets.Module
+	catalog     *toolcatalog.T
 	leaseTTL    time.Duration
 	execTimeout time.Duration
 	pollEvery   time.Duration
@@ -69,6 +73,10 @@ type agentModelStepRunner struct {
 }
 
 func newAgentModelStepRunner(w *Workbench) (*agentModelStepRunner, error) {
+	return newAgentModelStepRunnerWithCatalog(w, nil)
+}
+
+func newAgentModelStepRunnerWithCatalog(w *Workbench, catalog *toolcatalog.T) (*agentModelStepRunner, error) {
 	if w == nil || w.Task == nil || w.Provider == nil || w.Protocol == nil || w.ChannelAdmin == nil ||
 		w.Slice1 == nil || w.Slice1.Identity == nil || w.Slice1.Assets == nil {
 		return nil, errors.New("assembly: agent model-step runner requires Task, Identity, Assets, Provider, Protocol and ChannelAdmin")
@@ -76,8 +84,49 @@ func newAgentModelStepRunner(w *Workbench) (*agentModelStepRunner, error) {
 	return &agentModelStepRunner{
 		tasks: w.Task, provider: w.Provider, protocol: w.Protocol,
 		channels: w.ChannelAdmin, identity: w.Slice1.Identity, assets: w.Slice1.Assets,
+		catalog:  catalog,
 		leaseTTL: agentModelStepLeaseTTL, execTimeout: agentModelStepExecTimeout, pollEvery: agentModelStepPoll,
 	}, nil
+}
+
+// resolveModelStepTools projects frozen model-step tool names onto the live
+// tool catalog schemas expected by provider/text/internal/agent.go
+// (`resolved_tools`). Any requested tool missing from the catalog fails closed
+// so a model never receives a fabricated or truncated schema.
+func resolveModelStepTools(catalog *toolcatalog.T, names []string) ([]map[string]any, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	if catalog == nil {
+		return nil, errors.New("model-step tool catalog is not wired")
+	}
+	specs := catalog.Catalog()
+	byName := make(map[string]toolapi.Spec, len(specs))
+	for _, spec := range specs {
+		byName[string(spec.Name)] = spec
+	}
+	out := make([]map[string]any, 0, len(names))
+	seen := make(map[string]bool, len(names))
+	for _, raw := range names {
+		name := strings.TrimSpace(raw)
+		if name == "" || seen[name] {
+			continue
+		}
+		spec, ok := byName[name]
+		if !ok {
+			return nil, errors.New("model-step requested unknown tool: " + name)
+		}
+		seen[name] = true
+		entry := map[string]any{"name": name}
+		if spec.Description != "" {
+			entry["description"] = spec.Description
+		}
+		if schema := spec.InputSchema; len(schema) > 0 {
+			entry["input_schema"] = json.RawMessage(schema)
+		}
+		out = append(out, entry)
+	}
+	return out, nil
 }
 
 // NewAgentModelStepRunner builds the real Go model-step port over an assembled
@@ -95,18 +144,17 @@ var _ agentWorkerModelStepRunner = (*agentModelStepRunner)(nil)
 // see agent/src/worker/model.ts), and agentWorkerModelStepResponse has no
 // reasoning field. Provider reasoning is therefore not persisted or returned
 // here: storing it would be a dead write no consumer can read. Passing reasoning
-// through requires adding it to the frozen contract on both sides first.
+// through requires adding it to the frozen contract on both sides first. Usage
+// shares agentWorkerModelUsage: input_tokens / output_tokens are always present
+// while cached_tokens / cache_write_tokens keep the provider's field presence
+// (nil omitted, a pointer to 0 is an explicit zero, a positive pointer is a
+// reported reading).
 type storedModelStepResult struct {
-	StepID     string           `json:"step_id"`
-	Text       string           `json:"text"`
-	StopReason string           `json:"stop_reason"`
-	ToolCalls  []map[string]any `json:"tool_calls,omitempty"`
-	Usage      struct {
-		InputTokens      int64 `json:"input_tokens"`
-		OutputTokens     int64 `json:"output_tokens"`
-		CachedTokens     int64 `json:"cached_tokens,omitempty"`
-		CacheWriteTokens int64 `json:"cache_write_tokens,omitempty"`
-	} `json:"usage"`
+	StepID     string                `json:"step_id"`
+	Text       string                `json:"text"`
+	StopReason string                `json:"stop_reason"`
+	ToolCalls  []map[string]any      `json:"tool_calls,omitempty"`
+	Usage      agentWorkerModelUsage `json:"usage"`
 }
 
 // ModelStep is idempotent on (owner, run id, step id). Task intake derives the
@@ -160,6 +208,9 @@ func (r *agentModelStepRunner) ModelStep(ctx context.Context, in agentWorkerMode
 		claim, claimErr := r.tasks.ClaimScoped(execCtx, "agent", "agent.model_step", "agent_model_step", workerID, r.leaseTTL)
 		if claimErr == nil {
 			if err := r.executeClaimedModelStep(execCtx, taskPrincipal, claim); err != nil {
+				if claim.Task.UserID != taskPrincipal.UserID {
+					continue
+				}
 				return agentWorkerModelStepOutput{}, modelStepRuntimeError(err)
 			}
 			continue
@@ -173,6 +224,28 @@ func (r *agentModelStepRunner) ModelStep(ctx context.Context, in agentWorkerMode
 		case <-time.After(r.pollEvery):
 		}
 	}
+}
+
+func resolveClaimOwnerPrincipal(
+	ctx context.Context,
+	caller taskapi.Principal,
+	claimedUserID string,
+	lookup func(context.Context, string) (identityapi.Principal, error),
+) (taskapi.Principal, error) {
+	if strings.TrimSpace(claimedUserID) == "" {
+		return taskapi.Principal{}, errors.New("claimed model-step task has no owner user id")
+	}
+	if claimedUserID == caller.UserID {
+		return caller, nil
+	}
+	if lookup == nil {
+		return taskapi.Principal{}, errors.New("claimed model-step owner lookup is unavailable")
+	}
+	owner, err := lookup(ctx, claimedUserID)
+	if err != nil || owner.UserID != claimedUserID {
+		return taskapi.Principal{}, errors.New("claimed model-step task owner is unavailable")
+	}
+	return taskPrincipalFromIdentity(owner), nil
 }
 
 func modelStepSubmitError(err error) error {
@@ -219,10 +292,7 @@ func modelStepOutputFromTask(snap taskapi.TaskSnapshot, stepID string) (agentWor
 	}
 	return agentWorkerModelStepOutput{
 		StepID: stepID, Text: stored.Text, StopReason: stop, ToolCalls: stored.ToolCalls,
-		Usage: agentWorkerModelUsage{
-			InputTokens: stored.Usage.InputTokens, OutputTokens: stored.Usage.OutputTokens,
-			CachedTokens: stored.Usage.CachedTokens, CacheWriteTokens: stored.Usage.CacheWriteTokens,
-		},
+		Usage:            stored.Usage,
 		CostMicrocredits: snap.Billing.Charged,
 	}, nil
 }
@@ -242,6 +312,7 @@ type modelStepRequestObject struct {
 	} `json:"messages"`
 	Tools           []string `json:"tools"`
 	MaxOutputTokens int64    `json:"max_output_tokens"`
+	Reasoning       string   `json:"reasoning"`
 }
 
 type modelStepPlanObject struct {
@@ -286,6 +357,9 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 		len(request.Messages) == 0 || request.MaxOutputTokens < 1 {
 		return r.failMalformedModelStep(ctx, lease, "frozen model-step plan is incomplete")
 	}
+	if !agentModelStepReasoningCanonical(request.Reasoning) {
+		return r.failMalformedModelStep(ctx, lease, "frozen model-step reasoning level is invalid")
+	}
 	adapter, ok := r.protocol.Resolve(plan.Protocol)
 	if !ok {
 		return r.failMalformedModelStep(ctx, lease, "provider protocol adapter is unavailable")
@@ -304,6 +378,15 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 		}
 	}
 
+	// ClaimScoped returns any queued agent.model_step task across users, so
+	// concurrent callers may legitimately execute another owner's step. Use the
+	// claimed task's owner principal (not the HTTP caller's) for owner-scoped
+	// Snapshot reads and failure reconciliation below.
+	ownerPrincipal, err := resolveClaimOwnerPrincipal(ctx, principal, claim.Task.UserID, r.identity.TaskPrincipal)
+	if err != nil {
+		return r.failModelStep(ctx, lease, "failed", "claimed model-step task owner is unavailable")
+	}
+	principal = ownerPrincipal
 	// A previous attempt may have settled the billing order and then lost the
 	// task result (process death, persistent terminal-write failure, expired
 	// lease). The provider already ran and was charged once; calling it again
@@ -348,6 +431,15 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 		var requestMap map[string]any
 		if err := json.Unmarshal(input.Request, &requestMap); err != nil || requestMap == nil {
 			return r.failMalformedModelStep(ctx, lease, "frozen model-step request is malformed")
+		}
+		if len(request.Tools) > 0 {
+			resolvedTools, rerr := resolveModelStepTools(r.catalog, request.Tools)
+			if rerr != nil {
+				return r.failMalformedModelStep(ctx, lease, rerr.Error())
+			}
+			if len(resolvedTools) > 0 {
+				requestMap["resolved_tools"] = resolvedTools
+			}
 		}
 		agentContext := protocolapi.AgentRequestContext{
 			BaseURL: credentials.BaseURL, Model: plan.Model, Request: requestMap,
@@ -467,7 +559,8 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 		}
 		text, rawUsage = created.Result.Text, created.Result.Usage
 	}
-	usage := providerUsage(rawUsage, request, plan.Model)
+	reading := providerUsage(rawUsage, request, plan.Model)
+	usage := reading.Settlement
 	var stored storedModelStepResult
 	stored.StepID = input.StepID
 	stored.Text = text
@@ -476,10 +569,7 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 		stored.ToolCalls = toolCalls
 		stored.StopReason = "tool_use"
 	}
-	stored.Usage.InputTokens = usage.InputTokens
-	stored.Usage.OutputTokens = usage.OutputTokens
-	stored.Usage.CachedTokens = usage.CachedTokens
-	stored.Usage.CacheWriteTokens = usage.CacheWriteTokens
+	stored.Usage = reading.Reported
 	body, err := json.Marshal(stored)
 	if err != nil {
 		if failErr := r.failModelStepWithEvidence(ctx, lease, taskapi.Completion{
@@ -524,6 +614,19 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 		}
 	}
 	return r.failUnpersistedModelStep(ctx, principal, lease, lastErr)
+}
+
+// agentModelStepReasoningCanonical is the closed canonical reasoning vocabulary
+// accepted at the Go model-step boundary ("off" and empty both mean no
+// reasoning). The per-model supported subset is validated by the Node snapshot
+// against the published revision capability; the protocol adapter further
+// rejects a canonical level its wire format cannot express.
+func agentModelStepReasoningCanonical(level string) bool {
+	switch level {
+	case "", "off", "minimal", "low", "medium", "high", "xhigh", "max":
+		return true
+	}
+	return false
 }
 
 func (r *agentModelStepRunner) completeModelStep(ctx context.Context, lease taskapi.Lease, completion taskapi.Completion) error {
@@ -692,52 +795,123 @@ func (r *agentModelStepRunner) failUnpersistedModelStep(ctx context.Context, pri
 		Message: "model-step result could not be persisted after the provider succeeded; the step failed without re-execution"}
 }
 
+// providerUsageReading is the settled numeric usage of one model step plus the
+// presence-aware usage persisted in the Task result and returned to the
+// worker. Settlement keeps using taskapi.Usage: a cache counter the provider
+// omitted and an explicit zero both settle as 0, exactly as before. In
+// Reported, a nil cache pointer means the provider did not report that counter
+// while a pointer to 0 is an explicit zero reading.
+type providerUsageReading struct {
+	Settlement taskapi.Usage
+	Reported   agentWorkerModelUsage
+}
+
 // providerUsage converts the provider-neutral usage map into Task's four token
-// counters. InputTokens includes cached and cache-write tokens (Billing
-// subtracts them before pricing), matching the existing pricing contract. When
-// a text provider omitted usage entirely, settle conservatively at the quoted
-// prompt/output estimate instead of silently charging zero.
-func providerUsage(raw map[string]any, request modelStepRequestObject, _ string) taskapi.Usage {
+// counters and the presence-aware worker usage. InputTokens includes cached
+// and cache-write tokens (Billing subtracts them before pricing), matching the
+// existing pricing contract. When a text provider omitted usage entirely,
+// settle conservatively at the quoted prompt/output estimate instead of
+// silently charging zero.
+//
+// Only the existing known keys are read; no provider alias is added here. The
+// cache fields are alternative readings of the same metric and must never be
+// added together:
+//   - cached_tokens is the direct reading. When it is present (including an
+//     explicit 0), it wins: cache_read_input_tokens is ignored and no nested
+//     prompt/input-token detail may override the explicit value.
+//   - cache_read_input_tokens (Anthropic-style, separate from input_tokens) is
+//     used only when cached_tokens is absent. A positive value is added to both
+//     CachedTokens and InputTokens as before; an explicit 0 is still reported
+//     as zero and blocks the nested fallback.
+//   - prompt_tokens_details.cached_tokens (then input_tokens_details
+//     .cached_tokens) is a fallback only when neither direct cache field is
+//     present. It never changes InputTokens.
+//   - cache_write_tokens and cache_creation_input_tokens follow the same
+//     direct-wins rules for the cache-write counter.
+func providerUsage(raw map[string]any, request modelStepRequestObject, _ string) providerUsageReading {
 	usage := taskapi.Usage{}
+	var cached, cacheWrite *int64
 	if raw != nil {
 		usage.InputTokens = firstInt(raw, "input_tokens", "prompt_tokens")
 		usage.OutputTokens = firstInt(raw, "output_tokens", "completion_tokens")
-		usage.CachedTokens = firstInt(raw, "cached_tokens")
-		usage.CacheWriteTokens = firstInt(raw, "cache_write_tokens")
-		// Anthropic-style cache counters are separate from input_tokens.
-		if cacheRead := firstInt(raw, "cache_read_input_tokens"); cacheRead > 0 {
-			usage.CachedTokens += cacheRead
-			usage.InputTokens += cacheRead
+
+		directCached, hasDirectCached := firstIntPresent(raw, "cached_tokens")
+		cacheRead, hasCacheRead := firstIntPresent(raw, "cache_read_input_tokens")
+		switch {
+		case hasDirectCached:
+			// Direct reading: an explicit 0 is preserved and nothing is added.
+			value := directCached
+			usage.CachedTokens = value
+			cached = &value
+		case hasCacheRead:
+			// Anthropic-style counter is separate from input_tokens, so a
+			// positive reading is part of both cache-hit and input totals. An
+			// explicit 0 is still a reading and blocks the nested fallback.
+			value := int64(0)
+			if cacheRead > 0 {
+				value = cacheRead
+				usage.InputTokens += cacheRead
+			}
+			usage.CachedTokens = value
+			cached = &value
+		default:
+			if value, ok := nestedCachedTokens(raw); ok {
+				usage.CachedTokens = value
+				cached = &value
+			}
 		}
-		if cacheWrite := firstInt(raw, "cache_creation_input_tokens"); cacheWrite > 0 {
-			usage.CacheWriteTokens += cacheWrite
-			usage.InputTokens += cacheWrite
-		}
-		if usage.CachedTokens == 0 {
-			usage.CachedTokens = nestedCachedTokens(raw)
+
+		directCacheWrite, hasDirectCacheWrite := firstIntPresent(raw, "cache_write_tokens")
+		cacheCreation, hasCacheCreation := firstIntPresent(raw, "cache_creation_input_tokens")
+		switch {
+		case hasDirectCacheWrite:
+			value := directCacheWrite
+			usage.CacheWriteTokens = value
+			cacheWrite = &value
+		case hasCacheCreation:
+			value := int64(0)
+			if cacheCreation > 0 {
+				value = cacheCreation
+				usage.InputTokens += cacheCreation
+			}
+			usage.CacheWriteTokens = value
+			cacheWrite = &value
 		}
 	}
-	if usage.InputTokens > 0 || usage.OutputTokens > 0 {
-		return usage
+	if usage.InputTokens <= 0 && usage.OutputTokens <= 0 {
+		total := request.System
+		for _, message := range request.Messages {
+			total += "\n" + message.Content
+		}
+		usage.InputTokens = int64((utf8.RuneCountInString(total) + 3) / 4)
+		usage.OutputTokens = request.MaxOutputTokens
 	}
-	total := request.System
-	for _, message := range request.Messages {
-		total += "\n" + message.Content
+	return providerUsageReading{
+		Settlement: usage,
+		Reported: agentWorkerModelUsage{
+			InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens,
+			CachedTokens: cached, CacheWriteTokens: cacheWrite,
+		},
 	}
-	usage.InputTokens = int64((utf8.RuneCountInString(total) + 3) / 4)
-	usage.OutputTokens = request.MaxOutputTokens
-	return usage
 }
 
-func firstInt(raw map[string]any, keys ...string) int64 {
+// firstIntPresent returns the first numeric value among keys and whether one
+// was present. Missing keys and non-numeric values are skipped exactly like
+// firstInt, so a malformed field is treated as absent rather than as zero.
+func firstIntPresent(raw map[string]any, keys ...string) (int64, bool) {
 	for _, key := range keys {
 		if value, ok := raw[key]; ok {
 			if n, ok := numericJSONInt(value); ok {
-				return n
+				return n, true
 			}
 		}
 	}
-	return 0
+	return 0, false
+}
+
+func firstInt(raw map[string]any, keys ...string) int64 {
+	n, _ := firstIntPresent(raw, keys...)
+	return n
 }
 
 func numericJSONInt(value any) (int64, bool) {
@@ -755,13 +929,16 @@ func numericJSONInt(value any) (int64, bool) {
 	return 0, false
 }
 
-func nestedCachedTokens(raw map[string]any) int64 {
+// nestedCachedTokens returns the first nested cache-hit reading
+// (prompt_tokens_details, then input_tokens_details) and whether one was
+// present. An explicit nested zero is reported as a present zero.
+func nestedCachedTokens(raw map[string]any) (int64, bool) {
 	for _, outer := range []string{"prompt_tokens_details", "input_tokens_details"} {
 		if details, ok := raw[outer].(map[string]any); ok {
 			if n, ok := numericJSONInt(details["cached_tokens"]); ok {
-				return n
+				return n, true
 			}
 		}
 	}
-	return 0
+	return 0, false
 }

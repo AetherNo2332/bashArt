@@ -25,6 +25,7 @@ export function buildCanvasRequest(
     budget: 12 + capabilities.writeTools.length,
     requirements,
     ...(selection.modelId ? { modelId: selection.modelId } : {}),
+    ...(selection.reasoningLevel ? { reasoningLevel: selection.reasoningLevel } : {}),
   }
 }
 

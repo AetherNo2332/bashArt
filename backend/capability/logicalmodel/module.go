@@ -14,8 +14,10 @@ import (
 	"bashart/backend/capability/logicalmodel/catalog"
 	"bashart/backend/capability/logicalmodel/defaultmodels"
 	"bashart/backend/capability/logicalmodel/group"
+	"bashart/backend/capability/logicalmodel/reasoning"
 	"bashart/backend/capability/logicalmodel/routing"
 	"bashart/backend/capability/logicalmodel/simulation"
+	"bashart/backend/capability/logicalmodel/window"
 	"bashart/backend/foundation/tx"
 )
 
@@ -61,8 +63,8 @@ func New(deps api.Deps) (*Module, error) {
 		defaultsSvc, err := defaultmodels.New(defaultmodels.Deps{
 			Store:         deps.DefaultStore,
 			ValidateModel: deps.ValidateModel,
-			Audit: func(ctx context.Context, _ tx.Tx, actor, action, targetType, targetID, summary string, metadata map[string]string) error {
-				return m.record(ctx, actor, action, targetType, targetID, summary, metadata)
+			Audit: func(ctx context.Context, txn tx.Tx, actor, action, targetType, targetID, summary string, metadata map[string]string) error {
+				return m.recordTx(ctx, txn, actor, action, targetType, targetID, summary, metadata)
 			},
 			Now: deps.Now,
 		})
@@ -126,6 +128,16 @@ func (m *Module) record(ctx context.Context, actor, action, targetType, targetID
 		return fmt.Errorf("%w: actor is required", api.ErrInvalid)
 	}
 	if err := m.audit.Record(ctx, actor, action, targetType, targetID, summary, metadata); err != nil {
+		return fmt.Errorf("logicalmodel: audit: %w", err)
+	}
+	return nil
+}
+
+func (m *Module) recordTx(ctx context.Context, txn tx.Tx, actor, action, targetType, targetID, summary string, metadata map[string]string) error {
+	if strings.TrimSpace(actor) == "" {
+		return fmt.Errorf("%w: actor is required", api.ErrInvalid)
+	}
+	if err := m.audit.RecordTx(ctx, txn, actor, action, targetType, targetID, summary, metadata); err != nil {
 		return fmt.Errorf("logicalmodel: audit: %w", err)
 	}
 	return nil
@@ -263,6 +275,17 @@ func (m *Module) ArchiveModel(ctx context.Context, actor, id string) error {
 // PublishRevision atomically creates the next immutable revision.
 func (m *Module) PublishRevision(ctx context.Context, actor, modelID string, capabilitySpec, defaultOptions json.RawMessage) (api.Revision, error) {
 	if err := requireActor(actor); err != nil {
+		return api.Revision{}, err
+	}
+	// The reasoning declaration is part of the revision's capability promise;
+	// validate its shape before the immutable row is written.
+	if err := reasoning.Validate(string(capabilitySpec)); err != nil {
+		return api.Revision{}, err
+	}
+	// The optional token-window declaration is part of the revision's
+	// capability promise too; malformed/zero/negative/fractional values fail
+	// closed before the immutable row is written.
+	if err := window.Validate(string(capabilitySpec)); err != nil {
 		return api.Revision{}, err
 	}
 	revision, err := m.catalog.Publish(ctx, modelID, capabilitySpec, defaultOptions, actor)

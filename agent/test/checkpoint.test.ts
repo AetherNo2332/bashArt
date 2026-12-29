@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { CompactionResult, Lease } from "../src/frames.js";
-import { candidateFromPiCompaction, CheckpointGate, type CheckpointCandidate, type CompactionBridge } from "../src/worker/checkpoint.js";
+import { CheckpointGate, type CheckpointCandidate, type CompactionBridge } from "../src/loop/host/checkpoint.js";
+import { candidateFromPiCompaction } from "../src/loop/pi/pi-compaction.js";
 import { RunFailure } from "../src/worker/run-error.js";
 
 const PROTOCOL = "agentprotocol/v1";

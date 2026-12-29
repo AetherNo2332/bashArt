@@ -103,7 +103,7 @@ export function CanvasToolbar(props: {
         <div
           role="radiogroup"
           aria-label={t('canvas.dock.group')}
-          className="inline-flex items-center gap-0.5 rounded-[10px] bg-canvas-toolbar-item-hover p-0.5"
+          className="inline-flex items-center gap-0.5 rounded-chip bg-canvas-toolbar-item-hover p-0.5"
         >
           {TOOL_MODES.map((option) => {
             const Icon = option.icon

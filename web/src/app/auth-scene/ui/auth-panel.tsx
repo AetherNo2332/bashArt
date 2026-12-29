@@ -1,6 +1,8 @@
 import { useT } from '@/i18n/react'
+import { usePublicAppearance } from '../../providers/public-settings-provider'
 import type { AuthPorts } from '../api/ports'
 import type { AuthSession, AuthSettings, AuthView } from '../model/types'
+import { AuthBrandMark } from './auth-brand-mark'
 import { AuthLoginForm } from './auth-login-form'
 import { AuthRecoveryForm } from './auth-recovery-form'
 import { AuthRegisterForm } from './auth-register-form'
@@ -15,12 +17,6 @@ export interface AuthPanelProps {
   onNavigate?: (view: AuthView) => void
 }
 
-const TITLE_KEY: Record<AuthView, string> = {
-  login: 'auth.login.title',
-  register: 'auth.register.title',
-  recovery: 'auth.recovery.title',
-}
-
 const SUBTITLE_KEY: Record<AuthView, string> = {
   login: 'auth.login.subtitle',
   register: 'auth.register.subtitle',
@@ -28,20 +24,40 @@ const SUBTITLE_KEY: Record<AuthView, string> = {
 }
 
 /**
- * 共用认证面板：页面双栏与登录弹窗只换外壳，表单 / 协议 / 验证码逻辑只此一份。
+ * 共用认证面板（OpenCode 极简居中单列风格）：
+ * 顶部单色徽标 + 克制居中标题 + 极简表单；页面与弹窗共用同一份逻辑。
  */
 export function AuthPanel({ view, ports, settings, nextPath, onSuccess, onNavigate }: AuthPanelProps) {
   const t = useT()
+  const appearance = usePublicAppearance()
+  const brandName = appearance.brandName.trim() || t('app.brand.name')
+
+  const heading =
+    view === 'login'
+      ? t('auth.login.heading', { brand: brandName })
+      : view === 'register'
+        ? settings.firstUser
+          ? t('auth.login.firstUserAction')
+          : t('auth.register.title')
+        : t('auth.recovery.title')
+
+  const subtitle =
+    settings.firstUser && (view === 'login' || view === 'register')
+      ? t('auth.login.firstUserHint')
+      : t(SUBTITLE_KEY[view] as Parameters<typeof t>[0])
 
   return (
-    <div className="flex h-full flex-col gap-5">
-      <header className="flex flex-col gap-1">
-        <h2 className="text-title font-semibold leading-[var(--lh-heading)] text-fg">
-          {t(TITLE_KEY[view] as Parameters<typeof t>[0])}
-        </h2>
-        <p className="text-ui leading-[var(--lh-body)] text-muted">
-          {t(SUBTITLE_KEY[view] as Parameters<typeof t>[0])}
-        </p>
+    <div key={view} className="bc-pane-enter flex w-full flex-col gap-7">
+      <header className="flex flex-col items-center gap-3 text-center">
+        <AuthBrandMark />
+        <div className="flex flex-col gap-1.5">
+          <h2 className="text-title font-medium leading-[var(--lh-heading)] tracking-[var(--ls-title)] text-fg">
+            {heading}
+          </h2>
+          <p className="text-caption leading-[var(--lh-body)] text-faint">
+            {subtitle}
+          </p>
+        </div>
       </header>
 
       {view === 'recovery' ? (

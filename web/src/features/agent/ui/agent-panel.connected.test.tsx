@@ -23,7 +23,7 @@ import type {
 const PLATFORM_DECLARATION: AgentPanelDeclaration = {
   configId: 'platform',
   businessType: 'platform',
-  definitionId: 'platform.default',
+  definitionId: 'platform.agent',
   scope: { kind: 'platform', id: 'self' },
   enabled: true,
 }
@@ -33,6 +33,14 @@ const CANVAS_DECLARATION: AgentPanelDeclaration = {
   businessType: 'canvas',
   definitionId: 'canvas.default',
   scope: { kind: 'canvas', id: 'canvas-42' },
+  enabled: true,
+}
+
+const DRAMA_EPISODE_DECLARATION: AgentPanelDeclaration = {
+  configId: 'drama',
+  businessType: 'drama',
+  definitionId: 'drama.analysis',
+  scope: { kind: 'drama_episode', id: 'episode-9' },
   enabled: true,
 }
 
@@ -74,6 +82,9 @@ interface FakeConfig {
   sessions?: AgentSessionSummary[]
   run?: AgentRunSummary
   openRun?: AgentRunSummary
+  /** 重开浮窗时 openSession 返回的会话快照（含历史消息 / 终态 run）。 */
+  openSnapshot?: AgentSessionSnapshot
+  loadSessions?: Record<string, AgentSessionSnapshot>
   /** 依次返回的 listRuns 结果（缺省为 `[run]` 或 `[]`）。 */
   listRunsResponses?: AgentRunSummary[][]
   queue?: AgentQueueView
@@ -100,6 +111,10 @@ interface FakeControl {
     queueEdit: unknown[]
     queueRemove: unknown[]
     deleteSession: string[]
+    loadSession: string[]
+    renameSession: Array<{ sessionId: string; title: string }>
+    archiveSession: string[]
+    decideApproval: Array<{ sessionId: string; approvalId: string; decision: string; reason: string }>
   }
   resolveGate: () => void
 }
@@ -119,6 +134,10 @@ function createFakeTransport(config: FakeConfig = {}): FakeControl {
     queueEdit: [],
     queueRemove: [],
     deleteSession: [],
+    loadSession: [],
+    renameSession: [],
+    archiveSession: [],
+    decideApproval: [],
   }
   let queueState: AgentQueueView | undefined = config.queue
   let sendFailures = config.sendFailures ?? 0
@@ -136,7 +155,12 @@ function createFakeTransport(config: FakeConfig = {}): FakeControl {
 
   const transport: AgentTransport = {
     async openSession(): Promise<AgentSessionSnapshot> {
+      if (config.openSnapshot) return config.openSnapshot
       return snapshot(config.openRun ? { run: config.openRun } : {})
+    },
+    async loadSession(sessionId): Promise<AgentSessionSnapshot> {
+      calls.loadSession.push(sessionId)
+      return config.loadSessions?.[sessionId] ?? snapshot({ sessionId })
     },
     async sendMessage(sessionId, request) {
       calls.send.push({ sessionId, request })
@@ -180,7 +204,9 @@ function createFakeTransport(config: FakeConfig = {}): FakeControl {
         yield event
       }
     },
-    async decideApproval() {},
+    async decideApproval(sessionId, approvalId, decision, reason) {
+      calls.decideApproval.push({ sessionId, approvalId, decision, reason })
+    },
     async listModels() {
       return config.models ?? []
     },
@@ -208,6 +234,15 @@ function createFakeTransport(config: FakeConfig = {}): FakeControl {
       calls.deleteSession.push(sessionId)
       deletedSessions.add(sessionId)
       return { sessionId, deleted: true, cleanupPending: false }
+    },
+    async renameSession(sessionId, title) {
+      calls.renameSession.push({ sessionId, title })
+      return { sessionId, title, pinned: false, updatedAt: 2, preview: '' }
+    },
+    async archiveSession(sessionId) {
+      calls.archiveSession.push(sessionId)
+      deletedSessions.add(sessionId)
+      return { sessionId, title: 'Archived', pinned: false, updatedAt: 3, preview: '' }
     },
   }
 
@@ -350,7 +385,7 @@ describe('AgentPanel 真实端口接线', () => {
     const page = await mountPanel(
       {
         models: [MODEL_A, MODEL_B],
-        run: runSummary(),
+        run: runSummary({ messageId: 'm-1' }),
         firstEvents: [
           { seq: 0, kind: 'snapshot', run: runSummary() },
           { seq: 1, kind: 'text_delta', runId: 'r1', text: 'Hello' },
@@ -442,6 +477,33 @@ describe('AgentPanel 真实端口接线', () => {
     }
   })
 
+  test('短剧分集面板：发送 scope=drama_episode，bindings.selections 作品 locator 随 refs 上送', async () => {
+    const { useAgentStore } = await import('../model/store')
+    const page = await mountPanel(
+      { models: [MODEL_A] },
+      {
+        declaration: DRAMA_EPISODE_DECLARATION,
+        bindings: {
+          scopeId: 'episode-9',
+          selections: [{ kind: 'drama', refId: 'work-7', label: 'work-7' }],
+          extensions: [],
+        },
+      },
+    )
+    try {
+      await waitFor(() => useAgentStore.getState().models.length === 1)
+      await typeDraft(page.panel, '分析这一集的镜头')
+      await click(page.panel.querySelector('[data-agent-composer] button[aria-busy]'))
+      await waitFor(() => page.fake.calls.send.length === 1)
+      const request = page.fake.calls.send[0]?.request
+      expect(request?.definitionId).toBe('drama.analysis')
+      expect(request?.scope).toEqual({ kind: 'drama_episode', id: 'episode-9' })
+      expect(request?.refs).toEqual([{ kind: 'drama', refId: 'work-7', label: 'work-7' }])
+    } finally {
+      await page.cleanup()
+    }
+  })
+
   test('发送失败：错误卡真实显示、草稿恢复；重试成功清除错误', async () => {
     const { useAgentStore } = await import('../model/store')
     const page = await mountPanel({ models: [MODEL_A], sendFailures: 1 })
@@ -471,7 +533,7 @@ describe('AgentPanel 真实端口接线', () => {
     const { useAgentStore } = await import('../model/store')
     const page = await mountPanel({
       models: [MODEL_A],
-      run: runSummary(),
+      run: runSummary({ messageId: 'm-1' }),
       firstEvents: [
         { seq: 0, kind: 'snapshot', run: runSummary() },
         { seq: 1, kind: 'text_delta', runId: 'r1', text: 'Working' },
@@ -512,7 +574,7 @@ describe('AgentPanel 真实端口接线', () => {
     const { useAgentStore } = await import('../model/store')
     const page = await mountPanel({
       models: [MODEL_A],
-      run: runSummary(),
+      run: runSummary({ messageId: 'm-1' }),
       firstEvents: [
         { seq: 0, kind: 'snapshot', run: runSummary() },
         { seq: 1, kind: 'text_delta', runId: 'r1', text: 'Working' },
@@ -561,7 +623,7 @@ describe('AgentPanel 真实端口接线', () => {
       await waitFor(() => useAgentStore.getState().dataLoading === false)
       expect(useAgentStore.getState().models).toEqual([])
       expect(useAgentStore.getState().modelId).toBeUndefined()
-      const modelTrigger = emptyPage.panel.querySelector('[aria-label="对话模型"]') as HTMLButtonElement | null
+      const modelTrigger = emptyPage.panel.querySelector('[aria-label="对话模型 / 推理强度"]') as HTMLButtonElement | null
       expect(modelTrigger).not.toBeNull()
       expect(modelTrigger?.disabled).toBe(true)
       expect(modelTrigger?.textContent).toContain('模型目录未就绪')
@@ -573,7 +635,7 @@ describe('AgentPanel 真实端口接线', () => {
     try {
       await waitFor(() => useAgentStore.getState().models.length === 2)
       expect(useAgentStore.getState().modelId).toBe('text-a')
-      const modelTrigger = page.panel.querySelector('[aria-label="对话模型"]') as HTMLButtonElement | null
+      const modelTrigger = page.panel.querySelector('[aria-label="对话模型 / 推理强度"]') as HTMLButtonElement | null
       expect(modelTrigger?.disabled).toBe(false)
       expect(modelTrigger?.textContent).toContain('Text A')
     } finally {
@@ -629,16 +691,18 @@ describe('AgentPanel 真实端口接线', () => {
       })
       await waitFor(() => useAgentStore.getState().queue[0]?.text === 'edited queued')
 
-      // 插队使用编辑回执后的新 revision。
-      await click(page.panel.querySelector('[aria-label="插队"]'))
+      // 折叠态只展示首条，队首不显示「插队」；先展开再对第二条插队，使用编辑回执后的新 revision。
+      await click(page.panel.querySelector('[aria-label="展开待发队列"]'))
+      const promoteButtons = page.panel.querySelectorAll('[aria-label="插队"]')
+      expect(promoteButtons.length).toBe(1)
+      await click(promoteButtons[0]!)
       await waitFor(() => page.fake.calls.queueUpdate.length === 3)
       expect(page.fake.calls.queueUpdate[2]).toEqual({
         expectedRevision: 5,
-        promoteMessageId: 'q1',
+        promoteMessageId: 'q2',
       })
 
-      // 展开后移除第二行，revision 来自 promote 回执（6）。
-      await click(page.panel.querySelector('[aria-label="展开待发队列"]'))
+      // 已展开：移除第二行 q2，revision 来自 promote 回执（6）。
       const removeButtons = page.panel.querySelectorAll('[aria-label="移除"]')
       expect(removeButtons.length).toBe(2)
       await click(removeButtons[1]!)
@@ -693,11 +757,12 @@ describe('AgentPanel 真实端口接线', () => {
     }
   })
 
-  test('发送回执无 run_id 时用有界 listRuns 发现调度器新建的 run 并接入 SSE', async () => {
+  test('发送回执无 run_id 时用一次性 listRuns 按 messageId 精确发现调度器新建的 run 并接入 SSE', async () => {
     const { useAgentStore } = await import('../model/store')
     const page = await mountPanel({
       models: [MODEL_A],
-      listRunsResponses: [[], [runSummary()]],
+      // 旧历史 run 排第一、新 run 的 messageId 与本轮回执 m-1 精确匹配：必须选中后者（不取 runs[0]）。
+      listRunsResponses: [[runSummary({ runId: 'r-old', status: 'completed', messageId: 'm-old' }), runSummary({ messageId: 'm-1' })]],
       firstEvents: [
         { seq: 0, kind: 'snapshot', run: runSummary() },
         { seq: 1, kind: 'text_delta', runId: 'r1', text: 'Later' },
@@ -733,7 +798,7 @@ describe('AgentPanel 真实端口接线', () => {
     const { useAgentStore } = await import('../model/store')
     const page = await mountPanel({
       models: [MODEL_A],
-      run: runSummary(),
+      run: runSummary({ messageId: 'm-1' }),
       firstEvents: [
         { seq: 0, kind: 'snapshot', run: runSummary() },
         { seq: 1, kind: 'text_delta', runId: 'r1', text: 'Partial' },
@@ -768,7 +833,7 @@ describe('AgentPanel 真实端口接线', () => {
     const { useAgentStore } = await import('../model/store')
     const page = await mountPanel({
       models: [MODEL_A],
-      run: runSummary(),
+      run: runSummary({ messageId: 'm-1' }),
       firstEvents: [],
       gate: false,
       restEvents: [
@@ -814,7 +879,8 @@ describe('AgentPanel 真实端口接线', () => {
       })
       const deleteButtons = page.panel.querySelectorAll('[aria-label="删除"]')
       expect(deleteButtons.length).toBe(2)
-      await click(deleteButtons[0]!)
+      // 侧栏按 updatedAt 倒序展示（s2 在前、s1 在后）；当前会话 s1 对应第二个删除按钮。
+      await click(deleteButtons[1]!)
       // Radix Dialog portal 在 body 上渲染二次确认。
       const dialog = win.document.body.querySelector('[role="dialog"]')
       expect(dialog).not.toBeNull()
@@ -829,6 +895,409 @@ describe('AgentPanel 真实端口接线', () => {
       await waitFor(() => useAgentStore.getState().sessions.length === 1)
       expect(useAgentStore.getState().sessions[0]?.sessionId).toBe('s2')
       expect(useAgentStore.getState().sessionId).toBe('')
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  test('审批拒绝理由：skip 成功后作为 user 消息发送，审批决定本身不带 reason', async () => {
+    const { useAgentStore } = await import('../model/store')
+    const page = await mountPanel({ models: [MODEL_A], run: runSummary() })
+    try {
+      await waitFor(() => useAgentStore.getState().models.length === 1)
+      const { act } = await import('react')
+      const pendingApproval = {
+        approvalId: 'ap-1',
+        title: 'canvas.write',
+        objects: [{ opId: 'op-1', label: 'Create node', decision: 'pending' as const }],
+        reason: 'needs approval',
+        decided: false,
+      }
+      await act(async () => {
+        useAgentStore.getState().setMessages([
+          {
+            id: 'u-1',
+            kind: 'user',
+            author: 'user',
+            text: 'hi',
+            reasoning: [],
+            toolCalls: [],
+            attachments: [],
+            createdAt: 1,
+          },
+        ])
+        useAgentStore.getState().setApproval(pendingApproval)
+      })
+      const toggle = Array.from(page.panel.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('填写拒绝理由'),
+      )
+      await click(toggle as unknown as Element)
+      const textarea = page.panel.querySelector('textarea[aria-label="拒绝理由"]') as HTMLTextAreaElement | null
+      expect(textarea).not.toBeNull()
+      const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, 'value')!.set!
+      await act(async () => {
+        setter.call(textarea, '这个节点还没准备好')
+        textarea!.dispatchEvent(new win.Event('input', { bubbles: true }) as unknown as Event)
+      })
+      const skipButton = Array.from(page.panel.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('跳过此项'),
+      )
+      await click(skipButton as unknown as Element)
+      await waitFor(() => page.fake.calls.decideApproval.length === 1 && page.fake.calls.send.length === 1)
+      // 审批合同只认 decision + 幂等键，reason 不进入审批决定。
+      expect(page.fake.calls.decideApproval[0]).toMatchObject({
+        approvalId: 'ap-1',
+        decision: 'skip',
+        reason: '',
+      })
+      expect(page.fake.calls.send[0]?.request).toMatchObject({
+        mode: 'interject',
+        prompt: '已拒绝该操作。原因：这个节点还没准备好',
+        idempotencyKey: 'agent-approval-reason:ap-1',
+      })
+      expect(useAgentStore.getState().approval).toBeNull()
+      expect(
+        useAgentStore.getState().messages.some((message) => message.text === '已拒绝该操作。原因：这个节点还没准备好'),
+      ).toBe(true)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  test('审批拒绝理由：不填写理由直接 skip 不发送 user 消息，也不把 approval.reason 当作用户理由', async () => {
+    const { useAgentStore } = await import('../model/store')
+    const page = await mountPanel({ models: [MODEL_A], run: runSummary() })
+    try {
+      await waitFor(() => useAgentStore.getState().models.length === 1)
+      const { act } = await import('react')
+      await act(async () => {
+        useAgentStore.getState().setMessages([
+          {
+            id: 'u-1',
+            kind: 'user',
+            author: 'user',
+            text: 'hi',
+            reasoning: [],
+            toolCalls: [],
+            attachments: [],
+            createdAt: 1,
+          },
+        ])
+        useAgentStore.getState().setApproval({
+          approvalId: 'ap-0',
+          title: 'canvas.write',
+          objects: [{ opId: 'op-1', label: 'Create node', decision: 'pending' as const }],
+          reason: 'needs approval',
+          decided: false,
+        })
+      })
+      // 不展开拒绝理由折叠区，直接跳过：审批原因不能被当作用户拒绝理由发送。
+      const skipButton = Array.from(page.panel.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('跳过此项'),
+      )
+      await click(skipButton as unknown as Element)
+      await waitFor(() => page.fake.calls.decideApproval.length === 1)
+      expect(page.fake.calls.decideApproval[0]).toMatchObject({
+        approvalId: 'ap-0',
+        decision: 'skip',
+        reason: '',
+      })
+      expect(page.fake.calls.send.length).toBe(0)
+      expect(useAgentStore.getState().approval).toBeNull()
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  test('审批拒绝理由：换一张审批卡时理由输入状态重置，不复用上一张卡的草稿', async () => {
+    const { useAgentStore } = await import('../model/store')
+    const page = await mountPanel({ models: [MODEL_A], run: runSummary() })
+    try {
+      await waitFor(() => useAgentStore.getState().models.length === 1)
+      const { act } = await import('react')
+      await act(async () => {
+        useAgentStore.getState().setMessages([
+          {
+            id: 'u-1',
+            kind: 'user',
+            author: 'user',
+            text: 'hi',
+            reasoning: [],
+            toolCalls: [],
+            attachments: [],
+            createdAt: 1,
+          },
+        ])
+        useAgentStore.getState().setApproval({
+          approvalId: 'ap-11',
+          title: 'canvas.write',
+          objects: [{ opId: 'op-1', label: 'Create node', decision: 'pending' as const }],
+          reason: 'needs approval',
+          decided: false,
+        })
+      })
+      const toggle = Array.from(page.panel.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('填写拒绝理由'),
+      )
+      await click(toggle as unknown as Element)
+      const textarea = page.panel.querySelector('textarea[aria-label="拒绝理由"]') as HTMLTextAreaElement | null
+      const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, 'value')!.set!
+      await act(async () => {
+        setter.call(textarea, '上一张卡的理由')
+        textarea!.dispatchEvent(new win.Event('input', { bubbles: true }) as unknown as Event)
+      })
+      await act(async () => {
+        useAgentStore.getState().setApproval({
+          approvalId: 'ap-12',
+          title: 'canvas.write',
+          objects: [{ opId: 'op-2', label: 'Update node', decision: 'pending' as const }],
+          reason: 'needs approval',
+          decided: false,
+        })
+      })
+      const nextToggle = Array.from(page.panel.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('填写拒绝理由'),
+      )
+      expect(nextToggle).not.toBeUndefined()
+      await click(nextToggle as unknown as Element)
+      const nextTextarea = page.panel.querySelector('textarea[aria-label="拒绝理由"]') as HTMLTextAreaElement | null
+      expect(nextTextarea?.value ?? '').toBe('')
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  test('审批拒绝理由：发送失败时仍关闭审批卡并回填草稿；allow 不会发送理由消息', async () => {
+    const { useAgentStore } = await import('../model/store')
+    const failing = await mountPanel({
+      models: [MODEL_A],
+      run: runSummary(),
+      sendError: { kind: 'network', status: 0, code: '', message: 'send down' },
+    })
+    try {
+      await waitFor(() => useAgentStore.getState().models.length === 1)
+      const { act } = await import('react')
+      const pendingApproval = {
+        approvalId: 'ap-2',
+        title: 'canvas.write',
+        objects: [{ opId: 'op-1', label: 'Create node', decision: 'pending' as const }],
+        reason: 'needs approval',
+        decided: false,
+      }
+      await act(async () => {
+        useAgentStore.getState().setMessages([
+          {
+            id: 'u-1',
+            kind: 'user',
+            author: 'user',
+            text: 'hi',
+            reasoning: [],
+            toolCalls: [],
+            attachments: [],
+            createdAt: 1,
+          },
+        ])
+        useAgentStore.getState().setApproval(pendingApproval)
+      })
+      const toggle = Array.from(failing.panel.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('填写拒绝理由'),
+      )
+      await click(toggle as unknown as Element)
+      const textarea = failing.panel.querySelector('textarea[aria-label="拒绝理由"]') as HTMLTextAreaElement | null
+      const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, 'value')!.set!
+      await act(async () => {
+        setter.call(textarea, '先别建这个节点')
+        textarea!.dispatchEvent(new win.Event('input', { bubbles: true }) as unknown as Event)
+      })
+      const skipButton = Array.from(failing.panel.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('跳过此项'),
+      )
+      await click(skipButton as unknown as Element)
+      await waitFor(
+        () =>
+          failing.fake.calls.decideApproval.length === 1 &&
+          useAgentStore.getState().draft === '已拒绝该操作。原因：先别建这个节点',
+      )
+      expect(useAgentStore.getState().approval).toBeNull()
+      expect(
+        useAgentStore.getState().messages.some((message) => message.id === 'approval:ap-2:reason-error'),
+      ).toBe(true)
+    } finally {
+      await failing.cleanup()
+    }
+
+    const allowing = await mountPanel({ models: [MODEL_A], run: runSummary() })
+    try {
+      await waitFor(() => useAgentStore.getState().models.length === 1)
+      const { act } = await import('react')
+      await act(async () => {
+        useAgentStore.getState().setMessages([
+          {
+            id: 'u-1',
+            kind: 'user',
+            author: 'user',
+            text: 'hi',
+            reasoning: [],
+            toolCalls: [],
+            attachments: [],
+            createdAt: 1,
+          },
+        ])
+        useAgentStore.getState().setApproval({
+          approvalId: 'ap-3',
+          title: 'canvas.write',
+          objects: [{ opId: 'op-1', label: 'Create node', decision: 'pending' as const }],
+          reason: 'needs approval',
+          decided: false,
+        })
+      })
+      const toggle = Array.from(allowing.panel.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('填写拒绝理由'),
+      )
+      await click(toggle as unknown as Element)
+      const textarea = allowing.panel.querySelector('textarea[aria-label="拒绝理由"]') as HTMLTextAreaElement | null
+      const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, 'value')!.set!
+      await act(async () => {
+        setter.call(textarea, '允许但顺手说一句')
+        textarea!.dispatchEvent(new win.Event('input', { bubbles: true }) as unknown as Event)
+      })
+      const allowButton = Array.from(allowing.panel.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('允许此项'),
+      )
+      await click(allowButton as unknown as Element)
+      await waitFor(() => allowing.fake.calls.decideApproval.length === 1)
+      expect(allowing.fake.calls.decideApproval[0]).toMatchObject({ approvalId: 'ap-3', decision: 'allow', reason: '' })
+      expect(allowing.fake.calls.send.length).toBe(0)
+    } finally {
+      await allowing.cleanup()
+    }
+  })
+
+  test('浮窗历史侧栏点击条目真正调用 loadSession 切换会话，且不渲染假置顶按钮', async () => {
+    const { useAgentStore } = await import('../model/store')
+    const page = await mountPanel({
+      models: [MODEL_A],
+      sessions: [
+        { sessionId: 's1', title: 'Session One', pinned: false, updatedAt: 1, preview: '' },
+        { sessionId: 's2', title: 'Session Two', pinned: false, updatedAt: 2, preview: '' },
+      ],
+      loadSessions: {
+        s2: snapshot({
+          sessionId: 's2',
+          messages: [
+            {
+              id: 'm-s2',
+              kind: 'user',
+              author: 'user',
+              text: 'from session two',
+              reasoning: [],
+              toolCalls: [],
+              attachments: [],
+              createdAt: 2,
+            },
+          ],
+        }),
+      },
+    })
+    try {
+      await waitFor(() => useAgentStore.getState().sessions.length === 2)
+      const { act } = await import('react')
+      await act(async () => {
+        useAgentStore.getState().setActiveView('history')
+      })
+      // 无 onPin 传入，不应渲染置顶假按钮。
+      expect(page.panel.querySelector('[aria-label^="置顶"]')).toBeNull()
+      const target = Array.from(page.panel.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('Session Two'),
+      )
+      await click(target as unknown as Element)
+      await waitFor(() => page.fake.calls.loadSession.includes('s2'))
+      await waitFor(() => useAgentStore.getState().sessionId === 's2')
+      expect(page.panel.textContent).toContain('from session two')
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  test('浮窗重开：恢复历史不重放旧 run，普通续聊按 messageId 选中新 run 并流式回答', async () => {
+    const { useAgentStore } = await import('../model/store')
+    const history = snapshot({
+      sessionId: 's1',
+      messages: [
+        {
+          id: 'm-old',
+          kind: 'user',
+          author: 'user',
+          text: '旧的提问',
+          reasoning: [],
+          toolCalls: [],
+          attachments: [],
+          createdAt: 1,
+        },
+        {
+          id: 'run:r-old',
+          kind: 'assistant',
+          author: 'agent',
+          text: '旧的回答',
+          reasoning: [],
+          toolCalls: [],
+          attachments: [],
+          createdAt: 1,
+          streaming: false,
+          status: 'completed',
+        },
+      ],
+    })
+    const page = await mountPanel({
+      models: [MODEL_A],
+      openSnapshot: history,
+      listRunsResponses: [
+        [
+          // 旧终态 run 排第一：不得被当成本轮挂接 / 重放。
+          runSummary({ runId: 'r-old', messageId: 'm-old', status: 'completed', latestSeq: 3 }),
+          runSummary({ runId: 'r1', messageId: 'm-1', status: 'running', latestSeq: 2 }),
+        ],
+      ],
+      firstEvents: [
+        {
+          seq: 0,
+          kind: 'snapshot',
+          run: runSummary({ runId: 'r1', messageId: 'm-1', status: 'running', latestSeq: 2 }),
+        },
+        { seq: 1, kind: 'text_delta', runId: 'r1', text: '新的回答' },
+      ],
+      restEvents: [
+        {
+          seq: 2,
+          kind: 'terminal',
+          runId: 'r1',
+          status: 'succeeded',
+          run: runSummary({ runId: 'r1', messageId: 'm-1', status: 'completed', latestSeq: 2 }),
+        },
+      ],
+    })
+    try {
+      await waitFor(
+        () => useAgentStore.getState().models.length === 1 && (page.panel.textContent ?? '').includes('旧的回答'),
+      )
+      // 重开终态历史：不自动重放旧 run。
+      expect(page.fake.calls.subscribe).toHaveLength(0)
+      await typeDraft(page.panel, '继续问')
+      await click(page.panel.querySelector('[data-agent-composer] button[aria-busy]'))
+      await waitFor(() => page.fake.calls.send.length === 1)
+      await waitFor(() => (page.panel.textContent ?? '').includes('新的回答'), 2500)
+      expect(page.fake.calls.subscribe[0]).toMatchObject({
+        sessionId: 's1',
+        options: { runId: 'r1', afterSeq: null },
+      })
+      page.fake.resolveGate()
+      await waitFor(() => useAgentStore.getState().runStatus === 'completed')
+      const state = useAgentStore.getState()
+      expect(state.messages.filter((message) => message.kind === 'user')).toHaveLength(2)
+      expect(state.messages.find((message) => message.id === 'run:r-old')?.text).toBe('旧的回答')
+      expect(state.messages.find((message) => message.id === 'run:r1')?.text).toBe('新的回答')
+      expect(state.messages.filter((message) => message.id === 'run:r-old')).toHaveLength(1)
+      expect(page.panel.textContent ?? '').toContain('旧的回答')
     } finally {
       await page.cleanup()
     }

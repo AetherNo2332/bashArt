@@ -34,6 +34,8 @@ import {
   type SessionTraceDTO,
   type SessionTraceRowDTO,
   type SessionTraceStatsDTO,
+  type SessionUsageBreakdownDTO,
+  type SessionUsageBucketDTO,
   type SessionUsageDTO,
 } from './dto.js';
 
@@ -129,6 +131,7 @@ function groupEvents(runs: readonly Run[], events: readonly RunEvent[]): Map<str
 interface AssistantParts {
   text: string;
   toolCalls: SessionMessageToolCallDTO[];
+  compaction?: SessionMessageDTO['compaction'];
 }
 
 /**
@@ -142,6 +145,7 @@ function aggregateAssistant(events: readonly RunEvent[]): AssistantParts {
   let afterTool = false;
   let finalText = '';
   const toolCalls: SessionMessageToolCallDTO[] = [];
+  let compaction: SessionMessageDTO['compaction'];
 
   for (const event of events) {
     if (!isPublicRunEventKind(event.kind)) continue;
@@ -211,13 +215,17 @@ function aggregateAssistant(events: readonly RunEvent[]): AssistantParts {
       }
       default: {
         // `status` resets the live reducer's after-tool flag without adding text.
+        const status = payloadString(payload, 'status');
+        if (status === 'compacting') compaction = { status: 'running' };
+        else if (status === 'compacted') compaction = { status: 'done' };
+        else if (status === 'compaction_failed') compaction = { status: 'failed' };
         afterTool = true;
         break;
       }
     }
   }
   if (text.trim() === '' && finalText.trim() !== '') text = finalText;
-  return { text, toolCalls };
+  return { text, toolCalls, ...(compaction !== undefined ? { compaction } : {}) };
 }
 
 function runErrorDTO(run: Run): RunErrorDTO | undefined {
@@ -250,13 +258,22 @@ export function buildSessionTranscript(
       created_at: rfc3339Nano(message.createdAt),
       status: message.status,
     };
+    if (message.modelId.trim() !== '') dto.model_id = message.modelId.trim();
+    if (message.reasoningLevel.trim() !== '') dto.reasoning_level = message.reasoningLevel.trim();
     entries.push({ key: [message.createdAt, '0', message.id, '', ''], message: dto });
   }
 
   for (const run of runs) {
     const parts = aggregateAssistant(eventsByRun.get(run.id) ?? []);
     const error = runErrorDTO(run);
-    if (parts.text.trim() === '' && parts.toolCalls.length === 0 && error === undefined) continue;
+    if (
+      parts.text.trim() === '' &&
+      parts.toolCalls.length === 0 &&
+      error === undefined &&
+      parts.compaction === undefined
+    ) {
+      continue;
+    }
     const dto: SessionMessageDTO = {
       id: `run:${run.id}`,
       session_id: run.sessionId,
@@ -267,8 +284,23 @@ export function buildSessionTranscript(
       run_id: run.id,
       run_status: run.status,
     };
+    if (run.startedAt !== null && run.startedAt !== '') dto.started_at = rfc3339Nano(run.startedAt);
+    if (run.completedAt !== null && run.completedAt !== '') dto.completed_at = rfc3339Nano(run.completedAt);
     if (error !== undefined) dto.error = error;
     if (parts.toolCalls.length > 0) dto.tool_calls = parts.toolCalls;
+    if (parts.compaction !== undefined) {
+      let compactionStatus = parts.compaction.status;
+      if (compactionStatus === 'running') {
+        // A terminal run cannot leave a compaction notice spinning.
+        compactionStatus =
+          run.status === 'succeeded'
+            ? 'done'
+            : run.status === 'canceled'
+              ? 'cancelled'
+              : 'failed';
+      }
+      dto.compaction = { status: compactionStatus };
+    }
     const origin = userById.get(run.messageId);
     const key: MessageSortKey =
       origin !== undefined
@@ -326,9 +358,9 @@ function parseSnapshotModel(snapshotJson: string): SessionContextModelDTO | unde
   return { id, context_window: contextWindow, max_output_tokens: maxOutputTokens };
 }
 
-function parseUsage(payload: Record<string, unknown> | null): SessionUsageDTO | undefined {
+function parseUsageField(payload: Record<string, unknown> | null, field: string): SessionUsageDTO | undefined {
   if (payload === null) return undefined;
-  const raw = payload['usage'];
+  const raw = payload[field];
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const usage = raw as Record<string, unknown>;
   const input = usage['input_tokens'];
@@ -340,12 +372,71 @@ function parseUsage(payload: Record<string, unknown> | null): SessionUsageDTO | 
   return out;
 }
 
-function latestTerminalUsage(events: readonly RunEvent[]): { event: RunEvent; usage: SessionUsageDTO } | undefined {
+function parseUsageBucket(raw: unknown): SessionUsageBucketDTO | undefined {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const bucket = raw as Record<string, unknown>;
+  const steps = bucket['steps'];
+  const input = bucket['input_tokens'];
+  const output = bucket['output_tokens'];
+  const countable = bucket['cache_countable_input_tokens'];
+  if (
+    !isNonNegativeInt(steps) ||
+    !isNonNegativeInt(input) ||
+    !isNonNegativeInt(output) ||
+    !isNonNegativeInt(countable)
+  ) {
+    return undefined;
+  }
+  const out: SessionUsageBucketDTO = {
+    steps,
+    input_tokens: input,
+    output_tokens: output,
+    cache_countable_input_tokens: countable,
+  };
+  if (isNonNegativeInt(bucket['cached_tokens'])) out.cached_tokens = bucket['cached_tokens'];
+  if (isNonNegativeInt(bucket['cache_write_tokens'])) out.cache_write_tokens = bucket['cache_write_tokens'];
+  return out;
+}
+
+function parseUsageBreakdownField(
+  payload: Record<string, unknown> | null,
+): SessionUsageBreakdownDTO | undefined {
+  if (payload === null) return undefined;
+  const raw = payload['usage_breakdown'];
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  const chat = parseUsageBucket(record['chat']);
+  const compaction = parseUsageBucket(record['compaction']);
+  if (chat === undefined || compaction === undefined) return undefined;
+  return { chat, compaction };
+}
+
+function latestTerminalUsage(
+  events: readonly RunEvent[],
+): {
+  event: RunEvent;
+  usage: SessionUsageDTO;
+  lastUsage?: SessionUsageDTO;
+  lastChatUsage?: SessionUsageDTO;
+  usageBreakdown?: SessionUsageBreakdownDTO;
+} | undefined {
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index]!;
     if (event.kind !== 'terminal') continue;
-    const usage = parseUsage(parseJsonObject(event.payloadJson));
-    if (usage !== undefined) return { event, usage };
+    const payload = parseJsonObject(event.payloadJson);
+    const usage = parseUsageField(payload, 'usage');
+    if (usage !== undefined) {
+      const lastUsage = parseUsageField(payload, 'last_usage');
+      const lastChatUsage = parseUsageField(payload, 'last_chat_usage');
+      const usageBreakdown = parseUsageBreakdownField(payload);
+      return {
+        event,
+        usage,
+        ...(lastUsage !== undefined ? { lastUsage } : {}),
+        ...(lastChatUsage !== undefined ? { lastChatUsage } : {}),
+        ...(usageBreakdown !== undefined ? { usageBreakdown } : {}),
+      };
+    }
   }
   return undefined;
 }
@@ -367,6 +458,23 @@ function latestCheckpoint(events: readonly RunEvent[]): SessionCheckpointDTO | u
 function cacheHitRatio(usage: SessionUsageDTO): number | null {
   if (usage.cached_tokens === undefined || usage.input_tokens <= 0) return null;
   return usage.cached_tokens / usage.input_tokens;
+}
+
+/**
+ * Cache hit ratio using only steps that actually reported `cached_tokens`.
+ * Zero countable input means the metric is unknown (never a 0% hit rate).
+ */
+function breakdownCacheHitRatio(breakdown: SessionUsageBreakdownDTO): number | null {
+  const buckets = [breakdown.chat, breakdown.compaction];
+  let countable = 0;
+  let cached = 0;
+  for (const bucket of buckets) {
+    if (bucket.cache_countable_input_tokens > 0 && bucket.cached_tokens !== undefined) {
+      countable += bucket.cache_countable_input_tokens;
+      cached += bucket.cached_tokens;
+    }
+  }
+  return countable > 0 ? cached / countable : null;
 }
 
 /**
@@ -392,7 +500,7 @@ export function buildSessionContext(
   };
 
   let readingRun: Run | undefined;
-  let reading: { event: RunEvent; usage: SessionUsageDTO } | undefined;
+  let reading: ReturnType<typeof latestTerminalUsage>;
   for (let index = runs.length - 1; index >= 0; index -= 1) {
     const run = runs[index]!;
     const found = latestTerminalUsage(eventsByRun.get(run.id) ?? []);
@@ -415,25 +523,54 @@ export function buildSessionContext(
   const runEvents = eventsByRun.get(readingRun.id) ?? [];
   const checkpoint = latestCheckpoint(runEvents);
   if (checkpoint !== undefined) out.checkpoint = checkpoint;
-  const ratio = cacheHitRatio(reading.usage);
-  const toolActivity = runEvents.some((event) => event.kind === 'tool_call' || event.kind === 'tool_result');
 
-  if (!toolActivity && reading.usage.input_tokens > 0) {
-    out.measured = true;
-    out.source = 'provider';
-    out.budget = windowSize;
-    out.used = reading.usage.input_tokens;
-    out.remaining = Math.max(0, windowSize - reading.usage.input_tokens);
-    out.cache_hit_ratio = ratio;
-    return out;
-  }
+  // The newest confirmed compression candidate is the most recent evidence
+  // for the window occupancy: its estimate beats the run's accumulated input
+  // (including the no-business-tool case, where compaction model calls add to
+  // that total). A newer normal model call in a later run is selected above by
+  // walking runs newest-first.
   if (checkpoint !== undefined) {
     out.measured = true;
     out.source = 'estimate';
     out.budget = windowSize;
     out.used = checkpoint.tokens_after;
     out.remaining = Math.max(0, windowSize - checkpoint.tokens_after);
-    out.cache_hit_ratio = ratio;
+    out.cache_hit_ratio = cacheHitRatio(reading.lastChatUsage ?? reading.lastUsage ?? reading.usage);
+    return out;
+  }
+
+  // No newer compression: prefer the latest actual normal-model input. This is
+  // distinct from `last_usage`, which may be the usage of a compaction summary
+  // call (one candidate can issue more than one such call).
+  if (reading.lastChatUsage !== undefined && reading.lastChatUsage.input_tokens > 0) {
+    out.measured = true;
+    out.source = 'provider';
+    out.budget = windowSize;
+    out.used = reading.lastChatUsage.input_tokens;
+    out.remaining = Math.max(0, windowSize - reading.lastChatUsage.input_tokens);
+    out.cache_hit_ratio = cacheHitRatio(reading.lastChatUsage);
+    return out;
+  }
+
+  const toolActivity = runEvents.some((event) => event.kind === 'tool_call' || event.kind === 'tool_result');
+  // Legacy runs (no last_chat_usage): keep the original single-request and
+  // last-usage projections; they cannot be distinguished more precisely.
+  if (!toolActivity && reading.usage.input_tokens > 0) {
+    out.measured = true;
+    out.source = 'provider';
+    out.budget = windowSize;
+    out.used = reading.usage.input_tokens;
+    out.remaining = Math.max(0, windowSize - reading.usage.input_tokens);
+    out.cache_hit_ratio = cacheHitRatio(reading.usage);
+    return out;
+  }
+  if (reading.lastUsage !== undefined && reading.lastUsage.input_tokens > 0) {
+    out.measured = true;
+    out.source = 'provider';
+    out.budget = windowSize;
+    out.used = reading.lastUsage.input_tokens;
+    out.remaining = Math.max(0, windowSize - reading.lastUsage.input_tokens);
+    out.cache_hit_ratio = cacheHitRatio(reading.lastUsage);
   }
   return out;
 }
@@ -453,6 +590,11 @@ export function buildSessionTrace(
   const eventsByRun = groupEvents(runs, events);
   const snapshotByRun = new Map(snapshots.map((row) => [row.runId, row.snapshotJson]));
   const rows: SessionTraceRowDTO[] = [];
+  const statsBreakdown: SessionUsageBreakdownDTO = {
+    chat: { steps: 0, input_tokens: 0, output_tokens: 0, cache_countable_input_tokens: 0 },
+    compaction: { steps: 0, input_tokens: 0, output_tokens: 0, cache_countable_input_tokens: 0 },
+  };
+  let hasBreakdown = false;
 
   for (let index = runs.length - 1; index >= 0; index -= 1) {
     const run = runs[index]!;
@@ -467,21 +609,53 @@ export function buildSessionTrace(
       used: found.usage.input_tokens,
       input_tokens: found.usage.input_tokens,
       output_tokens: found.usage.output_tokens,
-      cache_hit_ratio: cacheHitRatio(found.usage),
+      cache_hit_ratio:
+        found.usageBreakdown !== undefined
+          ? breakdownCacheHitRatio(found.usageBreakdown)
+          : cacheHitRatio(found.usage),
       at: rfc3339Nano(found.event.createdAt),
       phase: 'after',
     };
     if (found.usage.cached_tokens !== undefined) row.cached_tokens = found.usage.cached_tokens;
     if (found.usage.cache_write_tokens !== undefined) row.cache_write_tokens = found.usage.cache_write_tokens;
+    if (found.usageBreakdown !== undefined) {
+      row.usage_breakdown = found.usageBreakdown;
+      hasBreakdown = true;
+      for (const purpose of ['chat', 'compaction'] as const) {
+        const source = found.usageBreakdown[purpose];
+        const target = statsBreakdown[purpose];
+        target.steps += source.steps;
+        target.input_tokens += source.input_tokens;
+        target.output_tokens += source.output_tokens;
+        target.cache_countable_input_tokens += source.cache_countable_input_tokens;
+        if (source.cached_tokens !== undefined) {
+          target.cached_tokens = (target.cached_tokens ?? 0) + source.cached_tokens;
+        }
+        if (source.cache_write_tokens !== undefined) {
+          target.cache_write_tokens = (target.cache_write_tokens ?? 0) + source.cache_write_tokens;
+        }
+      }
+    }
     rows.push(row);
   }
 
   let totalUsed = 0;
   let cachedInput = 0;
   let cachedTokens = 0;
+  let breakdownCountableInput = 0;
+  let breakdownCachedTokens = 0;
   for (const row of rows) {
     totalUsed += row.used;
-    if (row.cached_tokens !== undefined && row.input_tokens > 0) {
+    if (row.usage_breakdown !== undefined) {
+      // New rows use the per-step reported denominator, never the run total.
+      for (const bucket of [row.usage_breakdown.chat, row.usage_breakdown.compaction]) {
+        if (bucket.cache_countable_input_tokens > 0 && bucket.cached_tokens !== undefined) {
+          breakdownCountableInput += bucket.cache_countable_input_tokens;
+          breakdownCachedTokens += bucket.cached_tokens;
+        }
+      }
+    } else if (row.cached_tokens !== undefined && row.input_tokens > 0) {
+      // Legacy rows only have the run aggregate; keep the old projection.
       cachedInput += row.input_tokens;
       cachedTokens += row.cached_tokens;
     }
@@ -489,8 +663,15 @@ export function buildSessionTrace(
   const stats: SessionTraceStatsDTO = {
     requests: rows.length,
     total_used: totalUsed,
-    cache_hit_ratio: cachedInput > 0 ? cachedTokens / cachedInput : null,
+    cache_hit_ratio: hasBreakdown
+      ? breakdownCountableInput > 0
+        ? breakdownCachedTokens / breakdownCountableInput
+        : null
+      : cachedInput > 0
+        ? cachedTokens / cachedInput
+        : null,
   };
+  if (hasBreakdown) stats.usage_breakdown = statsBreakdown;
   const newest = rows[0];
   if (newest !== undefined) {
     stats.recent_input_tokens = newest.input_tokens;

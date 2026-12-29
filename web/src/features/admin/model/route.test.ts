@@ -43,6 +43,13 @@ describe('admin 路由解析', () => {
     expect(route.params).toEqual({ skillId: 'skill-7' })
   })
 
+  test('resolveAdminRoute 保留参数段原始大小写并解码', () => {
+    const route = resolveAdminRoute('/admin/skills/Skill-AbC%2D9/edit')
+    expect(route.matched).toBe(true)
+    expect(route.config?.id).toBe('skill-edit')
+    expect(route.params).toEqual({ skillId: 'Skill-AbC-9' })
+  })
+
   test('resolveAdminRoute 未命中回落 matched=false', () => {
     const route = resolveAdminRoute('/admin/not-exists')
     expect(route.matched).toBe(false)

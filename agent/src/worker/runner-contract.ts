@@ -1,6 +1,6 @@
-// Frozen runner contracts (types only). The lease-bound lifecycle and the Pi
-// session entry now live in worker/run.ts, worker/pi-session.ts and
-// worker/pi-recovery.ts. The R07 model port, R09 tool port and post-turn
+// Frozen runner contracts (types only). The lease-bound lifecycle lives in
+// worker/run.ts; HostLoopSession and LoopProvider own the execution boundary.
+// The R07 model port, R09 tool port and post-turn
 // confirmed compaction are wired; overflow-triggered automatic compaction and
 // richer provider features remain separate pending work.
 
@@ -18,6 +18,7 @@ import type {
   ToolBatchResult,
   ToolCall,
   Usage,
+  UsageBreakdown,
 } from "../frames.js";
 
 /** The narrow bridge surface the runner relies on (AgentBridge satisfies it). */
@@ -54,6 +55,9 @@ export interface RunnerBridge {
       final_text?: string;
       error?: { code: string; message: string; retryable?: boolean };
       usage?: Usage;
+      last_usage?: Usage;
+      last_chat_usage?: Usage;
+      usage_breakdown?: UsageBreakdown;
     },
     signal?: AbortSignal,
   ): Promise<TerminalResult>;
@@ -74,14 +78,6 @@ export interface RecoveryInput {
 export interface EffectiveBranchEntry {
   runId: string;
   entry: Record<string, unknown>;
-}
-
-/** T17 execution surface: one leased run -> at most one Pi session loop. */
-export interface PiSessionExecutor {
-  /** Runs the leased session to a terminal outcome; never opens a second loop. */
-  execute(snapshot: Snapshot, signal: AbortSignal): Promise<RunOutcome>;
-  /** Stops local work; the lease layer owns the abort reason/classification. */
-  stop(): Promise<void>;
 }
 
 export type RunOutcome =
@@ -116,15 +112,16 @@ export interface CheckpointCandidate {
  *          -> executeClaimedRun                 [worker/run.ts]
  *               -> LeaseKeeper.start()          [worker/lease.ts]
  *               -> bridge.snapshot(lease)       [snapshot.result]
- *               -> PiRunSession.execute         [worker/pi-session.ts]
- *                    -> planRecovery            [worker/pi-recovery.ts]
- *                    -> createAgentSession(...) [Pi SDK, once per run]
- *                    -> session.prompt(...)     [Pi SDK loop]
- *                    -> model-step.request      [worker/model.ts: canonical content, events/retries]
- *                    -> events.request          [worker/events.ts: confirmed outbox]
- *                    -> compaction.request      [worker/checkpoint.ts: confirmed checkpoint]
- *                    -> tool-batch.request      [worker/tools.ts: frozen tools, ordered calls]
- *                    -> tool-advance.request    [worker/tools.ts: approvals/results/receipts]
+ *               -> HostLoopSession.execute     [loop/host/run-session.ts]
+ *                    -> planRecovery            [loop/host/recovery.ts]
+ *                    -> LoopProvider.run        [loop/pi/pi-provider.ts]
+ *                         -> planRecovery        [loop/host/recovery.ts]
+ *                         -> createAgentSession [Pi SDK, once per run]
+ *                         -> session.prompt     [Pi SDK loop]
+ *                         -> host.modelTurn     [loop/host/model-turn.ts]
+ *                         -> host.executeTool   [loop/host/tools.ts]
+ *                         -> host.compact       [loop/host/checkpoint.ts]
+ *                    -> host model-step/events/compaction/tool requests
  *               -> bridge.terminal(...) / bridge.cancel(...)
  *               -> session.dispose() + workspace cleanup
  *

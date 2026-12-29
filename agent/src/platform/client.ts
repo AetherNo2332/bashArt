@@ -74,10 +74,20 @@ export interface PlatformScope {
   id: string;
 }
 
+export interface PlatformProfileReasoning {
+  supported: boolean;
+  levels?: string[];
+  default?: string;
+}
+
 export interface PlatformProfileModel {
   id: string;
   capability: string;
-  context_window: number;
+  /** Optional per-model context ceiling; missing falls back to limits.context_window. */
+  context_window?: number;
+  /** Optional per-model output ceiling; missing falls back to limits.max_tokens_per_step. */
+  max_output_tokens?: number;
+  reasoning?: PlatformProfileReasoning;
 }
 
 export interface PlatformProfileLimits {
@@ -85,6 +95,11 @@ export interface PlatformProfileLimits {
   max_tokens_per_step: number;
   max_cost_microcredits: number;
   context_window: number;
+  max_tool_calls_per_step?: number;
+  max_queue_per_session?: number;
+  max_queue_per_user?: number;
+  /** Per-run skill.file.read call budget; defaults to 20, valid range 1..200. */
+  max_read_calls_per_run?: number;
 }
 
 export interface PlatformProfileTool {
@@ -100,12 +115,28 @@ export interface PlatformProfileTool {
   scopes: string[];
 }
 
+export interface PlatformProfileSkill {
+  id: string;
+  name: string;
+  version?: string;
+  /** Immutable version id frozen at send time for skill.file.read. */
+  version_id?: string;
+  /** Short skill description shown in the runtime skill index before SKILL.md is read. */
+  summary?: string;
+  /** Relative entry file path (e.g. SKILL.md) for on-demand reads via skill.file.read. */
+  entry_path?: string;
+  /** Readable relative file paths of this skill version; metadata hint only. */
+  files?: string[];
+  source?: "default" | "user";
+}
+
 export interface PlatformProfileResponse {
   owner_active: boolean;
   scope_enabled: boolean;
   models: PlatformProfileModel[];
   limits: PlatformProfileLimits;
   tools: PlatformProfileTool[];
+  skills?: PlatformProfileSkill[];
 }
 
 export interface PlatformClaim {
@@ -114,6 +145,7 @@ export interface PlatformClaim {
   fence: number;
   run_id: string;
   owner_user_id: string;
+  scope: PlatformScope;
   expires_at: string;
   cancel_requested: boolean;
 }
@@ -128,6 +160,7 @@ export interface PlatformSubmitResponse {
   task_id: string;
   run_id: string;
   owner_user_id: string;
+  scope: PlatformScope;
 }
 
 export interface PlatformClaimResponse {
@@ -230,6 +263,7 @@ export interface PlatformControlSubmitInput {
   runId: string;
   /** Fixed to `agent.run:<runId>`; optional only to pass the explicit value. */
   idempotencyKey?: string;
+  scope: PlatformScope;
   delegation: string;
   signal?: AbortSignal;
 }
@@ -242,6 +276,7 @@ export interface PlatformControlClaimInput {
 export interface PlatformControlRenewInput {
   workerId: string;
   runId: string;
+  scope: PlatformScope;
   leaseId: string;
   fence: number;
   delegation?: string;
@@ -250,6 +285,7 @@ export interface PlatformControlRenewInput {
 export interface PlatformControlReleaseInput {
   workerId: string;
   runId: string;
+  scope: PlatformScope;
   leaseId: string;
   fence: number;
   status: PlatformTerminalStatus;
@@ -278,6 +314,11 @@ export interface PlatformToolsInvokeInput {
   toolName: string;
   toolVersion: number;
   args: Record<string, unknown>;
+  /**
+   * Top-level trusted version pin for skill.file.read, resolved by Node from
+   * the run's frozen skill_versions. Never merged into `args`.
+   */
+  skillVersionId?: string;
   scope: PlatformScope;
   approval?: { credential: string };
   delegation: string;
@@ -313,6 +354,7 @@ export interface PlatformPort {
   controlRenew(input: PlatformControlRenewInput): Promise<PlatformClaim>;
   controlRelease(input: PlatformControlReleaseInput): Promise<PlatformReleaseResponse>;
   modelStep(input: PlatformModelStepInput): Promise<PlatformModelStepResponse>;
+  toolsPreview?(input: PlatformToolsInvokeInput): Promise<{ callDigest: string; summary: string }>;
   toolsInvoke(input: PlatformToolsInvokeInput): Promise<PlatformToolResult>;
   toolsResult(input: PlatformToolsResultInput): Promise<PlatformToolsResultResponse>;
   contextFetch(input: PlatformContextFetchInput): Promise<PlatformContextResponse>;
@@ -383,6 +425,7 @@ function parseClaim(value: unknown, field: string, httpStatus = 0): PlatformClai
     fence: requireInt(obj, "fence", 1, httpStatus),
     run_id: requireTrimmed(obj, "run_id", httpStatus),
     owner_user_id: requireTrimmed(obj, "owner_user_id", httpStatus),
+    scope: parseScope(obj["scope"], `${field}.scope`, httpStatus),
     expires_at: requireTrimmed(obj, "expires_at", httpStatus),
     cancel_requested: requireBool(obj, "cancel_requested", httpStatus),
   };
@@ -511,18 +554,56 @@ export class PlatformClient implements PlatformPort {
     const ownerActive = requireBool(obj, "owner_active");
     const scopeEnabled = requireBool(obj, "scope_enabled");
     const limitsObj = requireObject(obj["limits"], "limits");
+    const optionalPositiveInt = (field: string): number | undefined => {
+      const value = limitsObj[field];
+      if (value === undefined || value === null) return undefined;
+      return requireInt(limitsObj, field, 1);
+    };
+    const maxToolCallsPerStep = optionalPositiveInt("max_tool_calls_per_step");
+    const maxQueuePerSession = optionalPositiveInt("max_queue_per_session");
+    const maxQueuePerUser = optionalPositiveInt("max_queue_per_user");
+    const maxReadCallsPerRun = optionalPositiveInt("max_read_calls_per_run");
     const limits: PlatformProfileLimits = {
       max_steps: requireInt(limitsObj, "max_steps", 1),
       max_tokens_per_step: requireInt(limitsObj, "max_tokens_per_step", 1),
       max_cost_microcredits: requireInt(limitsObj, "max_cost_microcredits", 0),
       context_window: requireInt(limitsObj, "context_window", 1),
+      ...(maxToolCallsPerStep !== undefined ? { max_tool_calls_per_step: maxToolCallsPerStep } : {}),
+      ...(maxQueuePerSession !== undefined ? { max_queue_per_session: maxQueuePerSession } : {}),
+      ...(maxQueuePerUser !== undefined ? { max_queue_per_user: maxQueuePerUser } : {}),
+      ...(maxReadCallsPerRun !== undefined ? { max_read_calls_per_run: maxReadCallsPerRun } : {}),
     };
     const models = requireArray(obj, "models").map((item) => {
       const m = requireObject(item, "models[]");
+      const rawReasoning = m["reasoning"];
+      let reasoning: PlatformProfileReasoning | undefined;
+      if (rawReasoning !== undefined && rawReasoning !== null) {
+        const r = requireObject(rawReasoning, "models[].reasoning");
+        const supported = requireBool(r, "supported");
+        const levels = Array.isArray(r["levels"])
+          ? r["levels"].filter((value): value is string => typeof value === "string")
+          : [];
+        const rawDefault = r["default"];
+        const levelDefault = typeof rawDefault === "string" && rawDefault !== "" ? rawDefault : undefined;
+        reasoning = {
+          supported,
+          ...(levels.length > 0 ? { levels } : {}),
+          ...(levelDefault !== undefined ? { default: levelDefault } : {}),
+        };
+      }
+      const optionalModelPositiveInt = (field: string): number | undefined => {
+        const value = m[field];
+        if (value === undefined || value === null) return undefined;
+        return requireInt(m, field, 1);
+      };
+      const contextWindow = optionalModelPositiveInt("context_window");
+      const maxOutputTokens = optionalModelPositiveInt("max_output_tokens");
       return {
         id: requireTrimmed(m, "id"),
         capability: requireTrimmed(m, "capability"),
-        context_window: requireInt(m, "context_window", 1),
+        ...(contextWindow !== undefined ? { context_window: contextWindow } : {}),
+        ...(maxOutputTokens !== undefined ? { max_output_tokens: maxOutputTokens } : {}),
+        ...(reasoning !== undefined ? { reasoning } : {}),
       };
     });
     const tools = requireArray(obj, "tools").map((item) => {
@@ -543,7 +624,74 @@ export class PlatformClient implements PlatformPort {
         scopes,
       };
     });
-    return { owner_active: ownerActive, scope_enabled: scopeEnabled, models, limits, tools };
+    const rawSkills = obj["skills"];
+    const skills: PlatformProfileSkill[] = rawSkills === undefined || rawSkills === null
+      ? []
+      : requireArray(obj, "skills").map((item) => {
+          const s = requireObject(item, "skills[]");
+          const rawVersion = s["version"];
+          const version = typeof rawVersion === "string" && rawVersion.trim() !== "" ? rawVersion.trim() : undefined;
+          const rawVersionId = s["version_id"];
+          let versionId: string | undefined;
+          if (rawVersionId !== undefined && rawVersionId !== null) {
+            if (typeof rawVersionId !== "string" || rawVersionId.trim() === "") {
+              throw invalidResponse("skills[].version_id must be a non-empty string");
+            }
+            versionId = rawVersionId.trim();
+          }
+          const rawFiles = s["files"];
+          let files: string[] | undefined;
+          if (rawFiles !== undefined && rawFiles !== null) {
+            if (!Array.isArray(rawFiles) || rawFiles.some((value) => typeof value !== "string")) {
+              throw invalidResponse("skills[].files must be an array of strings");
+            }
+            files = rawFiles.map((value) => (value as string).trim());
+          }
+          const rawSource = s["source"];
+          let source: "default" | "user" | undefined;
+          if (rawSource !== undefined && rawSource !== null && rawSource !== "") {
+            if (rawSource !== "default" && rawSource !== "user") {
+              throw invalidResponse("skills[].source must be default or user");
+            }
+            source = rawSource;
+          }
+          const rawSummary = s["summary"];
+          let summary: string | undefined;
+          if (rawSummary !== undefined && rawSummary !== null) {
+            if (typeof rawSummary !== "string") {
+              throw invalidResponse("skills[].summary must be a string");
+            }
+            const trimmedSummary = rawSummary.trim();
+            if (trimmedSummary !== "") summary = trimmedSummary;
+          }
+          const rawEntryPath = s["entry_path"];
+          let entryPath: string | undefined;
+          if (rawEntryPath !== undefined && rawEntryPath !== null) {
+            if (typeof rawEntryPath !== "string") {
+              throw invalidResponse("skills[].entry_path must be a string");
+            }
+            const trimmedEntryPath = rawEntryPath.trim();
+            if (trimmedEntryPath !== "") entryPath = trimmedEntryPath;
+          }
+          return {
+            id: requireTrimmed(s, "id"),
+            name: requireTrimmed(s, "name"),
+            ...(version !== undefined ? { version } : {}),
+            ...(versionId !== undefined ? { version_id: versionId } : {}),
+            ...(summary !== undefined ? { summary } : {}),
+            ...(entryPath !== undefined ? { entry_path: entryPath } : {}),
+            ...(files !== undefined ? { files } : {}),
+            ...(source !== undefined ? { source } : {}),
+          };
+        });
+    return {
+      owner_active: ownerActive,
+      scope_enabled: scopeEnabled,
+      models,
+      limits,
+      tools,
+      ...(rawSkills !== undefined && rawSkills !== null ? { skills } : {}),
+    };
   }
 
   async controlSubmit(input: PlatformControlSubmitInput): Promise<PlatformSubmitResponse> {
@@ -555,15 +703,19 @@ export class PlatformClient implements PlatformPort {
     }
     const parsed = await this.post(
       "/control/submit",
-      { owner_user_id: owner, run_id: runId, idempotency_key: idempotencyKey },
+      { owner_user_id: owner, run_id: runId, scope: this.requireScope(input.scope), idempotency_key: idempotencyKey },
       { timeoutMs: this.controlTimeoutMs, delegation: input.delegation, requireDelegation: true, ...(input.signal ? { signal: input.signal } : {}) },
     );
     const obj = requireObject(parsed, "response");
     const taskId = requireTrimmed(obj, "task_id");
     const responseRun = requireTrimmed(obj, "run_id");
     const responseOwner = requireTrimmed(obj, "owner_user_id");
-    if (responseRun !== runId || responseOwner !== owner) throw invalidResponse("control submit response does not match the request");
-    return { task_id: taskId, run_id: responseRun, owner_user_id: responseOwner };
+    const responseScope = parseScope(obj["scope"], "response.scope");
+    const scope = this.requireScope(input.scope);
+    if (responseRun !== runId || responseOwner !== owner || responseScope.type !== scope.type || responseScope.id !== scope.id) {
+      throw invalidResponse("control submit response does not match the request");
+    }
+    return { task_id: taskId, run_id: responseRun, owner_user_id: responseOwner, scope: responseScope };
   }
 
   async controlClaim(input: PlatformControlClaimInput): Promise<PlatformClaimResponse> {
@@ -590,12 +742,14 @@ export class PlatformClient implements PlatformPort {
     this.requireFence(input.fence);
     const parsed = await this.post(
       "/control/renew",
-      { worker_id: workerId, run_id: runId, lease_id: leaseId, fence: input.fence },
+      { worker_id: workerId, run_id: runId, scope: this.requireScope(input.scope), lease_id: leaseId, fence: input.fence },
       { timeoutMs: this.controlTimeoutMs, ...(input.delegation ? { delegation: input.delegation } : {}), requireDelegation: false, ...(input.signal ? { signal: input.signal } : {}) },
     );
     // Go returns the claim object directly (not wrapped in {claim}).
     const claim = parseClaim(parsed, "claim");
-    if (claim.task_id !== leaseId || claim.lease_id !== leaseId || claim.run_id !== runId || claim.owner_user_id === "") {
+    const scope = this.requireScope(input.scope);
+    if (claim.task_id !== leaseId || claim.lease_id !== leaseId || claim.run_id !== runId || claim.owner_user_id === "" ||
+      claim.scope.type !== scope.type || claim.scope.id !== scope.id) {
       throw invalidResponse("renewed claim does not match the requested lease");
     }
     return claim;
@@ -612,7 +766,7 @@ export class PlatformClient implements PlatformPort {
     const reason = typeof input.reason === "string" && input.reason.trim() !== "" ? clip(input.reason, 300) : input.status;
     const parsed = await this.post(
       "/control/release",
-      { worker_id: workerId, run_id: runId, lease_id: leaseId, fence: input.fence, status: input.status, reason },
+      { worker_id: workerId, run_id: runId, scope: this.requireScope(input.scope), lease_id: leaseId, fence: input.fence, status: input.status, reason },
       { timeoutMs: this.controlTimeoutMs, ...(input.delegation ? { delegation: input.delegation } : {}), requireDelegation: false, ...(input.signal ? { signal: input.signal } : {}) },
     );
     const obj = requireObject(parsed, "response");
@@ -686,7 +840,17 @@ export class PlatformClient implements PlatformPort {
     };
   }
 
-  async toolsInvoke(input: PlatformToolsInvokeInput): Promise<PlatformToolResult> {
+  async toolsPreview(input: PlatformToolsInvokeInput): Promise<{ callDigest: string; summary: string }> {
+    const response = await this.toolRequest(input, true);
+    const failure = response["error"];
+    if (failure) {
+      const detail = requireObject(failure, "error");
+      throw new PlatformError("invalid", clip(requireString(detail, "message")), { retryable: false });
+    }
+    return { callDigest: requireTrimmed(response, "call_digest"), summary: requireTrimmed(response, "summary") };
+  }
+
+  private async toolRequest(input: PlatformToolsInvokeInput, preview: boolean): Promise<Record<string, unknown>> {
     const owner = this.requireText(input.ownerUserId, "ownerUserId");
     const runId = this.requireText(input.runId, "runId");
     const operationId = this.requireText(input.operationId, "operationId");
@@ -698,6 +862,10 @@ export class PlatformClient implements PlatformPort {
     const control = this.requireControl(input.control);
     const scope = this.requireScope(input.scope);
     if (!isRecord(input.args)) throw new PlatformError("invalid", "tool args must be a JSON object", { retryable: false });
+    let skillVersionId: string | undefined;
+    if (input.skillVersionId !== undefined) {
+      skillVersionId = this.requireText(input.skillVersionId, "skillVersionId");
+    }
     const body: Record<string, unknown> = {
       owner_user_id: owner,
       run_id: runId,
@@ -707,19 +875,25 @@ export class PlatformClient implements PlatformPort {
       tool_name: toolName,
       tool_version: input.toolVersion,
       args: input.args,
+      ...(skillVersionId !== undefined ? { skill_version_id: skillVersionId } : {}),
       scope,
     };
     if (input.approval) {
       const credential = this.requireText(input.approval.credential, "approval.credential");
       body["approval"] = { credential };
     }
+    if (preview) body["preview_only"] = true;
     const parsed = await this.post("/tools/invoke", body, {
       timeoutMs: this.controlTimeoutMs,
       delegation: input.delegation,
       requireDelegation: true,
       ...(input.signal ? { signal: input.signal } : {}),
     });
-    const obj = requireObject(parsed, "response");
+    return requireObject(parsed, "response");
+  }
+
+  async toolsInvoke(input: PlatformToolsInvokeInput): Promise<PlatformToolResult> {
+    const obj = await this.toolRequest(input, false);
     const status = obj["status"];
     if (status !== "ok" && status !== "denied" && status !== "error") throw invalidResponse("status");
     const content = Array.isArray(obj["content"])
@@ -733,7 +907,7 @@ export class PlatformClient implements PlatformPort {
     if (obj["error"] !== undefined && obj["error"] !== null) {
       const e = requireObject(obj["error"], "error");
       if (typeof e["class"] !== "string" || typeof e["message"] !== "string") throw invalidResponse("error");
-      error = { class: e["class"], message: clip(e["message"], 400), retryable: e["retryable"] === true };
+      error = { class: e["class"], message: e["message"], retryable: e["retryable"] === true };
     }
     let cost: PlatformToolCost[] | undefined;
     if (Array.isArray(obj["cost"])) {
@@ -773,7 +947,7 @@ export class PlatformClient implements PlatformPort {
         const rawError = isRecord(raw["error"])
           ? {
               class: typeof raw["error"]["class"] === "string" ? raw["error"]["class"] : "internal",
-              message: typeof raw["error"]["message"] === "string" ? clip(raw["error"]["message"], 400) : "",
+              message: typeof raw["error"]["message"] === "string" ? raw["error"]["message"] : "",
               retryable: raw["error"]["retryable"] === true,
             }
           : undefined;

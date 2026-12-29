@@ -13,6 +13,7 @@ import type {
   AgentSendResultDTO,
   AgentSessionContextDTO,
   AgentSessionDTO,
+  AgentSessionEventDTO,
   AgentSessionHistoryQuery,
   AgentSessionMessagePageDTO,
   AgentSessionMessagesQuery,
@@ -80,6 +81,19 @@ export interface AgentManagementPort {
     afterSeq: number | null,
     signal: AbortSignal,
   ): AsyncIterable<AgentEventDTO>
+  /**
+   * Session 级 SSE（`GET /agent/sessions/{sid}/events`）：建连首帧 `snapshot`，
+   * 之后是 `state`，消费方据 `queue` + `active_run` 维护队列与当前 Run。
+   * `lastEventId` 是建连时附带的 `Last-Event-ID`（无则 null，不发送请求头）；
+   * 重连由实现负责：带上最后收到的 id、忽略 `: ping` 注释、按 500ms 起指数退避
+   * （上限 10s，收到 snapshot 归零），403/404 不重连；abort 立即停止并释放 reader。
+   * 可选以保持既有 fake / unavailable 端口兼容；真实 adapter 必须实现。
+   */
+  subscribeSessionEvents?(
+    sessionId: string,
+    lastEventId: string | null,
+    signal: AbortSignal,
+  ): AsyncIterable<AgentSessionEventDTO>
 }
 
 /** 公开模型目录读轴：`GET /api/models`（无需管理员权限）。 */

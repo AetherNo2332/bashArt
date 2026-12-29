@@ -18,8 +18,8 @@ import (
 	"bashart/backend/capability/agentgateway/operations"
 	agentgatewayhttp "bashart/backend/capability/agentgateway/surface/http"
 	identityapi "bashart/backend/capability/identity/api"
-	"bashart/backend/foundation/sqldb"
 	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/toolapi"
 	route "bashart/backend/foundation/toolcatalog"
 	agentcontextapi "bashart/backend/foundation/turncontext"
@@ -46,7 +46,7 @@ func agentWorkerTestEmptySchema() json.RawMessage {
 
 func agentWorkerTestDefaultSpecs() []toolapi.Spec {
 	return []toolapi.Spec{
-		{Name: "test.tool.read", Version: 1, Surfaces: []string{"agent"}, InputSchema: agentWorkerTestInputSchema(),
+		{Name: "test.tool.read", Version: 1, Surfaces: []string{"agent"}, Scopes: []string{"asset", "canvas", "drama", "drama_episode", "platform"}, InputSchema: agentWorkerTestInputSchema(),
 			Write: false, Approval: toolapi.ApprovalNone, Cost: toolapi.CostHint{Unit: "none", PerCall: 0}},
 		{Name: "test.tool.write", Version: 1, Surfaces: []string{"agent"}, Scopes: []string{"asset"}, InputSchema: agentWorkerTestInputSchema(),
 			Write: true, Approval: toolapi.ApprovalAlways, Cost: toolapi.CostHint{Unit: "task", PerCall: 0, Note: "charged by task"}},
@@ -110,9 +110,10 @@ func (o *agentWorkerTestOwners) authorizedCalls() []identityapi.AccessRequest {
 }
 
 type agentWorkerTestModels struct {
-	mu    sync.Mutex
-	items []logicalmodelapi.LogicalModel
-	err   error
+	mu        sync.Mutex
+	items     []logicalmodelapi.LogicalModel
+	revisions map[string]logicalmodelapi.Revision
+	err       error
 }
 
 func (m *agentWorkerTestModels) Models(context.Context, bool) ([]logicalmodelapi.LogicalModel, error) {
@@ -122,6 +123,19 @@ func (m *agentWorkerTestModels) Models(context.Context, bool) ([]logicalmodelapi
 		return nil, m.err
 	}
 	return append([]logicalmodelapi.LogicalModel(nil), m.items...), nil
+}
+
+func (m *agentWorkerTestModels) Revision(_ context.Context, id string) (logicalmodelapi.Revision, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.err != nil {
+		return logicalmodelapi.Revision{}, m.err
+	}
+	revision, ok := m.revisions[id]
+	if !ok {
+		return logicalmodelapi.Revision{}, logicalmodelapi.ErrNotFound
+	}
+	return revision, nil
 }
 
 func agentWorkerTestDefaultModels() []logicalmodelapi.LogicalModel {
@@ -174,6 +188,48 @@ func (p *agentWorkerTestToolProvider) lastCall() toolapi.Call {
 	return p.calls[len(p.calls)-1]
 }
 
+type pricedTestProvider struct {
+	*agentWorkerTestToolProvider
+	amount int64
+}
+
+func (p *pricedTestProvider) PreviewApproval(context.Context, toolapi.Call) (toolapi.ApprovalPreview, error) {
+	return toolapi.ApprovalPreview{Summary: "one item", MaxChargeMicrocredits: p.amount}, nil
+}
+
+func TestAgentWorkerApprovalBindsFreshPrice(t *testing.T) {
+	provider := &pricedTestProvider{agentWorkerTestToolProvider: &agentWorkerTestToolProvider{specs: agentWorkerTestDefaultSpecs()}, amount: 100}
+	catalog, err := route.New(route.Deps{Providers: []toolapi.Provider{provider}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newAgentWorkerTestEnv(t, agentWorkerTestConfig{catalog: catalog})
+	body := agentWorkerInvokeBody(agentWorkerTestOwner, "op_quote", "test.tool.write")
+	body["preview_only"] = true
+	rec := e.invoke(body)
+	var preview workerApprovalPreview
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &preview) != nil || preview.Summary != "one item" || preview.CallDigest == "" || provider.callCount() != 0 {
+		t.Fatalf("invalid preview: %d %s", rec.Code, rec.Body.String())
+	}
+	delete(body, "preview_only")
+	claims := e.approvalClaimsFor(body)
+	claims.CallDigest = preview.CallDigest
+	body["approval"] = map[string]any{"credential": e.signApproval(claims)}
+	provider.amount = 200
+	requireAgentWorkerError(t, e.invoke(body), http.StatusForbidden, "approval_invalid")
+	if provider.callCount() != 0 {
+		t.Fatal("price drift reached the provider")
+	}
+	provider.amount = 100
+	if r := e.invoke(body); r.Code != http.StatusOK || provider.lastCall().MaxChargeMicrocredits != 100 {
+		t.Fatalf("approved quote: %d %s", r.Code, r.Body.String())
+	}
+	provider.amount = 300
+	if r := e.invoke(body); r.Code != http.StatusOK || provider.callCount() != 1 {
+		t.Fatal("completed operation must replay without another charge")
+	}
+}
+
 type agentWorkerTestConfig struct {
 	catalog          *route.T
 	toolSpecs        []toolapi.Spec
@@ -183,6 +239,7 @@ type agentWorkerTestConfig struct {
 	modelsErr        error
 	contextProviders []agentcontextapi.Provider
 	limits           AgentWorkerLimits
+	skills           AgentWorkerSkillResolver
 	definitionID     string
 	definitionVer    int
 	clock            *time.Time
@@ -253,15 +310,16 @@ func newAgentWorkerTestEnv(t *testing.T, cfg agentWorkerTestConfig) *agentWorker
 		contextProviders: cfg.contextProviders,
 	}
 	if env.verifyControl == nil {
-		env.verifyControl = func(context.Context, string, string, AgentWorkerControlRef) error { return nil }
+		env.verifyControl = func(context.Context, string, string, agentWorkerScopeRef, AgentWorkerControlRef) error { return nil }
 	}
 	handler, err := NewAgentWorkerPlatform(AgentWorkerPlatformDeps{
 		ServiceToken: agentWorkerTestServiceToken, DelegationKey: agentWorkerTestDelegationKey, ApprovalKey: agentWorkerTestApprovalKey,
 		Now: func() time.Time { return *clock }, ClockSkew: agentgateway.DefaultClockSkew,
 		Catalog: catalog, Models: models, Owners: owners, ContextProviders: cfg.contextProviders,
+		Skills:  cfg.skills,
 		Journal: journal,
-		VerifyControl: func(ctx context.Context, owner, runID string, control AgentWorkerControlRef) error {
-			return env.verifyControl(ctx, owner, runID, control)
+		VerifyControl: func(ctx context.Context, owner, runID string, scope agentWorkerScopeRef, control AgentWorkerControlRef) error {
+			return env.verifyControl(ctx, owner, runID, scope, control)
 		},
 		Limits: cfg.limits, DefinitionID: cfg.definitionID, DefinitionVersion: cfg.definitionVer,
 	})
@@ -741,7 +799,7 @@ func TestAgentWorkerTools_WriteAndByPolicyRequireValidApproval(t *testing.T) {
 func TestAgentWorkerTools_ControlOwnerScopeAndArgGates(t *testing.T) {
 	t.Run("control_verifier_failure_blocks_provider", func(t *testing.T) {
 		env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{
-			verifyControl: func(context.Context, string, string, AgentWorkerControlRef) error {
+			verifyControl: func(context.Context, string, string, agentWorkerScopeRef, AgentWorkerControlRef) error {
 				return errors.New("task says lease is stale")
 			},
 		})
@@ -755,7 +813,7 @@ func TestAgentWorkerTools_ControlOwnerScopeAndArgGates(t *testing.T) {
 	})
 	t.Run("control_verifier_classified_error_preserved", func(t *testing.T) {
 		env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{
-			verifyControl: func(context.Context, string, string, AgentWorkerControlRef) error {
+			verifyControl: func(context.Context, string, string, agentWorkerScopeRef, AgentWorkerControlRef) error {
 				return agentgatewayhttp.NewPlatformError(http.StatusForbidden, "owner_inactive", "owner is not active", false)
 			},
 		})
@@ -769,7 +827,7 @@ func TestAgentWorkerTools_ControlOwnerScopeAndArgGates(t *testing.T) {
 		var gotOwner, gotRun string
 		var gotControl AgentWorkerControlRef
 		env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{
-			verifyControl: func(_ context.Context, owner, runID string, control AgentWorkerControlRef) error {
+			verifyControl: func(_ context.Context, owner, runID string, scope agentWorkerScopeRef, control AgentWorkerControlRef) error {
 				gotOwner, gotRun, gotControl = owner, runID, control
 				return nil
 			},
@@ -831,7 +889,33 @@ func TestAgentWorkerTools_ControlOwnerScopeAndArgGates(t *testing.T) {
 		expectNoCall(t, "wrong_version", func(b map[string]any) { b["tool_version"] = 2 }, http.StatusBadRequest, "invalid")
 	})
 	t.Run("unknown_scope_type", func(t *testing.T) {
-		expectNoCall(t, "unknown_scope", func(b map[string]any) { b["scope"] = map[string]any{"type": "canvas", "id": "c-1"} }, http.StatusForbidden, "scope_not_enabled")
+		expectNoCall(t, "unknown_scope", func(b map[string]any) { b["scope"] = map[string]any{"type": "workbench", "id": "wb-1"} }, http.StatusForbidden, "scope_not_enabled")
+	})
+	t.Run("platform_scope_requires_self_and_explicit_read_only_tool", func(t *testing.T) {
+		platformEnv := newAgentWorkerTestEnv(t, agentWorkerTestConfig{})
+		body := agentWorkerInvokeBody(agentWorkerTestOwner, "op_gate_platform_read", "test.tool.read")
+		body["scope"] = map[string]any{"type": "platform", "id": "self"}
+		rec := platformEnv.invoke(body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("platform/self read status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		result := decodeAgentWorkerResult(t, rec)
+		if result.Status != "ok" || platformEnv.provider.callCount() != 1 {
+			t.Fatalf("platform/self read result=%+v calls=%d", result, platformEnv.provider.callCount())
+		}
+		calls := platformEnv.owners.authorizedCalls()
+		last := calls[len(calls)-1]
+		if last.Kind != "user" || last.Capability != "read" || len(last.Owners) != 1 || last.Owners[0] != agentWorkerTestOwner {
+			t.Fatalf("platform authorize request = %+v, want user/read/self owner", last)
+		}
+		// Platform scope only accepts the owner's own workspace id.
+		expectNoCall(t, "platform_other", func(b map[string]any) {
+			b["scope"] = map[string]any{"type": "platform", "id": "other"}
+		}, http.StatusForbidden, "scope_not_enabled")
+		// The asset-scoped write tool is not declared for platform.
+		writeBody := agentWorkerInvokeBody(agentWorkerTestOwner, "op_gate_platform_write", "test.tool.write")
+		writeBody["scope"] = map[string]any{"type": "platform", "id": "self"}
+		requireAgentWorkerError(t, env.invoke(writeBody), http.StatusForbidden, "scope_not_enabled")
 	})
 	t.Run("tool_not_allowed_in_scope", func(t *testing.T) {
 		body := agentWorkerInvokeBody(agentWorkerTestOwner, "op_gate_scope_mismatch", "test.tool.write")

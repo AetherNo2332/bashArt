@@ -25,12 +25,27 @@ import {
   type Run,
   type TerminalRunStatus,
 } from "../store/index.js";
+import { BridgeError } from "../bridge.js";
 import { PlatformError } from "../platform/index.js";
 import type { PlatformClaim, PlatformPort } from "../platform/index.js";
 import type { Claim } from "../frames.js";
-import { executeClaimedRun, type ExecuteClaimedRunOptions, type RunSessionFactory } from "../worker/run.js";
-import { createPiRunSession } from "../worker/pi-session.js";
-import { createControlReleasePort, createRuntimeBridge } from "./runtime-bridge.js";
+import {
+  buildSkillsSystemPrompt,
+  isAgentCoreError,
+  normalizeProfile,
+  parseSkillIdsJson,
+  parseSkillVersionsJson,
+  selectFrozenSkillVersions,
+} from "../agentcore/index.js";
+import {
+  executeClaimedRun,
+  type ExecuteClaimedRunOptions,
+  type RunRuntimePolicy,
+  type RunSessionFactory,
+} from "../worker/run.js";
+import type { RunEvents } from "../worker/event-scheduler.js";
+import type { LoopProvider } from "../loop/contract/ports.js";
+import { bridgeErrorFromPlatform, createControlReleasePort, createRuntimeBridge } from "./runtime-bridge.js";
 import type { ToolRuntimeFactory } from "./tool-runtime.js";
 import type {
   BuildSnapshot,
@@ -52,9 +67,11 @@ export interface NodeSchedulerOptions {
   recoverySnapshot?: RecoverySnapshotProvider;
   modelStepEnricher?: ModelStepEnricher;
   toolRuntimeFactory?: ToolRuntimeFactory;
-  /** Test/integration seam; default worker/run.ts executeClaimedRun (Pi session loop). */
+  /** Test/integration seam; default worker/run.ts executeClaimedRun (HostLoopSession). */
   executeRun?: ExecuteRun;
   createSession?: RunSessionFactory;
+  /** Injected loop provider; run.ts default factory builds HostLoopSession. */
+  loopProvider?: LoopProvider;
   pollIntervalMs?: number;
   claimRetryMs?: number;
   maintenanceIntervalMs?: number;
@@ -65,6 +82,12 @@ export interface NodeSchedulerOptions {
   /** Milliseconds clock for the bridge/store; default Date.now. */
   now?: () => number;
   log?: (line: string) => void;
+  /**
+   * Session-state wake hub shared with the management handler. Wakes are only
+   * hints for Session SSE (`GET /agent/sessions/{sid}/events`); readers always
+   * re-read the store and still converge on their fallback poll without it.
+   */
+  sessionEvents?: RunEvents;
 }
 
 interface ActiveRun {
@@ -77,6 +100,56 @@ interface ActiveRun {
 
 const MAX_LIMIT = 50;
 const MAX_LOGGED_KEYS = 512;
+const MAX_RUN_RUNTIME_POLICIES = 1024;
+
+/**
+ * Resolve the runtime-only policy for a run from the live platform profile and
+ * the run's frozen `skillIdsJson`:
+ *  - `systemPrompt`: frozen skill ids only, validated fail-closed; an empty
+ *    list means NO skills and never re-expands the current defaults;
+ *  - `maxToolCallsPerStep`: current policy ceiling, read even when the frozen
+ *    skill list is empty so a recovered run never loses the limit.
+ *  - `maxReadCallsPerRun`: current per-run skill.file.read budget ceiling
+ *    (default 20), read even when the frozen skill list is empty;
+ *  - `skillVersions`: the persisted send-time pins narrowed to the frozen skill
+ *    list; the live profile's current `version_id` is never consulted. Missing
+ *    pins stay missing (skill.file.read then fails closed deterministically),
+ *    malformed persisted pins fail the resolution closed.
+ *
+ * Invariant: default skills are expanded and frozen into `skillIdsJson` at send
+ * time (copied verbatim to `run.skillIdsJson`) by the send-time resolver. First
+ * execute and recovery share this exact-list resolver; neither field is ever
+ * written into the frozen snapshot.
+ */
+async function resolveFrozenRuntimePolicy(input: {
+  platform: PlatformPort;
+  ownerUserId: string;
+  scope: { type: string; id: string };
+  skillIdsJson: string;
+  skillVersionsJson: string;
+  getDelegation: () => Promise<string>;
+  signal?: AbortSignal;
+}): Promise<RunRuntimePolicy> {
+  const frozenSkillIds = parseSkillIdsJson(input.skillIdsJson);
+  const frozenSkillVersions = selectFrozenSkillVersions(frozenSkillIds, parseSkillVersionsJson(input.skillVersionsJson));
+  const delegation = await input.getDelegation();
+  const profile = await input.platform.profile({
+    ownerUserId: input.ownerUserId,
+    scope: { type: input.scope.type, id: input.scope.id },
+    delegation,
+    ...(input.signal ? { signal: input.signal } : {}),
+  });
+  const normalized = normalizeProfile(profile);
+  const systemPrompt = buildSkillsSystemPrompt(profile, frozenSkillIds);
+  return {
+    ...(systemPrompt !== undefined ? { systemPrompt } : {}),
+    ...(normalized.limits.maxToolCallsPerStep !== undefined
+      ? { maxToolCallsPerStep: normalized.limits.maxToolCallsPerStep }
+      : {}),
+    maxReadCallsPerRun: normalized.limits.maxReadCallsPerRun,
+    skillVersions: frozenSkillVersions,
+  };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -108,6 +181,8 @@ export class NodeScheduler {
   private readonly toolRuntimeFactory: ToolRuntimeFactory | undefined;
   private readonly executeRun: ExecuteRun;
   private readonly createSession: RunSessionFactory | undefined;
+  private readonly loopProvider: LoopProvider | undefined;
+  private readonly approvalPollMs: number | undefined;
   private readonly pollIntervalMs: number;
   private readonly claimRetryMs: number;
   private readonly maintenanceIntervalMs: number;
@@ -116,8 +191,10 @@ export class NodeScheduler {
   private readonly drainGraceMs: number;
   private readonly now: () => number;
   private readonly log: (line: string) => void;
+  private readonly sessionEvents: RunEvents | undefined;
   private readonly active = new Map<string, ActiveRun>();
   private readonly submitted = new Map<string, string>();
+  private readonly runRuntimePolicies = new Map<string, RunRuntimePolicy>();
   private readonly lastLogAt = new Map<string, number>();
   private readonly hardStop = new AbortController();
   private started = false;
@@ -145,18 +222,9 @@ export class NodeScheduler {
     this.modelStepEnricher = options.modelStepEnricher;
     this.toolRuntimeFactory = options.toolRuntimeFactory;
     this.executeRun = options.executeRun ?? executeClaimedRun;
-    this.createSession =
-      options.createSession ??
-      (options.approvalPollMs !== undefined
-        ? (input) =>
-            createPiRunSession({
-              snapshot: input.snapshot,
-              bridge: input.bridge,
-              lease: input.lease,
-              workRoot: input.workRoot,
-              approvalPollMs: options.approvalPollMs,
-            })
-        : undefined);
+    this.createSession = options.createSession;
+    this.loopProvider = options.loopProvider;
+    this.approvalPollMs = options.approvalPollMs;
     this.pollIntervalMs = options.pollIntervalMs ?? 2000;
     this.claimRetryMs = options.claimRetryMs ?? 1000;
     this.maintenanceIntervalMs = options.maintenanceIntervalMs ?? 30_000;
@@ -165,12 +233,18 @@ export class NodeScheduler {
     this.drainGraceMs = options.drainGraceMs ?? 30_000;
     this.now = options.now ?? Date.now;
     this.log = options.log ?? (() => {});
+    this.sessionEvents = options.sessionEvents;
     this.releasePort = createControlReleasePort(this.platform);
     // E2: the first sweep runs immediately (zero delay) at startup.
     this.maintenance = startMaintenanceLoop(this.store.maintenance, {
       intervalMs: this.maintenanceIntervalMs,
       releaseControl: this.releasePort,
-      onReport: (report: MaintenanceReport) => this.logMaintenance(report),
+      onReport: (report: MaintenanceReport) => {
+        this.logMaintenance(report);
+        // Approval expiry reverts the projected active-run status; session
+        // cleanup removes rows. Both can change what open streams should show.
+        if (report.expiredApprovals > 0 || report.cleanedSessions > 0) this.notifyAllSessions();
+      },
       onError: (error: unknown) => this.log(`maintenance sweep failed: ${errorLabel(error)}`),
       now: () => new Date(this.now()),
     });
@@ -182,6 +256,24 @@ export class NodeScheduler {
 
   get activeRunIds(): string[] {
     return [...this.active.keys()];
+  }
+
+  /** Wake one session's stream readers (hint only; errors never affect work). */
+  private notifySessionChanged(sessionId: string): void {
+    if (sessionId === "") return;
+    try {
+      this.sessionEvents?.wake(sessionId);
+    } catch {
+      // Notifications are hints; durable state is always read from the store.
+    }
+  }
+
+  private notifyAllSessions(): void {
+    try {
+      this.sessionEvents?.wakeAll();
+    } catch {
+      // Notifications are hints; durable state is always read from the store.
+    }
   }
 
   /** Start (or restart after a wake) the dispatch loop. Maintenance already ran its first sweep in the constructor. */
@@ -392,6 +484,10 @@ export class NodeScheduler {
           platform: this.platform,
         });
       } catch (error) {
+        if (isAgentCoreError(error) && error.code === "skill_not_allowed") {
+          await this.failRejectedDispatchMessage(item, error);
+          return;
+        }
         this.logLimited(`snapshot build skipped message ${item.messageId}: ${errorLabel(error)}`, `snapshot:${item.messageId}`);
         return;
       }
@@ -427,10 +523,30 @@ export class NodeScheduler {
         isRecord(parsedJson["model"]) && typeof parsedJson["model"]["id"] === "string"
           ? (parsedJson["model"]["id"] as string)
           : "";
+      let runtimePolicy: RunRuntimePolicy;
+      try {
+        runtimePolicy = await resolveFrozenRuntimePolicy({
+          platform: this.platform,
+          ownerUserId: item.ownerUserId,
+          scope: { type: built.snapshot.scope.type, id: built.snapshot.scope.id },
+          skillIdsJson: message.skillIdsJson,
+          skillVersionsJson: message.skillVersionsJson,
+          getDelegation: async () => delegation.delegation,
+        });
+      } catch (error) {
+        if (isAgentCoreError(error) && error.code === "skill_not_allowed") {
+          await this.failRejectedDispatchMessage(item, error);
+          return;
+        }
+        this.logLimited(`runtime policy resolution skipped message ${item.messageId}: ${errorLabel(error)}`, `policy:${item.messageId}`);
+        return;
+      }
 
       if (mustClaim) {
         try {
           await this.store.sessions.claimQueuedMessage(item.ownerUserId, item.sessionId, item.messageId, item.queueRevision);
+          // Queue revision + message revision changed (claimed).
+          this.notifySessionChanged(item.sessionId);
         } catch (error) {
           if (isAgentStoreError(error)) {
             if (error.code === "owner_inactive") this.logLimited("dispatch skipped: owner is not active", `owner-inactive:${item.ownerUserId}`);
@@ -459,6 +575,9 @@ export class NodeScheduler {
         this.logLimited(`run start skipped: ${errorLabel(error)}`, `start-run:${item.messageId}`);
         return;
       }
+      this.setRunRuntimePolicy(runId, runtimePolicy);
+      // The active run binding is now durable on the queue.
+      this.notifySessionChanged(item.sessionId);
       this.wake(0);
     } catch (error) {
       this.logLimited(`dispatch failed: ${errorLabel(error)}`, `dispatch:${item.messageId}`);
@@ -487,11 +606,13 @@ export class NodeScheduler {
           ownerUserId: run.ownerUserId,
           runId: run.id,
           idempotencyKey: `agent.run:${run.id}`,
+          scope: { type: run.scopeType, id: run.scopeId },
           delegation: delegation.delegation,
         });
         if (
           response.run_id !== run.id ||
           response.owner_user_id !== run.ownerUserId ||
+          response.scope.type !== run.scopeType || response.scope.id !== run.scopeId ||
           typeof response.task_id !== "string" ||
           response.task_id.trim() === ""
         ) {
@@ -528,6 +649,11 @@ export class NodeScheduler {
       return "skip";
     }
 
+    if (claim.scope.type !== run.scopeType || claim.scope.id !== run.scopeId) {
+      this.logLimited(`claim scope does not match run ${run.id}`, `scope-mismatch:${run.id}`);
+      await this.releaseUnownedClaim(claim);
+      return "released";
+    }
     if (isTerminalRunStatus(run.status)) {
       // A claim for an already-terminal run is only released; it never executes.
       await this.releaseTerminalClaim(claim, run);
@@ -629,6 +755,8 @@ export class NodeScheduler {
       this.logLimited(`run ${claim.run_id} not started: status is ${fresh.status}`, `run-status:${claim.run_id}`);
       return "skip";
     }
+    // The run is durably running (or adopted already-running) before launch.
+    this.notifySessionChanged(fresh.sessionId);
     this.launch(fresh, claim, guard, registration.writeExpiresAt);
     return "launched";
   }
@@ -645,6 +773,7 @@ export class NodeScheduler {
   private launch(run: Run, claim: PlatformClaim, guard: LeaseGuard, writeExpiresAt: string): void {
     const stop = new AbortController();
     const stopSignal = AbortSignal.any([this.hardStop.signal, stop.signal]);
+    const cachedPolicy = this.runRuntimePolicies.get(run.id);
     const bridge = createRuntimeBridge({
       store: this.store,
       platform: this.platform,
@@ -658,10 +787,16 @@ export class NodeScheduler {
       ...(this.recoverySnapshot ? { snapshotProvider: this.recoverySnapshot } : {}),
       ...(this.modelStepEnricher ? { modelStepEnricher: this.modelStepEnricher } : {}),
       ...(this.toolRuntimeFactory ? { toolRuntimeFactory: this.toolRuntimeFactory } : {}),
+      ...(cachedPolicy?.maxReadCallsPerRun !== undefined
+        ? { maxReadCallsPerRun: cachedPolicy.maxReadCallsPerRun }
+        : {}),
+      ...(cachedPolicy?.skillVersions !== undefined ? { skillVersions: cachedPolicy.skillVersions } : {}),
       log: (line: string) => this.log(`run ${run.id} ${line}`),
       onStop: (reason: unknown) => {
         if (!stop.signal.aborted) stop.abort(reason);
       },
+      // toolBatch/toolAdvance/terminal/cancel wake Session SSE readers.
+      onSessionChanged: () => this.notifySessionChanged(run.sessionId),
     });
     const claimFrames: Claim = {
       run_id: run.id,
@@ -669,14 +804,62 @@ export class NodeScheduler {
       fence: claim.fence,
       lease_expires_at: writeExpiresAt,
     };
+    const resolveRuntimePolicy: ExecuteClaimedRunOptions["resolveRuntimePolicy"] =
+      cachedPolicy !== undefined
+        ? undefined
+        : async ({ snapshot, signal }) => {
+            try {
+              const resolved = await resolveFrozenRuntimePolicy({
+                platform: this.platform,
+                ownerUserId: run.ownerUserId,
+                scope: { type: snapshot.scope.type, id: snapshot.scope.id },
+                skillIdsJson: run.skillIdsJson,
+                skillVersionsJson: run.skillVersionsJson,
+                getDelegation: async () => {
+                  const delegation = await this.store.delegations.getValidSessionDelegation(run.ownerUserId, run.sessionId);
+                  if (!delegation || delegation.delegation === "") {
+                    const error = new BridgeError("forbidden", "user delegation is missing or expired", false);
+                    if (!stop.signal.aborted) stop.abort(error);
+                    throw error;
+                  }
+                  return delegation.delegation;
+                },
+                ...(signal ? { signal } : {}),
+              });
+              this.setRunRuntimePolicy(run.id, resolved);
+              return resolved;
+            } catch (error) {
+              if (error instanceof BridgeError) throw error;
+              if (isAgentCoreError(error)) {
+                throw new BridgeError(error.bridgeCode, error.message, error.retryable);
+              }
+              if (error instanceof PlatformError) {
+                const mapped = bridgeErrorFromPlatform(error, "recovery profile");
+                if (mapped.stop && !stop.signal.aborted) stop.abort(mapped.error);
+                throw mapped.error;
+              }
+              throw error;
+            }
+          };
     const options: ExecuteClaimedRunOptions = {
       bridge,
       claim: claimFrames,
       workRoot: this.workRoot,
       stopSignal,
       now: this.now,
+      ...(cachedPolicy?.systemPrompt !== undefined ? { systemPrompt: cachedPolicy.systemPrompt } : {}),
+      ...(cachedPolicy?.maxToolCallsPerStep !== undefined
+        ? { maxToolCallsPerStep: cachedPolicy.maxToolCallsPerStep }
+        : {}),
+      ...(cachedPolicy?.maxReadCallsPerRun !== undefined
+        ? { maxReadCallsPerRun: cachedPolicy.maxReadCallsPerRun }
+        : {}),
+      ...(cachedPolicy?.skillVersions !== undefined ? { skillVersions: cachedPolicy.skillVersions } : {}),
+      ...(resolveRuntimePolicy !== undefined ? { resolveRuntimePolicy } : {}),
       ...(this.leaseRenewMs !== undefined ? { renewEveryMs: this.leaseRenewMs } : {}),
       ...(this.createSession ? { createSession: this.createSession } : {}),
+      ...(this.loopProvider ? { loopProvider: this.loopProvider } : {}),
+      ...(this.approvalPollMs !== undefined ? { approvalPollMs: this.approvalPollMs } : {}),
       log: (event: string, detail?: Record<string, string | number | boolean | undefined>) => {
         const suffix =
           detail === undefined
@@ -696,6 +879,12 @@ export class NodeScheduler {
       })
       .finally(() => {
         this.active.delete(run.id);
+        // Always re-resolve policy on a later claim/takeover: the ceiling must
+        // reflect the current platform policy, not the value cached at launch.
+        this.runRuntimePolicies.delete(run.id);
+        // The execution promise has settled; wake readers once more so a
+        // terminal/release write done by an injected runner is observed.
+        this.notifySessionChanged(run.sessionId);
         if (!this.stopping) this.wake(0);
       });
     this.active.set(run.id, { runId: run.id, claim, guard, stop, promise });
@@ -707,6 +896,7 @@ export class NodeScheduler {
       await this.platform.controlRelease({
         workerId: this.workerId,
         runId: claim.run_id,
+        scope: claim.scope,
         leaseId: claim.lease_id,
         fence: claim.fence,
         status: "failed",
@@ -723,6 +913,7 @@ export class NodeScheduler {
    * release trace so maintenance keeps retrying). Never executes.
    */
   private async releaseTerminalClaim(claim: PlatformClaim, run: Run): Promise<void> {
+    this.runRuntimePolicies.delete(claim.run_id);
     const status: TerminalRunStatus = isTerminalRunStatus(run.status) ? run.status : "failed";
     const reason = run.control.releaseReason.trim() !== "" ? run.control.releaseReason : run.errorMessage.trim() !== "" ? run.errorMessage : status;
     let converged = false;
@@ -732,6 +923,7 @@ export class NodeScheduler {
       const response = await this.platform.controlRelease({
         workerId: this.workerId,
         runId: claim.run_id,
+        scope: claim.scope,
         leaseId: claim.lease_id,
         fence: claim.fence,
         status,
@@ -760,6 +952,7 @@ export class NodeScheduler {
     } catch (error) {
       this.logLimited(`terminal claim release for run ${claim.run_id} could not be recorded: ${errorLabel(error)}`, `release-record:${claim.run_id}`);
     }
+    this.notifySessionChanged(run.sessionId);
   }
 
   private logMaintenance(report: MaintenanceReport): void {
@@ -776,6 +969,45 @@ export class NodeScheduler {
     this.log(
       `maintenance cleaned=${report.cleanedSessions} releases_converged=${report.pendingReleasesConverged} releases_failed=${report.pendingReleasesFailed} releases_abandoned=${report.pendingReleasesAbandoned} approvals_expired=${report.expiredApprovals} errors=${report.errors.length}`,
     );
+  }
+
+  private async failRejectedDispatchMessage(item: DispatchableMessage, error: unknown): Promise<void> {
+    try {
+      const failed = await this.store.sessions.failDispatchMessage(
+        item.ownerUserId,
+        item.sessionId,
+        item.messageId,
+        item.queueRevision,
+      );
+      if (!failed) {
+        this.logLimited(
+          `skipped failing rejected message ${item.messageId}: queue state changed concurrently`,
+          `fail-msg-conflict:${item.messageId}`,
+        );
+      } else {
+        // The rejected message failed and the queue revision advanced.
+        this.notifySessionChanged(item.sessionId);
+      }
+    } catch (failErr) {
+      this.logLimited(
+        `failed to terminate rejected message ${item.messageId}: ${errorLabel(failErr)}`,
+        `fail-msg:${item.messageId}`,
+      );
+    }
+    this.logLimited(
+      `snapshot build rejected message ${item.messageId} (skill_not_allowed): ${errorLabel(error)}`,
+      `snapshot:${item.messageId}`,
+    );
+  }
+
+  private setRunRuntimePolicy(runId: string, policy: RunRuntimePolicy): void {
+    this.runRuntimePolicies.delete(runId);
+    while (this.runRuntimePolicies.size >= MAX_RUN_RUNTIME_POLICIES) {
+      const oldest = this.runRuntimePolicies.keys().next().value;
+      if (oldest === undefined) break;
+      this.runRuntimePolicies.delete(oldest);
+    }
+    this.runRuntimePolicies.set(runId, policy);
   }
 
   private logLimited(line: string, key: string, intervalMs = 30_000): void {

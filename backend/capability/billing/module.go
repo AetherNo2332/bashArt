@@ -353,6 +353,12 @@ func (m *Module) Order(ctx context.Context, orderID string) (api.Order, error) {
 // Settle charges measured usage against the order's recorded price snapshot.
 // It is the trusted in-process entry and writes no audit entry; AdminSettle is
 // the audited administrator entry.
+// PrepareRetry re-arms an intact hold for a task retry in place without ledger
+// movement.
+func (m *Module) PrepareRetry(ctx context.Context, req api.PrepareRetryRequest) (api.Order, error) {
+	return m.orders.PrepareRetry(ctx, req)
+}
+
 func (m *Module) Settle(ctx context.Context, req api.SettleRequest) (api.Order, error) {
 	return m.orders.Apply(ctx, order.Command{
 		Kind:                 "settle",

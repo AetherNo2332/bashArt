@@ -51,6 +51,8 @@ export interface ModelRequest {
   system?: string;
   tools?: string[];
   max_output_tokens?: number;
+  /** Canonical Pi thinking level; omitted when reasoning is off. */
+  reasoning?: string;
   messages: ModelMessage[];
 }
 
@@ -59,6 +61,30 @@ export interface Usage {
   output_tokens: number;
   cached_tokens?: number;
   cache_write_tokens?: number;
+}
+
+/** Model calls are either the conversation itself or Pi's compaction summary. */
+export type UsagePurpose = "chat" | "compaction";
+
+/**
+ * Per-purpose usage over all completed model steps of one run. `steps` counts
+ * calls (one compaction candidate may summarize more than once);
+ * `cache_countable_input_tokens` is the input of steps that actually reported
+ * `cached_tokens`, so a run whose provider omitted the cache counter has no
+ * valid cache-hit denominator instead of a zero/partial one.
+ */
+export interface UsageBucket {
+  steps: number;
+  input_tokens: number;
+  output_tokens: number;
+  cached_tokens?: number;
+  cache_write_tokens?: number;
+  cache_countable_input_tokens: number;
+}
+
+export interface UsageBreakdown {
+  chat: UsageBucket;
+  compaction: UsageBucket;
 }
 
 export interface ModelStepResult {
@@ -136,6 +162,8 @@ export interface Snapshot {
   history: Array<{ role: "user" | "assistant" | "tool"; content: string }>;
   tools: ToolSpec[];
   budget: { max_steps: number; max_cost_microcredits: number };
+  /** Canonical Pi thinking level frozen for this run; omitted means off. */
+  reasoning_level?: string;
   cancel_requested: boolean;
   recovery?: Recovery;
 }
@@ -161,6 +189,8 @@ export interface ToolResult {
   content?: Array<{ kind: string; text?: string; ref?: string }>;
   error?: { class: string; message: string; retryable?: boolean };
   cost?: Array<{ unit: string; amount: number; ledger: string }>;
+  /** Compact run-level call counter (e.g. "16/20") emitted only when quota is low or exhausted. */
+  calls?: string;
 }
 
 export interface ToolAdvanceResult {
