@@ -63,7 +63,6 @@ async function renderPane(): Promise<RenderedPane> {
     models: [],
     prompts: [],
     memory: [],
-    feedbacks: [],
     wallet: null,
     walletEntries: [],
     storageUsage: null,

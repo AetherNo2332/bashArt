@@ -946,6 +946,9 @@ test("dual-mode Pi contract: checkpoint + injected + pending tool recovery match
 });
 
 test("dual-mode Pi contract: threshold compaction is host-confirmed in both modes", async () => {
+  // The recovery ledger counts only the four messages, excluding Pi's
+  // model_change and thinking_level_change metadata. Indices are zero-based.
+  const lastReplacedMessageIndex = 3;
   const observations: Array<Record<string, unknown>> = [];
   for (const mode of dualModes()) {
     let modelCalls = 0;
@@ -1035,7 +1038,7 @@ test("dual-mode Pi contract: threshold compaction is host-confirmed in both mode
       replaces_through_index: number;
     };
     assert.equal(checkpoint.tokens_before, 22500);
-    assert.equal(checkpoint.replaces_through_index, 5);
+    assert.equal(checkpoint.replaces_through_index, lastReplacedMessageIndex);
     assert.ok(checkpoint.tokens_after > 0 && checkpoint.tokens_after < checkpoint.tokens_before);
     assert.ok(checkpoint.summary.length > 0);
     assert.equal(gate?.current?.id, "ck_new");
@@ -1066,7 +1069,7 @@ test("dual-mode Pi contract: threshold compaction is host-confirmed in both mode
       idShape: true,
       reason: "budget",
       tokensBefore: 22500,
-      replacesThroughIndex: 5,
+      replacesThroughIndex: lastReplacedMessageIndex,
       tokensShrunk: true,
       summaryPresent: true,
     },

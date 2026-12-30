@@ -79,6 +79,7 @@ beforeAll(async () => {
 
 const USER_DETAIL: AdminUserDetailView = {
   userId: 'u-1',
+  provider: 'linuxdo',
   username: 'alice',
   displayName: 'Alice',
   email: 'alice@example.com',
@@ -244,7 +245,7 @@ describe('UserDetailDrawer 分页签渲染', () => {
     const zh = await loadMessages()
     const view = await mount()
     try {
-      const storageTab = view.tabButton(zh['admin.config.user-storage.title'])
+      const storageTab = view.tabButton(zh['admin.users.detail.tab.storage'])
       expect(storageTab).toBeDefined()
       await view.click(storageTab)
       await _act(async () => undefined)

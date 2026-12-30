@@ -41,18 +41,19 @@ func wireBilling(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID 
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.billing.store", "billing store wiring failed", err)
 	}
 	module, err := billing.New(billingapi.Deps{
-		Ledger:     store,
-		Orders:     store,
-		Patrol:     store,
-		Backoff:    billingBackoff{kv: deps.KV, now: now},
-		Shop:       store,
-		Audit:      audit,
-		Now:        now,
-		NewID:      newID,
-		Thresholds: billingThresholds(policy, deps.Billing.Thresholds),
-		Facts:      facts,
-		ModelNames: deps.Billing.ModelNames,
-		CostSource: deps.Billing.CostSource,
+		Ledger:       store,
+		Orders:       store,
+		Patrol:       store,
+		Backoff:      billingBackoff{kv: deps.KV, now: now},
+		Shop:         store,
+		Audit:        audit,
+		Now:          now,
+		NewID:        newID,
+		CreditPolicy: &creditPolicyStore{policy: policy},
+		Thresholds:   billingThresholds(policy, deps.Billing.Thresholds),
+		Facts:        facts,
+		ModelNames:   deps.Billing.ModelNames,
+		CostSource:   deps.Billing.CostSource,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.billing", "billing module wiring failed", err)
@@ -63,6 +64,7 @@ func wireBilling(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID 
 		Orders:         module,
 		Admin:          module,
 		AdminAccounts:  module,
+		CreditPolicy:   module,
 		MetricsReader:  module,
 		OverviewReader: module,
 		UserID:         sessionUserID(auth),

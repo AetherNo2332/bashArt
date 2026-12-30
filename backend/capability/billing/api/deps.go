@@ -193,6 +193,7 @@ type CostSource interface {
 type CreditPolicyStore interface {
 	Load(ctx context.Context) (CreditPolicy, int64, error)
 	Save(ctx context.Context, actor string, policy CreditPolicy, expectedRevision int64) (int64, error)
+	Reset(ctx context.Context, actorID string, expectedRevision int64) (int64, error)
 }
 
 type Deps struct {
@@ -200,8 +201,8 @@ type Deps struct {
 	Orders       Orders
 	Patrol       Patrol
 	CreditPolicy CreditPolicyStore
-	Backoff Backoff
-	Shop    Shop
+	Backoff      Backoff
+	Shop         Shop
 
 	// CostSource resolves the channel / catalog upstream cost prices frozen at
 	// reserve. It may be nil: a nil port leaves every cost snapshot field

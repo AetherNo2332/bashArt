@@ -1,13 +1,15 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Menu } from 'lucide-react'
+import type { MessageKey } from '@/i18n'
 import { useT } from '@/i18n/react'
 import { EmptyState } from '@/shared/ui/empty-state'
 import { createUnavailableAdminPorts } from '../api/unavailable-ports'
 import { useAdminConfigData, type AdminConfigData } from '../hooks/use-admin-data'
 import { emptyLogQuery } from '../model/log-query'
-import { configById, type ResolvedRoute } from '../model/route'
+import { adminHomeRoute, configById, type ResolvedRoute } from '../model/route'
 import type { AdminPorts } from '../model/ports'
 import type { AdminConfig, AdminCurrentActor, AnalyticsLogQuery } from '../model/types'
-import { AdminTopBar } from './admin-top-bar'
+import { AdminSidebar } from './admin-sidebar'
 import { AppearancePane } from './appearance-pane'
 import { ConfigForm } from './config-form'
 import { ConfigList } from './config-list'
@@ -30,15 +32,11 @@ import { StorageResourcesPanel } from './storage-resources-panel'
 import { UserStoragePanel } from './user-storage-panel'
 import { SkillsAdminPanel } from './skills-admin-panel'
 import { SkillEditPanel } from './skill-edit-panel'
+import { CreditPolicyPanel } from './credit-policy-panel'
 import { SkillCurationPanel } from './skill-curation-panel'
 import { ChannelsWorkspace } from './channels/channels-workspace'
 import { LogicalModelsPane } from './logical-models/logical-models-pane'
 import { PaymentChannelsPane, PaymentProductsPane, PaymentSettingsPane } from './panes/payment-channels-pane'
-
-/**
- * 后台外壳：半透明顶栏（品牌 / 当前区域 / 搜索 / 分类下拉 / 更新日志 / 账户 / 返回工作台）
- * + 主区 PageFrame。业务分类与搜索从配置注册表派生；页面不再挂固定左侧栏或账户区。
- */
 
 function ConfigBody(props: {
   config: AdminConfig
@@ -72,6 +70,14 @@ function ConfigBody(props: {
     return <SkillCurationPanel ports={props.ports} initialTab={initialTab} />
   }
   if (props.config.id === 'logical-models') return <LogicalModelsPane ports={props.ports} />
+  if (props.config.id === 'credit-operations') {
+    return (
+      <div className="flex flex-col gap-4">
+        <CreditPolicyPanel ports={props.ports} />
+        <ConfigList config={props.config} data={props.data} ports={props.ports} onReload={props.onReload} />
+      </div>
+    )
+  }
   if (props.config.id === 'payment-channels') return <PaymentChannelsPane ports={props.ports} />
   if (props.config.id === 'payment-products') return <PaymentProductsPane ports={props.ports} />
   if (props.config.id === 'payment-settings') return <PaymentSettingsPane ports={props.ports} />
@@ -153,24 +159,36 @@ function ConfigBody(props: {
   if (props.config.id === 'appearance') {
     return <AppearancePane config={props.config} data={props.data} ports={props.ports} />
   }
-  if (props.config.kind === 'form') return <ConfigForm config={props.config} data={props.data} ports={props.ports} />
+  if (props.config.kind === 'form') {
+    return (
+      <ConfigForm
+        config={props.config}
+        data={props.data}
+        ports={props.ports}
+        onNavigate={props.onNavigate}
+      />
+    )
+  }
   if (props.config.id === 'users') return <UsersPane config={props.config} data={props.data} ports={props.ports} currentActor={props.currentActor} />
   return <ConfigList config={props.config} data={props.data} ports={props.ports} onReload={props.onReload} />
 }
 
 export function AdminShell(props: {
   route: ResolvedRoute
-  search?: string
   ports?: AdminPorts
   headerAccount?: ReactNode
   currentActor?: AdminCurrentActor
   onNavigate?: (to: string) => void
+  onOpenWorkspace?: () => void
+  onOpenSettings?: () => void
 }) {
   const t = useT()
   const resolvedPorts = props.ports ?? createUnavailableAdminPorts()
   const activeConfig = props.route.config ?? configById('overview')
+  const homeRoute = adminHomeRoute()
   // 调用日志筛选 / 分页是当前日志页的真实读轴查询：由外壳持有，传入取数 hook 与 LogsPane。
   const [logQuery, setLogQuery] = useState<AnalyticsLogQuery>(() => emptyLogQuery())
+  const [navOpen, setNavOpen] = useState(false)
   const data = useAdminConfigData(
     activeConfig,
     resolvedPorts,
@@ -178,12 +196,17 @@ export function AdminShell(props: {
   )
   const reload = () => data.reload?.()
 
+  // 路由切换后收起移动端抽屉；桌面端状态不受影响。
+  useEffect(() => {
+    setNavOpen(false)
+  }, [activeConfig?.id])
+
   const content: ReactNode = props.route.config ? (
     <PageFrame config={props.route.config}>
       <ConfigBody
         config={props.route.config}
         params={props.route.params}
-        search={props.search}
+        search={props.route.search}
         data={data}
         ports={resolvedPorts}
         onReload={reload}
@@ -198,15 +221,52 @@ export function AdminShell(props: {
   )
 
   return (
-    <div data-admin-shell className="flex h-full min-h-0 flex-col bg-app text-fg">
-      <AdminTopBar
+    <div data-admin-shell className="flex h-full min-h-0 overflow-hidden bg-app text-fg">
+      <AdminSidebar
         activeConfig={activeConfig ?? null}
         headerAccount={props.headerAccount}
+        open={navOpen}
+        onClose={() => setNavOpen(false)}
         onNavigate={props.onNavigate}
+        onOpenWorkspace={props.onOpenWorkspace}
+        onOpenSettings={props.onOpenSettings}
       />
-      <main className="min-h-0 flex-1 overflow-y-auto p-4">
-        <div className="mx-auto w-full max-w-[1600px]">{content}</div>
-      </main>
+
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line-subtle px-3 lg:hidden">
+          <button
+            type="button"
+            aria-label={t('admin.shell.openNav')}
+            aria-controls="admin-sidebar"
+            aria-expanded={navOpen}
+            onClick={() => setNavOpen(true)}
+            className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface hover:text-fg"
+          >
+            <Menu aria-hidden className="size-4.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => props.onNavigate?.(homeRoute)}
+            className="inline-flex items-center gap-1.5 text-ui font-semibold text-fg"
+          >
+            {t('app.brand.name')}
+          </button>
+          {activeConfig ? (
+            <>
+              <span className="text-faint">/</span>
+              <span className="min-w-0 truncate text-ui text-muted">
+                {t(activeConfig.titleKey as MessageKey)}
+              </span>
+            </>
+          ) : null}
+        </header>
+
+        <main data-admin-main className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto w-full max-w-[1500px] px-4 py-5 sm:px-6 sm:py-6 lg:px-9 lg:py-8">
+            {content}
+          </div>
+        </main>
+      </div>
     </div>
   )
 }

@@ -2089,7 +2089,10 @@ export function createAdminCapabilityPorts(
    * billing 写轴透传：由主 agent 注入 `createBillingAdminPorts(...)` 返回的
    * `billingPorts`（已含真实 `grantCredits` 与兑换码批次 / 单码停用）；未注入时保留 fallback 的诚实不可用实现。
    */
-  billingCreditWrite?: Pick<
+  billingCreditWrite?: Partial<
+    Pick<AdminPorts, 'getCreditPolicy' | 'saveCreditPolicy' | 'resetCreditPolicy'>
+  > &
+    Pick<
     AdminPorts,
     'grantCredits' | 'disableRedemptionBatch' | 'disableRedemptionCode'
   >,
@@ -3236,6 +3239,16 @@ export function createAdminCapabilityPorts(
       ? (userId: string, amountMicrocredits: number, memo?: string) =>
           billingCreditWrite.grantCredits(userId, amountMicrocredits, memo)
       : fallback.grantCredits,
+    getCreditPolicy: billingCreditWrite?.getCreditPolicy
+      ? () => billingCreditWrite.getCreditPolicy!()
+      : fallback.getCreditPolicy,
+    saveCreditPolicy: billingCreditWrite?.saveCreditPolicy
+      ? (policy, expectedRevision) =>
+          billingCreditWrite.saveCreditPolicy!(policy, expectedRevision)
+      : fallback.saveCreditPolicy,
+    resetCreditPolicy: billingCreditWrite?.resetCreditPolicy
+      ? (expectedRevision) => billingCreditWrite.resetCreditPolicy!(expectedRevision)
+      : fallback.resetCreditPolicy,
     // 成本/利润概览读轴透传：未注入沿用 fallback 的 null 回退，不造假零值。
     getOrderMetrics: billingMetrics
       ? (query) => billingMetrics.getOrderMetrics(query)

@@ -27,7 +27,7 @@ func wirePolicysettings(handle *sqldb.DB, now func() time.Time, newID func() (st
 	module, err := policysettings.New(policysettingsapi.Deps{
 		Values: store, Now: now, NewID: newID, Audit: audit, CredentialCodec: codec,
 		Reset: store,
-		Keys:  append(append(s2SettingSpecs(), affiliateSettingSpecs()...), capabilityPolicySettingSpecs()...),
+		Keys:  append(append(append(s2SettingSpecs(), affiliateSettingSpecs()...), creditPolicySettingSpecs()...), capabilityPolicySettingSpecs()...),
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.policysettings", "settings module wiring failed", err)

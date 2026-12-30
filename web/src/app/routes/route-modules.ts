@@ -471,7 +471,7 @@ function useAgentProductionPorts(deps: AgentProductionDeps, accountScope: string
         },
         async resolve(resourceId: string, signal?: AbortSignal) {
           const resolved = await assetsRuntime.appAssetsAdapter.resolve(resourceId, 'file', signal)
-          return resolved.URL
+          return resolved.url
         },
       }
       return capabilityPorts.createAgentCapabilityPorts(runtime.appAgentAdapter, {

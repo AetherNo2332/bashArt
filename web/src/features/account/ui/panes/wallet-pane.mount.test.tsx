@@ -54,7 +54,6 @@ async function renderPane(ports: AccountPorts): Promise<RenderedPane> {
     models: [],
     prompts: [],
     memory: [],
-    feedbacks: [],
     wallet: null,
     walletEntries: [],
     storageUsage: null,

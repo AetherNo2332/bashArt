@@ -81,7 +81,6 @@ async function renderPane(overrides: Partial<AccountPorts> = {}) {
     models: [],
     prompts: [],
     memory: [],
-    feedbacks: [],
     wallet: null,
     walletEntries: [],
     storageUsage: null,

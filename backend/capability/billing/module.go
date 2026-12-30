@@ -12,6 +12,7 @@ import (
 	"bashart/backend/capability/billing/admin"
 	"bashart/backend/capability/billing/api"
 	"bashart/backend/capability/billing/order"
+	"bashart/backend/capability/billing/policy"
 	"bashart/backend/capability/billing/pricing"
 	"bashart/backend/capability/billing/records"
 	"bashart/backend/capability/billing/refund"
@@ -29,6 +30,7 @@ import (
 // capability/affiliate.
 type Module struct {
 	pricing *pricing.T
+	policy  *policy.T
 	wallet  *wallet.T
 	orders  *order.T
 	// orderStore is the order read seam (api.Orders.Get / ListOrders): the read
@@ -52,6 +54,7 @@ type Module struct {
 var (
 	_ api.BillingAdminRead           = (*Module)(nil)
 	_ api.AdminAccountsReader        = (*Module)(nil)
+	_ api.CreditPolicyManager        = (*Module)(nil)
 	_ api.AdminOrderMetricsReader    = (*Module)(nil)
 	_ api.BillingAdminOverviewReader = (*Module)(nil)
 	_ api.RecoveryDecision           = (*Module)(nil)
@@ -64,6 +67,10 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, err
 	}
 	pricingT, err := pricing.New(pricing.Deps{})
+	if err != nil {
+		return nil, err
+	}
+	policyT, err := policy.New(policy.Deps{Store: deps.CreditPolicy})
 	if err != nil {
 		return nil, err
 	}
@@ -116,6 +123,7 @@ func New(deps api.Deps) (*Module, error) {
 	}
 	return &Module{
 		pricing:    pricingT,
+		policy:     policyT,
 		wallet:     walletT,
 		orders:     orderT,
 		orderStore: deps.Orders,
@@ -1189,4 +1197,29 @@ func (m *Module) AdminResolveBatch(ctx context.Context, actorUserID string, item
 		result.Outcomes = append(result.Outcomes, outcome)
 	}
 	return result, nil
+}
+
+// CreditPolicy reads the current credit policy document and its revision.
+func (m *Module) CreditPolicy(ctx context.Context) (api.CreditPolicy, int64, error) {
+	return m.policy.CreditPolicy(ctx)
+}
+
+// SaveCreditPolicy validates, normalizes and persists one credit policy
+// document under CAS. The persistence port (backed by policysettings) owns
+// CAS and audit persistence.
+func (m *Module) SaveCreditPolicy(ctx context.Context, actorUserID string, p api.CreditPolicy, expectedRevision int64) (int64, error) {
+	actor, err := adminActor(actorUserID, "save credit policy")
+	if err != nil {
+		return 0, err
+	}
+	return m.policy.SaveCreditPolicy(ctx, actor, p, expectedRevision)
+}
+
+// ResetCreditPolicy restores the built-in default credit policy under CAS.
+func (m *Module) ResetCreditPolicy(ctx context.Context, actorUserID string, expectedRevision int64) (int64, error) {
+	actor, err := adminActor(actorUserID, "reset credit policy")
+	if err != nil {
+		return 0, err
+	}
+	return m.policy.ResetCreditPolicy(ctx, actor, expectedRevision)
 }

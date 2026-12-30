@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
+import { formatStorageDateTime } from '../../model/format'
 import type { AccountPorts } from '../../model/ports'
 import type { AccountData } from '../../hooks/use-account-data'
 
@@ -41,7 +42,6 @@ function baseData(overrides: Partial<AccountData>): AccountData {
     models: [],
     prompts: [],
     memory: [],
-    feedbacks: [],
     wallet: null,
     walletEntries: [],
     storageUsage: null,
@@ -145,7 +145,8 @@ describe('存储面板用量派生渲染', () => {
     expect(bar?.getAttribute('aria-valuenow')).toBe('25')
     // 已购 1024+512=1.5 KB；剩余 2048−512=1.5 KB；最早到期 2027-01-10。
     expect(text).toContain('1.5 KB')
-    expect(text).toContain('2027/01/10')
+    const earliest = formatStorageDateTime('2027-01-10T00:00:00Z')
+    expect(text).toContain(zh['account.storage.nextExpiresAt'] + earliest)
   })
 
   test('无额度行：已购为 0、到期落空态，进度条按未知配额展示', async () => {

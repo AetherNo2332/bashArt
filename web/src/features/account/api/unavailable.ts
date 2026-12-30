@@ -45,11 +45,8 @@ export function createUnavailableAccountPorts(): AccountPorts {
       async getAgentMemory() {
         return []
       },
-      async listFeedbacks() {
-        return { ok: false, kind: 'unavailable', message: '' }
-      },
-      async submitFeedback() {
-        return { ok: false, kind: 'unavailable', message: '' }
+      async getFeedbacks() {
+        return []
       },
       async submitFeedback() {
         return { ok: false, kind: 'unavailable', message: '' }

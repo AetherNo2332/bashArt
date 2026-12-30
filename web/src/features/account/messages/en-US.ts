@@ -281,6 +281,10 @@ const messages = {
   'account.ark.manage': 'Manage groups',
   'account.ark.unavailable': 'The Ark admin configuration surface is not wired yet. Management actions are unavailable.',
 
+  'account.feedback.loading': 'Loading feedback…',
+  'account.feedback.loadFailed': 'Failed to load feedback',
+  'account.feedback.retry': 'Retry',
+  'account.feedback.all': 'All',
   'account.feedback.title': 'Feedback',
   'account.feedback.description': 'Feedback you submitted and its progress',
   'account.feedback.submit': 'Submit feedback',

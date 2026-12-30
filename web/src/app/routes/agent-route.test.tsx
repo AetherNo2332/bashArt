@@ -1,3 +1,4 @@
+import { EMPTY_APPEARANCE_UPDATES } from '@/capabilities/policysettings'
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
 import type { IdentityProfile } from '@/capabilities/identity'
@@ -217,6 +218,7 @@ const DEFAULT_APPEARANCE: PublicAppearance = {
   icpEnabled: false,
   icpNumber: '',
   purchaseLink: '',
+  updates: { ...EMPTY_APPEARANCE_UPDATES, releases: [] },
 }
 
 const DEFAULT_FEATURES: FeaturesProjection = {

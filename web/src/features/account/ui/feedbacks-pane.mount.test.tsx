@@ -1,8 +1,8 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
 import { createUnavailableAccountPorts } from '../api/unavailable'
-import type { AccountPorts, FeedbackListResult, FeedbackSubmitResult } from '../model/ports'
-import type { FeedbackDraft, FeedbackItem, FeedbackStatus } from '../model/types'
+import type { AccountPorts } from '../model/ports'
+import type { AccountFeedbackDraft, FeedbackItem } from '../model/types'
 import { formatRecordTime } from '../model/format'
 import zh from '../messages/zh-CN'
 import en from '../messages/en-US'
@@ -33,36 +33,38 @@ scope.IS_REACT_ACT_ENVIRONMENT = true
 const SAMPLE_ITEMS: FeedbackItem[] = [
   {
     id: 'fb-1',
-    category: 'bug',
+    contact: '',
+    attachmentIds: [],
+    kind: 'bug',
     title: 'Export freezes on large canvas',
     content: 'Clicking export stalls at 90%.',
     status: 'processing',
     reply: 'Reproduced and working on a fix.',
     repliedAt: Date.parse('2026-12-22T10:30:00Z'),
     createdAt: Date.parse('2026-12-22T09:00:00Z'),
-    updatedAt: Date.parse('2026-12-22T10:30:00Z'),
   },
   {
     id: 'fb-2',
-    category: 'feature',
+    contact: '',
+    attachmentIds: [],
+    kind: 'feature',
     title: 'Batch rename nodes',
     content: 'Please allow renaming selected nodes together.',
     status: 'resolved',
     reply: '',
-    repliedAt: null,
+    repliedAt: 0,
     createdAt: Date.parse('2026-12-21T08:00:00Z'),
-    updatedAt: Date.parse('2026-12-21T12:00:00Z'),
   },
 ]
 
 function makePorts(overrides: {
-  listFeedbacks?: AccountPorts['listFeedbacks']
+  getFeedbacks?: AccountPorts['getFeedbacks']
   submitFeedback?: AccountPorts['submitFeedback']
 }): AccountPorts {
   const base = createUnavailableAccountPorts()
   return {
     ...base,
-    listFeedbacks: overrides.listFeedbacks ?? base.listFeedbacks,
+    getFeedbacks: overrides.getFeedbacks ?? base.getFeedbacks,
     submitFeedback: overrides.submitFeedback ?? base.submitFeedback,
   }
 }
@@ -103,30 +105,11 @@ describe('FeedbacksPane 反馈提交与自助列表', () => {
     const { MemoryRouter } = await import('react-router-dom')
     const { SettingsPage } = await import('./settings-page')
 
-    const seenQueries: Array<{ page?: number; pageSize?: number; status?: FeedbackStatus }> = []
-    let resolveList!: (value: FeedbackListResult) => void
-    let callCount = 0
-
+    let resolveList!: (value: FeedbackItem[]) => void
     const ports = makePorts({
-      listFeedbacks(query) {
-        seenQueries.push(query ?? {})
-        callCount += 1
-        if (callCount === 1) {
-          return new Promise<FeedbackListResult>((resolve) => {
-            resolveList = resolve
-          })
-        }
-        const filtered = query?.status
-          ? SAMPLE_ITEMS.filter((item) => item.status === query.status)
-          : SAMPLE_ITEMS
-        return Promise.resolve({
-          ok: true,
-          items: filtered,
-          total: filtered.length,
-          page: 1,
-          pageSize: 50,
-        })
-      },
+      getFeedbacks: () => new Promise<FeedbackItem[]>((resolve) => {
+        resolveList = resolve
+      }),
     })
 
     const host = win.document.createElement('div')
@@ -147,18 +130,12 @@ describe('FeedbacksPane 反馈提交与自助列表', () => {
     expect(host.textContent).toContain(zh['account.feedback.loading'])
 
     await act(async () => {
-      resolveList({
-        ok: true,
-        items: SAMPLE_ITEMS,
-        total: SAMPLE_ITEMS.length,
-        page: 1,
-        pageSize: 50,
-      })
+      resolveList(SAMPLE_ITEMS)
     })
 
     expect(host.textContent).toContain('Export freezes on large canvas')
     expect(host.textContent).toContain(zh['account.feedback.status.processing'])
-    expect(host.textContent).toContain(zh['account.feedback.adminReply'])
+    expect(host.textContent).toContain(zh['account.feedback.reply'])
     expect(host.textContent).toContain('Reproduced and working on a fix.')
     expect(host.textContent).toContain(formatRecordTime(SAMPLE_ITEMS[0]!.createdAt))
     expect(host.textContent).toContain(zh['account.feedback.status.resolved'])
@@ -172,7 +149,6 @@ describe('FeedbacksPane 反馈提交与自助列表', () => {
       resolvedButton?.click()
     })
 
-    expect(seenQueries[seenQueries.length - 1]?.status).toBe('resolved')
     expect(host.textContent).toContain('Batch rename nodes')
     expect(host.textContent).not.toContain('Export freezes on large canvas')
 
@@ -188,8 +164,8 @@ describe('FeedbacksPane 反馈提交与自助列表', () => {
     const { SettingsPage } = await import('./settings-page')
 
     const ports = makePorts({
-      async listFeedbacks() {
-        return { ok: true, items: [], total: 0, page: 1, pageSize: 50 }
+      async getFeedbacks() {
+        return []
       },
     })
 
@@ -225,12 +201,12 @@ describe('FeedbacksPane 反馈提交与自助列表', () => {
 
     let attempt = 0
     const ports = makePorts({
-      async listFeedbacks() {
+      async getFeedbacks() {
         attempt += 1
         if (attempt === 1) {
-          return { ok: false, kind: 'network', message: 'connection reset' }
+          throw new Error('connection reset')
         }
-        return { ok: true, items: [SAMPLE_ITEMS[0]!], total: 1, page: 1, pageSize: 50 }
+        return [SAMPLE_ITEMS[0]!]
       },
     })
 
@@ -249,7 +225,7 @@ describe('FeedbacksPane 反馈提交与自助列表', () => {
       )
     })
 
-    expect(host.textContent).toContain(zh['account.feedback.error.network'])
+    expect(host.textContent).toContain(zh['account.feedback.loadFailed'])
     expect(host.textContent).toContain('connection reset')
     expect(host.textContent).not.toContain(zh['account.feedback.empty'])
 
@@ -277,27 +253,28 @@ describe('FeedbacksPane 反馈提交与自助列表', () => {
     const { SettingsPage } = await import('./settings-page')
 
     const items: FeedbackItem[] = []
-    const submitted: FeedbackDraft[] = []
+    const submitted: AccountFeedbackDraft[] = []
 
     const ports = makePorts({
-      async listFeedbacks() {
-        return { ok: true, items: [...items], total: items.length, page: 1, pageSize: 50 }
+      async getFeedbacks() {
+        return [...items]
       },
-      async submitFeedback(draft): Promise<FeedbackSubmitResult> {
+      async submitFeedback(draft) {
         submitted.push(draft)
         const created: FeedbackItem = {
           id: 'fb-new',
-          category: draft.category,
+          contact: '',
+          attachmentIds: [],
+          kind: draft.kind,
           title: draft.title,
           content: draft.content,
           status: 'pending',
           reply: '',
-          repliedAt: null,
+          repliedAt: 0,
           createdAt: Date.parse('2026-12-23T01:00:00Z'),
-          updatedAt: Date.parse('2026-12-23T01:00:00Z'),
         }
         items.unshift(created)
-        return { ok: true, item: created }
+        return { ok: true }
       },
     })
 
@@ -323,12 +300,11 @@ describe('FeedbacksPane 反馈提交与自助列表', () => {
       form.dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }) as unknown as Event)
     })
     expect(submitted.length).toBe(0)
-    expect(host.textContent).toContain(zh['account.feedback.validation.titleEmpty'])
-    expect(host.textContent).toContain(zh['account.feedback.validation.contentEmpty'])
+    expect(host.textContent).toContain(zh['account.feedback.error.title.empty'])
 
-    const titleInput = host.querySelector('#account-feedback-title') as unknown as HTMLInputElement
+    const titleInput = host.querySelector('#feedback-title') as unknown as HTMLInputElement
     const contentInput = host.querySelector(
-      '#account-feedback-content',
+      '#feedback-content',
     ) as unknown as HTMLTextAreaElement
 
     await act(async () => {
@@ -342,7 +318,9 @@ describe('FeedbacksPane 反馈提交与自助列表', () => {
 
     expect(submitted).toEqual([
       {
-        category: 'bug',
+        contact: '',
+        attachmentIds: [],
+        kind: 'bug',
         title: 'Canvas zoom jitter',
         content: 'Happens on trackpad pinch.',
       },
@@ -365,8 +343,8 @@ describe('FeedbacksPane 反馈提交与自助列表', () => {
     const { SettingsPage } = await import('./settings-page')
 
     const ports = makePorts({
-      async listFeedbacks() {
-        return { ok: true, items: [], total: 0, page: 1, pageSize: 50 }
+      async getFeedbacks() {
+        return []
       },
       async submitFeedback() {
         return { ok: false, kind: 'unavailable', message: 'feedback backend down' }
@@ -388,9 +366,9 @@ describe('FeedbacksPane 反馈提交与自助列表', () => {
       )
     })
 
-    const titleInput = host.querySelector('#account-feedback-title') as unknown as HTMLInputElement
+    const titleInput = host.querySelector('#feedback-title') as unknown as HTMLInputElement
     const contentInput = host.querySelector(
-      '#account-feedback-content',
+      '#feedback-content',
     ) as unknown as HTMLTextAreaElement
     const form = host.querySelector('form') as unknown as HTMLFormElement
 
@@ -403,7 +381,6 @@ describe('FeedbacksPane 反馈提交与自助列表', () => {
       form.dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }) as unknown as Event)
     })
 
-    expect(host.textContent).toContain(zh['account.feedback.error.unavailable'])
     expect(host.textContent).toContain('feedback backend down')
     expect(host.textContent).not.toContain(zh['account.feedback.submitSuccess'])
     expect(titleInput.value).toBe('Billing discrepancy')

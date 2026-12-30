@@ -54,7 +54,7 @@ func TestPrepareRetryAllowedStatesAndRollback(t *testing.T) {
 
 	reserved, err := facade.Apply(ctx, Command{
 		Kind: "reserve", UserID: "u1", Capability: "text", IdempotencyKey: "rk-1",
-		Microcredits: bigOf(300), OutputTokenPriceMicrocredits: bigOf(1),
+		Microcredits: 300, OutputTokenPriceMicrocredits: 1,
 	})
 	if err != nil {
 		t.Fatalf("reserve: %v", err)
@@ -120,7 +120,7 @@ func TestPrepareRetryRefusesTerminalAndUncertainStates(t *testing.T) {
 			setup: func(t *testing.T, facade *T, _ *fake) api.Order {
 				o, err := facade.Apply(context.Background(), Command{
 					Kind: "reserve", UserID: "u1", Capability: "text", IdempotencyKey: "k-settled",
-					Microcredits: bigOf(200), OutputTokenPriceMicrocredits: bigOf(1),
+					Microcredits: 200, OutputTokenPriceMicrocredits: 1,
 				})
 				if err != nil {
 					t.Fatalf("reserve: %v", err)
@@ -137,7 +137,7 @@ func TestPrepareRetryRefusesTerminalAndUncertainStates(t *testing.T) {
 			setup: func(t *testing.T, facade *T, _ *fake) api.Order {
 				o, err := facade.Apply(context.Background(), Command{
 					Kind: "reserve", UserID: "u1", Capability: "text", IdempotencyKey: "k-uncertain",
-					Microcredits: bigOf(200), OutputTokenPriceMicrocredits: bigOf(1),
+					Microcredits: 200, OutputTokenPriceMicrocredits: 1,
 				})
 				if err != nil {
 					t.Fatalf("reserve: %v", err)
@@ -154,12 +154,12 @@ func TestPrepareRetryRefusesTerminalAndUncertainStates(t *testing.T) {
 			setup: func(t *testing.T, facade *T, _ *fake) api.Order {
 				o, err := facade.Apply(context.Background(), Command{
 					Kind: "reserve", UserID: "u1", Capability: "text", IdempotencyKey: "k-refunded",
-					Microcredits: bigOf(200), OutputTokenPriceMicrocredits: bigOf(1),
+					Microcredits: 200, OutputTokenPriceMicrocredits: 1,
 				})
 				if err != nil {
 					t.Fatalf("reserve: %v", err)
 				}
-				o, err = facade.Refund(context.Background(), o.ID, bigOf(200), "admin-1", "fail", "ref-k")
+				o, err = facade.Refund(context.Background(), o.ID, 200, "admin-1", "fail", "ref-k")
 				if err != nil {
 					t.Fatalf("refund: %v", err)
 				}
@@ -221,7 +221,7 @@ func TestPrepareRetryHandlesConcurrentStatusChange(t *testing.T) {
 		}
 		ord, err := facade.Apply(ctx, Command{
 			Kind: "reserve", UserID: "u1", Capability: "text", IdempotencyKey: "k-race-run",
-			Microcredits: bigOf(200), OutputTokenPriceMicrocredits: bigOf(1),
+			Microcredits: 200, OutputTokenPriceMicrocredits: 1,
 		})
 		if err != nil {
 			t.Fatalf("reserve: %v", err)
@@ -260,7 +260,7 @@ func TestPrepareRetryHandlesConcurrentStatusChange(t *testing.T) {
 		}
 		ord, err := facade.Apply(ctx, Command{
 			Kind: "reserve", UserID: "u1", Capability: "text", IdempotencyKey: "k-race-ref",
-			Microcredits: bigOf(200), OutputTokenPriceMicrocredits: bigOf(1),
+			Microcredits: 200, OutputTokenPriceMicrocredits: 1,
 		})
 		if err != nil {
 			t.Fatalf("reserve: %v", err)

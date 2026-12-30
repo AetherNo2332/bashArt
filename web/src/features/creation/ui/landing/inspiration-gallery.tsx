@@ -226,7 +226,7 @@ export function InspirationGallery({
           {SKELETON_ITEMS.map((index) => (
             <div
               key={index}
-              ref={measureCard}
+              ref={measureInspirationCardSpan}
               aria-hidden="true"
               className="[grid-row-end:span_100] flex flex-col overflow-hidden rounded-2xl border border-line bg-surface"
             >

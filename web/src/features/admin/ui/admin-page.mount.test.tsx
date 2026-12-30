@@ -533,7 +533,8 @@ describe('admin 页面外壳（未接入回退）', () => {
         expectedRevision?: number | Record<string, number>,
       ) => {
         saves.push({ scope, draft: { ...draft }, expectedRevision })
-        return { ok: true as const, key: scope, revision: 12 }
+        Object.assign(legacyRow, draft, { revision: legacyRow.revision + 1 })
+        return { ok: true as const, key: scope, revision: legacyRow.revision }
       },
     }
 
@@ -602,13 +603,15 @@ describe('admin 页面外壳（未接入回退）', () => {
       expect(text).not.toContain(zh['admin.error.invalid'])
       expect(text).not.toContain(zh['admin.error.range'])
 
-      // 直接保存旧 7 字段行：max_read_calls_per_run 不下发（不写 0），由后端回落默认 20。
+      // 修改旧 7 字段行已有字段后保存：max_read_calls_per_run 不下发（不写 0），由后端回落默认 20。
+      expect(saveButton()?.disabled).toBe(true)
+      await setInput(numberInputs()[0]!, '13')
       await clickSave()
       expect(saves).toHaveLength(1)
       expect(saves[0]?.scope).toBe('agent.policy')
       expect(saves[0]?.expectedRevision).toBe(11)
       expect(saves[0]?.draft).toEqual({
-        max_steps_per_turn: 12,
+        max_steps_per_turn: 13,
         max_tool_calls_per_step: 8,
         max_queue_per_session: 10,
         max_queue_per_user: 20,
@@ -631,9 +634,9 @@ describe('admin 页面外壳（未接入回退）', () => {
       await clickSave()
       expect(saves).toHaveLength(2)
       expect(saves[1]?.scope).toBe('agent.policy')
-      expect(saves[1]?.expectedRevision).toBe(11)
+      expect(saves[1]?.expectedRevision).toBe(12)
       expect(saves[1]?.draft).toEqual({
-        max_steps_per_turn: 12,
+        max_steps_per_turn: 13,
         max_tool_calls_per_step: 8,
         max_queue_per_session: 10,
         max_queue_per_user: 20,

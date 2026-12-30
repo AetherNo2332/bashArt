@@ -281,6 +281,10 @@ const messages = {
   'account.ark.manage': '管理认证组',
   'account.ark.unavailable': '方舟认证配置面尚未接入，管理操作暂不可用。',
 
+  'account.feedback.loading': '加载反馈中…',
+  'account.feedback.loadFailed': '反馈加载失败',
+  'account.feedback.retry': '重试',
+  'account.feedback.all': '全部',
   'account.feedback.title': '反馈',
   'account.feedback.description': '我提交过的反馈与处理进展',
   'account.feedback.submit': '提交反馈',

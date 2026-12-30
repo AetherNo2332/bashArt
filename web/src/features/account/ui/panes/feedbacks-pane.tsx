@@ -17,7 +17,8 @@ import {
   validateFeedbackDraft,
   type FeedbackDraftErrors,
 } from '../../model/validation'
-import type { FeedbackItem, FeedbackStatus } from '../../model/types'
+import { useFeedbacks } from '../../hooks/use-feedbacks'
+import type { FeedbackStatus } from '../../model/types'
 import { SettingsCard } from '../controls/settings-card'
 import type { PaneProps } from './shared'
 
@@ -72,7 +73,7 @@ const EMPTY_FORM: FeedbackForm = { title: '', kind: FEEDBACK_KINDS[0], content: 
  * 反馈面板：提交表单（标题 / 类型 / 描述 / 联系方式 / 附件上传）+ 本人反馈列表。
  * 附件只存资源 id；上传经 assets 摄入链路，类型白名单与存在性 / 归属以后端门禁为准。
  */
-export function FeedbacksPane({ ports, data }: PaneProps) {
+export function FeedbacksPane({ ports }: PaneProps) {
   const t = useT()
   const kindOptions = FEEDBACK_KINDS.map((kind) => ({
     value: kind,
@@ -85,20 +86,11 @@ export function FeedbacksPane({ ports, data }: PaneProps) {
   const [errors, setErrors] = useState<FeedbackDraftErrors>({})
   const [submitting, setSubmitting] = useState(false)
   const [notice, setNotice] = useState<{ tone: 'info' | 'danger'; text: string } | null>(null)
-  const [items, setItems] = useState<FeedbackItem[]>(data.feedbacks)
+  const { items, filter, setFilter, loading, error, refresh } = useFeedbacks(ports)
 
   const patch = <K extends keyof FeedbackForm>(key: K, value: FeedbackForm[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }))
     setErrors((prev) => ({ ...prev, [key]: undefined }))
-  }
-
-  const refresh = async () => {
-    try {
-      const next = await ports.getFeedbacks()
-      setItems(next)
-    } catch {
-      // 回退空态：保留既有列表，不伪造成功。
-    }
   }
 
   const addAttachment = async (file: File) => {
@@ -133,10 +125,10 @@ export function FeedbacksPane({ ports, data }: PaneProps) {
 
   const submit = async () => {
     const draft = {
-      title: form.title,
+      title: form.title.trim(),
       kind: form.kind,
-      content: form.content,
-      contact: form.contact,
+      content: form.content.trim(),
+      contact: form.contact.trim(),
       attachmentIds,
     }
     const nextErrors = validateFeedbackDraft(draft)
@@ -151,7 +143,8 @@ export function FeedbacksPane({ ports, data }: PaneProps) {
       setForm(EMPTY_FORM)
       setAttachmentIds([])
       setNotice({ tone: 'info', text: t('account.feedback.submitSuccess') })
-      void refresh()
+      setFilter('all')
+      refresh()
     } else {
       setNotice({ tone: 'danger', text: result.message || t('account.feedback.submitFailed') })
     }
@@ -166,7 +159,7 @@ export function FeedbacksPane({ ports, data }: PaneProps) {
 
   return (
     <SettingsCard title={t('account.feedback.title')} description={t('account.feedback.description')}>
-      <div className="flex flex-col gap-3">
+      <form className="flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); void submit() }}>
         <FieldRow label={t('account.feedback.form.title')} htmlFor="feedback-title">
           <Input
             id="feedback-title"
@@ -229,6 +222,7 @@ export function FeedbacksPane({ ports, data }: PaneProps) {
                 onChange={onPickFiles}
               />
               <Button
+                type="button"
                 variant="subtle"
                 size="sm"
                 disabled={attachmentBusy || attachmentIds.length >= FEEDBACK_ATTACHMENT_MAX}
@@ -266,13 +260,33 @@ export function FeedbacksPane({ ports, data }: PaneProps) {
         ) : null}
 
         <div className="flex items-center justify-end gap-2">
-          <Button variant="outline" size="sm" disabled={submitting} onClick={() => void submit()}>
+          <Button variant="outline" size="sm" type="submit" disabled={submitting || attachmentBusy}>
             {t('account.feedback.submit')}
           </Button>
         </div>
-      </div>
+      </form>
 
-      {items.length === 0 ? (
+      <div className="flex flex-wrap gap-2">
+        {(['all', 'pending', 'processing', 'resolved', 'closed'] as const).map((status) => (
+          <Button
+            key={status}
+            size="sm"
+            variant={filter === status ? 'outline' : 'subtle'}
+            aria-pressed={filter === status}
+            onClick={() => setFilter(status)}
+          >
+            {t(status === 'all' ? 'account.feedback.all' : STATUS_KEY[status])}
+          </Button>
+        ))}
+      </div>
+      {loading ? (
+        <p role="status">{t('account.feedback.loading')}</p>
+      ) : error !== null ? (
+        <Notice tone="danger">
+          {t('account.feedback.loadFailed')} {error}
+          <Button size="sm" variant="subtle" onClick={refresh}>{t('account.feedback.retry')}</Button>
+        </Notice>
+      ) : items.length === 0 ? (
         <EmptyState title={t('account.feedback.empty')} description={t('account.feedback.emptyHint')} />
       ) : (
         <ul className="flex flex-col gap-2">
@@ -289,6 +303,7 @@ export function FeedbacksPane({ ports, data }: PaneProps) {
                 <span className="min-w-0 flex-1 truncate text-ui text-fg">{item.title}</span>
                 <span className="shrink-0 text-caption text-muted">{formatRecordTime(item.createdAt)}</span>
               </div>
+              {item.content ? <p className="whitespace-pre-wrap break-words text-ui">{item.content}</p> : null}
               {item.reply ? (
                 <p className="text-caption text-muted">
                   <span className="text-fg">{t('account.feedback.reply')}：</span>

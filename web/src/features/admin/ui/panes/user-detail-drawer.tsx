@@ -5,7 +5,6 @@ import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
 import { cn } from '@/shared/ui/cn'
 import { Notice } from '@/shared/ui/notice'
-import { UserStoragePanel } from '../user-storage-panel'
 import type { AdminPorts } from '../../model/ports'
 import type { AdminCurrentActor, AdminUserDetailView } from '../../model/types'
 import { isSelfTarget } from '../../model/user-form-guards'
@@ -21,7 +20,6 @@ import { UserStoragePanel } from '../user-storage-panel'
 type DetailTab =
   | 'overview'
   | 'promoter'
-  | 'storage'
   | 'creditLedger'
   | 'tasks'
   | 'storage'
@@ -31,7 +29,6 @@ type DetailTab =
 const TABS: ReadonlyArray<{ id: DetailTab; labelKey: MessageKey }> = [
   { id: 'overview', labelKey: 'admin.users.detail.tab.overview' },
   { id: 'promoter', labelKey: 'admin.users.detail.tab.promoter' },
-  { id: 'storage', labelKey: 'admin.config.user-storage.title' },
   { id: 'creditLedger', labelKey: 'admin.users.detail.tab.creditLedger' },
   { id: 'tasks', labelKey: 'admin.users.detail.tab.tasks' },
   { id: 'storage', labelKey: 'admin.users.detail.tab.storage' },
@@ -251,12 +248,11 @@ export function UserDetailDrawer(props: {
                   <span className="text-caption text-muted">{t('admin.userStorage.targetUser.label')}</span>
                   <code className="font-mono text-caption text-fg">{userId}</code>
                 </div>
-                <UserStoragePanel key={userId} ports={ports} initialUserId={userId} />
+                <UserStoragePanel key={userId} ports={ports} userId={userId} />
               </div>
             ) : null}
             {tab === 'creditLedger' ? <CreditLedgerTab userId={userId} ports={ports} /> : null}
             {tab === 'tasks' ? <UserTasksTab userId={userId} ports={ports} /> : null}
-            {tab === 'storage' ? <UserStoragePanel userId={userId} ports={ports} /> : null}
             {tab === 'audit' ? <AuditEventsTab userId={userId} ports={ports} /> : null}
 
             {tab === 'adminActions' ? (

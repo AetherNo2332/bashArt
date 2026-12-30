@@ -255,3 +255,10 @@ export interface Account {
   reserved_microcredits: number
   version: number
 }
+
+export interface CreditPolicy {
+  signup_bonus_microcredits: number
+  checkin_bonus_microcredits: number
+  enabled: boolean
+  daily_checkin_enabled: boolean
+}
