@@ -98,8 +98,8 @@ func (t *T) Update(ctx context.Context, principal identity.Principal, in api.Upd
 		then = func(txn tx.Tx) error {
 			return t.audit.AppendTx(ctx, txn, audit.Entry{
 				ActorUserID: principal.UserID,
-				Action:      "skills.curation.update",
-				TargetType:  "skill_curation",
+				Action:      api.AuditActionCurationUpdate,
+				TargetType:  api.AuditTargetSkillCuration,
 				TargetID:    "singleton",
 				Summary:     "update skill curation tree",
 			})

@@ -53,10 +53,23 @@ func Where(filter api.Filter) (string, []any) {
 		clauses = append(clauses, "metadata_json LIKE ? ESCAPE '\\'")
 		args = append(args, `%"`+sqldb.EscapeLike(key)+`":"`+sqldb.EscapeLike(value)+`"%`)
 	}
-	addMetadata("result", filter.Result)
-	addMetadata("ip", filter.IP)
-	addMetadata("user_agent", filter.UserAgent)
-	addMetadata("session_ref", filter.SessionRef)
+	addMetadata(api.MetadataResult, filter.Result)
+	addMetadata(api.MetadataIP, filter.IP)
+	addMetadata(api.MetadataUserAgent, filter.UserAgent)
+	addMetadata(api.MetadataSessionRef, filter.SessionRef)
+	addMetadata(api.MetadataMethod, filter.Method)
+
+	// Keyword is a substring match over the append-time snapshot columns and
+	// the summary. The keyword itself is LIKE-escaped so a wildcard matches
+	// literally; the surrounding '%' wildcards are the intentional substring
+	// match. The snapshot columns are read-side redundancy: this arm never
+	// joins another domain's user table.
+	if filter.Keyword != "" {
+		like := `%` + sqldb.EscapeLike(filter.Keyword) + `%`
+		clauses = append(clauses,
+			"(snapshot_username LIKE ? ESCAPE '\\' OR snapshot_display_name LIKE ? ESCAPE '\\' OR snapshot_account LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\')")
+		args = append(args, like, like, like, like)
+	}
 
 	if !filter.From.IsZero() {
 		clauses = append(clauses, "created_at >= ?")

@@ -45,10 +45,13 @@ export function createUnavailableAccountPorts(): AccountPorts {
       async getAgentMemory() {
         return []
       },
-      async listFeedbacks() {
-        return { ok: false, kind: 'unavailable', message: '' }
+      async getFeedbacks() {
+        return []
       },
       async submitFeedback() {
+        return { ok: false, kind: 'unavailable', message: '' }
+      },
+      async uploadFeedbackAttachment() {
         return { ok: false, kind: 'unavailable', message: '' }
       },
       async getWalletBalance() {
@@ -56,6 +59,9 @@ export function createUnavailableAccountPorts(): AccountPorts {
       },
       async getWalletLedger() {
         return []
+      },
+      async redeemWalletCode() {
+        return { ok: false, kind: 'unavailable', message: '' }
       },
       async getStorageUsage() {
         return null
@@ -84,7 +90,16 @@ export function createUnavailableAccountPorts(): AccountPorts {
       async changeEmail() {
         return { ok: false, kind: 'unavailable', message: '' }
       },
+      async getAvatarBlob() {
+        return null
+      },
       async updateAvatar() {
+        return null
+      },
+      async selectAvatarPreset() {
+        return null
+      },
+      async resetAvatar() {
         return null
       },
       async beginOAuthRebind() {

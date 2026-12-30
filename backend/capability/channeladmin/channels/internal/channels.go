@@ -104,8 +104,8 @@ func (t *T) Display(channel api.ChannelWrite) api.Channel {
 		ID: channel.ID, UserID: channel.UserID, Scope: channel.Scope, Enabled: channel.Enabled,
 		Name: channel.Name, SortOrder: channel.SortOrder, BaseURL: channel.BaseURL,
 		APIFormat: channel.APIFormat, ConcurrencyLimit: channel.ConcurrencyLimit,
-		ProxyURL: channel.ProxyURL, ModelsJSON: channel.ModelsJSON,
-		RetiredModelsJSON: channel.RetiredModelsJSON, CatalogProviderID: channel.CatalogProviderID,
+		ProxyURL: channel.ProxyURL, Models: channel.Models,
+		RetiredModels: channel.RetiredModels, CatalogProviderID: channel.CatalogProviderID,
 		CreatedAt: channel.CreatedAt, UpdatedAt: channel.UpdatedAt,
 	}
 }

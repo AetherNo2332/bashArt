@@ -63,20 +63,23 @@ const SKILL_ALPHA: ResolvedSkill = {
   id: "alpha",
   name: "Alpha Critique",
   version: "1.2.0",
-  instructions: "Check composition, framing, and lighting balance.",
+  summary: "Check composition, framing, and lighting balance.",
+  entryPath: "SKILL.md",
 };
 
 const SKILL_BETA: ResolvedSkill = {
   id: "beta",
   name: "Beta Script",
-  instructions: "Keep dialogue crisp and character-driven.",
+  summary: "Keep dialogue crisp and character-driven.",
+  entryPath: "SKILL.md",
 };
 
 const SKILL_GAMMA: ResolvedSkill = {
   id: "gamma",
   name: "Gamma Color",
   version: "2",
-  instructions: "Prefer restrained filmic contrast.",
+  summary: "Prefer restrained filmic contrast.",
+  entryPath: "guides/color.md",
 };
 
 test("skills: empty or unconfigured skills keep snapshot output byte-for-byte unchanged", async () => {
@@ -112,7 +115,7 @@ test("skills: resolvedSkills derives admitted skills when skills is omitted", ()
   assert.deepEqual(narrowed.skills, ["alpha"]);
 });
 
-test("skills: valid subset injects only selected skill instructions without mutating wire snapshot", async () => {
+test("skills: valid subset injects only selected skill summaries without mutating wire snapshot", async () => {
   const fake = makePlatform();
   const baseline = await buildInitialSnapshot(buildInput(fake.platform));
   const built = await buildInitialSnapshot(
@@ -130,9 +133,9 @@ test("skills: valid subset injects only selected skill instructions without muta
   assert.ok(built.systemPrompt!.startsWith(DEFAULT_AGENT_SYSTEM_PROMPT));
   assert.ok(built.systemPrompt!.includes(SKILLS_BLOCK_OPEN));
   assert.ok(built.systemPrompt!.includes(SKILLS_BLOCK_CLOSE));
-  assert.ok(built.systemPrompt!.includes(SKILL_BETA.instructions));
-  assert.equal(built.systemPrompt!.includes(SKILL_ALPHA.instructions), false);
-  assert.equal(built.systemPrompt!.includes(SKILL_GAMMA.instructions), false);
+  assert.ok(built.systemPrompt!.includes(SKILL_BETA.summary!));
+  assert.equal(built.systemPrompt!.includes(SKILL_ALPHA.summary!), false);
+  assert.equal(built.systemPrompt!.includes(SKILL_GAMMA.summary!), false);
 
   // Builder passes the same runtime-only systemPrompt through while staying BuildSnapshot-compatible.
   const builder = createSnapshotBuilder({
@@ -141,8 +144,8 @@ test("skills: valid subset injects only selected skill instructions without muta
   });
   const fromBuilder = await builder(buildInput(fake.platform, { message: { skillIdsJson: '["alpha"]' } }));
   assert.equal(fromBuilder.snapshotJson, baseline.snapshotJson);
-  assert.equal((fromBuilder as { systemPrompt?: string }).systemPrompt?.includes(SKILL_ALPHA.instructions), true);
-  assert.equal((fromBuilder as { systemPrompt?: string }).systemPrompt?.includes(SKILL_BETA.instructions), false);
+  assert.equal((fromBuilder as { systemPrompt?: string }).systemPrompt?.includes(SKILL_ALPHA.summary!), true);
+  assert.equal((fromBuilder as { systemPrompt?: string }).systemPrompt?.includes(SKILL_BETA.summary!), false);
 });
 
 test("skills: unallowed skill fails closed with skill_not_allowed", async () => {
@@ -172,14 +175,14 @@ test("skills: formatSkillsPromptSection orders deterministically by id and dedup
   assert.equal(first, second);
   assert.equal(formatSkillsPromptSection([]), "");
 
-  const alphaIdx = first.indexOf("[alpha]");
-  const betaIdx = first.indexOf("[beta]");
-  const gammaIdx = first.indexOf("[gamma]");
+  const alphaIdx = first.indexOf("skill_id=alpha");
+  const betaIdx = first.indexOf("skill_id=beta");
+  const gammaIdx = first.indexOf("skill_id=gamma");
   assert.ok(alphaIdx > 0 && alphaIdx < betaIdx && betaIdx < gammaIdx);
-  assert.equal(first.match(/\[alpha\]/g)?.length, 1);
-  assert.ok(first.includes("## Alpha Critique (v1.2.0) [alpha]"));
-  assert.ok(first.includes("## Beta Script [beta]"));
-  assert.ok(first.includes("## Gamma Color (v2) [gamma]"));
+  assert.equal(first.match(/skill_id=alpha/g)?.length, 1);
+  assert.ok(first.includes("- Alpha Critique (v1.2.0) [skill_id=alpha, entry=SKILL.md]: Check composition, framing, and lighting balance."));
+  assert.ok(first.includes("- Beta Script [skill_id=beta, entry=SKILL.md]: Keep dialogue crisp and character-driven."));
+  assert.ok(first.includes("- Gamma Color (v2) [skill_id=gamma, entry=guides/color.md]: Prefer restrained filmic contrast."));
 });
 
 test("skills: source-less static profile keeps send-time full-set semantics, while a frozen empty list never expands", async () => {
@@ -204,13 +207,24 @@ test("skills: source-less static profile keeps send-time full-set semantics, whi
   );
 });
 
-test("skills: formatSkillsPromptSection enforces maxChars truncation cap", () => {
+test("skills: formatSkillsPromptSection enforces per-summary and maxChars truncation caps", () => {
   const largeSkill: ResolvedSkill = {
     id: "large",
     name: "Large Skill",
-    instructions: "X".repeat(2000),
+    summary: "X".repeat(2000),
+    entryPath: "SKILL.md",
   };
-  const capped = formatSkillsPromptSection([largeSkill], 320);
+  const summaryCapped = formatSkillsPromptSection([largeSkill]);
+  assert.ok(summaryCapped.includes("..."));
+  assert.equal(summaryCapped.includes("X".repeat(500)), false);
+
+  const manySkills: ResolvedSkill[] = Array.from({ length: 20 }, (_, i) => ({
+    id: `s${String(i).padStart(2, "0")}`,
+    name: `Skill ${i}`,
+    summary: "Y".repeat(300),
+    entryPath: "SKILL.md",
+  }));
+  const capped = formatSkillsPromptSection(manySkills, 320);
   assert.ok(capped.length <= 320);
   assert.ok(capped.includes("truncated"));
   assert.ok(capped.endsWith(SKILLS_BLOCK_CLOSE));
@@ -231,11 +245,11 @@ test("skills: resolveStaticProfile rejects malformed or duplicate resolvedSkills
     (error: unknown) => error instanceof AgentCoreError && error.code === "invalid_profile",
   );
   assert.throws(
-    () => resolveStaticProfile({ resolvedSkills: [{ id: "", name: "Bad", instructions: "x" }] }),
+    () => resolveStaticProfile({ resolvedSkills: [{ id: "", name: "Bad", summary: "x" }] }),
     (error: unknown) => error instanceof AgentCoreError && error.code === "invalid_profile",
   );
   assert.throws(
-    () => resolveStaticProfile({ resolvedSkills: [{ id: "a", name: "", instructions: "x" }] }),
+    () => resolveStaticProfile({ resolvedSkills: [{ id: "a", name: "", summary: "x" }] }),
     (error: unknown) => error instanceof AgentCoreError && error.code === "invalid_profile",
   );
 });
@@ -247,8 +261,8 @@ test("skills: BuiltSnapshotWithPrompt.systemPrompt flows into PiRunSession and m
     { staticProfile: { resolvedSkills: [SKILL_ALPHA, SKILL_BETA], allowedToolNames: [] } },
   );
   assert.equal(built.snapshotJson.includes("systemPrompt"), false);
-  assert.equal(built.snapshotJson.includes(SKILL_ALPHA.instructions), false);
-  assert.ok(built.systemPrompt?.includes(SKILL_ALPHA.instructions));
+  assert.equal(built.snapshotJson.includes(SKILL_ALPHA.summary!), false);
+  assert.ok(built.systemPrompt?.includes(SKILL_ALPHA.summary!));
 
   const base = await mkdtemp(join(tmpdir(), "bashart-skills-wire-"));
   try {
@@ -309,9 +323,9 @@ test("skills: BuiltSnapshotWithPrompt.systemPrompt flows into PiRunSession and m
 
 test("skills (Option B): empty request freezes only default-source skills from platform profile", async () => {
   const profileSkills: ResolvedSkill[] = [
-    { id: "def-b", name: "Default B", source: "default", instructions: "Default rule B." },
-    { id: "user-x", name: "User X", source: "user", instructions: "User rule X." },
-    { id: "def-a", name: "Default A", version: "1", source: "default", instructions: "Default rule A." },
+    { id: "def-b", name: "Default B", source: "default", summary: "Default rule B." },
+    { id: "user-x", name: "User X", source: "user", summary: "User rule X." },
+    { id: "def-a", name: "Default A", version: "1", source: "default", summary: "Default rule A." },
   ];
   const fake = makePlatform(makeProfile({ skills: profileSkills }));
   const profile = await fake.platform.profile({
@@ -355,10 +369,10 @@ test("skills (Option B): empty request freezes only default-source skills from p
 test("skills (Option B): explicit user selection unions defaults ∪ requested; empty selection only expands defaults", () => {
   const withDefaults = makeProfile({
     skills: [
-      { id: "def-z", name: "Default Z", source: "default", instructions: "Z." },
-      { id: "user-x", name: "User X", source: "user", instructions: "X." },
-      { id: "def-a", name: "Default A", source: "default", instructions: "A." },
-      { id: "user-a", name: "User A", source: "user", instructions: "UA." },
+      { id: "def-z", name: "Default Z", source: "default", summary: "Z." },
+      { id: "user-x", name: "User X", source: "user", summary: "X." },
+      { id: "def-a", name: "Default A", source: "default", summary: "A." },
+      { id: "user-a", name: "User A", source: "user", summary: "UA." },
     ],
   });
   assert.deepEqual(
@@ -374,7 +388,7 @@ test("skills (Option B): explicit user selection unions defaults ∪ requested; 
 
   // With no configured default, an empty send selection stays [].
   const userOnly = makeProfile({
-    skills: [{ id: "user-x", name: "User X", source: "user", instructions: "X." }],
+    skills: [{ id: "user-x", name: "User X", source: "user", summary: "X." }],
   });
   assert.deepEqual(resolveSendWireDefaults(userOnly, { skill_ids: [] }).skill_ids, []);
   assert.deepEqual(resolveSendWireDefaults(userOnly, {}).skill_ids, []);
@@ -386,9 +400,9 @@ test("skills (Option B): explicit user selection unions defaults ∪ requested; 
 
 test("skills (Option B): frozen user-only list loads only its ids during execution and recovery, never old or new defaults", async () => {
   const profileSkills: ResolvedSkill[] = [
-    { id: "old-default", name: "Old Default", source: "default", instructions: "OLD_DEFAULT_RULE" },
-    { id: "new-default", name: "New Default", source: "default", instructions: "NEW_DEFAULT_RULE" },
-    { id: "user-only", name: "User Only", source: "user", instructions: "USER_ONLY_RULE" },
+    { id: "old-default", name: "Old Default", source: "default", summary: "OLD_DEFAULT_RULE" },
+    { id: "new-default", name: "New Default", source: "default", summary: "NEW_DEFAULT_RULE" },
+    { id: "user-only", name: "User Only", source: "user", summary: "USER_ONLY_RULE" },
   ];
   const fake = makePlatform(makeProfile({ skills: profileSkills }));
   const built = await buildInitialSnapshot(
@@ -421,8 +435,8 @@ test("skills (Option B): frozen user-only list loads only its ids during executi
 
 test("skills (Option B): frozen empty list never re-expands defaults in snapshot build or recovery prompt", async () => {
   const profileSkills: ResolvedSkill[] = [
-    { id: "def-a", name: "Default A", source: "default", instructions: "DEFAULT_ONLY_RULE" },
-    { id: "user-x", name: "User X", source: "user", instructions: "USER_RULE" },
+    { id: "def-a", name: "Default A", source: "default", summary: "DEFAULT_ONLY_RULE" },
+    { id: "user-x", name: "User X", source: "user", summary: "USER_RULE" },
   ];
   const profile = makeProfile({ skills: profileSkills });
   const fake = makePlatform(profile);
@@ -434,8 +448,8 @@ test("skills (Option B): frozen empty list never re-expands defaults in snapshot
 
 test("skills (regression): createSnapshotBuilder({ platform }) without staticProfile inherits live profile skills", async () => {
   const profileSkills: ResolvedSkill[] = [
-    { id: "def-1", name: "Default One", source: "default", instructions: "End with [DEF-1]." },
-    { id: "usr-1", name: "User One", source: "user", instructions: "Start with [USR-1]." },
+    { id: "def-1", name: "Default One", source: "default", summary: "End with [DEF-1]." },
+    { id: "usr-1", name: "User One", source: "user", summary: "Start with [USR-1]." },
   ];
   const fake = makePlatform(makeProfile({ skills: profileSkills }));
   const builder = createSnapshotBuilder({ platform: fake.platform });
@@ -456,7 +470,7 @@ test("skills (recovery): revoked skill fails closed cleanly inside executeClaime
   const { BridgeError } = await import("../src/bridge.js");
   const { executeClaimedRun } = await import("../src/worker/run.js");
   const fake = makePlatform(makeProfile({
-    skills: [{ id: "def-a", name: "Default A", source: "default", instructions: "A." }],
+    skills: [{ id: "def-a", name: "Default A", source: "default", summary: "A." }],
   }));
   const built = await buildInitialSnapshot(buildInput(fake.platform));
   const terminals: unknown[] = [];
@@ -528,9 +542,10 @@ const SKILL_PINNED: ResolvedSkill = {
   name: "Pinned Skill",
   version: "2.1.0",
   versionId: "ver_pinned_2",
+  summary: "Use the pinned references.",
+  entryPath: "SKILL.md",
   files: ["references/b.md", "SKILL.md"],
   source: "user",
-  instructions: "Use the pinned references.",
 };
 
 test("skills: send defaults freeze selected skill versions from profile version_id and static versionId", () => {
@@ -541,8 +556,9 @@ test("skills: send defaults freeze selected skill versions from profile version_
         name: "Default",
         version: "1.0",
         version_id: "ver_def_1",
+        summary: "D.",
+        entry_path: "SKILL.md",
         source: "default",
-        instructions: "D.",
         files: ["z.md", "a.md"],
       },
       {
@@ -550,8 +566,9 @@ test("skills: send defaults freeze selected skill versions from profile version_
         name: "User",
         version: "3",
         version_id: "ver_user_3",
+        summary: "U.",
+        entry_path: "SKILL.md",
         source: "user",
-        instructions: "U.",
         files: ["SKILL.md"],
       },
     ],
@@ -583,7 +600,7 @@ test("skills: send defaults freeze selected skill versions from profile version_
   // A selected skill with no version_id contributes no pin: execution then
   // fails closed for skill.file.read instead of consulting the live profile.
   const profileWithUnpinned = makeProfile({
-    skills: [{ id: "user-s", name: "User", source: "user", instructions: "U." }],
+    skills: [{ id: "user-s", name: "User", source: "user", summary: "U." }],
   });
   const unpinned = resolveSendDefaults(profileWithUnpinned, { skillIds: ["user-s"] });
   assert.deepEqual(unpinned.skillIds, ["user-s"]);
@@ -606,59 +623,98 @@ test("skills: parseSkillVersionsJson fails closed on malformed pins and selectFr
   assert.deepEqual(selectFrozenSkillVersions(["a"], {}), {});
 });
 
-test("skills: prompt lists readable files (paths only, sorted, bounded); snapshotJson never carries instructions/files/pins", async () => {
+test("skills: prompt renders compact index (summary + entry) without files or body; skill.file.read is gated on pinned skills", async () => {
   const section = formatSkillsPromptSection([
     {
       id: "docs",
       name: "Docs",
       version: "1",
       versionId: "ver_docs",
+      summary: "READ_THE_DOCS_SUMMARY\n\nSecond line.",
+      entryPath: "guides/SKILL.md",
       files: ["z/notes.md", "SKILL.md", "references/a.md", "SKILL.md"],
-      instructions: "READ_THE_DOCS_RULE",
     },
   ]);
-  const hintLine = section.split("\n").find((line) => line.includes("skill.file.read"));
-  assert.equal(
-    hintLine,
-    "Readable files (use skill.file.read): SKILL.md, references/a.md, z/notes.md",
-  );
-  assert.ok(section.includes("READ_THE_DOCS_RULE"));
-  assert.equal(section.match(/SKILL\.md/g)?.length, 1);
+  assert.ok(section.includes("- Docs (v1) [skill_id=docs, entry=guides/SKILL.md]: READ_THE_DOCS_SUMMARY Second line."));
+  assert.equal(section.includes("Readable files"), false);
+  assert.equal(section.includes("references/a.md"), false);
+  assert.equal(section.includes("z/notes.md"), false);
 
-  // Skills without files keep the old prompt shape: no hint line at all.
-  const absent = formatSkillsPromptSection([SKILL_ALPHA]);
-  assert.equal(absent.includes("skill.file.read"), false);
-  assert.equal(absent.includes("Readable files"), false);
+  // Skill without entryPath or summary omits those pieces cleanly.
+  const minimal = formatSkillsPromptSection([{ id: "bare", name: "Bare Skill" }]);
+  assert.ok(minimal.includes("- Bare Skill [skill_id=bare]"));
+  assert.equal(minimal.includes("entry="), false);
 
-  // A huge file list stays bounded and leaves the instructions intact.
-  const many = Array.from({ length: 500 }, (_, index) => `files/${String(index).padStart(4, "0")}.md`);
-  const bounded = formatSkillsPromptSection([{ ...SKILL_PINNED, files: many }], 16_000);
-  assert.ok(bounded.length <= 16_000);
-  assert.ok(bounded.includes("files/0000.md"));
-  assert.ok(bounded.includes("more)"));
-  assert.ok(bounded.includes(SKILL_PINNED.instructions));
-
+  const skillReadTool = {
+    name: "skill.file.read",
+    version: 1,
+    description: "read a skill file",
+    input_schema: { type: "object" },
+    output_schema: null,
+    write: false,
+    approval: "none",
+    cost: {},
+    surfaces: ["agent"],
+    scopes: ["asset"],
+  };
+  const skillListTool = {
+    name: "skill.file.list",
+    version: 1,
+    description: "list readable skill files",
+    input_schema: { type: "object" },
+    output_schema: null,
+    write: false,
+    approval: "none",
+    cost: {},
+    surfaces: ["agent"],
+    scopes: ["asset"],
+  };
   const fake = makePlatform(
     makeProfile({
+      tools: [skillListTool, skillReadTool],
       skills: [
         {
           id: "docs",
           name: "Docs",
           version: "1",
           version_id: "ver_docs",
+          summary: "READ_THE_DOCS_SUMMARY",
+          entry_path: "SKILL.md",
           source: "user",
-          instructions: "READ_THE_DOCS_RULE",
           files: ["SKILL.md", "references/a.md"],
         },
       ],
     }),
   );
-  const built = await buildInitialSnapshot(buildInput(fake.platform, { message: { skillIdsJson: '["docs"]' } }));
-  assert.ok(built.systemPrompt?.includes("Readable files (use skill.file.read): SKILL.md, references/a.md"));
-  assert.ok(built.systemPrompt?.includes("READ_THE_DOCS_RULE"));
-  assert.equal(built.snapshotJson.includes("READ_THE_DOCS_RULE"), false);
-  assert.equal(built.snapshotJson.includes("references/a.md"), false);
-  assert.equal(built.snapshotJson.includes("ver_docs"), false);
+
+  // Empty selected skills -> no skill.file.{read,list} tools exposed.
+  const noSkills = await buildInitialSnapshot(buildInput(fake.platform));
+  assert.equal(noSkills.snapshot.tools.some((t) => t.name === "skill.file.read"), false);
+  assert.equal(noSkills.snapshot.tools.some((t) => t.name === "skill.file.list"), false);
+  assert.equal("systemPrompt" in noSkills, false);
+
+  // Selected skill without a frozen version pin -> no skill.file.{read,list} tools exposed.
+  const unpinned = await buildInitialSnapshot(
+    buildInput(fake.platform, { message: { skillIdsJson: '["docs"]', skillVersionsJson: "{}" } }),
+  );
+  assert.equal(unpinned.snapshot.tools.some((t) => t.name === "skill.file.read"), false);
+  assert.equal(unpinned.snapshot.tools.some((t) => t.name === "skill.file.list"), false);
+  assert.ok(unpinned.systemPrompt?.includes("- Docs (v1) [skill_id=docs, entry=SKILL.md]: READ_THE_DOCS_SUMMARY"));
+  assert.equal(unpinned.systemPrompt?.includes("references/a.md"), false);
+
+  // Selected skill WITH a frozen version pin -> skill.file.{read,list} ARE exposed; wire snapshot stays free of metadata.
+  const pinned = await buildInitialSnapshot(
+    buildInput(fake.platform, {
+      message: { skillIdsJson: '["docs"]', skillVersionsJson: '{"docs":"ver_docs"}' },
+    }),
+  );
+  assert.equal(pinned.snapshot.tools.some((t) => t.name === "skill.file.read"), true);
+  assert.equal(pinned.snapshot.tools.some((t) => t.name === "skill.file.list"), true);
+  assert.ok(pinned.systemPrompt?.includes("skill.file.list"));
+  assert.ok(pinned.systemPrompt?.includes("- Docs (v1) [skill_id=docs, entry=SKILL.md]: READ_THE_DOCS_SUMMARY"));
+  assert.equal(pinned.snapshotJson.includes("READ_THE_DOCS_SUMMARY"), false);
+  assert.equal(pinned.snapshotJson.includes("references/a.md"), false);
+  assert.equal(pinned.snapshotJson.includes("ver_docs"), false);
 
   // Malformed persisted version pins make snapshot build fail closed.
   await expectCodeAsync(

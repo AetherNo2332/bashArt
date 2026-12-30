@@ -10,10 +10,35 @@ import (
 	identityapi "bashart/backend/capability/identity/api"
 	"bashart/backend/capability/task"
 	taskapi "bashart/backend/capability/task/api"
+	canvasapi "bashart/backend/modules/canvas/api"
 	"bashart/backend/modules/drama"
 	dramaapi "bashart/backend/modules/drama/api"
 	projectapi "bashart/backend/modules/project/api"
 )
+
+// platformProjectCanvases adapts Project's narrow canvas read catalog onto the
+// canvas Lifecycle read face. The account principal is minted through identity;
+// ownership filtering and missing/foreign/soft-deleted omissions stay in the
+// canvas module.
+type platformProjectCanvases struct {
+	identity identitySubjectReader
+	canvas   interface {
+		SummariesByIDs(ctx context.Context, p identityapi.Principal, ids []string) ([]canvasapi.CanvasSummary, error)
+	}
+}
+
+func (a *platformProjectCanvases) SummariesByIDs(ctx context.Context, ownerUserID string, canvasIDs []string) ([]canvasapi.CanvasSummary, error) {
+	if a == nil || a.canvas == nil {
+		return nil, projectapi.ErrUnavailable
+	}
+	principal, err := platformIdentitySubject(ctx, a.identity, ownerUserID)
+	if err != nil {
+		return nil, err
+	}
+	return a.canvas.SummariesByIDs(ctx, principal, canvasIDs)
+}
+
+var _ projectapi.CanvasCatalog = (*platformProjectCanvases)(nil)
 
 // platformProjectAssets adapts the assets-owned version pin lookup to Project's
 // narrow read port. Business validation and error classification remain in the
@@ -24,18 +49,15 @@ type platformProjectAssets struct {
 	}
 }
 
-func (a *platformProjectAssets) Pin(ctx context.Context, ownerUserID, assetID string, version int32) (projectapi.AssetVersion, error) {
+func (a *platformProjectAssets) Pin(ctx context.Context, ownerUserID, assetID string, version int32) (assetsapi.AssetVersion, error) {
 	if a == nil || a.assets == nil {
-		return projectapi.AssetVersion{}, projectapi.ErrUnavailable
+		return assetsapi.AssetVersion{}, projectapi.ErrUnavailable
 	}
 	versionPin, err := a.assets.Pin(ctx, ownerUserID, assetID, version)
 	if err != nil {
-		return projectapi.AssetVersion{}, err
+		return assetsapi.AssetVersion{}, err
 	}
-	return projectapi.AssetVersion{
-		ID: versionPin.ID, AssetID: versionPin.AssetID,
-		Version: versionPin.Version, ResourceID: versionPin.ResourceID,
-	}, nil
+	return versionPin, nil
 }
 
 // platformProjectReferences adapts Project's binding reference into the

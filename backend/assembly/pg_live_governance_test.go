@@ -18,10 +18,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"testing"
 
 	policysettingsapi "bashart/backend/capability/policysettings/api"
+	"bashart/backend/foundation/requestmeta"
 )
 
 const pgAuditFailFunction = `CREATE OR REPLACE FUNCTION bashart_audit_fail() RETURNS trigger AS $$
@@ -69,15 +69,19 @@ func dropPGAuditFailure(t *testing.T, db *sql.DB) {
 // graph writes exactly one audit row with the operator, target, reason and
 // correlation ids, and the balance moves in the same transaction.
 func TestPG_Live_AdminGrantAuditSameTx(t *testing.T) {
-	ctx := context.Background()
+	// Bind a fixed pair of request/trace ids on the harness context. The audit
+	// write side fills RequestID/TraceID from this ctx (requestmeta single source);
+	// the retired journal fallback no longer mints or copies an entry id, so an
+	// unbound ctx would record empty correlation instead of a non-empty pair.
+	ctx := requestmeta.Bind(context.Background(), "pg-live-req", "pg-live-trace")
 	g := newPGGraph(t)
 
-	account, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(1000), "pg live grant")
+	account, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, 1000, "pg live grant")
 	if err != nil {
 		t.Fatalf("admin grant: %v", err)
 	}
-	if account.AvailableMicrocredits.Int64() != 1000 {
-		t.Fatalf("available after grant = %s, want 1000", account.AvailableMicrocredits.String())
+	if account.AvailableMicrocredits != 1000 {
+		t.Fatalf("available after grant = %d, want 1000", account.AvailableMicrocredits)
 	}
 	if got := pgAuditCount(t, g.db, `SELECT COUNT(*) FROM admin_audit_events WHERE action = 'billing.admin_grant' AND target_id = $1`, g.user.UserID); got != 1 {
 		t.Fatalf("admin_grant audit rows = %d, want 1", got)
@@ -94,8 +98,8 @@ func TestPG_Live_AdminGrantAuditSameTx(t *testing.T) {
 	if summary != fmt.Sprintf("admin grant 1000 microcredits to %s", g.user.UserID) || reason != "pg live grant" {
 		t.Fatalf("audit text = %q / %q", summary, reason)
 	}
-	if requestID == "" || requestID != traceID {
-		t.Fatalf("correlation ids = %q / %q, want a non-empty equal pair", requestID, traceID)
+	if requestID != "pg-live-req" || traceID != "pg-live-trace" {
+		t.Fatalf("correlation ids = %q / %q, want pg-live-req / pg-live-trace bound on the ctx", requestID, traceID)
 	}
 	var meta map[string]string
 	if err := json.Unmarshal([]byte(metadata), &meta); err != nil {
@@ -118,14 +122,14 @@ func TestPG_Live_AdminGrantAuditFailureRollsBack(t *testing.T) {
 	installPGAuditFailure(t, g.db)
 
 	beforeLedger := pgAuditCount(t, g.db, `SELECT COUNT(*) FROM credit_ledger_entries WHERE user_id = $1`, g.user.UserID)
-	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(1000), "must roll back"); err == nil {
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, 1000, "must roll back"); err == nil {
 		t.Fatal("admin grant succeeded although the audit INSERT failed")
 	}
 	account, err := g.graph.Billing.Account(ctx, g.user.UserID)
 	if err != nil {
 		t.Fatalf("account after rollback: %v", err)
 	}
-	if account.AvailableMicrocredits.Sign() != 0 || account.ReservedMicrocredits.Sign() != 0 {
+	if account.AvailableMicrocredits != 0 || account.ReservedMicrocredits != 0 {
 		t.Fatalf("audit failure left money behind: %+v", account)
 	}
 	if got := pgAuditCount(t, g.db, `SELECT COUNT(*) FROM credit_ledger_entries WHERE user_id = $1`, g.user.UserID); got != beforeLedger {
@@ -138,7 +142,7 @@ func TestPG_Live_AdminGrantAuditFailureRollsBack(t *testing.T) {
 	// Dropping the trigger lets the same grant commit both the money and the
 	// audit row.
 	dropPGAuditFailure(t, g.db)
-	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(1000), "after recovery"); err != nil {
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, 1000, "after recovery"); err != nil {
 		t.Fatalf("admin grant after trigger dropped: %v", err)
 	}
 	if got := pgAuditCount(t, g.db, `SELECT COUNT(*) FROM admin_audit_events WHERE action = 'billing.admin_grant'`); got != 1 {

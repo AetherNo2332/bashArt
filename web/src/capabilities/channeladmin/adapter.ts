@@ -15,21 +15,39 @@ import type {
   AdminChannelHealthDTO,
   AdminChannelModelDTO,
   AdminChannelModelHealthDTO,
+  AdminPriceTierDTO,
   ChannelAdminError,
   ChannelAdminErrorCode,
+  ChannelModelBatchResultDTO,
+  ChannelModelPricePatchDTO,
   ChannelModelWriteDTO,
   ChannelWriteDTO,
   ChannelTransferFileDTO,
   ChannelTransferResultDTO,
   CallLogAnalytics,
+  CallLogMediaRecoveryBatchRequestDTO,
+  CallLogMediaRecoveryBatchResultDTO,
+  CallLogMediaRecoveryRequestDTO,
+  CallLogMediaRecoveryResultDTO,
   CallLogPage,
   CallLogQuery,
   CallLogRecord,
   CallLogStats,
   ProbeResultDTO,
   UpstreamCandidateDTO,
+  CallLogQueryUpstreamBatchRequestDTO,
+  CallLogQueryUpstreamBatchResultDTO,
+  CallLogQueryUpstreamInputDTO,
+  CallLogQueryUpstreamResultDTO,
+  CallLogUrlRecoveryRequestDTO,
+  CallLogUrlRecoveryResultDTO,
 } from './contracts'
-import type { CallLogAdminReadPort, ChannelAdminPort } from './ports'
+import type {
+  CallLogAdminReadPort,
+  CallLogAdminRecoveryPort,
+  ChannelAdminPort,
+  ChannelAdminWorkspacePort,
+} from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入，fetch 实现可伪造。 */
 export interface ChannelAdminAdapterDeps {
@@ -38,7 +56,11 @@ export interface ChannelAdminAdapterDeps {
 }
 
 /** 适配器聚合渠道 / 模型写轴与调用日志读轴；app 可按需取其中任一轴注入。 */
-export interface ChannelAdminAdapter extends ChannelAdminPort, CallLogAdminReadPort {}
+export interface ChannelAdminAdapter
+  extends ChannelAdminPort,
+    Partial<ChannelAdminWorkspacePort>,
+    CallLogAdminReadPort,
+    Partial<CallLogAdminRecoveryPort> {}
 
 function classify(code: string, status: number, message: string): ChannelAdminError {
   let kind: ChannelAdminErrorCode
@@ -136,7 +158,9 @@ function suffix(query: CallLogQuery): string {
   return params.size > 0 ? `?${params.toString()}` : ''
 }
 
-export function createChannelAdminAdapter(deps: ChannelAdminAdapterDeps): ChannelAdminAdapter {
+export function createChannelAdminAdapter(
+  deps: ChannelAdminAdapterDeps,
+): ChannelAdminPort & ChannelAdminWorkspacePort & CallLogAdminReadPort & CallLogAdminRecoveryPort {
   const fetchImpl = deps.fetchImpl
   const baseUrl = deps.baseUrl ?? ''
 
@@ -144,7 +168,7 @@ export function createChannelAdminAdapter(deps: ChannelAdminAdapterDeps): Channe
     return requestJson<T>(`${baseUrl}${path}`, { method: 'GET', credentials: 'include' }, fetchImpl)
   }
 
-  async function postJson<T>(path: string, body: unknown): Promise<T> {
+  async function postJson<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
     return requestJson<T>(
       `${baseUrl}${path}`,
       {
@@ -152,6 +176,7 @@ export function createChannelAdminAdapter(deps: ChannelAdminAdapterDeps): Channe
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify(body),
+        signal,
       },
       fetchImpl,
     )
@@ -264,6 +289,57 @@ export function createChannelAdminAdapter(deps: ChannelAdminAdapterDeps): Channe
     async importChannels(file) {
       return run(() => postJson<ChannelTransferResultDTO>('/admin/channels/import', file))
     },
+    async duplicateChannel(id) {
+      return run(() =>
+        postJson<AdminChannelDTO>(`/admin/channels/${encodeURIComponent(id)}/duplicate`, {}),
+      )
+    },
+    async updateConcurrencyLimit(id, limit) {
+      return run(() =>
+        putJson<AdminChannelDTO>(`/admin/channels/${encodeURIComponent(id)}/concurrency`, { limit }),
+      )
+    },
+    async listChannelModelsByChannel(channelId) {
+      return run(() =>
+        getJson<AdminChannelModelDTO[]>(`/admin/channels/${encodeURIComponent(channelId)}/models`),
+      )
+    },
+    async listPriceTiers(channelModelId) {
+      return run(() =>
+        getJson<AdminPriceTierDTO[]>(
+          `/admin/price-tiers?channel_model_id=${encodeURIComponent(channelModelId)}`,
+        ),
+      )
+    },
+    async savePriceTier(tier) {
+      return run(() => postJson<AdminPriceTierDTO>('/admin/price-tiers', tier))
+    },
+    async deletePriceTier(id) {
+      await run(() =>
+        deleteJson<{ status: string }>(`/admin/price-tiers/${encodeURIComponent(id)}`),
+      )
+    },
+    async batchDeleteChannelModels(ids) {
+      return run(() =>
+        postJson<ChannelModelBatchResultDTO>('/admin/channel-models/batch-delete', { ids }),
+      )
+    },
+    async batchRepriceChannelModels(ids, patch) {
+      return run(() =>
+        postJson<ChannelModelBatchResultDTO>('/admin/channel-models/batch-reprice', {
+          ids,
+          ...patch,
+        }),
+      )
+    },
+    async batchUpdateChannelModelProtocol(ids, protocol) {
+      return run(() =>
+        postJson<ChannelModelBatchResultDTO>('/admin/channel-models/batch-protocol', {
+          ids,
+          protocol,
+        }),
+      )
+    },
 
     async listLogs(query, signal) {
       return run(() =>
@@ -352,6 +428,48 @@ export function createChannelAdminAdapter(deps: ChannelAdminAdapterDeps): Channe
         const bytes = await response.arrayBuffer()
         return new Blob([bytes], { type: 'text/csv; charset=utf-8' })
       })
+    },
+
+    async recoverMedia(logId, body, signal) {
+      return run(() =>
+        postJson<CallLogMediaRecoveryResultDTO>(
+          `/admin/api-logs/${encodeURIComponent(logId)}/recover-media`,
+          body,
+          signal,
+        ),
+      )
+    },
+    async recoverMediaBatch(body) {
+      return run(() =>
+        postJson<CallLogMediaRecoveryBatchResultDTO>('/admin/api-logs/recover-batch', body),
+      )
+    },
+    async recoverUrl(logId, body, signal) {
+      return run(() =>
+        postJson<CallLogUrlRecoveryResultDTO>(
+          `/admin/api-logs/${encodeURIComponent(logId)}/recover-url`,
+          body,
+          signal,
+        ),
+      )
+    },
+    async queryUpstreamTask(logId, input, signal) {
+      return run(() =>
+        postJson<CallLogQueryUpstreamResultDTO>(
+          `/admin/api-logs/${encodeURIComponent(logId)}/query-task`,
+          input ?? {},
+          signal,
+        ),
+      )
+    },
+    async queryUpstreamTaskBatch(body, signal) {
+      return run(() =>
+        postJson<CallLogQueryUpstreamBatchResultDTO>(
+          '/admin/api-logs/query-task-batch',
+          body,
+          signal,
+        ),
+      )
     },
   }
 }

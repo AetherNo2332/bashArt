@@ -27,8 +27,8 @@ func pathOf(nodeType, key string) string {
 	return f.Path
 }
 
-func snapshot() api.Snapshot {
-	return api.Snapshot{
+func snapshot() api.CanvasSnapshot {
+	return api.CanvasSnapshot{
 		Canvas: api.CanvasRecord{ID: "cvs-1", OwnerScope: "user-1", Revision: 9},
 		Nodes: []api.NodeRecord{
 			{ID: "img", Type: "image", Version: 3},
@@ -106,20 +106,20 @@ func TestAssembleProducesCanonicalSnapshot(t *testing.T) {
 func TestAssembleFailsClosed(t *testing.T) {
 	cases := []struct {
 		name    string
-		mutate  func(*api.Snapshot)
+		mutate  func(*api.CanvasSnapshot)
 		nodeID  string
 		reason  api.Reason
 		subcode string
 	}{
-		{"deleted node", func(s *api.Snapshot) { s.Nodes[0].Deleted = true }, "img", api.ReasonEntityDeleted, ""},
-		{"missing node", func(s *api.Snapshot) {}, "nope", api.ReasonEntityDeleted, ""},
-		{"non media type", func(s *api.Snapshot) {
+		{"deleted node", func(s *api.CanvasSnapshot) { s.Nodes[0].Deleted = true }, "img", api.ReasonEntityDeleted, ""},
+		{"missing node", func(s *api.CanvasSnapshot) {}, "nope", api.ReasonEntityDeleted, ""},
+		{"non media type", func(s *api.CanvasSnapshot) {
 			s.Nodes = append(s.Nodes, api.NodeRecord{ID: "txt", Type: "text", Version: 1})
 		}, "txt", api.ReasonInvalidCommand, api.SubcodeNotSubmittable},
-		{"draw 节点不承载生成提交", func(s *api.Snapshot) {
+		{"draw 节点不承载生成提交", func(s *api.CanvasSnapshot) {
 			s.Nodes = append(s.Nodes, api.NodeRecord{ID: "drw", Type: "draw", Version: 1})
 		}, "drw", api.ReasonInvalidCommand, api.SubcodeNotSubmittable},
-		{"missing model", func(s *api.Snapshot) {
+		{"missing model", func(s *api.CanvasSnapshot) {
 			out := s.Fields[:0]
 			for _, f := range s.Fields {
 				if f.NodeID == "img" && f.Path == pathOf("image", node.KeyModel) {
@@ -129,7 +129,7 @@ func TestAssembleFailsClosed(t *testing.T) {
 			}
 			s.Fields = out
 		}, "img", api.ReasonInvalidCommand, api.SubcodeModelMissing},
-		{"unresolved mention", func(s *api.Snapshot) {
+		{"unresolved mention", func(s *api.CanvasSnapshot) {
 			for i, f := range s.Fields {
 				if f.NodeID == "img" && f.Path == pathOf("image", node.KeyPrompt) {
 					s.Fields[i].Value = raw("@不存在")

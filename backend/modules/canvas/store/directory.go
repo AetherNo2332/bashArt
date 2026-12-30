@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 
+	"bashart/backend/foundation/sqltext"
 	"bashart/backend/foundation/tx"
 	"bashart/backend/modules/canvas/api"
 )
@@ -19,6 +20,53 @@ func (s *S) List(ctx context.Context, ownerScope string) ([]api.CanvasSummary, e
 		return nil, ErrEmptyOwnerScope
 	}
 	rows, err := s.db.Query(ctx, canvasListSQL, ownerScope)
+	if err != nil {
+		return nil, err
+	}
+	items := []api.CanvasSummary{}
+	for rows.Next() {
+		var (
+			item  api.CanvasSummary
+			count int64
+		)
+		if err := rows.Scan(&item.ID, &item.Title, &item.CreatedAt, &item.UpdatedAt, &count); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		item.NodeCount = int(count)
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+// SummariesByIDs returns the live summaries for the requested IDs inside the
+// owner composite key. Unknown / soft-deleted / foreign IDs are omitted; the
+// result keeps the List ordering (updated_at desc, canvas_id asc).
+func (s *S) SummariesByIDs(ctx context.Context, ownerScope string, canvasIDs []string) ([]api.CanvasSummary, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if ownerScope == "" {
+		return nil, ErrEmptyOwnerScope
+	}
+	if len(canvasIDs) == 0 {
+		return []api.CanvasSummary{}, nil
+	}
+	args := make([]any, 0, len(canvasIDs)+1)
+	args = append(args, ownerScope)
+	for _, id := range canvasIDs {
+		args = append(args, id)
+	}
+	stmt := canvasSummariesByIDsSQL + sqltext.Placeholders(len(canvasIDs)) +
+		") AND c.deleted_at = '' ORDER BY c.updated_at DESC, c.canvas_id ASC"
+	rows, err := s.db.Query(ctx, stmt, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -141,6 +189,14 @@ const (
 	   WHERE n.owner_scope = c.owner_scope AND n.canvas_id = c.canvas_id AND n.deleted = 0)
 	FROM canvas_canvases c
 	WHERE c.owner_scope = ? AND c.canvas_id = ? AND c.deleted_at = ''`
+
+	// canvasSummariesByIDsSQL 是批量摘要查询的前缀：IN 占位符列表按传入 ID 数量在
+	// 运行时拼接（sqltext.Placeholders），其余谓词与 List / Summary 一致。
+	canvasSummariesByIDsSQL = `SELECT c.canvas_id, c.title, c.created_at, c.updated_at,
+	  (SELECT COUNT(*) FROM canvas_nodes n
+	   WHERE n.owner_scope = c.owner_scope AND n.canvas_id = c.canvas_id AND n.deleted = 0)
+	FROM canvas_canvases c
+	WHERE c.owner_scope = ? AND c.canvas_id IN (`
 
 	canvasInsertSQL = `INSERT INTO canvas_canvases
 	(owner_scope, canvas_id, revision, title, created_at, updated_at, deleted_at)

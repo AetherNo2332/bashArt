@@ -4,7 +4,6 @@ package api
 
 import (
 	"context"
-	"math/big"
 	"time"
 )
 
@@ -14,10 +13,14 @@ import (
 // is the sum of commission amounts. The base order amount lives in payment and
 // is not duplicated here.
 type ReferralStats struct {
-	ReferredCount               int64   `json:"referred_count"`
-	PaidInviteeCount            int64   `json:"paid_invitee_count"`
-	CommissionCount             int64   `json:"commission_count"`
-	TotalCommissionMicrocredits big.Int `json:"total_commission_microcredits"`
+	ReferredCount               int64 `json:"referred_count"`
+	PaidInviteeCount            int64 `json:"paid_invitee_count"`
+	CommissionCount             int64 `json:"commission_count"`
+	TotalCommissionMicrocredits int64 `json:"total_commission_microcredits"`
+	// RechargeAmountCents is the collected principal of the invitee orders,
+	// aggregated from the payment read-only port at read time. It is never
+	// stored in an affiliate-owned column; a missing projection leaves zero.
+	RechargeAmountCents int64 `json:"recharge_amount_cents"`
 }
 
 // ReferralOverview is the caller's promoter profile, the policy snapshot and
@@ -36,16 +39,17 @@ type ReferralOverview struct {
 // commission summary.
 type ReferralInvitee struct {
 	ReferredUserID         string    `json:"referred_user_id"`
+	ReferredName           string    `json:"referred_name"`
 	CreatedAt              time.Time `json:"created_at"`
 	CommissionCount        int64     `json:"commission_count"`
-	CommissionMicrocredits big.Int   `json:"commission_microcredits"`
+	CommissionMicrocredits int64     `json:"commission_microcredits"`
 }
 
 // ReferralInviteeQuery pages the invitee list. Page is 1-based; a zero Page or
 // PageSize is normalized to 1 / DefaultPageSize.
 type ReferralInviteeQuery struct {
-	Page     int
-	PageSize int
+	Page     int `json:"page,omitempty"`
+	PageSize int `json:"page_size,omitempty"`
 }
 
 // ReferralInviteePage is one page of invitees.

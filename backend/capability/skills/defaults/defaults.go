@@ -98,8 +98,8 @@ func (t *T) Update(ctx context.Context, principal identity.Principal, in api.Upd
 		then = func(txn tx.Tx) error {
 			return t.audit.AppendTx(ctx, txn, audit.Entry{
 				ActorUserID: principal.UserID,
-				Action:      "skills.defaults.update",
-				TargetType:  "skill_agent_defaults",
+				Action:      api.AuditActionDefaultsUpdate,
+				TargetType:  api.AuditTargetSkillAgentDefaults,
 				TargetID:    normScope,
 				Summary:     "update agent skill defaults for " + normScope,
 			})

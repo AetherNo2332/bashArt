@@ -1,3 +1,4 @@
+import { useAgentMediaScroll } from '../../hooks/use-agent-media-scroll'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { useT } from '@/i18n/react'
@@ -5,13 +6,12 @@ import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
 import { cn } from '@/shared/ui/cn'
 import type { AgentConversationActions } from '../../hooks/use-agent-conversation'
-import { isTerminalRunStatus } from '../../model/run-status'
 import type { AgentStoreApi } from '../../model/store'
+import type { AgentMediaTaskPort } from '../../api/ports'
 import type {
   AgentMessage,
   AgentPanelBindings,
   AgentPanelConfig,
-  AgentRunStatus,
 } from '../../model/types'
 import { AgentApprovalCard } from '../agent-approval-card'
 import { AgentComposer } from '../agent-composer'
@@ -56,6 +56,7 @@ export interface AgentWorkspaceProps {
   pendingStartMessage?: AgentMessage | null
   /** 挂载时自动聚焦输入器。 */
   autoFocusComposer?: boolean
+  mediaTasks?: AgentMediaTaskPort
 }
 
 function loadErrorKey(code: string): MessageKey {
@@ -96,30 +97,11 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
       ? props.sidebarMode === 'drawer' && props.sidebarOpen === true
       : conversation.activeView === 'history' && props.sidebarMode === 'drawer'
 
-  const prevRunStatusRef = useRef<AgentRunStatus | null>(conversation.runStatus)
-  const completedTraceCountRef = useRef(0)
   const traceRefreshedKeyRef = useRef('')
 
   useEffect(() => {
-    const prev = prevRunStatusRef.current
-    prevRunStatusRef.current = conversation.runStatus
-    if (
-      conversation.runStatus !== null &&
-      isTerminalRunStatus(conversation.runStatus) &&
-      prev !== null &&
-      !isTerminalRunStatus(prev) &&
-      sessionId !== ''
-    ) {
-      completedTraceCountRef.current += 1
-      traceRefreshedKeyRef.current = `${sessionId}:${completedTraceCountRef.current}`
-      conversation.refreshTrace()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversation.runStatus, sessionId])
-
-  useEffect(() => {
     if (conversation.activeView !== 'trace' || sessionId === '') return
-    const key = `${sessionId}:${completedTraceCountRef.current}`
+    const key = `${sessionId}:${conversation.runId ?? ''}:${conversation.runStatus ?? ''}`
     if (traceRefreshedKeyRef.current === key) return
     traceRefreshedKeyRef.current = key
     conversation.refreshTrace()
@@ -137,6 +119,53 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
     props.pendingStartMessage && !hasUserOrError
       ? [props.pendingStartMessage, ...conversation.messages]
       : conversation.messages
+
+  const conversationScrollRef = useRef<HTMLDivElement>(null)
+  const lastDisplayMessage = displayMessages[displayMessages.length - 1]
+  const lastMessageKey = lastDisplayMessage ? (lastDisplayMessage.clientKey ?? lastDisplayMessage.id) : ''
+  const lastMessageKind = lastDisplayMessage?.kind ?? ''
+  const lastMessageTextLen = lastDisplayMessage?.text.length ?? 0
+  const lastMessageToolCount = lastDisplayMessage?.toolCalls.length ?? 0
+  const lastMessageStreaming = lastDisplayMessage?.streaming === true
+  const trackScroll = useAgentMediaScroll(conversationScrollRef, displayMessages.length > 0, sessionId)
+  const prevScrollAnchorRef = useRef('')
+  const prevStreamingRef = useRef(false)
+
+  // 新用户消息发出时平滑滚到底；流式输出及终态收尾时仅当用户接近底部才跟随，避免抢滚动条或遮挡末行。
+  useEffect(() => {
+    const el = conversationScrollRef.current
+    if (!el || displayMessages.length === 0) {
+      prevScrollAnchorRef.current = ''
+      prevStreamingRef.current = false
+      return
+    }
+    const isNewMessage = lastMessageKey !== '' && lastMessageKey !== prevScrollAnchorRef.current
+    const wasEmpty = prevScrollAnchorRef.current === ''
+    const justFinishedStreaming = prevStreamingRef.current && !lastMessageStreaming
+    prevScrollAnchorRef.current = lastMessageKey
+    prevStreamingRef.current = lastMessageStreaming
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    const nearBottom = distanceFromBottom < 260
+
+    if (isNewMessage && !wasEmpty && lastMessageKind === 'user') {
+      if (typeof el.scrollTo === 'function') {
+        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+      } else {
+        el.scrollTop = el.scrollHeight
+      }
+      return
+    }
+    if ((isNewMessage || lastMessageStreaming || justFinishedStreaming) && nearBottom) {
+      el.scrollTop = el.scrollHeight
+    }
+  }, [
+    displayMessages.length,
+    lastMessageKey,
+    lastMessageKind,
+    lastMessageTextLen,
+    lastMessageToolCount,
+    lastMessageStreaming,
+  ])
 
   const showLoadErrorCard =
     dataError !== null &&
@@ -170,7 +199,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
             'flex min-h-0 shrink-0 flex-col overflow-hidden bg-surface',
             renderPageInlineSidebar
               ? cn(
-                  'rounded-2xl border transition-[width,opacity,margin-right,border-color,visibility] duration-[var(--motion-dur-slow)] ease-out-soft motion-reduce:transition-none',
+                  'bc-agent-sidebar-enter rounded-2xl border transition-[width,opacity,margin-right,border-color,visibility] duration-[var(--motion-dur-slow)] ease-out-soft motion-reduce:transition-none',
                   inlineOpen
                     ? 'visible mr-0 w-72 border-line-subtle opacity-100'
                     : 'pointer-events-none invisible -mr-3 w-0 border-transparent opacity-0',
@@ -192,7 +221,10 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
       >
         <div
           key={conversation.activeView === 'history' ? 'chat' : conversation.activeView}
-          className="bc-pane-enter flex min-h-0 flex-1 flex-col"
+          className={cn(
+            'flex min-h-0 flex-1 flex-col',
+            !isPage && 'bc-pane-enter',
+          )}
         >
           {conversation.activeView === 'settings' ? (
           <AgentPanelSettings
@@ -236,8 +268,13 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
               // 会话区是内容列里唯一可伸缩的滚动容器：欢迎区（min-h-full）与消息列都必须在它内部，
               // 否则欢迎区会撑满内容列高度，把 shrink-0 的输入器挤出 overflow-hidden 的底边。
               <div
+                ref={conversationScrollRef}
                 data-agent-conversation
-                className="thin-scrollbar flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
+                onScroll={trackScroll}
+                className={cn(
+                  'thin-scrollbar flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto',
+                  isPage && 'bc-agent-stage-enter',
+                )}
               >
                 {showLoadErrorCard ? (
                   <div
@@ -272,8 +309,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
                   <div className={cn(isPage && 'w-full')}>
                     <AgentMessageList
                       messages={displayMessages}
-                      expandedReasoning={conversation.expandedReasoning}
-                      onToggleReasoning={conversation.toggleReasoning}
+                      skills={skills}
                       onRetryMessage={(message) => {
                         const retry = message.error?.retryText
                         if (retry !== undefined) {
@@ -283,6 +319,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
                         if (message.id.endsWith(':stream-error')) conversation.retryRun()
                       }}
                       connected={conversation.connected}
+                      mediaTasks={props.mediaTasks}
                       onPickOption={appendDraft}
                       footer={
                         conversation.approval ? (
@@ -307,6 +344,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
               models={models}
               skills={skills}
               autoFocus={props.autoFocusComposer}
+              viewTransition={isPage}
               innerClassName={isPage ? 'mx-auto w-full max-w-[960px]' : undefined}
               controls={
                 <AgentControls
@@ -322,7 +360,11 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
                 />
               }
               submitAccessory={
-                <AgentContextRing usage={context} onOpenTrace={() => conversation.setActiveView('trace')} />
+                <AgentContextRing
+                  usage={context}
+                  compacting={conversation.runStatus === 'compacting'}
+                  onOpenTrace={() => conversation.setActiveView('trace')}
+                />
               }
             />
           </>

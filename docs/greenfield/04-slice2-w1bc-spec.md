@@ -49,6 +49,7 @@
 - **硬红线**：任何 `ChannelSnapshot` 出 `store/` 后用于外部展示的 DTO 绝不携带 `APIKey`/`SecretKey`，只有内部受保护路由凭据读取接口返回给受信任的 `assembly` 执行适配器。
 
 ### 1.2 `capability/logicalmodel`（逻辑模型目录、分组折扣与路由尝试）
+> **2026-12-26 后置注记**：迁移 `00092_logicalmodel.sql`（`ab848e55c`）已将 `logical_models` 四价格列 `input/output/cached/cache_write_price_microcredits` 改名为 `*_token_price_microcredits`（`unit_price_microcredits` 不变）；`*_json` 列名保留为存储列，wire DTO 不再以 JSON 字符串输出。以下为 2026-12-16 初始规范。
 - **表所有权（`migrations/00007_logicalmodel.sql`）**：
   - `logical_models(id, code, name, icon, description, capability, enabled, sort_order, revision_sequence, active_revision_id, source_channel_model_id, price_policy, billing_mode, unit_price_microcredits, input_price_microcredits, output_price_microcredits, cached_price_microcredits, cache_write_price_microcredits, legacy_model_ids_json, archived_at, created_at, updated_at)` — `code` 部分唯一索引 `WHERE archived_at IS NULL`
   - `logical_model_revisions(id, logical_model_id, version, capability_spec_json, default_options_json, created_by, created_at)` — `(logical_model_id, version)` 唯一

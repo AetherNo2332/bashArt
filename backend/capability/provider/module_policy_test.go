@@ -147,9 +147,9 @@ func TestModulePolicySaveNormalizesAndValidates(t *testing.T) {
 	}
 }
 
-// TestModulePolicyAdminAliasesForward proves the PolicyAdmin method forms route
+// TestModuleProviderPolicyAdminAliasesForward proves the ProviderPolicyAdmin method forms route
 // through the same provider policy facade.
-func TestModulePolicyAdminAliasesForward(t *testing.T) {
+func TestModuleProviderPolicyAdminAliasesForward(t *testing.T) {
 	ctx := context.Background()
 	store := &fakePolicyStore{policy: api.ProviderPolicy{UpstreamRequestTimeoutSeconds: 45}, revision: 1}
 	module, err := New(contracttest.DepsWithPolicy(&contracttest.MemoryFetch{Body: []byte(`{}`)}, store))

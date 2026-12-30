@@ -110,8 +110,10 @@ func Association(userID string) string {
 // ToConfig projects a persisted revision onto the masked read model. The secret
 // never leaves; only whether a credential is configured is reported. Snapshot
 // facts fill the non-secret placement fields; a stale row with no resolvable
-// snapshot degrades to zero facts rather than fabricating them.
-func ToConfig(s api.UserOSSSetting, snap api.LocationSnapshot) api.UserOSSConfig {
+// snapshot degrades to zero facts rather than fabricating them. loc carries the
+// bound snapshot's recorded test facts; a missing or untested row degrades to
+// zero TestedAt/TestedDigest rather than fabricating a verdict.
+func ToConfig(s api.UserOSSSetting, snap api.LocationSnapshot, loc api.StorageLocation) api.UserOSSConfig {
 	return api.UserOSSConfig{
 		Provider:             s.Provider,
 		Enabled:              s.Enabled,
@@ -122,6 +124,8 @@ func ToConfig(s api.UserOSSSetting, snap api.LocationSnapshot) api.UserOSSConfig
 		LocationID:           s.LocationID,
 		Version:              s.Version,
 		CreatedAt:            s.CreatedAt,
+		TestedAt:             loc.TestedAt,
+		TestedDigest:         loc.TestedDigest,
 	}
 }
 

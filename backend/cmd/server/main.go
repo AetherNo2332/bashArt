@@ -29,6 +29,15 @@ import (
 	"bashart/backend/migrations"
 )
 
+// Build metadata is stamped at link time through -X ldflags; the BASHART_* env
+// vars are the bootstrap fallback. Empty strings surface as "unknown" in the
+// administrator runtime surface rather than a fabricated version.
+var (
+	buildVersion   = ""
+	buildRevision  = ""
+	buildBuildTime = ""
+)
+
 func main() {
 	log.SetFlags(log.LstdFlags | log.LUTC)
 	if err := run(); err != nil {
@@ -87,10 +96,11 @@ func run() error {
 	log.Printf("server: redis driver=%s", cfg.Redis.Driver)
 	var cmd infra.Commander
 	var closeRedis func() error
-	// Redis INFO is the read-only diagnostic axis of the administrator
-	// performance surface. Only the RESP driver can answer it; the in-process
-	// memory commander has no such command, so that axis stays unwired.
+	// Redis INFO / DBSIZE are the read-only diagnostic axes of the administrator
+	// performance surface. Only the RESP driver can answer them; the in-process
+	// memory commander has no such command, so those axes stay unwired.
 	var redisInfo func(context.Context) (string, error)
+	var redisDBSize func(context.Context) (int64, error)
 	switch cfg.Redis.Driver {
 	case "memory":
 		memoryCmd := infra.NewMemoryCommander()
@@ -104,6 +114,7 @@ func run() error {
 		cmd = redisClient
 		closeRedis = redisClient.Close
 		redisInfo = redisClient.Info
+		redisDBSize = redisClient.DBSize
 	}
 	defer func() {
 		if err := closeRedis(); err != nil {
@@ -179,7 +190,7 @@ func run() error {
 					SealKey: descriptorKey(),
 					// ActiveStorageBuilder maps the persisted platform runtime onto
 					// the infra drivers; assembly owns the persisted-vs-env decision.
-					ActiveStorageBuilder: func(snap assembly.PlatformStorageSnapshot, tuning assembly.StorageTuning) (assembly.Objects, assembly.Local, error) {
+					ActiveStorageBuilder: func(snap assembly.PlatformStorageRuntime, tuning assembly.StorageTuning) (assembly.Objects, assembly.Local, error) {
 						built, err := infra.NewStorage(platformSnapshotToStorageConfig(snap, tuning), localRoot, freeBudget)
 						if err != nil {
 							return nil, nil, err
@@ -216,8 +227,12 @@ func run() error {
 				// the RESP driver is active (the memory driver has no INFO, so that
 				// axis fails closed instead of reporting zeros).
 				Observability: assembly.ObservabilityDeps{
-					RedisInfo: redisInfo,
-					StartedAt: startedAt,
+					RedisInfo:   redisInfo,
+					RedisDBSize: redisDBSize,
+					Version:     strings.TrimSpace(valueOr(os.Getenv("BASHART_VERSION"), buildVersion)),
+					Revision:    strings.TrimSpace(valueOr(os.Getenv("BASHART_REVISION"), buildRevision)),
+					BuildTime:   strings.TrimSpace(valueOr(os.Getenv("BASHART_BUILD_TIME"), buildBuildTime)),
+					StartedAt:   startedAt,
 				},
 			},
 			ProviderOutbound:            providerOutbound,
@@ -247,8 +262,10 @@ func run() error {
 		return fmt.Errorf("agent worker wiring: %w", err)
 	}
 
-	// Maintenance starts with the graph and stops before the DB/Redis defers
-	// run: Run cancels every job on ctx and waits for all job goroutines.
+	// Maintenance and workers start with the graph and stop before the DB/Redis
+	// defers run. The worker group is held as a handle so shutdown can bound
+	// its drain after HTTP and maintenance: HTTP drain → maintenance → workers
+	// → deferred DB/Redis closes.
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
 	stopMaintenance, err := startMaintenance(runCtx, graph.Slice1, assembly.MaintenanceDeps{
@@ -260,12 +277,14 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("maintenance wiring: %w", err)
 	}
-	go graph.Worker.Run(runCtx, time.Second)
-	go graph.RunAdditionalWorkers(runCtx, time.Second)
+	workers := graph.StartWorkers(runCtx, time.Second)
 
 	server := &http.Server{
-		Addr:         cfg.HTTPAddr,
-		Handler:      graph.Routes,
+		Addr: cfg.HTTPAddr,
+		// The request-meta middleware is the single HTTP entry point that binds
+		// request/trace ids into the request context; surfaces read them through
+		// foundation/requestmeta, not by parsing headers again.
+		Handler:      assembly.RequestMetaHandler(graph.Routes, randomID),
 		ReadTimeout:  cfg.ReadTimeout,
 		WriteTimeout: cfg.WriteTimeout,
 		IdleTimeout:  cfg.IdleTimeout,
@@ -286,25 +305,37 @@ func run() error {
 			listenErr = fmt.Errorf("listen: %w", serveErr)
 		}
 	}
+	cancelRun()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
-	// Maintenance gets its own bounded wait: it must be stopped before main
-	// returns, because the deferred DB and Redis closes run right after it.
+	// Shutdown order: HTTP drain → maintenance stop → bounded worker wait →
+	// deferred DB/Redis closes (on return). Maintenance and workers each get
+	// their own bounded wait so a stuck loop cannot hold the process open.
 	maintenanceCtx, cancelMaintenance := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancelMaintenance()
+	var shutdownErr error
 	if listenErr == nil {
-		// HTTP drains first; the maintenance context was already cancelled with
-		// the signal, so its goroutines wind down while Shutdown waits.
+		// HTTP drains first; the run context was already cancelled with the
+		// signal, so maintenance and workers wind down while Shutdown waits.
 		if err := server.Shutdown(shutdownCtx); err != nil {
-			if stopErr := stopMaintenance(maintenanceCtx); stopErr != nil {
-				log.Printf("server: WARNING maintenance stop: %v", stopErr)
-			}
-			return fmt.Errorf("shutdown: %w", err)
+			shutdownErr = fmt.Errorf("shutdown: %w", err)
 		}
 	}
+	// Cancel the shared run context explicitly: on the listen-error path no
+	// signal arrived, yet maintenance and workers must still stop before the
+	// deferred DB/Redis closes run.
+	cancelRun()
 	if err := stopMaintenance(maintenanceCtx); err != nil {
 		log.Printf("server: WARNING maintenance did not stop before the shutdown timeout: %v", err)
+	}
+	workerCtx, cancelWorkers := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	defer cancelWorkers()
+	if err := workers.Wait(workerCtx); err != nil {
+		log.Printf("server: WARNING workers did not stop before the shutdown timeout: %v", err)
+	}
+	if shutdownErr != nil {
+		return shutdownErr
 	}
 	return listenErr
 }
@@ -348,7 +379,7 @@ func checkStorageConsistency(ctx context.Context, graph *assembly.Platform) erro
 // platformSnapshotToStorageConfig maps the persisted platform runtime onto the
 // infra StorageConfig shape. It only projects fields; driver rules and
 // validation stay in infra.NewStorage.
-func platformSnapshotToStorageConfig(snap assembly.PlatformStorageSnapshot, tuning assembly.StorageTuning) infra.StorageConfig {
+func platformSnapshotToStorageConfig(snap assembly.PlatformStorageRuntime, tuning assembly.StorageTuning) infra.StorageConfig {
 	delivery := infra.Delivery{
 		Provider:          snap.Driver,
 		CDNBaseURL:        snap.CDNBaseURL,
@@ -371,8 +402,8 @@ func platformSnapshotToStorageConfig(snap assembly.PlatformStorageSnapshot, tuni
 			Region:            snap.Region,
 			Bucket:            snap.Bucket,
 			AccessKeyID:       snap.AccessKeyID,
-			SecretAccessKey:   snap.AccessKeySecret,
-			SessionToken:      snap.SessionToken,
+			SecretAccessKey:   snap.AccessKeySecretPlain,
+			SessionToken:      snap.SessionTokenPlain,
 			Preset:            snap.S3Preset,
 			PathStyle:         snap.PathStyle,
 			PathStyleExplicit: snap.PathStyle,
@@ -384,7 +415,7 @@ func platformSnapshotToStorageConfig(snap assembly.PlatformStorageSnapshot, tuni
 			Endpoint:        snap.Endpoint,
 			Bucket:          snap.Bucket,
 			AccessKeyID:     snap.AccessKeyID,
-			SecretAccessKey: snap.AccessKeySecret,
+			SecretAccessKey: snap.AccessKeySecretPlain,
 			CDNBaseURL:      snap.CDNBaseURL,
 		}, Delivery: delivery, Tuning: tuningOut}
 	case "tencent":
@@ -393,7 +424,7 @@ func platformSnapshotToStorageConfig(snap assembly.PlatformStorageSnapshot, tuni
 			Region:          snap.Region,
 			Bucket:          snap.Bucket,
 			AccessKeyID:     snap.AccessKeyID,
-			SecretAccessKey: snap.AccessKeySecret,
+			SecretAccessKey: snap.AccessKeySecretPlain,
 			CDNBaseURL:      snap.CDNBaseURL,
 		}, Delivery: delivery, Tuning: tuningOut}
 	case "volcengine":
@@ -402,7 +433,7 @@ func platformSnapshotToStorageConfig(snap assembly.PlatformStorageSnapshot, tuni
 			Region:          snap.Region,
 			Bucket:          snap.Bucket,
 			AccessKeyID:     snap.AccessKeyID,
-			SecretAccessKey: snap.AccessKeySecret,
+			SecretAccessKey: snap.AccessKeySecretPlain,
 			CDNBaseURL:      snap.CDNBaseURL,
 		}, Delivery: delivery, Tuning: tuningOut}
 	case "qiniu":
@@ -411,7 +442,7 @@ func platformSnapshotToStorageConfig(snap assembly.PlatformStorageSnapshot, tuni
 			Region:          snap.Region,
 			Bucket:          snap.Bucket,
 			AccessKeyID:     snap.AccessKeyID,
-			SecretAccessKey: snap.AccessKeySecret,
+			SecretAccessKey: snap.AccessKeySecretPlain,
 			CDNBaseURL:      snap.CDNBaseURL,
 		}, Delivery: delivery, Tuning: tuningOut}
 	default:
@@ -423,24 +454,26 @@ func platformSnapshotToStorageConfig(snap assembly.PlatformStorageSnapshot, tuni
 // StorageConfig shape. Fields the snapshot does not carry (region for some
 // drivers, s3 preset, path style, CDN auth mode) stay at infra defaults.
 func placementToStorageConfig(cfg assembly.PlacementDriverConfig, tuning assembly.StorageTuning) infra.StorageConfig {
-	snap := assembly.PlatformStorageSnapshot{
-		Driver:            cfg.Provider,
-		Bucket:            cfg.Bucket,
-		Endpoint:          cfg.Endpoint,
-		Region:            cfg.Region,
-		PathPrefix:        cfg.PathPrefix,
-		PublicBaseURL:     cfg.PublicBaseURL,
-		CDNBaseURL:        cfg.CDNBaseURL,
-		CDNAuthMode:       cfg.CDNAuthMode,
-		RequireCDN:        cfg.RequireCDN,
-		AllowPrivateProxy: cfg.AllowPrivateProxy,
-		AccessKeyID:       cfg.AccessKeyID,
-		AccessKeySecret:   cfg.AccessKeySecret,
-		SessionToken:      cfg.SessionToken,
-		S3Preset:          cfg.S3Preset,
-		PathStyle:         cfg.PathStyle,
+	rt := assembly.PlatformStorageRuntime{
+		PlatformStorageConfig: assembly.PlatformStorageConfig{
+			Driver:            cfg.Provider,
+			Bucket:            cfg.Bucket,
+			Endpoint:          cfg.Endpoint,
+			Region:            cfg.Region,
+			PathPrefix:        cfg.PathPrefix,
+			PublicBaseURL:     cfg.PublicBaseURL,
+			CDNBaseURL:        cfg.CDNBaseURL,
+			CDNAuthMode:       cfg.CDNAuthMode,
+			RequireCDN:        cfg.RequireCDN,
+			AllowPrivateProxy: cfg.AllowPrivateProxy,
+			AccessKeyID:       cfg.AccessKeyID,
+			S3Preset:          cfg.S3Preset,
+			PathStyle:         cfg.PathStyle,
+		},
+		AccessKeySecretPlain: cfg.AccessKeySecret,
+		SessionTokenPlain:    cfg.SessionToken,
 	}
-	return platformSnapshotToStorageConfig(snap, tuning)
+	return platformSnapshotToStorageConfig(rt, tuning)
 }
 
 func validateGrantKeyEnv(raw string, required bool) error {

@@ -190,7 +190,7 @@ func mapDramaAssetLinkError(err error) error {
 // dramaTaskGateway is the narrow task control plane the Drama adapter needs.
 type dramaTaskGateway interface {
 	SubmitForPrincipal(ctx context.Context, principal taskapi.Principal, submission taskapi.Submission) (taskapi.Handle, error)
-	QuoteTask(ctx context.Context, principal taskapi.Principal, target taskapi.Target, intent taskapi.Intent) (taskapi.Quote, error)
+	QuoteTask(ctx context.Context, principal taskapi.Principal, target taskapi.Target, intent taskapi.Intent) (taskapi.TaskQuote, error)
 	Snapshot(ctx context.Context, principal taskapi.Principal, taskID string) (taskapi.TaskSnapshot, error)
 }
 
@@ -405,21 +405,9 @@ func (b *platformDramaBilling) Order(ctx context.Context, orderID string) (drama
 		}
 		return dramaapi.BillingOrder{}, fmt.Errorf("%w: %v", dramaapi.ErrUnavailable, err)
 	}
-	reserved, err := bigToInt64(order.ReservedMicrocredits)
-	if err != nil {
-		return dramaapi.BillingOrder{}, fmt.Errorf("%w: %v", dramaapi.ErrUnavailable, err)
-	}
-	actual, err := bigToInt64(order.ActualMicrocredits)
-	if err != nil {
-		return dramaapi.BillingOrder{}, fmt.Errorf("%w: %v", dramaapi.ErrUnavailable, err)
-	}
-	refunded, err := bigToInt64(order.RefundedMicrocredits)
-	if err != nil {
-		return dramaapi.BillingOrder{}, fmt.Errorf("%w: %v", dramaapi.ErrUnavailable, err)
-	}
 	return dramaapi.BillingOrder{
-		OrderID: order.ID, Status: order.Status, AmountMicrocredits: reserved,
-		ActualMicrocredits: actual, RefundedMicrocredits: refunded,
+		OrderID: order.ID, Status: order.Status, AmountMicrocredits: order.ReservedMicrocredits,
+		ActualMicrocredits: order.ActualMicrocredits, RefundedMicrocredits: order.RefundedMicrocredits,
 	}, nil
 }
 
@@ -438,11 +426,7 @@ func (w *platformDramaWallet) Available(ctx context.Context, userID string) (int
 	if err != nil {
 		return 0, fmt.Errorf("%w: %v", dramaapi.ErrUnavailable, err)
 	}
-	available, err := bigToInt64(account.AvailableMicrocredits)
-	if err != nil {
-		return 0, fmt.Errorf("%w: %v", dramaapi.ErrUnavailable, err)
-	}
-	return available, nil
+	return account.AvailableMicrocredits, nil
 }
 
 // platformDramaAssets pins a concrete asset version for Drama's write gate.

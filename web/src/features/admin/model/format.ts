@@ -38,6 +38,40 @@ export function formatStorageDate(value: string): string {
   })
 }
 
+/** 时长（毫秒）→ `m:ss` / `Ns`；零 / 非法值占位为 `—`。 */
+export function formatDurationMillis(durationMillis: number): string {
+  if (!Number.isFinite(durationMillis) || durationMillis <= 0) return '—'
+  const totalSeconds = Math.round(durationMillis / 1000)
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return minutes > 0 ? `${minutes}:${String(seconds).padStart(2, '0')}` : `${seconds}s`
+}
+
+/** UA 粗分类：只按关键字识别常见终端族，未命中回退原值（裁剪到截断长度）。 */
+const UA_CLIENT_RULES: ReadonlyArray<[RegExp, string]> = [
+  [/Android/i, 'Android'],
+  [/iPhone|iPad|iPod/i, 'iOS'],
+  [/Windows NT/i, 'Windows'],
+  [/Mac OS X/i, 'macOS'],
+  [/Linux/i, 'Linux'],
+  [/Chrome\/\d+/i, 'Chrome'],
+  [/Safari\/\d+/i, 'Safari'],
+  [/Firefox\/\d+/i, 'Firefox'],
+]
+
+/**
+ * 把原始 UA 粗分为短设备 / 浏览器标签；空值占位为 `—`。
+ * 纯函数：只做关键字匹配，不访问 navigator / 浏览器 API，不做版本解析。
+ */
+export function summarizeUserAgent(ua: string | null | undefined): string {
+  const raw = (ua ?? '').trim()
+  if (raw === '') return '—'
+  for (const [pattern, label] of UA_CLIENT_RULES) {
+    if (pattern.test(raw)) return label
+  }
+  return raw.length > 24 ? `${raw.slice(0, 24)}…` : raw
+}
+
 /**
  * 把秒数格式化为「Xd Xh Xm Xs」；零按 `0s` 展示，负值 / 非法值占位为 `—`。
  * 只做单位换算，不推断进程健康。

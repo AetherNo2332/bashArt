@@ -6,6 +6,7 @@ import { makeTask } from '../model/fixtures'
 import {
   wiredTaskAxes,
   type TaskListPage,
+  type TaskLogPage,
   type TasksPorts,
 } from '../model/ports'
 import type { TaskItem } from '../model/types'
@@ -129,8 +130,14 @@ function page(items: TaskItem[], over: Partial<TaskListPage> = {}): TaskListPage
 function fakePorts(over: {
   list?: (filters: Parameters<TasksPorts['catalog']['list']>[0], page: Parameters<TasksPorts['catalog']['list']>[1]) => Promise<TaskListPage>
   snapshot?: (taskId: string) => Promise<TaskItem>
+  logs?: (taskId: string) => Promise<TaskLogPage>
   cancel?: (taskId: string) => ReturnType<TasksPorts['actions']['cancel']>
   retry?: (taskId: string) => ReturnType<TasksPorts['actions']['retry']>
+  recoverMedia?: (taskId: string) => ReturnType<TasksPorts['actions']['recoverMedia']>
+  resolve?: (
+    resourceId: string,
+    mode?: Parameters<TasksPorts['access']['resolve']>[1],
+  ) => ReturnType<TasksPorts['access']['resolve']>
   queryProvider?: (taskId: string) => ReturnType<TasksPorts['actions']['queryProvider']>
   models?: () => Promise<Array<{ id: string; name: string }>>
   canvases?: () => Promise<Array<{ id: string; name: string }>>
@@ -145,6 +152,7 @@ function fakePorts(over: {
     catalog: {
       ...base.catalog,
       list: over.list ?? (async () => page([])),
+      logs: over.logs ?? base.catalog.logs,
       get:
         over.snapshot ??
         (async (taskId: string) => {
@@ -171,7 +179,24 @@ function fakePorts(over: {
           cancelRequested: true,
           providerCancelStatus: 'requested',
         })),
+      recoverMedia:
+        over.recoverMedia ??
+        (async (taskId: string) => ({
+          taskId,
+          status: 'recovered',
+          replayed: false,
+          resource: null,
+        })),
       queryProvider: over.queryProvider ?? base.actions.queryProvider,
+    },
+    access: {
+      ...base.access,
+      resolve:
+        over.resolve ??
+        (async (resourceId: string, _mode?: Parameters<TasksPorts['access']['resolve']>[1]) => ({
+          url: `https://files.example/${resourceId}`,
+          expiresAt: null,
+        })),
     },
     meta: {
       listModels:
@@ -335,6 +360,8 @@ describe('TasksPage 真实端口渲染', () => {
       expect(calls[0]).toEqual({ page: 1, pageSize: 20, status: 'all', keyword: '' })
       const text = m.host.textContent ?? ''
       expect(text).toContain('generate')
+      expect(text).toContain(m.zh['tasks.stats.total'])
+      expect(text).toContain(m.zh['tasks.stats.today'])
       expect(text).toContain(m.zh['tasks.status.failed'])
       expect(text).toContain(m.zh['tasks.status.cancelled'])
       // 目录名称补全：modelName 由 mock-image 替换为 Mock Image；canvasName 由 id 替换为 Campaign。
@@ -368,7 +395,7 @@ describe('TasksPage 真实端口渲染', () => {
     }
   })
 
-  test('active 与 keyword 降级显式提示；关键词只过滤当前页、不追加服务端请求', async () => {
+  test('active 由两次精确查询合并；关键词透传服务端检索，分页总数以响应为准', async () => {
     const calls: Array<{ status: string; keyword: string }> = []
     const failed = makeTask({ id: 'task-1', title: 'failed-task', status: 'failed' })
     const running = makeTask({
@@ -380,6 +407,8 @@ describe('TasksPage 真实端口渲染', () => {
     const ports = fakePorts({
       list: async (filters) => {
         calls.push({ status: filters.status, keyword: filters.keyword })
+        if (filters.keyword === 'running') return page([running], { total: 1, page: 1, pageSize: 20, hasNext: false })
+        if (filters.keyword === 'no-such-task') return page([], { total: 0, page: 1, pageSize: 20, hasNext: false })
         if (filters.status === 'active') return page([running], { total: 3, page: 1, pageSize: 20, hasNext: false })
         return page([failed], { total: 1, page: 1, pageSize: 20, hasNext: false })
       },
@@ -406,17 +435,17 @@ describe('TasksPage 真实端口渲染', () => {
       await typeInto(m.act, input, 'running')
       await flush(m.act)
       expect(m.host.textContent).toContain(m.zh['tasks.filter.keywordHint'])
+      // 关键词随查询发送到服务端：新请求携带 keyword。
+      expect(calls.length).toBeGreaterThan(callsBeforeKeyword)
+      expect(calls.at(-1)).toMatchObject({ keyword: 'running' })
       expect(m.host.textContent).toContain('running-task')
-      // 关键词只过滤当前页：不再发服务端请求。
-      expect(calls.length).toBe(callsBeforeKeyword)
 
       await typeInto(m.act, input, 'no-such-task')
       await flush(m.act)
       expect(m.host.textContent).toContain(m.zh['tasks.empty.filteredTitle'])
       expect(m.host.textContent).not.toContain('running-task')
-      // 服务端总数不变（分页摘要仍显示 3 条）。
-      expect(m.host.textContent).toContain('共 3 条')
-      expect(calls.length).toBe(callsBeforeKeyword)
+      // 服务端总数以响应为准（空结果 total=1 来自该查询响应）。
+      expect(calls.at(-1)).toMatchObject({ keyword: 'no-such-task' })
     } finally {
       await m.unmount()
     }
@@ -607,7 +636,6 @@ describe('TaskDetailModal 真实快照与诚实禁用', () => {
       // 仍无后端端点的动作诚实禁用，并说明缺口。
       for (const label of [
         m.zh['tasks.detail.exportDiagnostics'],
-        m.zh['tasks.detail.recoverMedia'],
         m.zh['tasks.sync.title'],
       ]) {
         const button = findButton(dialog, label ?? '')
@@ -617,6 +645,11 @@ describe('TaskDetailModal 真实快照与诚实禁用', () => {
           label === m.zh['tasks.sync.title'] ? m.zh['tasks.sync.gap'] : m.zh['tasks.detail.gapAction'],
         )
       }
+      // 重存轴已接通：运行中任务不可重存，按钮按保守门禁禁用并给出阻塞原因（最终由后端裁决）。
+      const rescue = findButton(dialog, m.zh['tasks.detail.recoverMedia'])
+      expect(rescue).toBeDefined()
+      expect(rescue?.disabled).toBe(true)
+      expect(rescue?.title).toBe(m.zh['tasks.action.recoverMediaBlocked'])
       // 上游事实查询已接通：按钮可用，title 明示只读本地快照。
       const queryProvider = findButton(dialog, m.zh['tasks.detail.queryProvider'])
       expect(queryProvider).toBeDefined()
@@ -813,6 +846,110 @@ describe('TaskDetailModal 真实快照与诚实禁用', () => {
       const retry = findButton(dialog, m.zh['tasks.common.retry'])
       expect(retry?.disabled).toBe(true)
       expect(retry?.title).toBe('refunded work requires a new authorized submission')
+    } finally {
+      await m.unmount()
+    }
+  })
+
+  test('重存：失败且含产物的任务可调用重存；回执展示 recovered，预览按需签出资源地址', async () => {
+    const rescueCalls: string[] = []
+    const resolveCalls: Array<[string, string | undefined]> = []
+    const listTask = makeTask({ id: 'task-1', title: 'failed-task', status: 'failed' })
+    const snapshotTask = makeTask({
+      id: 'task-1',
+      title: 'canvas_image',
+      status: 'failed',
+      capability: '',
+      operation: null,
+      media: [
+        { mediaId: 'res-1', kind: 'image', url: '', thumbUrl: '', width: null, height: null, durationMillis: null, label: 'out.png', role: 'output' },
+      ],
+    })
+    const ports = fakePorts({
+      list: async () => page([listTask]),
+      snapshot: async () => snapshotTask,
+      recoverMedia: async (taskId) => {
+        rescueCalls.push(taskId)
+        return { taskId, status: 'recovered', replayed: false, resource: { id: 'res-1', kind: 'image', role: 'output', name: 'out.png' } }
+      },
+      resolve: async (resourceId, mode) => {
+        resolveCalls.push([resourceId, mode])
+        return { url: `https://files.example/${resourceId}`, expiresAt: null }
+      },
+    })
+    const m = await mount(ports)
+    try {
+      await flush(m.act)
+      await m.act(async () => {
+        findButton(m.host, m.zh['tasks.row.details'])?.click()
+      })
+      await flush(m.act)
+      const dialog = dialogRoot()
+      const rescue = findButton(dialog, m.zh['tasks.detail.recoverMedia'])
+      expect(rescue?.disabled).toBe(false)
+      await m.act(async () => {
+        rescue?.click()
+      })
+      await flush(m.act)
+      expect(rescueCalls).toEqual(['task-1'])
+      expect(dialogRoot().textContent).toContain(m.zh['tasks.action.rescueRecovered'])
+
+      // 预览按需签出：图片走 file 模式；点击前不调用 resolve。
+      const preview = findButton(dialogRoot(), m.zh['tasks.action.preview'])
+      expect(preview).toBeDefined()
+      await m.act(async () => {
+        preview?.click()
+      })
+      await flush(m.act)
+      expect(resolveCalls).toEqual([['res-1', 'file']])
+      const link = dialogRoot().querySelector('a[href="https://files.example/res-1"]')
+      expect(link).not.toBeNull()
+    } finally {
+      await m.unmount()
+    }
+  })
+
+  test('日志分页：加载更多追加下一页，无下一页时按钮消失；不轮询', async () => {
+    const logsCalls: number[] = []
+    const listTask = makeTask({ id: 'task-1', title: 'generate', status: 'running' })
+    const makeLog = (message: string) => ({
+      at: Date.parse('2026-01-05T00:01:00.000Z'),
+      level: 'info' as const,
+      message,
+    })
+    const ports = fakePorts({
+      list: async () => page([listTask]),
+      snapshot: async () =>
+        makeTask({ id: 'task-1', title: 'canvas_image', status: 'running', capability: '', operation: null }),
+      logs: async () => {
+        const pageNo = logsCalls.length + 1
+        logsCalls.push(pageNo)
+        if (pageNo === 1) {
+          return { items: [makeLog('log-1'), makeLog('log-2')], total: 3, page: 1, pageSize: 100, hasNext: true }
+        }
+        return { items: [makeLog('log-3')], total: 3, page: 2, pageSize: 100, hasNext: false }
+      },
+    })
+    const m = await mount(ports)
+    try {
+      await flush(m.act)
+      await m.act(async () => {
+        findButton(m.host, m.zh['tasks.row.details'])?.click()
+      })
+      await flush(m.act)
+      const dialog = dialogRoot()
+      expect(dialog.textContent).toContain('log-1')
+      expect(dialog.textContent).toContain('log-2')
+      expect(dialog.textContent).not.toContain('log-3')
+      const more = findButton(dialog, m.zh['tasks.detail.loadMoreLogs'])
+      expect(more?.disabled).toBe(false)
+      await m.act(async () => {
+        more?.click()
+      })
+      await flush(m.act)
+      expect(dialog.textContent).toContain('log-3')
+      expect(findButton(dialog, m.zh['tasks.detail.loadMoreLogs'])).toBeUndefined()
+      expect(logsCalls).toEqual([1, 2])
     } finally {
       await m.unmount()
     }

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -24,7 +25,7 @@ func listDraft(id, userID, targetKind, targetID, consumer, capability, taskType,
 	d.Prepared.Operation = "op-" + capability
 	d.Prepared.LogicalModelID = logicalModelID
 	d.Prepared.Model = model
-	d.Prepared.InputJSON = `{"prompt":"prompt ` + id + `"}`
+	d.Prepared.InputJSON = json.RawMessage(`{"prompt":"prompt ` + id + `"}`)
 	d.Prepared.Reserve.Capability = capability
 	d.KeyHash = "kh-" + id
 	d.Fingerprint = "fp-" + id
@@ -62,7 +63,7 @@ func TestSQLite_ListTasksIsOwnerScopedFilteredAndPaged(t *testing.T) {
 		t.Fatalf("claim c3 = %+v ok=%v err=%v", claim3.Task.TaskID, ok, err)
 	}
 	if err := s.FinishTask(ctx, "c3", "worker-2", claim3.Lease.Epoch, api.Completion{
-		Status: "succeeded", Resources: []api.Resource{{ID: "res-1", Kind: "image", Role: "output"}},
+		Status: "succeeded", Resources: []api.TaskResource{{ID: "res-1", Kind: "image", Role: "output"}},
 	}, base.Add(13*time.Second)); err != nil {
 		t.Fatalf("finish c3: %v", err)
 	}
@@ -145,6 +146,14 @@ func TestSQLite_ListTasksIsOwnerScopedFilteredAndPaged(t *testing.T) {
 		{"capability", api.TaskListQuery{Capability: "video"}, []string{"c3"}},
 		{"logical_model", api.TaskListQuery{LogicalModelID: "model-2"}, []string{"c3"}},
 		{"routed_model", api.TaskListQuery{Model: "mock-text"}, []string{"w1"}},
+		{"keyword_prompt", api.TaskListQuery{Keyword: "prompt c1"}, []string{"c1"}},
+		{"keyword_model", api.TaskListQuery{Keyword: "mock-video"}, []string{"c3"}},
+		{"keyword_type", api.TaskListQuery{Keyword: "canvas_text"}, []string{"w1"}},
+		{"keyword_target_id", api.TaskListQuery{Keyword: "canvas-1"}, []string{"c2", "c1"}},
+		{"keyword_wildcard_escaped", api.TaskListQuery{Keyword: "c1%"}, []string{}},
+		{"keyword_underscore_escaped", api.TaskListQuery{Keyword: "canvas_text_"}, []string{}},
+		{"keyword_anded_status", api.TaskListQuery{Status: "failed", Keyword: "mock-image"}, []string{"c2"}},
+		{"keyword_blank_is_no_filter", api.TaskListQuery{Keyword: "   "}, []string{"w1", "c3", "c2", "c1"}},
 		{"anded_filters", api.TaskListQuery{
 			Status: "failed", TargetKind: "canvas", TargetID: "canvas-1", ConsumerKind: "canvas",
 			Type: "canvas_image", Capability: "image", LogicalModelID: "model-1", Model: "mock-image",

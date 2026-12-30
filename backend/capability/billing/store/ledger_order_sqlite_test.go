@@ -14,8 +14,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"math/big"
-	"testing"
+		"testing"
 	"time"
 
 	"bashart/backend/capability/billing/api"
@@ -65,7 +64,7 @@ func seedAtomicGrantAt(t *testing.T, userID string, amount int64, at time.Time) 
 		ID: "seed-grant", UserID: userID, EntryType: "admin_grant",
 		ReferenceKey: "seed:grant", AmountMicrocredits: bigOf(amount), CreatedAt: at,
 	}
-	if _, applied, err := s.Apply(context.Background(), entry, bigOf(amount), big.Int{}); err != nil || !applied {
+	if _, applied, err := s.Apply(context.Background(), entry, bigOf(amount), 0); err != nil || !applied {
 		t.Fatalf("seed grant applied=%v err=%v", applied, err)
 	}
 	return s, db
@@ -105,7 +104,7 @@ func TestLedgerOrder_SameTimestampInvertedIDsStillChains(t *testing.T) {
 	if err != nil {
 		t.Fatalf("settle: %v", err)
 	}
-	if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 200 || settled.RefundedMicrocredits.Int64() != 300 {
+	if settled.Status != "settled" || settled.ActualMicrocredits != 200 || settled.RefundedMicrocredits != 300 {
 		t.Fatalf("settled = %+v, want settled 200/300", settled)
 	}
 
@@ -122,7 +121,7 @@ func TestLedgerOrder_SameTimestampInvertedIDsStillChains(t *testing.T) {
 		t.Fatalf("test setup: settle and settle-refund created_at differ: %q vs %q", settleAt, refundAt)
 	}
 	if settleID <= refundID {
-		t.Fatalf("test setup: ids are not inverted: settle=%s refund=%s", settleID, refundID)
+		t.Fatalf("test setup: ids are not inverted: settle=%v refund=%v", settleID, refundID)
 	}
 
 	// entry_seq records the write order: grant=1, reserve=2, settle=3, refund=4.
@@ -133,7 +132,7 @@ func TestLedgerOrder_SameTimestampInvertedIDsStillChains(t *testing.T) {
 		refundRef:                        4,
 	} {
 		if got := ledgerSeq(t, db, reference); got != want {
-			t.Fatalf("entry_seq of %s = %d, want %d", reference, got, want)
+			t.Fatalf("entry_seq of %v = %d, want %d", reference, got, want)
 		}
 	}
 
@@ -148,7 +147,7 @@ func TestLedgerOrder_SameTimestampInvertedIDsStillChains(t *testing.T) {
 	wantOrder := []string{refundRef, settleRef, "order:" + order.ID + ":reserve", "seed:grant"}
 	for i, want := range wantOrder {
 		if entries[i].ReferenceKey != want {
-			t.Fatalf("page[%d] = %s, want %s (refund must come before its settle)", i, entries[i].ReferenceKey, want)
+			t.Fatalf("page[%d] = %v, want %v (refund must come before its settle)", i, entries[i].ReferenceKey, want)
 		}
 	}
 	// A first page that ends at the settle row still verifies: its stored delta
@@ -184,7 +183,7 @@ func TestLedgerOrder_ProductionUUIDv7SameMillisecondChains(t *testing.T) {
 		if err != nil {
 			t.Fatalf("round %d: settle: %v", round, err)
 		}
-		if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 200 || settled.RefundedMicrocredits.Int64() != 300 {
+		if settled.Status != "settled" || settled.ActualMicrocredits != 200 || settled.RefundedMicrocredits != 300 {
 			t.Fatalf("round %d: settled = %+v, want settled 200/300", round, settled)
 		}
 
@@ -215,13 +214,13 @@ func TestLedgerOrder_ProductionUUIDv7SameMillisecondChains(t *testing.T) {
 		walletFacade := newLedgerOrderWallet(t, s)
 		entries, total, err := walletFacade.Ledger(ctx, "u1", "", 100, 0)
 		if err != nil {
-			t.Fatalf("round %d: wallet.Ledger rejected the healthy page: %v (settleID=%s refundID=%s)", round, err, settleID, refundID)
+			t.Fatalf("round %d: wallet.Ledger rejected the healthy page: %v (settleID=%v refundID=%v)", round, err, settleID, refundID)
 		}
 		if total != 4 || len(entries) != 4 {
 			t.Fatalf("round %d: ledger page = %d/%d, want 4", round, len(entries), total)
 		}
 		if entries[0].ReferenceKey != refundRef || entries[1].ReferenceKey != settleRef {
-			t.Fatalf("round %d: page order = [%s, %s], want [settle-refund, settle] (settleID=%s refundID=%s)",
+			t.Fatalf("round %d: page order = [%v, %v], want [settle-refund, settle] (settleID=%v refundID=%v)",
 				round, entries[0].ReferenceKey, entries[1].ReferenceKey, settleID, refundID)
 		}
 	}

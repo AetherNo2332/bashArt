@@ -67,6 +67,7 @@ export interface PiSessionHandle {
   contextUsage?(): PiContextUsage | null;
   compact?(): Promise<PiCompactionOutcome>;
   branchEntryIds?(): string[];
+  branchEntries?(): Array<{ id: string; type: string }>;
 }
 
 export interface OpenPiSessionInput {
@@ -130,6 +131,9 @@ function wrapAgentSession(session: AgentSession): PiSessionHandle {
     },
     branchEntryIds(): string[] {
       return session.sessionManager.getBranch().map((entry) => entry.id);
+    },
+    branchEntries(): Array<{ id: string; type: string }> {
+      return session.sessionManager.getBranch().map((entry) => ({ id: entry.id, type: entry.type }));
     },
   };
 }
@@ -365,7 +369,13 @@ export class PiLoopProvider implements LoopProvider {
     if (!(percent >= threshold)) return outcome;
 
     const branchEntryIds = handle.branchEntryIds();
+    const branchEntries = handle.branchEntries?.();
     let result: PiCompactionOutcome;
+    // The purpose is attached to the call itself and restored on every exit
+    // path (success, provider failure, cancellation and host rejection). One
+    // Pi compaction may issue multiple summary calls (history + turn prefix);
+    // every one of them remains inside this explicit compaction scope.
+    const restorePurpose = modelStream.beginCompaction?.();
     try {
       result = await handle.compact();
     } catch (error) {
@@ -375,6 +385,8 @@ export class PiLoopProvider implements LoopProvider {
       if (failure) return { status: "failed", code: failure.code as never, message: failure.message };
       const mapped = toTerminalError(error);
       return { status: "failed", code: mapped.code as never, message: mapped.message };
+    } finally {
+      restorePurpose?.();
     }
     if (signal.aborted) return { status: "canceled" };
     const candidate = candidateFromPiCompaction({
@@ -384,6 +396,7 @@ export class PiLoopProvider implements LoopProvider {
       tokensBefore: result.tokensBefore,
       ...(result.estimatedTokensAfter !== undefined ? { tokensAfter: result.estimatedTokensAfter } : {}),
       branchEntryIds,
+      ...(branchEntries !== undefined ? { branchEntries } : {}),
     });
     const ref: CompactionIdentityRef = {
       compaction_id: candidate.compactionId,
@@ -453,6 +466,18 @@ export class PiRunSession implements RunSession {
 
   usage(): WireUsage | undefined {
     return this.inner.usage();
+  }
+
+  lastUsage(): WireUsage | undefined {
+    return this.inner.lastUsage();
+  }
+
+  lastChatUsage(): WireUsage | undefined {
+    return this.inner.lastChatUsage();
+  }
+
+  usageBreakdown(): ReturnType<HostLoopSession["usageBreakdown"]> {
+    return this.inner.usageBreakdown();
   }
 }
 

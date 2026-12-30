@@ -2,17 +2,10 @@ package pricing
 
 import (
 	"errors"
-	"math/big"
 	"testing"
 
 	"bashart/backend/capability/billing/api"
 )
-
-func bigOf(value int64) big.Int {
-	var out big.Int
-	out.SetInt64(value)
-	return out
-}
 
 // TestNew_HasNoPorts proves the pricing facade is constructible without any
 // external capability.
@@ -34,13 +27,13 @@ func TestQuoteText_FacadeMatchesTheInternalFormula(t *testing.T) {
 	quote, err := inner.Quote(api.QuoteRequest{
 		Capability:        "text",
 		Text:              "Hello, world!",
-		TokenMicrocredits: bigOf(12345),
+		TokenMicrocredits: 12345,
 	})
 	if err != nil {
 		t.Fatalf("quote: %v", err)
 	}
-	if quote.Microcredits.Int64() != (4+DefaultMaxOutputTokens)*12345 {
-		t.Fatalf("quote = %s", quote.Microcredits.String())
+	if quote.Microcredits != (4+DefaultMaxOutputTokens)*12345 {
+		t.Fatalf("quote = %d", quote.Microcredits)
 	}
 	if quote.Capability != "text" || quote.MultiplierBPS != 10000 {
 		t.Fatalf("quote header = %+v", quote)
@@ -53,7 +46,7 @@ func TestQuoteText_FacadeMatchesTheInternalFormula(t *testing.T) {
 // TestQuoteVideo_FacadeUsesTheReferenceDuration pins the documented default.
 func TestQuoteVideo_FacadeUsesTheReferenceDuration(t *testing.T) {
 	inner, _ := New(Deps{})
-	quote, err := inner.Quote(api.QuoteRequest{Capability: "video", TokenMicrocredits: bigOf(1)})
+	quote, err := inner.Quote(api.QuoteRequest{Capability: "video", TokenMicrocredits: 1})
 	if err != nil {
 		t.Fatalf("quote: %v", err)
 	}
@@ -61,8 +54,8 @@ func TestQuoteVideo_FacadeUsesTheReferenceDuration(t *testing.T) {
 	if quote.OutputTokens != 405504 {
 		t.Fatalf("tokens = %d, want 405504", quote.OutputTokens)
 	}
-	if quote.Microcredits.Int64() != 405504 {
-		t.Fatalf("quote = %s", quote.Microcredits.String())
+	if quote.Microcredits != 405504 {
+		t.Fatalf("quote = %d", quote.Microcredits)
 	}
 	if quote.BillingMode != "token" || quote.Quantity != 405504 {
 		t.Fatalf("quote snapshot = mode %q quantity %d", quote.BillingMode, quote.Quantity)
@@ -94,25 +87,25 @@ func TestQuote_FacadeDispatchesFixedAndPerSecond(t *testing.T) {
 		Capability:            "image",
 		BillingMode:           "fixed_request",
 		ImageCount:            3,
-		UnitPriceMicrocredits: bigOf(250_000),
+		UnitPriceMicrocredits: 250_000,
 		MultiplierBPS:         9000,
 	})
 	if err != nil {
 		t.Fatalf("image fixed: %v", err)
 	}
-	if image.BillingMode != "fixed" || image.Quantity != 3 || image.Microcredits.Int64() != 675_000 {
+	if image.BillingMode != "fixed" || image.Quantity != 3 || image.Microcredits != 675_000 {
 		t.Fatalf("image fixed quote = %+v", image)
 	}
 	video, err := inner.Quote(api.QuoteRequest{
 		Capability:            "video",
 		BillingMode:           "per_second",
 		DurationMillis:        2500,
-		UnitPriceMicrocredits: bigOf(1000),
+		UnitPriceMicrocredits: 1000,
 	})
 	if err != nil {
 		t.Fatalf("video per_second: %v", err)
 	}
-	if video.BillingMode != "per_second" || video.Quantity != 3 || video.Microcredits.Int64() != 3000 {
+	if video.BillingMode != "per_second" || video.Quantity != 3 || video.Microcredits != 3000 {
 		t.Fatalf("video per_second quote = %+v", video)
 	}
 }

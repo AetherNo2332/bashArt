@@ -14,13 +14,17 @@ export type { TaskFailure, TaskFailureKind } from './model/errors'
 export { unavailableAxes, wiredTaskAxes } from './model/ports'
 export type {
   TaskActionPort,
+  TaskAssetAccessPort,
+  TaskAssetResolveMode,
   TaskAxisAvailability,
   TaskCancelRequest,
   TaskCancelResult,
   TaskCatalogMetaPort,
   TaskCatalogPort,
   TaskListPage,
+  TaskLogPage,
   TaskPageRequest,
+  TaskResolvedAssetURL,
   TaskRetryGateResult,
   TaskSyncPort,
   TaskUnavailableReason,
@@ -42,6 +46,8 @@ export type {
   TaskLogEntry,
   TaskLogLevel,
   TaskMedia,
+  TaskRescueResource,
+  TaskRescueResult,
   TaskStatus,
   TaskStatusFilter,
   TaskViewMode,
@@ -65,6 +71,7 @@ export {
   isActive,
   isFailed,
   isRetryBlocked,
+  rescueGateAvailability,
   retryGateAvailability,
 } from './model/status'
 export {
@@ -73,7 +80,6 @@ export {
   filterTasks,
   groupTasks,
   matchesFilter,
-  matchesKeyword,
 } from './model/filters'
 export { applyCatalogNames, mergeTaskDetail } from './model/catalog'
 export {
@@ -91,3 +97,5 @@ export {
   syncAvailable,
   syncRuleLevels,
 } from './model/sync-rules'
+export { summarizeTasks } from './model/stats'
+export type { TaskStats } from './model/stats'

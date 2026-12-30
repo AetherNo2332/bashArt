@@ -11,12 +11,14 @@ package assembly_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"os"
 	"testing"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	identityapi "bashart/backend/capability/identity/api"
 	taskapi "bashart/backend/capability/task/api"
 	taskstore "bashart/backend/capability/task/store"
 	"bashart/backend/foundation/sqldb"
@@ -87,18 +89,18 @@ func TestPG_Live_S2BStores(t *testing.T) {
 	// --- task: InsertSubmitted writes all three rows inside the caller tx ---
 	draft := taskapi.Draft{
 		TaskID: "pg-task-1", OrderID: "pg-order-1",
-		Principal: taskapi.Principal{UserID: "pg-user", OwnerKind: "user", Actor: "user", Capabilities: []string{"write"}},
+		Principal: taskapi.Principal{UserID: "pg-user", OwnerKind: "user", Actor: "user", Capabilities: []identityapi.Capability{"write"}},
 		Submission: taskapi.Submission{
 			Target: taskapi.Target{Kind: "workbench", ID: "pg-user"}, ConsumerKind: "workbench",
 			WorkbenchKind: "image", IdempotencyKey: "pg-idem-1",
 		},
 		Prepared: taskapi.Prepared{
 			TaskType: "image", Capability: "image", Model: "pg-model", Protocol: "image.openai",
-			InputJSON: `{"prompt":"pg"}`, PlanJSON: `{}`, ChargeMicrocredits: 1000,
+			InputJSON: json.RawMessage(`{"prompt":"pg"}`), PlanJSON: json.RawMessage(`{}`), ChargeMicrocredits: 1000,
 			Reserve: taskapi.ReserveSnapshot{Capability: "image", BillingMode: "fixed", Microcredits: 1000},
 		},
-		Grant: taskapi.Grant{ID: "pg-grant-1", Subject: "pg-user", OwnerUserID: "pg-user",
-			Capabilities: []string{"write"}, ExpiresAt: now.Add(time.Hour)},
+		Grant: taskapi.TaskControlGrant{ID: "pg-grant-1", Subject: "pg-user", OwnerUserID: "pg-user",
+			Capabilities: []identityapi.Capability{"write"}, ExpiresAt: now.Add(time.Hour)},
 		KeyHash: "pg-key-1", Fingerprint: "pg-fp-1", Now: now,
 	}
 	if err := taskDB.Atomic(ctx, func(txn tx.Tx) error {
@@ -148,7 +150,7 @@ func TestPG_Live_S2BStores(t *testing.T) {
 		t.Fatalf("MarkAccepted: %v", err)
 	}
 	if err := taskStore.FinishTask(ctx, "pg-task-1", "pg-worker", claim.Lease.Epoch,
-		taskapi.Completion{Status: "succeeded", ResultJSON: `{"resources":[]}`, Usage: taskapi.Usage{OutputTokens: 3}}, now.Add(2*time.Second)); err != nil {
+		taskapi.Completion{Status: "succeeded", ResultJSON: json.RawMessage(`{"resources":[]}`), Usage: taskapi.Usage{OutputTokens: 3}}, now.Add(2*time.Second)); err != nil {
 		t.Fatalf("FinishTask: %v", err)
 	}
 	snap, err := taskStore.ReadTask(ctx, "pg-task-1")

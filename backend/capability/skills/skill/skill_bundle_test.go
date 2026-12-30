@@ -27,7 +27,7 @@ type bundleStubExtractor struct {
 	gotSubdir   string
 }
 
-func (e *bundleStubExtractor) ExtractZIP(_ []byte, _, _ string) (api.RemoteSkillPackage, error) {
+func (e *bundleStubExtractor) ExtractZIP(_ []byte, _ api.ZIPExtractOptions) (api.RemoteSkillPackage, error) {
 	return api.RemoteSkillPackage{}, errors.New("unused in bundle tests")
 }
 
@@ -62,6 +62,26 @@ func (a *capabilityAuthz) lastCapability() identity.Capability {
 type slugConflictStore struct {
 	*fakeStore
 	conflictSlug string
+	states       map[string]api.UserSkillState
+}
+
+func (s *slugConflictStore) UpsertUserState(_ context.Context, userID, skillID string, fav, add *bool, now time.Time) (api.UserSkillState, error) {
+	if s.states == nil {
+		s.states = map[string]api.UserSkillState{}
+	}
+	st := api.UserSkillState{UserID: userID, SkillID: skillID, UpdatedAt: now}
+	if prev, ok := s.states[userID+":"+skillID]; ok {
+		st.IsFavorite = prev.IsFavorite
+		st.IsAdded = prev.IsAdded
+	}
+	if fav != nil {
+		st.IsFavorite = *fav
+	}
+	if add != nil {
+		st.IsAdded = *add
+	}
+	s.states[userID+":"+skillID] = st
+	return st, nil
 }
 
 func (s *slugConflictStore) CreateSkill(ctx context.Context, sk api.SkillSummary, v api.SkillVersion, files []api.SkillPackageFile, then func(tx.Tx) error) (api.SkillDetail, error) {
@@ -415,6 +435,11 @@ func TestInstallZipBundlePerItemOutcomes(t *testing.T) {
 	}
 	if installed.FileCount != 2 || installed.TotalBytes != bundleFilesTotal(goodOne.Package.Files) {
 		t.Fatalf("installed good-one counts = %d/%d", installed.FileCount, installed.TotalBytes)
+	}
+	// Newly installed user skills are immediately added to the installer's library.
+	addedState, ok := store.states[user.UserID+":"+installed.ID]
+	if !ok || !addedState.IsAdded {
+		t.Fatalf("installed good-one user state = (%+v, ok=%v), want IsAdded=true", addedState, ok)
 	}
 	if _, ok := bySlug["taken-slug"]; ok {
 		t.Fatalf("conflicting slug must not be created: %v", bySlug)

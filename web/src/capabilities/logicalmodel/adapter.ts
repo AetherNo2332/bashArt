@@ -13,6 +13,7 @@ import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/ht
 import { MODEL_DEFAULT_SCOPE } from './contracts'
 import type {
   AdminModelDTO,
+  AdminLogicalModelDetailDTO,
   LogicalModelError,
   LogicalModelErrorCode,
   LogicalModelDTO,
@@ -21,6 +22,10 @@ import type {
   LogicalModelRevisionDTO,
   LogicalModelRouteDTO,
   LogicalModelWriteInput,
+  FrontendModelDetailWire,
+  FrontendModelSummaryDTO,
+  LogicalModelSimulationIntentDTO,
+  LogicalModelSimulationResultDTO,
   LogicalPriceSKUWriteInput,
   LogicalRevisionPublishInput,
   LogicalRouteWriteInput,
@@ -40,6 +45,7 @@ import type {
   LogicalModelCatalogPort,
   LogicalModelDefaultsAdminPort,
   LogicalModelDefaultsPort,
+  LogicalModelSimulationPort,
 } from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入，fetch 实现可伪造。 */
@@ -53,6 +59,7 @@ export interface LogicalModelAdapter
   extends LogicalModelAdminPort,
     LogicalModelAdminWritePort,
     LogicalModelAdminDetailPort,
+    LogicalModelSimulationPort,
     LogicalModelCatalogPort,
     LogicalModelDefaultsPort,
     LogicalModelDefaultsAdminPort,
@@ -101,21 +108,6 @@ function classify(code: string, status: number, message: string): LogicalModelEr
   return { kind, status, code, message }
 }
 
-function parseRevisionJSONObject(raw: string, field: string): Record<string, unknown> {
-  const trimmed = raw.trim()
-  if (trimmed === '') return {}
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(trimmed)
-  } catch {
-    throw classify('logicalmodel.invalid', 400, `${field} must be valid JSON`)
-  }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    throw classify('logicalmodel.invalid', 400, `${field} must be a JSON object`)
-  }
-  return parsed as Record<string, unknown>
-}
-
 function isLogicalModelError(err: unknown): err is LogicalModelError {
   return (
     typeof err === 'object' &&
@@ -149,8 +141,8 @@ function catalogUrl(baseUrl: string, path: string): string {
   return joinUrl(baseUrl, path)
 }
 
-/** 写表单 → wire snake_case 载荷；时间戳由后端加盖，前端不下发。 */
-function toWire(input: UserGroupWriteInput): UserGroupWire {
+/** 写表单 → wire snake_case 载荷；时间戳与四事实（默认 / 覆盖数 / 用户数 / 渠道）由后端投影，前端不下发。 */
+function toWire(input: UserGroupWriteInput): Omit<UserGroupWire, 'channel_ids' | 'is_default' | 'override_count' | 'user_count'> {
   return {
     id: '',
     code: input.code.trim(),
@@ -163,7 +155,7 @@ function toWire(input: UserGroupWriteInput): UserGroupWire {
     points_per_usd: input.pointsPerUsd,
     points_per_cny: input.pointsPerCny,
     all_channels: input.allChannels,
-    model_overrides_json: input.modelOverridesJson.trim() || '[]',
+    model_overrides: input.modelOverrides ?? [],
     created_at: '',
     updated_at: '',
   }
@@ -182,7 +174,11 @@ function fromWire(wire: UserGroupWire): UserGroup {
     pointsPerUsd: wire.points_per_usd ?? 0,
     pointsPerCny: wire.points_per_cny ?? 0,
     allChannels: wire.all_channels,
-    modelOverridesJson: wire.model_overrides_json ?? '',
+    modelOverrides: wire.model_overrides ?? [],
+    channelIds: wire.channel_ids ?? [],
+    isDefault: wire.is_default,
+    overrideCount: wire.override_count ?? 0,
+    userCount: wire.user_count ?? 0,
     createdAt: wire.created_at,
     updatedAt: wire.updated_at,
   }
@@ -204,11 +200,11 @@ function toModelWire(input: LogicalModelWriteInput) {
     sort_order: input.sortOrder,
     price_policy: input.pricePolicy.trim(),
     billing_mode: input.billingMode.trim(),
-    unit_price_microcredits: 0,
-    input_price_microcredits: 0,
-    output_price_microcredits: 0,
-    cached_price_microcredits: 0,
-    cache_write_price_microcredits: 0,
+    unit_price_microcredits: input.unitPriceMicrocredits ?? 0,
+    input_token_price_microcredits: input.inputTokenPriceMicrocredits ?? 0,
+    output_token_price_microcredits: input.outputTokenPriceMicrocredits ?? 0,
+    cached_token_price_microcredits: input.cachedTokenPriceMicrocredits ?? 0,
+    cache_write_token_price_microcredits: input.cacheWriteTokenPriceMicrocredits ?? 0,
   }
 }
 
@@ -232,7 +228,7 @@ function toPriceSKUWire(input: LogicalPriceSKUWriteInput): Record<string, unknow
     code: input.code.trim(),
     name: input.name.trim(),
     selector_key: input.selectorKey.trim(),
-    selector_json: input.selectorJson.trim(),
+    selector: input.selector ?? {},
     billing_mode: input.billingMode.trim(),
     unit_price_microcredits: input.unitPriceMicrocredits,
     input_token_price_microcredits: input.inputTokenPriceMicrocredits,
@@ -328,10 +324,11 @@ export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): Logica
             credentials: 'include',
             signal,
             headers: { 'Content-Type': 'application/json' },
-            // 后端合同要求 JSON 对象（json.RawMessage），空串转为 `{}`；非法 JSON 在发出前分类拒绝。
+            // capability_spec / default_options 为 JSON 对象，直接随请求体提交；
+            // 空对象归一由后端发布路径处理。
             body: JSON.stringify({
-              capability_spec_json: parseRevisionJSONObject(input.capabilitySpecJson, 'capability_spec_json'),
-              default_options_json: parseRevisionJSONObject(input.defaultOptionsJson, 'default_options_json'),
+              capability_spec: input.capabilitySpec,
+              default_options: input.defaultOptions,
             }),
           },
           fetchImpl,
@@ -398,12 +395,7 @@ export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): Logica
     },
     async getAdminModelDetail(id, signal) {
       try {
-        const wire = await requestJson<{
-          model: LogicalModelDTO
-          revision?: LogicalModelRevisionDTO
-          routes?: LogicalModelRouteDTO[] | null
-          price_skus?: LogicalModelPriceSKUDTO[] | null
-        }>(
+        const wire = await requestJson<AdminLogicalModelDetailDTO>(
           joinUrl(baseUrl, `/admin/logical-models/${encodeURIComponent(id)}/detail`),
           { method: 'GET', credentials: 'include', signal },
           fetchImpl,
@@ -413,14 +405,34 @@ export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): Logica
           revision: wire.revision,
           routes: wire.routes ?? [],
           price_skus: wire.price_skus ?? [],
+          route_available: wire.route_available,
+          route_error: wire.route_error,
+          capability_source_error: wire.capability_source_error,
         }
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+    async simulateModel(modelId, intent, signal) {
+      try {
+        return await requestJson<LogicalModelSimulationResultDTO>(
+          joinUrl(baseUrl, `/admin/logical-models/${encodeURIComponent(modelId)}/simulate`),
+          {
+            method: 'POST',
+            credentials: 'include',
+            signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(intent satisfies LogicalModelSimulationIntentDTO),
+          },
+          fetchImpl,
+        )
       } catch (err) {
         throw normalize(err)
       }
     },
     async listCatalog(signal) {
       try {
-        const models = await requestJson<LogicalModelDTO[] | null>(
+        const models = await requestJson<FrontendModelSummaryDTO[] | null>(
           catalogUrl(baseUrl, '/api/models'),
           { method: 'GET', credentials: 'include', signal },
           fetchImpl,
@@ -441,11 +453,18 @@ export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): Logica
         } satisfies LogicalModelError
       }
       try {
-        return await requestJson<LogicalModelDetailDTO>(
+        const wire = await requestJson<FrontendModelDetailWire>(
           catalogUrl(baseUrl, `/api/models/${encodeURIComponent(normalized)}`),
           { method: 'GET', credentials: 'include', signal },
           fetchImpl,
         )
+        // 公共 wire 仅含 model / revision? / routes?；price_skus 公共端点不下发，投影预留空集。
+        return {
+          model: wire.model,
+          revision: wire.revision,
+          routes: wire.routes ?? [],
+          price_skus: [],
+        }
       } catch (err) {
         throw normalize(err)
       }

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 
 	"bashart/backend/capability/eventbus"
 	eventbusapi "bashart/backend/capability/eventbus/api"
@@ -96,7 +97,7 @@ func (s canvasChangeSource) Watch(ctx context.Context, canvasID string) (<-chan 
 // the generic eventbus as the wake seam for changes. The authorizer requires
 // "canvas" to be among the identity scopes registered by the process shell (see
 // IdentityDeps.Scopes).
-func wireCanvas(handle *sqldb.DB, identityModule *identity.Module, catalog canvasapi.ModelCatalog) (*canvas.Module, http.Handler, error) {
+func wireCanvas(handle *sqldb.DB, identityModule *identity.Module, catalog canvasapi.ModelCatalog, now func() time.Time) (*canvas.Module, http.Handler, error) {
 	store, err := canvasstore.New(canvasstore.Deps{
 		DB: handle,
 	})
@@ -118,6 +119,7 @@ func wireCanvas(handle *sqldb.DB, identityModule *identity.Module, catalog canva
 		ChangeSink:   canvasChangeSink{bus: bus},
 		ChangeSource: canvasChangeSource{bus: bus},
 		Catalog:      catalog,
+		Now:          now,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.canvas", "canvas module wiring failed", err)

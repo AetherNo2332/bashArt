@@ -8,9 +8,10 @@ import {
   isActive,
   isFailed,
   isRetryBlocked,
+  rescueGateAvailability,
   retryGateAvailability,
 } from './status'
-import type { TaskStatus } from './types'
+import type { TaskMedia, TaskStatus } from './types'
 
 describe('状态归并与计数', () => {
   test('进行中：排队 / 运行；终态与取消不计入', () => {
@@ -122,5 +123,16 @@ describe('按快照 actions 裁决门禁按钮', () => {
         makeTask({ status: 'running', actions: [{ name: 'cancel', enabled: false, reason: null }] }),
       ),
     ).toBe(false)
+  })
+})
+
+describe('重存门禁（前端保守判断，资格由后端裁决）', () => {
+  const media: TaskMedia[] = [{ mediaId: 'res-1', kind: 'image', url: '', thumbUrl: '', width: null, height: null, durationMillis: null, label: 'out.png', role: 'output' }]
+
+  test('failed 且快照含产物 → 允许；其余状态或无产物 → 阻塞', () => {
+    expect(rescueGateAvailability(makeTask({ status: 'failed', media })).allowed).toBe(true)
+    expect(rescueGateAvailability(makeTask({ status: 'failed' })).allowed).toBe(false)
+    expect(rescueGateAvailability(makeTask({ status: 'running', media })).allowed).toBe(false)
+    expect(rescueGateAvailability(makeTask({ status: 'succeeded', media })).allowed).toBe(false)
   })
 })

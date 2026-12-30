@@ -201,6 +201,7 @@ func (t *T) Resolve(name toolapi.Name, version int) (toolapi.Spec, toolapi.Provi
 const schemaVersion = "agent-tool-schema/v1"
 
 type exportTool struct {
+	Description  string           `json:"description,omitempty"`
 	Name         string           `json:"name"`
 	Version      int              `json:"version"`
 	InputSchema  json.RawMessage  `json:"input_schema"`
@@ -226,6 +227,7 @@ func ExportSchema(catalog []toolapi.Spec) ([]byte, error) {
 			return nil, err
 		}
 		tools = append(tools, exportTool{
+			Description:  s.Description,
 			Name:         string(s.Name),
 			Version:      s.Version,
 			InputSchema:  append(json.RawMessage(nil), s.InputSchema...),

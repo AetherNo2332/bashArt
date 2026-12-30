@@ -46,6 +46,7 @@ export interface AuthSettings {
 export type AuthFailureKind =
   | 'unavailable'
   | 'invalidCredentials'
+  | 'passwordRequired'
   | 'accountNotRegistered'
   | 'accountLocked'
   | 'accountExists'
@@ -81,6 +82,7 @@ export type AuthNoticeScenario =
   | 'noVerificationMethod'
   | 'recoveryEmailDisabled'
   | 'invalidCredentials'
+  | 'passwordRequired'
   | 'accountLocked'
   | 'accountExists'
   | 'registrationClosed'

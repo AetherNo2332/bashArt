@@ -5,13 +5,11 @@ package http
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
 
 	"bashart/backend/capability/logicalmodel/api"
-	"bashart/backend/capability/logicalmodel/reasoning"
 	"bashart/backend/foundation/httpx"
 )
 
@@ -29,40 +27,55 @@ type Deps struct {
 	// Principal resolves the signed-in user id for /api/model-defaults. It is
 	// nil-safe at construction: the user endpoints fail closed when absent.
 	Principal func(r *http.Request) (userID string, err error)
+	// Simulator is the admin route-simulation port. It is nil-safe at
+	// construction: /simulate fails closed with 503 when not wired.
+	Simulator api.Simulator
+	// FrontendGate gates the public /api/models catalog on the site-level
+	// frontendModelsEnabled switch. A nil gate fails closed (catalog read as
+	// disabled); a gate read failure is propagated instead of widening the
+	// public list. /admin/* paths do not consult this gate.
+	FrontendGate api.FrontendModelsGate
 }
 
 // Handler serves the public catalog, the user model defaults and the admin
 // routing/configuration surface.
 type Handler struct {
-	directory api.Directory
-	admin     api.Admin
-	groups    api.Groups
-	authorize func(context.Context, *http.Request) (string, error)
-	defaults  api.Defaults
-	principal func(r *http.Request) (userID string, err error)
+	directory    api.Directory
+	admin        api.Admin
+	groups       api.Groups
+	authorize    func(context.Context, *http.Request) (string, error)
+	defaults     api.Defaults
+	principal    func(r *http.Request) (userID string, err error)
+	simulator    api.Simulator
+	frontendGate api.FrontendModelsGate
 }
 
-// New validates every dependency. Defaults and Principal are optional: the
-// catalog/admin routes stay usable when they are not wired, while the model
-// defaults routes fail closed instead of panicking.
+// New validates every dependency. Defaults, Principal and Simulator are
+// optional: the catalog/admin routes stay usable when they are not wired,
+// while the corresponding routes fail closed instead of panicking.
 func New(deps Deps) (*Handler, error) {
 	if deps.Directory == nil || deps.Admin == nil || deps.Groups == nil || deps.Authorize == nil {
 		return nil, errors.New("logicalmodel/http: Directory, Admin, Groups and Authorize are required")
 	}
 	return &Handler{directory: deps.Directory, admin: deps.Admin, groups: deps.Groups,
-		authorize: deps.Authorize, defaults: deps.Defaults, principal: deps.Principal}, nil
+		authorize: deps.Authorize, defaults: deps.Defaults, principal: deps.Principal,
+		simulator: deps.Simulator, frontendGate: deps.FrontendGate}, nil
 }
 
 // ServeHTTP dispatches public reads and authorized admin writes.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	if path == "/api/models" && r.Method == http.MethodGet {
-		models, err := h.directory.Models(r.Context(), false)
-		if err == nil {
-			for i := range models {
-				models[i] = h.modelWithReasoning(r.Context(), models[i])
-			}
+		enabled, err := h.frontendEnabled(r.Context())
+		if err != nil {
+			writeResultStatus(w, http.StatusOK, nil, err)
+			return
 		}
+		if !enabled {
+			writeResultStatus(w, http.StatusOK, []api.FrontendModelSummary{}, nil)
+			return
+		}
+		models, err := h.directory.FrontendModels(r.Context())
 		writeResultStatus(w, http.StatusOK, models, err)
 		return
 	}
@@ -72,21 +85,52 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "logicalmodel.not_found", "not found")
 			return
 		}
+		enabled, err := h.frontendEnabled(r.Context())
+		if err != nil {
+			writeResultStatus(w, http.StatusOK, nil, err)
+			return
+		}
+		if !enabled {
+			writeError(w, http.StatusNotFound, "logicalmodel.not_found", "not found")
+			return
+		}
+		summaries, err := h.directory.FrontendModels(r.Context())
+		if err != nil {
+			writeResultStatus(w, http.StatusOK, nil, err)
+			return
+		}
+		qualified := false
+		for _, summary := range summaries {
+			if summary.Code == code {
+				qualified = true
+				break
+			}
+		}
+		if !qualified {
+			writeError(w, http.StatusNotFound, "logicalmodel.not_found", "not found")
+			return
+		}
 		model, err := h.directory.ModelByCode(r.Context(), code)
 		if err != nil {
 			writeResultStatus(w, http.StatusOK, nil, err)
 			return
 		}
-		body := map[string]any{"model": h.modelWithReasoning(r.Context(), model)}
+		detail := api.FrontendModelDetail{Model: model}
 		if model.ActiveRevisionID != "" {
-			if revision, revErr := h.directory.Revision(r.Context(), model.ActiveRevisionID); revErr == nil {
-				body["revision"] = revision
-				if routes, routeErr := h.directory.Routes(r.Context(), revision.ID); routeErr == nil {
-					body["routes"] = routes
-				}
+			revision, err := h.directory.Revision(r.Context(), model.ActiveRevisionID)
+			if err != nil {
+				writeResultStatus(w, http.StatusOK, nil, err)
+				return
 			}
+			routes, err := h.directory.Routes(r.Context(), revision.ID)
+			if err != nil {
+				writeResultStatus(w, http.StatusOK, nil, err)
+				return
+			}
+			detail.Revision = &revision
+			detail.Routes = routes
 		}
-		writeResultStatus(w, http.StatusOK, body, nil)
+		writeResultStatus(w, http.StatusOK, detail, nil)
 		return
 	}
 	if path == "/api/model-defaults" {
@@ -105,49 +149,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.adminRequest(w, r, path, actor)
 }
 
-// modelWithReasoning projects the active revision's protocol-neutral reasoning
-// block onto the public catalog row. The block is an optional capability
-// declaration: absent or unreadable specs simply omit the projection.
-func (h *Handler) modelWithReasoning(ctx context.Context, model api.LogicalModel) api.LogicalModel {
-	if model.ActiveRevisionID == "" {
-		return model
+// frontendEnabled resolves the public catalog switch. A nil gate fails closed
+// (false, nil); a gate read error propagates unchanged so the surface never
+// downgrades to the full model list or fabricates data.
+func (h *Handler) frontendEnabled(ctx context.Context) (bool, error) {
+	if h.frontendGate == nil {
+		return false, nil
 	}
-	revision, err := h.directory.Revision(ctx, model.ActiveRevisionID)
-	if err != nil {
-		return model
-	}
-	capability, present, err := reasoning.Parse(revision.CapabilitySpecJSON)
-	if err != nil || !present {
-		return model
-	}
-	model.Reasoning = &capability
-	return model
-}
-
-// defaultResolveDTO is the wire shape of a resolved default. An unset default
-// is reported with found=false and an empty model_id, never as an error.
-// Revision is the stored row's CAS watermark so a client can write on the next
-// request after a reload without colliding at revision 0.
-type defaultResolveDTO struct {
-	ModelID  string `json:"model_id"`
-	Scope    string `json:"scope"`
-	Found    bool   `json:"found"`
-	Revision int64  `json:"revision,omitempty"`
-}
-
-// defaultRowDTO is the wire shape of a stored model-default row. api.ModelDefault
-// carries no JSON tags, so the surface projects it explicitly.
-type defaultRowDTO struct {
-	ModelID    string `json:"model_id"`
-	Scope      string `json:"scope"`
-	ScopeID    string `json:"scope_id"`
-	Capability string `json:"capability"`
-	Revision   int64  `json:"revision"`
-}
-
-func defaultRow(row api.ModelDefault) defaultRowDTO {
-	return defaultRowDTO{ModelID: row.ModelID, Scope: row.Scope, ScopeID: row.ScopeID,
-		Capability: row.Capability, Revision: row.Revision}
+	return h.frontendGate.FrontendModelsEnabled(ctx)
 }
 
 // userDefaults serves the signed-in user's read/write surface. The scope is
@@ -165,23 +174,14 @@ func (h *Handler) userDefaults(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		row, found, err := h.defaults.Resolve(r.Context(), r.URL.Query().Get("capability"), userID)
+		out, _, err := h.defaults.Resolve(r.Context(), r.URL.Query().Get("capability"), userID)
 		if err != nil {
 			writeResult(w, nil, err)
 			return
 		}
-		out := defaultResolveDTO{}
-		if found {
-			out.ModelID, out.Scope, out.Found, out.Revision = row.ModelID, row.Scope, true, row.Revision
-		}
 		writeResult(w, out, nil)
 	case http.MethodPut:
-		var body struct {
-			Scope            string `json:"scope,omitempty"` // accepted for wire compatibility, never used
-			Capability       string `json:"capability"`
-			ModelID          string `json:"model_id"`
-			ExpectedRevision int64  `json:"expected_revision"`
-		}
+		var body api.UserModelDefaultInput
 		if !decode(w, r, &body) {
 			return
 		}
@@ -190,7 +190,7 @@ func (h *Handler) userDefaults(w http.ResponseWriter, r *http.Request) {
 			writeResult(w, nil, err)
 			return
 		}
-		writeResult(w, defaultRow(row), nil)
+		writeResult(w, row, nil)
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "logicalmodel.method", "method not allowed")
 	}
@@ -214,42 +214,34 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 			writeError(w, http.StatusNotFound, "logicalmodel.not_found", "not found")
 			return
 		}
-		model, err := h.directory.Model(r.Context(), id)
+		detail, err := h.directory.AdminModelDetail(r.Context(), id)
 		if err != nil {
 			writeResult(w, nil, err)
 			return
 		}
-		body := map[string]any{"model": model, "routes": []api.Route{}, "price_skus": []api.PriceSKU{}}
-		if model.ActiveRevisionID != "" {
-			if revision, revErr := h.directory.Revision(r.Context(), model.ActiveRevisionID); revErr == nil {
-				body["revision"] = revision
-				if routes, routeErr := h.directory.Routes(r.Context(), revision.ID); routeErr == nil && routes != nil {
-					body["routes"] = routes
-				}
-				if skus, skuErr := h.directory.PriceSKUs(r.Context(), revision.ID); skuErr == nil && skus != nil {
-					body["price_skus"] = skus
-				}
-			}
+		writeResult(w, detail, nil)
+	case strings.HasPrefix(path, "/admin/logical-models/") && strings.HasSuffix(path, "/simulate"):
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "/admin/logical-models/"), "/simulate")
+		if id == "" || strings.Contains(id, "/") {
+			writeError(w, http.StatusNotFound, "logicalmodel.not_found", "not found")
+			return
 		}
-		writeResult(w, body, nil)
+		if r.Method != http.MethodPost {
+			writeError(w, http.StatusMethodNotAllowed, "logicalmodel.method", "method not allowed")
+			return
+		}
+		h.simulate(w, r, actor, id)
 	case strings.HasPrefix(path, "/admin/logical-models/") && strings.HasSuffix(path, "/revisions") && r.Method == http.MethodPost:
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/admin/logical-models/"), "/revisions")
-		var body struct {
-			Spec     json.RawMessage `json:"capability_spec_json"`
-			Defaults json.RawMessage `json:"default_options_json"`
-		}
+		var body api.RevisionPublishInput
 		if !decode(w, r, &body) {
 			return
 		}
-		spec := string(body.Spec)
-		if spec == "" {
-			spec = "{}"
-		}
-		defaults := string(body.Defaults)
-		if defaults == "" {
-			defaults = "{}"
-		}
-		item, err := h.admin.PublishRevision(r.Context(), actor, id, spec, defaults)
+		// Empty spec/defaults are not rescued here: an empty capability spec is
+		// rejected by catalog validation (ErrInvalid family); an empty options
+		// object is normalized to "{}" on the single catalog publish path, so
+		// the surface keeps no second copy of that normalization.
+		item, err := h.admin.PublishRevision(r.Context(), actor, id, body.CapabilitySpec, body.DefaultOptions)
 		writeResult(w, item, err)
 	case strings.HasPrefix(path, "/admin/logical-models/") && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
 		id := strings.TrimPrefix(path, "/admin/logical-models/")
@@ -258,7 +250,7 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 			return
 		}
 		if r.Method == http.MethodDelete {
-			writeResult(w, map[string]string{"status": "archived"}, h.admin.ArchiveModel(r.Context(), actor, id))
+			writeResult(w, api.ActionStatusResult{Status: "archived"}, h.admin.ArchiveModel(r.Context(), actor, id))
 			return
 		}
 		var body api.LogicalModel
@@ -281,7 +273,7 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 			writeError(w, http.StatusNotFound, "logicalmodel.not_found", "not found")
 			return
 		}
-		writeResult(w, map[string]string{"status": "deleted"}, h.admin.DeleteRoute(r.Context(), actor, id))
+		writeResult(w, api.ActionStatusResult{Status: "deleted"}, h.admin.DeleteRoute(r.Context(), actor, id))
 	case path == "/admin/logical-price-skus" && r.Method == http.MethodPost:
 		var body api.PriceSKU
 		if !decode(w, r, &body) {
@@ -295,7 +287,7 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 			writeError(w, http.StatusNotFound, "logicalmodel.not_found", "not found")
 			return
 		}
-		writeResult(w, map[string]string{"status": "deleted"}, h.admin.DeletePriceSKU(r.Context(), actor, id))
+		writeResult(w, api.ActionStatusResult{Status: "deleted"}, h.admin.DeletePriceSKU(r.Context(), actor, id))
 	case path == "/admin/user-groups" && r.Method == http.MethodGet:
 		groups, err := h.groups.List(r.Context())
 		writeResultStatus(w, http.StatusOK, groups, err)
@@ -320,12 +312,10 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 		if channels == nil {
 			channels = []string{}
 		}
-		writeResult(w, map[string]any{"channel_ids": channels}, nil)
+		writeResult(w, api.GroupChannelGrantResult{ChannelIDs: channels}, nil)
 	case strings.HasPrefix(path, "/admin/user-groups/") && strings.HasSuffix(path, "/channels") && r.Method == http.MethodPut:
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/admin/user-groups/"), "/channels")
-		var body struct {
-			ChannelIDs []string `json:"channel_ids"`
-		}
+		var body api.GroupChannelGrantInput
 		if !decode(w, r, &body) {
 			return
 		}
@@ -338,7 +328,7 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 			return
 		}
 		if r.Method == http.MethodDelete {
-			writeResult(w, map[string]string{"status": "deleted"}, h.groups.Delete(r.Context(), actor, id))
+			writeResult(w, api.ActionStatusResult{Status: "deleted"}, h.groups.Delete(r.Context(), actor, id))
 			return
 		}
 		var body api.UserGroup
@@ -358,23 +348,13 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 			writeResult(w, nil, err)
 			return
 		}
-		rows := make([]defaultRowDTO, 0, len(items))
-		for _, item := range items {
-			rows = append(rows, defaultRow(item))
-		}
-		writeResult(w, rows, nil)
+		writeResult(w, items, nil)
 	case path == "/admin/model-defaults" && r.Method == http.MethodPut:
 		if h.defaults == nil {
 			writeError(w, http.StatusInternalServerError, "logicalmodel.error", "model defaults are not configured")
 			return
 		}
-		var body struct {
-			Scope            string `json:"scope"`
-			ScopeID          string `json:"scope_id"`
-			Capability       string `json:"capability"`
-			ModelID          string `json:"model_id"`
-			ExpectedRevision int64  `json:"expected_revision"`
-		}
+		var body api.AdminModelDefaultInput
 		if !decode(w, r, &body) {
 			return
 		}
@@ -384,10 +364,25 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 			writeResult(w, nil, err)
 			return
 		}
-		writeResult(w, defaultRow(row), nil)
+		writeResult(w, row, nil)
 	default:
 		writeError(w, http.StatusNotFound, "logicalmodel.not_found", "not found")
 	}
+}
+
+// simulate is the admin read-only route-simulation endpoint. Authorization has
+// already been enforced in ServeHTTP before method or body handling.
+func (h *Handler) simulate(w http.ResponseWriter, r *http.Request, actor, id string) {
+	if h.simulator == nil {
+		writeError(w, http.StatusServiceUnavailable, "logicalmodel.unavailable", "route simulation is not configured")
+		return
+	}
+	var body api.SimulationIntent
+	if !decode(w, r, &body) {
+		return
+	}
+	result, err := h.simulator.Simulate(r.Context(), actor, id, body)
+	writeResult(w, result, err)
 }
 
 func decode(w http.ResponseWriter, r *http.Request, target any) bool {
@@ -422,6 +417,8 @@ func writeResultStatus(w http.ResponseWriter, status int, value any, err error) 
 			code = http.StatusBadRequest
 		case errors.Is(err, api.ErrRouteDispatchUncertain):
 			code = http.StatusConflict
+		case errors.Is(err, api.ErrChannelDirectoryUnavailable), errors.Is(err, api.ErrGroupUserCounterUnavailable):
+			code = http.StatusServiceUnavailable
 		}
 		writeError(w, code, "logicalmodel.error", err.Error())
 		return

@@ -116,7 +116,12 @@ func TestNew_ValidatesPort(t *testing.T) {
 	if _, err := New(Deps{}); !errors.Is(err, ErrMissingDB) {
 		t.Fatalf("nil DB accepted: %v", err)
 	}
-	s, err := New(Deps{DB: &fakeDB{}})
+	if _, err := New(Deps{DB: &fakeDB{}}); !errors.Is(err, ErrMissingClock) {
+		t.Fatalf("nil Now accepted: %v", err)
+	}
+	s, err := New(Deps{DB: &fakeDB{}, Now: func() time.Time {
+		return time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	}})
 	if err != nil {
 		t.Fatalf("valid DB rejected: %v", err)
 	}

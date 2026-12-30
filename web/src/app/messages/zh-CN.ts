@@ -41,9 +41,11 @@ const messages = {
   'app.account.register': '创建账号',
   'app.account.logout': '退出登录',
   'app.account.loading': '正在读取账号',
+  'app.account.noEmail': '未绑定邮箱',
   'app.account.guest': '访客',
   'app.account.wallet': '钱包',
   'app.account.referral': '推广中心',
+  'app.changelog.title': '更新日志',
   'app.loading.boot': '正在打开创作空间',
   'app.loading.slow': '加载较慢，仍在继续…',
   'app.loading.offline': '网络连接中断，请检查连接。',
@@ -72,6 +74,10 @@ const messages = {
   'app.notFound.title': '页面不存在',
   'app.notFound.body': '该地址没有对应页面。',
   'app.notFound.back': '返回首页',
+  'app.storage.meterUsage': '已用 {used} / {granted}',
+  'app.storage.overLimit': '已超容量',
+  'app.storage.graceExpired': '宽限期已结束',
+  'app.storage.readOnly': '只读',
   'app.reasoning.off': '关闭',
   'app.reasoning.minimal': '最小',
   'app.reasoning.low': '精简',
@@ -79,6 +85,10 @@ const messages = {
   'app.reasoning.high': '深入',
   'app.reasoning.xhigh': '超高',
   'app.reasoning.max': '极限',
+  'app.reasoning.higherUsageHint': '使用额度消耗更快',
+  'app.reasoning.selectModel': '选择模型',
+  'app.reasoning.backToReasoning': '返回推理强度',
+  'app.reasoning.unsupported': '当前模型仅支持关闭推理',
 } as const;
 
 export default messages;

@@ -3,7 +3,7 @@ import type { ReactElement } from 'react'
 import { createElement } from 'react'
 import { Window } from 'happy-dom'
 import type { IdentityProfile } from '@/capabilities/identity'
-import type { FeaturesProjection, PublicAppearance } from '@/capabilities/policysettings'
+import { EMPTY_APPEARANCE_UPDATES, type FeaturesProjection, type PublicAppearance } from '@/capabilities/policysettings'
 import type { AnnouncementsBannerPort, AnnouncementsFeedPort } from '@/features/announcements'
 import type {
   AnnouncementBannersResult,
@@ -79,6 +79,7 @@ const UNREAD: AnnouncementItem = {
   level: 'warning',
   pinned: true,
   readAt: null,
+  publishedAt: '2026-12-18T00:00:00Z',
 }
 
 interface FeedSpy {
@@ -249,6 +250,7 @@ const EMPTY_APPEARANCE: PublicAppearance = {
   icpEnabled: false,
   icpNumber: '',
   purchaseLink: '',
+  updates: { ...EMPTY_APPEARANCE_UPDATES, releases: [] },
 }
 
 function disabledFlags(): FeaturesProjection['features'] {
@@ -297,7 +299,9 @@ describe('workspace top-nav announcements + account menu', () => {
     const feed = makeFeedPort({ status: 'ok', feed: { items: [UNREAD], unreadCount: 1 } })
     const banner = makeBannerPort({
       status: 'ok',
-      banners: [{ id: 'b1', title: '双十二活动', link: 'https://example.com/promo', noticeType: 'activity' }],
+      banners: [
+        { id: 'b1', title: '双十二活动', titleRuns: [], link: 'https://example.com/promo', noticeType: 'activity', sortOrder: 0, startsAt: null, endsAt: null },
+      ],
     })
     const view = await renderTopNav({ profile: profile('viewer'), feedPort: feed.port, bannerPort: banner.port })
     try {
@@ -388,7 +392,9 @@ describe('workspace top-nav announcements + account menu', () => {
     const feed = makeFeedPort({ status: 'ok', feed: { items: [UNREAD], unreadCount: 1 } })
     const banner = makeBannerPort({
       status: 'ok',
-      banners: [{ id: 'b1', title: '公开横幅', link: '', noticeType: 'notice' }],
+      banners: [
+        { id: 'b1', title: '公开横幅', titleRuns: [], link: '', noticeType: 'notice', sortOrder: 0, startsAt: null, endsAt: null },
+      ],
     })
     const view = await renderTopNav({ profile: null, feedPort: feed.port, bannerPort: banner.port })
     try {
@@ -420,7 +426,9 @@ describe('workspace top-nav announcements + account menu', () => {
     const feed = makeFeedPort({ status: 'unauthenticated' })
     const banner = makeBannerPort({
       status: 'ok',
-      banners: [{ id: 'b1', title: '公开横幅', link: '', noticeType: 'notice' }],
+      banners: [
+        { id: 'b1', title: '公开横幅', titleRuns: [], link: '', noticeType: 'notice', sortOrder: 0, startsAt: null, endsAt: null },
+      ],
     })
     const view = await renderTopNav({ profile: profile('viewer'), feedPort: feed.port, bannerPort: banner.port })
     try {

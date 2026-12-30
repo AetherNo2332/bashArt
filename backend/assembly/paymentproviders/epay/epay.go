@@ -452,6 +452,15 @@ func (g *gateway) Query(ctx context.Context, order api.PaymentOrder) (api.Paymen
 	return result, nil
 }
 
+// Close has no upstream cancel endpoint in the epay protocol: the old V1
+// "close" re-queried and marked the order locally, which the greenfield
+// fail-closed rule does not replicate as an upstream cancel. The operation is
+// reported unsupported so the capability proceeds with the local close; V2
+// lacks the query endpoint as well.
+func (g *gateway) Close(context.Context, api.PaymentOrder) error {
+	return common.UnsupportedOperation("epay has no cancel endpoint")
+}
+
 // Settlements fails closed: Epay has no unified trade bill endpoint.
 func (g *gateway) Settlements(context.Context, string) ([]api.PaymentOrder, error) {
 	return nil, common.Unsupported("epay has no trade bill endpoint")

@@ -172,7 +172,7 @@
 
 - **`backend/capability/mail/store` 扩读端口**：`ListLogs(ctx, query LogQuery) ([]EmailLog, int64, error)`、`LogStats(ctx, since time.Time) (map[string]int64, error)`；SQL 筛选（关键词命中收件人/标题/用户 ID、purpose、status、时间范围）、`created_at DESC, id DESC` 分页、窗口内按状态分组计数（参照旧 `repository/email_logs.go:19-60`）。
 - **`api` 补查询 DTO**：`EmailLogQuery{Keyword,Purpose,Status,From,To}`、`EmailLogPage{Logs,Total,Page,PageSize,Last24h}`（对齐旧 `email_admin.go:17-26`）。
-- **表结构补齐**（新迁移，如 `00051_mail.sql`）：`email_logs` 补 `purpose`（或沿用 `template` 语义并约定取值集）、`stage`、`reason`、`smtp_host`、`duration_ms`；当前表列见 `00050_mail.sql:4-13`。**待确认**：`template` 与旧 `purpose` 是否同语义，迁移是 ALTER 还是重建。
+- **表结构补齐**（新迁移，如 `00051_mail.sql`）：`email_logs` 补 `purpose`（或沿用 `template` 语义并约定取值集）、`stage`、`reason`、`smtp_host`、`duration_ms`；当前表列见 `00050_mail.sql:4-13`。**待确认**：`template` 与旧 `purpose` 是否同语义，迁移是 ALTER 还是重建。**2026-12-26 列口径**：与 2026-12-26 列口径一致；`template`/`purpose` 语义、ALTER vs 重建待合同评审。
 
 ### 4.3 模板渲染层（对应 M4/H4）
 
@@ -188,7 +188,7 @@
 ### 4.5 配置持久化落点（待裁决，两条路线）
 
 - **路线 A：复用 policysettings KV 新键族**（如 `mail.smtp`、`mail.registration_allowed_domains`），mail 经现有 whitelist 同款闭包读取；密码需加密落 KV。优点：复用 revision 乐观锁与 admin 面；风险：SMTP 密钥进 KV 的加密口径需定。
-- **路线 B：mail 自有配置表**（如 `mail_config`），独立迁移与 store。优点：配置内聚；风险：与 policysettings 已有白名单键形成双真源，需明确谁是唯一写入口。
+- **路线 B：mail 自有配置表**（如 `mail_config`），独立迁移与 store。优点：配置内聚；风险：与 policysettings 已有白名单键形成双真源，需明确谁是唯一写入口。**2026-12-26 列口径**：KV vs 独立配置表仍属未决业务项，勿记为已裁定走 KV；立项后结构化列 / 表按 §11.3 边界评审。
 - **注意**：当前白名单已在 policysettings（`contract.go:89`），无论选哪条路线，避免 SMTP 配置与白名单拆成两个真源。
 
 ### 4.6 缺失端口 / 装配清单
@@ -254,7 +254,7 @@
   - 邮件配置持久化落点（KV 键族 vs 独立配置表）；
   - `email_logs.template` 与旧 `purpose` 是否同语义，迁移 ALTER 还是重建；
   - 消费日报订阅与日报调度是否本期纳入；
-  - HTML 模板是否需要后台可编辑（旧仓无此能力）。
+  - HTML 模板是否需要后台可编辑（旧仓无此能力）。**2026-12-26 列口径**：模板可编辑仍属未决业务项，勿记为已裁定；立项后结构化列 / 表按 §11.3 边界评审。
 
 ### 6.3 证据边界说明
 

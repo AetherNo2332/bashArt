@@ -20,6 +20,8 @@ type (
 	AdminBannerPage          = api.AdminBannerPage
 	CreateBannerInput        = api.CreateBannerInput
 	UpdateBannerInput        = api.UpdateBannerInput
+	ImageResource            = api.ImageResource
+	ImageReference           = api.ImageReference
 )
 
 // Announcement level vocabulary.

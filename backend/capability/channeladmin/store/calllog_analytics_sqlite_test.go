@@ -39,7 +39,7 @@ func TestStore_CallLogAnalyticsAggregate(t *testing.T) {
 	base := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
 	seedAnalyticsLogs(t, s, base)
 
-	out, err := s.CallLogAnalytics(ctx, api.CallLogFilter{From: base.Add(-48 * time.Hour), To: base.Add(time.Hour)})
+	out, err := s.CallLogAnalytics(ctx, api.CallLogQuery{From: base.Add(-48 * time.Hour), To: base.Add(time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,20 +116,20 @@ func TestStore_CallLogAnalyticsFilters(t *testing.T) {
 
 	cases := []struct {
 		name     string
-		filter   api.CallLogFilter
+		filter   api.CallLogQuery
 		total    int64
 		models   int
 		failures int
 	}{
-		{"user", api.CallLogFilter{UserID: "u1"}, 3, 1, 1},
-		{"model", api.CallLogFilter{Model: "model-b"}, 2, 1, 1},
-		{"capability", api.CallLogFilter{Capability: "video"}, 2, 1, 1},
-		{"status", api.CallLogFilter{Status: "failed"}, 2, 2, 2},
-		{"keyword", api.CallLogFilter{Keyword: "boom"}, 1, 1, 1},
-		{"channel", api.CallLogFilter{ChannelID: "c2"}, 1, 1, 1},
+		{"user", api.CallLogQuery{UserID: "u1"}, 3, 1, 1},
+		{"model", api.CallLogQuery{Model: "model-b"}, 2, 1, 1},
+		{"capability", api.CallLogQuery{Capability: "video"}, 2, 1, 1},
+		{"status", api.CallLogQuery{Status: "failed"}, 2, 2, 2},
+		{"keyword", api.CallLogQuery{Keyword: "boom"}, 1, 1, 1},
+		{"channel", api.CallLogQuery{ChannelID: "c2"}, 1, 1, 1},
 		{
 			"time window",
-			api.CallLogFilter{From: base.Add(-time.Hour), To: base.Add(time.Hour)},
+			api.CallLogQuery{From: base.Add(-time.Hour), To: base.Add(time.Hour)},
 			3, 1, 1,
 		},
 	}
@@ -155,7 +155,7 @@ func TestStore_CallLogAnalyticsFilters(t *testing.T) {
 func TestStore_CallLogAnalyticsEmptyTable(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t, openSQLite(t))
-	out, err := s.CallLogAnalytics(ctx, api.CallLogFilter{})
+	out, err := s.CallLogAnalytics(ctx, api.CallLogQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestStore_CallLogAnalyticsP95(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	out, err := s.CallLogAnalytics(ctx, api.CallLogFilter{})
+	out, err := s.CallLogAnalytics(ctx, api.CallLogQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,11 +212,173 @@ func TestStore_CallLogAnalyticsModelLimit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	out, err := s.CallLogAnalytics(ctx, api.CallLogFilter{})
+	out, err := s.CallLogAnalytics(ctx, api.CallLogQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(out.Models) != analyticsGroupLimit {
 		t.Fatalf("models = %d, want limit %d", len(out.Models), analyticsGroupLimit)
+	}
+}
+
+func TestStore_CallLogAnalyticsModelPercentiles(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, openSQLite(t))
+	base := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	// model-a/image: latencies 10..50 (5 rows). Sorted: [10,20,30,40,50].
+	// P50 offset (5-1)*50/100=2 -> 30; P95 offset (5-1)*95/100=3 -> 40.
+	for i, latency := range []int64{10, 20, 30, 40, 50} {
+		if err := s.InsertCallLog(ctx, api.ApiCallLog{
+			ID: fmt.Sprintf("pa%d", i), UserID: "u1", Model: "model-a", Capability: "image",
+			Status: "succeeded", HTTPStatus: 200, LatencyMS: latency, CreatedAt: base.Add(time.Duration(i) * time.Minute),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// model-b/video: latencies 100,200 (2 rows). Offsets (2-1)*p/100=0 -> 100.
+	for i, latency := range []int64{100, 200} {
+		if err := s.InsertCallLog(ctx, api.ApiCallLog{
+			ID: fmt.Sprintf("pb%d", i), UserID: "u2", Model: "model-b", Capability: "video",
+			Status: "succeeded", HTTPStatus: 200, LatencyMS: latency, CreatedAt: base.Add(time.Duration(i) * time.Minute),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	out, err := s.CallLogAnalytics(ctx, api.CallLogQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byModel := map[string]api.CallLogModelStat{}
+	for _, m := range out.Models {
+		byModel[m.Model] = m
+	}
+	a := byModel["model-a"]
+	if a.P50LatencyMS != 30 || a.P95LatencyMS != 40 {
+		t.Fatalf("model-a percentiles = p50=%d p95=%d, want 30/40", a.P50LatencyMS, a.P95LatencyMS)
+	}
+	b := byModel["model-b"]
+	if b.P50LatencyMS != 100 || b.P95LatencyMS != 100 {
+		t.Fatalf("model-b percentiles = p50=%d p95=%d, want 100/100", b.P50LatencyMS, b.P95LatencyMS)
+	}
+}
+
+func TestStore_CallLogAnalyticsErrorTypes(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, openSQLite(t))
+	base := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	seed := []api.ApiCallLog{
+		{ID: "e1", UserID: "u1", Model: "model-a", Capability: "image", Status: "failed", HTTPStatus: 500, ErrorSummary: "Request Timeout", CreatedAt: base},
+		{ID: "e2", UserID: "u1", Model: "model-a", Capability: "image", Status: "failed", HTTPStatus: 500, ErrorSummary: "context deadline exceeded", CreatedAt: base.Add(time.Minute)},
+		{ID: "e3", UserID: "u2", Model: "model-b", Capability: "video", Status: "failed", HTTPStatus: 504, ErrorSummary: "504 Gateway Time-out", CreatedAt: base.Add(2 * time.Minute)},
+		{ID: "e4", UserID: "u2", Model: "model-c", Capability: "text", Status: "failed", HTTPStatus: 500, ErrorSummary: "internal boom", CreatedAt: base.Add(3 * time.Minute)},
+		{ID: "e5", UserID: "u3", Model: "model-d", Capability: "text", Status: "failed", HTTPStatus: 500, ErrorSummary: "", CreatedAt: base.Add(4 * time.Minute)},
+		{ID: "e6", UserID: "u3", Model: "model-e", Capability: "text", Status: "failed", HTTPStatus: 500, ErrorSummary: "   ", CreatedAt: base.Add(5 * time.Minute)},
+	}
+	for _, entry := range seed {
+		if err := s.InsertCallLog(ctx, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	out, err := s.CallLogAnalytics(ctx, api.CallLogQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bySummary := map[string]api.CallLogFailureStat{}
+	for _, f := range out.Failures {
+		bySummary[f.ErrorSummary] = f
+	}
+	wantTimeout := map[string]bool{"Request Timeout": true, "context deadline exceeded": true, "504 Gateway Time-out": true}
+	for summary := range wantTimeout {
+		if got := bySummary[summary]; got.ErrorType != api.ErrorTypeTimeout {
+			t.Fatalf("summary %q errorType = %q, want timeout", summary, got.ErrorType)
+		}
+	}
+	for _, summary := range []string{"internal boom", "", "   "} {
+		if got := bySummary[summary]; got.ErrorType != api.ErrorTypeOther {
+			t.Fatalf("summary %q errorType = %q, want other", summary, got.ErrorType)
+		}
+	}
+	if len(bySummary) != 6 {
+		t.Fatalf("failure buckets = %d, want 6: %+v", len(bySummary), out.Failures)
+	}
+}
+
+func TestStore_CallLogAnalyticsTopModels(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, openSQLite(t))
+	base := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	// u1: model-a x3, model-b x2, model-c x1, model-d x1 (c/d tie -> c asc).
+	u1Models := []string{"model-a", "model-a", "model-a", "model-b", "model-b", "model-c", "model-d"}
+	for i, model := range u1Models {
+		if err := s.InsertCallLog(ctx, api.ApiCallLog{
+			ID: fmt.Sprintf("tu1-%d", i), UserID: "u1", Model: model, Capability: "image",
+			Status: "succeeded", HTTPStatus: 200, LatencyMS: 10, CreatedAt: base.Add(time.Duration(i) * time.Minute),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// u2: model-a x1, model-b x1 (tie -> a asc).
+	for i, model := range []string{"model-a", "model-b"} {
+		if err := s.InsertCallLog(ctx, api.ApiCallLog{
+			ID: fmt.Sprintf("tu2-%d", i), UserID: "u2", Model: model, Capability: "image",
+			Status: "succeeded", HTTPStatus: 200, LatencyMS: 10, CreatedAt: base.Add(time.Duration(i) * time.Minute),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	out, err := s.CallLogAnalytics(ctx, api.CallLogQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byUser := map[string]api.CallLogUserStat{}
+	for _, u := range out.Users {
+		byUser[u.UserID] = u
+	}
+	u1 := byUser["u1"]
+	wantU1 := []string{"model-a", "model-b", "model-c"}
+	if len(u1.TopModels) != len(wantU1) {
+		t.Fatalf("u1 top models = %v, want %v", u1.TopModels, wantU1)
+	}
+	for i := range wantU1 {
+		if u1.TopModels[i] != wantU1[i] {
+			t.Fatalf("u1 top models = %v, want %v", u1.TopModels, wantU1)
+		}
+	}
+	u2 := byUser["u2"]
+	wantU2 := []string{"model-a", "model-b"}
+	if len(u2.TopModels) != len(wantU2) {
+		t.Fatalf("u2 top models = %v, want %v", u2.TopModels, wantU2)
+	}
+	for i := range wantU2 {
+		if u2.TopModels[i] != wantU2[i] {
+			t.Fatalf("u2 top models = %v, want %v", u2.TopModels, wantU2)
+		}
+	}
+}
+
+func TestDeriveErrorType(t *testing.T) {
+	cases := []struct {
+		summary string
+		want    string
+	}{
+		{"Timeout", api.ErrorTypeTimeout},
+		{"Request Timeout", api.ErrorTypeTimeout},
+		{"timed out", api.ErrorTypeTimeout},
+		{"context deadline exceeded", api.ErrorTypeTimeout},
+		{"DEADLINE EXCEEDED", api.ErrorTypeTimeout},
+		{"upstream 504", api.ErrorTypeTimeout},
+		{"504 Gateway Time-out", api.ErrorTypeTimeout},
+		{"internal boom", api.ErrorTypeOther},
+		{"500 Internal Server Error", api.ErrorTypeOther},
+		{"", api.ErrorTypeOther},
+		{"   ", api.ErrorTypeOther},
+	}
+	for _, tc := range cases {
+		if got := deriveErrorType(tc.summary); got != tc.want {
+			t.Fatalf("deriveErrorType(%q) = %q, want %q", tc.summary, got, tc.want)
+		}
 	}
 }

@@ -25,6 +25,8 @@ export function scenarioForFailure(kind: AuthFailureKind): AuthNoticeScenario {
       return 'verificationInvalid'
     case 'invalidCredentials':
       return 'invalidCredentials'
+    case 'passwordRequired':
+      return 'passwordRequired'
     default:
       return 'unavailable'
   }
@@ -119,6 +121,7 @@ const NOTICE_TONES: Record<AuthNoticeScenario, AuthNoticeTone> = {
   noVerificationMethod: 'warning',
   recoveryEmailDisabled: 'warning',
   invalidCredentials: 'danger',
+  passwordRequired: 'danger',
   accountLocked: 'danger',
   accountExists: 'warning',
   registrationClosed: 'warning',

@@ -1,0 +1,55 @@
+{
+  "apiVersion": "bashart.protocol/v1",
+  "id": "minimax-image",
+  "version": "2.0.0",
+  "name": "MiniMax Image",
+  "vendor": "MiniMax",
+  "description": "MiniMax image_generation 图像生成 / 编辑协议插件。",
+  "categories": ["image"],
+  "scopes": ["admin.system-channel", "user.custom-channel", "canvas", "creation", "agent"],
+  "enabled": true,
+  "capabilities": {
+    "image": {
+      "ratios": {
+        "control": "select",
+        "kind": "ratio",
+        "values": ["1:1", "16:9", "9:16", "4:3", "3:4"],
+        "default": "1:1"
+      },
+      "maxOutputs": {
+        "control": "number",
+        "kind": "count",
+        "min": 1,
+        "max": 15,
+        "step": 1,
+        "default": 1
+      },
+      "references": {
+        "promptMaxChars": {"control": "number", "kind": "reference", "min": 0, "max": 32000, "step": 1, "default": 32000},
+        "maxImages": {"control": "number", "kind": "reference", "min": 0, "max": 16, "default": 16},
+        "maxImageBytes": {"control": "number", "kind": "reference", "min": 0, "max": 31457280, "default": 31457280}
+      },
+      "parameters": {
+        "aspectRatio": {"control": "text", "kind": "parameter", "default": "1:1"}
+      }
+    }
+  },
+  "create": {
+    "method": "POST",
+    "path": "/v1/image_generation",
+    "body": {
+      "model": {"$ref": "request.model"},
+      "prompt": {"$ref": "request.prompt"},
+      "images": {"$omitEmpty": {"$map": {
+        "from": {"$sortByOrder": {"$ref": "request.images"}},
+        "as": "media",
+        "in": {"$ref": "media.value"}
+      }}}
+    }
+  },
+  "poll": {"method": "POST", "path": "/v1/image_generation"},
+  "response": {
+    "imagesPaths": ["data", "output", "url"],
+    "messagePaths": ["error.message", "message"]
+  }
+}

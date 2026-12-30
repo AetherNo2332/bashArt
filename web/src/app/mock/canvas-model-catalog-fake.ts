@@ -9,9 +9,9 @@ import type {
  * 形状与真实适配器一致；内容只用于本地演示，不代表任何真实模型能力。
  */
 const CHOICES: readonly CanvasModelChoice[] = [
-  { ref: 'demo-image', id: 'lm-demo-image', code: 'demo-image', name: 'Demo Image', capability: 'image', enabled: true },
-  { ref: 'demo-video', id: 'lm-demo-video', code: 'demo-video', name: 'Demo Video', capability: 'video', enabled: true },
-  { ref: 'demo-audio', id: 'lm-demo-audio', code: 'demo-audio', name: 'Demo Audio', capability: 'audio', enabled: true },
+  { ref: 'demo-image', id: 'lm-demo-image', code: 'demo-image', name: 'Demo Image', capability: 'image' },
+  { ref: 'demo-video', id: 'lm-demo-video', code: 'demo-video', name: 'Demo Video', capability: 'video' },
+  { ref: 'demo-audio', id: 'lm-demo-audio', code: 'demo-audio', name: 'Demo Audio', capability: 'audio' },
 ]
 
 const CAPABILITIES: Readonly<Record<string, CanvasModelCapability>> = {

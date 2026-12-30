@@ -1,5 +1,8 @@
+import { Confirmation, ConfirmationAction, ConfirmationActions, ConfirmationRequest, ConfirmationTitle } from '@/shared/ui/ai-elements/confirmation'
+import { ArtifactHeader, ArtifactContent, ArtifactActions } from '@/shared/ui/ai-elements/artifact'
+import { Textarea } from '@/shared/ui/textarea'
+import { Film, ImagePlus, LoaderCircle, MessageSquare, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
-import { LoaderCircle, ShieldCheck } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
@@ -161,6 +164,57 @@ export function AgentApprovalCard({
   const allowAllLabel = decidedCount > 0 ? t('agent.approval.allowAll') : t('agent.approval.confirm')
   const reasonText = reason.trim()
 
+  if (approval.generationRequired || approval.generation) {
+    const item = approval.generation
+    const Icon = item?.kind === 'video' ? Film : ImagePlus
+    const busy = !connected || submitting
+    return (
+      <Confirmation state="approval-requested" approval={{ id: approval.approvalId }}
+        role="region" aria-label={t('agent.approval.badge')} data-agent-generation-confirmation>
+        <ConfirmationRequest>
+          <ArtifactHeader className="flex-wrap justify-start gap-2 border-0 p-0">
+            <Icon className="size-5 text-muted" />
+            <ConfirmationTitle className="text-body font-semibold">
+              {item ? t(item.kind === 'image' ? 'agent.mediaTask.image' : 'agent.mediaTask.video') : t('agent.activity.confirm')}
+            </ConfirmationTitle>
+            {item && <span className="ml-auto text-ui font-semibold tabular-nums text-fg">
+              {t('agent.approval.generation.microcredits', { n: item.amountMicrocredits.toLocaleString() })}
+            </span>}
+          </ArtifactHeader>
+          <ArtifactContent className="flex-none space-y-2 p-0">
+            {item ? <>
+              <p className="break-words text-caption text-muted">
+                {[item.model, item.resolution, item.durationSeconds && t('agent.approval.generation.seconds', { n: item.durationSeconds })].filter(Boolean).join(' · ')}
+              </p>
+              <p className="max-h-[22vh] overflow-auto whitespace-pre-wrap break-words text-ui leading-relaxed text-fg">{item.prompt}</p>
+            </> : <p role="alert" className="text-caption text-danger">{t('agent.approval.generationSummaryInvalid')}</p>}
+            {reasonOpen && <>
+              <Textarea value={reason} maxLength={REASON_MAX_LENGTH} disabled={busy}
+                onChange={(event) => setReason(event.target.value)}
+                placeholder={t('agent.approval.reasonPlaceholder')} aria-label={t('agent.approval.reasonLabel')} />
+              <p className="text-caption text-muted">{t('agent.approval.reasonHint')}</p>
+            </>}
+            {!connected && <p role="status">{t('agent.approval.disabled')}</p>}
+          </ArtifactContent>
+          <ArtifactActions className="flex-wrap gap-2">
+            <Button variant="ghost" size="sm" disabled={busy} aria-expanded={reasonOpen}
+              onClick={() => setReasonOpen(!reasonOpen)}>
+              <MessageSquare className="size-3.5" />{t('agent.activity.reason')}
+            </Button>
+            <ConfirmationActions className="ml-auto">
+              <ConfirmationAction variant="ghost" disabled={busy} onClick={() => onDecide('skip', reasonText)}>
+                {t('agent.activity.decline')}
+              </ConfirmationAction>
+              <ConfirmationAction variant="default" disabled={busy || !item} onClick={() => onDecide('allow', '')}>
+                {submitting ? t('agent.approval.submitting') : t('agent.activity.generate')}
+              </ConfirmationAction>
+            </ConfirmationActions>
+          </ArtifactActions>
+        </ConfirmationRequest>
+      </Confirmation>
+    )
+  }
+
   return (
     <section
       aria-label={t('agent.approval.badge')}
@@ -185,7 +239,7 @@ export function AgentApprovalCard({
           <ObjectRow
             key={object.opId}
             object={object}
-            disabled={!connected}
+            disabled={!connected || submitting}
             onAllow={() => onDecide('allow', '')}
             onSkip={() => onDecide('skip', reasonText)}
             onFocusNode={onFocusNode}

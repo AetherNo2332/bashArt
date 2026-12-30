@@ -84,6 +84,12 @@ const OVERVIEW: AdminStorageOverviewView = {
   reservedBytes: 0,
   effectiveBytes: 12 * BYTES_PER_GB,
   baseBytes: 2 * BYTES_PER_GB,
+  overLimit: false,
+  overLimitSince: '',
+  graceExpired: false,
+  readOnly: false,
+  purchasedBytes: 10 * BYTES_PER_GB,
+  nextExpiresAt: '2026-12-31T00:00:00Z',
   grants: [
     {
       id: 'grant-1',
@@ -217,6 +223,10 @@ describe('UserStoragePanel 概览渲染', () => {
       expect(win.document.body.textContent).toContain(zh['admin.userStorage.stats.effective'])
       expect(win.document.body.textContent).toContain(zh['admin.userStorage.stats.base'])
       expect(win.document.body.textContent).toContain(zh['admin.userStorage.stats.reserved'])
+      expect(win.document.body.textContent).toContain(zh['admin.userStorage.stats.remaining'])
+      expect(win.document.body.textContent).toContain(zh['admin.userStorage.stats.purchased'])
+      expect(win.document.body.textContent).toContain(zh['admin.userStorage.stats.nextExpiresAt'])
+      expect(win.document.body.textContent).toContain(zh['admin.userStorage.state.ok'])
       expect(win.document.body.textContent).toContain(zh['admin.userStorage.source.admin'])
       expect(win.document.body.textContent).toContain(zh['admin.userStorage.status.active'])
       expect(win.document.body.textContent).toContain('10.0 GB')

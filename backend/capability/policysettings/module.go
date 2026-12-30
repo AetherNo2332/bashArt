@@ -9,12 +9,15 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	auditapi "bashart/backend/capability/audit/api"
+	identityapi "bashart/backend/capability/identity/api"
 	"bashart/backend/capability/policysettings/api"
 	"bashart/backend/capability/policysettings/policy"
 	"bashart/backend/capability/policysettings/snapshot"
 	"bashart/backend/foundation/errclass"
+	"bashart/backend/foundation/outbound"
 	"bashart/backend/foundation/tx"
 )
 
@@ -116,12 +119,6 @@ func builtinKeySpecs(p *policy.Policy) []api.KeySpec {
 		{Key: api.KeyFeatureAvailability, Kind: kindJSON, Default: p.DefaultFeatureAvailability(), Validate: p.ValidateFeatureAvailability, Owner: "policysettings"},
 		{Key: api.KeyDrawingEngine, Kind: kindJSON, Default: p.DefaultDrawingEngine(), Validate: p.ValidateDrawingEngine, Owner: "policysettings"},
 		{Key: api.KeyResponseInterception, Kind: kindJSON, Default: p.DefaultInterception(), Validate: p.ValidateInterception, Owner: "policysettings"},
-		{Key: api.KeyRequireEmailOnRegister, Kind: kindBool, Default: json.RawMessage(`false`), Owner: "identity"},
-		{Key: api.KeyVerificationCodeEnabled, Kind: kindBool, Default: json.RawMessage(`false`), Owner: "identity"},
-		{Key: api.KeyLoginMode, Kind: kindJSON, Default: json.RawMessage(`"modal"`), Validate: validateLoginMode, Owner: "identity"},
-		{Key: api.KeyAgreementTitle, Kind: kindString, Default: json.RawMessage(`""`), Owner: "identity"},
-		{Key: api.KeyAgreementContent, Kind: kindString, Default: json.RawMessage(`""`), Owner: "identity"},
-		{Key: api.KeyLinuxDOEnabled, Kind: kindBool, Default: json.RawMessage(`false`), Owner: "identity"},
 		{Key: api.KeyLinuxDOConfig, Kind: kindJSON, Validate: validateLinuxDOConfig, Owner: "identity"},
 		{Key: api.KeySiteAppearance, Kind: kindJSON, Validate: validateAppearance, Owner: "policysettings"},
 		{Key: storageSystemKey, Kind: kindStorage, Owner: "assets"},
@@ -321,6 +318,10 @@ func (m *Module) Set(ctx context.Context, actorID, key string, rawJSON json.RawM
 		return api.Setting{}, err
 	}
 	if settingKey == api.KeyLinuxDOConfig {
+		enabled := m.linuxDOEnabled(ctx)
+		if err := validateLinuxDOConfigURLs(value, enabled); err != nil {
+			return api.Setting{}, err
+		}
 		value, err = m.keepStoredLinuxDOSecret(ctx, value)
 		if err != nil {
 			return api.Setting{}, err
@@ -371,6 +372,49 @@ func (m *Module) Set(ctx context.Context, actorID, key string, rawJSON json.RawM
 	return stored, nil
 }
 
+// ResetAppearance deletes the site_appearance row, restoring the fail-closed
+// empty appearance projection. It never writes a default copy: a missing or
+// bad row already reads as the empty appearance through PublicAppearance. The
+// deletion and its audit entry commit or roll back together; a missing row is
+// ErrMissingKey.
+func (m *Module) ResetAppearance(ctx context.Context, actorID string) error {
+	actor, err := normaliseActor(actorID)
+	if err != nil {
+		return err
+	}
+	if m.deps.Reset == nil {
+		return fmt.Errorf("%w: reset persistence port is not configured", api.ErrStoreUnavailable)
+	}
+	requestID := ""
+	if m.deps.NewID != nil {
+		requestID, err = m.deps.NewID()
+		if err != nil {
+			return fmt.Errorf("%w: mint audit correlation id: %v", api.ErrStoreUnavailable, err)
+		}
+	}
+	then := func(txn tx.Tx) error {
+		return m.deps.Audit.AppendTx(ctx, txn, auditapi.Entry{
+			ActorUserID: actor,
+			Action:      "policysettings.reset",
+			TargetType:  "system_setting",
+			TargetID:    api.KeySiteAppearance,
+			Summary:     "reset appearance to default",
+			RequestID:   requestID,
+			TraceID:     requestID,
+			Metadata: map[string]string{
+				"key": api.KeySiteAppearance,
+			},
+		})
+	}
+	if err := m.deps.Reset.Delete(ctx, api.KeySiteAppearance, then); err != nil {
+		if errors.Is(err, api.ErrMissingKey) {
+			return err
+		}
+		return storeError(err)
+	}
+	return nil
+}
+
 // SeedDefaults inserts one row for every catalogue key that declares a default,
 // creating only keys that are absent: an administrator's value is never
 // overwritten and a second run inserts nothing. Seeding is a system action, so
@@ -398,23 +442,23 @@ func (m *Module) SeedDefaults(ctx context.Context) (int, error) {
 }
 
 // Snapshot reads several keys in one round trip.
-func (m *Module) Snapshot(ctx context.Context, keys []string) (api.Snapshot, error) {
+func (m *Module) Snapshot(ctx context.Context, keys []string) (api.PolicysettingsSnapshot, error) {
 	normalised, err := normaliseSnapshotKeys(keys)
 	if err != nil {
-		return api.Snapshot{}, err
+		return api.PolicysettingsSnapshot{}, err
 	}
 	if len(normalised) == 0 {
-		return api.Snapshot{Values: map[string]json.RawMessage{}}, nil
+		return api.PolicysettingsSnapshot{Values: map[string]json.RawMessage{}}, nil
 	}
 	rows, err := m.deps.Values.Snapshot(ctx, normalised)
 	if err != nil {
-		return api.Snapshot{}, storeError(err)
+		return api.PolicysettingsSnapshot{}, storeError(err)
 	}
 	values := make(map[string]json.RawMessage, len(rows))
 	for key, row := range rows {
 		values[key] = row.Value
 	}
-	return api.Snapshot{Values: values}, nil
+	return api.PolicysettingsSnapshot{Values: values}, nil
 }
 
 // Feature reads one dynamic boolean switch. Parsing goes through the snapshot
@@ -703,20 +747,6 @@ func validateStorage(raw json.RawMessage) error {
 	return nil
 }
 
-// validateLoginMode accepts the two supported login entry modes.
-func validateLoginMode(raw json.RawMessage) error {
-	var mode string
-	if err := json.Unmarshal(raw, &mode); err != nil {
-		return errors.New("must be a JSON string")
-	}
-	switch mode {
-	case api.LoginModeModal, api.LoginModePage:
-		return nil
-	default:
-		return fmt.Errorf("login mode must be %q or %q", api.LoginModeModal, api.LoginModePage)
-	}
-}
-
 // linuxDOConfigValue is the decoded Linux.do connection row. The client secret
 // is read to decide "configured" but never projected back onto the public snapshot.
 type linuxDOConfigValue struct {
@@ -735,25 +765,17 @@ type linuxDOConfigValue struct {
 	AvatarField      string `json:"avatar_field"`
 }
 
-// validateLinuxDOConfig accepts exactly the Linux.do connection fields assembly
-// can read: the upstream URLs are required, an unknown field is refused, and the
-// secret may be empty until an operator configures it.
+// validateLinuxDOConfig gates the Linux.do connection shape: an unknown field
+// is refused, and client_auth_method is one of the two methods the identity
+// token exchange implements. The four upstream URLs are required only when
+// the federated-login switch is enabled; a disabled integration may save a
+// partial object (S3).
 func validateLinuxDOConfig(raw json.RawMessage) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	var value linuxDOConfigValue
 	if err := dec.Decode(&value); err != nil {
 		return fmt.Errorf("must be a Linux.do connection object: %v", err)
-	}
-	for field, name := range map[string]string{
-		"authorization_url": value.AuthorizationURL,
-		"token_url":         value.TokenURL,
-		"user_info_url":     value.UserInfoURL,
-		"redirect_url":      value.RedirectURL,
-	} {
-		if strings.TrimSpace(name) == "" {
-			return fmt.Errorf("%s is required", field)
-		}
 	}
 	// client_auth_method is optional (empty means client_secret_post); when set
 	// it must be one of the two methods the identity token exchange implements.
@@ -763,6 +785,38 @@ func validateLinuxDOConfig(raw json.RawMessage) error {
 		return fmt.Errorf("client_auth_method must be client_secret_post or client_secret_basic")
 	}
 	return nil
+}
+
+// validateLinuxDOConfigURLs enforces the four non-empty upstream URLs only
+// when the Linux.do federated login is enabled. With the switch off a partial
+// object saves; the runtime reader still fails closed on a half-configured
+// enabled connection.
+func validateLinuxDOConfigURLs(raw json.RawMessage, enabled bool) error {
+	if !enabled {
+		return nil
+	}
+	var value linuxDOConfigValue
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return fmt.Errorf("%w: linuxdo_oauth must be a JSON object", api.ErrInvalidValue)
+	}
+	for field, name := range map[string]string{
+		"authorization_url": value.AuthorizationURL,
+		"token_url":         value.TokenURL,
+		"user_info_url":     value.UserInfoURL,
+		"redirect_url":      value.RedirectURL,
+	} {
+		if strings.TrimSpace(name) == "" {
+			return fmt.Errorf("%w: %s is required when linuxdo_enabled is true", api.ErrInvalidValue, field)
+		}
+	}
+	return nil
+}
+
+// linuxDOEnabled reads the federated-login switch fail-closed: a missing or
+// malformed row counts as disabled, so a partial connection may be saved.
+func (m *Module) linuxDOEnabled(ctx context.Context) bool {
+	enabled, err := m.Feature(ctx, identityapi.KeyLinuxDOEnabled)
+	return err == nil && enabled
 }
 
 // keepStoredLinuxDOSecret backs the "never echoed, blank keeps it" contract of
@@ -820,6 +874,31 @@ func (m *Module) keepStoredLinuxDOSecret(ctx context.Context, submitted json.Raw
 // maxAppearanceTextLength bounds one free-form appearance string field.
 const maxAppearanceTextLength = 500
 
+// Appearance update announcement ceilings, aligned with the observable release
+// notes capability carried by the site appearance axis.
+const (
+	maxAppearanceUpdatesReleases     = 30
+	maxAppearanceUpdateBlocks        = 50
+	maxAppearanceUpdateIDLength     = 80
+	maxAppearanceUpdateVersionLength = 40
+	maxAppearanceUpdateTitleLength   = 100
+	maxAppearanceUpdateCaptionLength = 200
+	maxAppearanceUpdateTextLength    = 10000
+	maxAppearanceUpdateMediaLength   = maxAppearanceTextLength
+	maxAppearanceUpdateTotalBytes    = 200_000
+)
+
+// Appearance update block closed vocabularies. They are validator-internal: the
+// DTO fields stay plain strings on the wire; the vocab is not re-exported from
+// api/ (G5-PS-API-FREEZE).
+const (
+	updateBlockTypeText   = "text"
+	updateBlockTypeImage  = "image"
+	updateBlockTypeVideo  = "video"
+	updateBlockLayoutFull = "full"
+	updateBlockLayoutHalf = "half"
+)
+
 // validateAppearance gates the site_appearance JSON shape: an object whose
 // known string fields fit the length ceiling; booleans stay booleans. Unknown
 // fields are refused so an appearance write cannot silently drop a typo.
@@ -840,67 +919,123 @@ func validateAppearance(raw json.RawMessage) error {
 			return fmt.Errorf("text fields are at most %d characters", maxAppearanceTextLength)
 		}
 	}
-	return nil
+	// purchaseLink is an outbound wallet entry: it must be an https URL (A3).
+	if strings.TrimSpace(value.PurchaseLink) != "" {
+		if _, err := outbound.CheckURL(strings.TrimSpace(value.PurchaseLink), outbound.Policy{AllowPrivate: true}); err != nil {
+			return fmt.Errorf("%w: purchase_link must be an https URL", api.ErrInvalidValue)
+		}
+	}
+	return validateAppearanceUpdates(value.Updates)
 }
 
-// RegistrationPolicy reads the registration access policy fail-closed. An unset
-// or malformed row fails closed instead of projecting a zero value.
-func (m *Module) RegistrationPolicy(ctx context.Context) (api.RegistrationPolicy, error) {
-	keys := []string{
-		api.KeyRequireEmailOnRegister,
-		api.KeyVerificationCodeEnabled,
-		api.KeyLoginMode,
-		api.KeyAgreementTitle,
-		api.KeyAgreementContent,
-		api.KeyLinuxDOEnabled,
+// validateAppearanceUpdates gates the release-notes sub-structure: release and
+// block ids are unique, versions are unique, block types and layouts stay in
+// their closed vocabularies, and every block carries the fields its type
+// requires. The check fails closed on duplicates, unknown types and over-limit
+// content; it never trims or rewrites the submitted value.
+func validateAppearanceUpdates(u api.AppearanceUpdateAnnouncement) error {
+	if len(u.Releases) > maxAppearanceUpdatesReleases {
+		return fmt.Errorf("updates: at most %d releases", maxAppearanceUpdatesReleases)
 	}
-	rows, err := m.deps.Values.Snapshot(ctx, keys)
-	if err != nil {
-		return api.RegistrationPolicy{}, storeError(err)
+	currentVersion := strings.TrimSpace(u.CurrentVersion)
+	if len(currentVersion) > maxAppearanceUpdateVersionLength {
+		return fmt.Errorf("updates: current_version is at most %d characters", maxAppearanceUpdateVersionLength)
 	}
-	raw := make(map[string]json.RawMessage, len(rows))
-	for key, row := range rows {
-		raw[key] = row.Value
+	releaseIDs := map[string]bool{}
+	versions := map[string]bool{}
+	blockIDs := map[string]bool{}
+	totalBytes := 0
+	currentFound := false
+	for ri := range u.Releases {
+		r := u.Releases[ri]
+		id := strings.TrimSpace(r.ID)
+		if id == "" || len(id) > maxAppearanceUpdateIDLength {
+			return fmt.Errorf("updates: release id is 1 to %d characters (release %d)", maxAppearanceUpdateIDLength, ri)
+		}
+		if releaseIDs[id] {
+			return fmt.Errorf("updates: release id %q is duplicated", id)
+		}
+		releaseIDs[id] = true
+
+		version := strings.TrimSpace(r.Version)
+		if version == "" || len(version) > maxAppearanceUpdateVersionLength {
+			return fmt.Errorf("updates: release version is 1 to %d characters (release %d)", maxAppearanceUpdateVersionLength, ri)
+		}
+		if versions[version] {
+			return fmt.Errorf("updates: release version %q is duplicated", version)
+		}
+		versions[version] = true
+		if version == currentVersion {
+			currentFound = true
+		}
+		if len(strings.TrimSpace(r.Title)) > maxAppearanceUpdateTitleLength {
+			return fmt.Errorf("updates: release title is at most %d characters (release %d)", maxAppearanceUpdateTitleLength, ri)
+		}
+		if date := strings.TrimSpace(r.Date); date != "" {
+			if _, err := time.Parse("2006-01-02", date); err != nil {
+				return fmt.Errorf("updates: release date must be YYYY-MM-DD (release %d)", ri)
+			}
+		}
+		if len(r.Blocks) == 0 || len(r.Blocks) > maxAppearanceUpdateBlocks {
+			return fmt.Errorf("updates: release %d has 1 to %d blocks", ri, maxAppearanceUpdateBlocks)
+		}
+		for bi := range r.Blocks {
+			b := r.Blocks[bi]
+			blockID := strings.TrimSpace(b.ID)
+			if blockID == "" || len(blockID) > maxAppearanceUpdateIDLength {
+				return fmt.Errorf("updates: block id is 1 to %d characters (release %d, block %d)", maxAppearanceUpdateIDLength, ri, bi)
+			}
+			if blockIDs[blockID] {
+				return fmt.Errorf("updates: block id %q is duplicated", blockID)
+			}
+			blockIDs[blockID] = true
+
+			switch b.Type {
+			case updateBlockTypeText:
+				if strings.TrimSpace(b.Text) == "" {
+					return fmt.Errorf("updates: text block requires a body (release %d, block %d)", ri, bi)
+				}
+				if strings.TrimSpace(b.MediaURL) != "" {
+					return fmt.Errorf("updates: text block must not carry a media URL (release %d, block %d)", ri, bi)
+				}
+			case updateBlockTypeImage, updateBlockTypeVideo:
+				if strings.TrimSpace(b.MediaURL) == "" {
+					return fmt.Errorf("updates: %s block requires a media URL (release %d, block %d)", b.Type, ri, bi)
+				}
+				if strings.TrimSpace(b.Text) != "" {
+					return fmt.Errorf("updates: %s block must not carry a body (release %d, block %d)", b.Type, ri, bi)
+				}
+			default:
+				return fmt.Errorf("updates: block type must be text, image or video (release %d, block %d)", ri, bi)
+			}
+			if layout := strings.TrimSpace(b.Layout); layout != "" &&
+				layout != updateBlockLayoutFull && layout != updateBlockLayoutHalf {
+				return fmt.Errorf("updates: block layout must be full or half (release %d, block %d)", ri, bi)
+			}
+			if len(b.Text) > maxAppearanceUpdateTextLength {
+				return fmt.Errorf("updates: block body is at most %d characters (release %d, block %d)", maxAppearanceUpdateTextLength, ri, bi)
+			}
+			if len(b.Caption) > maxAppearanceUpdateCaptionLength {
+				return fmt.Errorf("updates: block caption is at most %d characters (release %d, block %d)", maxAppearanceUpdateCaptionLength, ri, bi)
+			}
+			if len(b.MediaURL) > maxAppearanceUpdateMediaLength {
+				return fmt.Errorf("updates: block media URL is at most %d characters (release %d, block %d)", maxAppearanceUpdateMediaLength, ri, bi)
+			}
+			totalBytes += len(b.Text) + len(b.Caption)
+		}
 	}
-	snap, err := snapshot.New(snapshot.Deps{Raw: raw})
-	if err != nil {
-		return api.RegistrationPolicy{}, err
+	if u.Enabled {
+		if len(u.Releases) == 0 {
+			return fmt.Errorf("updates: an enabled announcement requires at least one release")
+		}
+		if currentVersion == "" || !currentFound {
+			return fmt.Errorf("updates: current_version must match one of the listed releases")
+		}
 	}
-	requireEmail, err := snap.Bool(api.KeyRequireEmailOnRegister)
-	if err != nil {
-		return api.RegistrationPolicy{}, err
+	if totalBytes > maxAppearanceUpdateTotalBytes {
+		return fmt.Errorf("updates: total announcement content is at most %d bytes", maxAppearanceUpdateTotalBytes)
 	}
-	// verification_code_enabled is the one authority for the verification-code
-	// switch; the projected field keeps its established name
-	// RegistrationPolicy.RequireVerification so consumers stay unchanged.
-	requireVerification, err := snap.Bool(api.KeyVerificationCodeEnabled)
-	if err != nil {
-		return api.RegistrationPolicy{}, err
-	}
-	loginMode, err := snap.String(api.KeyLoginMode)
-	if err != nil {
-		return api.RegistrationPolicy{}, err
-	}
-	agreementTitle, err := snap.String(api.KeyAgreementTitle)
-	if err != nil {
-		return api.RegistrationPolicy{}, err
-	}
-	agreementContent, err := snap.String(api.KeyAgreementContent)
-	if err != nil {
-		return api.RegistrationPolicy{}, err
-	}
-	linuxDOEnabled, err := snap.Bool(api.KeyLinuxDOEnabled)
-	if err != nil {
-		return api.RegistrationPolicy{}, err
-	}
-	return api.RegistrationPolicy{
-		RequireEmail:        requireEmail,
-		RequireVerification: requireVerification,
-		LoginMode:           loginMode,
-		AgreementTitle:      agreementTitle,
-		AgreementContent:    agreementContent,
-		LinuxDOEnabled:      linuxDOEnabled,
-	}, nil
+	return nil
 }
 
 // LinuxDOConfig reads the administrator-safe Linux.do projection. The client

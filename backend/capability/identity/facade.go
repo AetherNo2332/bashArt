@@ -35,17 +35,27 @@ type (
 	PublicAuthUser = api.PublicAuthUser
 	Profile        = api.Profile
 
-	PolicyAdmin    = api.PolicyAdmin
-	IdentityPolicy = api.IdentityPolicy
+	IdentityPolicyAdmin = api.IdentityPolicyAdmin
+	IdentityPolicy     = api.IdentityPolicy
+
+	ActivityMetricsReader     = api.ActivityMetricsReader
+	UserActivityQuery         = api.UserActivityQuery
+	UserActivityMetricsResult = api.UserActivityMetricsResult
+	ActivityMetricPeriod      = api.ActivityMetricPeriod
+	ActivityTrendDay          = api.ActivityTrendDay
+
+	UserOverviewReader = api.UserOverviewReader
+	UserOverviewTotals = api.UserOverviewTotals
 )
 
 // The policy constants consumers need without importing a subpackage.
 const (
-	MaxResolvedOwners = scopeauthz.MaxResolvedOwners
-	DecisionTTL       = scopeauthz.DecisionTTL
-	SessionCookieName = session.CookieName
-	SessionCookiePath = session.CookiePath
-	RunLeaseKind      = workergrant.RunLeaseKind
-	TaskGrantKind     = workergrant.TaskGrantKind
-	KeyIdentityPolicy = api.KeyIdentityPolicy
+	MaxResolvedOwners        = scopeauthz.MaxResolvedOwners
+	DecisionTTL              = scopeauthz.DecisionTTL
+	SessionCookieName        = session.CookieName
+	SessionCookiePath        = session.CookiePath
+	RunLeaseKind             = workergrant.RunLeaseKind
+	TaskGrantKind            = workergrant.TaskGrantKind
+	KeyIdentityPolicy        = api.KeyIdentityPolicy
+	ActivityScopeLoginActive = api.ActivityScopeLoginActive
 )

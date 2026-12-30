@@ -7,6 +7,10 @@
 // the projection of the Redis INFO reply and the static build summary. Every
 // type here is evidence an administrator reads; none of them is a control, so
 // the capability holds no write path, no cache and no timer.
+//
+// Excluded by design (A10): host / disk / load-average / host memory, database
+// internal statistics, Redis cacheGroups, hostname, pid, and any cache-clear
+// write endpoint. There is no automatic refresh: a snapshot is read on request.
 package api
 
 import (
@@ -14,10 +18,13 @@ import (
 	"time"
 )
 
-// Snapshot is one read-only performance snapshot.
-type Snapshot struct {
+// ObservabilitySnapshot is one read-only performance snapshot.
+type ObservabilitySnapshot struct {
 	// ProcessSnapshot is the subset that needs no external port.
 	ProcessSnapshot
+	// Status is the aggregate health derived from the three axes below. It is a
+	// pure projection: the snapshot neither writes nor caches it.
+	Status Status `json:"status"`
 	// Database is the connection pool of the process database handle.
 	Database DatabaseStats `json:"database"`
 	// Redis is the projection of the server INFO reply.
@@ -61,8 +68,11 @@ type ProcessRuntime struct {
 // time. The snapshot does not derive it from the wired ports: a port may serve a
 // subsystem that configuration disabled, and a version is never a runtime fact.
 type BuildSummary struct {
-	Version        string `json:"version"`
-	Revision       string `json:"revision"`
+	Version  string `json:"version"`
+	Revision string `json:"revision"`
+	// BuildTime is the RFC 3339 instant this process image was built. It is
+	// filled by the composition root; an empty string means unknown, not zero.
+	BuildTime      string `json:"build_time"`
 	DatabaseDriver string `json:"database_driver"`
 	// Subsystems are the subsystems this process actually enabled, named by the
 	// composition root in wiring order.
@@ -72,6 +82,9 @@ type BuildSummary struct {
 // DatabaseStats is the read-only snapshot of the process database connection
 // pool. Every counter is cumulative since the handle was opened.
 type DatabaseStats struct {
+	// Connected reports the probe's ping succeeded. A failed ping is an error
+	// instead of a zero pool, so this flag is true only on the success path.
+	Connected bool `json:"connected"`
 	// PingLatencyMs is the measured round trip of the adapter's ping, at least 1
 	// when the ping succeeded.
 	PingLatencyMs      int64 `json:"ping_latency_ms"`
@@ -86,11 +99,36 @@ type DatabaseStats struct {
 	MaxLifetimeClosed int64 `json:"max_lifetime_closed"`
 }
 
+// RedisPoolStats is the read-only projection of the RESP client's connection
+// pool. Counters are cumulative since the handle was opened; an adapter that
+// exposes no pool leaves every counter at zero rather than reporting a full
+// idle pool as a fact.
+type RedisPoolStats struct {
+	Hits     int64 `json:"hits"`
+	Misses   int64 `json:"misses"`
+	Timeouts int64 `json:"timeouts"`
+	Total    int64 `json:"total"`
+	Idle     int64 `json:"idle"`
+	Stale    int64 `json:"stale"`
+	Pending  int64 `json:"pending"`
+}
+
 // RedisStats is the read-only projection of one Redis INFO reply (server,
-// clients, memory and stats sections). A counter the server does not report
-// stays zero, and HitRatePercent stays zero when the server reported no lookup
-// at all, so a reader is never shown an invented rate.
+// clients, memory and stats sections) plus the client pool read. A counter the
+// server does not report stays zero, and HitRatePercent stays zero when the
+// server reported no lookup at all, so a reader is never shown an invented rate.
 type RedisStats struct {
+	// Configured reports a Redis probe was wired for this process. It is the
+	// deployment-level fact, independent of whether the server answered.
+	Configured bool `json:"configured"`
+	// Connected reports the probe's read succeeded against the server.
+	Connected bool `json:"connected"`
+	// Keys is the number of keys in the configured logical database (DBSize). It
+	// stays zero when the adapter exposes no such read.
+	Keys int64 `json:"keys"`
+	// Pool is the client connection pool projection.
+	Pool RedisPoolStats `json:"pool"`
+
 	Version         string `json:"version"`
 	UptimeSeconds   int64  `json:"uptime_seconds"`
 	UsedMemoryBytes int64  `json:"used_memory_bytes"`
@@ -110,6 +148,20 @@ type RedisStats struct {
 	EvictedKeys    int64   `json:"evicted_keys"`
 }
 
+// Status is the aggregate health of this process as projected by the snapshot.
+// It is derived once, here on the read path: no reader recomputes it from the
+// raw axis counters, and the snapshot neither writes nor caches it.
+type Status string
+
+const (
+	// StatusHealthy reports every wired axis answered: the database ping
+	// succeeded, Redis is configured and connected, and the runtime axis is
+	// valid.
+	StatusHealthy Status = "healthy"
+	// StatusDegraded reports at least one axis did not answer its read.
+	StatusDegraded Status = "degraded"
+)
+
 // SnapshotReader is the read-only contract the HTTP surface projects. The
 // capability's Module satisfies it.
 type SnapshotReader interface {
@@ -117,5 +169,5 @@ type SnapshotReader interface {
 	ProcessSnapshot() ProcessSnapshot
 	// Snapshot returns the full snapshot, or a classified error when an axis
 	// cannot be read. It never returns a partial snapshot pretending to be whole.
-	Snapshot(ctx context.Context) (Snapshot, error)
+	Snapshot(ctx context.Context) (ObservabilitySnapshot, error)
 }

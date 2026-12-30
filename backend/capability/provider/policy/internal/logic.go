@@ -13,12 +13,10 @@ import (
 
 // DefaultPolicy returns the built-in fail-safe policy used when no policy row
 // is configured, the load fails, or the leaf is absent or out of range. The
-// values mirror the legacy runtime_policy request-group defaults: 300 seconds
-// timeout and 64 KB error body ceiling.
+// value mirrors the legacy request-group policy default: 300 seconds.
 func DefaultPolicy() api.ProviderPolicy {
 	return api.ProviderPolicy{
 		UpstreamRequestTimeoutSeconds: api.DefaultUpstreamRequestTimeoutSeconds,
-		MaxErrorBodyKB:                api.DefaultMaxErrorBodyKB,
 	}
 }
 
@@ -28,7 +26,6 @@ func DefaultPolicy() api.ProviderPolicy {
 func Normalize(policy api.ProviderPolicy) api.ProviderPolicy {
 	out := policy
 	out.UpstreamRequestTimeoutSeconds = normalizedSeconds(out.UpstreamRequestTimeoutSeconds)
-	out.MaxErrorBodyKB = normalizedMaxErrorBodyKB(out.MaxErrorBodyKB)
 	return out
 }
 
@@ -39,27 +36,18 @@ func normalizedSeconds(value int) int {
 	return value
 }
 
-func normalizedMaxErrorBodyKB(value int) int {
-	if value < api.MinMaxErrorBodyKB || value > api.MaxMaxErrorBodyKB {
-		return api.DefaultMaxErrorBodyKB
-	}
-	return value
-}
-
-// Validate checks leaf ranges before a policy is persisted. A zero leaf is
+// Validate checks the leaf range before a policy is persisted. A zero leaf is
 // treated as absent and filled from the built-in default on save; a negative,
 // below-floor or over-ceiling leaf is rejected. Every failure wraps
 // api.ErrInvalidPolicy so the transport maps it to 400.
 func Validate(policy api.ProviderPolicy) error {
-	if value := policy.UpstreamRequestTimeoutSeconds; value != 0 &&
-		(value < api.MinUpstreamRequestTimeoutSeconds || value > api.MaxUpstreamRequestTimeoutSeconds) {
+	value := policy.UpstreamRequestTimeoutSeconds
+	if value == 0 {
+		return nil
+	}
+	if value < api.MinUpstreamRequestTimeoutSeconds || value > api.MaxUpstreamRequestTimeoutSeconds {
 		return fmt.Errorf("%w: upstream_request_timeout_seconds must be 0 (absent) or in [%d, %d]",
 			api.ErrInvalidPolicy, api.MinUpstreamRequestTimeoutSeconds, api.MaxUpstreamRequestTimeoutSeconds)
-	}
-	if value := policy.MaxErrorBodyKB; value != 0 &&
-		(value < api.MinMaxErrorBodyKB || value > api.MaxMaxErrorBodyKB) {
-		return fmt.Errorf("%w: max_error_body_kb must be 0 (absent) or in [%d, %d]",
-			api.ErrInvalidPolicy, api.MinMaxErrorBodyKB, api.MaxMaxErrorBodyKB)
 	}
 	return nil
 }

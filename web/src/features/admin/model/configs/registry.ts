@@ -28,17 +28,31 @@ const COL_KIND: ConfigColumn = { key: 'kind', labelKey: 'admin.column.kind' }
 const COL_GROUP: ConfigColumn = { key: 'group', labelKey: 'admin.column.group' }
 const COL_ROLE: ConfigColumn = { key: 'role', labelKey: 'admin.column.role' }
 const COL_RATE: ConfigColumn = { key: 'rate', labelKey: 'admin.column.rate' }
-const COL_CURRENCY: ConfigColumn = { key: 'currency', labelKey: 'admin.column.currency' }
+const COL_IS_DEFAULT: ConfigColumn = { key: 'isDefault', labelKey: 'admin.column.isDefault' }
+const COL_OVERRIDES: ConfigColumn = { key: 'overrideCount', labelKey: 'admin.column.overrideCount' }
+const COL_USERS: ConfigColumn = { key: 'userCount', labelKey: 'admin.column.userCount' }
+const COL_CHANNELS: ConfigColumn = { key: 'channelIds', labelKey: 'admin.column.channel' }
 const COL_DEVICE: ConfigColumn = { key: 'device', labelKey: 'admin.column.device' }
 const COL_PROTOCOL: ConfigColumn = { key: 'protocol', labelKey: 'admin.column.protocol' }
 const COL_CHANNEL: ConfigColumn = { key: 'channel', labelKey: 'admin.column.channel' }
 const COL_MODEL_SCOPE: ConfigColumn = { key: 'scope', labelKey: 'admin.column.scope' }
 const COL_ORDER: ConfigColumn = { key: 'order', labelKey: 'admin.column.order' }
+const COL_NOTICE_TYPE: ConfigColumn = { key: 'noticeType', labelKey: 'admin.column.noticeType', toneKey: 'badge' }
+const COL_LINK: ConfigColumn = { key: 'link', labelKey: 'admin.column.link' }
+const COL_SORT_ORDER: ConfigColumn = { key: 'sortOrder', labelKey: 'admin.column.sortOrder' }
+const COL_STARTS_AT: ConfigColumn = { key: 'startsAt', labelKey: 'admin.column.startsAt' }
+const COL_ENDS_AT: ConfigColumn = { key: 'endsAt', labelKey: 'admin.column.endsAt' }
 const COL_AMOUNT: ConfigColumn = { key: 'amount', labelKey: 'admin.column.amount' }
+const COL_REFERRER: ConfigColumn = { key: 'referrerName', labelKey: 'admin.column.referrerName' }
+const COL_REFERRED: ConfigColumn = { key: 'referredName', labelKey: 'admin.column.referredName' }
+const COL_ORDER_CREDITS: ConfigColumn = { key: 'orderCredits', labelKey: 'admin.column.orderCredits' }
+const COL_RECHARGE_CENTS: ConfigColumn = { key: 'rechargeCents', labelKey: 'admin.column.rechargeCents' }
 const COL_CODE: ConfigColumn = { key: 'code', labelKey: 'admin.column.code' }
 const COL_CODE_SUFFIX: ConfigColumn = { key: 'codeSuffix', labelKey: 'admin.column.codeSuffix' }
 const COL_EXPIRES_AT: ConfigColumn = { key: 'expiresAt', labelKey: 'admin.column.expiresAt' }
 const COL_SIZE: ConfigColumn = { key: 'size', labelKey: 'admin.column.size' }
+const COL_OBJECT_KEY: ConfigColumn = { key: 'objectKey', labelKey: 'admin.column.objectKey' }
+const COL_SPEC: ConfigColumn = { key: 'spec', labelKey: 'admin.column.spec' }
 const COL_ID: ConfigColumn = { key: 'id', labelKey: 'admin.column.id' }
 const COL_RECIPIENT: ConfigColumn = { key: 'recipient', labelKey: 'admin.column.recipient' }
 const COL_STAGE: ConfigColumn = { key: 'stage', labelKey: 'admin.column.stage' }
@@ -405,7 +419,7 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     descriptionKey: 'admin.config.user-groups.description',
     kind: 'list',
     port: 'listUserGroups',
-    columns: [COL_NAME, COL_RATE, COL_CURRENCY],
+    columns: [COL_NAME, COL_RATE, COL_IS_DEFAULT, COL_OVERRIDES, COL_USERS, COL_CHANNELS],
     actions: [
       { key: 'new', labelKey: 'admin.common.new', variant: 'default', intent: 'createUserGroup' },
     ],
@@ -423,6 +437,30 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     kind: 'list',
     port: 'listLoginLogs',
     columns: [COL_USER, COL_STATUS, COL_DEVICE, COL_TIME],
+    defaultPageSize: 20,
+    filters: [
+      {
+        key: 'actorUserId',
+        labelKey: 'admin.column.user',
+        kind: 'text',
+        paramKey: 'actorUserId',
+        placeholderKey: 'admin.users.searchPlaceholder',
+      },
+      {
+        key: 'keyword',
+        labelKey: 'admin.column.keyword',
+        kind: 'text',
+        paramKey: 'keyword',
+        placeholderKey: 'admin.users.searchPlaceholder',
+      },
+      {
+        key: 'ip',
+        labelKey: 'admin.column.ip',
+        kind: 'text',
+        paramKey: 'ip',
+        placeholderKey: 'admin.column.ip',
+      },
+    ],
   },
   {
     id: 'email-logs',
@@ -503,6 +541,8 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     route: '/admin/logical-models',
     titleKey: 'admin.config.logical-models.title',
     descriptionKey: 'admin.config.logical-models.description',
+    // 逻辑模型目录由 LogicalModelsPane 专有面板承载：模型 / 修订 / 供应线路 / 价格 SKU
+    // 都在面板内的编辑器闭环完成，注册表只保留页面形态与目录读端口，不重复声明被面板覆盖的通用动作。
     kind: 'list',
     port: 'listLogicalModels',
     columns: [
@@ -517,13 +557,22 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     ],
     rowActions: [
       { key: 'edit', labelKey: 'admin.common.edit', variant: 'outline', intent: 'editLogicalModel' },
-      { key: 'publish', labelKey: 'admin.logicalModel.action.publish', variant: 'outline', intent: 'publishLogicalRevision' },
-      { key: 'routes', labelKey: 'admin.logicalModel.action.routes', variant: 'ghost', intent: 'manageLogicalRoutes' },
-      { key: 'skus', labelKey: 'admin.logicalModel.action.skus', variant: 'ghost', intent: 'manageLogicalSkus' },
       { key: 'archive', labelKey: 'admin.common.delete', variant: 'danger', intent: 'archiveLogicalModel' },
     ],
   },
 
+  {
+    id: 'provider-catalog',
+    group: 'B',
+    route: '/admin/provider-catalog',
+    titleKey: 'admin.config.provider-catalog.title',
+    descriptionKey: 'admin.config.provider-catalog.description',
+    // 服务商目录向导（providercatalog 能力包）：三步 pick / connect / pricing 由专有面板承载；
+    // 目录读 / 校验 / 安装由该面板自身的 hook 经 ProviderCatalogPorts 调用，壳层不重复取数。
+    // port 指向渠道列表读轴：安装完成后由 onReload 真实刷新渠道列表，再回到向导合适状态。
+    kind: 'provider-catalog',
+    port: 'listChannels',
+  },
   {
     id: 'model-defaults',
     group: 'B',
@@ -544,12 +593,30 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.payments.title',
     descriptionKey: 'admin.config.payments.description',
     kind: 'list',
-    // 订单读轴、三条导出与查单 / 关单写面均已接通 payment 能力包，不再声明缺口。
+    // 订单读轴、三条导出与查单 / 关单 / 退款写面均已接通 payment 能力包，不再声明缺口。
     port: 'listPayments',
     columns: [COL_ORDER, COL_USER, COL_AMOUNT, COL_STATUS, COL_TIME],
+    defaultPageSize: 20,
+    filters: [
+      {
+        key: 'keyword',
+        labelKey: 'admin.logs.filter.keyword',
+        kind: 'text',
+        paramKey: 'keyword',
+        placeholderKey: 'admin.logs.filter.keywordPlaceholder',
+      },
+    ],
     rowActions: [
       { key: 'queryOrder', labelKey: 'admin.action.queryOrder', variant: 'outline', intent: 'queryPaymentOrder' },
       { key: 'closeOrder', labelKey: 'admin.action.closeOrder', variant: 'danger', intent: 'closePaymentOrder' },
+      {
+        key: 'refundOrder',
+        labelKey: 'admin.action.refund',
+        variant: 'danger',
+        intent: 'refundPaymentOrder',
+        // 仅可退款状态展示退款：已支付可发起、退款中可重试、已退款幂等回放；pending/closed/failed 不可退款。
+        showWhenStatus: ['paid', 'refunding', 'refunded'],
+      },
     ],
     actions: [
       {
@@ -557,12 +624,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
         labelKey: 'admin.action.exportOrders',
         variant: 'outline',
         intent: 'exportPaymentOrders',
-      },
-      {
-        key: 'exportReconciliation',
-        labelKey: 'admin.action.exportReconciliation',
-        variant: 'outline',
-        intent: 'exportPaymentReconciliation',
       },
     ],
   },
@@ -704,7 +765,7 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     kind: 'list',
     // 订单读轴：行内结算 / 退款作用于账单订单；跨用户流水读轴 listCreditOperations 仍保留。
     port: 'listBillingOrders',
-    columns: [COL_ORDER, COL_USER, COL_KIND, COL_AMOUNT, COL_STATUS, COL_TIME],
+    columns: [COL_ORDER, COL_USER, COL_KIND, COL_MODEL, COL_AMOUNT, COL_STATUS, COL_TIME],
     rowActions: [
       { key: 'settle', labelKey: 'admin.action.settle', variant: 'outline', intent: 'resolveBillingOrder' },
       { key: 'refund', labelKey: 'admin.action.refund', variant: 'danger', intent: 'resolveBillingOrder' },
@@ -725,6 +786,9 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     columns: [COL_CODE, COL_AMOUNT, COL_STATUS, COL_EXPIRES_AT, COL_TIME],
     actions: [
       { key: 'batch', labelKey: 'admin.action.newBatch', variant: 'default', intent: 'createRedeemBatch' },
+    ],
+    rowActions: [
+      { key: 'disable', labelKey: 'admin.action.disable', variant: 'danger', intent: 'disableRedemptionBatch' },
     ],
     detail: {
       port: 'listRedeemCodes',
@@ -748,7 +812,7 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     descriptionKey: 'admin.config.referral.description',
     kind: 'list',
     port: 'listAffiliateCommissions',
-    columns: [COL_USER, COL_KIND, COL_AMOUNT, COL_TIME],
+    columns: [COL_REFERRER, COL_REFERRED, COL_ORDER_CREDITS, COL_RATE, COL_AMOUNT, COL_RECHARGE_CENTS, COL_TIME],
   },
 
   // ── D 技能 / 扩展 ─────────────────────────────────────────────────────────
@@ -990,6 +1054,17 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
+    id: 'affiliate-policy',
+    group: 'C',
+    route: '/admin/settings/affiliate-policy',
+    titleKey: 'admin.config.affiliate-policy.title',
+    descriptionKey: 'admin.config.affiliate-policy.description',
+    // 赠送策略（affiliate 能力包）：注册 / 签到赠送额度编辑、CAS 保存与恢复默认，独立面板承载；
+    // 策略键与校验由能力包合同自持，注册表只声明页面形态与取数端口。
+    kind: 'affiliate-policy',
+    port: 'getAffiliateBonusPolicy',
+  },
+  {
     id: 'system-performance',
     group: 'F',
     route: '/admin/settings/system-performance',
@@ -1011,6 +1086,26 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     kind: 'list',
     port: 'listAnnouncements',
     columns: [COL_TITLE, COL_STATUS, COL_TIME],
+    defaultPageSize: 20,
+    filters: [
+      {
+        key: 'keyword',
+        labelKey: 'admin.column.keyword',
+        kind: 'text',
+        paramKey: 'keyword',
+        placeholderKey: 'admin.logs.filter.keywordPlaceholder',
+      },
+      {
+        key: 'status',
+        labelKey: 'admin.column.status',
+        kind: 'select',
+        paramKey: 'status',
+        options: [
+          { value: 'active', labelKey: 'admin.status.active' },
+          { value: 'closed', labelKey: 'admin.status.closed' },
+        ],
+      },
+    ],
     actions: [
       { key: 'new', labelKey: 'admin.common.new', variant: 'default', intent: 'createAnnouncement' },
     ],
@@ -1033,7 +1128,27 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     descriptionKey: 'admin.config.banner-announcements.description',
     kind: 'list',
     port: 'listBannerAnnouncements',
-    columns: [COL_TITLE, COL_STATUS, COL_TIME],
+    columns: [COL_NOTICE_TYPE, COL_TITLE, COL_LINK, COL_SORT_ORDER, COL_STARTS_AT, COL_ENDS_AT, COL_STATUS, COL_TIME],
+    defaultPageSize: 20,
+    filters: [
+      {
+        key: 'keyword',
+        labelKey: 'admin.column.keyword',
+        kind: 'text',
+        paramKey: 'keyword',
+        placeholderKey: 'admin.logs.filter.keywordPlaceholder',
+      },
+      {
+        key: 'status',
+        labelKey: 'admin.column.status',
+        kind: 'select',
+        paramKey: 'status',
+        options: [
+          { value: 'active', labelKey: 'admin.status.active' },
+          { value: 'inactive', labelKey: 'admin.status.inactive' },
+        ],
+      },
+    ],
     actions: [
       { key: 'new', labelKey: 'admin.common.new', variant: 'default', intent: 'createBanner' },
     ],
@@ -1067,8 +1182,22 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     descriptionKey: 'admin.config.resources.description',
     kind: 'list',
     port: 'listStorageResources',
-    // 列键与端口投影出的 AdminRow 键一一对应（id / user / kind / storageLocation / size / time）。
-    columns: [COL_ID, COL_USER, COL_KIND, COL_LOCATION, COL_SIZE, COL_TIME],
+    // 列键与端口投影出的 AdminRow 键一一对应（id / objectKey / user / kind / spec 派生 / status /
+    // provider / bucket / mimeType / storageLocation / size / time）。
+    columns: [
+      COL_ID,
+      COL_OBJECT_KEY,
+      COL_USER,
+      COL_KIND,
+      COL_SPEC,
+      COL_STATUS,
+      { key: 'provider', labelKey: 'admin.column.provider' },
+      { key: 'bucket', labelKey: 'admin.column.bucket' },
+      { key: 'mimeType', labelKey: 'admin.column.mimeType' },
+      COL_LOCATION,
+      COL_SIZE,
+      COL_TIME,
+    ],
     // 端口已接 `deleteStorageResources`；行选择 / 全选 / 半选 / 二次确认与
     // deleted / failed / referenced 仲裁摘要在 `storage-resources-panel` 内完成，
     // 动作 intent 供声明驱动动作框架识别；未选择时按钮保持禁用，不造假删除链路。

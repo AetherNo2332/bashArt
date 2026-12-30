@@ -34,28 +34,14 @@ func platformIdentitySubject(ctx context.Context, auth identitySubjectReader, us
 	return auth.TaskPrincipal(ctx, userID)
 }
 
+// Both Principal types are aliases of foundation/identity.Principal: the
+// projection is the identity itself, no capability re-encoding.
 func projectPrincipalFromIdentity(p identityapi.Principal) projectapi.Principal {
-	capabilities := make([]string, 0, len(p.Capabilities))
-	for _, capability := range p.Capabilities {
-		capabilities = append(capabilities, string(capability))
-	}
-	return projectapi.Principal{
-		UserID: p.UserID, SessionID: p.SessionID, OwnerKind: p.OwnerKind,
-		Actor: p.Actor, Role: p.Role, Status: p.Status, Capabilities: capabilities,
-		IssuedAt: p.IssuedAt, ExpiresAt: p.ExpiresAt,
-	}
+	return p
 }
 
 func identityPrincipalFromProject(p projectapi.Principal) identityapi.Principal {
-	capabilities := make([]identityapi.Capability, 0, len(p.Capabilities))
-	for _, capability := range p.Capabilities {
-		capabilities = append(capabilities, identityapi.Capability(capability))
-	}
-	return identityapi.Principal{
-		UserID: p.UserID, SessionID: p.SessionID, OwnerKind: p.OwnerKind,
-		Actor: p.Actor, Role: p.Role, Status: p.Status, Capabilities: capabilities,
-		IssuedAt: p.IssuedAt, ExpiresAt: p.ExpiresAt,
-	}
+	return p
 }
 
 func projectPrincipalResolver(auth *identity.Module) func(*http.Request) (projectapi.Principal, error) {

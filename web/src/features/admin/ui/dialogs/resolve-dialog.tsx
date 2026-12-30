@@ -42,12 +42,18 @@ export function ResolveDialog(props: {
       setError('admin.dialog.resolve.error.amount')
       return
     }
+    const trimmedNote = note.trim()
+    if (trimmedNote === '') {
+      // 后端 AdminResolve 要求 note 非空（module.go:711）；前端先拦截，不发空备注请求。
+      setError('admin.error.empty')
+      return
+    }
     setError(null)
     props.onSubmit({
       orderId: String(row.order ?? ''),
       action,
       amountMicrocredits: isRefund ? remainder : Number(amountMicrocredits),
-      note: note.trim() || undefined,
+      note: trimmedNote,
     })
   }
 

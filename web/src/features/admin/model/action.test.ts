@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
   actionDisabled,
-  exportReconciliationFilename,
   failureOf,
   formatFailure,
   formatLocalDay,
@@ -32,11 +31,6 @@ describe('admin 动作纯函数', () => {
     expect(formatLocalDay(new Date(2026, 2, 5))).toBe('2026-03-05')
   })
 
-  test('导出文件名按 reconciliation-<day>.csv 生成', () => {
-    expect(exportReconciliationFilename('2026-12-17')).toBe('reconciliation-2026-12-17.csv')
-    expect(exportReconciliationFilename(' 2026-12-17 ')).toBe('reconciliation-2026-12-17.csv')
-  })
-
   test('rowRevision 读取行内数字版本；缺失或非法值归 0（交后端拒绝）', () => {
     expect(rowRevision({ revision: 4 })).toBe(4)
     expect(rowRevision({ revision: '5' })).toBe(5)
@@ -49,9 +43,9 @@ describe('admin 动作纯函数', () => {
   test('actionDisabled：缺 intent / 声明禁用 / 不可用一律禁用，声明 intent 且可用才放行', () => {
     const withoutIntent: ConfigAction = { key: 'new', labelKey: 'admin.common.new' }
     const withIntent: ConfigAction = {
-      key: 'exportReconciliation',
-      labelKey: 'admin.action.exportReconciliation',
-      intent: 'exportPaymentReconciliation',
+      key: 'exportOrders',
+      labelKey: 'admin.action.exportOrders',
+      intent: 'exportPaymentOrders',
     }
     const disabledIntent: ConfigAction = { ...withIntent, disabled: true }
 

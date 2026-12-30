@@ -59,18 +59,22 @@ func TestAgentWorkerProfile_ProjectsSkillsByExactScope(t *testing.T) {
 				{
 					SkillID:      "sk-def",
 					Name:         "Default Skill",
+					Summary:      "Always be concise.",
 					VersionLabel: "v2",
 					VersionID:    "ver-def",
+					EntryPath:    "SKILL.md",
 					Files:        []string{"refs/b.md", "SKILL.md", "refs/a.md", "SKILL.md"},
 					Source:       skillsapi.ResolvedSourceDefault,
-					Instructions: "Always be concise.",
+					Instructions: "Full default skill body must not be projected.",
 				},
 				{
 					SkillID:      "sk-user",
 					Name:         "User Skill",
+					Summary:      "Prefer storyboard shots.",
 					VersionID:    "ver-user",
+					EntryPath:    "SKILL.md",
 					Source:       skillsapi.ResolvedSourceUser,
-					Instructions: "Prefer storyboard shots.",
+					Instructions: "Full user skill body must not be projected.",
 				},
 			},
 		},
@@ -80,7 +84,7 @@ func TestAgentWorkerProfile_ProjectsSkillsByExactScope(t *testing.T) {
 		Now: func() time.Time { return *env.clock }, ClockSkew: agentgateway.DefaultClockSkew,
 		Catalog: env.catalog, Models: env.models, Owners: env.owners, Skills: fake,
 		Journal: env.journal,
-		VerifyControl: func(context.Context, string, string, AgentWorkerControlRef) error {
+		VerifyControl: func(context.Context, string, string, agentWorkerScopeRef, AgentWorkerControlRef) error {
 			return nil
 		},
 	})
@@ -108,13 +112,14 @@ func TestAgentWorkerProfile_ProjectsSkillsByExactScope(t *testing.T) {
 	var got struct {
 		ScopeEnabled bool `json:"scope_enabled"`
 		Skills       []struct {
-			ID           string   `json:"id"`
-			Name         string   `json:"name"`
-			Version      string   `json:"version"`
-			VersionID    string   `json:"version_id"`
-			Files        []string `json:"files"`
-			Source       string   `json:"source"`
-			Instructions string   `json:"instructions"`
+			ID        string   `json:"id"`
+			Name      string   `json:"name"`
+			Version   string   `json:"version"`
+			VersionID string   `json:"version_id"`
+			Summary   string   `json:"summary"`
+			EntryPath string   `json:"entry_path"`
+			Files     []string `json:"files"`
+			Source    string   `json:"source"`
 		} `json:"skills"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
@@ -124,13 +129,14 @@ func TestAgentWorkerProfile_ProjectsSkillsByExactScope(t *testing.T) {
 		t.Fatalf("got = %+v", got)
 	}
 	if got.Skills[0].ID != "sk-def" || got.Skills[0].Source != "default" || got.Skills[0].Version != "v2" ||
-		got.Skills[0].VersionID != "ver-def" || got.Skills[0].Instructions != "Always be concise." {
+		got.Skills[0].VersionID != "ver-def" || got.Skills[0].Summary != "Always be concise." || got.Skills[0].EntryPath != "SKILL.md" {
 		t.Fatalf("skill[0] = %+v", got.Skills[0])
 	}
 	if want := []string{"SKILL.md", "refs/a.md", "refs/b.md"}; !reflect.DeepEqual(got.Skills[0].Files, want) {
 		t.Fatalf("skill[0] files = %v, want sorted unique %v", got.Skills[0].Files, want)
 	}
-	if got.Skills[1].ID != "sk-user" || got.Skills[1].Source != "user" || got.Skills[1].VersionID != "ver-user" {
+	if got.Skills[1].ID != "sk-user" || got.Skills[1].Source != "user" || got.Skills[1].VersionID != "ver-user" ||
+		got.Skills[1].Summary != "Prefer storyboard shots." || got.Skills[1].EntryPath != "SKILL.md" {
 		t.Fatalf("skill[1] = %+v", got.Skills[1])
 	}
 	if got.Skills[1].Files == nil || len(got.Skills[1].Files) != 0 {
@@ -148,8 +154,14 @@ func TestAgentWorkerProfile_ProjectsSkillsByExactScope(t *testing.T) {
 	if _, ok := raw.Skills[0]["version_id"]; !ok {
 		t.Fatalf("skill[0] response is missing version_id: %s", rec.Body.String())
 	}
-	if _, ok := raw.Skills[1]["instructions"]; !ok {
-		t.Fatalf("skill[1] response is missing runtime instructions: %s", rec.Body.String())
+	if _, ok := raw.Skills[0]["instructions"]; ok {
+		t.Fatalf("skill[0] response must not inline full instructions: %s", rec.Body.String())
+	}
+	if _, ok := raw.Skills[1]["instructions"]; ok {
+		t.Fatalf("skill[1] response must not inline full instructions: %s", rec.Body.String())
+	}
+	if string(raw.Skills[1]["summary"]) != `"Prefer storyboard shots."` || string(raw.Skills[1]["entry_path"]) != `"SKILL.md"` {
+		t.Fatalf("skill[1] missing summary/entry_path: %s", rec.Body.String())
 	}
 
 	// Resolver error fails closed with 503 unavailable.
@@ -184,7 +196,7 @@ func TestAgentWorkerProfile_SkillsResolvePerRequestedScope(t *testing.T) {
 				Now: func() time.Time { return *env.clock }, ClockSkew: agentgateway.DefaultClockSkew,
 				Catalog: env.catalog, Models: env.models, Owners: env.owners, Skills: fake,
 				Journal:       env.journal,
-				VerifyControl: func(context.Context, string, string, AgentWorkerControlRef) error { return nil },
+				VerifyControl: func(context.Context, string, string, agentWorkerScopeRef, AgentWorkerControlRef) error { return nil },
 			})
 			if err != nil {
 				t.Fatalf("NewAgentWorkerPlatform: %v", err)

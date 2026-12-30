@@ -6,7 +6,6 @@ import {
   distinctCanvases,
   distinctModels,
   groupTasks,
-  matchesKeyword,
 } from '../model/filters'
 import type {
   CanvasOption,
@@ -16,9 +15,10 @@ import type {
   TaskItem,
 } from '../model/types'
 import { TASK_PAGE_SIZE, emptyFilters } from '../model/types'
+import { summarizeTasks, type TaskStats } from '../model/stats'
 
 export interface TasksListApi {
-  /** 当前页经关键词本地过滤后的任务（后端无 keyword 查询，显式降级为页内过滤）。 */
+  /** 当前页任务（关键词 / 筛选均由服务端检索与分页，不在页内二次过滤）。 */
   items: TaskItem[]
   groups: TaskGroup[]
   canvases: CanvasOption[]
@@ -29,6 +29,8 @@ export interface TasksListApi {
   page: number
   total: number
   hasNext: boolean
+  /** 顶部统计卡：总数取服务端 total，分桶由已加载集合本地派生。 */
+  stats: TaskStats
   setFilter: (patch: Partial<TaskFilters>) => void
   reload: () => void
   prevPage: () => void
@@ -38,10 +40,9 @@ export interface TasksListApi {
 /**
  * 任务中心读模型：目录 / 画布候选 / 模型候选经端口读取。
  *
- * 列表走服务端分页与精确筛选（status / canvas_id / type / logical_model_id），
- * 分页与筛选变化会重新请求当前页；关键词不触发服务端请求，只过滤当前页并在页面
- * 显式说明。账号切换（`ports` 变化）时先清空上一账号的页数据，旧请求由
- * AbortController 取消，旧回调不写新账号状态。
+ * 列表走服务端分页、精确筛选与关键词检索（status / canvas_id / type / logical_model_id /
+ * keyword），分页、筛选与关键词变化都会重新请求当前页；账号切换（`ports` 变化）时先清空
+ * 上一账号的页数据，旧请求由 AbortController 取消，旧回调不写新账号状态。
  */
 export function useTasks(ports: TasksPorts): TasksListApi {
   const [rawItems, setRawItems] = useState<TaskItem[]>([])
@@ -69,7 +70,7 @@ export function useTasks(ports: TasksPorts): TasksListApi {
     setLoading(false)
   }, [ports])
 
-  // 列表页：服务端分页 + 精确筛选；关键词 / 分组 / 视图切换不触发请求。
+  // 列表页：服务端分页 + 精确筛选 + 关键词检索；分组 / 视图切换不触发请求。
   useEffect(() => {
     if (!ports.available || !ports.availability.list) {
       setRawItems([])
@@ -80,7 +81,7 @@ export function useTasks(ports: TasksPorts): TasksListApi {
       return
     }
     const controller = new AbortController()
-    const serverFilters: TaskFilters = { ...emptyFilters(), status, canvasId, kind, modelId }
+    const serverFilters: TaskFilters = { ...emptyFilters(), status, canvasId, kind, modelId, keyword }
     setLoading(true)
     setError(null)
     ports.catalog
@@ -102,7 +103,7 @@ export function useTasks(ports: TasksPorts): TasksListApi {
         if (!controller.signal.aborted) setLoading(false)
       })
     return () => controller.abort()
-  }, [ports, status, canvasId, kind, modelId, page, reloadTick])
+  }, [ports, status, canvasId, kind, modelId, keyword, page, reloadTick])
 
   // 目录候选：失败只降级为从当前页已有任务派生，不拖垮任务列表。
   useEffect(() => {
@@ -148,21 +149,21 @@ export function useTasks(ports: TasksPorts): TasksListApi {
     [metaModels, resolvedItems],
   )
 
-  const visibleItems = useMemo(
-    () => (keyword.trim() === '' ? resolvedItems : resolvedItems.filter((item) => matchesKeyword(item, keyword))),
-    [resolvedItems, keyword],
-  )
+  const visibleItems = resolvedItems
 
   const groups = useMemo(() => groupTasks(visibleItems, filters), [visibleItems, filters])
 
+  const stats = useMemo<TaskStats>(() => ({ total, ...summarizeTasks(rawItems) }), [rawItems, total])
+
   const setFilter = useCallback((patch: Partial<TaskFilters>) => {
     setFilters((prev) => ({ ...prev, ...patch }))
-    // 只有服务端筛选字段变化才回到第一页；关键词 / 分组 / 视图保持当前页。
+    // 服务端筛选字段与关键词变化都回到第一页；分组 / 视图保持当前页。
     if (
       'status' in patch ||
       'canvasId' in patch ||
       'kind' in patch ||
-      'modelId' in patch
+      'modelId' in patch ||
+      'keyword' in patch
     ) {
       setPage(1)
     }
@@ -189,6 +190,7 @@ export function useTasks(ports: TasksPorts): TasksListApi {
     page,
     total,
     hasNext,
+    stats,
     setFilter,
     reload,
     prevPage,

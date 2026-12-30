@@ -18,6 +18,8 @@ export interface AnnouncementItem {
   pinned: boolean
   /** 已读时间；null 表示未读。 */
   readAt: string | null
+  /** 发布时间（RFC3339 串，来自 wire `published_at`）。 */
+  publishedAt: string
 }
 
 /** 登录用户公告 feed 与未读数。 */
@@ -26,12 +28,25 @@ export interface AnnouncementFeed {
   unreadCount: number
 }
 
+/** 一条横幅标题分段（样式字段可空；未设置由后端白名单兜底）。 */
+export interface BannerTitleRun {
+  text: string
+  font_size?: number
+  font_weight?: string
+  font_family?: string
+  color?: string
+}
+
 /** 一条公开 active 横幅。 */
 export interface AnnouncementBannerItem {
   id: string
   title: string
+  titleRuns: BannerTitleRun[]
   link: string
   noticeType: string
+  sortOrder: number
+  startsAt: string | null
+  endsAt: string | null
 }
 
 /**

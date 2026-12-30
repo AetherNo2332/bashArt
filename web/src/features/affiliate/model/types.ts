@@ -10,10 +10,28 @@ export interface ReferralStats {
   registered: number
   /** 已充值用户数。 */
   paidUsers: number
-  /** 邀请充值金额。 */
+  /** 邀请充值金额（本金，单位：分；读时投影，前端不重算账本）。 */
   rechargeAmount: number
-  /** 累计返佣积分。 */
+  /** 累计返佣积分（积分单位）。 */
   commissionCredits: number
+}
+
+/** 奖励状态（注册赠送 / 每日签到；金额已换算为积分，0 = 该赠送关闭）。 */
+export interface ReferralBonus {
+  signupGranted: boolean
+  checkinClaimed: boolean
+  checkinToday: boolean
+  signupBonusCredits: number
+  checkinBonusCredits: number
+}
+
+/** 签到回执；同日幂等，已领取态由 `alreadyClaimed` 表达。 */
+export interface ReferralCheckinResult {
+  granted: boolean
+  alreadyClaimed: boolean
+  /** 本次到账积分（积分单位；回放时为 0）。 */
+  amountCredits: number
+  checkinDate: string
 }
 
 export interface ReferralOverview {
@@ -32,7 +50,16 @@ export interface ReferralRecord {
   id: string
   kind: ReferralRecordKind
   description: string
+  /** 被邀请人脱敏名称；空串时回退用户 ID（后端掩码结果，前端不造掩码）。 */
+  referredName: string
+  /** 返佣积分（积分单位）。 */
   amount: number
+  /** 订单本金（分；仅佣金行有值，邀请行为行为 0）。 */
+  rechargeCents: number
+  /** 订单到账积分（积分单位；仅佣金行有值）。 */
+  orderCredits: number
+  /** 入账返佣比例（基点，10000 = 100%；仅佣金行有值）。 */
+  rateBps: number
   createdAt: number
 }
 

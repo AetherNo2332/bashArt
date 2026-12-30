@@ -3,6 +3,8 @@ package observability
 import (
 	"context"
 	"errors"
+	"reflect"
+	"strings"
 	"testing"
 
 	"bashart/backend/capability/observability/api"
@@ -50,5 +52,26 @@ func TestModule_RefusesToSnapshotAnUnwiredProcess(t *testing.T) {
 	}
 	if process := module.ProcessSnapshot(); process.Process.Goroutines < 1 {
 		t.Fatalf("the process axis must stay readable, goroutines = %d", process.Process.Goroutines)
+	}
+}
+
+// TestModule_ReadOnlyBoundary fixes the B7 read-only boundary at the module
+// level: the capability exposes only the two read methods, and no method name
+// carries a write, mutation, clear or refresh axis. The HTTP surface keeps its
+// own GET-only guard.
+func TestModule_ReadOnlyBoundary(t *testing.T) {
+	typ := reflect.TypeOf(Module{})
+	want := map[string]bool{"ProcessSnapshot": true, "Snapshot": true}
+	writeMarkers := []string{"Create", "Update", "Delete", "Set", "Reset", "Clear", "Refresh", "Submit", "Save", "Post", "Write", "Flush"}
+	for i := 0; i < typ.NumMethod(); i++ {
+		name := typ.Method(i).Name
+		if !want[name] {
+			t.Fatalf("module exposes unexpected method %q; only read methods are allowed", name)
+		}
+		for _, marker := range writeMarkers {
+			if strings.Contains(name, marker) {
+				t.Fatalf("method %q carries a write-axis marker %q", name, marker)
+			}
+		}
 	}
 }

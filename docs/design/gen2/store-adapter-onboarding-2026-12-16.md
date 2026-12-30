@@ -160,7 +160,7 @@ billingStore, err := billingstore.New(billingstore.Deps{
 ### 5.2 测试与守卫
 
 - [ ] 真实 SQLite（真实 migrations）覆盖新 store 的成功、失败、回滚/幂等/边界；不用进程 map 或方言 fake 冒充。
-- [ ] 凡触 SQL/store/事务/迁移/并发/回滚，**必须**在有 DSN 环境对真实 PostgreSQL 跑 `pg_live`（`BASHART_TEST_PG_DSN`）并通过，同时保留 SQLite 测试；**本轮 2026-12-19 收口本机无 DSN，`pg_live` 仅编译验证，属于未验证债务**。
+- [ ] 凡触 SQL/store/事务/迁移/并发/回滚，**必须**在有 DSN 环境对真实 PostgreSQL 跑 `pg_live`（`BASHART_TEST_PG_DSN`）并通过，同时保留 SQLite 测试；本机自 2026-12-27 起 PG 17 + `BASHART_TEST_PG_DSN`（用户级环境变量）已就绪、U-01 已收口，按需 `go test -tags pg_live -p 1 <包> -run '^TestPG_Live' -count=1` 实跑（2026-12-19 首轮无 DSN、仅编译验证属历史记录）。
 - [ ] `go run ./scripts/arch` 0 findings；G1–G8 与 G-2/G-3/G-4/G-5 硬红；`foundation/` 仅 `foundation/sqldb` 可 import `database/sql`；没有 `foundation/dbstorage`、`sqlkit`、共享 `WrapSQL` 的新包。
 - [ ] `go vet`、`gofmt`、`git diff --check`；后端文件名/测试名/标识符不带波次标签。
 - [ ] 消费包 review：capability 规则清单为空（见 §4.2）；canvas 的 store 仅 `canvas_*` SQL + sqldb codec。

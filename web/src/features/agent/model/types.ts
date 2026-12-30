@@ -7,7 +7,7 @@
 
 /** 会话归属范围：平台 / 画布 / 短剧作品 / 短剧分集 / 电商 / 创作。 */
 export interface AgentScope {
-  kind: 'platform' | 'canvas' | 'drama' | 'drama_episode' | 'ecommerce' | 'creation'
+  kind: 'platform' | 'home' | 'canvas' | 'drama' | 'drama_episode' | 'ecommerce' | 'creation'
   id: string
 }
 
@@ -92,7 +92,7 @@ export interface AgentContextUsage {
   lastCompaction?: string
 }
 
-export type ContextPhase = 'idle' | 'unknown' | 'ok' | 'watch' | 'compress' | 'compacting' | 'stale'
+export type ContextPhase = 'idle' | 'unknown' | 'estimated' | 'ok' | 'watch' | 'compress' | 'compacting' | 'stale'
 
 /** 审批对象（逐项 opId 决定允许 / 跳过）。 */
 export interface ApprovalObject {
@@ -117,6 +117,19 @@ export interface AgentApprovalSnapshot {
   objects: readonly ApprovalObject[]
   reason: string
   decided: boolean
+  /** Home 图片 / 视频生成审批的可读摘要；从服务端 summary JSON 严格解析。 */
+  generation?: AgentGenerationRequest
+  /** 已识别为付费媒体生成审批；摘要不合法时必须 fail closed。 */
+  generationRequired?: boolean
+}
+
+export interface AgentGenerationRequest {
+  kind: 'image' | 'video'
+  model: string
+  prompt: string
+  resolution: string
+  durationSeconds?: number
+  amountMicrocredits: number
 }
 
 /** 消息附件（图片/媒体网格，预览由 UI 外壳占位）。 */
@@ -140,9 +153,15 @@ export interface ReasoningEntry {
   streaming?: boolean
 }
 
-export type ToolCategory = 'vision' | 'read' | 'info' | 'create' | 'operate' | 'other'
+export type ToolCategory = 'skillRead' | 'skillList' | 'models' | 'quote' | 'progress' | 'imageGeneration' | 'videoGeneration' | 'vision' | 'read' | 'info' | 'create' | 'operate' | 'other'
 
 export type ToolCallStatus = 'running' | 'done' | 'failed' | 'noop' | 'rejected' | 'pending'
+
+export interface AgentMediaTaskRef {
+  taskId: string
+  kind: 'image' | 'video'
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+}
 
 /** 工具结果里可定位的节点链接。 */
 export interface ToolNodeAction {
@@ -166,6 +185,7 @@ export interface ToolCallEntry {
   /** 失败时的完整错误文本（超长折叠）。 */
   error?: string
   taskId?: string
+  mediaTask?: AgentMediaTaskRef
   actions?: readonly ToolNodeAction[]
   retries?: readonly ToolRetryRecord[]
   /** 是否只读清单类工具（默认只露 1 个节点链接）。 */
@@ -221,7 +241,9 @@ export interface MemoryUpdate {
 
 /** 上下文压缩提示。 */
 export interface CompactionState {
-  status: 'running' | 'done'
+  status: 'running' | 'done' | 'failed' | 'cancelled'
+  /** True for host-emitted automatic compaction status (no demo summary text). */
+  automatic?: boolean
   mode?: 'structured' | 'fallback'
   text: string
   meta?: string
@@ -260,6 +282,8 @@ export type AgentRunStatus =
 /** 会话消息（本域唯一消息形状；不做整份文档快照）。 */
 export interface AgentMessage {
   id: string
+  /** 稳定的客户端渲染键：乐观占位 / 首发过渡气泡升级为服务端回执时保持同一 React key，不二次播入场动画。 */
+  clientKey?: string
   kind: AgentMessageKind
   author: string
   text: string
@@ -268,6 +292,10 @@ export interface AgentMessage {
   attachments: readonly MediaAttachment[]
   error?: MessageError
   createdAt: number
+  /** 运行开始时间（毫秒 epoch；缺省时不伪造计时）。 */
+  startedAt?: number
+  /** 运行结束时间（毫秒 epoch；与 startedAt 同时存在时展示总耗时）。 */
+  completedAt?: number
   /** 助手消息流式进行中。 */
   streaming?: boolean
   /** 弱字段尾注。 */
@@ -339,12 +367,15 @@ export interface AgentRunRequest {
 export interface AgentRunSummary {
   runId: string
   sessionId: string
+  /** The user message this run was dispatched for, when the server returns it. */
+  messageId?: string
   /** 归一后的域运行状态（`succeeded → completed`，`canceled → cancelled`）。 */
   status: AgentRunStatus
   latestSeq: number
   error?: MessageError
   approval?: AgentApprovalSnapshot
   createdAt?: number
+  startedAt?: number
   completedAt?: number
 }
 
@@ -361,6 +392,22 @@ export interface AgentQueueView {
   items: AgentQueueEntry[]
   activeRunId?: string
   activeRunMessageId?: string
+}
+
+/**
+ * 会话级 SSE 投影（`GET /agent/sessions/{sid}/events`）：queue 与当前活跃 run 的
+ * 同一时刻服务端事实。服务端只在状态指纹变化时推 `state`；同 revision 也可能因
+ * `activeRun.status` 变化（如 running ↔ waiting_approval）再推一帧。
+ *
+ * `activeRun === null` 不是本轮终态：消息结束 / 收尾仍以 Run SSE 的 `terminal` 为准。
+ */
+export interface AgentSessionEvent {
+  kind: 'snapshot' | 'state'
+  sessionId: string
+  revision: number
+  at: number
+  queue: AgentQueueView
+  activeRun: AgentRunSummary | null
 }
 
 export interface AgentQueueUpdate {
@@ -526,6 +573,23 @@ export interface AgentTraceStats {
   recentInputTokens?: number
   recentCacheHitRatio?: number | null
   recentDelta?: number | null
+  /** Per-purpose accounting aggregated over rows that persisted it. */
+  usageBreakdown?: AgentUsageBreakdown
+}
+
+export interface AgentUsageBucket {
+  steps: number
+  inputTokens: number
+  outputTokens: number
+  cached?: number
+  cacheWriteTokens?: number
+  /** Input of steps that reported `cached_tokens`; 0 means the cache ratio is unknown. */
+  cacheCountableInputTokens: number
+}
+
+export interface AgentUsageBreakdown {
+  chat: AgentUsageBucket
+  compaction: AgentUsageBucket
 }
 
 export interface AgentTraceRow {
@@ -540,6 +604,8 @@ export interface AgentTraceRow {
   requestId?: string
   cacheHitRatio?: number | null
   inputTokens?: number
+  outputTokens?: number
+  cacheWriteTokens?: number
   delta?: number | null
   runId?: string
   systemTokens?: number
@@ -548,4 +614,6 @@ export interface AgentTraceRow {
   totalBytes?: number
   envelopeBytes?: number
   description?: string
+  /** Per-purpose accounting persisted with this run (absent for legacy runs). */
+  usageBreakdown?: AgentUsageBreakdown
 }

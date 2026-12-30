@@ -336,7 +336,7 @@ try_files $uri $uri/ /index.html;   # 或云 CDN / SLB / ALB 等价能力
 > - `domain-package-discipline-2026-12-14.md` §0–§1（"一张能装下任何依赖的表必被填满"）、§4A.5 + §7.1（门面边 / 端口边、判定口诀）、§10（装配分层）、§0（时态标记）、§3.7.3（菜单式迁移禁令）
 > - `canvas2/01-module-map.md` §1–§4（按不变量切模块、单向 DAG、端口只收自有类型、字段级真源）、`canvas2/05-facades-and-consumers.md` §1–§2（对外只经窄门面、消费方不穿层）
 > - `canvas2/02/03/04/07/08`（单一真源、边=投影、引用归一、唯一读取口径）
-> - `agent-sdk-v2.md` §2/§3.1/§4 + `agent-sdk-v2-interfaces.md`（能力/编排分离、多消费方接口隔离、合同冻结）、`creationplatform-decommission-decision-2026-12-12.md` §7/§8.7/§10（决策台账四栏）、`architecture-overview-facade-narrow-testing-roadmap.md` §0.3/§3（门面与窄测试的因果）、`resource-delivery-architecture.md` §3–§6（按需交付、真源/派生）。
+> - `agent-sdk-v2.md` §2/§3.1/§4 + `agent-sdk-v2-interfaces.md`（能力/编排分离、多消费方接口隔离、合同冻结）、`Archive/creationplatform-decommission-decision-2026-12-12.md` §7/§8.7/§10（决策台账四栏）、`architecture-overview-facade-narrow-testing-roadmap.md` §0.3/§3（门面与窄测试的因果）、`resource-delivery-architecture.md` §3–§6（按需交付、真源/派生）。
 >
 > **边界**：以上全是**设计思想参考**，不是施工对象；不读、不搬后端 `.go` 实现，不继承老项目前端 baseline。
 

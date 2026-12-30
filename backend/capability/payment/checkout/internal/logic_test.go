@@ -177,3 +177,29 @@ func TestGatewayUnavailable_ClassifiesProviderFailures(t *testing.T) {
 		t.Fatalf("already classified err = %v", already)
 	}
 }
+
+// TestSafeFailureSummary_TruncatesSingleLine proves the failure summary strips
+// newlines, caps at the shared 1024-rune diagnostic limit, and never slices a
+// multibyte character in half.
+func TestSafeFailureSummary_TruncatesSingleLine(t *testing.T) {
+	if got := safeFailureSummary(nil); got != "" {
+		t.Fatalf("nil summary = %q, want empty", got)
+	}
+
+	multiline := "line one\nline two\rline three"
+	if got := safeFailureSummary(errors.New(multiline)); strings.ContainsAny(got, "\r\n") {
+		t.Fatalf("summary keeps a newline: %q", got)
+	}
+
+	long := strings.Repeat("界", 1100)
+	got := safeFailureSummary(errors.New(long))
+	if runes := []rune(got); len(runes) != maxFailureSummaryLen {
+		t.Fatalf("summary runes = %d, want %d", len(runes), maxFailureSummaryLen)
+	}
+	for _, r := range got {
+		if r != '界' {
+			t.Fatalf("summary is not valid truncated multibyte text: %q", got)
+			break
+		}
+	}
+}

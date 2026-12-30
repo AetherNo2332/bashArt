@@ -341,6 +341,17 @@ func (m *Module) mergePlatformStorage(current api.PlatformStorageConfig, in api.
 	}
 	candidate.AccessKeyID = accessKeyID
 
+	// A fresh remote configuration has no stored or archived access key id to
+	// fall back to: an AKID must be submitted explicitly rather than saved blank.
+	if candidate.Driver != api.DriverLocal && strings.TrimSpace(candidate.AccessKeyID) == "" {
+		return api.PlatformStorageConfig{}, fmt.Errorf("%w: access_key_id is required for driver %q", api.ErrInvalidValue, candidate.Driver)
+	}
+	// Volcengine TOS authenticates over the fixed virtual-hosted style; a
+	// submitted path_style flag is overridden on save.
+	if candidate.Driver == api.DriverVolcengine {
+		candidate.PathStyle = false
+	}
+
 	secretIn := strings.TrimSpace(in.AccessKeySecret)
 	switch {
 	case secretIn == "" && current.Driver == candidate.Driver:
@@ -564,10 +575,21 @@ func validatePlatformStorageInput(in api.PlatformStorageConfigInput) error {
 		if strings.TrimSpace(in.Endpoint) == "" {
 			return fmt.Errorf("%w: endpoint is required for driver %q", api.ErrInvalidValue, in.Driver)
 		}
+		// aliyun / tencent / qiniu endpoints share the same root-URL gate; the
+		// tencent endpoint is explicitly submitted, never derived from the region.
+		if err := validateStorageEndpoint(in.Endpoint); err != nil {
+			return err
+		}
 	}
 
 	if in.Driver != api.DriverLocal && strings.TrimSpace(in.Bucket) == "" {
 		return fmt.Errorf("%w: bucket is required", api.ErrInvalidValue)
+	}
+	if err := validateResourceBaseURL("public_base_url", in.PublicBaseURL); err != nil {
+		return err
+	}
+	if err := validateResourceBaseURL("cdn_base_url", in.CDNBaseURL); err != nil {
+		return err
 	}
 	return nil
 }
@@ -596,6 +618,24 @@ func validateVolcengineLocation(region, endpoint string) error {
 	}
 	if region != "" && m[1] != region {
 		return fmt.Errorf("%w: volcengine endpoint region %q does not match region %q", api.ErrInvalidValue, m[1], region)
+	}
+	return nil
+}
+
+// validateResourceBaseURL validates an optional public base / CDN origin URL:
+// an http(s) URL with no embedded credentials, query or fragment. A trailing
+// prefix path is allowed (the local volume can serve under a prefix), matching
+// the infra public-base-URL rule.
+func validateResourceBaseURL(field, value string) error {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	u, err := outbound.CheckURL(strings.TrimSpace(value), outbound.Policy{AllowPrivate: true, AllowInsecure: true})
+	if err != nil {
+		return fmt.Errorf("%w: %s must be an http/https origin URL", api.ErrInvalidValue, field)
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("%w: %s must not contain query parameters or a fragment", api.ErrInvalidValue, field)
 	}
 	return nil
 }

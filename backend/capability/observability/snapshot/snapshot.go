@@ -27,14 +27,23 @@ type redisProbe interface {
 	RedisInfo(ctx context.Context) (string, error)
 }
 
+// redisRuntime is the snapshot's own narrow port over the optional Redis DBSize
+// read and client pool counters. It mirrors api.RedisRuntimeStats without naming
+// the deps.go port type in this subpackage.
+type redisRuntime interface {
+	RedisKeys(ctx context.Context) (int64, error)
+	RedisPool(ctx context.Context) (api.RedisPoolStats, error)
+}
+
 // Deps is the snapshot invariant's dependency statement. Both probes are
 // optional; a nil probe means that axis is not wired.
 type Deps struct {
-	Database  databaseProbe
-	Redis     redisProbe
-	Build     api.BuildSummary
-	StartedAt time.Time
-	Now       func() time.Time
+	Database     databaseProbe
+	Redis        redisProbe
+	RedisRuntime redisRuntime
+	Build        api.BuildSummary
+	StartedAt    time.Time
+	Now          func() time.Time
 }
 
 // T is the snapshot facade. All fields are immutable references, so every method
@@ -42,6 +51,7 @@ type Deps struct {
 type T struct {
 	database  databaseProbe
 	redis     redisProbe
+	runtime   redisRuntime
 	build     api.BuildSummary
 	startedAt time.Time
 	now       func() time.Time
@@ -59,6 +69,7 @@ func New(deps Deps) (*T, error) {
 	return &T{
 		database:  deps.Database,
 		redis:     deps.Redis,
+		runtime:   deps.RedisRuntime,
 		build:     deps.Build,
 		startedAt: startedAt,
 		now:       deps.Now,
@@ -80,21 +91,53 @@ func (t *T) Process() api.ProcessSnapshot {
 // Snapshot reads every axis and projects them into one snapshot. A missing probe
 // is ErrUnavailable and a failing probe keeps its own sentinel; a caller never
 // receives a partial snapshot, because zeros read as a healthy backend.
-func (t *T) Snapshot(ctx context.Context) (api.Snapshot, error) {
-	if t.database == nil {
-		return api.Snapshot{}, fmt.Errorf("%w: the database probe is not wired", api.ErrUnavailable)
-	}
-	if t.redis == nil {
-		return api.Snapshot{}, fmt.Errorf("%w: the redis probe is not wired", api.ErrUnavailable)
-	}
+func (t *T) Snapshot(ctx context.Context) (api.ObservabilitySnapshot, error) {
 	process := t.Process()
+
+	if t.database == nil {
+		return api.ObservabilitySnapshot{}, fmt.Errorf("%w: the database probe is not wired", api.ErrUnavailable)
+	}
 	database, err := t.database.DatabaseStats(ctx)
 	if err != nil {
-		return api.Snapshot{}, fmt.Errorf("%w: %w", api.ErrDatabaseUnavailable, err)
+		return api.ObservabilitySnapshot{}, fmt.Errorf("%w: %w", api.ErrDatabaseUnavailable, err)
+	}
+	// The ping already succeeded, so the pool is connected on this path.
+	database.Connected = true
+
+	redisConfigured := t.redis != nil
+	if !redisConfigured {
+		return api.ObservabilitySnapshot{}, fmt.Errorf("%w: the redis probe is not wired", api.ErrUnavailable)
 	}
 	info, err := t.redis.RedisInfo(ctx)
 	if err != nil {
-		return api.Snapshot{}, fmt.Errorf("%w: %w", api.ErrRedisUnavailable, err)
+		return api.ObservabilitySnapshot{}, fmt.Errorf("%w: %w", api.ErrRedisUnavailable, err)
 	}
-	return api.Snapshot{ProcessSnapshot: process, Database: database, Redis: projectRedis(info)}, nil
+	redis := projectRedis(info)
+	redis.Configured = true
+	redis.Connected = true
+	t.projectRedisRuntime(ctx, &redis)
+
+	status := deriveStatus(database.Connected, redis.Configured, redis.Connected, true)
+	return api.ObservabilitySnapshot{
+		ProcessSnapshot: process,
+		Status:          status,
+		Database:        database,
+		Redis:           redis,
+	}, nil
+}
+
+// projectRedisRuntime fills the DBSize read and pool counters from the optional
+// runtime port. A missing port or a failing runtime read leaves those counters at
+// zero; the INFO axis already answered, so a pool read failure does not degrade
+// the whole snapshot.
+func (t *T) projectRedisRuntime(ctx context.Context, redis *api.RedisStats) {
+	if t.runtime == nil {
+		return
+	}
+	if keys, err := t.runtime.RedisKeys(ctx); err == nil {
+		redis.Keys = keys
+	}
+	if pool, err := t.runtime.RedisPool(ctx); err == nil {
+		redis.Pool = pool
+	}
 }

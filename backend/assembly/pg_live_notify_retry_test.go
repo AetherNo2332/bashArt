@@ -11,8 +11,8 @@ package assembly_test
 //
 // The fixture builds its own payment module over the real PostgreSQL payment
 // store: the provider gateway is scripted, and the ledger/commission seams are
-// recording fakes. The real billing ledger lives behind payment's Creditor
-// adapter in the assembly graph; this fixture does not touch a billing store.
+// recording fakes over the contract edge. This fixture does not touch a
+// billing store.
 
 import (
 	"context"
@@ -23,6 +23,8 @@ import (
 	"testing"
 	"time"
 
+	affiliateapi "bashart/backend/capability/affiliate/api"
+	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/payment"
 	paymentapi "bashart/backend/capability/payment/api"
 	paymentstore "bashart/backend/capability/payment/store"
@@ -44,7 +46,7 @@ type pgNotifyFixture struct {
 	idMu     sync.Mutex
 	seq      int
 	creditMu sync.Mutex
-	credits  []paymentapi.TopupCredit
+	credits  []billingapi.TopupEntry
 }
 
 func newPGNotifyFixture(t *testing.T) *pgNotifyFixture {
@@ -120,22 +122,22 @@ func (f *pgNotifyFixture) createOrder(key string) paymentapi.PaymentOrder {
 
 // CreditTopup records one idempotent ledger landing; a repeat reference key
 // reports AlreadyCredited without adding a second entry.
-func (f *pgNotifyFixture) CreditTopup(_ context.Context, credit paymentapi.TopupCredit) (paymentapi.CreditResult, error) {
+func (f *pgNotifyFixture) CreditTopup(_ context.Context, credit billingapi.TopupEntry) (billingapi.TopupResult, error) {
 	f.creditMu.Lock()
 	defer f.creditMu.Unlock()
 	for _, existing := range f.credits {
 		if existing.ReferenceKey == credit.ReferenceKey {
-			return paymentapi.CreditResult{AvailableMicrocredits: credit.AmountMicrocredits, AlreadyCredited: true}, nil
+			return billingapi.TopupResult{AvailableMicrocredits: credit.AmountMicrocredits, AlreadyCredited: true}, nil
 		}
 	}
 	f.credits = append(f.credits, credit)
-	return paymentapi.CreditResult{AvailableMicrocredits: credit.AmountMicrocredits, AlreadyCredited: false}, nil
+	return billingapi.TopupResult{AvailableMicrocredits: credit.AmountMicrocredits, AlreadyCredited: false}, nil
 }
 
 // RecordCommission records one paid-order commission. The fixture keeps no
 // commission ledger: the seam's idempotency is covered by the payment contract
 // test.
-func (f *pgNotifyFixture) RecordCommission(_ context.Context, _ paymentapi.CommissionRequest) error {
+func (f *pgNotifyFixture) RecordCommission(_ context.Context, _ affiliateapi.CommissionForOrderRequest) error {
 	return nil
 }
 
@@ -212,6 +214,12 @@ func (g *notifyGateway) Settlements(_ context.Context, _ string) ([]paymentapi.P
 
 func (g *notifyGateway) Query(_ context.Context, _ paymentapi.PaymentOrder) (paymentapi.PaymentOrder, error) {
 	return paymentapi.PaymentOrder{}, nil
+}
+
+// Close reports unsupported: this fixture gateway has no upstream cancel
+// endpoint. The capability proceeds with the local close on ErrUnsupportedOperation.
+func (g *notifyGateway) Close(_ context.Context, _ paymentapi.PaymentOrder) error {
+	return paymentapi.ErrUnsupportedOperation
 }
 
 func (g *notifyGateway) nextSeq() int {

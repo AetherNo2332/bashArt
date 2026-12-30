@@ -68,7 +68,7 @@ func fixture() (*T, *fakeStore, *fakeRouter, time.Time) {
 		ID: "task-1", UserID: "owner-1", ConsumerKind: "workbench", BusinessRef: "business-1",
 		Execution: api.Execution{Status: "succeeded", DeliveryState: "pending"},
 		Result:    json.RawMessage(`{"ok":true}`),
-		Resources: []api.Resource{{ID: "res-1", Kind: "image"}},
+		Resources: []api.TaskResource{{ID: "res-1", Kind: "image"}},
 	}}}
 	router := &fakeRouter{}
 	svc, err := New(Deps{Store: store, Router: router, Now: func() time.Time { return now }})
@@ -87,7 +87,7 @@ func TestDeliverPending_ClaimsDispatchesAndMarksDelivered(t *testing.T) {
 	if router.calls != 1 || router.lastConsumer != "workbench" || router.lastTaskID != "task-1" {
 		t.Fatalf("router call = consumer %q task %q calls %d", router.lastConsumer, router.lastTaskID, router.calls)
 	}
-	if router.completion.Status != "succeeded" || router.completion.ResultJSON != `{"ok":true}` ||
+	if router.completion.Status != "succeeded" || string(router.completion.ResultJSON) != `{"ok":true}` ||
 		len(router.completion.Resources) != 1 || router.completion.OwnerUserID != "owner-1" ||
 		router.completion.BusinessRef != "business-1" {
 		t.Fatalf("completion = %+v", router.completion)

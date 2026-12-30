@@ -50,11 +50,11 @@ func (f *fakeStore) Set(_ context.Context, actorID, key string, rawJSON json.Raw
 	return api.Setting{Key: key, Value: rawJSON, UpdatedBy: actorID, Revision: expectedRevision + 1}, nil
 }
 
-func (f *fakeStore) Snapshot(_ context.Context, _ []string) (api.Snapshot, error) {
+func (f *fakeStore) Snapshot(_ context.Context, _ []string) (api.PolicysettingsSnapshot, error) {
 	if f.snapErr != nil {
-		return api.Snapshot{}, f.snapErr
+		return api.PolicysettingsSnapshot{}, f.snapErr
 	}
-	return api.Snapshot{Values: map[string]json.RawMessage{}}, nil
+	return api.PolicysettingsSnapshot{Values: map[string]json.RawMessage{}}, nil
 }
 
 // allowAdmin is the authorization port for tests: the session is already
@@ -585,8 +585,6 @@ func TestServeHTTP_CatalogListsBuiltinAndInjectedKeysWithoutValues(t *testing.T)
 		api.KeyAutoRefundEnabled, api.KeyEmailDomainWhitelist, api.KeyAllowUserS3,
 		api.KeySMSEmailRegistration, api.KeyWorkbenchEnabled, api.KeyFeatureAvailability,
 		api.KeyDrawingEngine, api.KeyResponseInterception,
-		api.KeyRequireEmailOnRegister, api.KeyVerificationCodeEnabled, api.KeyLoginMode,
-		api.KeyAgreementTitle, api.KeyAgreementContent, api.KeyLinuxDOEnabled,
 		api.KeyLinuxDOConfig, api.KeySiteAppearance,
 		"storage.system", "storage.setting.",
 	} {
@@ -613,12 +611,6 @@ func TestServeHTTP_CatalogListsBuiltinAndInjectedKeysWithoutValues(t *testing.T)
 		api.KeyFeatureAvailability:     "policysettings",
 		api.KeyDrawingEngine:           "policysettings",
 		api.KeyResponseInterception:    "policysettings",
-		api.KeyRequireEmailOnRegister:  "identity",
-		api.KeyVerificationCodeEnabled: "identity",
-		api.KeyLoginMode:               "identity",
-		api.KeyAgreementTitle:          "identity",
-		api.KeyAgreementContent:        "identity",
-		api.KeyLinuxDOEnabled:          "identity",
 		api.KeyLinuxDOConfig:           "identity",
 		api.KeySiteAppearance:          "policysettings",
 		"storage.system":               "assets",
@@ -756,5 +748,66 @@ func TestServeHTTP_CatalogMethodNotAllowed(t *testing.T) {
 	}
 	if allow := other.Header().Get("Allow"); allow != "GET, PUT" {
 		t.Fatalf("flag delete: allow = %q, want GET, PUT", allow)
+	}
+}
+
+func newResetModule(t *testing.T) (*policysettings.Module, *contracttest.Memory) {
+	t.Helper()
+	memory := contracttest.NewMemory()
+	deps := memory.Deps()
+	deps.Reset = memory
+	module, err := policysettings.New(deps)
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	return module, memory
+}
+
+func TestServeHTTP_DELETEAppearanceResets(t *testing.T) {
+	module, memory := newResetModule(t)
+	memory.Plant(api.KeySiteAppearance, json.RawMessage(`{"brand_name":"Acme"}`))
+	handler := newHandler(t, module)
+
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodDelete, "/admin/settings/"+api.KeySiteAppearance, nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
+	}
+	if _, ok := memory.Row(api.KeySiteAppearance); ok {
+		t.Fatal("appearance row still present after DELETE")
+	}
+	audited := false
+	for _, entry := range memory.Audit.Entries() {
+		if entry.Action == "policysettings.reset" && entry.TargetID == api.KeySiteAppearance {
+			audited = true
+		}
+	}
+	if !audited {
+		t.Fatal("DELETE reset did not record a reset audit entry")
+	}
+}
+
+func TestServeHTTP_DELETEAppearanceMissingIs404(t *testing.T) {
+	module, _ := newResetModule(t)
+	handler := newHandler(t, module)
+
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodDelete, "/admin/settings/"+api.KeySiteAppearance, nil))
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
+	}
+}
+
+func TestServeHTTP_DELETEOtherKeyIs405(t *testing.T) {
+	module, _ := newResetModule(t)
+	handler := newHandler(t, module)
+
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodDelete, "/admin/settings/"+api.KeyAutoRefundEnabled, nil))
+	if response.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
+	}
+	if allow := response.Header().Get("Allow"); allow != "GET, PUT" {
+		t.Fatalf("allow = %q, want GET, PUT", allow)
 	}
 }

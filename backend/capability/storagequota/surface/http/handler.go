@@ -26,9 +26,9 @@ const maxRequestBody = 16 << 10
 // Ports is the narrow capability surface the HTTP layer consumes.
 type Ports interface {
 	Status(ctx context.Context, userID string) (api.QuotaStatus, error)
-	ListMyGrants(ctx context.Context, userID string) ([]api.Grant, error)
+	ListMyGrants(ctx context.Context, userID string) ([]api.StorageGrant, error)
 	StorageOverview(ctx context.Context, userID string) (api.AdminStorageOverview, error)
-	IssueGrant(ctx context.Context, req api.IssueGrantRequest) (api.Grant, error)
+	IssueGrant(ctx context.Context, req api.IssueGrantRequest) (api.StorageGrant, error)
 	RevokeGrant(ctx context.Context, userID, grantID, revokedBy, reason string) error
 	GetPolicy(ctx context.Context) (api.StorageQuotaPolicy, int64, error)
 	SavePolicy(ctx context.Context, actorID string, policy api.StorageQuotaPolicy, expectedRevision int64) (int64, error)
@@ -213,7 +213,7 @@ func (h *Handler) issueGrant(w http.ResponseWriter, r *http.Request, userID stri
 		ProductID      string `json:"product_id"`
 		ProductName    string `json:"product_name"`
 		Bytes          int64  `json:"bytes"`
-		DurationDays   int32  `json:"duration_days"`
+		DurationDays   int64  `json:"duration_days"`
 		Note           string `json:"note"`
 		ReferenceKey   string `json:"reference_key"`
 	}
@@ -342,12 +342,18 @@ func statusWire(st api.QuotaStatus) map[string]any {
 
 func overviewWire(o api.AdminStorageOverview) map[string]any {
 	return map[string]any{
-		"user_id":         o.UserID,
-		"used_bytes":      o.UsedBytes,
-		"reserved_bytes":  o.ReservedBytes,
-		"effective_bytes": o.EffectiveBytes,
-		"base_bytes":      o.BaseBytes,
-		"grants":          grantsWire(o.Grants),
+		"user_id":          o.UserID,
+		"used_bytes":       o.UsedBytes,
+		"reserved_bytes":   o.ReservedBytes,
+		"effective_bytes":  o.EffectiveBytes,
+		"base_bytes":       o.BaseBytes,
+		"over_limit":       o.OverLimit,
+		"over_limit_since": formatTime(o.OverLimitSince),
+		"grace_expired":    o.GraceExpired,
+		"read_only":        o.ReadOnly,
+		"purchased_bytes":  o.PurchasedBytes,
+		"next_expires_at":  formatTime(o.NextExpiresAt),
+		"grants":           grantsWire(o.Grants),
 	}
 }
 
@@ -389,7 +395,7 @@ func overridesWire(overrides []api.UserCapacityOverride) []map[string]any {
 	return out
 }
 
-func grantsWire(grants []api.Grant) []map[string]any {
+func grantsWire(grants []api.StorageGrant) []map[string]any {
 	out := make([]map[string]any, 0, len(grants))
 	for _, g := range grants {
 		out = append(out, grantWire(g))
@@ -397,7 +403,7 @@ func grantsWire(grants []api.Grant) []map[string]any {
 	return out
 }
 
-func grantWire(g api.Grant) map[string]any {
+func grantWire(g api.StorageGrant) map[string]any {
 	return map[string]any{
 		"id":              g.ID,
 		"user_id":         g.UserID,

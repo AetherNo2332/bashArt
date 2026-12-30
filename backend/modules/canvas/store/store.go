@@ -52,14 +52,14 @@ func New(deps Deps) (*S, error) {
 // same consistent view. Rows are fully consumed and closed before the next
 // query, which keeps a single-connection SQLite pool from stalling on an open
 // cursor.
-func (s *S) Snapshot(ctx context.Context, ownerScope, canvasID string) (api.Snapshot, error) {
+func (s *S) Snapshot(ctx context.Context, ownerScope, canvasID string) (api.CanvasSnapshot, error) {
 	if err := ctx.Err(); err != nil {
-		return api.Snapshot{}, err
+		return api.CanvasSnapshot{}, err
 	}
 	if ownerScope == "" {
-		return api.Snapshot{}, ErrEmptyOwnerScope
+		return api.CanvasSnapshot{}, ErrEmptyOwnerScope
 	}
-	var snap api.Snapshot
+	var snap api.CanvasSnapshot
 	err := s.db.Atomic(ctx, func(q tx.Tx) error {
 		rows, err := q.Query(ctx, canvasRowSQL, ownerScope, canvasID)
 		if err != nil {
@@ -130,7 +130,7 @@ func (s *S) Snapshot(ctx context.Context, ownerScope, canvasID string) (api.Snap
 		return rows.Close()
 	})
 	if err != nil {
-		return api.Snapshot{}, err
+		return api.CanvasSnapshot{}, err
 	}
 	return snap, nil
 }

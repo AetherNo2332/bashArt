@@ -139,6 +139,67 @@ func TestRuntimePointerCASMismatchAppendsOnly(t *testing.T) {
 	}
 }
 
+// TestRuntimeOutputsBaselineStaleReportsSuperseded 固定 outputs 写入的基线口径：
+// 回写侧携带合并所依据的既有 outputs[] 行版本；基线过期时追加仍生效（LWW），
+// 回执记一条 outputs 路径的 superseded 事后通知；刷新基线后再写不再报冲突。
+func TestRuntimeOutputsBaselineStaleReportsSuperseded(t *testing.T) {
+	f, ctx := newRuntimeFixture(t)
+	nodeID := imageNode(t, f)
+	f.apply(f.programSet(nodeID,
+		api.FieldWrite{NodeID: nodeID, Path: "outputs", Value: json.RawMessage(`[{"id":"out-1","assetId":"asset-1","version":1}]`)},
+		api.FieldWrite{NodeID: nodeID, Path: "currentOutputId", Value: json.RawMessage(`"out-1"`)},
+	))
+	snap, _ := f.store.Snapshot(ctx, f.principal.UserID, f.canvasID)
+	decl, _ := node.FieldOf("image", node.KeyOutputs)
+	var base int64
+	for _, row := range snap.Fields {
+		if row.NodeID == nodeID && row.Path == decl.Path {
+			base = row.Version
+		}
+	}
+	if base == 0 {
+		t.Fatal("outputs 行版本缺失")
+	}
+	// 另一方先把 outputs 推进一行（无基线写入）。
+	f.apply(f.programSet(nodeID,
+		api.FieldWrite{NodeID: nodeID, Path: "outputs", Value: json.RawMessage(`[{"id":"out-1","assetId":"asset-1","version":1},{"id":"out-2","assetId":"asset-2","version":1}]`)},
+	))
+	// 过期基线（仍按 v1）追加：写入仍生效，回执记一条 outputs superseded。
+	rec := f.apply(f.programSet(nodeID,
+		api.FieldWrite{NodeID: nodeID, Path: "outputs",
+			Value:       json.RawMessage(`[{"id":"out-1","assetId":"asset-1","version":1},{"id":"out-2","assetId":"asset-2","version":1},{"id":"out-3","assetId":"asset-3","version":1}]`),
+			BaseVersion: base,
+		},
+	))
+	if len(rec.Conflicts) != 1 {
+		t.Fatalf("conflicts = %+v，期望 1 条 superseded", rec.Conflicts)
+	}
+	c := rec.Conflicts[0]
+	if c.Type != api.ConflictSuperseded || c.Path != node.KeyOutputs || c.ServerVersion != base+1 || c.ClientBaseVersion != base {
+		t.Fatalf("superseded 明细 = %+v", c)
+	}
+	if got, _ := f.nodeRuntime(nodeID, "outputs"); !containsAll(string(got), "out-3") {
+		t.Fatalf("过期基线追加被丢弃: %s", got)
+	}
+	// 刷新到当前行版本后再写：不再报冲突。
+	snap, _ = f.store.Snapshot(ctx, f.principal.UserID, f.canvasID)
+	var fresh int64
+	for _, row := range snap.Fields {
+		if row.NodeID == nodeID && row.Path == decl.Path {
+			fresh = row.Version
+		}
+	}
+	rec = f.apply(f.programSet(nodeID,
+		api.FieldWrite{NodeID: nodeID, Path: "outputs",
+			Value:       json.RawMessage(`[{"id":"out-1","assetId":"asset-1","version":1},{"id":"out-2","assetId":"asset-2","version":1},{"id":"out-3","assetId":"asset-3","version":1},{"id":"out-4","assetId":"asset-4","version":1}]`),
+			BaseVersion: fresh,
+		},
+	))
+	if len(rec.Conflicts) != 0 {
+		t.Fatalf("新鲜基线不应有冲突: %+v", rec.Conflicts)
+	}
+}
+
 // TestAppendOutputsMergesDedupesAndKeepsOrder 固定追加语义：既有产出在前、本批新增在后；
 // 去重键是产出自身的 (taskId, assetId)——既有产出优先，批内重复只留第一条。
 func TestAppendOutputsMergesDedupesAndKeepsOrder(t *testing.T) {

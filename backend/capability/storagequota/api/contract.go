@@ -36,7 +36,7 @@ const DailyUploadBudgetBytes int64 = 20 << 30
 const ReservationTTL = 90 * time.Minute
 
 // MaxGrantDays caps an issued grant's validity window; zero means permanent.
-const MaxGrantDays int32 = 3650
+const MaxGrantDays int64 = 3650
 
 // DefaultGracePeriodDays is the built-in over-limit grace window (days) when no
 // policy row is configured. It mirrors the legacy hard-coded 7-day window.
@@ -71,41 +71,41 @@ const (
 // read-only interception (GET/HEAD/OPTIONS/DELETE exemptions) belongs to the
 // HTTP layer / assembly, not to this package.
 type QuotaStatus struct {
-	UserID           string
-	UsedBytes        int64
-	ReservedBytes    int64
-	EffectiveBytes   int64
-	BaseBytes        int64
-	DailyUsedBytes   int64
-	DailyBudgetBytes int64
-	OverLimitSince   time.Time
-	OverLimit        bool
-	GraceExpired     bool
-	ReadOnly         bool
+	UserID           string    `json:"user_id"`
+	UsedBytes        int64     `json:"used_bytes"`
+	ReservedBytes    int64     `json:"reserved_bytes"`
+	EffectiveBytes   int64     `json:"effective_bytes"`
+	BaseBytes        int64     `json:"base_bytes"`
+	DailyUsedBytes   int64     `json:"daily_used_bytes"`
+	DailyBudgetBytes int64     `json:"daily_budget_bytes"`
+	OverLimitSince   time.Time `json:"over_limit_since"`
+	OverLimit        bool      `json:"over_limit"`
+	GraceExpired     bool      `json:"grace_expired"`
+	ReadOnly         bool      `json:"read_only"`
 }
 
-// Grant is one row of the multi-row storage-grant ledger. Effective account
+// StorageGrant is one row of the multi-row storage-grant ledger. Effective account
 // capacity is the base grant plus the bytes of every active row: revoked_at
 // is NULL, starts_at has passed, and expires_at is NULL (permanent) or in the
 // future. A zero ExpiresAt means permanent; a zero RevokedAt means active.
-type Grant struct {
-	ID             string
-	UserID         string
-	Source         string
-	PaymentOrderID string
-	ProductID      string
-	ProductName    string
-	Bytes          int64
-	DurationDays   int32
-	StartsAt       time.Time
-	ExpiresAt      time.Time
-	RevokedAt      time.Time
-	RevokedBy      string
-	RevokeReason   string
-	ReferenceKey   string
-	Note           string
-	CreatedBy      string
-	CreatedAt      time.Time
+type StorageGrant struct {
+	ID             string    `json:"id"`
+	UserID         string    `json:"user_id"`
+	Source         string    `json:"source"`
+	PaymentOrderID string    `json:"payment_order_id"`
+	ProductID      string    `json:"product_id"`
+	ProductName    string    `json:"product_name"`
+	Bytes          int64     `json:"bytes"`
+	DurationDays   int64     `json:"duration_days"`
+	StartsAt       time.Time `json:"starts_at"`
+	ExpiresAt      time.Time `json:"expires_at"`
+	RevokedAt      time.Time `json:"revoked_at"`
+	RevokedBy      string    `json:"revoked_by"`
+	RevokeReason   string    `json:"revoke_reason"`
+	ReferenceKey   string    `json:"reference_key"`
+	Note           string    `json:"note"`
+	CreatedBy      string    `json:"created_by"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 // IssueGrantRequest is the ledger issuance request. Bytes must be positive;
@@ -118,6 +118,7 @@ type Grant struct {
 // snapshot carried on a payment-issued grant (Source=payment): the order id
 // and the product id/name at settlement time. They are stored verbatim,
 // defaulting to the empty string on admin issuance.
+// seam: storagequota/grant / 账本发行请求（handler 由本地 wire body 投影构造），不出 wire
 type IssueGrantRequest struct {
 	UserID         string
 	Source         string
@@ -125,24 +126,45 @@ type IssueGrantRequest struct {
 	ProductID      string
 	ProductName    string
 	Bytes          int64
-	DurationDays   int32
+	DurationDays   int64
 	// StartsAt optionally overrides the grant effective-from instant; the zero
 	// value means "now" at issuance.
-	StartsAt    time.Time
-	Note        string
+	StartsAt     time.Time
+	Note         string
 	ReferenceKey string
-	CreatedBy   string
+	CreatedBy    string
 }
 
 // AdminStorageOverview is the per-user admin storage read model: usage,
-// reserved bytes, effective and base capacity and the full grant ledger.
+// reserved bytes, effective and base capacity, the derived quota state and the
+// full grant ledger. The OverLimit/OverLimitSince/GraceExpired/ReadOnly facts
+// are copied from the quota Status: state computation is owned by this
+// capability alone and the read side must not recompute them.
 type AdminStorageOverview struct {
-	UserID         string
-	UsedBytes      int64
-	ReservedBytes  int64
-	EffectiveBytes int64
-	BaseBytes      int64
-	Grants         []Grant
+	UserID         string `json:"user_id"`
+	UsedBytes      int64  `json:"used_bytes"`
+	ReservedBytes  int64  `json:"reserved_bytes"`
+	EffectiveBytes int64  `json:"effective_bytes"`
+	BaseBytes      int64  `json:"base_bytes"`
+
+	// OverLimit reports whether the account is over its effective grant.
+	OverLimit bool `json:"over_limit"`
+	// OverLimitSince is when the over-limit clock started; zero when it has
+	// never started.
+	OverLimitSince time.Time `json:"over_limit_since"`
+	// GraceExpired reports whether the over-limit grace window has run out.
+	GraceExpired bool `json:"grace_expired"`
+	// ReadOnly follows the grace-expired verdict of the clock.
+	ReadOnly bool `json:"read_only"`
+
+	// PurchasedBytes is the sum of bytes of every active grant: revoked_at
+	// NULL, starts_at has passed, expires_at NULL or in the future.
+	PurchasedBytes int64 `json:"purchased_bytes"`
+	// NextExpiresAt is the earliest ExpiresAt among active grants that expire;
+	// zero when there is no expiring active grant.
+	NextExpiresAt time.Time `json:"next_expires_at"`
+
+	Grants []StorageGrant `json:"grants"`
 }
 
 // PlanCapacity is one plan tier in the capacity policy: the plan code maps to
@@ -157,9 +179,9 @@ type PlanCapacity struct {
 // set. Both are optional pointers so an unset field can be told apart from a
 // deliberate zero.
 type UserCapacityOverride struct {
-	UserID    string  `json:"user_id"`
-	BaseBytes *int64  `json:"base_bytes,omitempty"`
-	MaxBytes  *int64  `json:"max_bytes,omitempty"`
+	UserID    string `json:"user_id"`
+	BaseBytes *int64 `json:"base_bytes,omitempty"`
+	MaxBytes  *int64 `json:"max_bytes,omitempty"`
 }
 
 // KeyStorageQuotaPolicy is the single storagequota-owned persistence key of the
@@ -175,13 +197,13 @@ const KeyStorageQuotaPolicy = "storage.quota_policy"
 // filled from the built-in defaults on read; the document is validated before
 // it is persisted.
 type StorageQuotaPolicy struct {
-	DefaultBaseBytes int64                   `json:"default_base_bytes"`
-	GracePeriodDays  int                     `json:"grace_period_days"`
-	DailyUploadBytes int64                   `json:"daily_upload_bytes"`
-	MaxUploadBytes   int64                   `json:"max_upload_bytes"`
-	MaxUserBytes     int64                   `json:"max_user_bytes"`
-	Plans            []PlanCapacity          `json:"plans,omitempty"`
-	Overrides        []UserCapacityOverride  `json:"overrides,omitempty"`
+	DefaultBaseBytes int64                  `json:"default_base_bytes"`
+	GracePeriodDays  int                    `json:"grace_period_days"`
+	DailyUploadBytes int64                  `json:"daily_upload_bytes"`
+	MaxUploadBytes   int64                  `json:"max_upload_bytes"`
+	MaxUserBytes     int64                  `json:"max_user_bytes"`
+	Plans            []PlanCapacity         `json:"plans,omitempty"`
+	Overrides        []UserCapacityOverride `json:"overrides,omitempty"`
 }
 
 // Reservation is one row of upload_reservations: bytes promised but not yet
@@ -189,17 +211,18 @@ type StorageQuotaPolicy struct {
 // was made for; the registration transaction consumes the row when the bytes
 // are committed.
 type Reservation struct {
-	ID        string
-	UserID    string
-	UploadKey string
-	Size      int64
-	Day       string
-	ExpiresAt time.Time
-	CreatedAt time.Time
+	ID        string    `json:"id"`
+	UserID    string    `json:"user_id"`
+	UploadKey string    `json:"upload_key"`
+	Size      int64     `json:"size"`
+	Day       string    `json:"day"`
+	ExpiresAt time.Time `json:"expires_at"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
-// ReserveRequest is the identity and size of one upload being reserved.
-type ReserveRequest struct {
+// UploadReserveRequest is the identity and size of one upload being reserved.
+// seam: storagequota / 上传准入字节配额预留请求，不出 HTTP wire
+type UploadReserveRequest struct {
 	UserID    string
 	UploadKey string
 	SizeBytes int64
@@ -216,7 +239,7 @@ type QuotaReader interface {
 // only read its own ledger; administrator reads go through GrantAdmin.
 type GrantReader interface {
 	// ListMyGrants lists the caller's own ledger rows, newest first.
-	ListMyGrants(ctx context.Context, userID string) ([]Grant, error)
+	ListMyGrants(ctx context.Context, userID string) ([]StorageGrant, error)
 }
 
 // GrantAdmin owns the administrator storage-grant ledger writes and the
@@ -230,7 +253,7 @@ type GrantAdmin interface {
 	// IssueGrant writes one ledger row. The source is GrantSourceAdmin on the
 	// admin path; payment issuance reuses the same port with
 	// GrantSourcePayment and an idempotency ReferenceKey.
-	IssueGrant(ctx context.Context, req IssueGrantRequest) (Grant, error)
+	IssueGrant(ctx context.Context, req IssueGrantRequest) (StorageGrant, error)
 	// RevokeGrant revokes one active row owned by userID. A missing/foreign
 	// row is ErrNotFound; an already-revoked row is an idempotent no-op.
 	RevokeGrant(ctx context.Context, userID, grantID, revokedBy, reason string) error
@@ -254,7 +277,7 @@ type ReservationBooker interface {
 	// It is idempotent on (user_id, upload_key): a live reservation of the same
 	// size is returned unchanged, a live reservation of another size is
 	// ErrInvalidInput, and an expired one is released and replaced.
-	ReserveUpload(ctx context.Context, req ReserveRequest) (Reservation, error)
+	ReserveUpload(ctx context.Context, req UploadReserveRequest) (Reservation, error)
 	// ReleaseUpload releases the reservation of an upload that will not be
 	// completed (cancel, failure, expiry sweep). Releasing an absent
 	// reservation is a no-op.
@@ -270,11 +293,11 @@ type ReservationBooker interface {
 	ReclaimUsed(ctx context.Context, userID string, sizeBytes int64) error
 }
 
-// PolicyAdmin owns the administrator read/write path for the capacity policy
+// StorageQuotaPolicyAdmin owns the administrator read/write path for the capacity policy
 // document. Reads return the policy plus its revision; writes are CAS: a
 // stale expected revision is ErrRevisionConflict, an out-of-range document is
 // ErrInvalidPolicy.
-type PolicyAdmin interface {
+type StorageQuotaPolicyAdmin interface {
 	// GetPolicy reads the current policy document and its revision.
 	GetPolicy(ctx context.Context) (StorageQuotaPolicy, int64, error)
 	// SavePolicy validates, normalizes and persists one policy document under

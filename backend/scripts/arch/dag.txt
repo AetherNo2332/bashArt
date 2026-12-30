@@ -25,6 +25,9 @@ identity scopeauthz principal
 # owns the billing modes / multiplier ceiling / ceilSeconds rules as a single
 # source (zero ports, no cycle).
 billing order pricing
+# billing/wallet reuses the pricing facade's exported amount-boundary checks
+# (OD-2026-12-23-19 ruling C, 2026-12-27): one implementation, no local copy.
+billing wallet pricing
 
 # --- modules/canvas -------------------------------------------------------
 # constraint 只守约束一条轴：读 node 的声明与 slot 的值模型，不写画布。

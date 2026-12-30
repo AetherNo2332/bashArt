@@ -31,6 +31,8 @@ type locationStore interface {
 	ActivePlatformSnapshot(ctx context.Context) (api.LocationSnapshot, bool, error)
 	UpsertLocation(ctx context.Context, req api.UpsertLocationRequest) (api.StorageLocation, error)
 	ResolveSnapshotByID(ctx context.Context, locationID string) (api.LocationSnapshot, error)
+	ResolveLocationByID(ctx context.Context, locationID string) (api.StorageLocation, error)
+	RecordLocationTest(ctx context.Context, req api.RecordLocationTestRequest) error
 }
 
 // backendResolver maps a resolved snapshot to its live object driver for the
@@ -62,9 +64,9 @@ type Module struct {
 	deps Deps
 }
 
-// New validates the required seams and returns the module. A nil Now falls back
-// to the UTC clock; the resolver, codec and gate may be absent and degrade per
-// the axis fail-closed rules.
+// New validates the required seams and returns the module. Settings, Locations
+// and Now are required and fail closed; the resolver, codec and gate may be
+// absent and degrade per the axis fail-closed rules.
 func New(deps Deps) (*Module, error) {
 	if deps.Settings == nil {
 		return nil, errors.New("assets/oss: Deps.Settings is required")
@@ -73,7 +75,7 @@ func New(deps Deps) (*Module, error) {
 		return nil, errors.New("assets/oss: Deps.Locations is required")
 	}
 	if deps.Now == nil {
-		deps.Now = time.Now().UTC
+		return nil, errors.New("assets/oss: Deps.Now is required")
 	}
 	return &Module{deps: deps}, nil
 }
@@ -82,11 +84,12 @@ func New(deps Deps) (*Module, error) {
 // non-secret revision history. A user who never saved a setting gets an empty
 // view with a nil Config.
 func (m *Module) Current(ctx context.Context, userID string) (api.UserOSSSettingsView, error) {
+	view := api.UserOSSSettingsView{AllowUserS3: m.allowUserS3(ctx)}
 	history, err := m.deps.Settings.ListUserOSSSettings(ctx, userID)
 	if err != nil {
 		return api.UserOSSSettingsView{}, err
 	}
-	view := api.UserOSSSettingsView{History: make([]api.UserOSSVersionMeta, 0, len(history))}
+	view.History = make([]api.UserOSSVersionMeta, 0, len(history))
 	for _, row := range history {
 		view.History = append(view.History, internal.ToMeta(row))
 	}
@@ -98,9 +101,32 @@ func (m *Module) Current(ctx context.Context, userID string) (api.UserOSSSetting
 	if snapErr != nil && !errors.Is(snapErr, api.ErrNotFound) {
 		return api.UserOSSSettingsView{}, snapErr
 	}
-	cfg := internal.ToConfig(latest, snap)
+	var loc api.StorageLocation
+	if latest.LocationID != "" {
+		resolved, locErr := m.deps.Locations.ResolveLocationByID(ctx, latest.LocationID)
+		if locErr != nil && !errors.Is(locErr, api.ErrNotFound) {
+			return api.UserOSSSettingsView{}, locErr
+		}
+		loc = resolved
+	}
+	cfg := internal.ToConfig(latest, snap, loc)
 	view.Config = &cfg
 	return view, nil
+}
+
+// allowUserS3 reports whether the platform permits a user-owned S3 placement on
+// the read axis. A nil lookup, a lookup error and a closed gate all project
+// closed (false): the read projection never releases the S3 option on an
+// uncertain read. The write route keeps its own error-surfacing semantics.
+func (m *Module) allowUserS3(ctx context.Context) bool {
+	if m.deps.AllowUserS3 == nil {
+		return false
+	}
+	allowed, err := m.deps.AllowUserS3(ctx)
+	if err != nil {
+		return false
+	}
+	return allowed
 }
 
 // Save appends one revision. A blank credential pair preserves the sealed
@@ -160,7 +186,7 @@ func (m *Module) Save(ctx context.Context, userID string, req api.SaveUserOSSReq
 		OwnerID:        userID,
 		Provider:       req.Provider,
 		LocationDigest: digest,
-		ValueJSON:      string(valueDoc),
+		ValueJSON:      json.RawMessage(valueDoc),
 		Bucket:         req.Bucket,
 		Endpoint:       req.Endpoint,
 		PublicBaseURL:  req.PublicBaseURL,
@@ -189,7 +215,7 @@ func (m *Module) Save(ctx context.Context, userID string, req api.SaveUserOSSReq
 		Endpoint:      req.Endpoint,
 		PublicBaseURL: req.PublicBaseURL,
 	}
-	return internal.ToConfig(setting, snap), nil
+	return internal.ToConfig(setting, snap, api.StorageLocation{}), nil
 }
 
 // TestConnection exercises the saved configuration over a write → read-back →
@@ -216,11 +242,11 @@ func (m *Module) TestConnection(ctx context.Context, userID string) (api.UserOSS
 	}
 	const probeSample = "bashart-oss-probe"
 	probeKey := "probe/user-oss/" + setting.ID
-	ok, _, _, err := backend.Objects.Verify(ctx, probeKey, []byte(probeSample))
+	ok, digest, _, err := backend.Objects.Verify(ctx, probeKey, []byte(probeSample))
 	if err != nil {
 		return api.UserOSSTestResult{}, err
 	}
-	result := api.UserOSSTestResult{TestedAt: m.deps.Now()}
+	result := api.UserOSSTestResult{TestedAt: m.deps.Now(), Digest: digest}
 	if !ok {
 		result.OK = false
 		result.Reason = api.StorageProbeReadBackMismatch
@@ -228,6 +254,15 @@ func (m *Module) TestConnection(ctx context.Context, userID string) (api.UserOSS
 	}
 	result.OK = true
 	result.Reason = api.StorageProbeOK
+	// Record the verdict only on a successful round-trip; a failed or skipped
+	// probe leaves any previously stored digest/instant on the row untouched.
+	if err := m.deps.Locations.RecordLocationTest(ctx, api.RecordLocationTestRequest{
+		LocationID:   setting.LocationID,
+		TestedDigest: digest,
+		TestedAt:     result.TestedAt,
+	}); err != nil {
+		return api.UserOSSTestResult{}, err
+	}
 	return result, nil
 }
 

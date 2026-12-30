@@ -577,9 +577,12 @@ func TestMaintenanceRuntime_JobTimeoutCancelsJob(t *testing.T) {
 	}
 }
 
-// TestMaintenanceRuntime_JobSchedule pins the ten-job table: every job has its
-// own interval, timeout, lease key/TTL and backoff base, including the durable
-// payment-notification retry sweep and the storage migration drain sweep.
+// TestMaintenanceRuntime_JobSchedule pins the per-job schedule table: every
+// registered job carries its own interval, timeout, lease key/TTL and backoff
+// base, including the durable payment-notification retry sweep and the storage
+// migration drain sweep. The assertion compares each job's schedule fields
+// against the entries in the want map below; the count of registered sweeps is
+// a data fact covered by TestMaintenance_JobTableMatchesRegisteredSweepNames.
 func TestMaintenanceRuntime_JobSchedule(t *testing.T) {
 	deps := MaintenanceDeps{
 		Now:      time.Now,
@@ -591,17 +594,18 @@ func TestMaintenanceRuntime_JobSchedule(t *testing.T) {
 		interval, timeout, ttl, base time.Duration
 		key                          string
 	}{
-		"mail_sweep":             {time.Hour, 5 * time.Minute, 6 * time.Minute, 10 * time.Second, "bashart:maintenance:mail_sweep"},
-		"assets_retry_deletions": {15 * time.Second, 30 * time.Second, time.Minute, 5 * time.Second, "bashart:maintenance:assets_retry_deletions"},
-		"assets_reclaim_trash":   {time.Hour, 5 * time.Minute, 6 * time.Minute, 30 * time.Second, "bashart:maintenance:assets_reclaim_trash"},
-		"assets_drain_offloads":  {30 * time.Second, time.Minute, 2 * time.Minute, 10 * time.Second, "bashart:maintenance:assets_drain_offloads"},
-		"assets_drain_migrations": {30 * time.Second, time.Minute, 2 * time.Minute, 10 * time.Second, "bashart:maintenance:assets_drain_migrations"},
-		"assets_backfill_probe":  {6 * time.Hour, 10 * time.Minute, 15 * time.Minute, 30 * time.Second, "bashart:maintenance:assets_backfill_probe"},
-		"billing_patrol":         {15 * time.Minute, 2 * time.Minute, 3 * time.Minute, 10 * time.Second, "bashart:maintenance:billing_patrol"},
-		"billing_auto_refund":    {time.Minute, 2 * time.Minute, 3 * time.Minute, 10 * time.Second, "bashart:maintenance:billing_auto_refund"},
-		"billing_close_expired":  {time.Minute, time.Minute, 2 * time.Minute, 10 * time.Second, "bashart:maintenance:billing_close_expired"},
-		"billing_reconcile":      {time.Hour, 5 * time.Minute, 6 * time.Minute, time.Minute, "bashart:maintenance:billing_reconcile"},
-		"billing_notify_retry":   {15 * time.Second, 30 * time.Second, time.Minute, 5 * time.Second, "bashart:maintenance:billing_notify_retry"},
+		"mail_sweep":                  {time.Hour, 5 * time.Minute, 6 * time.Minute, 10 * time.Second, "bashart:maintenance:mail_sweep"},
+		"assets_retry_deletions":      {15 * time.Second, 30 * time.Second, time.Minute, 5 * time.Second, "bashart:maintenance:assets_retry_deletions"},
+		"assets_reclaim_trash":        {time.Hour, 5 * time.Minute, 6 * time.Minute, 30 * time.Second, "bashart:maintenance:assets_reclaim_trash"},
+		"assets_reclaim_unreferenced": {time.Hour, 5 * time.Minute, 6 * time.Minute, 30 * time.Second, "bashart:maintenance:assets_reclaim_unreferenced"},
+		"assets_drain_offloads":       {30 * time.Second, time.Minute, 2 * time.Minute, 10 * time.Second, "bashart:maintenance:assets_drain_offloads"},
+		"assets_drain_migrations":     {30 * time.Second, time.Minute, 2 * time.Minute, 10 * time.Second, "bashart:maintenance:assets_drain_migrations"},
+		"assets_backfill_probe":       {6 * time.Hour, 10 * time.Minute, 15 * time.Minute, 30 * time.Second, "bashart:maintenance:assets_backfill_probe"},
+		"billing_patrol":              {15 * time.Minute, 2 * time.Minute, 3 * time.Minute, 10 * time.Second, "bashart:maintenance:billing_patrol"},
+		"billing_auto_refund":         {time.Minute, 2 * time.Minute, 3 * time.Minute, 10 * time.Second, "bashart:maintenance:billing_auto_refund"},
+		"billing_close_expired":       {time.Minute, time.Minute, 2 * time.Minute, 10 * time.Second, "bashart:maintenance:billing_close_expired"},
+		"billing_reconcile":           {time.Hour, 5 * time.Minute, 6 * time.Minute, time.Minute, "bashart:maintenance:billing_reconcile"},
+		"billing_notify_retry":        {15 * time.Second, 30 * time.Second, time.Minute, 5 * time.Second, "bashart:maintenance:billing_notify_retry"},
 	}
 	if len(jobs) != len(want) {
 		t.Fatalf("job count = %d, want %d", len(jobs), len(want))

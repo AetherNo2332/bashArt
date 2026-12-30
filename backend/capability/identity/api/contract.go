@@ -33,4 +33,5 @@
 //	admindirectory.go      administrator user directory axis
 //	outbound.go            egress request axis
 //	profile.go             self-service profile axis
+//	avatar.go              avatar preset and upload mode axis
 package api

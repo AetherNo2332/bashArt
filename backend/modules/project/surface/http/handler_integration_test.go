@@ -15,8 +15,10 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	assetsapi "bashart/backend/capability/assets/api"
 	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
+	canvasapi "bashart/backend/modules/canvas/api"
 	project "bashart/backend/modules/project"
 	"bashart/backend/modules/project/api"
 	projstore "bashart/backend/modules/project/store"
@@ -26,25 +28,40 @@ import (
 // realHTTPFixture wires the real project Module + SQLite store behind the real
 // HTTP handler. Only the externally owned capability ports are test doubles.
 type realHTTPFixture struct {
-	t       *testing.T
-	mod     *project.Module
-	handler *projecthttp.Handler
-	refs    *httpFakeReferences
-	access  *httpFakeAccess
-	audit   *httpFakeAudit
-	assets  *httpFakeAssets
-	occ     *httpFakeOccupancy
-	now     time.Time
-	seq     int
+	t        *testing.T
+	mod      *project.Module
+	handler  *projecthttp.Handler
+	refs     *httpFakeReferences
+	access   *httpFakeAccess
+	audit    *httpFakeAudit
+	assets   *httpFakeAssets
+	canvases *httpFakeCanvases
+	occ      *httpFakeOccupancy
+	now      time.Time
+	seq      int
 }
 
 type httpFakeAssets struct{}
 
-func (*httpFakeAssets) Pin(_ context.Context, ownerUserID, assetID string, version int32) (api.AssetVersion, error) {
+func (*httpFakeAssets) Pin(_ context.Context, ownerUserID, assetID string, version int32) (assetsapi.AssetVersion, error) {
 	if ownerUserID != "user-a" || assetID != "asset-1" || version != 2 {
-		return api.AssetVersion{}, errors.New("asset version not found")
+		return assetsapi.AssetVersion{}, errors.New("asset version not found")
 	}
-	return api.AssetVersion{ID: "ver-2", AssetID: "asset-1", Version: 2, ResourceID: "res-1"}, nil
+	return assetsapi.AssetVersion{ID: "ver-2", AssetID: "asset-1", Version: 2, ResourceID: "res-1"}, nil
+}
+
+type httpFakeCanvases struct {
+	summaries map[string]canvasapi.CanvasSummary
+}
+
+func (f *httpFakeCanvases) SummariesByIDs(_ context.Context, _ string, ids []string) ([]canvasapi.CanvasSummary, error) {
+	out := []canvasapi.CanvasSummary{}
+	for _, id := range ids {
+		if summary, ok := f.summaries[id]; ok {
+			out = append(out, summary)
+		}
+	}
+	return out, nil
 }
 
 type httpFakeReferences struct{ refs map[string]api.AssetReference }
@@ -110,10 +127,14 @@ func newRealHTTPFixture(t *testing.T) *realHTTPFixture {
 		t.Fatalf("new store: %v", err)
 	}
 	f := &realHTTPFixture{t: t, refs: &httpFakeReferences{refs: map[string]api.AssetReference{}},
-		access: &httpFakeAccess{allow: true}, audit: &httpFakeAudit{}, assets: &httpFakeAssets{}, occ: &httpFakeOccupancy{},
+		access: &httpFakeAccess{allow: true}, audit: &httpFakeAudit{}, assets: &httpFakeAssets{},
+		canvases: &httpFakeCanvases{summaries: map[string]canvasapi.CanvasSummary{
+			"canvas-1": {ID: "canvas-1", Title: "首幅画布"},
+		}},
+		occ: &httpFakeOccupancy{},
 		now: time.Date(2026, 12, 17, 14, 0, 0, 0, time.UTC)}
 	mod, err := project.New(api.Deps{
-		Store: st, Assets: f.assets, References: f.refs, Occupancy: f.occ, Access: f.access, Audit: f.audit,
+		Store: st, Assets: f.assets, References: f.refs, Canvases: f.canvases, Occupancy: f.occ, Access: f.access, Audit: f.audit,
 		Now: func() time.Time { return f.now },
 		NewID: func() (string, error) {
 			f.seq++
@@ -199,11 +220,8 @@ func TestHandler_RealProjectFlow(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("detail status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if strings.Contains(rec.Body.String(), "canvas") {
-		t.Fatalf("detail fabricated canvas relation: %s", rec.Body.String())
-	}
 	detail := decodeBody[api.ProjectDetail](t, rec)
-	if detail.Project.ID != pid || len(detail.Folders) != 0 || len(detail.AssetLinks) != 0 {
+	if detail.Project.ID != pid || len(detail.Folders) != 0 || len(detail.AssetLinks) != 0 || len(detail.Canvases) != 0 {
 		t.Fatalf("detail=%+v", detail)
 	}
 
@@ -323,5 +341,76 @@ func TestHandler_RealProjectFlow(t *testing.T) {
 	}
 	if rec := f.do(http.MethodGet, "/api/projects/"+pid, ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("get deleted status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestHandler_CanvasBindUnlinkFlow exercises the project-owned canvas binding
+// over the real module + store + HTTP surface: bind, list, detail, duplicate
+// conflict, missing canvas 404, unbind, and archive refusing a bind.
+func TestHandler_CanvasBindUnlinkFlow(t *testing.T) {
+	f := newRealHTTPFixture(t)
+
+	rec := f.do(http.MethodPost, "/api/projects", `{"name":"画布绑定","idempotency_key":"canvas-flow-1"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	pid := decodeBody[api.CreateProjectResult](t, rec).Project.ID
+
+	// Bind a known canvas through the catalog port.
+	rec = f.do(http.MethodPost, "/api/projects/"+pid+"/canvases", `{"canvas_id":"canvas-1"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("bind status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	bound := decodeBody[struct {
+		Link api.CanvasLink `json:"canvas_link"`
+	}](t, rec).Link
+	if bound.CanvasID != "canvas-1" || bound.ProjectID != pid {
+		t.Fatalf("bound=%+v", bound)
+	}
+
+	// List and detail surface the live summary.
+	rec = f.do(http.MethodGet, "/api/projects/"+pid+"/canvases", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	listed := decodeBody[struct {
+		Canvases []api.CanvasSummary `json:"canvases"`
+	}](t, rec).Canvases
+	if len(listed) != 1 || listed[0].ID != "canvas-1" || listed[0].Title != "首幅画布" {
+		t.Fatalf("listed=%+v", listed)
+	}
+	rec = f.do(http.MethodGet, "/api/projects/"+pid, "")
+	detail := decodeBody[api.ProjectDetail](t, rec)
+	if len(detail.Canvases) != 1 || detail.Canvases[0].ID != "canvas-1" {
+		t.Fatalf("detail canvases=%+v", detail.Canvases)
+	}
+
+	// Re-binding the same canvas is a conflict.
+	if rec := f.do(http.MethodPost, "/api/projects/"+pid+"/canvases", `{"canvas_id":"canvas-1"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("rebind status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	// A canvas the catalog does not resolve is a 404.
+	if rec := f.do(http.MethodPost, "/api/projects/"+pid+"/canvases", `{"canvas_id":"canvas-ghost"}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing canvas status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Unbind, then list/detail are empty.
+	rec = f.do(http.MethodDelete, "/api/projects/"+pid+"/canvases/canvas-1", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unbind status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = f.do(http.MethodGet, "/api/projects/"+pid+"/canvases", "")
+	if rec.Code != http.StatusOK || len(decodeBody[struct {
+		Canvases []api.CanvasSummary `json:"canvases"`
+	}](t, rec).Canvases) != 0 {
+		t.Fatalf("list after unbind=%s", rec.Body.String())
+	}
+
+	// Archive refuses a new bind.
+	if rec := f.do(http.MethodPost, "/api/projects/"+pid+"/archive", ""); rec.Code != http.StatusOK {
+		t.Fatalf("archive status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := f.do(http.MethodPost, "/api/projects/"+pid+"/canvases", `{"canvas_id":"canvas-1"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("bind after archive status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }

@@ -44,6 +44,7 @@ function toAnnouncementItem(item: AnnouncementFeedItemDTO): AnnouncementItem {
     level: item.level,
     pinned: item.pinned === true,
     readAt: typeof item.read_at === 'string' && item.read_at.length > 0 ? item.read_at : null,
+    publishedAt: item.published_at,
   }
 }
 
@@ -51,8 +52,18 @@ function toBannerItem(banner: BannerDTO): AnnouncementBannerItem {
   return {
     id: banner.id,
     title: banner.title,
+    titleRuns: banner.title_runs.map((run) => ({
+      text: run.text,
+      font_size: run.font_size,
+      font_weight: run.font_weight,
+      font_family: run.font_family,
+      color: run.color,
+    })),
     link: typeof banner.link === 'string' ? banner.link : '',
     noticeType: banner.notice_type,
+    sortOrder: banner.sort_order,
+    startsAt: banner.starts_at ?? null,
+    endsAt: banner.ends_at ?? null,
   }
 }
 

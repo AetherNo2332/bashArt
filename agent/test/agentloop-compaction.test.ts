@@ -163,12 +163,12 @@ test("Pi provider compaction keeps legacy deterministic compaction_id and throug
   const base = await mkdtemp(join(tmpdir(), "bashart-loop-pi-compact-"));
   const compactions: Array<{ id: string; reason: string; checkpoint: Record<string, unknown> }> = [];
   const bridge = {
-    async events() {
+    async events(_lease: Lease, events: Array<{ event_id: string }>) {
       return {
         type: "events.result" as const,
         protocol: PROTOCOL,
-        accepted: 0,
-        latest_seq: 4,
+        accepted: events.length,
+        latest_seq: 4 + events.length,
       };
     },
     async compaction(

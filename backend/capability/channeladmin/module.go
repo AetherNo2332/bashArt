@@ -1,8 +1,10 @@
 package channeladmin
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -11,23 +13,30 @@ import (
 	"bashart/backend/capability/channeladmin/calllog"
 	"bashart/backend/capability/channeladmin/channels"
 	"bashart/backend/capability/channeladmin/pricingtier"
+	"bashart/backend/capability/channeladmin/protocol"
 	"bashart/backend/capability/channeladmin/transfer"
 )
 
 // Module is the channeladmin aggregate. All mutable facts live behind the
 // injected Store; the URL policy and pure rule objects are immutable.
 type Module struct {
-	store    api.Store
-	audit    api.Audit
-	now      func() time.Time
-	newID    func() (string, error)
-	fetch    api.UpstreamFetcher
-	probe    api.UpstreamProbe
-	media    api.CallLogMediaSource
-	channels *channels.T
-	pricing  *pricingtier.T
-	logs     *calllog.T
-	transfer *transfer.T
+	store         api.Store
+	audit         api.Audit
+	now           func() time.Time
+	newID         func() (string, error)
+	fetch         api.UpstreamFetcher
+	probe         api.UpstreamProbe
+	media         api.CallLogMediaSource
+	billingOrders api.BillingOrderReader
+	taskFacts     api.TaskFactsReader
+	userNames     api.CallLogUserNameReader
+	modelNames    api.CallLogModelNameReader
+	mediaRecovery api.CallLogMediaRecoveryAdmin
+	channels      *channels.T
+	pricing       *pricingtier.T
+	logs          *calllog.T
+	transfer      *transfer.T
+	protocol      *protocol.T
 }
 
 // New is the only constructor of capability/channeladmin.
@@ -51,8 +60,16 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
+	proto, err := protocol.New(protocol.Deps{IDs: deps.AllowedProtocols})
+	if err != nil {
+		return nil, err
+	}
 	return &Module{store: deps.Store, audit: deps.Audit, now: deps.Now, newID: deps.NewID,
-		fetch: deps.Fetch, probe: deps.Probe, media: deps.Media, channels: ch, pricing: pr, logs: cl, transfer: tr}, nil
+		fetch: deps.Fetch, probe: deps.Probe, media: deps.Media,
+		billingOrders: deps.BillingOrders, taskFacts: deps.TaskFacts, userNames: deps.UserNames,
+		modelNames:    deps.ModelNames,
+		mediaRecovery: deps.MediaRecovery,
+		channels:      ch, pricing: pr, logs: cl, transfer: tr, protocol: proto}, nil
 }
 
 func (m *Module) stamp() time.Time {
@@ -99,15 +116,6 @@ func (m *Module) CreateChannel(ctx context.Context, actor string, channel api.Ch
 	}
 	now := m.stamp()
 	channel.CreatedAt, channel.UpdatedAt = now, now
-	if channel.ModelsJSON == "" {
-		channel.ModelsJSON = "[]"
-	}
-	if channel.RetiredModelsJSON == "" {
-		channel.RetiredModelsJSON = "[]"
-	}
-	if channel.HeadersJSON == "" {
-		channel.HeadersJSON = "{}"
-	}
 	created, err := m.store.CreateChannel(ctx, channel)
 	if err != nil {
 		return api.Channel{}, err
@@ -193,43 +201,91 @@ func (m *Module) UpdateConcurrencyLimit(ctx context.Context, actor, id string, l
 	return updated, nil
 }
 
-// SaveChannelModel inserts or updates one model row for a system channel.
-func (m *Module) SaveChannelModel(ctx context.Context, actor string, model api.ChannelModel) (api.ChannelModel, error) {
+// SaveChannelModel inserts or updates one model row for a system channel. The
+// price/capability versions are server-managed: a price-related change bumps
+// price_version, a capability_config change bumps capability_version for the
+// text/image/video capabilities, and other edits leave the versions untouched.
+func (m *Module) SaveChannelModel(ctx context.Context, actor string, write api.ChannelModelWrite) (api.ChannelModel, error) {
 	if strings.TrimSpace(actor) == "" {
 		return api.ChannelModel{}, fmt.Errorf("%w: actor is required", api.ErrInvalidModel)
 	}
-	if strings.TrimSpace(model.ChannelID) == "" || strings.TrimSpace(model.ModelKey) == "" || strings.TrimSpace(model.Capability) == "" || strings.TrimSpace(model.Protocol) == "" {
+	if strings.TrimSpace(write.ChannelID) == "" || strings.TrimSpace(write.ModelKey) == "" || strings.TrimSpace(write.Capability) == "" || strings.TrimSpace(write.Protocol) == "" {
 		return api.ChannelModel{}, fmt.Errorf("%w: channel_id, model_key, capability and protocol are required", api.ErrInvalidModel)
 	}
-	channel, err := m.store.Channel(ctx, model.ChannelID)
+	channel, err := m.store.Channel(ctx, write.ChannelID)
 	if err != nil {
 		return api.ChannelModel{}, err
 	}
 	if channel.Scope != api.ScopeSystem {
 		return api.ChannelModel{}, api.ErrScopeForbidden
 	}
-	if model.UnitPriceMicrocredits < 0 || model.InputTokenPriceMicrocredits < 0 || model.OutputTokenPriceMicrocredits < 0 ||
-		model.CachedTokenPriceMicrocredits < 0 || model.CacheWriteTokenPriceMicrocredits < 0 {
+	if write.UnitPriceMicrocredits < 0 || write.InputTokenPriceMicrocredits < 0 || write.OutputTokenPriceMicrocredits < 0 ||
+		write.CachedTokenPriceMicrocredits < 0 || write.CacheWriteTokenPriceMicrocredits < 0 {
 		return api.ChannelModel{}, fmt.Errorf("%w: prices must be non-negative", api.ErrInvalidModel)
 	}
-	if strings.TrimSpace(model.ID) == "" {
-		id, err := m.newID()
-		if err != nil {
-			return api.ChannelModel{}, err
+	currency, err := normalizePriceCurrency(write.PriceCurrency)
+	if err != nil {
+		return api.ChannelModel{}, err
+	}
+
+	model := api.ChannelModel{
+		ChannelID:                        write.ChannelID,
+		ModelKey:                         write.ModelKey,
+		ProviderModelKey:                 write.ProviderModelKey,
+		DisplayName:                      write.DisplayName,
+		ChannelLabel:                     write.ChannelLabel,
+		Tags:                             write.Tags,
+		Description:                      write.Description,
+		SortOrder:                        write.SortOrder,
+		Icon:                             write.Icon,
+		Capability:                       write.Capability,
+		Protocol:                         write.Protocol,
+		BillingMode:                      write.BillingMode,
+		UnitPriceMicrocredits:            write.UnitPriceMicrocredits,
+		InputTokenPriceMicrocredits:      write.InputTokenPriceMicrocredits,
+		OutputTokenPriceMicrocredits:     write.OutputTokenPriceMicrocredits,
+		CachedTokenPriceMicrocredits:     write.CachedTokenPriceMicrocredits,
+		CacheWriteTokenPriceMicrocredits: write.CacheWriteTokenPriceMicrocredits,
+		PriceConfigured:                  write.PriceConfigured,
+		Enabled:                          write.Enabled,
+		PriceCurrency:                    currency,
+		CapabilityConfig:                 write.CapabilityConfig,
+		CatalogModelKey:                  write.CatalogModelKey,
+		ReferenceVideoBilling:             write.ReferenceVideoBilling,
+	}
+
+	existing, lookupErr := m.store.ChannelModel(ctx, write.ChannelID, write.ModelKey)
+	now := m.stamp()
+	switch {
+	case lookupErr == nil:
+		model.ID = existing.ID
+		model.CreatedAt = existing.CreatedAt
+		model.Revision = existing.Revision + 1
+		model.PriceVersion = existing.PriceVersion
+		if priceChanged(existing, model) {
+			model.PriceVersion = existing.PriceVersion + 1
+		}
+		model.CapabilityVersion = existing.CapabilityVersion
+		if isConfigCapability(model.Capability) {
+			if !bytes.Equal(normalizeRawMessage(existing.CapabilityConfig), normalizeRawMessage(model.CapabilityConfig)) {
+				model.CapabilityVersion = existing.CapabilityVersion + 1
+			}
+		} else {
+			model.CapabilityVersion = 0
+		}
+	case errors.Is(lookupErr, api.ErrNotFound):
+		id, idErr := m.newID()
+		if idErr != nil {
+			return api.ChannelModel{}, idErr
 		}
 		model.ID = id
+		model.PriceVersion = 1
+		model.CapabilityVersion = 0
+		model.CreatedAt, model.UpdatedAt = now, now
+	default:
+		return api.ChannelModel{}, lookupErr
 	}
-	now := m.stamp()
-	model.CreatedAt, model.UpdatedAt = now, now
-	if model.PriceCurrency == "" {
-		model.PriceCurrency = "credits"
-	}
-	if model.CapabilityConfigJSON == "" {
-		model.CapabilityConfigJSON = "{}"
-	}
-	if model.TagsJSON == "" {
-		model.TagsJSON = "[]"
-	}
+
 	saved, err := m.store.SaveChannelModel(ctx, model)
 	if err != nil {
 		return api.ChannelModel{}, err
@@ -238,6 +294,54 @@ func (m *Module) SaveChannelModel(ctx context.Context, actor string, model api.C
 		return api.ChannelModel{}, err
 	}
 	return saved, nil
+}
+
+// normalizePriceCurrency trims and validates the price currency. An empty
+// value defaults to credits; the closed legal set is credits / USD / CNY.
+func normalizePriceCurrency(raw string) (string, error) {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "", "CREDITS":
+		return api.PriceCurrencyCredits, nil
+	case api.PriceCurrencyUSD:
+		return api.PriceCurrencyUSD, nil
+	case api.PriceCurrencyCNY:
+		return api.PriceCurrencyCNY, nil
+	default:
+		return "", fmt.Errorf("%w: invalid price currency %q", api.ErrInvalidModel, raw)
+	}
+}
+
+// priceChanged reports whether the update touches any price leg, billing mode,
+// price-configured flag or currency, which is what bumps price_version.
+func priceChanged(existing, next api.ChannelModel) bool {
+	return existing.UnitPriceMicrocredits != next.UnitPriceMicrocredits ||
+		existing.InputTokenPriceMicrocredits != next.InputTokenPriceMicrocredits ||
+		existing.OutputTokenPriceMicrocredits != next.OutputTokenPriceMicrocredits ||
+		existing.CachedTokenPriceMicrocredits != next.CachedTokenPriceMicrocredits ||
+		existing.CacheWriteTokenPriceMicrocredits != next.CacheWriteTokenPriceMicrocredits ||
+		existing.BillingMode != next.BillingMode ||
+		existing.PriceConfigured != next.PriceConfigured ||
+		existing.PriceCurrency != next.PriceCurrency
+}
+
+// isConfigCapability reports whether the capability carries a validated
+// capability_config (text / image / video); other capabilities keep the
+// capability version at zero.
+func isConfigCapability(capability string) bool {
+	switch capability {
+	case "text", "image", "video":
+		return true
+	}
+	return false
+}
+
+// normalizeRawMessage makes an empty/absent capability config comparable: nil
+// and an empty JSON document are treated as equal.
+func normalizeRawMessage(raw json.RawMessage) []byte {
+	if len(raw) == 0 {
+		return nil
+	}
+	return bytes.TrimSpace(raw)
 }
 
 // DeleteChannelModel soft-deletes a channel model.
@@ -370,7 +474,7 @@ func (m *Module) ImportUpstreamModels(ctx context.Context, actor, channelID stri
 		model := api.ChannelModel{
 			ID: id, ChannelID: channelID, ModelKey: candidate.ModelKey,
 			DisplayName: candidate.DisplayName, Capability: capability, Protocol: protocol,
-			Enabled: true, PriceCurrency: "credits", CapabilityConfigJSON: "{}", TagsJSON: "[]",
+			Enabled: true, PriceCurrency: "credits",
 			CreatedAt: now, UpdatedAt: now,
 		}
 		stored, err := m.store.SaveChannelModel(ctx, model)
@@ -442,11 +546,7 @@ func (m *Module) SavePriceTier(ctx context.Context, actor string, tier api.Price
 		return api.PriceTier{}, err
 	}
 	tier.SelectorKey = key
-	encoded, marshalErr := json.Marshal(selector)
-	if marshalErr != nil {
-		return api.PriceTier{}, fmt.Errorf("%w: %v", api.ErrInvalidPriceTier, marshalErr)
-	}
-	tier.SelectorJSON = string(encoded)
+	tier.Selector = selector
 	if err := m.pricing.Validate(tier); err != nil {
 		return api.PriceTier{}, err
 	}
@@ -459,9 +559,6 @@ func (m *Module) SavePriceTier(ctx context.Context, actor string, tier api.Price
 	}
 	now := m.stamp()
 	tier.CreatedAt, tier.UpdatedAt = now, now
-	if tier.TokenPriceRulesJSON == "" {
-		tier.TokenPriceRulesJSON = "{}"
-	}
 	saved, err := m.store.SavePriceTier(ctx, tier)
 	if err != nil {
 		return api.PriceTier{}, err
@@ -486,63 +583,12 @@ func (m *Module) DeletePriceTier(ctx context.Context, actor, id string) error {
 	return m.record(ctx, actor, "price_tier.delete", id, "deleted price tier", nil)
 }
 
-// mergePriceTierSelector decodes SelectorJSON explicitly (including attributes
-// and reference-video seconds), overlays the non-zero top-level columns and
-// rejects unknown/conflicting selector fields instead of silently dropping them.
+// mergePriceTierSelector overlays the non-zero top-level tier columns onto the
+// typed selector and validates selector attributes and seconds. Unknown keys
+// are rejected by the strict JSON decoder at the HTTP boundary; this function
+// only guards the selector shape.
 func mergePriceTierSelector(tier api.PriceTier) (api.PriceTierSelector, error) {
-	selector := api.PriceTierSelector{
-		Resolution: tier.Resolution, VideoSeconds: tier.VideoSeconds,
-		ProviderModelKey: tier.ProviderModelKey, BillingMode: tier.BillingMode,
-		ReferenceVideo: tier.ReferenceVideoUnitPriceMicrocredits > 0 || tier.ReferenceVideoOutputTokenPriceMicrocredits > 0,
-	}
-	raw := strings.TrimSpace(tier.SelectorJSON)
-	if raw != "" && raw != "null" {
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal([]byte(raw), &fields); err != nil || fields == nil {
-			return api.PriceTierSelector{}, fmt.Errorf("%w: selector_json must be a JSON object", api.ErrInvalidPriceTier)
-		}
-		decode := func(dst any, keys ...string) (bool, error) {
-			for _, key := range keys {
-				value, ok := fields[key]
-				if !ok {
-					continue
-				}
-				delete(fields, key)
-				if err := json.Unmarshal(value, dst); err != nil {
-					return false, err
-				}
-				return true, nil
-			}
-			return false, nil
-		}
-		var err error
-		if _, err = decode(&selector.Resolution, "resolution"); err != nil {
-			return api.PriceTierSelector{}, fmt.Errorf("%w: selector resolution: %v", api.ErrInvalidPriceTier, err)
-		}
-		if _, err = decode(&selector.VideoSeconds, "videoSeconds", "video_seconds"); err != nil {
-			return api.PriceTierSelector{}, fmt.Errorf("%w: selector videoSeconds: %v", api.ErrInvalidPriceTier, err)
-		}
-		if _, err = decode(&selector.ProviderModelKey, "providerModelKey", "provider_model_key"); err != nil {
-			return api.PriceTierSelector{}, fmt.Errorf("%w: selector providerModelKey: %v", api.ErrInvalidPriceTier, err)
-		}
-		if _, err = decode(&selector.BillingMode, "billingMode", "billing_mode"); err != nil {
-			return api.PriceTierSelector{}, fmt.Errorf("%w: selector billingMode: %v", api.ErrInvalidPriceTier, err)
-		}
-		if _, err = decode(&selector.ReferenceVideo, "referenceVideo", "reference_video"); err != nil {
-			return api.PriceTierSelector{}, fmt.Errorf("%w: selector referenceVideo: %v", api.ErrInvalidPriceTier, err)
-		}
-		if _, err = decode(&selector.ReferenceSeconds, "referenceSeconds", "reference_seconds"); err != nil {
-			return api.PriceTierSelector{}, fmt.Errorf("%w: selector referenceSeconds: %v", api.ErrInvalidPriceTier, err)
-		}
-		if _, err = decode(&selector.Attributes, "attributes"); err != nil {
-			return api.PriceTierSelector{}, fmt.Errorf("%w: selector attributes: %v", api.ErrInvalidPriceTier, err)
-		}
-		if len(fields) > 0 {
-			for key := range fields {
-				return api.PriceTierSelector{}, fmt.Errorf("%w: unknown selector field %q", api.ErrInvalidPriceTier, key)
-			}
-		}
-	}
+	selector := tier.Selector
 	if strings.TrimSpace(tier.Resolution) != "" {
 		selector.Resolution = tier.Resolution
 	}
@@ -559,7 +605,8 @@ func mergePriceTierSelector(tier api.PriceTier) (api.PriceTierSelector, error) {
 		selector.ReferenceVideo = true
 	}
 	for key, value := range selector.Attributes {
-		if strings.TrimSpace(key) == "" || value == nil {
+		trimmed := bytes.TrimSpace(value)
+		if strings.TrimSpace(key) == "" || len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 			return api.PriceTierSelector{}, fmt.Errorf("%w: selector attribute keys and values are required", api.ErrInvalidPriceTier)
 		}
 	}
@@ -613,7 +660,7 @@ func (m *Module) ChannelModelAccess(ctx context.Context, channelModelID string) 
 	}
 	return api.ChannelModelAccess{
 		ChannelID: channel.ID, ChannelModelEnabled: model.Enabled, ChannelEnabled: channel.Enabled,
-		CapabilityConfigJSON: model.CapabilityConfigJSON,
+		CapabilityConfig: model.CapabilityConfig,
 	}, nil
 }
 
@@ -685,9 +732,20 @@ func (m *Module) Log(ctx context.Context, entry api.ApiCallLog) error {
 	return m.store.InsertCallLog(ctx, sanitized)
 }
 
-// CallLogs returns one filtered page of upstream call logs.
-func (m *Module) CallLogs(ctx context.Context, filter api.CallLogFilter) (api.CallLogPage, error) {
+// CallLogs returns one filtered page of upstream call logs. The shared
+// near-30-day default window and the 366-day upper bound are applied here; the
+// list axis does not project task facts (detail-only).
+func (m *Module) CallLogs(ctx context.Context, filter api.CallLogQuery) (api.CallLogPage, error) {
+	from, to, err := normalizeCallLogWindow(filter.From, filter.To, m.stamp())
+	if err != nil {
+		return api.CallLogPage{}, err
+	}
+	filter.From, filter.To = from, to
 	items, total, err := m.store.CallLogs(ctx, filter)
+	if err != nil {
+		return api.CallLogPage{}, err
+	}
+	items, err = m.projectCallLogs(ctx, items, false)
 	if err != nil {
 		return api.CallLogPage{}, err
 	}
@@ -698,13 +756,22 @@ func (m *Module) CallLogs(ctx context.Context, filter api.CallLogFilter) (api.Ca
 	return api.CallLogPage{Items: items, Total: total, Page: page}, nil
 }
 
-// CallLogByID returns one call log by id. When the media source is wired, the
-// detail read best-effort resolves the attached produced media projection; a
-// locate failure never fails the detail response.
+// CallLogByID returns one call log by id. The detail axis projects the task
+// facts, channel name, user display name, billing snapshot and the desensitized
+// upstream base URL in addition to the produced media. A nil optional port
+// leaves its projection fields empty; a non-nil port error propagates.
 func (m *Module) CallLogByID(ctx context.Context, id string) (api.ApiCallLog, error) {
 	entry, err := m.store.CallLogByID(ctx, id)
 	if err != nil {
 		return entry, err
+	}
+	projected, err := m.projectCallLogs(ctx, []api.ApiCallLog{entry}, true)
+	if err != nil {
+		return api.ApiCallLog{}, err
+	}
+	entry = projected[0]
+	if channel, channelErr := m.store.Channel(ctx, entry.ChannelID); channelErr == nil {
+		entry.UpstreamBaseURL = displayBaseURL(channel.BaseURL)
 	}
 	if m.media != nil {
 		if ref, locateErr := m.media.LocateLogMedia(ctx, entry); locateErr == nil {
@@ -718,55 +785,60 @@ func (m *Module) CallLogByID(ctx context.Context, id string) (api.ApiCallLog, er
 
 // CallLogMedia resolves and reads the produced media for one call log. A nil
 // media source fails closed; owner mismatches and missing resources surface
-// ErrNotFound through the source.
-func (m *Module) CallLogMedia(ctx context.Context, id string) (api.CallLogMedia, error) {
+// ErrNotFound through the source. The metadata is an internal seam; the
+// handler streams the raw bytes directly.
+func (m *Module) CallLogMedia(ctx context.Context, id string) (api.CallLogMediaMeta, []byte, error) {
 	if m.media == nil {
-		return api.CallLogMedia{}, api.ErrOutboundUnavailable
+		return api.CallLogMediaMeta{}, nil, api.ErrOutboundUnavailable
 	}
 	entry, err := m.store.CallLogByID(ctx, id)
 	if err != nil {
-		return api.CallLogMedia{}, err
+		return api.CallLogMediaMeta{}, nil, err
 	}
 	ref, err := m.media.LocateLogMedia(ctx, entry)
 	if err != nil {
-		return api.CallLogMedia{}, err
+		return api.CallLogMediaMeta{}, nil, err
 	}
 	data, err := m.media.ReadLogMedia(ctx, ref)
 	if err != nil {
-		return api.CallLogMedia{}, err
+		return api.CallLogMediaMeta{}, nil, err
 	}
-	return api.CallLogMedia{Kind: ref.Kind, Name: ref.Name, MimeType: ref.MimeType, Data: data}, nil
+	return api.CallLogMediaMeta{Kind: ref.Kind, Name: ref.Name, MimeType: ref.MimeType}, data, nil
 }
 
-// CallLogStats aggregates the filtered call log.
-func (m *Module) CallLogStats(ctx context.Context, filter api.CallLogFilter) (api.CallLogStats, error) {
+// CallLogStats aggregates the filtered call log. The shared near-30-day
+// default window and the 366-day upper bound apply here as well.
+func (m *Module) CallLogStats(ctx context.Context, filter api.CallLogQuery) (api.CallLogStats, error) {
+	from, to, err := normalizeCallLogWindow(filter.From, filter.To, m.stamp())
+	if err != nil {
+		return api.CallLogStats{}, err
+	}
+	filter.From, filter.To = from, to
 	return m.store.CallLogStats(ctx, filter)
 }
 
-// analyticsMaxWindow bounds the analytics time span: a wider window is a
-// caller error (ErrInvalidCallLog, HTTP 400). It is an advisory upper bound on
-// the read window, not a structural split threshold.
-const analyticsMaxWindow = 366 * 24 * time.Hour
-
-// CallLogAnalytics resolves the default time window, validates it and delegates
-// the aggregate read to the analytics store. A store that does not implement
-// the narrow analytics port fails closed with ErrOutboundUnavailable (503).
-func (m *Module) CallLogAnalytics(ctx context.Context, filter api.CallLogFilter) (api.CallLogAnalytics, error) {
+// CallLogAnalytics resolves the shared default time window, validates it and
+// delegates the aggregate read to the analytics store. A store that does not
+// implement the narrow analytics port fails closed with ErrOutboundUnavailable
+// (503).
+func (m *Module) CallLogAnalytics(ctx context.Context, filter api.CallLogQuery) (api.CallLogAnalytics, error) {
 	store, ok := m.store.(api.CallLogAnalyticsStore)
 	if !ok {
 		return api.CallLogAnalytics{}, fmt.Errorf("channeladmin: analytics store is not wired: %w", api.ErrOutboundUnavailable)
 	}
-	now := m.stamp()
-	if filter.To.IsZero() {
-		filter.To = now
+	from, to, err := normalizeCallLogWindow(filter.From, filter.To, m.stamp())
+	if err != nil {
+		return api.CallLogAnalytics{}, err
 	}
-	if filter.From.IsZero() {
-		filter.From = filter.To.Add(-30 * 24 * time.Hour)
+	filter.From, filter.To = from, to
+	out, err := store.CallLogAnalytics(ctx, filter)
+	if err != nil {
+		return api.CallLogAnalytics{}, err
 	}
-	if filter.From.After(filter.To) || filter.To.Sub(filter.From) > analyticsMaxWindow {
-		return api.CallLogAnalytics{}, fmt.Errorf("%w: analytics time window is invalid", api.ErrInvalidCallLog)
+	if err := m.projectAnalyticsUserNames(ctx, out.Users); err != nil {
+		return api.CallLogAnalytics{}, err
 	}
-	return store.CallLogAnalytics(ctx, filter)
+	return out, nil
 }
 
 // ExportChannels builds a credential-free portable envelope for the selected
@@ -890,7 +962,6 @@ func (m *Module) importOneChannel(ctx context.Context, name string, imported api
 		Scope: api.ScopeSystem, Enabled: imported.Enabled, Name: name,
 		SortOrder: imported.SortOrder, BaseURL: imported.BaseURL, APIFormat: imported.APIFormat,
 		ConcurrencyLimit: imported.ConcurrencyLimit, ProxyURL: imported.ProxyURL,
-		ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}",
 		CatalogProviderID: imported.CatalogProviderID,
 	}
 	// Reuse URL/name validation without the secret requirement: the envelope is
@@ -927,14 +998,6 @@ func (m *Module) importOneModel(ctx context.Context, channelID string, imported 
 		return api.ChannelModel{}, err
 	}
 	now := m.stamp()
-	tags := imported.TagsJSON
-	if tags == "" {
-		tags = "[]"
-	}
-	caps := imported.CapabilityConfigJSON
-	if caps == "" {
-		caps = "{}"
-	}
 	currency := imported.PriceCurrency
 	if currency == "" {
 		currency = "credits"
@@ -942,23 +1005,20 @@ func (m *Module) importOneModel(ctx context.Context, channelID string, imported 
 	model := api.ChannelModel{
 		ID: id, ChannelID: channelID, ModelKey: strings.TrimPrefix(strings.TrimSpace(imported.ModelKey), "models/"),
 		ProviderModelKey: imported.ProviderModelKey, DisplayName: imported.DisplayName, ChannelLabel: imported.ChannelLabel,
-		TagsJSON: tags, Description: imported.Description, Icon: imported.Icon, SortOrder: imported.SortOrder,
+		Tags: imported.Tags, Description: imported.Description, Icon: imported.Icon, SortOrder: imported.SortOrder,
 		Capability: imported.Capability, Protocol: imported.Protocol, BillingMode: imported.BillingMode,
 		UnitPriceMicrocredits: imported.UnitPriceMicrocredits, InputTokenPriceMicrocredits: imported.InputTokenPriceMicrocredits,
 		OutputTokenPriceMicrocredits: imported.OutputTokenPriceMicrocredits, CachedTokenPriceMicrocredits: imported.CachedTokenPriceMicrocredits,
 		CacheWriteTokenPriceMicrocredits: imported.CacheWriteTokenPriceMicrocredits,
 		PriceConfigured:                  imported.PriceConfigured, Enabled: imported.Enabled, PriceCurrency: currency,
-		CapabilityConfigJSON: caps, ReferenceVideoBilling: imported.ReferenceVideoBilling,
+		CapabilityConfig: imported.CapabilityConfig, ReferenceVideoBilling: imported.ReferenceVideoBilling,
 		CreatedAt: now, UpdatedAt: now,
 	}
 	return m.store.SaveChannelModel(ctx, model)
 }
 
 func (m *Module) importOneTier(ctx context.Context, channelModelID string, imported api.ChannelTransferTier) error {
-	selector, err := decodeTransferSelector(imported.SelectorJSON)
-	if err != nil {
-		return err
-	}
+	selector := imported.Selector
 	if imported.Resolution != "" {
 		selector.Resolution = imported.Resolution
 	}
@@ -975,10 +1035,6 @@ func (m *Module) importOneTier(ctx context.Context, channelModelID string, impor
 	if err != nil {
 		return err
 	}
-	rules := imported.TokenPriceRulesJSON
-	if rules == "" {
-		rules = "{}"
-	}
 	now := m.stamp()
 	id, err := m.newID()
 	if err != nil {
@@ -986,12 +1042,18 @@ func (m *Module) importOneTier(ctx context.Context, channelModelID string, impor
 	}
 	tier := api.PriceTier{
 		ID: id, ChannelModelID: channelModelID, SelectorKey: key,
-		SelectorJSON: imported.SelectorJSON, Resolution: selector.Resolution, VideoSeconds: selector.VideoSeconds,
+		Selector: selector, Resolution: selector.Resolution, VideoSeconds: selector.VideoSeconds,
 		ProviderModelKey: selector.ProviderModelKey, BillingMode: selector.BillingMode,
 		UnitPriceMicrocredits: imported.UnitPriceMicrocredits, InputTokenPriceMicrocredits: imported.InputTokenPriceMicrocredits,
 		OutputTokenPriceMicrocredits: imported.OutputTokenPriceMicrocredits, CachedTokenPriceMicrocredits: imported.CachedTokenPriceMicrocredits,
-		CacheWriteTokenPriceMicrocredits: imported.CacheWriteTokenPriceMicrocredits,
-		TokenPriceRulesEnabled:           imported.TokenPriceRulesEnabled, TokenPriceRulesJSON: rules,
+		CacheWriteTokenPriceMicrocredits:     imported.CacheWriteTokenPriceMicrocredits,
+		CostUnitPriceMicrocredits:            imported.CostUnitPriceMicrocredits,
+		CostInputTokenPriceMicrocredits:      imported.CostInputTokenPriceMicrocredits,
+		CostOutputTokenPriceMicrocredits:     imported.CostOutputTokenPriceMicrocredits,
+		CostCachedTokenPriceMicrocredits:     imported.CostCachedTokenPriceMicrocredits,
+		CostCacheWriteTokenPriceMicrocredits: imported.CostCacheWriteTokenPriceMicrocredits,
+		CostConfigured:                       imported.CostConfigured,
+		TokenPriceRulesEnabled:               imported.TokenPriceRulesEnabled, TokenPriceRules: imported.TokenPriceRules,
 		ReferenceVideoUnitPriceMicrocredits:        imported.ReferenceVideoUnitPriceMicrocredits,
 		ReferenceVideoOutputTokenPriceMicrocredits: imported.ReferenceVideoOutputTokenPriceMicrocredits,
 		PriceConfigured: imported.PriceConfigured, Enabled: imported.Enabled, PriceVersion: imported.PriceVersion,
@@ -1002,18 +1064,6 @@ func (m *Module) importOneTier(ctx context.Context, channelModelID string, impor
 	}
 	_, err = m.store.SavePriceTier(ctx, tier)
 	return err
-}
-
-func decodeTransferSelector(raw string) (api.PriceTierSelector, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || trimmed == "null" || trimmed == "{}" {
-		return api.PriceTierSelector{}, nil
-	}
-	var selector api.PriceTierSelector
-	if err := json.Unmarshal([]byte(trimmed), &selector); err != nil {
-		return api.PriceTierSelector{}, fmt.Errorf("%w: selector: %v", api.ErrInvalidTransfer, err)
-	}
-	return selector, nil
 }
 
 func exportChannel(channel api.Channel) api.ChannelTransferChannel {
@@ -1027,37 +1077,187 @@ func exportChannel(channel api.Channel) api.ChannelTransferChannel {
 func exportModel(model api.ChannelModel) api.ChannelTransferModel {
 	return api.ChannelTransferModel{
 		ModelKey: model.ModelKey, ProviderModelKey: model.ProviderModelKey, DisplayName: model.DisplayName,
-		ChannelLabel: model.ChannelLabel, TagsJSON: model.TagsJSON, Description: model.Description, Icon: model.Icon,
+		ChannelLabel: model.ChannelLabel, Tags: model.Tags, Description: model.Description, Icon: model.Icon,
 		SortOrder: model.SortOrder, Capability: model.Capability, Protocol: model.Protocol, BillingMode: model.BillingMode,
 		UnitPriceMicrocredits: model.UnitPriceMicrocredits, InputTokenPriceMicrocredits: model.InputTokenPriceMicrocredits,
 		OutputTokenPriceMicrocredits: model.OutputTokenPriceMicrocredits, CachedTokenPriceMicrocredits: model.CachedTokenPriceMicrocredits,
 		CacheWriteTokenPriceMicrocredits: model.CacheWriteTokenPriceMicrocredits,
 		PriceConfigured:                  model.PriceConfigured, Enabled: model.Enabled, PriceCurrency: model.PriceCurrency,
-		CapabilityConfigJSON: model.CapabilityConfigJSON, ReferenceVideoBilling: model.ReferenceVideoBilling,
+		CapabilityConfig: model.CapabilityConfig, ReferenceVideoBilling: model.ReferenceVideoBilling,
 	}
 }
 
 func exportTier(tier api.PriceTier) api.ChannelTransferTier {
 	return api.ChannelTransferTier{
-		SelectorJSON: tier.SelectorJSON, Resolution: tier.Resolution, VideoSeconds: tier.VideoSeconds,
+		Selector: tier.Selector, Resolution: tier.Resolution, VideoSeconds: tier.VideoSeconds,
 		ProviderModelKey: tier.ProviderModelKey, BillingMode: tier.BillingMode,
 		UnitPriceMicrocredits: tier.UnitPriceMicrocredits, InputTokenPriceMicrocredits: tier.InputTokenPriceMicrocredits,
 		OutputTokenPriceMicrocredits: tier.OutputTokenPriceMicrocredits, CachedTokenPriceMicrocredits: tier.CachedTokenPriceMicrocredits,
-		CacheWriteTokenPriceMicrocredits: tier.CacheWriteTokenPriceMicrocredits,
-		TokenPriceRulesEnabled:           tier.TokenPriceRulesEnabled, TokenPriceRulesJSON: tier.TokenPriceRulesJSON,
+		CacheWriteTokenPriceMicrocredits:     tier.CacheWriteTokenPriceMicrocredits,
+		CostUnitPriceMicrocredits:            tier.CostUnitPriceMicrocredits,
+		CostInputTokenPriceMicrocredits:      tier.CostInputTokenPriceMicrocredits,
+		CostOutputTokenPriceMicrocredits:     tier.CostOutputTokenPriceMicrocredits,
+		CostCachedTokenPriceMicrocredits:     tier.CostCachedTokenPriceMicrocredits,
+		CostCacheWriteTokenPriceMicrocredits: tier.CostCacheWriteTokenPriceMicrocredits,
+		CostConfigured:                       tier.CostConfigured,
+		TokenPriceRulesEnabled:               tier.TokenPriceRulesEnabled, TokenPriceRules: tier.TokenPriceRules,
 		ReferenceVideoUnitPriceMicrocredits:        tier.ReferenceVideoUnitPriceMicrocredits,
 		ReferenceVideoOutputTokenPriceMicrocredits: tier.ReferenceVideoOutputTokenPriceMicrocredits,
 		PriceConfigured: tier.PriceConfigured, Enabled: tier.Enabled, PriceVersion: tier.PriceVersion,
 	}
 }
 
+// DuplicateChannel copies one system channel's non-secret configuration, its
+// models and their price tiers in a single transaction. Credentials are never
+// read or copied; the new channel is created with empty API/secret keys.
+func (m *Module) DuplicateChannel(ctx context.Context, actor, id string) (api.Channel, error) {
+	if err := requireActor(actor); err != nil {
+		return api.Channel{}, err
+	}
+	if strings.TrimSpace(id) == "" {
+		return api.Channel{}, fmt.Errorf("%w: id is required", api.ErrInvalidChannel)
+	}
+	source, err := m.store.Channel(ctx, id)
+	if err != nil {
+		return api.Channel{}, err
+	}
+	if source.Scope != api.ScopeSystem {
+		return api.Channel{}, api.ErrScopeForbidden
+	}
+	newID, err := m.newID()
+	if err != nil {
+		return api.Channel{}, err
+	}
+	name := duplicateChannelName(source.Name)
+	created, err := m.store.DuplicateChannel(ctx, id, newID, name, m.stamp(), m.newID)
+	if err != nil {
+		return api.Channel{}, err
+	}
+	if err := m.record(ctx, actor, "channel.duplicate", created.ID, "duplicated system channel",
+		map[string]string{"source_channel_id": id, "name": name}); err != nil {
+		return api.Channel{}, err
+	}
+	return created, nil
+}
+
+// duplicateChannelName derives a short, unique-by-convention display name
+// without exceeding the channel name length limit.
+func duplicateChannelName(source string) string {
+	const suffix = " (copy)"
+	const maxRunes = 160
+	base := strings.TrimSpace(source)
+	if runes := []rune(base); len(runes)+len(suffix) > maxRunes {
+		base = string(runes[:maxRunes-len(suffix)])
+	}
+	return strings.TrimSpace(base) + suffix
+}
+
+// validateBatchIDs rejects empty or blank ids (400) and conflicting duplicate
+// selections (409) before any store write is attempted.
+func validateBatchIDs(ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("%w: ids are required", api.ErrInvalidModel)
+	}
+	seen := make(map[string]bool, len(ids))
+	out := make([]string, 0, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			return nil, fmt.Errorf("%w: id cannot be empty", api.ErrInvalidModel)
+		}
+		if seen[id] {
+			return nil, fmt.Errorf("%w: duplicate channel model id %q", api.ErrConflict, id)
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out, nil
+}
+
+// BatchDeleteChannelModels soft-deletes the selected models and their tiers in
+// one transaction; a missing id aborts the whole batch.
+func (m *Module) BatchDeleteChannelModels(ctx context.Context, actor string, ids []string) (int, error) {
+	if err := requireActor(actor); err != nil {
+		return 0, err
+	}
+	cleaned, err := validateBatchIDs(ids)
+	if err != nil {
+		return 0, err
+	}
+	updated, err := m.store.BatchDeleteChannelModels(ctx, cleaned, m.stamp())
+	if err != nil {
+		return 0, err
+	}
+	if err := m.record(ctx, actor, "channel_model.batch_delete", "", "deleted channel models",
+		map[string]string{"count": fmt.Sprint(updated)}); err != nil {
+		return 0, err
+	}
+	return updated, nil
+}
+
+// BatchRepriceChannelModels updates only the explicitly supplied non-negative
+// price columns across the selected models in one transaction.
+func (m *Module) BatchRepriceChannelModels(ctx context.Context, actor string, req api.ChannelModelBatchRepriceRequest) (int, error) {
+	if err := requireActor(actor); err != nil {
+		return 0, err
+	}
+	cleaned, err := validateBatchIDs(req.IDs)
+	if err != nil {
+		return 0, err
+	}
+	patch := req.ChannelModelPricePatch
+	if patch.UnitPriceMicrocredits == nil && patch.InputTokenPriceMicrocredits == nil && patch.OutputTokenPriceMicrocredits == nil {
+		return 0, fmt.Errorf("%w: at least one price field is required", api.ErrInvalidModel)
+	}
+	for _, value := range []*int64{patch.UnitPriceMicrocredits, patch.InputTokenPriceMicrocredits, patch.OutputTokenPriceMicrocredits} {
+		if value != nil && *value < 0 {
+			return 0, fmt.Errorf("%w: prices must be non-negative", api.ErrInvalidModel)
+		}
+	}
+	updated, err := m.store.BatchRepriceChannelModels(ctx, cleaned, patch, m.stamp())
+	if err != nil {
+		return 0, err
+	}
+	if err := m.record(ctx, actor, "channel_model.batch_reprice", "", "repriced channel models",
+		map[string]string{"count": fmt.Sprint(updated)}); err != nil {
+		return 0, err
+	}
+	return updated, nil
+}
+
+// BatchUpdateChannelModelProtocol assigns a protocol from the installed
+// protocol registry to every selected model in one transaction.
+func (m *Module) BatchUpdateChannelModelProtocol(ctx context.Context, actor string, req api.ChannelModelBatchProtocolRequest) (int, error) {
+	if err := requireActor(actor); err != nil {
+		return 0, err
+	}
+	cleaned, err := validateBatchIDs(req.IDs)
+	if err != nil {
+		return 0, err
+	}
+	protocolID := strings.TrimSpace(req.Protocol)
+	if protocolID == "" || !m.protocol.IsSupported(protocolID) {
+		return 0, fmt.Errorf("%w: unsupported protocol %q", api.ErrInvalidModel, req.Protocol)
+	}
+	updated, err := m.store.BatchUpdateChannelModelProtocol(ctx, cleaned, protocolID, m.stamp())
+	if err != nil {
+		return 0, err
+	}
+	if err := m.record(ctx, actor, "channel_model.batch_protocol", "", "changed channel model protocol",
+		map[string]string{"count": fmt.Sprint(updated), "protocol": protocolID}); err != nil {
+		return 0, err
+	}
+	return updated, nil
+}
+
 var (
-	_ api.Directory          = (*Module)(nil)
-	_ api.Admin              = (*Module)(nil)
-	_ api.CallLogger         = (*Module)(nil)
-	_ api.CallLogReader      = (*Module)(nil)
-	_ api.CredentialReader   = (*Module)(nil)
-	_ api.AccessReader       = (*Module)(nil)
-	_ api.CallLogMediaReader = (*Module)(nil)
+	_ api.Directory              = (*Module)(nil)
+	_ api.Admin                  = (*Module)(nil)
+	_ api.CallLogger             = (*Module)(nil)
+	_ api.CallLogReader          = (*Module)(nil)
+	_ api.CredentialReader       = (*Module)(nil)
+	_ api.AccessReader           = (*Module)(nil)
+	_ api.CallLogMediaReader     = (*Module)(nil)
 	_ api.CallLogAnalyticsReader = (*Module)(nil)
+	_ api.CallLogRecoveryAdmin   = (*Module)(nil)
 )

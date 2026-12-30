@@ -62,7 +62,7 @@ func TestDisplay_NeverCarriesCredentialsOrHeaders(t *testing.T) {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	dst := g.Display(api.ChannelWrite{
 		ID: "c1", Scope: api.ScopeSystem, Name: "Main", BaseURL: "https://api.example.com",
-		APIKey: "sk-live-secret", SecretKey: "signing-secret", HeadersJSON: `{"Authorization":"Bearer x"}`,
+		APIKey: "sk-live-secret", SecretKey: "signing-secret", Headers: map[string]string{"Authorization": "Bearer x"},
 		CreatedAt: now, UpdatedAt: now,
 	})
 	if dst.ID != "c1" || dst.Scope != api.ScopeSystem || dst.Name != "Main" {

@@ -99,7 +99,7 @@ export function createWorkbenchCapabilityPorts(
     async listModels(kind: WorkbenchKind, signal) {
       const list = await models.listCatalog(signal)
       return list
-        .filter((item) => item.enabled && item.capability === kind)
+        .filter((item) => item.capability === kind)
         .map((item) => ({ id: item.code, label: item.name || item.code, kind }))
     },
     listSpecs: async () => [],

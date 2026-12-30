@@ -13,6 +13,7 @@ import (
 // Body is the payload the grant is bound to: verifying a different body fails.
 // For a control grant (Kind "control_grant") the binding fields below are
 // required, Body must be empty and the lifetime is fixed at 24 hours.
+// seam: identity/grant / 内部授权端口入参（Body []byte），不出 wire
 type GrantRequest struct {
 	Kind   string
 	RunID  string

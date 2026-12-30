@@ -99,7 +99,7 @@ func TestWriteActorIsCheckedBeforeStore(t *testing.T) {
 	}
 }
 
-func TestSavePriceTierMergesSelectorJSONAttributesAndReferenceSeconds(t *testing.T) {
+func TestSavePriceTierMergesSelectorAttributesAndReferenceSeconds(t *testing.T) {
 	memory := contracttest.NewMemory()
 	module, err := New(memory.Deps())
 	if err != nil {
@@ -110,38 +110,104 @@ func TestSavePriceTierMergesSelectorJSONAttributesAndReferenceSeconds(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	model, err := module.SaveChannelModel(ctx, "admin", api.ChannelModel{ChannelID: channel.ID, ModelKey: "video-1", Capability: "video", Protocol: "video.ark", Enabled: true})
+	model, err := module.SaveChannelModel(ctx, "admin", api.ChannelModelWrite{ChannelID: channel.ID, ModelKey: "video-1", Capability: "video", Protocol: "video.ark", Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	tier, err := module.SavePriceTier(ctx, "admin", api.PriceTier{
 		ChannelModelID: model.ID, Resolution: "1080p", VideoSeconds: 8, BillingMode: "unit",
-		SelectorJSON: `{"attributes":{"voice":"nova","lang":"zh"},"reference_seconds":5}`,
-		Enabled:      true, PriceConfigured: true,
+		Selector: api.PriceTierSelector{
+			Attributes:       map[string]json.RawMessage{"voice": json.RawMessage(`"nova"`), "lang": json.RawMessage(`"zh"`)},
+			ReferenceSeconds: 5,
+		},
+		Enabled: true, PriceConfigured: true,
 	})
 	if err != nil {
 		t.Fatalf("save tier: %v", err)
 	}
-	for _, want := range []string{`"attributes":{"lang":"zh","voice":"nova"}`, `"referenceSeconds":5`, `"referenceVideo":true`} {
+	for _, want := range []string{`"attributes":{"lang":"zh","voice":"nova"}`, `"reference_seconds":5`, `"reference_video":true`} {
 		if !strings.Contains(tier.SelectorKey, want) {
-			t.Fatalf("selector key ignored SelectorJSON content: missing %s in %s", want, tier.SelectorKey)
-		}
-		if !strings.Contains(tier.SelectorJSON, want) {
-			t.Fatalf("canonical selector JSON missing %s: %s", want, tier.SelectorJSON)
+			t.Fatalf("selector key ignored selector content: missing %s in %s", want, tier.SelectorKey)
 		}
 	}
 	selected, err := module.MatchPriceTier(ctx, model.ID, api.PriceTierSelector{
 		Resolution: "1080p", VideoSeconds: 8, BillingMode: "unit",
 		ReferenceVideo: true, ReferenceSeconds: 5,
-		Attributes: map[string]any{"voice": "nova", "lang": "zh"},
+		Attributes: map[string]json.RawMessage{"voice": json.RawMessage(`"nova"`), "lang": json.RawMessage(`"zh"`)},
 	})
 	if err != nil || selected.ID != tier.ID {
 		t.Fatalf("matching selector = %+v err=%v", selected, err)
 	}
 	if _, err := module.SavePriceTier(ctx, "admin", api.PriceTier{
-		ChannelModelID: model.ID, SelectorJSON: `{"unknownField":1}`, Enabled: true,
+		ChannelModelID: model.ID, Selector: api.PriceTierSelector{ReferenceSeconds: -1}, Enabled: true,
 	}); !errors.Is(err, api.ErrInvalidPriceTier) {
-		t.Fatalf("unknown selector field = %v", err)
+		t.Fatalf("negative reference seconds = %v", err)
+	}
+}
+
+func TestPriceTierCostRoundtripValidationAndSubsetMatch(t *testing.T) {
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	module, err := New(memory.Deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel, err := module.CreateChannel(ctx, "admin", api.ChannelWrite{Name: "P", BaseURL: "https://api.example.com", APIKey: "k", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := module.SaveChannelModel(ctx, "admin", api.ChannelModelWrite{ChannelID: channel.ID, ModelKey: "v1", Capability: "video", Protocol: "video.ark", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Known-cost tier roundtrips its five legs through SavePriceTier.
+	known, err := module.SavePriceTier(ctx, "admin", api.PriceTier{
+		ChannelModelID: model.ID, Resolution: "1080p",
+		Selector: api.PriceTierSelector{Resolution: "1080p"},
+		Enabled:  true, PriceConfigured: true,
+		CostConfigured: true, CostUnitPriceMicrocredits: 500, CostInputTokenPriceMicrocredits: 11,
+		CostOutputTokenPriceMicrocredits: 22, CostCachedTokenPriceMicrocredits: 33, CostCacheWriteTokenPriceMicrocredits: 44,
+	})
+	if err != nil {
+		t.Fatalf("save known-cost tier: %v", err)
+	}
+	got, err := module.PriceTier(ctx, known.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.CostConfigured || got.CostUnitPriceMicrocredits != 500 || got.CostInputTokenPriceMicrocredits != 11 ||
+		got.CostOutputTokenPriceMicrocredits != 22 || got.CostCachedTokenPriceMicrocredits != 33 ||
+		got.CostCacheWriteTokenPriceMicrocredits != 44 {
+		t.Fatalf("cost roundtrip = %+v", got)
+	}
+
+	// Unknown upstream cost with any nonzero leg is rejected rather than read as free.
+	if _, err := module.SavePriceTier(ctx, "admin", api.PriceTier{
+		ChannelModelID: model.ID, Selector: api.PriceTierSelector{Resolution: "720p"},
+		Enabled: true, CostConfigured: false, CostInputTokenPriceMicrocredits: 1,
+	}); !errors.Is(err, api.ErrInvalidPriceTier) {
+		t.Fatalf("unknown-cost nonzero leg = %v", err)
+	}
+
+	// Subset match: a tier declaring resolution+video_seconds still matches a
+	// request that carries an extra billing_mode field, and beats the less
+	// specific resolution-only tier.
+	specific, err := module.SavePriceTier(ctx, "admin", api.PriceTier{
+		ChannelModelID: model.ID, Selector: api.PriceTierSelector{Resolution: "1080p", VideoSeconds: 8},
+		Resolution: "1080p", VideoSeconds: 8, Enabled: true, PriceVersion: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	matched, err := module.MatchPriceTier(ctx, model.ID, api.PriceTierSelector{Resolution: "1080p", VideoSeconds: 8, BillingMode: "token"})
+	if err != nil || matched.ID != specific.ID {
+		t.Fatalf("subset match = %+v err=%v", matched, err)
+	}
+
+	// Unmatched selector falls through to ErrPriceTierNotFound (no wildcard tier).
+	if _, err := module.MatchPriceTier(ctx, model.ID, api.PriceTierSelector{Resolution: "4k"}); !errors.Is(err, api.ErrPriceTierNotFound) {
+		t.Fatalf("unmatched = %v", err)
 	}
 }
 
@@ -171,9 +237,9 @@ func TestChannelModelAccess_ProjectsLiveSystemEnablement(t *testing.T) {
 		t.Fatal(err)
 	}
 	const fact = `{"video":{"aspect_ratio":{"values":["16:9"]}}}`
-	model, err := module.SaveChannelModel(ctx, "admin", api.ChannelModel{
+	model, err := module.SaveChannelModel(ctx, "admin", api.ChannelModelWrite{
 		ChannelID: channel.ID, ModelKey: "video-1", Capability: "video", Protocol: "video.ark",
-		CapabilityConfigJSON: fact, Enabled: true,
+		CapabilityConfig: json.RawMessage(fact), Enabled: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -182,8 +248,8 @@ func TestChannelModelAccess_ProjectsLiveSystemEnablement(t *testing.T) {
 	if err != nil || access.ChannelID != channel.ID || !access.ChannelEnabled || !access.ChannelModelEnabled {
 		t.Fatalf("access = %+v err=%v", access, err)
 	}
-	if access.CapabilityConfigJSON != fact {
-		t.Fatalf("capability fact = %q, want %q", access.CapabilityConfigJSON, fact)
+	if string(access.CapabilityConfig) != fact {
+		t.Fatalf("capability fact = %q, want %q", access.CapabilityConfig, fact)
 	}
 	if _, err := module.UpdateChannelEnabled(ctx, "admin", channel.ID, false); err != nil {
 		t.Fatal(err)
@@ -191,8 +257,10 @@ func TestChannelModelAccess_ProjectsLiveSystemEnablement(t *testing.T) {
 	if access, err := module.ChannelModelAccess(ctx, model.ID); err != nil || access.ChannelEnabled || !access.ChannelModelEnabled {
 		t.Fatalf("disabled channel access = %+v err=%v", access, err)
 	}
-	model.Enabled = false
-	if _, err := module.SaveChannelModel(ctx, "admin", model); err != nil {
+	if _, err := module.SaveChannelModel(ctx, "admin", api.ChannelModelWrite{
+		ChannelID: model.ChannelID, ModelKey: model.ModelKey, Capability: model.Capability,
+		Protocol: model.Protocol, CapabilityConfig: model.CapabilityConfig, Enabled: false,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if access, err := module.ChannelModelAccess(ctx, model.ID); err != nil || access.ChannelEnabled || access.ChannelModelEnabled {
@@ -231,7 +299,7 @@ func TestChannelModelAccess_ProjectsCapabilityFactWithoutCredentials(t *testing.
 	// Reflection guard: the projection DTO must stay restricted to non-secret
 	// access facts. Fail loudly if a credential-like field is ever added.
 	want := map[string]bool{
-		"ChannelID": true, "ChannelModelEnabled": true, "ChannelEnabled": true, "CapabilityConfigJSON": true,
+		"ChannelID": true, "ChannelModelEnabled": true, "ChannelEnabled": true, "CapabilityConfig": true,
 	}
 	typ := reflect.TypeOf(api.ChannelModelAccess{})
 	if typ.NumField() != len(want) {
@@ -251,8 +319,8 @@ func TestChannelModelAccess_ProjectsCapabilityFactWithoutCredentials(t *testing.
 			}
 		}
 	}
-	if f, ok := typ.FieldByName("CapabilityConfigJSON"); !ok || f.Tag.Get("json") != "capability_config_json,omitempty" {
-		t.Fatalf("CapabilityConfigJSON json tag = %q, want capability_config_json,omitempty", f.Tag.Get("json"))
+	if f, ok := typ.FieldByName("CapabilityConfig"); !ok || f.Tag.Get("json") != "capability_config,omitempty" {
+		t.Fatalf("CapabilityConfig json tag = %q, want capability_config,omitempty", f.Tag.Get("json"))
 	}
 
 	const fact = `{"video":{"aspect_ratio":{"values":["16:9","4:3"]}}}`
@@ -263,14 +331,14 @@ func TestChannelModelAccess_ProjectsCapabilityFactWithoutCredentials(t *testing.
 	}
 	channel, err := module.CreateChannel(ctx, "admin", api.ChannelWrite{
 		Name: "Primary", BaseURL: "https://api.example.com", APIKey: "must-never-leak",
-		SecretKey: "must-never-leak", HeadersJSON: `{"Authorization":"must-never-leak"}`, Enabled: true,
+		SecretKey: "must-never-leak", Headers: map[string]string{"Authorization": "must-never-leak"}, Enabled: true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	model, err := module.SaveChannelModel(ctx, "admin", api.ChannelModel{
+	model, err := module.SaveChannelModel(ctx, "admin", api.ChannelModelWrite{
 		ChannelID: channel.ID, ModelKey: "video-fact", Capability: "video", Protocol: "video.ark",
-		CapabilityConfigJSON: fact, Enabled: true,
+		CapabilityConfig: json.RawMessage(fact), Enabled: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -279,14 +347,14 @@ func TestChannelModelAccess_ProjectsCapabilityFactWithoutCredentials(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if access.CapabilityConfigJSON != fact {
-		t.Fatalf("capability fact = %q, want %q", access.CapabilityConfigJSON, fact)
+	if string(access.CapabilityConfig) != fact {
+		t.Fatalf("capability fact = %q, want %q", access.CapabilityConfig, fact)
 	}
 	raw, err := json.Marshal(access)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, leaked := range []string{"must-never-leak", "api_key", "secret_key", "headers_json", "authorization"} {
+	for _, leaked := range []string{"must-never-leak", "api_key", "secret_key", "headers", "authorization"} {
 		if strings.Contains(string(raw), leaked) {
 			t.Fatalf("access JSON leaks %q: %s", leaked, raw)
 		}
@@ -295,7 +363,7 @@ func TestChannelModelAccess_ProjectsCapabilityFactWithoutCredentials(t *testing.
 	// Fail-closed: a non-system scope is never projected, even with a valid fact.
 	if _, err := memory.SaveChannelModel(ctx, api.ChannelModel{
 		ID: "cm-outside", ChannelID: "outside-channel", ModelKey: "outside", Capability: "video", Protocol: "video.ark",
-		CapabilityConfigJSON: fact, Enabled: true,
+		CapabilityConfig: json.RawMessage(fact), Enabled: true,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +391,8 @@ func TestImportExportRoundTripLegacyFormat(t *testing.T) {
 			Name: "legacy-bridge", BaseURL: "https://api.example.com", APIFormat: "openai", Enabled: true,
 			Models: []api.ChannelTransferModel{{
 				ModelKey: "models/gpt-x", DisplayName: "GPT-X", Capability: "text", Protocol: "chat-completion", Enabled: true,
-				Tiers: []api.ChannelTransferTier{{UnitPriceMicrocredits: 10, PriceConfigured: true, Enabled: true}},
+				Tiers: []api.ChannelTransferTier{{UnitPriceMicrocredits: 10, PriceConfigured: true, Enabled: true,
+					CostConfigured: true, CostUnitPriceMicrocredits: 123, CostInputTokenPriceMicrocredits: 45}},
 			}},
 		}},
 	}
@@ -357,6 +426,11 @@ func TestImportExportRoundTripLegacyFormat(t *testing.T) {
 	if exported.Channels[0].Models[0].ModelKey != "gpt-x" {
 		t.Fatalf("model key lost: %+v", exported.Channels[0].Models[0])
 	}
+	// The envelope round trip preserves the upstream-cost legs and flag.
+	exportedTier := exported.Channels[0].Models[0].Tiers[0]
+	if !exportedTier.CostConfigured || exportedTier.CostUnitPriceMicrocredits != 123 || exportedTier.CostInputTokenPriceMicrocredits != 45 {
+		t.Fatalf("export lost cost: %+v", exportedTier)
+	}
 }
 
 func TestImportAcceptsAnyFormatLabel(t *testing.T) {
@@ -387,7 +461,7 @@ func TestImportChannelsCollectsLocatablePartialErrors(t *testing.T) {
 				Models: []api.ChannelTransferModel{{
 					ModelKey: "m1", Capability: "text", Protocol: "p",
 					Tiers: []api.ChannelTransferTier{
-						{SelectorJSON: "{bad", UnitPriceMicrocredits: 1},
+						{Selector: api.PriceTierSelector{ReferenceSeconds: -1}, UnitPriceMicrocredits: 1},
 						{UnitPriceMicrocredits: -1},
 						{UnitPriceMicrocredits: 10, Enabled: true},
 					},

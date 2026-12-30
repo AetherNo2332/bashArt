@@ -7,7 +7,9 @@ import type { AdminRow, AdminUserGroupDraft } from '../../model/types'
 /**
  * 分组编辑弹窗挂载回归：
  * - 打开 / 切换编辑行按 initial 重置全部草稿；编辑态 code 只读；
- * - 真实回填 badge / sort / modelOverrides，提交不丢真实字段；
+ * - 真实回填徽章 / 排序 / 单模型覆盖行，提交不丢真实字段；
+ * - 徽章样式词表选择（none/vip/svip），未登记值回落 none；
+ * - 模型覆盖结构化行编辑，组装后序列化 JSON；
  * - 渠道授权从端口读取并随保存回传；读取失败时不发送 channelIds（不覆盖未知授权）。
  */
 
@@ -30,6 +32,9 @@ scope.MouseEvent = win.MouseEvent
 scope.KeyboardEvent = win.KeyboardEvent
 scope.CustomEvent = win.CustomEvent
 scope.NodeFilter = win.NodeFilter
+// Radix 内部经 EventTarget.prototype 取原生监听；happy-dom 元素不在 bun EventTarget 原型链上，
+// 把全局 EventTarget 对齐到 happy-dom，避免 Select 弹层 aria-hidden 注册监听时报 ERR_INVALID_THIS。
+scope.EventTarget = win.EventTarget
 scope.getComputedStyle = win.getComputedStyle.bind(win)
 scope.requestAnimationFrame = (callback: (time: number) => void) =>
   setTimeout(() => callback(Date.now()), 0)
@@ -83,9 +88,8 @@ const ROW_A: AdminRow = {
   pointsPerUsd: 2,
   pointsPerCny: 200,
   allChannels: false,
-  modelOverridesJson: '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
+  modelOverrides: [{ model_key: 'video-x', ratio_basis_points: 20000 }],
   rate: 12000,
-  currency: 'USD',
 }
 
 const ROW_B: AdminRow = {
@@ -100,9 +104,8 @@ const ROW_B: AdminRow = {
   pointsPerUsd: 1,
   pointsPerCny: 10,
   allChannels: true,
-  modelOverridesJson: '[]',
+  modelOverrides: [],
   rate: 10000,
-  currency: 'USD',
 }
 
 const CHANNELS: AdminRow[] = [
@@ -171,14 +174,19 @@ async function mount(options: {
     })
   }
   const inputById = (id: string) =>
-    win.document.querySelector(`#${id}`) as unknown as
-      | HTMLInputElement
-      | HTMLTextAreaElement
-      | null
-  const decimalInputs = () =>
-    Array.from(win.document.querySelectorAll('input[inputmode="decimal"]')) as unknown as HTMLInputElement[]
+    win.document.querySelector(`#${id}`) as unknown as HTMLInputElement | null
+  const inputByAria = (label: string) =>
+    win.document.querySelector(`input[aria-label="${label}"]`) as HTMLInputElement | null
   const checkboxByLabel = (label: string) =>
     win.document.querySelector(`input[type="checkbox"][aria-label="${label}"]`) as HTMLInputElement | null
+  const triggerByLabel = (label: string) =>
+    Array.from(win.document.querySelectorAll('[role="dialog"] label'))
+      .find((el) => el.textContent?.includes(label))
+      ?.parentElement?.querySelector('button') as HTMLButtonElement | null
+  const optionByText = (text: string) =>
+    Array.from(win.document.querySelectorAll('[role="option"]')).find(
+      (el) => el.textContent?.trim() === text,
+    ) as HTMLElement | undefined
   const buttonByText = (text: string) =>
     Array.from(win.document.querySelectorAll('[role="dialog"] button')).find(
       (button) => button.textContent?.trim() === text,
@@ -196,8 +204,10 @@ async function mount(options: {
     setInputValue,
     click,
     inputById,
-    decimalInputs,
+    inputByAria,
     checkboxByLabel,
+    triggerByLabel,
+    optionByText,
     buttonByText,
     save,
     rerender: async (next: { initial?: AdminRow | null; open?: boolean }) => {
@@ -222,11 +232,9 @@ describe('GroupDialog：编辑态真实字段与重置', () => {
       expect(view.inputById('group-code')?.value).toBe('vip')
       expect(view.inputById('group-code')?.disabled).toBe(true)
       expect(view.inputById('group-badge-label')?.value).toBe('VIP')
-      expect(view.inputById('group-badge-style')?.value).toBe('solid')
-      expect(view.inputById('group-model-overrides')?.value).toBe(
-        '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
-      )
-      expect(view.decimalInputs().map((input) => input.value)).toEqual(['7', '12000', '2', '200'])
+      // 未登记样式 solid 归一到 none；覆盖行模型标识与倍率回填。
+      expect(view.inputByAria('模型标识')?.value).toBe('video-x')
+      expect(view.inputByAria('倍率（小数，1 = 100%）')?.value).toBe('2')
       expect(view.checkboxByLabel('Channel One')?.checked).toBe(true)
       expect(view.checkboxByLabel('Channel Two')?.checked).toBe(false)
       expect(view.grantCalls).toEqual(['g1'])
@@ -239,6 +247,8 @@ describe('GroupDialog：编辑态真实字段与重置', () => {
     const view = await mount()
     try {
       await view.setInputValue(view.inputById('group-badge-label')!, 'SVIP')
+      await view.click(view.triggerByLabel('徽章样式')!)
+      await view.click(view.optionByText('SVIP')!)
       await view.click(view.checkboxByLabel('Channel Two'))
       await view.save()
 
@@ -248,13 +258,20 @@ describe('GroupDialog：编辑态真实字段与重置', () => {
         name: 'VIP 分组',
         description: '高价用户分组',
         badgeLabel: 'SVIP',
-        badgeStyle: 'solid',
+        badgeStyle: 'svip',
         sortOrder: 7,
         ratioBasisPoints: 12000,
         pointsPerUsd: 2,
         pointsPerCny: 200,
         allChannels: false,
-        modelOverridesJson: '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
+        modelOverrides: [
+          {
+            model_key: 'video-x',
+            ratio_basis_points: 20000,
+            points_per_usd_microcredits: 0,
+            points_per_cny_microcredits: 0,
+          },
+        ],
         channelIds: ['ch-1', 'ch-2'],
       })
     } finally {
@@ -274,7 +291,7 @@ describe('GroupDialog：编辑态真实字段与重置', () => {
       expect(view.inputById('group-code')?.value).toBe('default')
       expect(view.inputById('group-code')?.disabled).toBe(true)
       expect(view.inputById('group-badge-label')?.value).toBe('')
-      expect(view.decimalInputs().map((input) => input.value)).toEqual(['0', '10000', '1', '10'])
+      expect(view.inputByAria('模型标识')).toBeNull()
       expect(view.checkboxByLabel('Channel One')?.checked).toBe(true)
 
       // 关闭后以新建模式重开：code 可编辑、无渠道勾选区、草稿清空。
@@ -288,13 +305,37 @@ describe('GroupDialog：编辑态真实字段与重置', () => {
     }
   })
 
-  test('单模型倍率覆盖不是合法 JSON 数组时拒绝提交并提示', async () => {
-    const view = await mount()
+  test('添加覆盖行后提交：结构化行组装为 JSON，空标识行被丢弃', async () => {
+    const view = await mount({ initial: ROW_B })
     try {
-      await view.setInputValue(view.inputById('group-model-overrides')!, '{"modelKey":"x"}')
+      await view.click(view.buttonByText('添加覆盖')!)
+      const keyInput = view.inputByAria('模型标识')
+      expect(keyInput).not.toBeNull()
+      await view.setInputValue(keyInput!, 'model-y')
       await view.save()
-      expect(view.submits).toHaveLength(0)
-      expect(win.document.body.textContent).toContain('JSON 格式不正确')
+
+      expect(view.submits).toHaveLength(1)
+      expect(view.submits[0]!.modelOverrides).toEqual([
+        {
+          model_key: 'model-y',
+          ratio_basis_points: 0,
+          points_per_usd_microcredits: 0,
+          points_per_cny_microcredits: 0,
+        },
+      ])
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('关闭全渠道且未勾选渠道时提示分组将无可用模型', async () => {
+    const view = await mount({ initial: ROW_B, grants: [] })
+    try {
+      const switchInput = win.document.querySelector('button[role="switch"]')
+      expect(switchInput).not.toBeNull()
+      await view.click(switchInput!)
+      await _act(async () => undefined)
+      expect(win.document.body.textContent).toContain('分组将无可用模型')
     } finally {
       await view.cleanup()
     }
@@ -312,9 +353,14 @@ describe('GroupDialog：渠道授权读取失败的安全行为', () => {
       expect(view.submits[0]).toMatchObject({
         code: 'vip',
         badgeLabel: 'VIP',
-        badgeStyle: 'solid',
+        badgeStyle: 'none',
         sortOrder: 7,
-        modelOverridesJson: '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
+        modelOverrides: [{
+          model_key: 'video-x',
+          ratio_basis_points: 20000,
+          points_per_usd_microcredits: 0,
+          points_per_cny_microcredits: 0,
+        }],
       })
     } finally {
       await view.cleanup()

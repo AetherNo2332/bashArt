@@ -5,9 +5,9 @@ import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
 import { cn } from '@/shared/ui/cn'
 import { Notice } from '@/shared/ui/notice'
-import { UserStoragePanel } from '../user-storage-panel'
 import type { AdminPorts } from '../../model/ports'
-import type { AdminUserDetailView } from '../../model/types'
+import type { AdminCurrentActor, AdminUserDetailView } from '../../model/types'
+import { isSelfTarget } from '../../model/user-form-guards'
 import { PromoterHint } from '../promoter/promoter-hint'
 import { UserPromoterTab } from '../promoter/user-promoter-tab'
 import { useUserPromoter } from '../promoter/use-user-promoter'
@@ -15,22 +15,23 @@ import { AuditEventsTab } from '../user-detail/audit-events-tab'
 import { CreditAdjustDialog } from '../user-detail/credit-adjust-dialog'
 import { CreditLedgerTab } from '../user-detail/credit-ledger-tab'
 import { UserTasksTab } from '../user-detail/user-tasks-tab'
+import { UserStoragePanel } from '../user-storage-panel'
 
 type DetailTab =
   | 'overview'
   | 'promoter'
-  | 'storage'
   | 'creditLedger'
   | 'tasks'
+  | 'storage'
   | 'audit'
   | 'adminActions'
 
 const TABS: ReadonlyArray<{ id: DetailTab; labelKey: MessageKey }> = [
   { id: 'overview', labelKey: 'admin.users.detail.tab.overview' },
   { id: 'promoter', labelKey: 'admin.users.detail.tab.promoter' },
-  { id: 'storage', labelKey: 'admin.config.user-storage.title' },
   { id: 'creditLedger', labelKey: 'admin.users.detail.tab.creditLedger' },
   { id: 'tasks', labelKey: 'admin.users.detail.tab.tasks' },
+  { id: 'storage', labelKey: 'admin.users.detail.tab.storage' },
   { id: 'audit', labelKey: 'admin.users.detail.tab.audit' },
   { id: 'adminActions', labelKey: 'admin.users.detail.tab.adminActions' },
 ]
@@ -41,18 +42,20 @@ interface NoticeState {
 }
 
 /**
- * 用户详情抽屉：Tab 导航（概览 / 推广人 / 积分流水 / 生成任务 / 审计事件 / 管理操作）。
+ * 用户详情抽屉：Tab 导航（概览 / 推广人 / 积分流水 / 生成任务 / 存储 / 审计事件 / 管理操作）。
  *
- * 概览与联邦绑定保留，推广人继续消费既有子包；积分流水 / 任务 / 审计各自经 AdminPorts
+ * 概览与联邦绑定保留，推广人继续消费既有子包；积分流水 / 任务 / 存储 / 审计各自经 AdminPorts
  * 对应读端口取数，未接通显示明确不可用空态，不造假投影；管理操作提供两步调额与启停动作。
  */
 export function UserDetailDrawer(props: {
   userId: string | null
+  /** 当前会话管理员快照（装配层注入）；缺省视为非自我。 */
+  currentActor?: AdminCurrentActor
   onClose: () => void
   ports: AdminPorts
 }) {
   const t = useT()
-  const { userId, onClose, ports } = props
+  const { userId, currentActor, onClose, ports } = props
   const [detail, setDetail] = useState<AdminUserDetailView | null>(null)
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -108,12 +111,14 @@ export function UserDetailDrawer(props: {
     [t('admin.users.detail.phone'), detail?.phone ?? ''],
     [t('admin.users.detail.role'), detail?.role ?? ''],
     [t('admin.users.detail.status'), detail?.status ?? ''],
+    [t('admin.users.detail.provider' as MessageKey), detail?.provider ?? ''],
     [t('admin.users.detail.group'), detail?.userGroup ?? ''],
     [t('admin.users.detail.createdAt'), detail?.createdAt ?? ''],
     [t('admin.users.detail.lastLoginAt'), detail?.lastLoginAt ?? ''],
   ]
 
   const isDisabled = detail?.status === 'disabled'
+  const selfTarget = isSelfTarget(currentActor, userId ?? '')
   const targetName = detail?.displayName || detail?.username || userId
 
   const runStatusAction = async () => {
@@ -243,7 +248,7 @@ export function UserDetailDrawer(props: {
                   <span className="text-caption text-muted">{t('admin.userStorage.targetUser.label')}</span>
                   <code className="font-mono text-caption text-fg">{userId}</code>
                 </div>
-                <UserStoragePanel key={userId} ports={ports} initialUserId={userId} />
+                <UserStoragePanel key={userId} ports={ports} userId={userId} />
               </div>
             ) : null}
             {tab === 'creditLedger' ? <CreditLedgerTab userId={userId} ports={ports} /> : null}
@@ -277,13 +282,16 @@ export function UserDetailDrawer(props: {
                       <Button
                         variant="danger"
                         size="sm"
-                        disabled={actionSubmitting || detail === null}
+                        disabled={actionSubmitting || detail === null || selfTarget}
                         onClick={() => void runStatusAction()}
                       >
                         {t('admin.action.disable')}
                       </Button>
                     )}
                   </div>
+                  {selfTarget ? (
+                    <p className="text-caption text-muted">{t('admin.users.field.selfEditHint' as MessageKey)}</p>
+                  ) : null}
                 </div>
                 {actionNotice ? <Notice tone={actionNotice.tone}>{actionNotice.text}</Notice> : null}
               </section>

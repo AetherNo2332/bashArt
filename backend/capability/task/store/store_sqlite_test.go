@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/task/api"
+	"bashart/backend/foundation/identity"
 	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 	"bashart/backend/migrations"
@@ -53,7 +55,7 @@ func sqliteDraft(taskID, orderID string, now time.Time, prompt string) api.Draft
 	return api.Draft{
 		TaskID:    taskID,
 		OrderID:   orderID,
-		Principal: api.Principal{UserID: "user-1", OwnerKind: "user", Actor: "user", Capabilities: []string{"write"}},
+		Principal: api.Principal{UserID: "user-1", OwnerKind: "user", Actor: "user", Capabilities: []identity.Capability{"write"}},
 		Submission: api.Submission{
 			Target: api.Target{Kind: "workbench", ID: "user-1"}, ConsumerKind: "workbench",
 			IdempotencyKey: "key-1", Intent: api.Intent{Capability: "image", Model: "image-logical", Prompt: prompt},
@@ -61,14 +63,14 @@ func sqliteDraft(taskID, orderID string, now time.Time, prompt string) api.Draft
 		Prepared: api.Prepared{TaskType: "canvas_image", Capability: "image", Operation: "text_to_image",
 			LogicalModelID: "model-1", LogicalModelRevisionID: "rev-1", RouteID: "route-1",
 			ChannelModelID: "cm-1", ChannelID: "channel-1", Model: "mock-image",
-			Protocol: "image.openai", InputJSON: `{"prompt":"` + prompt + `"}`, PlanJSON: `{}`,
+			Protocol: "image.openai", InputJSON: json.RawMessage(`{"prompt":"` + prompt + `"}`), PlanJSON: json.RawMessage(`{}`),
 			ChargeMicrocredits: 1000, MultiplierBPS: 10000,
 			Reserve: api.ReserveSnapshot{Capability: "image", BillingMode: "fixed", Microcredits: 1000,
 				ChargeLimitSet: true, ChargeLimitMicrocredits: 1000, MultiplierBPS: 10000,
 				PriceTierID: "tier-1", PriceTierVersion: 1, UserGroup: "default", PriceCurrency: "CNY",
 				CurrencyRateMicrocredits: 10000, UnitPriceMicrocredits: 1000}},
-		Grant: api.Grant{ID: "grant-1", ExpiresAt: now.Add(time.Hour), Subject: "user-1",
-			OwnerUserID: "user-1", Capabilities: []string{"write", "read"}},
+		Grant: api.TaskControlGrant{ID: "grant-1", ExpiresAt: now.Add(time.Hour), Subject: "user-1",
+			OwnerUserID: "user-1", Capabilities: []identity.Capability{"write", "read"}},
 		KeyHash: "keyhash-1", Fingerprint: "fp-" + prompt, Now: now,
 	}
 }
@@ -275,6 +277,18 @@ func TestSQLite_InsertReplayConflictAndClaimFence(t *testing.T) {
 	claim, ok, err := s.ClaimNext(ctx, "workbench", "", "", "worker-1", now, time.Minute)
 	if err != nil || !ok || claim.Lease.Epoch != 2 || claim.Task.LeaseOwner != "worker-1" {
 		t.Fatalf("claim = %+v ok=%v err=%v", claim, ok, err)
+	}
+	// PollCount projects the persisted attempts counter after one claim; the
+	// task row has no upstream status fact, so ProviderStatus stays empty.
+	afterClaim, err := s.ReadTask(ctx, "task-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterClaim.Execution.PollCount != 1 {
+		t.Fatalf("poll_count = %d, want 1 (attempts)", afterClaim.Execution.PollCount)
+	}
+	if afterClaim.Execution.ProviderStatus != "" {
+		t.Fatalf("provider_status = %q, want empty (no upstream status fact source)", afterClaim.Execution.ProviderStatus)
 	}
 	if _, ok, err := s.ClaimNext(ctx, "workbench", "", "", "worker-2", now, time.Minute); err != nil || ok {
 		t.Fatalf("second claim before expiry: ok=%v err=%v", ok, err)

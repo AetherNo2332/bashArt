@@ -94,13 +94,10 @@ describe('creation 页面外壳（未接入回退）', () => {
       expect(emptyHost.querySelector('[aria-label^="执行权限"]')).toBeNull()
       expect(emptyHost.querySelector('[aria-label="语音输入"], [aria-label="Voice input"]')).toBeNull()
       expect(emptyHost.querySelector('button[aria-label="添加图片或素材"]')).not.toBeNull()
-      const emptyModel = emptyHost.querySelector('[aria-label="对话模型"]') as HTMLButtonElement | null
-      expect(emptyModel).not.toBeNull()
-      expect(emptyModel?.disabled).toBe(true)
-      expect(emptyModel?.textContent).toContain('模型目录未就绪')
-      const emptyReasoning = emptyHost.querySelector('[aria-label="推理强度"]') as HTMLButtonElement | null
-      expect(emptyReasoning).not.toBeNull()
-      expect(emptyReasoning?.disabled).toBe(true)
+      const emptyPicker = emptyHost.querySelector('[aria-label="对话模型 / 推理强度"]') as HTMLButtonElement | null
+      expect(emptyPicker).not.toBeNull()
+      expect(emptyPicker?.disabled).toBe(true)
+      expect(emptyPicker?.textContent).toContain('模型目录未就绪')
       const text = emptyHost.textContent ?? ''
       expect(text).not.toContain('模型目录、任务提交与结果订阅')
       expect(text).not.toContain('creation.generation.unavailableHint')
@@ -136,12 +133,10 @@ describe('creation 页面外壳（未接入回退）', () => {
           ),
         )
       })
-      const modelTrigger = host.querySelector('[aria-label="对话模型"]') as HTMLButtonElement | null
-      expect(modelTrigger?.disabled).toBe(false)
-      expect(modelTrigger?.textContent).toContain('Text A')
-      const reasoningTrigger = host.querySelector('[aria-label="推理强度"]') as HTMLButtonElement | null
-      expect(reasoningTrigger?.disabled).toBe(false)
-      expect(reasoningTrigger?.textContent).toContain('关闭')
+      const pickerTrigger = host.querySelector('[aria-label="对话模型 / 推理强度"]') as HTMLButtonElement | null
+      expect(pickerTrigger?.disabled).toBe(false)
+      expect(pickerTrigger?.textContent).toContain('Text A')
+      expect(pickerTrigger?.textContent).toContain('关闭')
 
       // 打开 + 菜单，确认两项未接通操作均诚实禁用（无假上传）。
       const addTrigger = host.querySelector('button[aria-label="添加图片或素材"]') as HTMLButtonElement | null

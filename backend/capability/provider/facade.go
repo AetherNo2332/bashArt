@@ -10,6 +10,8 @@ import (
 type (
 	ExecuteRequest      = providerapi.ExecuteRequest
 	ExecuteResult       = providerapi.ExecuteResult
+	QueryTaskRequest    = providerapi.QueryTaskRequest
+	QueryTaskResult     = providerapi.QueryTaskResult
 	FetchRequest        = providerapi.FetchRequest
 	FetchResponse       = providerapi.FetchResponse
 	Adapter             = protocolapi.Adapter
@@ -31,7 +33,7 @@ type (
 	AgentRequestContext = protocolapi.AgentRequestContext
 	AgentResult         = protocolapi.AgentResult
 
-	PolicyAdmin    = providerapi.PolicyAdmin
+	ProviderPolicyAdmin = providerapi.ProviderPolicyAdmin
 	ProviderPolicy = providerapi.ProviderPolicy
 )
 

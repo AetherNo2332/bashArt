@@ -30,10 +30,10 @@ type Store interface {
 	State(ctx context.Context, userID string) (used, granted int64, overSince time.Time, err error)
 
 	// Grants
-	ListGrants(ctx context.Context, userID string) ([]Grant, error)
+	ListGrants(ctx context.Context, userID string) ([]StorageGrant, error)
 	// InsertGrant appends one ledger row. A non-empty ReferenceKey that
 	// already exists returns ErrGrantReferenceKeyTaken; no second row is written.
-	InsertGrant(ctx context.Context, g Grant) error
+	InsertGrant(ctx context.Context, g StorageGrant) error
 	// RevokeGrant revokes one active row owned by userID. A missing/foreign row
 	// is ErrNotFound; an already-revoked row is an idempotent no-op.
 	RevokeGrant(ctx context.Context, userID, grantID, revokedBy, reason string, now time.Time) error

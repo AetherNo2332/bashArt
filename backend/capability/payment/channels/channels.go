@@ -159,12 +159,12 @@ func (t *T) GetChannelConfig(ctx context.Context, channelID string) (api.Channel
 // checked against the manifest policy, and a required field set is enforced
 // before an enable can be written. The audit entry rides the same transaction
 // as the new version row.
-func (t *T) SaveChannelConfig(ctx context.Context, actorUserID string, w api.ChannelConfigWrite) (api.ChannelConfigView, error) {
+func (t *T) SaveChannelConfig(ctx context.Context, actorUserID, channelID string, w api.ChannelConfigWrite) (api.ChannelConfigView, error) {
 	actor, err := internal.ValidateActor(actorUserID)
 	if err != nil {
 		return api.ChannelConfigView{}, err
 	}
-	entry, err := internal.FindCatalog(t.catalog, w.ChannelID)
+	entry, err := internal.FindCatalog(t.catalog, channelID)
 	if err != nil {
 		return api.ChannelConfigView{}, err
 	}
@@ -323,6 +323,7 @@ func (t *T) CreateProduct(ctx context.Context, actorUserID string, p api.Product
 	if err != nil {
 		return api.Product{}, err
 	}
+	normalizeProductDuration(&p)
 	if err := internal.ValidateProduct(p, true); err != nil {
 		return api.Product{}, err
 	}
@@ -350,6 +351,7 @@ func (t *T) UpdateProduct(ctx context.Context, actorUserID string, p api.Product
 	if err != nil {
 		return api.Product{}, err
 	}
+	normalizeProductDuration(&p)
 	if err := internal.ValidateProduct(p, false); err != nil {
 		return api.Product{}, err
 	}
@@ -411,6 +413,15 @@ func productMetadata(p api.Product) map[string]string {
 		"kind":       p.Kind,
 		"currency":   p.Currency,
 		"price":      strconv.FormatInt(p.PriceCents, 10),
+	}
+}
+
+// normalizeProductDuration fills the legacy empty duration mode with the days
+// shape, so a stored row and its read DTO carry the explicit mode.
+func normalizeProductDuration(p *api.Product) {
+	p.DurationMode = strings.TrimSpace(p.DurationMode)
+	if p.DurationMode == "" {
+		p.DurationMode = api.DurationModeDays
 	}
 }
 

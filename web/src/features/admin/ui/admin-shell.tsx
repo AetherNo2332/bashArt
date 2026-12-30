@@ -1,15 +1,16 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Menu } from 'lucide-react'
-import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
+import { useT } from '@/i18n/react'
 import { EmptyState } from '@/shared/ui/empty-state'
 import { createUnavailableAdminPorts } from '../api/unavailable-ports'
 import { useAdminConfigData, type AdminConfigData } from '../hooks/use-admin-data'
 import { emptyLogQuery } from '../model/log-query'
 import { adminHomeRoute, configById, type ResolvedRoute } from '../model/route'
 import type { AdminPorts } from '../model/ports'
-import type { AdminConfig, AnalyticsLogQuery } from '../model/types'
+import type { AdminConfig, AdminCurrentActor, AnalyticsLogQuery } from '../model/types'
 import { AdminSidebar } from './admin-sidebar'
+import { AppearancePane } from './appearance-pane'
 import { ConfigForm } from './config-form'
 import { ConfigList } from './config-list'
 import { LogsPane } from './panes/logs-pane'
@@ -24,32 +25,30 @@ import { ModelDefaultsPane } from './model-defaults-pane'
 import { AssetsPolicyPane } from './assets-policy-pane'
 import { SystemPerformancePane } from './system-performance-pane'
 import { FeedbackInboxPane } from './feedback-inbox-pane'
+import { AffiliatePolicyPane } from './affiliate/affiliate-policy-pane'
+import { ProviderCatalogWizard } from './provider-catalog-wizard'
 import { ResponseInterceptionPane } from './response-interception-pane'
 import { StorageResourcesPanel } from './storage-resources-panel'
 import { UserStoragePanel } from './user-storage-panel'
 import { SkillsAdminPanel } from './skills-admin-panel'
 import { SkillEditPanel } from './skill-edit-panel'
-import { SkillCurationPanel } from './skill-curation-panel'
 import { CreditPolicyPanel } from './credit-policy-panel'
-import { ChannelHealthSummary } from './channel-health-summary'
-import { ChannelModelHealthSummary } from './channel-model-health-summary'
+import { SkillCurationPanel } from './skill-curation-panel'
+import { ChannelsWorkspace } from './channels/channels-workspace'
+import { LogicalModelsPane } from './logical-models/logical-models-pane'
 import { PaymentChannelsPane, PaymentProductsPane, PaymentSettingsPane } from './panes/payment-channels-pane'
-
-/**
- * 后台外壳：左侧固定分组导航（< lg 为抽屉）+ 右侧可滚动主区。
- * 侧栏分组、顺序与配置对象都从注册表派生；点击后由路由接管。
- */
 
 function ConfigBody(props: {
   config: AdminConfig
   params: Record<string, string>
+  search?: string
   data: AdminConfigData
   ports: AdminPorts
   onReload: () => void
   logQuery: AnalyticsLogQuery
   onLogQueryChange: (next: AnalyticsLogQuery) => void
+  currentActor?: AdminCurrentActor
   onNavigate?: (to: string) => void
-  search?: string
 }) {
   if (props.config.id === 'resources') return <StorageResourcesPanel ports={props.ports} />
   if (props.config.id === 'user-storage') return <UserStoragePanel ports={props.ports} />
@@ -70,6 +69,7 @@ function ConfigBody(props: {
       new URLSearchParams(props.search ?? '').get('tab') === 'defaults' ? 'defaults' : 'curation'
     return <SkillCurationPanel ports={props.ports} initialTab={initialTab} />
   }
+  if (props.config.id === 'logical-models') return <LogicalModelsPane ports={props.ports} />
   if (props.config.id === 'credit-operations') {
     return (
       <div className="flex flex-col gap-4">
@@ -82,13 +82,23 @@ function ConfigBody(props: {
   if (props.config.id === 'payment-products') return <PaymentProductsPane ports={props.ports} />
   if (props.config.id === 'payment-settings') return <PaymentSettingsPane ports={props.ports} />
   if (props.config.id === 'channels') {
-    // 渠道页顶部并列挂渠道级 / 模型级只读健康摘要（读时聚合，进入页面读一次，不轮询）。
     return (
-      <div className="flex flex-col gap-4">
-        <ChannelHealthSummary ports={props.ports} />
-        <ChannelModelHealthSummary ports={props.ports} />
-        <ConfigList config={props.config} data={props.data} ports={props.ports} onReload={props.onReload} />
-      </div>
+      <ChannelsWorkspace
+        ports={props.ports}
+        initialView="channels"
+        onChanged={props.onReload}
+        onNavigate={props.onNavigate}
+      />
+    )
+  }
+  if (props.config.id === 'models') {
+    return (
+      <ChannelsWorkspace
+        ports={props.ports}
+        initialView="models"
+        onChanged={props.onReload}
+        onNavigate={props.onNavigate}
+      />
     )
   }
   if (props.config.kind === 'overview') {
@@ -129,10 +139,25 @@ function ConfigBody(props: {
   if (props.config.kind === 'feedback-inbox') {
     return <FeedbackInboxPane ports={props.ports} />
   }
+  if (props.config.kind === 'affiliate-policy') {
+    return <AffiliatePolicyPane ports={props.ports} />
+  }
+  if (props.config.kind === 'provider-catalog') {
+    return (
+      <ProviderCatalogWizard
+        ports={props.ports}
+        onInstalled={props.onReload}
+        onNavigate={props.onNavigate}
+      />
+    )
+  }
   if (props.config.kind === 'response-interception') {
     return (
       <ResponseInterceptionPane config={props.config} data={props.data} ports={props.ports} />
     )
+  }
+  if (props.config.id === 'appearance') {
+    return <AppearancePane config={props.config} data={props.data} ports={props.ports} />
   }
   if (props.config.kind === 'form') {
     return (
@@ -144,7 +169,7 @@ function ConfigBody(props: {
       />
     )
   }
-  if (props.config.id === 'users') return <UsersPane config={props.config} data={props.data} ports={props.ports} />
+  if (props.config.id === 'users') return <UsersPane config={props.config} data={props.data} ports={props.ports} currentActor={props.currentActor} />
   return <ConfigList config={props.config} data={props.data} ports={props.ports} onReload={props.onReload} />
 }
 
@@ -152,6 +177,7 @@ export function AdminShell(props: {
   route: ResolvedRoute
   ports?: AdminPorts
   headerAccount?: ReactNode
+  currentActor?: AdminCurrentActor
   onNavigate?: (to: string) => void
   onOpenWorkspace?: () => void
   onOpenSettings?: () => void
@@ -180,13 +206,14 @@ export function AdminShell(props: {
       <ConfigBody
         config={props.route.config}
         params={props.route.params}
+        search={props.route.search}
         data={data}
         ports={resolvedPorts}
         onReload={reload}
         logQuery={logQuery}
         onLogQueryChange={setLogQuery}
+        currentActor={props.currentActor}
         onNavigate={props.onNavigate}
-        search={props.route.search}
       />
     </PageFrame>
   ) : (

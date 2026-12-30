@@ -11,13 +11,10 @@
  *   适配器映射、域表单校验与面板控件都从它派生，不再在框架层另写一份字段清单。
  */
 
-/** 策略文档 wire（后端 identity policy DTO 的 json tag 逐字对齐）。 */
-export interface IdentityPolicyWire {
-  register_per_hour: number
-  email_code_per_hour: number
-  login_ip_per_ten_minutes: number
-  login_account_per_ten_minutes: number
-}
+import type { IdentityPolicy as IdentityPolicyWireGen } from './generated/contracts'
+
+/** 策略文档 wire（生成物 `IdentityPolicy`；后端 identity policy DTO 的 json tag 逐字对齐）。 */
+export type IdentityPolicyWire = IdentityPolicyWireGen
 
 /** 策略读 / 写 / 重置响应 wire：`{ policy, revision }`（revision 为乐观并发版本）。 */
 export interface IdentityPolicyEnvelopeWire {

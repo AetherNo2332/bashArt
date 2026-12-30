@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	affiliateapi "bashart/backend/capability/affiliate/api"
+	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/payment"
 	paymentapi "bashart/backend/capability/payment/api"
 	paymentstore "bashart/backend/capability/payment/store"
@@ -22,28 +24,13 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// storageGrantAdapter mirrors assembly.paymentStorageGrant: the payment port maps
-// onto the storagequota grant ledger; a reference-key conflict is the idempotent
-// replay, not a failure.
+// storageGrantAdapter mirrors assembly.paymentStorageGrant: the payment port
+// forwards onto the storagequota grant ledger over the contract edge; a
+// reference-key conflict is the idempotent replay, not a failure.
 type storageGrantAdapter struct{ module *storagequota.Module }
 
-func (a storageGrantAdapter) IssueStorageGrant(ctx context.Context, req paymentapi.StorageGrantRequest) (paymentapi.StorageGrantResult, error) {
-	source := req.Source
-	if source == "" {
-		source = storagequotaapi.GrantSourcePayment
-	}
-	_, err := a.module.IssueGrant(ctx, storagequotaapi.IssueGrantRequest{
-		UserID:         req.UserID,
-		Source:         source,
-		PaymentOrderID: req.PaymentOrderID,
-		ProductID:      req.ProductID,
-		ProductName:    req.ProductName,
-		Bytes:          req.Bytes,
-		DurationDays:   int32(req.DurationDays),
-		Note:           req.Note,
-		ReferenceKey:   req.ReferenceKey,
-		CreatedBy:      req.CreatedBy,
-	})
+func (a storageGrantAdapter) IssueStorageGrant(ctx context.Context, req storagequotaapi.IssueGrantRequest) (paymentapi.StorageGrantResult, error) {
+	_, err := a.module.IssueGrant(ctx, req)
 	if err != nil {
 		if errors.Is(err, storagequotaapi.ErrGrantReferenceKeyTaken) {
 			return paymentapi.StorageGrantResult{AlreadyIssued: true}, nil
@@ -57,15 +44,15 @@ func (a storageGrantAdapter) IssueStorageGrant(ctx context.Context, req paymenta
 // the microcredit ledger.
 type noopCreditor struct{}
 
-func (noopCreditor) CreditTopup(context.Context, paymentapi.TopupCredit) (paymentapi.CreditResult, error) {
-	return paymentapi.CreditResult{}, nil
+func (noopCreditor) CreditTopup(context.Context, billingapi.TopupEntry) (billingapi.TopupResult, error) {
+	return billingapi.TopupResult{}, nil
 }
 
 // noopCommissionSink records nothing: this seam test exercises the storage grant
 // axis, not the affiliate commission axis.
 type noopCommissionSink struct{}
 
-func (noopCommissionSink) RecordCommission(context.Context, paymentapi.CommissionRequest) error { return nil }
+func (noopCommissionSink) RecordCommission(context.Context, affiliateapi.CommissionForOrderRequest) error { return nil }
 
 // TestPayment_StorageOrderGrantsOnceThroughQuotaLedger proves the cross-capability
 // seam on a real migrated SQLite file: a paid storage product order lands exactly
@@ -169,7 +156,7 @@ func TestPayment_StorageOrderGrantsOnceThroughQuotaLedger(t *testing.T) {
 
 	var source string
 	var bytes int64
-	var days int32
+	var days int64
 	var createdBy string
 	var paymentOrderID string
 	var productID string

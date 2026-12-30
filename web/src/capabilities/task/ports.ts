@@ -7,6 +7,7 @@ import type {
   TaskListPageDTO,
   TaskListQueryDTO,
   TaskProviderQueryDTO,
+  TaskRescueResultDTO,
   TaskRetryAuthorizationDTO,
   TaskSnapshotDTO,
 } from './contracts'
@@ -63,6 +64,14 @@ export interface TaskCancelPort {
 /** 重试授权门禁轴：`POST /api/tasks/{id}/retry`（无 body；不改变任务状态）。 */
 export interface TaskRetryGatePort {
   retry(taskId: string, signal?: AbortSignal): Promise<TaskRetryAuthorizationDTO>
+}
+
+/**
+ * 主人端重存轴：`POST /api/tasks/{id}/recover-media`（无 body；把已出片但落库失败的
+ * 产物重新登记进 assets；资格闸门由后端裁决，不补扣 / 免除账务）。
+ */
+export interface RescueMediaPort {
+  rescueMedia(taskId: string, signal?: AbortSignal): Promise<TaskRescueResultDTO>
 }
 
 /** 策略管理轴：`task.policy` 文档的读取 / CAS 保存 / 恢复默认。 */

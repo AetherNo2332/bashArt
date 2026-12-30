@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -102,6 +104,59 @@ func TestManifestRejectsUnsafeOrIncompleteDocuments(t *testing.T) {
 				t.Fatalf("err = %v, want ErrInvalidManifest", err)
 			}
 		})
+	}
+}
+
+// TestAllShippedDeclarationsBuildCreateWithoutError parses every shipped JSON
+// declaration through New + Adapter and evaluates the body DSL with a generic
+// request, so an unsupported operator, malformed path or invalid capability
+// spec fails here instead of at assembly time.
+func TestAllShippedDeclarationsBuildCreateWithoutError(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("..", "manifests", "*.json"))
+	if err != nil {
+		t.Fatalf("glob declarations: %v", err)
+	}
+	if len(files) != 16 {
+		t.Fatalf("manifest files = %d, want 16", len(files))
+	}
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("read %s: %v", filepath.Base(file), err)
+		}
+		parsed, err := New(Deps{Data: raw})
+		if err != nil {
+			t.Fatalf("%s: New: %v", filepath.Base(file), err)
+		}
+		adapter, err := parsed.Adapter()
+		if err != nil {
+			t.Fatalf("%s: Adapter: %v", filepath.Base(file), err)
+		}
+		spec, err := adapter.BuildCreate(context.Background(), api.RequestContext{Request: api.GenerationRequest{
+			Model:         "model-1",
+			Prompt:        "a cat",
+			Instructions:  "be brief",
+			Images:        []api.MediaReference{{Kind: "image", URL: "https://cdn.example/ref.png", Role: "reference_image"}},
+			Videos:        []api.MediaReference{{Kind: "video", URL: "https://cdn.example/ref.mp4"}},
+			Audios:        []api.MediaReference{{Kind: "audio", URL: "https://cdn.example/ref.mp3"}},
+			Duration:      6,
+			AspectRatio:   "16:9",
+			Resolution:    "720p",
+			GenerateAudio: true,
+			Watermark:     true,
+		}})
+		if err != nil {
+			t.Fatalf("%s: BuildCreate: %v", filepath.Base(file), err)
+		}
+		if spec.Method == "" || spec.Path == "" {
+			t.Fatalf("%s: empty request spec %+v", filepath.Base(file), spec)
+		}
+		if spec.Body != nil {
+			rawBody, err := json.Marshal(spec.Body)
+			if err != nil || !json.Valid(rawBody) {
+				t.Fatalf("%s: body not valid JSON: %v", filepath.Base(file), err)
+			}
+		}
 	}
 }
 

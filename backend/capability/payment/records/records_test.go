@@ -2,8 +2,9 @@ package records
 
 import (
 	"context"
+	"encoding/csv"
 	"errors"
-	"math/big"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -12,10 +13,10 @@ import (
 )
 
 type fakeQueries struct {
-	orderQuery api.OrderQuery
+	orderQuery api.PaymentOrderQuery
 	reconQuery api.ReconciliationQuery
 	itemQuery  api.ReconciliationItemQuery
-	orderPage  api.OrderPage
+	orderPage  api.PaymentOrderPage
 	reconPage  api.ReconciliationPage
 	itemPage   api.ReconciliationItemPage
 	run        api.ReconciliationRun
@@ -35,7 +36,7 @@ type fakeQueries struct {
 	exportErr       error
 }
 
-func (f *fakeQueries) ListOrders(_ context.Context, query api.OrderQuery) (api.OrderPage, error) {
+func (f *fakeQueries) ListOrders(_ context.Context, query api.PaymentOrderQuery) (api.PaymentOrderPage, error) {
 	f.orderCalls++
 	f.orderQuery = query
 	return f.orderPage, f.err
@@ -59,7 +60,7 @@ func (f *fakeQueries) FindReconciliationRun(_ context.Context, runID string) (ap
 	return f.run, f.runErr
 }
 
-func (f *fakeQueries) ExportOrders(_ context.Context, query api.OrderQuery, limit int) ([]api.PaymentOrder, error) {
+func (f *fakeQueries) ExportOrders(_ context.Context, query api.PaymentOrderQuery, limit int) ([]api.PaymentOrder, error) {
 	f.orderExportCall++
 	f.orderQuery = query
 	f.orderLimit = limit
@@ -78,6 +79,14 @@ func (f *fakeQueries) ExportReconciliationItems(_ context.Context, query api.Rec
 	f.itemQuery = query
 	f.itemLimit = limit
 	return f.itemPage.Items, f.exportErr
+}
+
+func (f *fakeQueries) OrderPrincipalByUserIDs(_ context.Context, _ []string) (map[string]int64, error) {
+	return map[string]int64{}, nil
+}
+
+func (f *fakeQueries) OrderPrincipalByIDs(_ context.Context, _ []string) (map[string]int64, error) {
+	return map[string]int64{}, nil
 }
 
 // fakeProducts is the narrow product-catalogue read seam the records facade
@@ -172,9 +181,9 @@ func TestListProducts_RejectsInvalidParameters(t *testing.T) {
 }
 
 func TestListOrders_NormalizesDefaultsAndForwards(t *testing.T) {
-	fake := &fakeQueries{orderPage: api.OrderPage{Total: 1}}
+	fake := &fakeQueries{orderPage: api.PaymentOrderPage{Total: 1}}
 	records := newRecords(t, fake)
-	page, err := records.ListOrders(context.Background(), api.OrderQuery{
+	page, err := records.ListOrders(context.Background(), api.PaymentOrderQuery{
 		Status: " paid ", Keyword: " k ", Provider: " testpay ", From: "2026-12-01", To: "2026-12-18",
 	})
 	if err != nil {
@@ -195,7 +204,7 @@ func TestListOrders_NormalizesDefaultsAndForwards(t *testing.T) {
 func TestListOrders_RejectsInvalidParameters(t *testing.T) {
 	fake := &fakeQueries{}
 	records := newRecords(t, fake)
-	cases := map[string]api.OrderQuery{
+	cases := map[string]api.PaymentOrderQuery{
 		"time field":    {TimeField: "updated"},
 		"page negative": {Page: -1},
 		"size negative": {PageSize: -1},
@@ -246,7 +255,7 @@ func TestListReconciliations_And_Items(t *testing.T) {
 
 func TestQueryStoreErrors_AreClassified(t *testing.T) {
 	records := newRecords(t, &fakeQueries{err: errors.New("connection refused")})
-	if _, err := records.ListOrders(context.Background(), api.OrderQuery{}); !errors.Is(err, api.ErrStoreUnavailable) {
+	if _, err := records.ListOrders(context.Background(), api.PaymentOrderQuery{}); !errors.Is(err, api.ErrStoreUnavailable) {
 		t.Fatalf("raw store error = %v, want ErrStoreUnavailable", err)
 	}
 
@@ -257,7 +266,7 @@ func TestQueryStoreErrors_AreClassified(t *testing.T) {
 }
 
 func TestExportOrdersCSV_SanitizesAndFramesBOMCRLF(t *testing.T) {
-	fake := &fakeQueries{orderPage: api.OrderPage{Orders: []api.PaymentOrder{{
+	fake := &fakeQueries{orderPage: api.PaymentOrderPage{Orders: []api.PaymentOrder{{
 		ID:                   "=cmd",
 		UserID:               "+1",
 		ProductID:            "@mail",
@@ -265,15 +274,15 @@ func TestExportOrdersCSV_SanitizesAndFramesBOMCRLF(t *testing.T) {
 		ProviderOrderID:      " \ufeff=hidden",
 		Status:               "plain",
 		CreatedAt:            time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC),
-		CreditedMicrocredits: *big.NewInt(1000000),
+		CreditedMicrocredits: 1000000,
 	}}}}
 	records := newRecords(t, fake)
-	out, err := records.ExportOrdersCSV(context.Background(), api.OrderQuery{Page: -7, PageSize: 99999})
+	out, err := records.ExportOrdersCSV(context.Background(), api.PaymentOrderQuery{Page: -7, PageSize: 99999})
 	if err != nil {
 		t.Fatalf("export: %v", err)
 	}
 	text := string(out)
-	const header = "\ufeffid,user_id,product_id,provider,provider_order_id,trade_no,amount_cents,paid_cents,currency,status,credited_microcredits,created_at,paid_at,credited_at\r\n"
+	const header = "\ufeffid,user_id,product_id,product_name,provider,provider_order_id,trade_no,amount_cents,paid_cents,currency,status,credited_microcredits,created_at,paid_at,credited_at,refunded_at,refunded_by,refund_reason\r\n"
 	if !strings.HasPrefix(text, header) {
 		t.Fatalf("csv header = %q", text)
 	}
@@ -297,13 +306,65 @@ func TestExportOrdersCSV_SanitizesAndFramesBOMCRLF(t *testing.T) {
 
 func TestExportOrdersCSV_EmptyIsHeaderOnly(t *testing.T) {
 	records := newRecords(t, &fakeQueries{})
-	out, err := records.ExportOrdersCSV(context.Background(), api.OrderQuery{})
+	out, err := records.ExportOrdersCSV(context.Background(), api.PaymentOrderQuery{})
 	if err != nil {
 		t.Fatalf("empty export: %v", err)
 	}
-	want := "\ufeffid,user_id,product_id,provider,provider_order_id,trade_no,amount_cents,paid_cents,currency,status,credited_microcredits,created_at,paid_at,credited_at\r\n"
+	want := "\ufeffid,user_id,product_id,product_name,provider,provider_order_id,trade_no,amount_cents,paid_cents,currency,status,credited_microcredits,created_at,paid_at,credited_at,refunded_at,refunded_by,refund_reason\r\n"
 	if string(out) != want {
 		t.Fatalf("empty orders csv = %q, want header only", out)
+	}
+}
+
+// TestExportOrdersCSV_RendersRefundFactsAndLeavesNonRefundedEmpty proves the
+// refund cluster (refunded_at/refunded_by/refund_reason) is rendered on refunded
+// orders and stays empty on a non-refunded order; the timestamp follows the
+// same zero-time-empty / UTC RFC3339 rule as the other time columns.
+func TestExportOrdersCSV_RendersRefundFactsAndLeavesNonRefundedEmpty(t *testing.T) {
+	refundedAt := time.Date(2026, 12, 19, 11, 30, 0, 0, time.UTC)
+	fake := &fakeQueries{orderPage: api.PaymentOrderPage{Orders: []api.PaymentOrder{
+		{
+			ID:           "order-refunded",
+			Status:       "refunded",
+			CreatedAt:    time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC),
+			RefundedAt:   refundedAt,
+			RefundedBy:   "admin-1",
+			RefundReason: "duplicate purchase",
+		},
+		{
+			ID:        "order-open",
+			Status:    "paid",
+			CreatedAt: time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC),
+		},
+	}}}
+	records := newRecords(t, fake)
+	out, err := records.ExportOrdersCSV(context.Background(), api.PaymentOrderQuery{})
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	reader := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(out), "\ufeff")))
+	reader.FieldsPerRecord = -1
+	rows, err := reader.ReadAll()
+	if err != nil {
+		t.Fatalf("parse csv: %v", err)
+	}
+	if got := rows[0][len(rows[0])-3:]; !reflect.DeepEqual(got, []string{"refunded_at", "refunded_by", "refund_reason"}) {
+		t.Fatalf("header tail = %v, want the refund fact columns", got)
+	}
+	want := map[string][]string{
+		"order-refunded": {"2026-12-19T11:30:00Z", "admin-1", "duplicate purchase"},
+		"order-open":     {"", "", ""},
+	}
+	for _, row := range rows[1:] {
+		id := row[0]
+		got := row[len(row)-3:]
+		wantRow, ok := want[id]
+		if !ok {
+			t.Fatalf("unexpected order row %q", id)
+		}
+		if !reflect.DeepEqual(got, wantRow) {
+			t.Fatalf("order %q refund facts = %v, want %v", id, got, wantRow)
+		}
 	}
 }
 
@@ -312,9 +373,9 @@ func TestExportOrdersCSV_RefusesMoreThanMaxExportRows(t *testing.T) {
 	for i := range orders {
 		orders[i] = api.PaymentOrder{ID: "order"}
 	}
-	fake := &fakeQueries{orderPage: api.OrderPage{Orders: orders}}
+	fake := &fakeQueries{orderPage: api.PaymentOrderPage{Orders: orders}}
 	records := newRecords(t, fake)
-	out, err := records.ExportOrdersCSV(context.Background(), api.OrderQuery{Status: "paid"})
+	out, err := records.ExportOrdersCSV(context.Background(), api.PaymentOrderQuery{Status: "paid"})
 	if !errors.Is(err, api.ErrLimitExceeded) {
 		t.Fatalf("over-cap err = %v, want ErrLimitExceeded", err)
 	}
@@ -329,7 +390,7 @@ func TestExportOrdersCSV_RefusesMoreThanMaxExportRows(t *testing.T) {
 func TestExportOrdersCSV_RejectsInvalidFiltersWithoutReadingStore(t *testing.T) {
 	fake := &fakeQueries{}
 	records := newRecords(t, fake)
-	for _, query := range []api.OrderQuery{
+	for _, query := range []api.PaymentOrderQuery{
 		{TimeField: "updated"},
 		{From: "2026/12/01"},
 		{From: "2026-12-18", To: "2026-12-01"},
@@ -356,10 +417,10 @@ func TestExportReconciliationsCSV_RendersSanitizedAndRefusesOverCap(t *testing.T
 		t.Fatalf("export runs: %v", err)
 	}
 	text := string(out)
-	if !strings.HasPrefix(text, "\ufeffid,day,status,checked,mismatched,created_at\r\n") {
+	if !strings.HasPrefix(text, "\ufeffid,day,provider,status,checked,mismatched,created_at\r\n") {
 		t.Fatalf("runs csv header = %q", text)
 	}
-	if !strings.Contains(text, "'=run,2026-12-17,done,2,1,2026-12-18T10:00:00Z\r\n") {
+	if !strings.Contains(text, "'=run,2026-12-17,,done,2,1,2026-12-18T10:00:00Z\r\n") {
 		t.Fatalf("runs csv row = %q", text)
 	}
 	if fake.reconQuery.Status != "done" || fake.reconQuery.From != "2026-12-01" || fake.reconQuery.To != "2026-12-18" ||
@@ -370,7 +431,7 @@ func TestExportReconciliationsCSV_RendersSanitizedAndRefusesOverCap(t *testing.T
 	// Empty run list still yields the header document.
 	empty := newRecords(t, &fakeQueries{})
 	out, err = empty.ExportReconciliationsCSV(context.Background(), api.ReconciliationQuery{})
-	if err != nil || string(out) != "\ufeffid,day,status,checked,mismatched,created_at\r\n" {
+	if err != nil || string(out) != "\ufeffid,day,provider,status,checked,mismatched,created_at\r\n" {
 		t.Fatalf("empty runs csv = %q err=%v", out, err)
 	}
 
@@ -477,46 +538,11 @@ func TestExportReconciliationItemsCSV_ChecksRunStatusThenFilters(t *testing.T) {
 
 func TestExports_StoreErrorsAreClassified(t *testing.T) {
 	records := newRecords(t, &fakeQueries{exportErr: errors.New("connection refused")})
-	if _, err := records.ExportOrdersCSV(context.Background(), api.OrderQuery{}); !errors.Is(err, api.ErrStoreUnavailable) {
+	if _, err := records.ExportOrdersCSV(context.Background(), api.PaymentOrderQuery{}); !errors.Is(err, api.ErrStoreUnavailable) {
 		t.Fatalf("raw export store error = %v, want ErrStoreUnavailable", err)
 	}
 	preserved := newRecords(t, &fakeQueries{exportErr: api.ErrNotFound})
 	if _, err := preserved.ExportReconciliationsCSV(context.Background(), api.ReconciliationQuery{}); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("classified export store error = %v, want ErrNotFound preserved", err)
-	}
-}
-
-// TestRenderReportCSV_SanitizesFormulaAndPaddingFields pins the formula-injection
-// defense and the BOM+CRLF framing of the daily reconciliation report CSV: the
-// same single CSV builder the three administrator exports use.
-func TestRenderReportCSV_SanitizesFormulaAndPaddingFields(t *testing.T) {
-	records := newRecords(t, &fakeQueries{})
-	report := api.ReconcileReport{
-		Day: "2026-12-17",
-		Items: []string{
-			"matched|=HYPERLINK(\"http://x\")|plain",
-			"matched|+1|@mail",
-			"matched|-1|a\tb",
-			"matched| \ufeff=hidden|plain\rfield",
-		},
-	}
-	text := string(records.RenderReportCSV(report))
-	if !strings.HasPrefix(text, "\ufeffday,kind,payment_order_id,detail\r\n") {
-		t.Fatalf("report csv header = %q", text)
-	}
-	for _, want := range []string{
-		"'=HYPERLINK", "'+1", "'@mail", "'-1",
-		"'a\tb", "' \ufeff=hidden", "'plain\rfield",
-	} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("sanitized field %q missing in report csv: %q", want, text)
-		}
-	}
-	if strings.Contains(strings.ReplaceAll(text, "\r\n", ""), "\n") {
-		t.Fatalf("report csv carries a bare LF: %q", text)
-	}
-	empty := string(records.RenderReportCSV(api.ReconcileReport{Day: "2026-12-17"}))
-	if empty != "\ufeffday,kind,payment_order_id,detail\r\n" {
-		t.Fatalf("empty report csv = %q", empty)
 	}
 }

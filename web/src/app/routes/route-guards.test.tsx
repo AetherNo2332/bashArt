@@ -2,10 +2,11 @@ import { describe, expect, test } from 'bun:test'
 import type { QueryClient } from '@tanstack/react-query'
 import { Window } from 'happy-dom'
 import type { IdentityProfile, PublicAuthSettings } from '@/capabilities/identity'
-import type {
-  FeaturesProjection,
-  PublicAppearance,
-  PublicFeatures,
+import {
+  EMPTY_APPEARANCE_UPDATES,
+  type FeaturesProjection,
+  type PublicAppearance,
+  type PublicFeatures,
 } from '@/capabilities/policysettings'
 import type { ProfileLoader } from '../providers/identity-session'
 import type { PublicSettingsLoader } from '../providers/public-settings-provider'
@@ -585,6 +586,195 @@ describe('workspace auth gate wiring', () => {
   })
 })
 
+/**
+ * Mounts a memory router whose child handle comes from the real router table (no duplicated
+ * path list in the test), so RequireAuth's useMatches() derivation is exercised end-to-end.
+ */
+async function mountHandleRoute(
+  loadProfile: ProfileLoader,
+  options: {
+    entry: string
+    handle: { feature: 'admin'; requirePageLogin?: boolean } | { feature: 'account' }
+    loginMode?: 'modal' | 'page' | 'error'
+  },
+) {
+  const { act, createElement } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query')
+  const { createMemoryRouter, Outlet, RouterProvider } = await import('react-router-dom')
+  const { IdentitySessionProvider, ADMIN_ROLE } = await import('../providers/identity-session')
+  const { RequireAuth, RequireRole } = await import('./route-guards')
+  const { useAuthDialogStore } = await import('@/app/auth-scene')
+
+  useAuthDialogStore.setState({ open: false, view: 'login', next: null })
+  const router = createMemoryRouter(
+    [
+      {
+        path: '/',
+        element: createElement(RequireAuth, { children: createElement(Outlet) }),
+        children: [
+          {
+            path: 'admin/*',
+            element: createElement(RequireRole, {
+              role: ADMIN_ROLE,
+              children: createElement('div', null, 'ADMIN_VIEW'),
+            }),
+            handle: options.handle,
+          },
+          {
+            path: 'settings',
+            element: createElement('div', null, 'SETTINGS_VIEW'),
+            handle: { feature: 'account' },
+          },
+        ],
+      },
+      { path: '/login', element: createElement('div', null, 'LOGIN_VIEW') },
+    ],
+    { initialEntries: [options.entry] },
+  )
+
+  const host = win.document.createElement('div')
+  win.document.body.appendChild(host)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  seedSettings(client, options.loginMode ?? 'modal')
+  const root = createRoot(host as unknown as HTMLDivElement)
+  await act(async () => {
+    root.render(
+      createElement(
+        QueryClientProvider,
+        { client },
+        createElement(IdentitySessionProvider, {
+          loadProfile,
+          children: createElement(RouterProvider, { router }),
+        }),
+      ),
+    )
+  })
+
+  return {
+    router,
+    text: () => host.textContent ?? '',
+    dialog: () => useAuthDialogStore.getState(),
+    settle: async () => {
+      await act(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      })
+    },
+    cleanup: async () => {
+      await act(async () => root.unmount())
+      host.remove()
+      client.clear()
+      useAuthDialogStore.setState({ open: false, view: 'login', next: null })
+    },
+  }
+}
+
+describe('RequireAuth route handle requirePageLogin', () => {
+  async function realAdminHandle() {
+    const { router } = await import('../router')
+    const root = router.routes.find((route) => route.path === '/')
+    return root?.children?.find((route) => route.path === 'admin/*')?.handle as
+      | { feature: 'admin'; requirePageLogin?: boolean }
+      | undefined
+  }
+
+  test('the real router declares requirePageLogin on admin/*', async () => {
+    expect((await realAdminHandle())?.requirePageLogin).toBe(true)
+  })
+
+  test('unauthenticated admin subpath redirects to /login with full next even in modal mode', async () => {
+    const handle = await realAdminHandle()
+    expect(handle).toBeDefined()
+    const h = await mountHandleRoute(async () => null, {
+      entry: '/admin/channels?tab=keys',
+      handle: handle!,
+      loginMode: 'modal',
+    })
+    try {
+      await h.settle()
+      expect(h.dialog().open).toBe(false)
+      expect(h.text()).not.toContain('ADMIN_VIEW')
+      expect(h.text()).toContain('LOGIN_VIEW')
+      expect(h.router.state.location.pathname).toBe('/login')
+      expect(h.router.state.location.search).toBe(
+        '?next=' + encodeURIComponent('/admin/channels?tab=keys'),
+      )
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('requirePageLogin overrides fail-closed settings error', async () => {
+    const handle = await realAdminHandle()
+    expect(handle).toBeDefined()
+    const h = await mountHandleRoute(async () => null, {
+      entry: '/admin',
+      handle: handle!,
+      loginMode: 'error',
+    })
+    try {
+      await h.settle()
+      expect(h.dialog().open).toBe(false)
+      expect(h.router.state.location.pathname).toBe('/login')
+      expect(h.router.state.location.search).toBe('?next=' + encodeURIComponent('/admin'))
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('authenticated non-admin is redirected home and never sees the admin view', async () => {
+    const handle = await realAdminHandle()
+    expect(handle).toBeDefined()
+    const h = await mountHandleRoute(async () => profile('viewer'), {
+      entry: '/admin/channels',
+      handle: handle!,
+      loginMode: 'modal',
+    })
+    try {
+      await h.settle()
+      expect(h.dialog().open).toBe(false)
+      expect(h.text()).not.toContain('ADMIN_VIEW')
+      expect(h.router.state.location.pathname).toBe('/')
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('authenticated admin keeps the target admin subpath and renders the admin view', async () => {
+    const handle = await realAdminHandle()
+    expect(handle).toBeDefined()
+    const h = await mountHandleRoute(async () => profile('admin'), {
+      entry: '/admin/channels',
+      handle: handle!,
+      loginMode: 'modal',
+    })
+    try {
+      await h.settle()
+      expect(h.dialog().open).toBe(false)
+      expect(h.text()).toContain('ADMIN_VIEW')
+      expect(h.router.state.location.pathname).toBe('/admin/channels')
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('routes without the declaration still follow the site loginMode', async () => {
+    const h = await mountHandleRoute(async () => null, {
+      entry: '/settings',
+      handle: { feature: 'account' },
+      loginMode: 'modal',
+    })
+    try {
+      await h.settle()
+      expect(h.dialog().open).toBe(true)
+      expect(h.dialog().next).toBe('/settings')
+      expect(h.router.state.location.pathname).toBe('/settings')
+    } finally {
+      await h.cleanup()
+    }
+  })
+})
+
 const EMPTY_PUBLIC_APPEARANCE: PublicAppearance = {
   brandName: '',
   loginTitle: '',
@@ -601,6 +791,7 @@ const EMPTY_PUBLIC_APPEARANCE: PublicAppearance = {
   icpEnabled: false,
   icpNumber: '',
   purchaseLink: '',
+  updates: { ...EMPTY_APPEARANCE_UPDATES, releases: [] },
 }
 
 function disabledPublicFeatures(): PublicFeatures {

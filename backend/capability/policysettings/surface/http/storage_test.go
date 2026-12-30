@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"bashart/backend/capability/policysettings"
 	"bashart/backend/capability/policysettings/api"
@@ -114,7 +115,7 @@ func s3Wire(secret string) string {
 	}`
 }
 
-func newStorageHandler(t *testing.T, module *policysettings.Module, probe *fakeProbe, reconcile func(context.Context) error) *StorageHandler {
+func newStorageHandler(t *testing.T, module *policysettings.Module, probe *fakeProbe, reconcile func(context.Context) error, now func() time.Time) *StorageHandler {
 	t.Helper()
 	builder := ProbeBuilder(nil)
 	if probe != nil {
@@ -128,6 +129,7 @@ func newStorageHandler(t *testing.T, module *policysettings.Module, probe *fakeP
 		ProbeBuilder: builder,
 		Reconcile:    reconcile,
 		NewID:        nil,
+		Now:          now,
 	})
 	if err != nil {
 		t.Fatalf("new storage handler: %v", err)
@@ -141,7 +143,7 @@ func TestStorageHandler_GETMaskedNeverEchoesSecret(t *testing.T) {
 		t.Fatalf("seed save: %v", err)
 	}
 
-	handler := newStorageHandler(t, module, nil, nil)
+	handler := newStorageHandler(t, module, nil, nil, nil)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, StorageRoute, nil))
 	if response.Code != http.StatusOK {
@@ -164,7 +166,7 @@ func TestStorageHandler_PUTFirstSaveTriggersReconcile(t *testing.T) {
 	reconciled := false
 	reconcile := func(context.Context) error { reconciled = true; return nil }
 
-	handler := newStorageHandler(t, module, nil, reconcile)
+	handler := newStorageHandler(t, module, nil, reconcile, nil)
 	request := httptest.NewRequest(http.MethodPut, StorageRoute, strings.NewReader(s3Wire("plain-secret")))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
@@ -196,7 +198,7 @@ func TestStorageHandler_PUTBlankSecretKeepsStoredAndKeywordChangeClearsDigest(t 
 	// Blank secret + blank access key id keep the stored sealed credential.
 	body := s3Wire("")
 	body = strings.Replace(body, `"access_key_id":"AKID-example"`, `"access_key_id":""`, 1)
-	handler := newStorageHandler(t, module, nil, nil)
+	handler := newStorageHandler(t, module, nil, nil, nil)
 	request := httptest.NewRequest(http.MethodPut, StorageRoute+"?expected_revision=2", strings.NewReader(body))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
@@ -231,7 +233,7 @@ func TestStorageHandler_PUTBlankSecretKeepsStoredAndKeywordChangeClearsDigest(t 
 
 func TestStorageHandler_PUTUnknownFieldIs400(t *testing.T) {
 	module, _ := newStorageModule(t)
-	handler := newStorageHandler(t, module, nil, nil)
+	handler := newStorageHandler(t, module, nil, nil, nil)
 	body := strings.Replace(s3Wire("secret"), `"s3_preset":"aws"`, `"s3_preset":"aws","surprise":true`, 1)
 	request := httptest.NewRequest(http.MethodPut, StorageRoute, strings.NewReader(body))
 	response := httptest.NewRecorder()
@@ -246,7 +248,7 @@ func TestStorageHandler_PUTRevisionConflictIs409(t *testing.T) {
 	if _, err := module.SavePlatformStorageConfig(context.Background(), "admin-1", s3Input("secret"), 0); err != nil {
 		t.Fatalf("seed save: %v", err)
 	}
-	handler := newStorageHandler(t, module, nil, nil)
+	handler := newStorageHandler(t, module, nil, nil, nil)
 	request := httptest.NewRequest(http.MethodPut, StorageRoute+"?expected_revision=99", strings.NewReader(s3Wire("secret-2")))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
@@ -258,7 +260,7 @@ func TestStorageHandler_PUTRevisionConflictIs409(t *testing.T) {
 func TestStorageHandler_PUTReconcileFailureIs503(t *testing.T) {
 	module, _ := newStorageModule(t)
 	reconcileErr := errors.New("location snapshot unreachable")
-	handler := newStorageHandler(t, module, nil, func(context.Context) error { return reconcileErr })
+	handler := newStorageHandler(t, module, nil, func(context.Context) error { return reconcileErr }, nil)
 	request := httptest.NewRequest(http.MethodPut, StorageRoute, strings.NewReader(s3Wire("secret")))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
@@ -275,6 +277,29 @@ func TestStorageHandler_PUTReconcileFailureIs503(t *testing.T) {
 	}
 }
 
+func TestStorageHandler_TESTLimiterThrottlesAfterSix(t *testing.T) {
+	module, _ := newStorageModule(t)
+	if _, err := module.SavePlatformStorageConfig(context.Background(), "admin-1", s3Input("probe-secret"), 0); err != nil {
+		t.Fatalf("seed save: %v", err)
+	}
+	probe := &fakeProbe{ok: true, digest: "d", bytes: 1}
+	now := time.Now().UTC()
+	handler := newStorageHandler(t, module, probe, nil, func() time.Time { return now })
+
+	for i := 0; i < testLimitPerWindow; i++ {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, StorageTestRoute, strings.NewReader(s3Wire(""))))
+		if response.Code != http.StatusOK {
+			t.Fatalf("probe %d status = %d body=%s", i+1, response.Code, response.Body.String())
+		}
+	}
+	throttled := httptest.NewRecorder()
+	handler.ServeHTTP(throttled, httptest.NewRequest(http.MethodPost, StorageTestRoute, strings.NewReader(s3Wire(""))))
+	if throttled.Code != http.StatusTooManyRequests {
+		t.Fatalf("throttled probe status = %d body=%s", throttled.Code, throttled.Body.String())
+	}
+}
+
 func TestStorageHandler_TESTSuccessRecordsDigest(t *testing.T) {
 	module, _ := newStorageModule(t)
 	ctx := context.Background()
@@ -282,7 +307,7 @@ func TestStorageHandler_TESTSuccessRecordsDigest(t *testing.T) {
 		t.Fatalf("seed save: %v", err)
 	}
 	probe := &fakeProbe{ok: true, digest: "probe-digest-1", bytes: 1024}
-	handler := newStorageHandler(t, module, probe, nil)
+	handler := newStorageHandler(t, module, probe, nil, nil)
 
 	request := httptest.NewRequest(http.MethodPost, StorageTestRoute, strings.NewReader(s3Wire("")))
 	response := httptest.NewRecorder()
@@ -324,7 +349,7 @@ func TestStorageHandler_TESTConnectionFailureKeepsDigest(t *testing.T) {
 	}
 	probeErr := errors.New("authentication failed")
 	probe := &fakeProbe{verifyErr: probeErr, classifyToken: "credentials_invalid"}
-	handler := newStorageHandler(t, module, probe, nil)
+	handler := newStorageHandler(t, module, probe, nil, nil)
 
 	request := httptest.NewRequest(http.MethodPost, StorageTestRoute, strings.NewReader(s3Wire("")))
 	response := httptest.NewRecorder()
@@ -352,7 +377,7 @@ func TestStorageHandler_TESTReadBackMismatchIs400AndKeepsDigest(t *testing.T) {
 		t.Fatalf("record prior digest: %v", err)
 	}
 	probe := &fakeProbe{ok: false, classifyToken: "read_back_mismatch"}
-	handler := newStorageHandler(t, module, probe, nil)
+	handler := newStorageHandler(t, module, probe, nil, nil)
 
 	request := httptest.NewRequest(http.MethodPost, StorageTestRoute, strings.NewReader(s3Wire("")))
 	response := httptest.NewRecorder()
@@ -381,7 +406,7 @@ func TestStorageHandler_TESTReadBackMismatchIs400AndKeepsDigest(t *testing.T) {
 
 func TestStorageHandler_TESTLocalBackendSkipped(t *testing.T) {
 	module, _ := newStorageModule(t)
-	handler := newStorageHandler(t, module, nil, nil)
+	handler := newStorageHandler(t, module, nil, nil, nil)
 
 	request := httptest.NewRequest(http.MethodPost, StorageTestRoute, strings.NewReader(
 		`{"driver":"local","public_base_url":"https://pub.example.com"}`))

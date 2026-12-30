@@ -3,7 +3,6 @@ package assembly_test
 import (
 	"context"
 	"errors"
-	"math/big"
 	"testing"
 
 	identityapi "bashart/backend/capability/identity/api"
@@ -91,14 +90,14 @@ func TestSlice1_GovernanceAuditWiredThroughRealGraph(t *testing.T) {
 		return n
 	}
 
-	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(1000), "wired grant"); err != nil {
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, 1000, "wired grant"); err != nil {
 		t.Fatalf("admin grant: %v", err)
 	}
 	if got := countAudit(`action = ? AND target_id = ?`, "billing.admin_grant", g.user.UserID); got != 1 {
 		t.Fatalf("billing.admin_grant audit rows = %d, want 1", got)
 	}
 	account, err := g.graph.Billing.Account(ctx, g.user.UserID)
-	if err != nil || account.AvailableMicrocredits.Int64() != 1000 {
+	if err != nil || account.AvailableMicrocredits != 1000 {
 		t.Fatalf("account after grant = (%+v, err=%v), want available 1000", account, err)
 	}
 
@@ -120,14 +119,14 @@ func TestSlice1_GovernanceAuditWiredThroughRealGraph(t *testing.T) {
 	if _, err := g.db.ExecContext(ctx, `CREATE TRIGGER fail_audit_wire BEFORE INSERT ON admin_audit_events BEGIN SELECT RAISE(ABORT, 'audit down'); END`); err != nil {
 		t.Fatalf("install audit failure trigger: %v", err)
 	}
-	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(500), "must roll back"); err == nil {
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, 500, "must roll back"); err == nil {
 		t.Fatal("AdminGrant succeeded although the audit INSERT failed")
 	}
 	if got := countAudit(`1 = 1`); got != beforeAudit {
 		t.Fatalf("audit rows after failed grant = %d, want unchanged %d", got, beforeAudit)
 	}
 	account, err = g.graph.Billing.Account(ctx, g.user.UserID)
-	if err != nil || account.AvailableMicrocredits.Int64() != 1000 {
+	if err != nil || account.AvailableMicrocredits != 1000 {
 		t.Fatalf("account after failed grant = (%+v, err=%v), want unchanged 1000", account, err)
 	}
 }

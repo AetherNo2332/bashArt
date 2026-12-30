@@ -8,17 +8,17 @@ import (
 )
 
 func TestNormalizeOrderQuery_DefaultsAndBounds(t *testing.T) {
-	query, err := NormalizeOrderQuery(api.OrderQuery{})
+	query, err := NormalizeOrderQuery(api.PaymentOrderQuery{})
 	if err != nil {
 		t.Fatalf("normalize: %v", err)
 	}
 	if query.TimeField != "created" || query.Page != 1 || query.PageSize != api.DefaultPageSize {
 		t.Fatalf("query = %+v", query)
 	}
-	if _, err := NormalizeOrderQuery(api.OrderQuery{PageSize: api.MaxPageSize + 1}); !errors.Is(err, api.ErrInvalidRequest) {
+	if _, err := NormalizeOrderQuery(api.PaymentOrderQuery{PageSize: api.MaxPageSize + 1}); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("oversize page size err = %v", err)
 	}
-	if _, err := NormalizeOrderQuery(api.OrderQuery{TimeField: "unknown"}); !errors.Is(err, api.ErrInvalidRequest) {
+	if _, err := NormalizeOrderQuery(api.PaymentOrderQuery{TimeField: "unknown"}); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("unknown time field err = %v", err)
 	}
 }
@@ -38,7 +38,7 @@ func TestNormalizeRange_RejectsBadDates(t *testing.T) {
 // normalizer reuses every list filter but never validates or forwards page /
 // page_size: an out-of-range page pair is ignored instead of rejected.
 func TestNormalizeOrderExport_IgnoresPaginationAndKeepsFilters(t *testing.T) {
-	query, err := NormalizeOrderExport(api.OrderQuery{
+	query, err := NormalizeOrderExport(api.PaymentOrderQuery{
 		Status: " paid ", Keyword: " k ", Provider: " testpay ", TimeField: " credited ",
 		From: "2026-12-01", To: "2026-12-18", Page: -7, PageSize: 99999,
 	})
@@ -52,11 +52,11 @@ func TestNormalizeOrderExport_IgnoresPaginationAndKeepsFilters(t *testing.T) {
 	if query.Page != 0 || query.PageSize != 0 {
 		t.Fatalf("export kept pagination: page=%d pageSize=%d, want 0/0", query.Page, query.PageSize)
 	}
-	defaulted, err := NormalizeOrderExport(api.OrderQuery{})
+	defaulted, err := NormalizeOrderExport(api.PaymentOrderQuery{})
 	if err != nil || defaulted.TimeField != "created" || defaulted.Page != 0 || defaulted.PageSize != 0 {
 		t.Fatalf("defaulted export = %+v err=%v", defaulted, err)
 	}
-	for name, bad := range map[string]api.OrderQuery{
+	for name, bad := range map[string]api.PaymentOrderQuery{
 		"time field": {TimeField: "updated"},
 		"from date":  {From: "2026/12/01"},
 		"to date":    {To: "2026-02-30"},
@@ -67,7 +67,7 @@ func TestNormalizeOrderExport_IgnoresPaginationAndKeepsFilters(t *testing.T) {
 		}
 	}
 	// The paginated list query still rejects out-of-range pagination.
-	if _, err := NormalizeOrderQuery(api.OrderQuery{PageSize: api.MaxPageSize + 1}); !errors.Is(err, api.ErrInvalidRequest) {
+	if _, err := NormalizeOrderQuery(api.PaymentOrderQuery{PageSize: api.MaxPageSize + 1}); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("list oversize page err = %v, want ErrInvalidRequest", err)
 	}
 }
@@ -85,13 +85,17 @@ func TestNormalizeReconciliationExport_IgnoresPagination(t *testing.T) {
 		t.Fatalf("run export query = %+v", query)
 	}
 	for name, bad := range map[string]api.ReconciliationQuery{
-		"bad from": {From: "2026-13-01"},
-		"bad to":   {To: "2026-1-1"},
-		"reversed": {From: "2026-12-18", To: "2026-12-01"},
+		"bad from":   {From: "2026-13-01"},
+		"bad to":     {To: "2026-1-1"},
+		"reversed":   {From: "2026-12-18", To: "2026-12-01"},
+		"bad status": {Status: "archived"},
 	} {
 		if _, err := NormalizeReconciliationExport(bad); !errors.Is(err, api.ErrInvalidRequest) {
 			t.Fatalf("%s err = %v, want ErrInvalidRequest", name, err)
 		}
+	}
+	if _, err := NormalizeReconciliationQuery(api.ReconciliationQuery{Status: "archived"}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("list bad status err = %v, want ErrInvalidRequest", err)
 	}
 	if _, err := NormalizeReconciliationQuery(api.ReconciliationQuery{PageSize: api.MaxPageSize + 1}); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("list oversize page err = %v, want ErrInvalidRequest", err)
@@ -111,10 +115,9 @@ func TestNormalizeReconciliationItemExport_RequiresRunAndIgnoresPagination(t *te
 	if query.RunID != "run-1" || query.Result != "missing_order" || query.Page != 0 || query.PageSize != 0 {
 		t.Fatalf("item export query = %+v", query)
 	}
-	// result is passed through exactly: an unknown value is not rejected here
-	// (there is no second kind vocabulary in records).
-	if pass, err := NormalizeReconciliationItemExport(api.ReconciliationItemQuery{RunID: "run-1", Result: "vendor_custom_kind"}); err != nil || pass.Result != "vendor_custom_kind" {
-		t.Fatalf("passthrough result = %+v err=%v", pass, err)
+	// result is a closed vocabulary: an unknown kind is rejected as invalid.
+	if _, err := NormalizeReconciliationItemExport(api.ReconciliationItemQuery{RunID: "run-1", Result: "vendor_custom_kind"}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("unknown kind err = %v, want ErrInvalidRequest", err)
 	}
 	if _, err := NormalizeReconciliationItemExport(api.ReconciliationItemQuery{RunID: "  "}); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("missing run id err = %v, want ErrInvalidRequest", err)

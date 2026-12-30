@@ -14,6 +14,7 @@ import type {
   AgentRunStatus,
   AgentRunSummary,
   AgentScope,
+  AgentSessionEvent,
   AgentSessionDeleteResult,
   AgentSessionSummary,
   AgentTraceRow,
@@ -87,6 +88,8 @@ export interface AgentTransport {
   openSession(declaration: AgentPanelDeclaration, signal?: AbortSignal): Promise<AgentSessionSnapshot>
   /** 按指定 sessionId 加载会话快照；404/403 须直接抛错，不伪造空会话。 */
   loadSession?(sessionId: string, signal?: AbortSignal): Promise<AgentSessionSnapshot>
+  /** 一次性读取会话上下文用量（run 终态后按需刷新，不走轮询）。 */
+  getContext?(sessionId: string, signal?: AbortSignal): Promise<AgentContextUsage>
   /** 一次性读取会话轨迹统计与行（用于切到轨迹视图或 run 终态后按需刷新）。 */
   getTrace?(sessionId: string, signal?: AbortSignal): Promise<{ stats: AgentTraceStats; rows: AgentTraceRow[] }>
   /** 提交一条运行请求。 */
@@ -124,6 +127,12 @@ export interface AgentTransport {
   cancelRun?(runId: string, reason?: string, signal?: AbortSignal): Promise<{ runId: string; status: AgentRunStatus }>
   /** 读取真实待发队列。 */
   getQueue?(sessionId: string, signal?: AbortSignal): Promise<AgentQueueView>
+  /**
+   * 订阅会话级 SSE（`GET /agent/sessions/{sid}/events`）：`snapshot` + `state`，
+   * 作为 queue 与 active_run 的主源；重连 / 退避 / Last-Event-ID 由能力层 adapter 负责，
+   * 调用方只在切会话 / 卸载 / 重置时 abort。缺省（mock / demo / unavailable）保持诚实降级。
+   */
+  subscribeSessionEvents?(sessionId: string, signal: AbortSignal): AsyncIterable<AgentSessionEvent>
   /** 暂停 / 恢复 / 插队（revision CAS）。 */
   updateQueue?(sessionId: string, update: AgentQueueUpdate, signal?: AbortSignal): Promise<AgentQueueView>
   /** 编辑排队消息文本（revision CAS）。 */
@@ -153,6 +162,18 @@ export interface AgentTransport {
 export interface AgentPorts {
   transport: AgentTransport
   accountScope: string
+  /** Home 生成结果读取与素材 URL 签发；其实现复用 task / assets 能力端口。 */
+  mediaTasks?: AgentMediaTaskPort
+}
+
+/** Home task/media capability projected from the existing tasks and assets ports. */
+export interface AgentMediaTaskPort {
+  get(taskId: string, signal?: AbortSignal): Promise<{
+    status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+    media: readonly { resourceId: string; kind: 'image' | 'video'; label: string }[]
+  }>
+  cancel(taskId: string, signal?: AbortSignal): Promise<void>
+  resolve(resourceId: string, signal?: AbortSignal): Promise<string>
 }
 
 /** 队列条目是前端本地态；这里仅保留类型引用，避免散落重复定义。 */

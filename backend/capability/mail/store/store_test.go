@@ -273,7 +273,7 @@ func TestLogDelivery_WritesAllColumns(t *testing.T) {
 	}
 	entry := api.EmailLog{
 		ID: "log-1", UserID: "u1", ToAddress: "alice@example.com",
-		Template: "verify_email", Subject: "your code", Status: "failed",
+		Template: api.PurposeVerifyEmail, Subject: "your code", Status: api.StatusFailed,
 		Error: "smtp: 451", CreatedAt: now,
 	}
 	if err := s.LogDelivery(context.Background(), entry); err != nil {
@@ -290,7 +290,7 @@ func TestLogDelivery_WritesAllColumns(t *testing.T) {
 	if len(args) != 13 {
 		t.Fatalf("args = %d, want 13", len(args))
 	}
-	if args[0] != "log-1" || args[2] != "alice@example.com" || args[5] != "failed" ||
+	if args[0] != "log-1" || args[2] != "alice@example.com" || args[5] != api.StatusFailed ||
 		args[6] != "smtp: 451" || args[12] != "2026-12-14T12:00:00.000Z" {
 		t.Fatalf("args = %#v", args)
 	}

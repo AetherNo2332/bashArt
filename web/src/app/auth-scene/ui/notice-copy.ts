@@ -8,6 +8,7 @@ const NOTICE_TITLE_KEY: Record<AuthNoticeScenario, string> = {
   noVerificationMethod: 'auth.notice.noMethodTitle',
   recoveryEmailDisabled: 'auth.notice.recoveryEmailDisabledTitle',
   invalidCredentials: 'auth.notice.invalidCredentialsBody',
+  passwordRequired: 'auth.oauth.passwordRequiredBody',
   accountLocked: 'auth.notice.lockedTitle',
   accountExists: 'auth.notice.accountExistsTitle',
   registrationClosed: 'auth.notice.registrationClosedTitle',

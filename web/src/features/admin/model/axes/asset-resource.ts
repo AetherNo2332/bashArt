@@ -26,6 +26,10 @@ import type {
  */
 export interface AdminStorageResourceQuery {
   userId?: string
+  /** 自由文本账号检索（wire `user_query`；后端经目录端口解析为 user_id IN (...)）。 */
+  userQuery?: string
+  /** 已解析的用户 ID 清单（wire `user_ids`；一般由后端解析，前端仅透传）。 */
+  userIds?: string[]
   keyword?: string
   kind?: string
   location?: string

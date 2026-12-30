@@ -5,6 +5,8 @@
 > 基线：`5758703fd`（其上 `7f2fcab46` 为 foundation dialect sink 收口）；共享写回执合同基线提交 `439b85f17`（`AdminWriteResult` 成功分支 `revision: number | null`，禁止伪造 0）。
 > 集成分支：`feat/admin-wiring-integration`（从基线拉出，已合并 7 条 lane 分支，未 push，未触碰主工作区未提交批次）。
 > 方法：从老仓 `F:\Trae projects\open-ai-canvas` 的 `web/src/pages/admin/**` 与后台接口倒推，两路只读侦察产出“设置/动作 → 能力包缺口矩阵”，再按功能域拆独立 worktree lane 并行施工，总协调做语义合并、验证与落档。
+>
+> **2026-12-26 后置注记**：H-CHANNEL-20/21/22 已落地并提交（`ab848e55c` / `963063b41` / `3453fc265`）；providercatalog 四端点 + 三步向导已在仓并挂载 `channels-workspace`；本文 2026-12-19 的「未做 / 旧字段名」为当时记录。
 
 ## 1. 总览
 

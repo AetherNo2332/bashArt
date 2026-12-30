@@ -4,12 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
 	"bashart/backend/capability/payment/api"
-	"bashart/backend/foundation/sqltext"
 	"bashart/backend/foundation/sqldb"
+	"bashart/backend/foundation/sqltext"
 	"bashart/backend/migrations"
 
 	_ "modernc.org/sqlite"
@@ -75,8 +76,8 @@ func TestSQLite_ProductReadsTheCatalogueRow(t *testing.T) {
 		!product.Active || product.Kind != "credits" {
 		t.Fatalf("product = %+v", product)
 	}
-	if product.Microcredits.Int64() != 1_000_000 {
-		t.Fatalf("microcredits = %d", product.Microcredits.Int64())
+	if product.Microcredits != 1_000_000 {
+		t.Fatalf("microcredits = %d", product.Microcredits)
 	}
 
 	missing, err := s.Product(ctx, "missing")
@@ -374,25 +375,28 @@ func TestSQLite_PaidOnReturnsOnlyThePaidOrdersOfTheDay(t *testing.T) {
 	}
 }
 
-// TestSQLite_RecordReconciliationReplacesTheDayRun proves a repeated run of the
-// same day upserts the header and replaces the item rows instead of colliding
-// on the unique day index.
-func TestSQLite_RecordReconciliationReplacesTheDayRun(t *testing.T) {
+// TestSQLite_RerunReplacesTheDayRun proves a repeated run of the same day starts
+// a new attempt on the single row, replaces the item rows and bumps the attempt
+// count instead of colliding on the unique day index.
+func TestSQLite_RerunReplacesTheDayRun(t *testing.T) {
 	s, db := openSQLite(t)
 	ctx := context.Background()
 
 	first := api.ReconcileReport{Day: "2026-12-17", RunID: "run-1", Checked: 2, Mismatched: 1,
 		Items: []string{"matched|order-1|100 cents", "missing_order||prov-x has no local order"}}
-	if err := s.RecordReconciliation(ctx, first); err != nil {
+	if err := recordReport(ctx, s, first); err != nil {
 		t.Fatalf("record first: %v", err)
 	}
 	if rows := countItems(t, db, "2026-12-17"); rows != 2 {
 		t.Fatalf("first items = %d, want 2", rows)
 	}
+	if run := runRow(t, db, "2026-12-17"); run.AttemptCount != 1 || run.Status != "done" {
+		t.Fatalf("first run = %+v, want attempt 1 done", run)
+	}
 
 	second := api.ReconcileReport{Day: "2026-12-17", RunID: "run-2", Checked: 1, Mismatched: 0,
 		Items: []string{"matched|order-1|100 cents"}}
-	if err := s.RecordReconciliation(ctx, second); err != nil {
+	if err := recordReport(ctx, s, second); err != nil {
 		t.Fatalf("record second: %v", err)
 	}
 	if rows := countItems(t, db, "2026-12-17"); rows != 1 {
@@ -400,6 +404,10 @@ func TestSQLite_RecordReconciliationReplacesTheDayRun(t *testing.T) {
 	}
 	if runs := countRuns(t, db, "2026-12-17"); runs != 1 {
 		t.Fatalf("runs = %d, want 1", runs)
+	}
+	run := runRow(t, db, "2026-12-17")
+	if run.ID != "run-2" || run.AttemptCount != 2 || run.Status != "done" {
+		t.Fatalf("rerun row = %+v, want run-2 attempt 2 done", run)
 	}
 }
 
@@ -645,38 +653,38 @@ func TestSQLite_ListOrdersFiltersPaginatesAndTimeFields(t *testing.T) {
 	pay(order4, "t-legacy", "prov-order-4", fixedClock)
 
 	// Exact status and provider filters.
-	page, err := s.ListOrders(ctx, api.OrderQuery{Status: "paid"})
+	page, err := s.ListOrders(ctx, api.PaymentOrderQuery{Status: "paid"})
 	if err != nil {
 		t.Fatalf("list paid: %v", err)
 	}
 	if page.Total != 2 || page.Page != 1 || page.PageSize != api.DefaultPageSize {
 		t.Fatalf("paid page = %+v", page)
 	}
-	page, err = s.ListOrders(ctx, api.OrderQuery{Provider: "otherpay"})
+	page, err = s.ListOrders(ctx, api.PaymentOrderQuery{Provider: "otherpay"})
 	if err != nil || page.Total != 1 || page.Orders[0].ID != "order-3" {
 		t.Fatalf("provider page = %+v err=%v", page, err)
 	}
 
 	// Keyword matches id/provider_order_id/user_id and literal wildcard chars.
-	page, err = s.ListOrders(ctx, api.OrderQuery{Keyword: "order-3"})
+	page, err = s.ListOrders(ctx, api.PaymentOrderQuery{Keyword: "order-3"})
 	if err != nil || page.Total != 1 || page.Orders[0].ID != "order-3" {
 		t.Fatalf("keyword id = %+v err=%v", page, err)
 	}
-	page, err = s.ListOrders(ctx, api.OrderQuery{Keyword: "abc_100%"})
+	page, err = s.ListOrders(ctx, api.PaymentOrderQuery{Keyword: "abc_100%"})
 	if err != nil || page.Total != 1 || page.Orders[0].ID != "order-2" {
 		t.Fatalf("keyword wildcard literal = %+v err=%v", page, err)
 	}
-	page, err = s.ListOrders(ctx, api.OrderQuery{Keyword: "abcX100"})
+	page, err = s.ListOrders(ctx, api.PaymentOrderQuery{Keyword: "abcX100"})
 	if err != nil || page.Total != 0 {
 		t.Fatalf("keyword wildcard should not match = %+v err=%v", page, err)
 	}
 
 	// Pagination: newest created first (order-4/order-3/order-2/order-1).
-	page, err = s.ListOrders(ctx, api.OrderQuery{Page: 1, PageSize: 2})
+	page, err = s.ListOrders(ctx, api.PaymentOrderQuery{Page: 1, PageSize: 2})
 	if err != nil || page.Total != 4 || len(page.Orders) != 2 {
 		t.Fatalf("page 1 = %+v err=%v", page, err)
 	}
-	page2, err := s.ListOrders(ctx, api.OrderQuery{Page: 2, PageSize: 2})
+	page2, err := s.ListOrders(ctx, api.PaymentOrderQuery{Page: 2, PageSize: 2})
 	if err != nil || page2.Total != 4 || len(page2.Orders) != 2 {
 		t.Fatalf("page 2 = %+v err=%v", page2, err)
 	}
@@ -687,27 +695,27 @@ func TestSQLite_ListOrdersFiltersPaginatesAndTimeFields(t *testing.T) {
 	// Time fields: created day, paid day (order-2 only; legacy order-4 excluded
 	// because its paid_at is empty) and credited day (order-2 only).
 	day := fixedClock.Format("2006-01-02")
-	page, err = s.ListOrders(ctx, api.OrderQuery{TimeField: "created", From: day, To: day})
+	page, err = s.ListOrders(ctx, api.PaymentOrderQuery{TimeField: "created", From: day, To: day})
 	if err != nil || page.Total != 2 || page.Orders[0].ID != "order-3" || page.Orders[1].ID != "order-4" {
 		t.Fatalf("created range = %+v err=%v", page, err)
 	}
 	paidDay := fixedClock.AddDate(0, 0, -1).Format("2006-01-02")
-	page, err = s.ListOrders(ctx, api.OrderQuery{TimeField: "paid", From: paidDay, To: paidDay})
+	page, err = s.ListOrders(ctx, api.PaymentOrderQuery{TimeField: "paid", From: paidDay, To: paidDay})
 	if err != nil || page.Total != 1 || page.Orders[0].ID != "order-2" {
 		t.Fatalf("paid range = %+v err=%v", page, err)
 	}
-	page, err = s.ListOrders(ctx, api.OrderQuery{TimeField: "credited", From: paidDay, To: paidDay})
+	page, err = s.ListOrders(ctx, api.PaymentOrderQuery{TimeField: "credited", From: paidDay, To: paidDay})
 	if err != nil || page.Total != 1 || page.Orders[0].ID != "order-2" {
 		t.Fatalf("credited range = %+v err=%v", page, err)
 	}
-	page, err = s.ListOrders(ctx, api.OrderQuery{TimeField: "paid", From: day, To: day})
+	page, err = s.ListOrders(ctx, api.PaymentOrderQuery{TimeField: "paid", From: day, To: day})
 	if err != nil || page.Total != 0 {
 		t.Fatalf("paid range today = %+v err=%v (want empty)", page, err)
 	}
 	_ = order1
 
 	// Invalid parameters are classified ErrInvalidRequest.
-	invalid := []api.OrderQuery{
+	invalid := []api.PaymentOrderQuery{
 		{TimeField: "updated"},
 		{Page: -1},
 		{PageSize: api.MaxPageSize + 1},
@@ -733,7 +741,7 @@ func TestSQLite_ListReconciliationsAndItemsFiltersPaginates(t *testing.T) {
 	second := api.ReconcileReport{Day: "2026-12-17", RunID: "run-17", Checked: 3, Mismatched: 2,
 		Items: []string{"matched|order-2|100 cents", "missing_order||prov-y has no local order", "amount_mismatch|order-3|local 100, provider 200"}}
 	for _, report := range []api.ReconcileReport{first, second} {
-		if err := s.RecordReconciliation(ctx, report); err != nil {
+		if err := recordReport(ctx, s, report); err != nil {
 			t.Fatalf("record %s: %v", report.Day, err)
 		}
 	}
@@ -839,13 +847,13 @@ func TestSQLite_ExportMethodsReuseFiltersAndStayBounded(t *testing.T) {
 	pay(old, "t-1", "prov-1", fixedClock.Add(-48*time.Hour))
 	pay(fresh, "t-2", "prov-2", fixedClock)
 
-	if err := s.RecordReconciliation(ctx, api.ReconcileReport{
+	if err := recordReport(ctx, s, api.ReconcileReport{
 		Day: fixedClock.AddDate(0, 0, -1).Format("2006-01-02"), RunID: "run-old",
 		Checked: 1, Mismatched: 0, Items: []string{"matched|order-1|100 cents"},
 	}); err != nil {
 		t.Fatalf("record old run: %v", err)
 	}
-	if err := s.RecordReconciliation(ctx, api.ReconcileReport{
+	if err := recordReport(ctx, s, api.ReconcileReport{
 		Day: fixedClock.Format("2006-01-02"), RunID: "run-today",
 		Checked: 1, Mismatched: 1,
 		Items: []string{"missing_order||prov-x has no local order"},
@@ -854,7 +862,7 @@ func TestSQLite_ExportMethodsReuseFiltersAndStayBounded(t *testing.T) {
 	}
 
 	// Orders export: paid only, bounded, newest first.
-	orders, err := s.ExportOrders(ctx, api.OrderQuery{Status: "paid"}, api.MaxExportRows+1)
+	orders, err := s.ExportOrders(ctx, api.PaymentOrderQuery{Status: "paid"}, api.MaxExportRows+1)
 	if err != nil {
 		t.Fatalf("export orders: %v", err)
 	}
@@ -914,7 +922,7 @@ func TestSQLite_ExportMethodsReuseFiltersAndStayBounded(t *testing.T) {
 	// The export limit is a hard row bound: a smaller limit truncates, while the
 	// probe window still returns more than MaxExportRows rows so the records
 	// facade can refuse the over-cap export.
-	limited, err := s.ExportOrders(ctx, api.OrderQuery{Status: "paid"}, 1)
+	limited, err := s.ExportOrders(ctx, api.PaymentOrderQuery{Status: "paid"}, 1)
 	if err != nil {
 		t.Fatalf("export orders with limit 1: %v", err)
 	}
@@ -941,7 +949,7 @@ func TestSQLite_ExportOrdersProbeWindow(t *testing.T) {
 		t.Fatalf("bulk insert orders: %v", err)
 	}
 
-	orders, err := s.ExportOrders(ctx, api.OrderQuery{Status: "paid"}, api.MaxExportRows+1)
+	orders, err := s.ExportOrders(ctx, api.PaymentOrderQuery{Status: "paid"}, api.MaxExportRows+1)
 	if err != nil {
 		t.Fatalf("export probe: %v", err)
 	}
@@ -949,12 +957,307 @@ func TestSQLite_ExportOrdersProbeWindow(t *testing.T) {
 		t.Fatalf("probe export returned %d rows, want %d", len(orders), total)
 	}
 	// The default (non-positive) limit applies the same probe window.
-	orders, err = s.ExportOrders(ctx, api.OrderQuery{Status: "paid"}, 0)
+	orders, err = s.ExportOrders(ctx, api.PaymentOrderQuery{Status: "paid"}, 0)
 	if err != nil {
 		t.Fatalf("export default probe: %v", err)
 	}
 	if len(orders) != total {
 		t.Fatalf("default probe export returned %d rows, want %d", len(orders), total)
+	}
+}
+
+// TestSQLite_OrderPrincipalReadsAggregateOnlyPaidOrders proves the D-5 read-only
+// principal projection: by-buyer sums the paid_cents of paid orders, by-order
+// returns each paid order's collected principal; pending/closed rows and
+// unknown ids carry no entry, an empty batch returns an empty map and an
+// over-cap batch is refused.
+func TestSQLite_OrderPrincipalReadsAggregateOnlyPaidOrders(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	seedProduct(t, db, "credits-100", 20)
+
+	mkPending := func(id, userID string, createdAt time.Time) api.PaymentOrder {
+		t.Helper()
+		order := api.PaymentOrder{
+			ID: id, UserID: userID, ProductID: "credits-100", Provider: "testpay",
+			AmountCents: 100, Currency: "CNY", Status: "pending", StockReserved: true,
+			IdempotencyKey: "key-" + id, CreatedAt: createdAt, UpdatedAt: createdAt,
+		}
+		if _, _, err := s.Create(ctx, order); err != nil {
+			t.Fatalf("create %s: %v", id, err)
+		}
+		return order
+	}
+	pay := func(order api.PaymentOrder, tradeNo, providerOrderID string, paidCents int64, paidAt time.Time) {
+		t.Helper()
+		paid := order
+		paid.Status = "paid"
+		paid.TradeNo = tradeNo
+		paid.PaidCents = paidCents
+		paid.ProviderOrderID = providerOrderID
+		paid.StockReserved = false
+		paid.UpdatedAt = paidAt
+		paid.PaidAt = paidAt
+		if _, err := s.Advance(ctx, paid, "pending"); err != nil {
+			t.Fatalf("advance %s: %v", order.ID, err)
+		}
+	}
+	closeOrder := func(order api.PaymentOrder, updatedAt time.Time) {
+		t.Helper()
+		closed := order
+		closed.Status = "closed"
+		closed.StockReserved = false
+		closed.UpdatedAt = updatedAt
+		if _, err := s.Advance(ctx, closed, "pending"); err != nil {
+			t.Fatalf("close %s: %v", order.ID, err)
+		}
+	}
+
+	o1 := mkPending("order-1", "u1", fixedClock.Add(-time.Hour))
+	o2 := mkPending("order-2", "u1", fixedClock)
+	o3 := mkPending("order-3", "u2", fixedClock)
+	mkPending("order-4", "u1", fixedClock)
+	o5 := mkPending("order-5", "u3", fixedClock)
+	pay(o1, "t-1", "prov-1", 100, fixedClock.Add(-time.Hour))
+	pay(o2, "t-2", "prov-2", 50, fixedClock)
+	pay(o3, "t-3", "prov-3", 200, fixedClock)
+	closeOrder(o5, fixedClock)
+	// o4 stays pending, o5 closed: neither contributes principal.
+
+	byUser, err := s.OrderPrincipalByUserIDs(ctx, []string{"u1", "u2", "u3", "missing"})
+	if err != nil {
+		t.Fatalf("by user ids: %v", err)
+	}
+	if byUser["u1"] != 150 || byUser["u2"] != 200 {
+		t.Fatalf("by user = %+v, want u1=150 u2=200", byUser)
+	}
+	if _, ok := byUser["u3"]; ok {
+		t.Fatalf("closed buyer u3 must have no entry: %+v", byUser)
+	}
+	if _, ok := byUser["missing"]; ok {
+		t.Fatalf("unknown buyer must have no entry: %+v", byUser)
+	}
+
+	byOrder, err := s.OrderPrincipalByIDs(ctx, []string{"order-1", "order-2", "order-3", "order-4", "order-5", "missing"})
+	if err != nil {
+		t.Fatalf("by order ids: %v", err)
+	}
+	if byOrder["order-1"] != 100 || byOrder["order-2"] != 50 || byOrder["order-3"] != 200 {
+		t.Fatalf("by order = %+v", byOrder)
+	}
+	if _, ok := byOrder["order-4"]; ok {
+		t.Fatalf("pending order must have no entry: %+v", byOrder)
+	}
+	if _, ok := byOrder["order-5"]; ok {
+		t.Fatalf("closed order must have no entry: %+v", byOrder)
+	}
+
+	// Empty batches return an empty map without reading the rows.
+	emptyByUser, err := s.OrderPrincipalByUserIDs(ctx, nil)
+	if err != nil || len(emptyByUser) != 0 {
+		t.Fatalf("empty by user = %+v, err %v", emptyByUser, err)
+	}
+	emptyByOrder, err := s.OrderPrincipalByIDs(ctx, []string{})
+	if err != nil || len(emptyByOrder) != 0 {
+		t.Fatalf("empty by order = %+v, err %v", emptyByOrder, err)
+	}
+
+	// A batch above the cap is refused instead of building an unbounded IN query.
+	oversized := make([]string, api.MaxPrincipalLookupIDs+1)
+	for i := range oversized {
+		oversized[i] = "order-" + strconv.Itoa(i)
+	}
+	if _, err := s.OrderPrincipalByIDs(ctx, oversized); !errors.Is(err, api.ErrLimitExceeded) {
+		t.Fatalf("oversized batch err = %v, want ErrLimitExceeded", err)
+	}
+}
+
+// TestSQLite_OrderProductNameSnapshotRoundTrips proves the P2 order-line name
+// copied at checkout survives insert/read back through the store.
+func TestSQLite_OrderProductNameSnapshotRoundTrips(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	seedProduct(t, db, "credits-100", 10)
+
+	order := api.PaymentOrder{
+		ID:             "order-1",
+		UserID:         "u1",
+		ProductID:      "credits-100",
+		ProductName:    "Starter Pack",
+		Provider:       "testpay",
+		AmountCents:    100,
+		Currency:       "CNY",
+		Status:         "pending",
+		StockReserved:  true,
+		IdempotencyKey: "key-1",
+		CreatedAt:      fixedClock,
+		UpdatedAt:      fixedClock,
+	}
+	if _, _, err := s.Create(ctx, order); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	stored, err := s.FindByID(ctx, "order-1")
+	if err != nil {
+		t.Fatalf("find: %v", err)
+	}
+	if stored.ProductName != "Starter Pack" {
+		t.Fatalf("ProductName = %q, want snapshot round-trip", stored.ProductName)
+	}
+}
+
+// TestSQLite_ReconciliationRunProviderRoundTrips proves the P4 provider
+// dimension persists on the run header and filters the administrator list.
+func TestSQLite_ReconciliationRunProviderRoundTrips(t *testing.T) {
+	s, _ := openSQLite(t)
+	ctx := context.Background()
+
+	first := api.ReconcileReport{
+		Day: "2026-12-17", RunID: "run-1", Provider: "testpay",
+		Checked: 1, Mismatched: 0, Items: []string{"matched|order-1|100 cents"},
+	}
+	second := api.ReconcileReport{
+		Day: "2026-12-18", RunID: "run-2", Provider: "otherpay",
+		Checked: 1, Mismatched: 0, Items: []string{"matched|order-2|100 cents"},
+	}
+	if err := recordReport(ctx, s, first); err != nil {
+		t.Fatalf("record first: %v", err)
+	}
+	if err := recordReport(ctx, s, second); err != nil {
+		t.Fatalf("record second: %v", err)
+	}
+
+	run, err := s.FindReconciliationRun(ctx, "run-1")
+	if err != nil {
+		t.Fatalf("find run: %v", err)
+	}
+	if run.Provider != "testpay" {
+		t.Fatalf("run Provider = %q, want testpay", run.Provider)
+	}
+
+	page, err := s.ListReconciliations(ctx, api.ReconciliationQuery{Provider: "testpay"})
+	if err != nil {
+		t.Fatalf("list filtered: %v", err)
+	}
+	if page.Total != 1 || page.Runs[0].ID != "run-1" {
+		t.Fatalf("filtered runs = %+v, want only run-1", page.Runs)
+	}
+	page, err = s.ListReconciliations(ctx, api.ReconciliationQuery{Provider: "otherpay"})
+	if err != nil {
+		t.Fatalf("list other: %v", err)
+	}
+	if page.Total != 1 || page.Runs[0].ID != "run-2" {
+		t.Fatalf("filtered runs = %+v, want only run-2", page.Runs)
+	}
+}
+
+// TestSQLite_ProductDurationModeRoundTrips proves the P7 duration_mode column
+// reads back as written, and a legacy row without the column value defaults to
+// the days shape.
+func TestSQLite_ProductDurationModeRoundTrips(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	now := fixedClock.Format(time.RFC3339Nano)
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO topup_products (id, name, amount_microcredits, price_cents, currency, stock, active, kind, duration_mode, storage_bytes, storage_days, per_user_limit, created_at, updated_at)
+		 VALUES (?, ?, 0, 100, 'CNY', 5, TRUE, 'storage', ?, 107374182400, 0, 0, ?, ?)`,
+		"storage-permanent", "permanent pack", api.DurationModePermanent, now, now); err != nil {
+		t.Fatalf("seed permanent product: %v", err)
+	}
+
+	permanent, err := s.Product(ctx, "storage-permanent")
+	if err != nil {
+		t.Fatalf("product: %v", err)
+	}
+	if permanent.DurationMode != api.DurationModePermanent {
+		t.Fatalf("DurationMode = %q, want permanent", permanent.DurationMode)
+	}
+
+	// Legacy row: the seed insert omits duration_mode, so the column default
+	// lands as the legacy days shape.
+	seedProduct(t, db, "credits-100", 10)
+	legacy, err := s.Product(ctx, "credits-100")
+	if err != nil {
+		t.Fatalf("legacy product: %v", err)
+	}
+	if legacy.DurationMode != api.DurationModeDays {
+		t.Fatalf("legacy DurationMode = %q, want days", legacy.DurationMode)
+	}
+}
+
+// TestSQLite_AdvanceRefundedPersistsRefundFacts proves the refund terminal
+// write: a paid order moves paid -> refunding -> refunded, the refunded_at/by/
+// reason facts persist and round-trip, the stored paid timestamp is preserved,
+// and a second terminal transition off the refunded row is an illegal
+// transition. This locks the 00097 columns' read/write mapping (data fact, not
+// a behavior count).
+func TestSQLite_AdvanceRefundedPersistsRefundFacts(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	seedProduct(t, db, "credits-100", 10)
+
+	order := api.PaymentOrder{
+		ID: "order-1", UserID: "u1", ProductID: "credits-100", Provider: "testpay",
+		AmountCents: 100, Currency: "CNY", Status: "pending", StockReserved: true,
+		CreatedAt: fixedClock, UpdatedAt: fixedClock,
+	}
+	if _, _, err := s.Create(ctx, order); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	paid := order
+	paid.Status = "paid"
+	paid.PaidCents = 100
+	paid.PaidAt = fixedClock
+	paid.StockReserved = false
+	paid.UpdatedAt = fixedClock
+	if _, err := s.Advance(ctx, paid, "pending"); err != nil {
+		t.Fatalf("advance paid: %v", err)
+	}
+
+	refunding := paid
+	refunding.Status = "refunding"
+	refunding.UpdatedAt = fixedClock.Add(time.Minute)
+	if _, err := s.AdvanceThen(ctx, refunding, "paid", nil); err != nil {
+		t.Fatalf("advance refunding: %v", err)
+	}
+
+	finished := refunding
+	finished.Status = "refunded"
+	finished.RefundedAt = fixedClock.Add(2 * time.Minute)
+	finished.RefundedBy = "admin-1"
+	finished.RefundReason = "operator reversal"
+	finished.UpdatedAt = fixedClock.Add(2 * time.Minute)
+	stored, err := s.AdvanceRefunded(ctx, finished, "refunding", nil)
+	if err != nil {
+		t.Fatalf("advance refunded: %v", err)
+	}
+	if stored.Status != "refunded" || stored.RefundedBy != "admin-1" ||
+		stored.RefundReason != "operator reversal" || stored.RefundedAt.IsZero() {
+		t.Fatalf("stored = %+v", stored)
+	}
+
+	found, err := s.FindByID(ctx, "order-1")
+	if err != nil {
+		t.Fatalf("find: %v", err)
+	}
+	if found.Status != "refunded" || found.RefundedBy != "admin-1" ||
+		found.RefundReason != "operator reversal" || found.PaidAt.IsZero() {
+		t.Fatalf("round-trip = %+v", found)
+	}
+
+	var refundedAt, refundedBy, refundReason string
+	if err := db.QueryRowContext(ctx,
+		`SELECT refunded_at, refunded_by, refund_reason FROM payment_orders WHERE id = 'order-1'`).
+		Scan(&refundedAt, &refundedBy, &refundReason); err != nil {
+		t.Fatalf("sql read: %v", err)
+	}
+	if refundedAt == "" || refundedBy != "admin-1" || refundReason != "operator reversal" {
+		t.Fatalf("sql refund facts = at %q by %q reason %q", refundedAt, refundedBy, refundReason)
+	}
+
+	// A second terminal transition off the refunded row is an illegal transition.
+	_, err = s.AdvanceRefunded(ctx, finished, "refunding", nil)
+	if !errors.Is(err, api.ErrIllegalTransition) {
+		t.Fatalf("second transition err = %v, want ErrIllegalTransition", err)
 	}
 }
 
@@ -984,4 +1287,43 @@ func countRuns(t *testing.T, db *sql.DB, day string) int64 {
 		t.Fatalf("count runs: %v", err)
 	}
 	return total
+}
+
+// recordReport drives the claim/finish state machine for a successful run, so
+// tests that only need a stored run do not repeat the claim boilerplate.
+func recordReport(ctx context.Context, s *S, report api.ReconcileReport) error {
+	claim, err := s.ClaimReconciliation(ctx, report.Day, report.Provider, report.RunID)
+	if err != nil {
+		return err
+	}
+	return s.FinishReconciliation(ctx, claim, report, nil)
+}
+
+// runRow reads the stored header for one day straight from SQL, so the
+// state-machine tests can assert the lifecycle columns the store writes.
+func runRow(t *testing.T, db *sql.DB, day string) api.ReconciliationRun {
+	t.Helper()
+	var run api.ReconciliationRun
+	var startedAt, leaseExpiresAt, finishedAt, createdAt string
+	if err := db.QueryRowContext(context.Background(),
+		`SELECT id, day, provider, status, checked, mismatched, attempt_count, started_at, lease_expires_at, finished_at, failure_code, failure_summary, created_at
+		 FROM payment_reconciliation_runs WHERE day = ?`, day).
+		Scan(&run.ID, &run.Day, &run.Provider, &run.Status, &run.Checked, &run.Mismatched,
+			&run.AttemptCount, &startedAt, &leaseExpiresAt, &finishedAt, &run.FailureCode, &run.FailureSummary, &createdAt); err != nil {
+		t.Fatalf("read run row %s: %v", day, err)
+	}
+	var err error
+	if run.StartedAt, err = sqldb.ParseTimeText(startedAt); err != nil {
+		t.Fatalf("parse started_at: %v", err)
+	}
+	if run.LeaseExpiresAt, err = sqldb.ParseTimeText(leaseExpiresAt); err != nil {
+		t.Fatalf("parse lease_expires_at: %v", err)
+	}
+	if run.FinishedAt, err = sqldb.ParseTimeText(finishedAt); err != nil {
+		t.Fatalf("parse finished_at: %v", err)
+	}
+	if run.CreatedAt, err = sqldb.ParseTimeText(createdAt); err != nil {
+		t.Fatalf("parse created_at: %v", err)
+	}
+	return run
 }

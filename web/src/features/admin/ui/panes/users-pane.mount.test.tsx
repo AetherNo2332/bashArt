@@ -3,8 +3,10 @@ import { Window } from 'happy-dom'
 import type { ReactElement } from 'react'
 import type { AdminPorts } from '../../model/ports'
 import type {
+  AdminCurrentActor,
   AdminPromoterView,
   AdminRow,
+  AdminStorageOverviewView,
   AdminUserCreditAccountView,
   AdminUserDetailView,
   AdminUserQuery,
@@ -37,6 +39,9 @@ scope.MouseEvent = win.MouseEvent
 scope.KeyboardEvent = win.KeyboardEvent
 scope.CustomEvent = win.CustomEvent
 scope.NodeFilter = win.NodeFilter
+// Radix 内部经 EventTarget.prototype 取原生监听；happy-dom 元素不在 bun EventTarget 原型链上，
+// 把全局 EventTarget 对齐到 happy-dom，避免 Select 弹层 aria-hidden 注册监听时报 ERR_INVALID_THIS。
+scope.EventTarget = win.EventTarget
 scope.getComputedStyle = win.getComputedStyle.bind(win)
 scope.requestAnimationFrame = (callback: (time: number) => void) =>
   setTimeout(() => callback(Date.now()), 0)
@@ -91,6 +96,7 @@ beforeAll(async () => {
 const ZH = {
   edit: '编辑',
   save: '保存',
+  new: '新增',
   bulkDisable: '批量禁用',
   next: '下一页',
   prev: '上一页',
@@ -121,23 +127,38 @@ function userRow(index: number, overrides: Partial<AdminRow> = {}): AdminRow {
 
 async function mount(options: {
   listUsers?: (query?: AdminUserQuery) => Promise<{ rows: AdminRow[]; total: number; page: number }>
+  listUserGroups?: () => Promise<{ rows: AdminRow[]; total: number; page: number }>
+  createUser?: AdminPorts['createUser']
   updateUser?: AdminPorts['updateUser']
   bulkDisableUsers?: AdminPorts['bulkDisableUsers']
   getUserDetail?: AdminPorts['getUserDetail']
   getAdminPromoter?: AdminPorts['getAdminPromoter']
   getAffiliateSettings?: AdminPorts['getAffiliateSettings']
   getUserCreditAccounts?: AdminPorts['getUserCreditAccounts']
+  getUserStorageOverview?: AdminPorts['getUserStorageOverview']
   grantCredits?: AdminPorts['grantCredits']
+  currentActor?: AdminCurrentActor
 } = {}) {
   writeUserColumnSettings(new Set(DEFAULT_USER_COLUMNS))
   const queries: Array<AdminUserQuery | undefined> = []
+  const createCalls: unknown[] = []
   const updateCalls: Array<{ userId: string; req: unknown }> = []
   const bulkCalls: string[][] = []
   const creditAccountCalls: string[][] = []
+  const storageOverviewCalls: string[] = []
   const grantCalls: Array<{ userId: string; amountMicrocredits: number; memo?: string }> = []
 
   const ports: AdminPorts = {
     ...createUnavailableAdminPorts(),
+    listUserGroups: async () => {
+      if (options.listUserGroups !== undefined) return options.listUserGroups()
+      return { rows: [], total: 0, page: 1 }
+    },
+    createUser: async (req) => {
+      createCalls.push(req)
+      if (options.createUser !== undefined) return options.createUser(req)
+      return { ok: true }
+    },
     listUsers: async (query) => {
       queries.push(query)
       if (options.listUsers !== undefined) return options.listUsers(query)
@@ -161,6 +182,11 @@ async function mount(options: {
       if (options.getUserCreditAccounts !== undefined) return options.getUserCreditAccounts(userIds)
       return []
     },
+    getUserStorageOverview: async (userId) => {
+      storageOverviewCalls.push(userId)
+      if (options.getUserStorageOverview !== undefined) return options.getUserStorageOverview(userId)
+      return null
+    },
     grantCredits: async (userId, amountMicrocredits, memo) => {
       grantCalls.push({ userId, amountMicrocredits, memo })
       if (options.grantCredits !== undefined) return options.grantCredits(userId, amountMicrocredits, memo)
@@ -176,6 +202,7 @@ async function mount(options: {
     config,
     data: { status: 'ready', rows: [], record: null, overview: null, page: 1, total: 0 },
     ports,
+    currentActor: options.currentActor,
   })
   await _act(async () => {
     root.render(element)
@@ -205,18 +232,30 @@ async function mount(options: {
   const dialog = () => win.document.querySelector('[role="dialog"]') as HTMLElement | null
   const rows = () =>
     Array.from(win.document.querySelectorAll('table tbody tr')) as unknown as HTMLElement[]
+  const triggerByLabel = (label: string) =>
+    Array.from(dialog()?.querySelectorAll('label') ?? [])
+      .find((el) => el.textContent?.includes(label))
+      ?.querySelector('button') as HTMLButtonElement | null
+  const optionByText = (text: string) =>
+    Array.from(win.document.querySelectorAll('[role="option"]')).find(
+      (el) => el.textContent?.trim() === text,
+    ) as HTMLElement | undefined
 
   return {
     queries,
+    createCalls,
     updateCalls,
     bulkCalls,
     creditAccountCalls,
+    storageOverviewCalls,
     grantCalls,
     click,
     setInputValue,
     buttonByText,
     dialog,
     rows,
+    triggerByLabel,
+    optionByText,
     cleanup: async () => {
       await _act(async () => {
         root.unmount()
@@ -273,6 +312,11 @@ describe('UsersPane：编辑保留真实 isPromoter', () => {
 describe('UsersPane：筛选与分页传真实 query', () => {
   test('role / status / group 筛选与下一页都进入 listUsers 查询；总数来自响应', async () => {
     const view = await mount({
+      listUserGroups: async () => ({
+        rows: [{ id: 'g-vip', code: 'vip', name: 'VIP' }],
+        total: 1,
+        page: 1,
+      }),
       listUsers: async (query) => {
         if (query?.page === 2) {
           return { rows: [userRow(21), userRow(22)], total: 22, page: 2 }
@@ -306,10 +350,15 @@ describe('UsersPane：筛选与分页传真实 query', () => {
       const statusButtons = Array.from(statusGroup.querySelectorAll('button'))
       await view.click(statusButtons.find((button) => button.textContent?.trim() === '已停用'))
 
-      const groupInput = win.document.querySelector(
-        'input[aria-label="按用户组筛选"]',
-      ) as unknown as HTMLInputElement
-      await view.setInputValue(groupInput, 'vip')
+      const groupTrigger = win.document.querySelector(
+        'button[aria-label="按用户组筛选"]',
+      ) as unknown as HTMLButtonElement
+      await view.click(groupTrigger)
+      const groupOption = Array.from(win.document.querySelectorAll('[role="option"]')).find(
+        (el) => el.textContent?.trim() === 'VIP',
+      )
+      expect(groupOption).toBeDefined()
+      await view.click(groupOption!)
 
       expect(view.queries.at(-1)).toEqual({
         search: undefined,
@@ -643,6 +692,7 @@ describe('UsersPane：详情抽屉推广人区与 Tab 导航', () => {
       phone: '',
       createdAt: '2026-12-01T00:00:00Z',
       lastLoginAt: '2026-12-20T00:00:00Z',
+      provider: '',
       identities: [],
     }
     const promoter: AdminPromoterView = {
@@ -654,6 +704,7 @@ describe('UsersPane：详情抽屉推广人区与 Tab 导航', () => {
       paidInviteeCount: 2,
       commissionCount: 1,
       totalCommissionMicrocredits: 9000,
+      rechargeAmountCents: 0,
     }
     const settings: AffiliateSettingsView = { enabled: true, mode: 'assigned', rateBps: 1500 }
     const view = await mount({
@@ -683,6 +734,158 @@ describe('UsersPane：详情抽屉推广人区与 Tab 导航', () => {
       await view.click(view.buttonByText(t('admin.users.detail.tab.adminActions'), dialog)!)
       await _act(async () => undefined)
       expect(dialog.textContent).toContain(t('admin.action.adjustCredit'))
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('存储页签按抽屉用户自动取数，不渲染目标用户输入框', async () => {
+    const detail: AdminUserDetailView = {
+      userId: 'u1',
+      username: 'alice',
+      email: 'a@example.com',
+      displayName: 'Alice',
+      role: 'user',
+      status: 'active',
+      userGroup: 'vip',
+      isPromoter: false,
+      emailVerified: true,
+      phone: '',
+      createdAt: '2026-12-01T00:00:00Z',
+      lastLoginAt: '2026-12-20T00:00:00Z',
+      provider: '',
+      identities: [],
+    }
+    const overview: AdminStorageOverviewView = {
+      userId: 'u1',
+      usedBytes: 0,
+      reservedBytes: 0,
+      effectiveBytes: 0,
+      baseBytes: 0,
+      grants: [],
+    }
+    const view = await mount({
+      getUserDetail: async () => detail,
+      getUserStorageOverview: async () => overview,
+    })
+    try {
+      await view.click(view.buttonByText('详情', view.rows()[0]!))
+      await _act(async () => undefined)
+      const dialog = view.dialog()!
+      expect(dialog.textContent).toContain(t('admin.users.detail.tab.storage'))
+
+      await view.click(view.buttonByText(t('admin.users.detail.tab.storage'), dialog)!)
+      await _act(async () => undefined)
+      await _act(async () => undefined)
+
+      expect(view.storageOverviewCalls).toEqual(['u1'])
+      const targetInput = dialog.querySelector(
+        `input[aria-label="${t('admin.userStorage.targetUser.label')}"]`,
+      )
+      expect(targetInput).toBeNull()
+      expect(dialog.textContent).toContain(t('admin.userStorage.stats.used'))
+    } finally {
+      await view.cleanup()
+    }
+  })
+})
+
+describe('UsersPane：身份来源列、新建状态与自我编辑限制（U2 / U5 / U6）', () => {
+  test('身份来源列按行投影展示 provider，列设置白名单包含该列', async () => {
+    const view = await mount({
+      listUsers: async () => ({
+        rows: [userRow(1, { provider: 'linuxdo' })],
+        total: 1,
+        page: 1,
+      }),
+    })
+    try {
+      expect(view.rows()[0]!.textContent).toContain('linuxdo')
+      await view.click(view.buttonByText(ZH.columns))
+      expect(
+        win.document.querySelectorAll('input[type="checkbox"][aria-label]').length,
+      ).toBeGreaterThanOrEqual(10)
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('新建表单状态 Select 提交 status=disabled；分组选项来自 listUserGroups', async () => {
+    const view = await mount({
+      listUserGroups: async () => ({
+        rows: [{ id: 'g-vip', code: 'vip', name: 'VIP' }],
+        total: 1,
+        page: 1,
+      }),
+    })
+    try {
+      await view.click(view.buttonByText(ZH.new))
+      const dialog = view.dialog()!
+      const inputs = dialog.querySelectorAll('input')
+      await view.setInputValue(inputs[0] as HTMLInputElement, 'alice')
+      await view.setInputValue(inputs[1] as HTMLInputElement, 'a@example.com')
+      await view.setInputValue(inputs[3] as HTMLInputElement, 'secret')
+
+      const statusTrigger = view.triggerByLabel(t('admin.users.field.status'))!
+      await view.click(statusTrigger)
+      await view.click(view.optionByText('disabled')!)
+      await _act(async () => undefined)
+
+      await view.click(view.buttonByText(ZH.save, dialog)!)
+      await _act(async () => undefined)
+
+      expect(view.createCalls).toHaveLength(1)
+      expect(view.createCalls[0]).toEqual(
+        expect.objectContaining({ status: 'disabled' }),
+      )
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('自我编辑：停用选项与非管理员角色选项锁定，不允许自我停用 / 自我降级', async () => {
+    const view = await mount({
+      currentActor: { userId: 'u1', role: 'admin' },
+      listUsers: async () => ({
+        rows: [userRow(1, { role: 'admin' })],
+        total: 1,
+        page: 1,
+      }),
+    })
+    try {
+      await view.click(view.buttonByText(ZH.edit, view.rows()[0]!))
+      const dialog = view.dialog()!
+      expect(dialog).not.toBeNull()
+
+      await view.click(view.triggerByLabel(t('admin.users.field.status'))!)
+      const disabledStatus = view.optionByText('disabled')
+      expect(disabledStatus?.getAttribute('aria-disabled')).toBe('true')
+
+      await view.click(view.triggerByLabel(t('admin.users.field.role'))!)
+      const lockedUser = view.optionByText('普通用户')
+      const lockedMember = view.optionByText('普通成员')
+      const adminOption = view.optionByText('管理员')
+      expect(lockedUser?.getAttribute('aria-disabled')).toBe('true')
+      expect(lockedMember?.getAttribute('aria-disabled')).toBe('true')
+      expect(adminOption?.getAttribute('aria-disabled')).not.toBe('true')
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('批量停用跳过项进入回执：skipped 计数展示', async () => {
+    const view = await mount({
+      bulkDisableUsers: async () => ({ disabled: ['u1'], skipped: ['u2'] }),
+    })
+    try {
+      await view.click(win.document.querySelector('input[aria-label="选择 User 1"]'))
+      await view.click(view.buttonByText(ZH.bulkDisable))
+      const dialog = view.dialog()!
+      const confirmButtons = Array.from(dialog.querySelectorAll('button'))
+      await view.click(confirmButtons[confirmButtons.length - 1])
+      await _act(async () => undefined)
+
+      expect(win.document.body.textContent).toContain('跳过 1 个')
     } finally {
       await view.cleanup()
     }

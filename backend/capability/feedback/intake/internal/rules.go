@@ -6,6 +6,7 @@ package internal
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"bashart/backend/capability/feedback/api"
 )
@@ -19,6 +20,8 @@ const (
 	maxAttachmentCount = 9
 	// maxAttachmentIDLength bounds one opaque resource id.
 	maxAttachmentIDLength = 200
+	// maxContactLength bounds the optional reachability note, measured in runes.
+	maxContactLength = 200
 )
 
 // ValidateOwner rejects a submission whose owner was not resolved.
@@ -51,6 +54,25 @@ func ValidateSubmit(in api.SubmitFeedbackInput) error {
 	return nil
 }
 
+// NormalizeContact resolves the optional reachability note. A blank contact
+// falls back to the snapshot email, then the snapshot username; the final
+// value is bounded by the contact rune ceiling. Snapshot facts are trusted
+// identity facts, so the ceiling guards the caller-supplied note and the
+// resolved fallback alike.
+func NormalizeContact(raw string, snap api.SubjectSnapshot) (string, error) {
+	contact := strings.TrimSpace(raw)
+	if contact == "" {
+		contact = strings.TrimSpace(snap.UserEmail)
+	}
+	if contact == "" {
+		contact = strings.TrimSpace(snap.UserName)
+	}
+	if utf8.RuneCountInString(contact) > maxContactLength {
+		return "", invalid("contact is too long")
+	}
+	return contact, nil
+}
+
 // NormalizeKind maps an explicit kind onto the vocabulary. An empty kind is
 // other; anything outside the vocabulary is refused instead of silently
 // becoming other, so a typo stays visible to the submitter.
@@ -64,6 +86,18 @@ func NormalizeKind(kind string) (string, error) {
 		return kind, nil
 	}
 	return "", invalid("kind must be one of bug, feature, improvement, other")
+}
+
+// AttachmentKindAllowed reports whether the assets resource kind may be
+// attached to a feedback submission. The admitted kinds are the feedback
+// screenshot / short-clip set; the existence and ownership proof stays with the
+// injected assets lookup port.
+func AttachmentKindAllowed(kind string) bool {
+	switch kind {
+	case api.AttachmentKindImage, api.AttachmentKindVideo:
+		return true
+	}
+	return false
 }
 
 // NormalizeAttachments trims the attachment ids, drops blanks and duplicates,

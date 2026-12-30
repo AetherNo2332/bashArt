@@ -21,6 +21,8 @@ import type {
   LedgerPage,
   LedgerQuery,
   Order,
+  OrderMetrics,
+  OrderMetricsQuery,
   OrderPage,
   OrderQuery,
   RedeemBatch,
@@ -38,11 +40,13 @@ import type {
 } from './contracts'
 import type {
   BillingAdminAccountsPort,
-  BillingAdminCreditPolicyPort,
+  BillingAdminMetricsPort,
   BillingAdminOrderReadPort,
   BillingAdminReadPort,
+  BillingAdminCreditPolicyPort,
   BillingAdminWritePort,
   BillingSelfReadPort,
+  BillingSelfWritePort,
 } from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入（如 `VITE_API_BASE ?? '/api'`），fetch 实现可伪造。 */
@@ -51,14 +55,16 @@ export interface BillingAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合管理员读轴、账户余额读轴、订单读轴、写轴与本人读轴；app 可按需取任一轴注入。 */
+/** 适配器聚合管理员读轴、账户余额读轴、订单读轴、成本/利润概览读轴、写轴与本人读写轴；app 可按需取任一轴注入。 */
 export interface BillingAdapter
   extends BillingAdminReadPort,
     BillingAdminAccountsPort,
     BillingAdminOrderReadPort,
-    BillingAdminWritePort,
+    BillingAdminMetricsPort,
     BillingAdminCreditPolicyPort,
-    BillingSelfReadPort {}
+    BillingAdminWritePort,
+    BillingSelfReadPort,
+    BillingSelfWritePort {}
 
 /** wire code + HTTP status → 分类 kind；未知归 unknown，原始 code 保留。 */
 function classify(code: string, status: number, message: string): BillingError {
@@ -267,6 +273,17 @@ export function createBillingAdapter(deps: BillingAdapterDeps): BillingAdapter {
     )
   }
 
+  async function getOrderMetrics(
+    query: OrderMetricsQuery = {},
+    signal?: AbortSignal,
+  ): Promise<OrderMetrics> {
+    return requestJson<OrderMetrics>(
+      joinUrl(baseUrl, `/billing/admin/orders/metrics${suffix(query)}`),
+      { method: 'GET', credentials: 'include', signal },
+      fetchImpl,
+    )
+  }
+
   async function getRedeemCode(codeId: string, signal?: AbortSignal): Promise<RedeemCode> {
     const envelope = await requestJson<{ code?: RedeemCode }>(
       joinUrl(baseUrl, `/billing/admin/redeem-codes/${encodeURIComponent(codeId)}`),
@@ -293,6 +310,22 @@ export function createBillingAdapter(deps: BillingAdapterDeps): BillingAdapter {
       { method: 'GET', credentials: 'include', signal },
       fetchImpl,
     )
+  }
+
+  async function redeem(code: string, signal?: AbortSignal): Promise<WalletAccount> {
+    const envelope = await requestJson<{ account?: WalletAccount }>(
+      joinUrl(baseUrl, '/billing/redeem'),
+      {
+        method: 'POST',
+        credentials: 'include',
+        signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      },
+      fetchImpl,
+    )
+    if (!envelope.account) throw normalize(new Error('billing account envelope missing'))
+    return envelope.account
   }
 
   async function disableBatch(
@@ -479,6 +512,7 @@ export function createBillingAdapter(deps: BillingAdapterDeps): BillingAdapter {
     redeemBatches: (query, signal) => run(() => redeemBatches(query, signal)),
     redeemCodes: (batchId, query, signal) => run(() => redeemCodes(batchId, query, signal)),
     listOrders: (query, signal) => run(() => listOrders(query, signal)),
+    getOrderMetrics: (query, signal) => run(() => getOrderMetrics(query, signal)),
     getRedeemCode: (codeId, signal) => run(() => getRedeemCode(codeId, signal)),
     createRedeemBatch: (input, signal) => run(() => createRedeemBatch(input, signal)),
     resolveOrder: (input, signal) => run(() => resolveOrder(input, signal)),
@@ -493,5 +527,6 @@ export function createBillingAdapter(deps: BillingAdapterDeps): BillingAdapter {
       run(() => resetCreditPolicy(expectedRevision, signal)),
     account: (signal) => run(() => account(signal)),
     ledger: (query, signal) => run(() => ledger(query, signal)),
+    redeem: (code, signal) => run(() => redeem(code, signal)),
   }
 }

@@ -15,6 +15,7 @@ import { TaskDetailModal } from './task-detail-modal'
 import { TaskGridCard } from './task-grid-card'
 import { TaskGroupHeader } from './task-group-header'
 import { TaskListRow } from './task-list-row'
+import { TaskStatsCards } from './task-stats-cards'
 import { MediaSyncModal } from './media-sync-modal'
 import { Toolbar } from './toolbar'
 
@@ -79,9 +80,14 @@ export function TasksPage({ ports: portsProp }: TasksPageProps) {
   )
   const recoverById = useCallback(
     (taskId: string) => {
-      void actions.recoverMedia(taskId)
+      void actions.recoverMedia(taskId).then((result) => {
+        if (result === null) return
+        // 重存成功后刷新快照与列表，不在本地伪造完整 TaskItem。
+        reloadTasks()
+        reloadDetail()
+      })
     },
-    [actions],
+    [actions, reloadTasks, reloadDetail],
   )
   const queryProviderById = useCallback(
     (taskId: string) => {
@@ -127,6 +133,8 @@ export function TasksPage({ ports: portsProp }: TasksPageProps) {
           )}
         </p>
       ) : null}
+
+      <TaskStatsCards stats={tasks.stats} />
 
       <Toolbar
         status={filters.status}
@@ -285,6 +293,9 @@ export function TasksPage({ ports: portsProp }: TasksPageProps) {
         task={detail.task}
         logs={detail.logs}
         logsAvailable={ports.availability.logs}
+        logsHasNext={detail.logsHasNext}
+        logsLoadingMore={detail.logsLoadingMore}
+        onLoadMoreLogs={detail.loadMoreLogs}
         loading={detail.loading}
         availability={ports.availability}
         busy={actions.busy}
@@ -292,7 +303,9 @@ export function TasksPage({ ports: portsProp }: TasksPageProps) {
         lastError={actions.lastError}
         lastRetry={actions.lastRetry}
         lastCancel={actions.lastCancel}
+        lastRescue={actions.lastRescue}
         lastProviderQuery={actions.lastProviderQuery}
+        resolveResource={(resourceId, mode) => ports.access.resolve(resourceId, mode)}
         onClose={closeDetail}
         onRetry={retryById}
         onCancel={cancelById}

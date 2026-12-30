@@ -9,8 +9,10 @@ import (
 	"database/sql"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
+	"bashart/backend/capability/assets"
 	"bashart/backend/capability/channeladmin"
 	channeladminapi "bashart/backend/capability/channeladmin/api"
 	channeladminstore "bashart/backend/capability/channeladmin/store"
@@ -28,6 +30,9 @@ import (
 	"bashart/backend/capability/provider"
 	providerapi "bashart/backend/capability/provider/api"
 	providersurface "bashart/backend/capability/provider/surface/http"
+	"bashart/backend/capability/providercatalog"
+	providercatalogapi "bashart/backend/capability/providercatalog/api"
+	providercatalogsurface "bashart/backend/capability/providercatalog/surface/http"
 	"bashart/backend/capability/task"
 	taskapi "bashart/backend/capability/task/api"
 	"bashart/backend/capability/task/authorization"
@@ -57,8 +62,14 @@ type WorkbenchDeps struct {
 	ProviderOutbound            *outbound.Client
 	AllowInsecureChannelBaseURL bool
 	AllowPrivateChannelBaseURL  bool
-	WorkerID                    string
-	WorkerLease                 time.Duration
+	// ProviderCatalogURL is the https URL of the hosted static provider catalog.
+	// Empty (the default) leaves the catalog fail-closed with source=unavailable;
+	// no legacy host is hardcoded here.
+	ProviderCatalogURL string
+	// ProviderCatalogDisabled turns the catalog off explicitly without egress.
+	ProviderCatalogDisabled bool
+	WorkerID                string
+	WorkerLease             time.Duration
 	// PollInterval is an explicit override of the capability polling cadence.
 	// Zero (the production default) follows the polling state machine's
 	// Interval/NextPollAt, which the adapter's real declarative execution fact
@@ -85,13 +96,15 @@ type Workbench struct {
 	ChannelAdmin *channeladmin.Module
 	LogicalModel *logicalmodel.Module
 	Provider     *provider.Module
-	Protocol     *protocol.Module
-	Generation   *generation.Module
-	Task         *task.Module
-	TaskSinks    *delivery.Router
-	Workbench    *workbench.Module
-	Worker       *WorkerRuntime
-	Routes       *http.ServeMux
+	// ProviderCatalog is the hosted provider catalog behind the admin wizard.
+	ProviderCatalog *providercatalog.Module
+	Protocol        *protocol.Module
+	Generation      *generation.Module
+	Task            *task.Module
+	TaskSinks       *delivery.Router
+	Workbench       *workbench.Module
+	Worker          *WorkerRuntime
+	Routes          *http.ServeMux
 }
 
 // ApplyMigrations is the process-shell migration entry. cmd/ cannot import the
@@ -151,6 +164,16 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	// package-level state and no post-construction dependency injection.
 	facts := &taskFactSource{upstream: deps.Slice1.Billing.Facts}
 	deps.Slice1.Billing.Facts = facts.Facts
+	// Billing constructs inside BuildSlice1 before the logicalmodel catalog
+	// exists; the model-name holder resolves the catalog at read time once the
+	// workbench graph assigns it below.
+	logicalNames := &logicalModelNameHolder{}
+	deps.Slice1.Billing.ModelNames = billingModelNames{holder: logicalNames}
+	// Billing constructs inside BuildSlice1 before channeladmin exists; the
+	// cost source resolves the channeladmin tier matcher at reserve time once
+	// the workbench graph fills the holder below.
+	channelHolder := &channelAdminHolder{}
+	deps.Slice1.Billing.CostSource = billingCostSource{holder: channelHolder}
 	slice1, err := BuildSlice1(deps.Slice1)
 	if err != nil {
 		return nil, err
@@ -181,6 +204,11 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	// channeladmin capability never imports another capability's implementation.
 	callLogMedia := callLogMediaSource{tasks: taskSQL, assets: slice1.Assets}
 
+	// taskRecoveryPort breaks the channeladmin -> task construction order: the
+	// channeladmin module is built before task.New, so its recovery port reads
+	// this local pointer assigned once the task capability exists.
+	taskRecoveryPort := &taskRecoveryHolder{}
+
 	// Probe stays unwired this round: the upstream probe reuses the neutral
 	// provider/protocol execution transport and is registered as follow-up debt.
 	// POST /admin/channel-models/{id}/probe therefore fails closed with
@@ -190,6 +218,11 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		Store: channelStore, Audit: auditSink, Now: now, NewID: newID,
 		Fetch:                channelUpstreamFetch{client: outboundClient},
 		Media:                callLogMedia,
+		BillingOrders:        billingOrderProjectionReader{billing: slice1.Billing},
+		TaskFacts:            callLogTaskFacts{tasks: taskSQL},
+		UserNames:            callLogUserNames{identity: slice1.Identity},
+		ModelNames:           callLogModelNames{holder: logicalNames},
+		MediaRecovery:        callLogMediaRecovery{holder: taskRecoveryPort},
 		AllowInsecureBaseURL: deps.AllowInsecureChannelBaseURL,
 		AllowPrivateBaseURL:  deps.AllowPrivateChannelBaseURL,
 	})
@@ -197,6 +230,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		return nil, err
 	}
 	out.ChannelAdmin = channelModule
+	channelHolder.channel = channelModule
 
 	logicalStore, err := logicalmodelstore.New(logicalmodelstore.Deps{DB: handle})
 	if err != nil {
@@ -204,13 +238,16 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	}
 	logicalModule, err := logicalmodel.New(logicalmodelapi.Deps{
 		Store: logicalStore, Audit: auditSink, Channels: NewLogicalModelChannelAccess(channelModule), Now: now, NewID: newID,
-		DefaultStore:  logicalStore,
-		ValidateModel: logicalModelDefaultValidator(logicalStore),
+		GroupUsers:         slice1.Identity,
+		DefaultStore:       logicalStore,
+		ValidateModel:      logicalModelDefaultValidator(logicalStore),
+		FrontendModelsGate: newFrontendModelsGate(slice1.Policy),
 	})
 	if err != nil {
 		return nil, err
 	}
 	out.LogicalModel = logicalModule
+	logicalNames.logical = logicalModule
 
 	// Upstream request timeout is provider-owned (provider.policy): a missing
 	// document or a load failure fails closed to the built-in 300 second
@@ -251,6 +288,25 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		return nil, err
 	}
 	out.Protocol = protocolModule
+
+	// The hosted catalog is injected as an explicit URL; all other ports are
+	// adapted onto existing capabilities. Missing ports fail closed so the
+	// wizard never fabricates a live catalog or a successful install.
+	providerCatalogModule, err := providercatalog.New(providercatalogapi.Deps{
+		CatalogURL: deps.ProviderCatalogURL,
+		Disabled:   deps.ProviderCatalogDisabled || strings.TrimSpace(deps.ProviderCatalogURL) == "",
+		Catalog:    providerCatalogFetch{client: outboundClient},
+		Upstream:   providerCatalogUpstream{client: outboundClient},
+		Installer:  providerCatalogInstaller{admin: channelModule},
+		Protocols:  providerCatalogProtocols{registry: protocolModule},
+		Installed:  providerCatalogInstalled{directory: channelModule},
+		Now:        now,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out.ProviderCatalog = providerCatalogModule
+
 	generationModule, err := generation.New(generationapi.Deps{})
 	if err != nil {
 		return nil, err
@@ -279,6 +335,10 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		Wake:          taskWake{kv: deps.Slice1.KV},
 		Sinks:         taskSinks,
 		Policy:        &taskPolicyStore{policy: slice1.Policy},
+		Recovery:      &taskRecoveryDecision{billing: slice1.Billing},
+		Salvage:       &taskSalvage{assets: func() *assets.Module { return slice1.Assets }},
+		UpstreamQuery: taskUpstreamQuery{channels: channelModule, provider: providerModule},
+		Audit:         slice1.Audit,
 		Now:           now, NewID: newID,
 	})
 	if err != nil {
@@ -287,6 +347,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	out.Task = taskModule
 	out.TaskSinks = taskSinks
 	facts.task = taskModule
+	taskRecoveryPort.target = taskModule
 
 	workbenchSQL, err := workbenchstore.New(workbenchstore.Deps{
 		DB: handle, Now: now, NewID: newID,
@@ -295,12 +356,13 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		return nil, err
 	}
 	workbenchModule, err := workbench.New(workbenchapi.Deps{
-		Store:     workbenchSQL,
-		Tasks:     &workbenchTasksAdapter{tasks: taskModule},
-		Access:    &workbenchAccessGate{identity: slice1.Identity, now: now},
-		Resources: &workbenchResourceGate{assets: slice1.Assets},
-		Features:  &workbenchFeatureGate{policy: slice1.Policy},
-		Audit:     auditSink, Now: now, NewID: newID,
+		Store:       workbenchSQL,
+		Tasks:       &workbenchTasksAdapter{tasks: taskModule},
+		AgentModels: workbenchAgentModelDirectory{logical: logicalModule},
+		Access:      &workbenchAccessGate{identity: slice1.Identity, now: now},
+		Resources:   &workbenchResourceGate{assets: slice1.Assets},
+		Features:    &workbenchFeatureGate{policy: slice1.Policy},
+		Audit:       auditSink, Now: now, NewID: newID,
 	})
 	if err != nil {
 		return nil, err
@@ -317,14 +379,17 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		return nil, err
 	}
 	callLogHandler, err := channelsurface.NewCallLogHandler(channelsurface.CallLogDeps{
-		Reader: channelModule, Media: channelModule, Analytics: channelModule, Authorize: adminHook,
+		Reader: channelModule, Media: channelModule, Analytics: channelModule,
+		RecoveryAdmin: channelModule, Authorize: adminHook,
 	})
 	if err != nil {
 		return nil, err
 	}
 	logicalHandler, err := logicalsurface.New(logicalsurface.Deps{
 		Directory: logicalModule, Admin: logicalModule, Groups: logicalModule, Authorize: adminHook,
-		Defaults: logicalModule.Defaults(),
+		Simulator:    logicalModule,
+		Defaults:     logicalModule.Defaults(),
+		FrontendGate: logicalModule,
 		Principal: func(r *http.Request) (string, error) {
 			principal, err := resolveRequestPrincipal(slice1.Identity, r)
 			if err != nil {
@@ -342,6 +407,12 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	if err != nil {
 		return nil, err
 	}
+	providerCatalogHandler, err := providercatalogsurface.New(providercatalogsurface.Deps{
+		Catalog: providerCatalogModule, Authorize: adminHook,
+	})
+	if err != nil {
+		return nil, err
+	}
 	workbenchHandler, err := workbenchohttp.New(workbenchohttp.Deps{
 		Service: workbenchModule, Principal: workbenchPrincipalResolver(slice1.Identity),
 	})
@@ -354,7 +425,9 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		AdminActor: func(r *http.Request) (string, error) {
 			return adminActor(slice1.Identity)(r.Context(), r)
 		},
-		Policy: taskModule,
+		Policy:   taskModule,
+		Recovery: taskModule,
+		Overview: taskModule,
 	})
 	if err != nil {
 		return nil, err
@@ -378,9 +451,15 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	out.Routes.Handle("/admin/user-groups/", logicalHandler)
 	out.Routes.Handle("/admin/protocols", protocolHandler)
 	out.Routes.Handle("/admin/protocols/", protocolHandler)
+	out.Routes.Handle("/admin/provider-catalog", providerCatalogHandler)
+	out.Routes.Handle("/admin/provider-catalog/", providerCatalogHandler)
 	out.Routes.Handle(providersurface.AdminPolicyRoute, providerPolicyHandler)
 	out.Routes.Handle(providersurface.AdminPolicyResetRoute, providerPolicyHandler)
 	out.Routes.Handle("/admin/tasks", taskHandler)
+	// The recovery write routes live under the /admin/tasks subtree
+	// (/admin/tasks/{id}/recover, /admin/tasks/recover-batch); the same handler
+	// matches them verbatim inside ServeHTTP.
+	out.Routes.Handle("/admin/tasks/", taskHandler)
 	// The task policy routes are exact paths served by the same handler; the
 	// handler matches them verbatim inside ServeHTTP (capability/task/surface/http
 	// adminPolicyPath / adminPolicyResetPath).

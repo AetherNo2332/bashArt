@@ -53,6 +53,7 @@ const (
 )
 
 // Error 是 canvas 唯一的跨层失败形状：分类 reason + 可选子码 + 可选冲突明细 + 底层原因。
+// seam: canvas/error / 域内分类错误形状（经 Unwrap 投影 errclass），不出 wire
 type Error struct {
 	Reason    Reason
 	Subcode   string

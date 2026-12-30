@@ -10,7 +10,7 @@ import (
 )
 
 // DefaultPolicy returns the built-in fail-safe policy used when no policy row
-// is configured or the load fails. The values mirror the legacy runtime_policy
+// is configured or the load fails. The values mirror the legacy policy
 // defaults so an unpinned deployment behaves as before.
 func DefaultPolicy() api.IdentityPolicy {
 	return api.IdentityPolicy{

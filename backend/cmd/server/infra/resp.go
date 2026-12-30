@@ -196,6 +196,21 @@ func (c *RESPClient) Info(ctx context.Context) (string, error) {
 	return text, nil
 }
 
+// DBSize returns the number of keys in the configured logical database. It is a
+// read-only diagnostic command used by the administrator runtime surface; the
+// projection belongs to the observability capability.
+func (c *RESPClient) DBSize(ctx context.Context) (int64, error) {
+	reply, err := c.do(ctx, "DBSIZE")
+	if err != nil {
+		return 0, err
+	}
+	n, ok := reply.(int64)
+	if !ok {
+		return 0, fmt.Errorf("%w: DBSIZE reply %T", ErrRESP, reply)
+	}
+	return n, nil
+}
+
 // do writes one command and reads exactly one reply. A broken connection is
 // dropped and reported, never retried: replaying INCR/EVAL blindly would break
 // the counter contract.

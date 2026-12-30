@@ -32,6 +32,7 @@ type IDTokenClaims struct {
 	Email         string
 	EmailVerified bool
 	Username      string
+	DisplayName   string
 	AvatarURL     string
 	Nonce         string
 	ExpiresAt     time.Time
@@ -41,7 +42,7 @@ type IDTokenClaims struct {
 // tokens. A row with both new fields unset stays on the plain OAuth2 userinfo
 // path (Linux.do); setting either one opts into OIDC mode, and
 // ValidateProvider requires both.
-func IsOIDC(provider api.Provider) bool {
+func IsOIDC(provider api.OAuthProvider) bool {
 	return strings.TrimSpace(provider.Issuer) != "" || strings.TrimSpace(provider.JWKSURL) != ""
 }
 
@@ -105,7 +106,7 @@ type jwksDocument struct {
 // VerifyIDToken verifies a compact JWS id_token against the provider's JWKS and
 // returns its claims only when signature, iss, aud, nonce and exp all hold.
 // expectedNonce comes from the one-shot state row and must be non-empty.
-func VerifyIDToken(ctx context.Context, fetch Fetcher, provider api.Provider, rawToken, expectedNonce string, now time.Time) (IDTokenClaims, error) {
+func VerifyIDToken(ctx context.Context, fetch Fetcher, provider api.OAuthProvider, rawToken, expectedNonce string, now time.Time) (IDTokenClaims, error) {
 	if fetch == nil {
 		return IDTokenClaims{}, fmt.Errorf("%w: no HTTP egress for JWKS", api.ErrUnavailable)
 	}
@@ -154,20 +155,20 @@ func VerifyIDToken(ctx context.Context, fetch Fetcher, provider api.Provider, ra
 		return IDTokenClaims{}, fmt.Errorf("%w: id_token payload is not base64url", api.ErrDenied)
 	}
 	var wire struct {
-		Iss               string          `json:"iss"`
-		Sub               string          `json:"sub"`
-		Aud               json.RawMessage `json:"aud"`
-		Exp               int64           `json:"exp"`
-		Nbf               int64           `json:"nbf"`
-		Iat               int64           `json:"iat"`
-		Nonce             string          `json:"nonce"`
-		Email             string          `json:"email"`
-		EmailVerified     bool            `json:"email_verified"`
-		PreferredUsername string          `json:"preferred_username"`
-		Name              string          `json:"name"`
-		Picture           string          `json:"picture"`
+		Iss           string          `json:"iss"`
+		Sub           string          `json:"sub"`
+		Aud           json.RawMessage `json:"aud"`
+		Exp           int64           `json:"exp"`
+		Nbf           int64           `json:"nbf"`
+		Iat           int64           `json:"iat"`
+		Nonce         string          `json:"nonce"`
+		EmailVerified bool            `json:"email_verified"`
 	}
 	if err := json.Unmarshal(payload, &wire); err != nil {
+		return IDTokenClaims{}, fmt.Errorf("%w: id_token payload is not JSON", api.ErrDenied)
+	}
+	claims, err := decodeClaims(payload)
+	if err != nil {
 		return IDTokenClaims{}, fmt.Errorf("%w: id_token payload is not JSON", api.ErrDenied)
 	}
 	if wire.Iss != provider.Issuer {
@@ -200,23 +201,21 @@ func VerifyIDToken(ctx context.Context, fetch Fetcher, provider api.Provider, ra
 	if err != nil {
 		return IDTokenClaims{}, err
 	}
-	username := strings.TrimSpace(wire.PreferredUsername)
-	if username == "" {
-		username = strings.TrimSpace(wire.Name)
-	}
+	profile := extractProfile(provider, claims)
 	return IDTokenClaims{
 		Issuer:        wire.Iss,
 		Subject:       normalizedSubject,
-		Email:         strings.ToLower(strings.TrimSpace(wire.Email)),
+		Email:         profile.Email,
 		EmailVerified: wire.EmailVerified,
-		Username:      username,
-		AvatarURL:     strings.TrimSpace(wire.Picture),
+		Username:      profile.Username,
+		DisplayName:   profile.DisplayName,
+		AvatarURL:     profile.AvatarURL,
 		Nonce:         wire.Nonce,
 		ExpiresAt:     time.Unix(wire.Exp, 0).UTC(),
 	}, nil
 }
 
-func fetchJWKS(ctx context.Context, fetch Fetcher, provider api.Provider) ([]jwk, error) {
+func fetchJWKS(ctx context.Context, fetch Fetcher, provider api.OAuthProvider) ([]jwk, error) {
 	request := api.OutboundRequest{
 		Method: "GET",
 		URL:    provider.JWKSURL,

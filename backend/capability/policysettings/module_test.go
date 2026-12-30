@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	identityapi "bashart/backend/capability/identity/api"
 	"bashart/backend/capability/policysettings/api"
 	"bashart/backend/capability/policysettings/api/contracttest"
 	policypolicy "bashart/backend/capability/policysettings/policy"
@@ -20,8 +21,18 @@ import (
 // in-process state.
 func newModule(t *testing.T) (*Module, *contracttest.Memory) {
 	t.Helper()
+	return newModuleWithKeys(t, nil)
+}
+
+// newModuleWithKeys builds a Module over a fresh in-memory double with the
+// supplied extra KeySpecs registered through Deps.Keys (the composition-root
+// injection path the production catalogue uses for non-builtin switches).
+func newModuleWithKeys(t *testing.T, keys []api.KeySpec) (*Module, *contracttest.Memory) {
+	t.Helper()
 	memory := contracttest.NewMemory()
-	module, err := New(memory.Deps())
+	deps := memory.Deps()
+	deps.Keys = keys
+	module, err := New(deps)
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
@@ -353,8 +364,8 @@ func TestSettings_CustomKeyDefinitionAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if inserted != 14 {
-		t.Fatalf("seeded %d rows, want the fourteen built-in defaults (upload_limit already exists)", inserted)
+	if inserted != 8 {
+		t.Fatalf("seeded %d rows, want the eight built-in defaults (upload_limit already exists)", inserted)
 	}
 	if _, ok, _ := module.Get(ctx, "workbench.concurrency"); ok {
 		t.Fatal("custom key without a default was seeded")
@@ -405,8 +416,8 @@ func TestSettings_S2CustomKeyDefinitionsAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if inserted != 16 {
-		t.Fatalf("seeded %d rows, want the fourteen built-in defaults plus two S2 defaults", inserted)
+	if inserted != 10 {
+		t.Fatalf("seeded %d rows, want the eight built-in defaults plus two S2 defaults", inserted)
 	}
 	for _, key := range []string{api.KeyWorkbenchImageEnabled, api.KeyWorkbenchVideoEnabled} {
 		enabled, err := module.Feature(ctx, key)
@@ -857,21 +868,15 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed defaults: %v", err)
 	}
-	if inserted != 14 {
-		t.Fatalf("inserted = %d, want 14", inserted)
+	if inserted != 8 {
+		t.Fatalf("inserted = %d, want 8", inserted)
 	}
 	for key, want := range map[string]string{
-		api.KeyAutoRefundEnabled:       `false`,
-		api.KeyEmailDomainWhitelist:    `[]`,
-		api.KeyAllowUserS3:             `false`,
-		api.KeySMSEmailRegistration:    `false`,
-		api.KeyWorkbenchEnabled:        `false`,
-		api.KeyRequireEmailOnRegister:  `false`,
-		api.KeyVerificationCodeEnabled: `false`,
-		api.KeyLoginMode:               `"modal"`,
-		api.KeyAgreementTitle:          `""`,
-		api.KeyAgreementContent:        `""`,
-		api.KeyLinuxDOEnabled:          `false`,
+		api.KeyAutoRefundEnabled:    `false`,
+		api.KeyEmailDomainWhitelist: `[]`,
+		api.KeyAllowUserS3:          `false`,
+		api.KeySMSEmailRegistration:  `false`,
+		api.KeyWorkbenchEnabled:     `false`,
 	} {
 		got, ok := memory.Row(key)
 		if !ok {
@@ -922,39 +927,6 @@ func TestSeedDefaults_IsIdempotentAndDoesNotOverwrite(t *testing.T) {
 	got, _ := memory.Row(api.KeyAutoRefundEnabled)
 	if string(got.Value) != `true` || got.Revision != 2 || got.UpdatedBy != "admin-1" {
 		t.Fatalf("seed overwrote the admin value: %+v", got)
-	}
-}
-
-func TestRegistrationPolicy_VerificationCodeSwitchDefaultsOff(t *testing.T) {
-	module, _ := newModule(t)
-	ctx := context.Background()
-	if _, err := module.SeedDefaults(ctx); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	policy, err := module.RegistrationPolicy(ctx)
-	if err != nil {
-		t.Fatalf("registration policy: %v", err)
-	}
-	if policy.RequireVerification {
-		t.Fatal("verification_code_enabled default projected RequireVerification=true, want false")
-	}
-	if policy.RequireEmail {
-		t.Fatal("require_email_on_register default projected RequireEmail=true, want false")
-	}
-	if _, err := module.Set(ctx, "admin-1", api.KeyVerificationCodeEnabled, json.RawMessage(`true`), 1); err != nil {
-		t.Fatalf("enable verification code: %v", err)
-	}
-	policy, err = module.RegistrationPolicy(ctx)
-	if err != nil {
-		t.Fatalf("registration policy after enable: %v", err)
-	}
-	if !policy.RequireVerification {
-		t.Fatal("verification_code_enabled=true did not project RequireVerification=true")
-	}
-	// The superseded key is gone from the catalog: a stale write must fail
-	// instead of silently persisting a second switch that decides nothing.
-	if _, err := module.Set(ctx, "admin-1", "require_verification_on_register", json.RawMessage(`true`), 0); !errors.Is(err, api.ErrUnknownKey) {
-		t.Fatalf("legacy key write err = %v, want ErrUnknownKey", err)
 	}
 }
 
@@ -1121,7 +1093,11 @@ func TestSet_LinuxDOConfigKeepsStoredSecretWhenOmitted(t *testing.T) {
 // secret, an invalid payload never reaches the table, and a store read failure
 // while preserving the secret is reported instead of dropping it.
 func TestSet_LinuxDOConfigSecretRulesFailClosed(t *testing.T) {
-	module, memory := newModule(t)
+	// The federated-login switch is an identity-owned row injected through
+	// Deps.Keys at the composition root; the test mirrors that injection here.
+	module, memory := newModuleWithKeys(t, []api.KeySpec{
+		{Key: identityapi.KeyLinuxDOEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
+	})
 	ctx := context.Background()
 
 	// A row created without a secret is valid until an operator fills one in.
@@ -1149,27 +1125,40 @@ func TestSet_LinuxDOConfigSecretRulesFailClosed(t *testing.T) {
 		t.Fatalf("stale write changed the secret to %q", got)
 	}
 
-	// A payload without the required URLs is rejected before the stored secret
-	// is read or merged.
-	if _, err := module.Set(ctx, "admin-2", api.KeyLinuxDOConfig,
-		json.RawMessage(`{"client_secret":"new-secret"}`), 2); !errors.Is(err, api.ErrInvalidValue) {
-		t.Fatalf("invalid linuxdo config err = %v, want ErrInvalidValue", err)
+	// With the federated-login switch off, a partial object may save (S3).
+	partial, err := module.Set(ctx, "admin-2", api.KeyLinuxDOConfig,
+		json.RawMessage(`{"client_secret":"new-secret"}`), 2)
+	if err != nil {
+		t.Fatalf("disabled partial config err = %v, want nil", err)
 	}
-	if got := linuxdoSecretOf(t, memory); got != "stored-secret" {
-		t.Fatalf("invalid write changed the secret to %q", got)
+	if got := linuxdoSecretOf(t, memory); got != "new-secret" {
+		t.Fatalf("disabled partial write replaced the secret with %q", got)
+	}
+
+	// With the switch on, the four URLs are required before the stored secret
+	// is read or merged.
+	if _, err := module.Set(ctx, "admin-1", identityapi.KeyLinuxDOEnabled, json.RawMessage(`true`), 0); err != nil {
+		t.Fatalf("enable linuxdo: %v", err)
+	}
+	if _, err := module.Set(ctx, "admin-2", api.KeyLinuxDOConfig,
+		json.RawMessage(`{"client_secret":"new-secret"}`), partial.Revision); !errors.Is(err, api.ErrInvalidValue) {
+		t.Fatalf("enabled partial config err = %v, want ErrInvalidValue", err)
+	}
+	if got := linuxdoSecretOf(t, memory); got != "new-secret" {
+		t.Fatalf("enabled invalid write changed the secret to %q", got)
 	}
 
 	// A store failure while reading the stored secret must surface instead of
 	// writing the row without its secret.
 	memory.FailGet = errors.New("store unavailable")
-	if _, err := module.Set(ctx, "admin-2", api.KeyLinuxDOConfig, json.RawMessage(`{`+linuxdoConfigJSON+`}`), 2); !errors.Is(err, api.ErrStoreUnavailable) {
+	if _, err := module.Set(ctx, "admin-2", api.KeyLinuxDOConfig, json.RawMessage(`{`+linuxdoConfigJSON+`}`), partial.Revision); !errors.Is(err, api.ErrStoreUnavailable) {
 		t.Fatalf("store failure err = %v, want ErrStoreUnavailable", err)
 	}
 	memory.FailGet = nil
-	if got := linuxdoSecretOf(t, memory); got != "stored-secret" {
+	if got := linuxdoSecretOf(t, memory); got != "new-secret" {
 		t.Fatalf("failed write changed the secret to %q", got)
 	}
-	if setting, ok := memory.Row(api.KeyLinuxDOConfig); !ok || setting.Revision != 2 {
+	if setting, ok := memory.Row(api.KeyLinuxDOConfig); !ok || setting.Revision != partial.Revision {
 		t.Fatalf("failed write changed the row: %+v (ok=%v)", setting, ok)
 	}
 }
@@ -1277,4 +1266,243 @@ func TestKeyCatalog_DerivesFromFrozenCatalogueWithoutReadingRows(t *testing.T) {
 			t.Fatalf("descriptors are not sorted by key: %q before %q", descriptors[i-1].Key, descriptors[i].Key)
 		}
 	}
+}
+
+// newResetModule builds a module wired to the in-memory double for the reset
+// axis: the Memory implements the RowRemover port alongside Values.
+func newResetModule(t *testing.T) (*Module, *contracttest.Memory) {
+	t.Helper()
+	memory := contracttest.NewMemory()
+	deps := memory.Deps()
+	deps.Reset = memory
+	module, err := New(deps)
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	return module, memory
+}
+
+func TestResetAppearance_DeletesRowAndAudits(t *testing.T) {
+	ctx := context.Background()
+	module, memory := newResetModule(t)
+	memory.Plant(api.KeySiteAppearance, json.RawMessage(`{"brand_name":"Acme"}`))
+
+	if err := module.ResetAppearance(ctx, "admin-1"); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	if _, ok := memory.Row(api.KeySiteAppearance); ok {
+		t.Fatal("appearance row still present after reset")
+	}
+	app, err := module.PublicAppearance(ctx)
+	if err != nil {
+		t.Fatalf("read after reset: %v", err)
+	}
+	if app.BrandName != "" {
+		t.Fatalf("appearance projection is not the empty default: %+v", app)
+	}
+	audited := false
+	for _, entry := range memory.Audit.Entries() {
+		if entry.Action == "policysettings.reset" && entry.TargetID == api.KeySiteAppearance && entry.ActorUserID == "admin-1" {
+			audited = true
+		}
+	}
+	if !audited {
+		t.Fatal("reset did not record a policysettings.reset audit entry")
+	}
+}
+
+func TestResetAppearance_MissingRowNotFound(t *testing.T) {
+	ctx := context.Background()
+	module, _ := newResetModule(t)
+	if err := module.ResetAppearance(ctx, "admin-1"); !errors.Is(err, api.ErrMissingKey) {
+		t.Fatalf("reset missing row err = %v, want ErrMissingKey", err)
+	}
+}
+
+func TestAppearance_PurchaseLinkHTTPSOnly(t *testing.T) {
+	ctx := context.Background()
+
+	cases := []struct {
+		name    string
+		link    string
+		wantErr bool
+	}{
+		{"https accepted", "https://shop.example.com/wallet", false},
+		{"http rejected", "http://shop.example.com/wallet", true},
+		{"empty accepted", "", false},
+		{"not a URL rejected", "shop.example.com", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			module, _ := newModule(t)
+			raw := json.RawMessage(`{"purchase_link":` + jsonString(tc.link) + `}`)
+			_, err := module.Set(ctx, "admin-1", api.KeySiteAppearance, raw, 0)
+			if tc.wantErr && !errors.Is(err, api.ErrInvalidValue) {
+				t.Fatalf("err = %v, want ErrInvalidValue", err)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("err = %v, want nil", err)
+			}
+		})
+	}
+}
+
+func jsonString(value string) string {
+	encoded, _ := json.Marshal(value)
+	return string(encoded)
+}
+
+func TestAppearanceUpdates_Validate(t *testing.T) {
+	ctx := context.Background()
+
+	validUpdates := `{
+		"updates": {
+			"enabled": true,
+			"current_version": "1.2.0",
+			"releases": [
+				{
+					"id": "r1",
+					"version": "1.2.0",
+					"title": "新版本",
+					"date": "2026-12-28",
+					"blocks": [
+						{"id": "b1", "type": "text", "text": "更新说明", "layout": "full"},
+						{"id": "b2", "type": "image", "media_url": "https://example.com/a.png", "caption": "截图"}
+					]
+				}
+			]
+		}
+	}`
+
+	cases := []struct {
+		name    string
+		raw     string
+		wantErr bool
+	}{
+		{"valid enabled announcement", validUpdates, false},
+		{"disabled announcement may be empty", `{"updates":{"enabled":false,"current_version":"","releases":[]}}`, false},
+		{"enabled without releases rejected", `{"updates":{"enabled":true,"current_version":"1.2.0","releases":[]}}`, true},
+		{"enabled current_version must match a release", `{"updates":{"enabled":true,"current_version":"1.3.0","releases":[{"id":"r1","version":"1.2.0","blocks":[{"id":"b1","type":"text","text":"x"}]}]}}`, true},
+		{"duplicate release id rejected", `{"updates":{"releases":[{"id":"r1","version":"1.2.0","blocks":[{"id":"b1","type":"text","text":"x"}]},{"id":"r1","version":"1.3.0","blocks":[{"id":"b2","type":"text","text":"y"}]}]}}`, true},
+		{"duplicate version rejected", `{"updates":{"releases":[{"id":"r1","version":"1.2.0","blocks":[{"id":"b1","type":"text","text":"x"}]},{"id":"r2","version":"1.2.0","blocks":[{"id":"b2","type":"text","text":"y"}]}]}}`, true},
+		{"duplicate block id rejected", `{"updates":{"releases":[{"id":"r1","version":"1.2.0","blocks":[{"id":"b1","type":"text","text":"x"},{"id":"b1","type":"text","text":"y"}]}]}}`, true},
+		{"bad release date rejected", `{"updates":{"releases":[{"id":"r1","version":"1.2.0","date":"2026/12/28","blocks":[{"id":"b1","type":"text","text":"x"}]}]}}`, true},
+		{"unknown block type rejected", `{"updates":{"releases":[{"id":"r1","version":"1.2.0","blocks":[{"id":"b1","type":"audio","text":"x"}]}]}}`, true},
+		{"unknown layout rejected", `{"updates":{"releases":[{"id":"r1","version":"1.2.0","blocks":[{"id":"b1","type":"text","text":"x","layout":"column"}]}]}}`, true},
+		{"text block without body rejected", `{"updates":{"releases":[{"id":"r1","version":"1.2.0","blocks":[{"id":"b1","type":"text","media_url":"https://example.com/a.png"}]}]}}`, true},
+		{"image block without media URL rejected", `{"updates":{"releases":[{"id":"r1","version":"1.2.0","blocks":[{"id":"b1","type":"image","text":"x"}]}]}}`, true},
+		{"text block carrying media URL rejected", `{"updates":{"releases":[{"id":"r1","version":"1.2.0","blocks":[{"id":"b1","type":"text","text":"x","media_url":"https://example.com/a.png"}]}]}}`, true},
+		{"unknown update field rejected", `{"updates":{"read_marks":true}}`, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			module, _ := newModule(t)
+			_, err := module.Set(ctx, "admin-1", api.KeySiteAppearance, json.RawMessage(tc.raw), 0)
+			if tc.wantErr {
+				if !errors.Is(err, api.ErrInvalidValue) {
+					t.Fatalf("err = %v, want ErrInvalidValue", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("err = %v, want nil", err)
+			}
+		})
+	}
+}
+
+func TestAppearanceUpdates_ProjectedOnPublicRead(t *testing.T) {
+	ctx := context.Background()
+	module, memory := newModule(t)
+	memory.Plant(api.KeySiteAppearance, json.RawMessage(`{
+		"brand_name":"Demo",
+		"updates": {
+			"enabled": true,
+			"current_version": "1.2.0",
+			"releases": [
+				{
+					"id": "r1",
+					"version": "1.2.0",
+					"title": "新版本",
+					"date": "2026-12-28",
+					"blocks": [
+						{"id": "b1", "type": "text", "text": "更新说明", "layout": "full"},
+						{"id": "b2", "type": "video", "media_url": "https://example.com/a.mp4", "caption": "演示"}
+					]
+				}
+			]
+		}
+	}`))
+
+	app, err := module.PublicAppearance(ctx)
+	if err != nil {
+		t.Fatalf("public appearance: %v", err)
+	}
+	if !app.Updates.Enabled || app.Updates.CurrentVersion != "1.2.0" {
+		t.Fatalf("updates projection = %+v", app.Updates)
+	}
+	if got := len(app.Updates.Releases); got != 1 {
+		t.Fatalf("releases = %d, want 1", got)
+	}
+	release := app.Updates.Releases[0]
+	if release.Version != "1.2.0" || release.Title != "新版本" || release.Date != "2026-12-28" {
+		t.Fatalf("release projection = %+v", release)
+	}
+	if len(release.Blocks) != 2 {
+		t.Fatalf("blocks = %d, want 2", len(release.Blocks))
+	}
+	block := release.Blocks[1]
+	if block.Type != "video" || block.MediaURL != "https://example.com/a.mp4" || block.Caption != "演示" {
+		t.Fatalf("media block projection = %+v", block)
+	}
+}
+
+// TestStorageEnumMirrorsInfraLiterals pins the policysettings/api enum lists to
+// the literal switches in cmd/server/infra. The infra package cannot be imported
+// from a capability (G2), so the mirrored literals below carry the infra source
+// sites as comments; an infra-side rename must update both sides.
+func TestStorageEnumMirrorsInfraLiterals(t *testing.T) {
+	// infra source sites:
+	//   driver whitelist: cmd/server/infra/config.go:547 (switch cases)
+	//   cdn_auth_mode:    cmd/server/infra/delivery.go:16 (public), cmd/server/infra/qiniu.go:42 (qiniu)
+	//   s3_preset:        cmd/server/infra/s3.go:33-37 (registry keys)
+	infraDrivers := []string{"local", "s3", "aliyun", "tencent", "volcengine", "qiniu"}
+	apiDrivers := []string{
+		api.DriverLocal, api.DriverS3, api.DriverAliyun,
+		api.DriverTencent, api.DriverQiniu, api.DriverVolcengine,
+	}
+	if !sameSet(infraDrivers, apiDrivers) {
+		t.Fatalf("driver enum drifted: api=%v infra-literal=%v", apiDrivers, infraDrivers)
+	}
+
+	infraCDNAuth := []string{"public", "qiniu"}
+	apiCDNAuth := []string{api.CDNAuthPublic, api.CDNAuthQiniu}
+	if !sameSet(infraCDNAuth, apiCDNAuth) {
+		t.Fatalf("cdn_auth_mode enum drifted: api=%v infra-literal=%v", apiCDNAuth, infraCDNAuth)
+	}
+
+	infraPresets := []string{"aws", "r2", "b2", "rustfs", "custom"}
+	apiPresets := []string{
+		api.PresetAWS, api.PresetR2, api.PresetB2, api.PresetRustFS, api.PresetCustom,
+	}
+	if !sameSet(infraPresets, apiPresets) {
+		t.Fatalf("s3_preset enum drifted: api=%v infra-literal=%v", apiPresets, infraPresets)
+	}
+}
+
+func sameSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	seen := make(map[string]int, len(a))
+	for _, v := range a {
+		seen[v]++
+	}
+	for _, v := range b {
+		seen[v]--
+		if seen[v] < 0 {
+			return false
+		}
+	}
+	return true
 }

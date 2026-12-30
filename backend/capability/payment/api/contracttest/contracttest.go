@@ -16,14 +16,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 	"sort"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	affiliateapi "bashart/backend/capability/affiliate/api"
+	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/payment/api"
+	storagequotaapi "bashart/backend/capability/storagequota/api"
 	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/tx"
 )
@@ -31,20 +33,21 @@ import (
 // Memory is a zero-IO implementation of every payment port. The fact that it
 // fits in one file is the evidence that api/ exposes ports, not a repository.
 type Memory struct {
-	mu       sync.Mutex
-	now      time.Time
-	seq      int
-	products map[string]api.Product
-	orders   map[string]api.PaymentOrder
-	orderKey map[string]string
-	inbox    map[string]inboxRow
-	credits  map[string]api.TopupCredit
-	commits  []api.CommissionRequest
-	grants   map[string]api.StorageGrantRequest
-	reclaims map[string]api.StorageGrantReclaimRequest
-	reports  map[string]api.ReconcileReport
-	runs     map[string]api.ReconciliationRun
-	runItems map[string][]api.ReconciliationItem
+	mu        sync.Mutex
+	now       time.Time
+	seq       int
+	products  map[string]api.Product
+	orders    map[string]api.PaymentOrder
+	orderKey  map[string]string
+	inbox     map[string]inboxRow
+	credits   map[string]billingapi.TopupEntry
+	commits   []affiliateapi.CommissionForOrderRequest
+	grants    map[string]storagequotaapi.IssueGrantRequest
+	reclaims  map[string]api.StorageGrantReclaimRequest
+	reversals map[string]billingapi.ReversalEntry
+	reports   map[string]api.ReconcileReport
+	runs      map[string]api.ReconciliationRun
+	runItems  map[string][]api.ReconciliationItem
 
 	// Channel management plane state.
 	configs  map[string]api.ChannelConfigRecord
@@ -79,9 +82,11 @@ type fakeGateway struct {
 	settlements []api.PaymentOrder
 	queryOrder  *api.PaymentOrder
 	queryErr    error
+	closeErr    error
 	openCalls   int
 	parseCalls  int
 	queryCalls  int
+	closeCalls  int
 }
 
 // fakeAudit is the governance sink of the in-memory bundle. It records the
@@ -171,42 +176,44 @@ func NewDeps() (api.Deps, *Memory) {
 
 func newMemory() *Memory {
 	return &Memory{
-		now:      time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC),
-		products: map[string]api.Product{},
-		orders:   map[string]api.PaymentOrder{},
-		orderKey: map[string]string{},
-		inbox:    map[string]inboxRow{},
-		credits:  map[string]api.TopupCredit{},
-		grants:   map[string]api.StorageGrantRequest{},
-		reclaims: map[string]api.StorageGrantReclaimRequest{},
-		reports:  map[string]api.ReconcileReport{},
-		runs:     map[string]api.ReconciliationRun{},
-		runItems: map[string][]api.ReconciliationItem{},
-		configs:  map[string]api.ChannelConfigRecord{},
-		gateway:  &fakeGateway{},
-		audit:    &fakeAudit{},
-		prober:   &fakeProber{},
+		now:       time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC),
+		products:  map[string]api.Product{},
+		orders:    map[string]api.PaymentOrder{},
+		orderKey:  map[string]string{},
+		inbox:     map[string]inboxRow{},
+		credits:   map[string]billingapi.TopupEntry{},
+		grants:    map[string]storagequotaapi.IssueGrantRequest{},
+		reclaims:  map[string]api.StorageGrantReclaimRequest{},
+		reversals: map[string]billingapi.ReversalEntry{},
+		reports:   map[string]api.ReconcileReport{},
+		runs:      map[string]api.ReconciliationRun{},
+		runItems:  map[string][]api.ReconciliationItem{},
+		configs:   map[string]api.ChannelConfigRecord{},
+		gateway:   &fakeGateway{},
+		audit:     &fakeAudit{},
+		prober:    &fakeProber{},
 	}
 }
 
 func (m *Memory) deps() api.Deps {
 	return api.Deps{
-		Payments:    m,
-		Shop:        m,
-		Gateway:     m.gateway,
-		Patrol:      m,
-		Creditor:    m,
-		Commissions: m,
-		StorageGrant: m,
+		Payments:              m,
+		Shop:                  m,
+		Gateway:               m.gateway,
+		Patrol:                m,
+		Creditor:              m,
+		Commissions:           m,
+		StorageGrant:          m,
 		StorageGrantReclaimer: m,
-		Audit:       m.audit,
-		ChannelConfigs: m,
-		ShopProductWrite: m,
-		Prober:      m.prober,
-		CredentialKey: []byte("0123456789abcdef0123456789abcdef"),
-		Now:         func() time.Time { return m.now },
-		NewID:       m.newID,
-		Provider:    "testpay",
+		Reverser:              m,
+		Audit:                 m.audit,
+		ChannelConfigs:        m,
+		ShopProductWrite:      m,
+		Prober:                m.prober,
+		CredentialKey:         []byte("0123456789abcdef0123456789abcdef"),
+		Now:                   func() time.Time { return m.now },
+		NewID:                 m.newID,
+		Provider:              "testpay",
 	}
 }
 
@@ -241,7 +248,7 @@ func (m *Memory) GrantCount() int {
 }
 
 // GrantByReference returns the stored grant under the reference key, if any.
-func (m *Memory) GrantByReference(referenceKey string) (api.StorageGrantRequest, bool) {
+func (m *Memory) GrantByReference(referenceKey string) (storagequotaapi.IssueGrantRequest, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	grant, ok := m.grants[referenceKey]
@@ -257,7 +264,7 @@ func (m *Memory) seedProduct(id string, stock int64, active bool, microcredits i
 		ID:           id,
 		Name:         id,
 		Kind:         "credits",
-		Microcredits: *big.NewInt(microcredits),
+		Microcredits: microcredits,
 		PriceCents:   100,
 		Currency:     "CNY",
 		Stock:        stock,
@@ -279,7 +286,7 @@ func (m *Memory) seedOrder(id, userID, productID, status string, createdAt time.
 		AmountCents:          100,
 		Currency:             "CNY",
 		Status:               status,
-		CreditedMicrocredits: *big.NewInt(1000000),
+		CreditedMicrocredits: 1000000,
 		StockReserved:        status == "pending",
 		CreatedAt:            createdAt,
 		UpdatedAt:            createdAt,
@@ -300,7 +307,7 @@ func (m *Memory) seedExportOrders(prefix string, count int, base time.Time) {
 		m.orders[id] = api.PaymentOrder{
 			ID: id, UserID: "export-user", ProductID: "credits-100", Provider: "testpay",
 			ProviderOrderID: "prov-" + id, AmountCents: 100, Currency: "CNY", Status: "paid",
-			CreditedMicrocredits: *big.NewInt(1000000), CreatedAt: at, UpdatedAt: at,
+			CreditedMicrocredits: 1000000, CreatedAt: at, UpdatedAt: at,
 		}
 	}
 }
@@ -490,6 +497,44 @@ func (m *Memory) AdvanceThen(_ context.Context, order api.PaymentOrder, expected
 	return order, nil
 }
 
+// AdvanceRefunded closes a refunding order into the refunded terminal state in
+// memory, applying the same conditional guard and same-transaction callback as
+// the store. A failed callback restores the previous row and writes no terminal
+// refund facts.
+func (m *Memory) AdvanceRefunded(_ context.Context, order api.PaymentOrder, expectedStatus string, then func(tx.Tx) error) (api.PaymentOrder, error) {
+	m.mu.Lock()
+	previous, ok := m.orders[order.ID]
+	if !ok {
+		m.mu.Unlock()
+		return api.PaymentOrder{}, api.ErrNotFound
+	}
+	if previous.Status != expectedStatus {
+		m.mu.Unlock()
+		return api.PaymentOrder{}, api.ErrIllegalTransition
+	}
+	if !previous.PaidAt.IsZero() {
+		order.PaidAt = previous.PaidAt
+	}
+	if !previous.CreditedAt.IsZero() {
+		order.CreditedAt = previous.CreditedAt
+	}
+	if !previous.RefundedAt.IsZero() {
+		order.RefundedAt = previous.RefundedAt
+	}
+	m.orders[order.ID] = order
+	m.mu.Unlock()
+
+	if then != nil {
+		if err := then(memoryTx{}); err != nil {
+			m.mu.Lock()
+			m.orders[order.ID] = previous
+			m.mu.Unlock()
+			return api.PaymentOrder{}, err
+		}
+	}
+	return order, nil
+}
+
 func (m *Memory) PaidOn(_ context.Context, _ string) ([]api.PaymentOrder, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -572,7 +617,7 @@ func (m *Memory) MarkNotificationProcessed(_ context.Context, provider, eventID 
 
 // matchingOrders mirrors the store filters over the in-memory rows: exact
 // status / provider, literal keyword substring, time_field range, newest first.
-func (m *Memory) matchingOrders(query api.OrderQuery) ([]api.PaymentOrder, error) {
+func (m *Memory) matchingOrders(query api.PaymentOrderQuery) ([]api.PaymentOrder, error) {
 	field := query.TimeField
 	if field == "" {
 		field = "created"
@@ -631,14 +676,14 @@ func (m *Memory) matchingOrders(query api.OrderQuery) ([]api.PaymentOrder, error
 }
 
 // ListOrders mirrors the store filters over the in-memory rows.
-func (m *Memory) ListOrders(_ context.Context, query api.OrderQuery) (api.OrderPage, error) {
+func (m *Memory) ListOrders(_ context.Context, query api.PaymentOrderQuery) (api.PaymentOrderPage, error) {
 	page, pageSize, err := memoryPagination(query.Page, query.PageSize)
 	if err != nil {
-		return api.OrderPage{}, err
+		return api.PaymentOrderPage{}, err
 	}
 	matched, err := m.matchingOrders(query)
 	if err != nil {
-		return api.OrderPage{}, err
+		return api.PaymentOrderPage{}, err
 	}
 	total := int64(len(matched))
 	start := (page - 1) * pageSize
@@ -649,7 +694,7 @@ func (m *Memory) ListOrders(_ context.Context, query api.OrderQuery) (api.OrderP
 	if end > len(matched) {
 		end = len(matched)
 	}
-	return api.OrderPage{Orders: append([]api.PaymentOrder(nil), matched[start:end]...), Total: total, Page: page, PageSize: pageSize}, nil
+	return api.PaymentOrderPage{Orders: append([]api.PaymentOrder(nil), matched[start:end]...), Total: total, Page: page, PageSize: pageSize}, nil
 }
 
 // matchingReconciliations filters the stored runs newest day first.
@@ -663,6 +708,9 @@ func (m *Memory) matchingReconciliations(query api.ReconciliationQuery) ([]api.R
 	runs := make([]api.ReconciliationRun, 0, len(m.runs))
 	for _, run := range m.runs {
 		if query.Status != "" && run.Status != query.Status {
+			continue
+		}
+		if query.Provider != "" && run.Provider != query.Provider {
 			continue
 		}
 		if (from != "" && run.Day < from) || (to != "" && run.Day > to) {
@@ -771,7 +819,7 @@ func exportMemoryLimit(limit int) int {
 
 // ExportOrders mirrors the export read: the same filters as the list, no
 // pagination and at most limit rows.
-func (m *Memory) ExportOrders(_ context.Context, query api.OrderQuery, limit int) ([]api.PaymentOrder, error) {
+func (m *Memory) ExportOrders(_ context.Context, query api.PaymentOrderQuery, limit int) ([]api.PaymentOrder, error) {
 	matched, err := m.matchingOrders(query)
 	if err != nil {
 		return nil, err
@@ -839,6 +887,48 @@ func memoryDateRange(from, to string) (string, string, error) {
 	return from, to, nil
 }
 
+// OrderPrincipalByUserIDs aggregates the collected principal of paid orders by
+// buyer, for the affiliate marketing projection.
+func (m *Memory) OrderPrincipalByUserIDs(_ context.Context, userIDs []string) (map[string]int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	want := make(map[string]bool, len(userIDs))
+	for _, id := range userIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			want[id] = true
+		}
+	}
+	out := make(map[string]int64, len(want))
+	for _, order := range m.orders {
+		if order.Status != "paid" || !want[order.UserID] {
+			continue
+		}
+		out[order.UserID] += order.PaidCents
+	}
+	return out, nil
+}
+
+// OrderPrincipalByIDs returns the collected principal of paid orders keyed by
+// order id, for the affiliate marketing projection.
+func (m *Memory) OrderPrincipalByIDs(_ context.Context, orderIDs []string) (map[string]int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	want := make(map[string]bool, len(orderIDs))
+	for _, id := range orderIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			want[id] = true
+		}
+	}
+	out := make(map[string]int64, len(want))
+	for _, order := range m.orders {
+		if order.Status != "paid" || !want[order.ID] {
+			continue
+		}
+		out[order.ID] = order.PaidCents
+	}
+	return out, nil
+}
+
 // ---- api.Patrol ----
 
 func (m *Memory) ActivePayments(_ context.Context, userID string) (int64, error) {
@@ -853,19 +943,52 @@ func (m *Memory) ActivePayments(_ context.Context, userID string) (int64, error)
 	return count, nil
 }
 
-func (m *Memory) RecordReconciliation(_ context.Context, report api.ReconcileReport) error {
-	return m.RecordReconciliationThen(context.Background(), report, nil)
+// reconciliationMemoryLease mirrors the store's 5-minute claim lease.
+const reconciliationMemoryLease = 5 * time.Minute
+
+// ClaimReconciliation takes the day's single run slot, mirroring the store: a
+// fresh day inserts a running attempt; a done/failed/expired-lease day starts a
+// new attempt that overwrites the previous batch; a live running lease refuses
+// with ErrReconciliationRunning.
+func (m *Memory) ClaimReconciliation(_ context.Context, day, provider, runID string) (api.ReconciliationClaim, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	existing, ok := m.runs[day]
+	if ok && existing.Status == api.ReconciliationStatusRunning && !leaseExpiredMemory(existing.LeaseExpiresAt, m.now) {
+		return api.ReconciliationClaim{}, api.ErrReconciliationRunning
+	}
+	attempt := int64(1)
+	if ok {
+		attempt = existing.AttemptCount + 1
+		delete(m.runItems, existing.ID)
+	}
+	run := api.ReconciliationRun{
+		ID:             runID,
+		Day:            day,
+		Provider:       provider,
+		Status:         api.ReconciliationStatusRunning,
+		AttemptCount:   attempt,
+		StartedAt:      m.now,
+		LeaseExpiresAt: m.now.Add(reconciliationMemoryLease),
+	}
+	m.runs[day] = run
+	delete(m.reports, day)
+	return api.ReconciliationClaim{RunID: runID, Day: day, Provider: provider, AttemptCount: attempt}, nil
 }
 
-// RecordReconciliationThen stores the run and then runs the governance
-// callback; a callback failure restores the previously stored run, its items
-// and the day report, so a failed audit append leaves no run behind.
-func (m *Memory) RecordReconciliationThen(_ context.Context, report api.ReconcileReport, then func(tx.Tx) error) error {
+// FinishReconciliation closes a held claim as done. It verifies the claim
+// still owns the running row; a mismatched claim returns ErrReconciliationFenced.
+// The governance callback rides the same in-memory unit: a callback failure
+// rolls back only the finish's done header, items and report; the committed
+// claim row stays running and the previous attempt is not restored.
+func (m *Memory) FinishReconciliation(_ context.Context, claim api.ReconciliationClaim, report api.ReconcileReport, then func(tx.Tx) error) error {
 	m.mu.Lock()
-	previousReport, hadReport := m.reports[report.Day]
-	previousRun, hadRun := m.runs[report.Day]
-	previousItems := m.runItems[previousRun.ID]
-	m.storeReconciliation(report)
+	existing, ok := m.runs[claim.Day]
+	if !ok || existing.ID != claim.RunID || existing.AttemptCount != claim.AttemptCount || existing.Status != api.ReconciliationStatusRunning {
+		m.mu.Unlock()
+		return api.ErrReconciliationFenced
+	}
+	m.storeReconciliation(report, api.ReconciliationStatusDone)
 	m.mu.Unlock()
 
 	if then == nil {
@@ -874,33 +997,53 @@ func (m *Memory) RecordReconciliationThen(_ context.Context, report api.Reconcil
 	if err := then(memoryTx{}); err != nil {
 		m.mu.Lock()
 		delete(m.runItems, report.RunID)
-		if hadReport {
-			m.reports[report.Day] = previousReport
-		} else {
-			delete(m.reports, report.Day)
-		}
-		if hadRun {
-			m.runs[report.Day] = previousRun
-			m.runItems[previousRun.ID] = previousItems
-		} else {
-			delete(m.runs, report.Day)
-		}
+		delete(m.reports, claim.Day)
+		m.runs[claim.Day] = existing
 		m.mu.Unlock()
 		return err
 	}
 	return nil
 }
 
-// storeReconciliation applies one run to the in-memory maps. The caller holds
-// the lock.
-func (m *Memory) storeReconciliation(report api.ReconcileReport) {
+// FailReconciliation records a held claim as failed, after the same claim
+// verification; a mismatched claim returns ErrReconciliationFenced.
+func (m *Memory) FailReconciliation(_ context.Context, claim api.ReconciliationClaim, failureCode, failureSummary string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	existing, ok := m.runs[claim.Day]
+	if !ok || existing.ID != claim.RunID || existing.AttemptCount != claim.AttemptCount || existing.Status != api.ReconciliationStatusRunning {
+		return api.ErrReconciliationFenced
+	}
+	existing.Status = api.ReconciliationStatusFailed
+	existing.FinishedAt = m.now
+	existing.LeaseExpiresAt = time.Time{}
+	existing.FailureCode = failureCode
+	existing.FailureSummary = failureSummary
+	m.runs[claim.Day] = existing
+	return nil
+}
+
+// storeReconciliation applies one finished run to the in-memory maps. The caller
+// holds the lock. The terminal write keeps the attempt count and the attempt's
+// start time, clears the lease and failure record, and stamps finished_at, the
+// same lifecycle the store's conditional UPDATE applies on a successful finish.
+func (m *Memory) storeReconciliation(report api.ReconcileReport, status string) {
 	m.reports[report.Day] = report
-	if previous, ok := m.runs[report.Day]; ok {
+	previous, hadPrevious := m.runs[report.Day]
+	if hadPrevious {
 		delete(m.runItems, previous.ID)
 	}
 	run := api.ReconciliationRun{
-		ID: report.RunID, Day: report.Day, Status: "done",
-		Checked: report.Checked, Mismatched: report.Mismatched, CreatedAt: m.now,
+		ID:           report.RunID,
+		Day:          report.Day,
+		Provider:     report.Provider,
+		Status:       status,
+		Checked:      report.Checked,
+		Mismatched:   report.Mismatched,
+		CreatedAt:    m.now,
+		AttemptCount: previous.AttemptCount,
+		StartedAt:    previous.StartedAt,
+		FinishedAt:   m.now,
 	}
 	m.runs[report.Day] = run
 	items := make([]api.ReconciliationItem, 0, len(report.Items))
@@ -915,6 +1058,12 @@ func (m *Memory) storeReconciliation(report api.ReconcileReport) {
 		})
 	}
 	m.runItems[report.RunID] = items
+}
+
+// leaseExpiredMemory mirrors the store's lease lapse rule: an empty lease is
+// already expired.
+func leaseExpiredMemory(leaseExpiresAt, now time.Time) bool {
+	return leaseExpiresAt.IsZero() || !now.Before(leaseExpiresAt)
 }
 
 // ---- api.Gateway ----
@@ -958,21 +1107,26 @@ func (g *fakeGateway) Query(_ context.Context, order api.PaymentOrder) (api.Paym
 	return settled, nil
 }
 
+func (g *fakeGateway) Close(_ context.Context, _ api.PaymentOrder) error {
+	g.closeCalls++
+	return g.closeErr
+}
+
 // ---- api.Creditor ----
 
-func (m *Memory) CreditTopup(_ context.Context, credit api.TopupCredit) (api.CreditResult, error) {
+func (m *Memory) CreditTopup(_ context.Context, credit billingapi.TopupEntry) (billingapi.TopupResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if existing, ok := m.credits[credit.ReferenceKey]; ok {
-		return api.CreditResult{AvailableMicrocredits: existing.AmountMicrocredits, AlreadyCredited: true}, nil
+		return billingapi.TopupResult{AvailableMicrocredits: existing.AmountMicrocredits, AlreadyCredited: true}, nil
 	}
 	m.credits[credit.ReferenceKey] = credit
-	return api.CreditResult{AvailableMicrocredits: credit.AmountMicrocredits, AlreadyCredited: false}, nil
+	return billingapi.TopupResult{AvailableMicrocredits: credit.AmountMicrocredits, AlreadyCredited: false}, nil
 }
 
 // ---- api.CommissionSink ----
 
-func (m *Memory) RecordCommission(_ context.Context, request api.CommissionRequest) error {
+func (m *Memory) RecordCommission(_ context.Context, request affiliateapi.CommissionForOrderRequest) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, commit := range m.commits {
@@ -986,7 +1140,7 @@ func (m *Memory) RecordCommission(_ context.Context, request api.CommissionReque
 
 // ---- api.StorageGrant ----
 
-func (m *Memory) IssueStorageGrant(_ context.Context, grant api.StorageGrantRequest) (api.StorageGrantResult, error) {
+func (m *Memory) IssueStorageGrant(_ context.Context, grant storagequotaapi.IssueGrantRequest) (api.StorageGrantResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.grants[grant.ReferenceKey]; ok {
@@ -1022,6 +1176,34 @@ func (m *Memory) ReclaimByReference(referenceKey string) (api.StorageGrantReclai
 	defer m.mu.Unlock()
 	reclaim, ok := m.reclaims[referenceKey]
 	return reclaim, ok
+}
+
+// ReverseCredits records one top-up reversal under the reference key. A repeat
+// call against the same key is idempotent: it reports AlreadyReversed and
+// writes nothing a second time, mirroring the billing ledger seam.
+func (m *Memory) ReverseCredits(_ context.Context, entry billingapi.ReversalEntry) (billingapi.ReversalResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if existing, ok := m.reversals[entry.ReferenceKey]; ok {
+		return billingapi.ReversalResult{AvailableMicrocredits: existing.AmountMicrocredits, AlreadyReversed: true}, nil
+	}
+	m.reversals[entry.ReferenceKey] = entry
+	return billingapi.ReversalResult{AvailableMicrocredits: entry.AmountMicrocredits, AlreadyReversed: false}, nil
+}
+
+// ReversalCount records how many reversals the reversal seam accepted.
+func (m *Memory) ReversalCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.reversals)
+}
+
+// ReversalByReference returns the stored reversal under the reference key, if any.
+func (m *Memory) ReversalByReference(referenceKey string) (billingapi.ReversalEntry, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	reversal, ok := m.reversals[referenceKey]
+	return reversal, ok
 }
 
 // ---- api.ChannelConfigs ----
@@ -1183,13 +1365,13 @@ func (m *Memory) ConfigRecordDigest(channelID string) string {
 
 // bundle is one wired implementation over one fake.
 type bundle struct {
-	fake        *Memory
-	pay         api.Pay
-	main        api.Maintenance
-	admin       api.AdminRead
-	write       api.AdminWrite
-	export      api.AdminExport
-	channelRead api.AdminChannelRead
+	fake         *Memory
+	pay          api.Pay
+	main         api.Maintenance
+	admin        api.PaymentAdminRead
+	write        api.AdminWrite
+	export       api.AdminExport
+	channelRead  api.AdminChannelRead
 	channelWrite api.AdminChannelWrite
 	productWrite api.AdminProductWrite
 }
@@ -1214,9 +1396,9 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 		if !ok {
 			t.Fatalf("%T does not implement api.Maintenance", built)
 		}
-		admin, ok := asAny.(api.AdminRead)
+		admin, ok := asAny.(api.PaymentAdminRead)
 		if !ok {
-			t.Fatalf("%T does not implement api.AdminRead", built)
+			t.Fatalf("%T does not implement api.PaymentAdminRead", built)
 		}
 		write, ok := asAny.(api.AdminWrite)
 		if !ok {
@@ -1357,7 +1539,7 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 		}
 	})
 
-	t.Run("reconcile_records_matched_and_missing_order_and_csv_is_sanitized", func(t *testing.T) {
+	t.Run("reconcile_records_matched_and_missing_order", func(t *testing.T) {
 		b := setup(t)
 		b.fake.seedProduct("credits-100", 10, true, 1000000)
 		order := b.fake.seedOrder("order-1", "u1", "credits-100", "pending", b.fake.now)
@@ -1387,21 +1569,6 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 		joined := strings.Join(report.Items, "\n")
 		if !strings.Contains(joined, "matched|order-1|") || !strings.Contains(joined, "missing_order|") {
 			t.Fatalf("items = %q", joined)
-		}
-
-		// The CSV export carries the UTF-8 BOM, the header and the classified
-		// rows with CRLF line endings; no formula leading character survives the
-		// CSV field sanitizer.
-		csv, err := b.pay.ExportCSV(ctx, "2026-12-17")
-		if err != nil {
-			t.Fatalf("export csv: %v", err)
-		}
-		text := string(csv)
-		if !strings.HasPrefix(text, "\ufeffday,kind,payment_order_id,detail\r\n") {
-			t.Fatalf("csv header = %q", text)
-		}
-		if strings.Contains(text, "=HYPERLINK") {
-			t.Fatalf("csv carried an unsanitized formula: %q", text)
 		}
 	})
 
@@ -1466,18 +1633,18 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 		b.fake.seedOrder("order-a", "u1", "credits-100", "pending", b.fake.now.Add(-2*time.Hour))
 		b.fake.seedOrder("order-b", "u2", "credits-100", "closed", b.fake.now.Add(-time.Hour))
 
-		page, err := b.admin.ListOrders(ctx, api.OrderQuery{Keyword: "u", Page: 1, PageSize: 1})
+		page, err := b.admin.ListOrders(ctx, api.PaymentOrderQuery{Keyword: "u", Page: 1, PageSize: 1})
 		if err != nil {
 			t.Fatalf("list orders: %v", err)
 		}
 		if page.Total != 2 || len(page.Orders) != 1 || page.Page != 1 || page.PageSize != 1 {
 			t.Fatalf("page = %+v, want total 2 with one row", page)
 		}
-		filtered, err := b.admin.ListOrders(ctx, api.OrderQuery{Status: "closed"})
+		filtered, err := b.admin.ListOrders(ctx, api.PaymentOrderQuery{Status: "closed"})
 		if err != nil || filtered.Total != 1 || filtered.Orders[0].ID != "order-b" {
 			t.Fatalf("status filter = %+v err=%v", filtered, err)
 		}
-		if _, err := b.admin.ListOrders(ctx, api.OrderQuery{TimeField: "updated"}); !errors.Is(err, api.ErrInvalidRequest) {
+		if _, err := b.admin.ListOrders(ctx, api.PaymentOrderQuery{TimeField: "updated"}); !errors.Is(err, api.ErrInvalidRequest) {
 			t.Fatalf("unknown time_field err = %v, want ErrInvalidRequest", err)
 		}
 
@@ -1517,7 +1684,7 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 		b.fake.seedProduct("credits-100", 10, true, 1000000)
 		order := b.fake.seedOrder("order-1", "u1", "credits-100", "pending", b.fake.now)
 
-		if _, err := b.write.RunReconciliation(ctx, "   ", "2026-12-17"); !errors.Is(err, api.ErrInvalidRequest) {
+		if _, err := b.write.RunReconciliation(ctx, "   ", "2026-12-17", ""); !errors.Is(err, api.ErrInvalidRequest) {
 			t.Fatalf("reconcile err = %v, want ErrInvalidRequest", err)
 		}
 		if _, err := b.write.QueryOrder(ctx, "", order.ID); !errors.Is(err, api.ErrInvalidRequest) {
@@ -1661,7 +1828,7 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 			{Provider: "testpay", ProviderOrderID: "prov-unknown", AmountCents: 100, Currency: "CNY", Status: "paid"},
 		}
 
-		report, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17")
+		report, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17", "testpay")
 		if err != nil {
 			t.Fatalf("admin reconcile: %v", err)
 		}
@@ -1679,15 +1846,35 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 			t.Fatalf("runs = %+v, err %v", runs, err)
 		}
 
-		// A failing audit append rolls the whole run back: the day keeps its
-		// previously stored run instead of the new one.
+		// The second run's claim B overwrites finished batch A, then its audit
+		// append fails: the finish transaction rolls back only its done header,
+		// counts and items. The committed claim B stays running as attempt 2; A
+		// is gone, neither A's nor B's items survive, and no new audit entry is
+		// written.
 		b.fake.audit.err = errors.New("audit journal down")
-		if _, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17"); !errors.Is(err, api.ErrStoreUnavailable) {
+		if _, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17", "testpay"); !errors.Is(err, api.ErrStoreUnavailable) {
 			t.Fatalf("reconcile with a failing audit err = %v, want ErrStoreUnavailable", err)
 		}
 		kept, err := b.admin.ListReconciliations(ctx, api.ReconciliationQuery{})
-		if err != nil || kept.Total != 1 || kept.Runs[0].ID != report.RunID {
-			t.Fatalf("runs after rollback = %+v, err %v, want the previous run", kept, err)
+		if err != nil || kept.Total != 1 {
+			t.Fatalf("runs after failed finish = %+v, err %v, want one running claim", kept, err)
+		}
+		residual := kept.Runs[0]
+		if residual.ID == report.RunID || residual.Status != api.ReconciliationStatusRunning {
+			t.Fatalf("residual run = %+v, want a new running attempt, not the finished batch", residual)
+		}
+		if residual.AttemptCount != 2 || residual.Checked != 0 || residual.Mismatched != 0 ||
+			!residual.FinishedAt.IsZero() || residual.FailureCode != "" {
+			t.Fatalf("residual run = %+v, want running attempt 2 with cleared counts and failure record", residual)
+		}
+		for _, runID := range []string{report.RunID, residual.ID} {
+			items, err := b.admin.ListReconciliationItems(ctx, api.ReconciliationItemQuery{RunID: runID})
+			if err != nil || items.Total != 0 {
+				t.Fatalf("items for %s = %+v, err %v, want 0", runID, items, err)
+			}
+		}
+		if b.fake.audit.count() != 1 {
+			t.Fatalf("audit entries = %d, want only the first successful run's entry", b.fake.audit.count())
 		}
 		b.fake.audit.err = nil
 
@@ -1713,11 +1900,11 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 		b.fake.gateway.settlements = []api.PaymentOrder{
 			{Provider: "testpay", ProviderOrderID: "prov-unknown", AmountCents: 100, Currency: "CNY", Status: "paid"},
 		}
-		first, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17")
+		first, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17", "testpay")
 		if err != nil {
 			t.Fatalf("first reconcile: %v", err)
 		}
-		second, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17")
+		second, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17", "testpay")
 		if err != nil {
 			t.Fatalf("second reconcile: %v", err)
 		}
@@ -1746,12 +1933,12 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 
 		// Page and page_size are ignored by the export: an out-of-range pair
 		// neither fails nor limits the rows.
-		out, err := b.export.ExportOrdersCSV(ctx, api.OrderQuery{Page: -7, PageSize: 99999})
+		out, err := b.export.ExportOrdersCSV(ctx, api.PaymentOrderQuery{Page: -7, PageSize: 99999})
 		if err != nil {
 			t.Fatalf("export orders: %v", err)
 		}
 		text := string(out)
-		const orderHeader = "\ufeffid,user_id,product_id,provider,provider_order_id,trade_no,amount_cents,paid_cents,currency,status,credited_microcredits,created_at,paid_at,credited_at\r\n"
+		const orderHeader = "\ufeffid,user_id,product_id,product_name,provider,provider_order_id,trade_no,amount_cents,paid_cents,currency,status,credited_microcredits,created_at,paid_at,credited_at,refunded_at,refunded_by,refund_reason\r\n"
 		if !strings.HasPrefix(text, orderHeader) {
 			t.Fatalf("orders csv header = %q", text)
 		}
@@ -1763,7 +1950,7 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 		if strings.Contains(strings.ReplaceAll(text, "\r\n", ""), "\n") {
 			t.Fatalf("orders csv carries a bare LF instead of CRLF: %q", text)
 		}
-		paid, err := b.export.ExportOrdersCSV(ctx, api.OrderQuery{Status: "paid"})
+		paid, err := b.export.ExportOrdersCSV(ctx, api.PaymentOrderQuery{Status: "paid"})
 		if err != nil {
 			t.Fatalf("export paid orders: %v", err)
 		}
@@ -1773,15 +1960,15 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 
 		// Empty result sets still return the header document, never an error.
 		empty := setup(t)
-		emptyOrders, err := empty.export.ExportOrdersCSV(ctx, api.OrderQuery{})
+		emptyOrders, err := empty.export.ExportOrdersCSV(ctx, api.PaymentOrderQuery{})
 		if err != nil || string(emptyOrders) != orderHeader {
 			t.Fatalf("empty orders csv = %q, err %v", emptyOrders, err)
 		}
 		emptyRuns, err := empty.export.ExportReconciliationsCSV(ctx, api.ReconciliationQuery{})
-		if err != nil || string(emptyRuns) != "\ufeffid,day,status,checked,mismatched,created_at\r\n" {
+		if err != nil || string(emptyRuns) != "\ufeffid,day,provider,status,checked,mismatched,created_at\r\n" {
 			t.Fatalf("empty runs csv = %q, err %v", emptyRuns, err)
 		}
-		report, err := empty.write.RunReconciliation(ctx, "admin-1", "2026-12-17")
+		report, err := empty.write.RunReconciliation(ctx, "admin-1", "2026-12-17", "testpay")
 		if err != nil {
 			t.Fatalf("empty run reconcile: %v", err)
 		}
@@ -1799,7 +1986,7 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 			{Provider: "testpay", ProviderOrderID: order.ProviderOrderID, AmountCents: 100, Currency: "CNY", TradeNo: "", Status: "paid"},
 			{Provider: "testpay", ProviderOrderID: "prov-unknown", AmountCents: 100, Currency: "CNY", Status: "paid"},
 		}
-		report, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17")
+		report, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17", "testpay")
 		if err != nil {
 			t.Fatalf("admin reconcile: %v", err)
 		}
@@ -1855,7 +2042,7 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 	t.Run("admin_exports_refuse_more_than_the_shared_row_cap", func(t *testing.T) {
 		b := setup(t)
 		b.fake.seedExportOrders("cap-order", api.MaxExportRows+1, b.fake.now)
-		if out, err := b.export.ExportOrdersCSV(ctx, api.OrderQuery{}); !errors.Is(err, api.ErrLimitExceeded) || out != nil {
+		if out, err := b.export.ExportOrdersCSV(ctx, api.PaymentOrderQuery{}); !errors.Is(err, api.ErrLimitExceeded) || out != nil {
 			t.Fatalf("over-cap orders export = %q, err %v, want nil + ErrLimitExceeded", out, err)
 		}
 		b.fake.seedExportRuns("cap-run", api.MaxExportRows+1)
@@ -1924,8 +2111,8 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 
 	t.Run("channel_config_save_is_versioned_masked_and_audited", func(t *testing.T) {
 		b := setup(t)
-		view, err := b.channelWrite.SaveChannelConfig(ctx, "admin-1", api.ChannelConfigWrite{
-			ChannelID: "alipay-page-pay", Enabled: false,
+		view, err := b.channelWrite.SaveChannelConfig(ctx, "admin-1", "alipay-page-pay", api.ChannelConfigWrite{
+			Enabled: false,
 			Values: map[string]string{
 				"publicBaseUrl": "https://shop.example", "appId": "app-1", "sellerId": "seller-1",
 				"merchantPrivateKey": "super-secret-key", "alipayPublicKey": "alipay-public",
@@ -1962,8 +2149,8 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 
 		// A second save with an empty secret keeps the old value and appends a
 		// new version; the digest stays stable.
-		second, err := b.channelWrite.SaveChannelConfig(ctx, "admin-1", api.ChannelConfigWrite{
-			ChannelID: "alipay-page-pay", Enabled: false,
+		second, err := b.channelWrite.SaveChannelConfig(ctx, "admin-1", "alipay-page-pay", api.ChannelConfigWrite{
+			Enabled: false,
 			Values: map[string]string{
 				"publicBaseUrl": "https://shop.example", "appId": "app-1", "sellerId": "seller-1",
 				"merchantPrivateKey": "", "alipayPublicKey": "alipay-public",
@@ -1995,8 +2182,8 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 			t.Fatalf("empty actor err = %v, want ErrConfigInvalid", err)
 		}
 		// A partial save (one required field missing) must be refused.
-		if _, err := b.channelWrite.SaveChannelConfig(ctx, "admin-1", api.ChannelConfigWrite{
-			ChannelID: "alipay-page-pay", Values: map[string]string{"appId": "app-1"},
+		if _, err := b.channelWrite.SaveChannelConfig(ctx, "admin-1", "alipay-page-pay", api.ChannelConfigWrite{
+			Values: map[string]string{"appId": "app-1"},
 		}); !errors.Is(err, api.ErrConfigInvalid) {
 			t.Fatalf("partial save err = %v, want ErrConfigInvalid", err)
 		}
@@ -2057,7 +2244,7 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 		}
 		created, err := b.productWrite.CreateProduct(ctx, "admin-1", api.Product{
 			Name: "100 credits", PriceCents: 100, Currency: "CNY", Stock: 10,
-			Microcredits: *big.NewInt(1000000),
+			Microcredits: 1000000,
 		})
 		if err != nil || created.ID == "" {
 			t.Fatalf("create = %+v, err %v", created, err)

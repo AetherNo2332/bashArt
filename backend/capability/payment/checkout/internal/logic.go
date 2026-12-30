@@ -33,28 +33,23 @@ const (
 	ReferencePayment  = "payment:"
 )
 
-// GrantSourcePayment marks the storage grant ledger row issued by a completed
-// payment order (the storagequota GrantSourcePayment vocabulary).
-const GrantSourcePayment = "payment"
-
 // GrantCreatedByPayment marks a storage grant issued by a completed payment
 // order: the payment system is the issuer, the provider/channel is recorded
 // on the grant note.
 const GrantCreatedByPayment = "payment"
 
-// Reconciliation item kinds.
+// Reconciliation item kinds are aliases to the closed vocabulary owned by
+// api.ResultKind; the declaration lives there so the Go validation and the
+// generated TypeScript union share one source.
 const (
-	KindMatched      = "matched"
-	KindMissingOrder = "missing_order"
-	// KindMissingLocal marks a locally paid order that the provider settlements
-	// of the day do not contain: the local credit exists but the channel report
-	// is missing it.
-	KindMissingLocal    = "missing_local"
-	KindMissingCredit   = "missing_credit"
-	KindAmountMismatch  = "amount_mismatch"
-	KindCurrencyMismatch = "currency_mismatch"
-	KindTradeNoMismatch = "trade_no_mismatch"
-	KindStatusMismatch  = "status_mismatch"
+	KindMatched          = string(api.ResultKindMatched)
+	KindMissingOrder     = string(api.ResultKindMissingOrder)
+	KindMissingLocal     = string(api.ResultKindMissingLocal)
+	KindMissingCredit    = string(api.ResultKindMissingCredit)
+	KindAmountMismatch   = string(api.ResultKindAmountMismatch)
+	KindCurrencyMismatch = string(api.ResultKindCurrencyMismatch)
+	KindTradeNoMismatch  = string(api.ResultKindTradeNoMismatch)
+	KindStatusMismatch   = string(api.ResultKindStatusMismatch)
 )
 
 // Notification retry contract: the payment worker retries a failed callback
@@ -245,11 +240,48 @@ func StoreError(err error) error {
 	for _, sentinel := range []error{
 		api.ErrStoreUnavailable, api.ErrInvalidRequest, api.ErrLimitExceeded,
 		api.ErrNotFound, api.ErrIllegalTransition, api.ErrSignatureInvalid,
-		api.ErrGatewayUnavailable,
+		api.ErrGatewayUnavailable, api.ErrReconciliationRunning, api.ErrReconciliationFenced,
 	} {
 		if errors.Is(err, sentinel) {
 			return err
 		}
 	}
 	return fmt.Errorf("%w: %v", api.ErrStoreUnavailable, err)
+}
+
+// maxFailureSummaryLen caps the stored failure detail so a provider or driver
+// message cannot bloat the run header or leak a long sensitive payload. It
+// matches the notification last_error cap (1024 runes) so the two diagnostic
+// columns follow one truncation convention.
+const maxFailureSummaryLen = 1024
+
+// ReconciliationFailureClass maps a compare/run error onto the closed failure
+// vocabulary. It never stores a raw stack trace or a sensitive provider value:
+// the summary is a truncated, newline-stripped error message.
+func ReconciliationFailureClass(err error) (code, summary string) {
+	switch {
+	case errors.Is(err, api.ErrGatewayUnavailable):
+		code = string(api.ReconciliationFailureProviderUnavailable)
+	case errors.Is(err, api.ErrStoreUnavailable):
+		code = string(api.ReconciliationFailureStoreFailed)
+	case errors.Is(err, api.ErrInvalidRequest), errors.Is(err, api.ErrLimitExceeded):
+		code = string(api.ReconciliationFailureCompareFailed)
+	default:
+		code = string(api.ReconciliationFailureInternal)
+	}
+	return code, safeFailureSummary(err)
+}
+
+// safeFailureSummary reduces an error to a short single-line detail suitable
+// for the failure_summary column. It truncates by runes, so a multibyte message
+// is never sliced mid-character.
+func safeFailureSummary(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := strings.ReplaceAll(strings.ReplaceAll(err.Error(), "\n", " "), "\r", " ")
+	if runes := []rune(msg); len(runes) > maxFailureSummaryLen {
+		msg = string(runes[:maxFailureSummaryLen])
+	}
+	return msg
 }

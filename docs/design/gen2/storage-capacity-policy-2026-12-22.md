@@ -1,6 +1,8 @@
 # 存储容量策略裁决（2026-12-22）
 
 > 范围：`capability/storagequota` 内的容量策略轴（基础容量 / 分组·套餐 / 用户覆盖 / 购买叠加 / 默认值与宽限配置），对应旧仓取证 `F:\Trae projects\open-ai-canvas`（只读，本仓未改旧仓）。新仓 Q8 拆分后 `assets` 不再拥有配额（见 `assets-capability-positioning-2026-12-22.md`）。
+>
+> **2026-12-27 口径注（X13）**：文中「`policysettings/api` 镜像 DTO 与 `storagequota/api` 字段一一对应」为历史方案，镜像 DTO 已在 `bbebd9324` 退场；不再维持任何同形 DTO，判定见 `admin-rulings-2026-12-24.md` §1 X13。
 
 ## 1. 旧仓取证（open-ai-canvas）
 

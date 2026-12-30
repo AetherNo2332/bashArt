@@ -30,7 +30,7 @@ func TestQuote_ReservedAndSettledAmountsMatchOnRealSQLite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("quote fixed image: %v", err)
 	}
-	if fixedQuote.BillingMode != "fixed" || fixedQuote.Quantity != 3 || fixedQuote.Microcredits.Int64() != 675_000 {
+	if fixedQuote.BillingMode != "fixed" || fixedQuote.Quantity != 3 || fixedQuote.Microcredits != 675_000 {
 		t.Fatalf("fixed quote = %+v, want mode fixed, 3 images, 675000 microcredits", fixedQuote)
 	}
 	fixedOrder, err := module.Reserve(ctx, billingapi.ReserveRequest{
@@ -43,16 +43,16 @@ func TestQuote_ReservedAndSettledAmountsMatchOnRealSQLite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reserve fixed image: %v", err)
 	}
-	if fixedOrder.Status != "reserved" || fixedOrder.ReservedMicrocredits.Cmp(&fixedQuote.Microcredits) != 0 {
-		t.Fatalf("fixed order hold = %+v, want the quoted %s", fixedOrder, fixedQuote.Microcredits.String())
+	if fixedOrder.Status != "reserved" || fixedOrder.ReservedMicrocredits != fixedQuote.Microcredits {
+		t.Fatalf("fixed order hold = %+v, want the quoted %v", fixedOrder, fixedQuote.Microcredits)
 	}
 	account, err := module.Account(ctx, "u1")
 	if err != nil {
 		t.Fatalf("account after fixed reserve: %v", err)
 	}
-	if account.AvailableMicrocredits.Int64() != grant-675_000 || account.ReservedMicrocredits.Int64() != 675_000 {
-		t.Fatalf("account after fixed reserve = %s/%s, want %d/675000",
-			account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String(), grant-675_000)
+	if account.AvailableMicrocredits != grant-675_000 || account.ReservedMicrocredits != 675_000 {
+		t.Fatalf("account after fixed reserve = %v/%v, want %d/675000",
+			account.AvailableMicrocredits, account.ReservedMicrocredits, grant-675_000)
 	}
 
 	// Fixed settlement charges Actual = Reserved: the quote total needs no
@@ -61,17 +61,17 @@ func TestQuote_ReservedAndSettledAmountsMatchOnRealSQLite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("settle fixed image: %v", err)
 	}
-	if settledFixed.Status != "settled" || settledFixed.ActualMicrocredits.Cmp(&fixedQuote.Microcredits) != 0 ||
-		settledFixed.RefundedMicrocredits.Sign() != 0 {
-		t.Fatalf("settled fixed order = %+v, want actual=%s and no refund", settledFixed, fixedQuote.Microcredits.String())
+	if settledFixed.Status != "settled" || settledFixed.ActualMicrocredits != fixedQuote.Microcredits ||
+		settledFixed.RefundedMicrocredits != 0 {
+		t.Fatalf("settled fixed order = %+v, want actual=%v and no refund", settledFixed, fixedQuote.Microcredits)
 	}
 	account, err = module.Account(ctx, "u1")
 	if err != nil {
 		t.Fatalf("account after fixed settle: %v", err)
 	}
-	if account.AvailableMicrocredits.Int64() != grant-675_000 || account.ReservedMicrocredits.Sign() != 0 {
-		t.Fatalf("account after fixed settle = %s/%s, want %d/0",
-			account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String(), grant-675_000)
+	if account.AvailableMicrocredits != grant-675_000 || account.ReservedMicrocredits != 0 {
+		t.Fatalf("account after fixed settle = %v/%v, want %d/0",
+			account.AvailableMicrocredits, account.ReservedMicrocredits, grant-675_000)
 	}
 
 	// Per-second video: ceil(2501ms/1000) = 3 seconds; 3 * 1000 * 9500 / 10000
@@ -85,7 +85,7 @@ func TestQuote_ReservedAndSettledAmountsMatchOnRealSQLite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("quote per_second video: %v", err)
 	}
-	if perSecondQuote.BillingMode != "per_second" || perSecondQuote.Quantity != 3 || perSecondQuote.Microcredits.Int64() != 2850 {
+	if perSecondQuote.BillingMode != "per_second" || perSecondQuote.Quantity != 3 || perSecondQuote.Microcredits != 2850 {
 		t.Fatalf("per_second quote = %+v, want mode per_second, 3 seconds, 2850 microcredits", perSecondQuote)
 	}
 	perSecondOrder, err := module.Reserve(ctx, billingapi.ReserveRequest{
@@ -98,8 +98,8 @@ func TestQuote_ReservedAndSettledAmountsMatchOnRealSQLite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reserve per_second video: %v", err)
 	}
-	if perSecondOrder.Status != "reserved" || perSecondOrder.ReservedMicrocredits.Cmp(&perSecondQuote.Microcredits) != 0 {
-		t.Fatalf("per_second order hold = %+v, want the quoted %s", perSecondOrder, perSecondQuote.Microcredits.String())
+	if perSecondOrder.Status != "reserved" || perSecondOrder.ReservedMicrocredits != perSecondQuote.Microcredits {
+		t.Fatalf("per_second order hold = %+v, want the quoted %v", perSecondOrder, perSecondQuote.Microcredits)
 	}
 	settledPerSecond, err := module.Settle(ctx, billingapi.SettleRequest{
 		OrderID: perSecondOrder.ID, ActualDurationMillis: durationMillis,
@@ -107,17 +107,17 @@ func TestQuote_ReservedAndSettledAmountsMatchOnRealSQLite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("settle per_second video: %v", err)
 	}
-	if settledPerSecond.Status != "settled" || settledPerSecond.ActualMicrocredits.Cmp(&perSecondQuote.Microcredits) != 0 ||
-		settledPerSecond.RefundedMicrocredits.Sign() != 0 {
-		t.Fatalf("settled per_second order = %+v, want actual=%s and no refund", settledPerSecond, perSecondQuote.Microcredits.String())
+	if settledPerSecond.Status != "settled" || settledPerSecond.ActualMicrocredits != perSecondQuote.Microcredits ||
+		settledPerSecond.RefundedMicrocredits != 0 {
+		t.Fatalf("settled per_second order = %+v, want actual=%v and no refund", settledPerSecond, perSecondQuote.Microcredits)
 	}
 	account, err = module.Account(ctx, "u1")
 	if err != nil {
 		t.Fatalf("account after per_second settle: %v", err)
 	}
-	if account.AvailableMicrocredits.Int64() != grant-675_000-2850 || account.ReservedMicrocredits.Sign() != 0 {
-		t.Fatalf("account after both settles = %s/%s, want %d/0",
-			account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String(), grant-675_000-2850)
+	if account.AvailableMicrocredits != grant-675_000-2850 || account.ReservedMicrocredits != 0 {
+		t.Fatalf("account after both settles = %v/%v, want %d/0",
+			account.AvailableMicrocredits, account.ReservedMicrocredits, grant-675_000-2850)
 	}
 
 	// The persisted order snapshot is the quote snapshot: canonical mode, fused
@@ -127,8 +127,8 @@ func TestQuote_ReservedAndSettledAmountsMatchOnRealSQLite(t *testing.T) {
 		t.Fatalf("read fixed order: %v", err)
 	}
 	if storedFixed.BillingMode != "fixed" || storedFixed.MultiplierBPS != 9000 ||
-		storedFixed.UnitPriceMicrocredits.Int64() != 250_000 ||
-		storedFixed.PriceCurrency != "CNY" || storedFixed.CurrencyRateMicrocredits.Int64() != 140_000 {
+		storedFixed.UnitPriceMicrocredits != 250_000 ||
+		storedFixed.PriceCurrency != "CNY" || storedFixed.CurrencyRateMicrocredits != 140_000 {
 		t.Fatalf("stored fixed snapshot = %+v", storedFixed)
 	}
 	storedPerSecond, err := module.Order(ctx, perSecondOrder.ID)
@@ -136,8 +136,8 @@ func TestQuote_ReservedAndSettledAmountsMatchOnRealSQLite(t *testing.T) {
 		t.Fatalf("read per_second order: %v", err)
 	}
 	if storedPerSecond.BillingMode != "per_second" || storedPerSecond.MultiplierBPS != 9500 ||
-		storedPerSecond.UnitPriceMicrocredits.Int64() != 1000 ||
-		storedPerSecond.PriceCurrency != "USD" || storedPerSecond.CurrencyRateMicrocredits.Int64() != 700_000 {
+		storedPerSecond.UnitPriceMicrocredits != 1000 ||
+		storedPerSecond.PriceCurrency != "USD" || storedPerSecond.CurrencyRateMicrocredits != 700_000 {
 		t.Fatalf("stored per_second snapshot = %+v", storedPerSecond)
 	}
 }

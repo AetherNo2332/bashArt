@@ -422,6 +422,25 @@ func buildMaintenanceJobs(graph *Slice1, deps MaintenanceDeps, owner string) []J
 			},
 		},
 		{
+			// The unreferenced-upload retention sweep: active rows with no durable
+			// reference past their retention cutoff are reclaimed by the assets
+			// capability; this sweep only calls the existing public method.
+			Name:        "assets_reclaim_unreferenced",
+			Interval:    time.Hour,
+			Timeout:     5 * time.Minute,
+			LeaseKey:    maintenanceLeasePrefix + "assets_reclaim_unreferenced",
+			LeaseTTL:    6 * time.Minute,
+			BackoffBase: 30 * time.Second,
+			Run: func(ctx context.Context) error {
+				reclaimed, err := graph.Assets.ReclaimUnreferenced(ctx, assets.UnreferencedBatch)
+				if err != nil {
+					return fmt.Errorf("reclaim unreferenced: %w", err)
+				}
+				log.Printf("maintenance: job=assets_reclaim_unreferenced reclaimed=%d", reclaimed)
+				return nil
+			},
+		},
+		{
 			Name:        "assets_drain_offloads",
 			Interval:    30 * time.Second,
 			Timeout:     time.Minute,

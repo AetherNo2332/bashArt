@@ -36,7 +36,7 @@ import (
 
 // Resolve 把快照里目标节点的 references 槽位与提示词折算成 ref1..N + 展开文本。
 // 目标节点不存在或已软删返回 reason=entity_deleted。
-func Resolve(snap api.Snapshot, nodeID string) (Result, error) { return normalize(snap, nodeID) }
+func Resolve(snap api.CanvasSnapshot, nodeID string) (Result, error) { return normalize(snap, nodeID) }
 
 // ---- @ 解析（引用归一轴的子集；实现见 mention.go） ----
 

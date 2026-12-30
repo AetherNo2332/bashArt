@@ -127,15 +127,15 @@ func TestProtectJSON_RedactsKeysAndStringCredentials(t *testing.T) {
 		"nested": {"password": "pw-1", "safe": "kept"},
 		"url": "https://user:pass@example.com/a?token=url-secret"
 	}`
-	out := ProtectJSON(raw)
+	out := ProtectJSON(json.RawMessage(raw))
 	for _, secret := range []string{"prompt-secret", "cs-1", "sk-1", "as-1", "st-1", "it-1", "ak-1", "pw-1", "url-secret"} {
-		if strings.Contains(out, secret) {
-			t.Fatalf("secret %q survived ProtectJSON: %s", secret, out)
+		if strings.Contains(string(out), secret) {
+			t.Fatalf("secret %q survived ProtectJSON: %s", secret, string(out))
 		}
 	}
 	var decoded map[string]any
-	if err := json.Unmarshal([]byte(out), &decoded); err != nil {
-		t.Fatalf("ProtectJSON returned invalid JSON: %v (%s)", err, out)
+	if err := json.Unmarshal(out, &decoded); err != nil {
+		t.Fatalf("ProtectJSON returned invalid JSON: %v (%s)", err, string(out))
 	}
 	if decoded["max_output_tokens"] != float64(42) {
 		t.Fatalf("max_output_tokens = %v, want 42", decoded["max_output_tokens"])
@@ -153,11 +153,11 @@ func TestProtectJSON_RedactsKeysAndStringCredentials(t *testing.T) {
 
 // Invalid JSON falls back to the same text sanitizer.
 func TestProtectJSON_InvalidJSONFallsBackToTextRedaction(t *testing.T) {
-	out := ProtectJSON(`{"prompt": "token=broken-secret"`)
-	if strings.Contains(out, "broken-secret") {
-		t.Fatalf("invalid JSON leaked credential: %q", out)
+	out := ProtectJSON(json.RawMessage(`{"prompt": "token=broken-secret"}`))
+	if strings.Contains(string(out), "broken-secret") {
+		t.Fatalf("invalid JSON leaked credential: %q", string(out))
 	}
-	if !strings.Contains(out, "[REDACTED]") {
-		t.Fatalf("invalid JSON fallback did not redact: %q", out)
+	if !strings.Contains(string(out), "[REDACTED]") {
+		t.Fatalf("invalid JSON fallback did not redact: %q", string(out))
 	}
 }

@@ -188,6 +188,27 @@ function piMessagesToNeutral(messages: readonly Message[]): {
   return { messages: neutral, toolNames };
 }
 
+/**
+ * Pi's normalized transcript carries the system prompt as leading `system`
+ * messages. Normal turns keep the run-scoped host system prompt; a compaction
+ * summary needs the provider's own summarization instruction verbatim.
+ */
+function piSystemPrompt(messages: readonly Message[]): string | undefined {
+  const texts: string[] = [];
+  for (const message of messages) {
+    if (message.role !== "system") continue;
+    if (typeof message.content === "string") {
+      if (message.content.trim() !== "") texts.push(message.content);
+      continue;
+    }
+    for (const part of message.content) {
+      if (part.type === "text" && part.text.trim() !== "") texts.push(part.text);
+    }
+  }
+  const joined = texts.join("\n\n");
+  return joined.trim() === "" ? undefined : joined;
+}
+
 /** Legacy Pi-message projection retained for existing model contract tests. */
 export function toWireMessages(messages: readonly Message[]): ModelMessage[] {
   const { messages: neutral, toolNames } = piMessagesToNeutral(messages);
@@ -216,6 +237,7 @@ export function createModelStream(
 ): RunModelStream {
   const hostTurn = createHostModelTurn(context, streamOptions);
   const tools = context.snapshot.tools.map((tool) => tool.name);
+  let purpose: "chat" | "compaction" = "chat";
   const allowLegacyCallReasoning =
     !Object.prototype.hasOwnProperty.call(context, "reasoningLevel") &&
     context.snapshot.reasoning_level === undefined;
@@ -235,12 +257,16 @@ export function createModelStream(
     void (async () => {
       stream.push({ type: "start", partial });
       try {
+        const compaction = purpose === "compaction";
         const { messages } = piMessagesToNeutral(transcript.messages);
+        const summarySystemPrompt = compaction ? piSystemPrompt(transcript.messages) : undefined;
         const maxTokens = proposedMaxTokens(callOptions?.maxTokens);
         const input: ModelTurnInput = {
           messages,
-          tools,
+          tools: compaction ? [] : tools,
           ...(maxTokens !== undefined ? { max_output_tokens: maxTokens } : {}),
+          ...(compaction ? { purpose: "compaction" as const } : {}),
+          ...(summarySystemPrompt !== undefined ? { system_prompt: summarySystemPrompt } : {}),
         };
         const result = await hostTurn.modelTurn(
           input,
@@ -301,6 +327,13 @@ export function createModelStream(
     streamSimple,
     failure: () => hostTurn.failure(),
     usage: () => hostTurn.usage(),
+    beginCompaction: () => {
+      const previous = purpose;
+      purpose = "compaction";
+      return () => {
+        purpose = previous;
+      };
+    },
   };
 }
 
@@ -314,6 +347,7 @@ export const createPiModelStream: RunModelStreamFactory = (context) => createMod
 export function createHostModelStream(input: LoopRunInput, host: LoopHost): RunModelStream {
   let lastFailure: TerminalErrorInfo | undefined;
   const tools = input.tools.map((tool) => tool.name);
+  let purpose: "chat" | "compaction" = "chat";
   const streamSimple: StreamFn = (model, transcript, callOptions) => {
     const stream = createAssistantMessageEventStream();
     const partial: AssistantMessage = {
@@ -330,10 +364,18 @@ export function createHostModelStream(input: LoopRunInput, host: LoopHost): RunM
       stream.push({ type: "start", partial });
       lastFailure = undefined;
       try {
+        const compaction = purpose === "compaction";
         const { messages } = piMessagesToNeutral(transcript.messages);
+        const summarySystemPrompt = compaction ? piSystemPrompt(transcript.messages) : undefined;
         const maxTokens = proposedMaxTokens(callOptions?.maxTokens);
         const result = await host.modelTurn(
-          { messages, tools, ...(maxTokens !== undefined ? { max_output_tokens: maxTokens } : {}) },
+          {
+            messages,
+            tools: compaction ? [] : tools,
+            ...(maxTokens !== undefined ? { max_output_tokens: maxTokens } : {}),
+            ...(compaction ? { purpose: "compaction" as const } : {}),
+            ...(summarySystemPrompt !== undefined ? { system_prompt: summarySystemPrompt } : {}),
+          },
           callOptions?.signal,
         );
         partial.usage = piUsage(result.usage);
@@ -377,5 +419,15 @@ export function createHostModelStream(input: LoopRunInput, host: LoopHost): RunM
     })();
     return stream;
   };
-  return { streamSimple, failure: () => lastFailure };
+  return {
+    streamSimple,
+    failure: () => lastFailure,
+    beginCompaction: () => {
+      const previous = purpose;
+      purpose = "compaction";
+      return () => {
+        purpose = previous;
+      };
+    },
+  };
 }

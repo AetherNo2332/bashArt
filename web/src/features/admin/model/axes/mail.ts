@@ -11,6 +11,7 @@
  */
 
 import type {
+  AdminEmailLogQuery,
   AdminListPage,
   AdminRow,
 } from '../types'
@@ -26,5 +27,5 @@ export interface MailPorts {
   getEmailConfig(): Promise<AdminRow | MailUnavailable>
   saveEmailConfig(draft: AdminRow): Promise<AdminWriteResult>
   sendTestEmail(recipient: string, signal?: AbortSignal): Promise<AdminWriteResult>
-  listEmailLogs(): Promise<AdminListPage<AdminRow>>
+  listEmailLogs(query?: AdminEmailLogQuery): Promise<AdminListPage<AdminRow>>
 }

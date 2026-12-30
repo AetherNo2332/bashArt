@@ -6,28 +6,10 @@ import {
   filterTasks,
   groupTasks,
   matchesFilter,
-  matchesKeyword,
 } from './filters'
 import { emptyFilters } from './types'
 
-describe('关键词与条件筛选', () => {
-  test('关键词命中标题 / 模型 / 画布名 / 提示词 / ID，大小写不敏感', () => {
-    const task = makeTask({
-      title: 'Portrait',
-      modelName: 'Flux',
-      canvasName: 'Campaign',
-      prompt: 'sunset',
-      id: 'task-77',
-    })
-    expect(matchesKeyword(task, 'portrait')).toBe(true)
-    expect(matchesKeyword(task, 'FLUX')).toBe(true)
-    expect(matchesKeyword(task, 'campaign')).toBe(true)
-    expect(matchesKeyword(task, 'sunset')).toBe(true)
-    expect(matchesKeyword(task, '77')).toBe(true)
-    expect(matchesKeyword(task, 'shadow')).toBe(false)
-    expect(matchesKeyword(task, '   ')).toBe(true)
-  })
-
+describe('条件筛选', () => {
   test('画布 / 类型 / 模型条件同时满足才保留', () => {
     const task = makeTask({ canvasId: 'c1', kind: 'image', modelId: 'm1' })
     expect(matchesFilter(task, { ...emptyFilters(), canvasId: 'c1' })).toBe(true)

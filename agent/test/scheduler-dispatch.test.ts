@@ -6,6 +6,7 @@ import type { PlatformClaim } from "../src/platform/index.js";
 import { PlatformError } from "../src/platform/index.js";
 import { stamp } from "../src/store/index.js";
 import { executeClaimedRun, type ExecuteClaimedRunOptions } from "../src/worker/run.js";
+import { RunEvents } from "../src/worker/event-scheduler.js";
 import type { LoopProvider } from "../src/loop/contract/ports.js";
 import {
   DEFAULT_PROFILE,
@@ -59,6 +60,7 @@ async function claimFromRun(
   return claimFor({
     runId: run.id,
     ownerUserId: owner,
+    scope: { type: run.scopeType, id: run.scopeId },
     taskId: options.taskId ? options.taskId(run.id) : `task-${run.id}`,
     fence: options.fence ?? 7,
     expiresAt: new Date(env.clock.value.getTime() + 120_000).toISOString(),
@@ -160,6 +162,7 @@ test("queued message -> queued Run + snapshot -> control submit -> claim -> regi
     assert.deepEqual(fake.calls.controlSubmit[0], {
       ownerUserId: "alice",
       runId: run.id,
+      scope: { type: run.scopeType, id: run.scopeId },
       idempotencyKey: `agent.run:${run.id}`,
       delegation: "deleg-1",
     });
@@ -173,6 +176,7 @@ test("queued message -> queued Run + snapshot -> control submit -> claim -> regi
     assert.deepEqual(fake.calls.controlRelease[0], {
       workerId: "worker-a",
       runId: run.id,
+      scope: { type: run.scopeType, id: run.scopeId },
       leaseId: `task-${run.id}`,
       fence: 7,
       status: "succeeded",
@@ -224,7 +228,7 @@ test("a lost controlSubmit response is retried with the same idempotency key; on
           throw new PlatformError("unavailable", "connection reset before response", { retryable: true });
         }
         taskReady = true;
-        return { task_id: `task-${input.runId}`, run_id: input.runId, owner_user_id: input.ownerUserId };
+        return { task_id: `task-${input.runId}`, run_id: input.runId, owner_user_id: input.ownerUserId, scope: input.scope };
       },
       async controlClaim() {
         if (!taskReady || claimServed) return { claim: null, retry_after_ms: 0 };
@@ -448,8 +452,8 @@ test("runtime-only systemPrompt flows from frozen skillIdsJson to executeRun wit
         return {
           ...DEFAULT_PROFILE,
           skills: [
-            { id: "concise", name: "Concise", source: "user", instructions: "Be concise." },
-            { id: "extra", name: "Extra Default", source: "default", instructions: "Must not leak." },
+            { id: "concise", name: "Concise", source: "user", summary: "Be concise.", entry_path: "SKILL.md" },
+            { id: "extra", name: "Extra Default", source: "default", summary: "Must not leak.", entry_path: "SKILL.md" },
           ],
         };
       },
@@ -506,7 +510,7 @@ test("runtime-only systemPrompt flows from frozen skillIdsJson to executeRun wit
         return {
           ...DEFAULT_PROFILE,
           limits: { ...DEFAULT_PROFILE.limits, max_tool_calls_per_step: 3 },
-          skills: [{ id: "def-added", name: "Added Later", source: "default", instructions: "Added after send." }],
+          skills: [{ id: "def-added", name: "Added Later", source: "default", summary: "Added after send." }],
         };
       },
       async controlClaim() {
@@ -564,7 +568,7 @@ test("frozen skillIdsJson keeps first execute and recovery identical with create
         return {
           ...DEFAULT_PROFILE,
           limits: { ...DEFAULT_PROFILE.limits, max_tool_calls_per_step: currentLimit },
-          skills: [{ id: "def-late", name: "Late Default", source: "default", instructions: "LATE_DEFAULT_ONLY" }],
+          skills: [{ id: "def-late", name: "Late Default", source: "default", summary: "LATE_DEFAULT_ONLY" }],
         };
       },
       async controlClaim(input) {
@@ -669,8 +673,8 @@ test("frozen skillIdsJson keeps first execute and recovery identical with create
         return {
           ...DEFAULT_PROFILE,
           skills: [
-            { id: "def-a", name: "Frozen A", source: "user", instructions: "FROZEN_RULE_A" },
-            { id: "def-b", name: "New Default B", source: "default", instructions: "NEW_DEFAULT_B" },
+            { id: "def-a", name: "Frozen A", source: "user", summary: "FROZEN_RULE_A" },
+            { id: "def-b", name: "New Default B", source: "default", summary: "NEW_DEFAULT_B" },
           ],
         };
       },
@@ -761,9 +765,9 @@ test("frozen user-only skill list stays exact on first execute and recovery whil
               id,
               name: id,
               source: "default" as const,
-              instructions: id === "old-default" ? "OLD_DEFAULT_RULE" : "NEW_DEFAULT_RULE",
+              summary: id === "old-default" ? "OLD_DEFAULT_RULE" : "NEW_DEFAULT_RULE",
             })),
-            { id: "user-only", name: "User Only", source: "user" as const, instructions: "USER_ONLY_RULE" },
+            { id: "user-only", name: "User Only", source: "user" as const, summary: "USER_ONLY_RULE" },
           ],
         };
       },
@@ -942,7 +946,7 @@ test("rejected skill_not_allowed dispatch uses queueRevision CAS and never clobb
       async profile() {
         return {
           ...DEFAULT_PROFILE,
-          skills: [{ id: "ok", name: "Ok", source: "user", instructions: "OK_RULE" }],
+          skills: [{ id: "ok", name: "Ok", source: "user", summary: "OK_RULE" }],
         };
       },
     });
@@ -1021,7 +1025,8 @@ test("scheduler resolves maxReadCallsPerRun and frozen skill versions across fir
               version: "2",
               version_id: "ver-a-2",
               source: "user",
-              instructions: "LIVE_INSTRUCTIONS_V2",
+              summary: "LIVE_SUMMARY_V2",
+              entry_path: "SKILL.md",
               files: ["SKILL.md"],
             },
           ],
@@ -1049,12 +1054,12 @@ test("scheduler resolves maxReadCallsPerRun and frozen skill versions across fir
     assert.equal(first.length, 1);
     assert.equal(first[0]?.maxReadCallsPerRun, 7);
     assert.deepEqual(first[0]?.skillVersions, { "skill-a": "ver-a-1" });
-    assert.ok(first[0]?.systemPrompt?.includes("LIVE_INSTRUCTIONS_V2"));
+    assert.ok(first[0]?.systemPrompt?.includes("LIVE_SUMMARY_V2"));
     const run = (await env.store.runs.listSessionRuns("alice", send.sessionId, 10))[0]!;
     assert.equal(run.skillVersionsJson, JSON.stringify({ "skill-a": "ver-a-1" }));
     const rawSnapshot = await env.store.runs.getRunSnapshot("alice", run.id);
     assert.equal(rawSnapshot.includes("ver-a-1"), false);
-    assert.equal(rawSnapshot.includes("LIVE_INSTRUCTIONS_V2"), false);
+    assert.equal(rawSnapshot.includes("LIVE_SUMMARY_V2"), false);
     assert.equal(rawSnapshot.includes("maxReadCallsPerRun"), false);
     assert.equal(rawSnapshot.includes("max_read_calls_per_run"), false);
 
@@ -1098,7 +1103,7 @@ test("scheduler resolves maxReadCallsPerRun and frozen skill versions across fir
     assert.equal(recovery[0]?.skillVersions, undefined);
     assert.equal(recoveryPolicy?.maxReadCallsPerRun, 3);
     assert.deepEqual(recoveryPolicy?.skillVersions, { "skill-a": "ver-a-1" });
-    assert.ok(recoveryPolicy?.systemPrompt?.includes("LIVE_INSTRUCTIONS_V2"));
+    assert.ok(recoveryPolicy?.systemPrompt?.includes("LIVE_SUMMARY_V2"));
   } finally {
     await env.close();
   }
@@ -1129,7 +1134,7 @@ test("scheduler resolves maxReadCallsPerRun and frozen skill versions across fir
         return {
           ...DEFAULT_PROFILE,
           skills: [
-            { id: "skill-a", name: "Skill A", version: "9", version_id: "live-ver-9", source: "user", instructions: "LIVE_ONLY" },
+            { id: "skill-a", name: "Skill A", version: "9", version_id: "live-ver-9", source: "user", summary: "LIVE_ONLY" },
           ],
         };
       },
@@ -1202,7 +1207,8 @@ test("scheduler end-to-end: skill.file.read pins, budget exhaustion and non-fata
               version: "1",
               version_id: "ver-a-1",
               source: "user",
-              instructions: "READ_THE_FILES",
+              summary: "READ_THE_FILES_SUMMARY",
+              entry_path: "SKILL.md",
               files: ["SKILL.md", "references/a.md"],
             },
           ],
@@ -1283,15 +1289,138 @@ test("scheduler end-to-end: skill.file.read pins, budget exhaustion and non-fata
     }
     assert.equal(toolTexts[0]?.includes("CONTENT:SKILL.md"), true);
     assert.equal(toolTexts[1]?.includes("CONTENT:references/a.md"), true);
-    assert.equal(toolTexts[2]?.includes("read_calls_used=2"), true);
-    assert.equal(toolTexts[2]?.includes("limit=2"), true);
-    assert.equal(toolTexts[2]?.includes("remaining=0"), true);
-    assert.equal(fake.calls.modelStep[0]?.request.system?.includes("Readable files (use skill.file.read): SKILL.md, references/a.md"), true);
+    assert.equal(toolTexts[2]?.includes("budget exhausted [2/2]"), true);
+    assert.equal(
+      fake.calls.modelStep[0]?.request.system?.includes("- Skill A (v1) [skill_id=skill-a, entry=SKILL.md]: READ_THE_FILES_SUMMARY"),
+      true,
+    );
+    assert.equal(fake.calls.modelStep[0]?.request.system?.includes("references/a.md"), false);
     const rawSnapshot = await env.store.runs.getRunSnapshot("alice", run.id);
-    assert.equal(rawSnapshot.includes("READ_THE_FILES"), false);
+    assert.equal(rawSnapshot.includes("READ_THE_FILES_SUMMARY"), false);
     assert.equal(rawSnapshot.includes("SKILL.md"), false);
     assert.equal(rawSnapshot.includes("ver-a-1"), false);
     await scheduler.stop();
+  } finally {
+    await env.close();
+  }
+});
+
+for (const renamed of [false, true]) {
+  test('home first answer: strip metadata and ' + (renamed ? 'respect a concurrent rename' : 'save the suggested title'), async () => {
+    const env = await createTestEnv();
+    try {
+      const { sessionId } = await env.store.sessions.sendFirst({
+        ownerUserId: "alice", idempotencyKey: unique("key"), fingerprint: unique("fp"),
+        text: "帮我设计一张水彩风格的海边日落海报", scopeType: "home", scopeId: "self",
+        definitionId: "platform.agent", definitionVersion: 1,
+      });
+      await env.store.delegations.saveSessionDelegation({
+        sessionId, ownerUserId: "alice", delegation: "deleg-title",
+        expiresAt: new Date(env.clock.value.getTime() + 86_400_000),
+      });
+      let served = false;
+      const fake = createFakePlatform({
+        async controlClaim() {
+          const claim = served ? null : await claimFromRun(env, sessionId);
+          if (claim) served = true;
+          return { claim, retry_after_ms: claim ? 0 : 1000 };
+        },
+        async modelStep(input) {
+          if (renamed) await env.store.sessions.renameSession("alice", sessionId, "我的作品");
+          return {
+            step_id: input.stepId, status: "completed",
+            message: { text: "<session_title>水彩日落海报</session_title>\n建议使用暖色。", tool_calls: [] },
+            usage: { input_tokens: 2, output_tokens: 5 }, stop_reason: "stop", cost_microcredits: 1,
+          };
+        },
+      });
+      const probe = createSnapshotBuilder({ scope: { type: "home", id: "self" } });
+      let answer = "";
+      const { scheduler } = makeScheduler(env, fake.platform, probe.buildSnapshot, async ({ bridge, claim }) => {
+        const lease = { run_id: claim.run_id, lease_id: claim.lease_id, fence: claim.fence };
+        const snapshot = await bridge.snapshot(lease);
+        const result = await bridge.modelStep(lease, "step_1", 0, {
+          messages: [{ role: "user", content: snapshot.input.text }],
+        });
+        answer = result.message.text;
+        await bridge.terminal(lease, { status: "succeeded", final_text: answer });
+      });
+      await scheduler.maintenance.firstSweep;
+      await scheduler.tick();
+      await scheduler.whenIdle();
+      await scheduler.stop();
+      assert.equal(fake.calls.modelStep.length, 1);
+      assert.match(fake.calls.modelStep[0]!.request.system!, /<session_title>/);
+      assert.equal(answer, "建议使用暖色。");
+      assert.equal((await env.store.sessions.getSession("alice", sessionId)).title, renamed ? "我的作品" : "水彩日落海报");
+    } finally {
+      await env.close();
+    }
+  });
+}
+
+test("session wake hub: claim/create, running, terminal bridge write and promise settlement wake the session key", async () => {
+  const env = await createTestEnv();
+  try {
+    const seeded = await seedQueuedMessage(env, "alice", "hello wake", { delegation: "deleg-wake-1" });
+    const probe = createSnapshotBuilder();
+    const fake = createFakePlatform({
+      async controlClaim() {
+        const claim = await claimFromRun(env, seeded.sessionId, { fence: 7 });
+        return { claim, retry_after_ms: claim ? 0 : 1000 };
+      },
+    });
+    const events = new RunEvents();
+    const woke: string[] = [];
+    const originalWake = events.wake.bind(events);
+    events.wake = (key: string) => {
+      woke.push(key);
+      originalWake(key);
+    };
+    const wakesFor = (): number => woke.filter((key) => key === seeded.sessionId).length;
+    const observed: Array<{ atExecution: number; afterTerminal: number; runStatus: string; activeRunId: string; queueRevision: number }> = [];
+
+    const executeRun = async (options: ExecuteClaimedRunOptions): Promise<void> => {
+      // startRunFromMessage + claimQueuedMessage + running claim already woke.
+      const atExecution = wakesFor();
+      const run = await env.store.runs.getRun("alice", options.claim.run_id);
+      const queue = await env.store.sessions.getQueue("alice", seeded.sessionId);
+      await options.bridge.terminal(
+        { run_id: options.claim.run_id, lease_id: options.claim.lease_id, fence: options.claim.fence },
+        { status: "succeeded", final_text: "done" },
+      );
+      const afterTerminal = wakesFor();
+      observed.push({
+        atExecution,
+        afterTerminal,
+        runStatus: run.status,
+        activeRunId: queue.queue.activeRunId,
+        queueRevision: queue.queue.revision,
+      });
+    };
+
+    const { scheduler } = makeScheduler(env, fake.platform, probe.buildSnapshot, executeRun, {
+      sessionEvents: events,
+    });
+    await scheduler.maintenance.firstSweep.catch(() => undefined);
+    await scheduler.tick();
+    await scheduler.whenIdle();
+    const afterIdle = wakesFor();
+    await scheduler.stop();
+
+    assert.equal(observed.length, 1);
+    const seen = observed[0]!;
+    assert.equal(seen.runStatus, "running", "the run was marked running before execution");
+    assert.equal(seen.activeRunId.length > 0, true, "the queue active run binding existed before execution");
+    assert.ok(seen.atExecution >= 3, `claim, run creation and running each wake the session (got ${seen.atExecution})`);
+    assert.equal(seen.afterTerminal, seen.atExecution + 1, "the terminal bridge write wakes the session exactly once");
+    assert.equal(afterIdle, seen.afterTerminal + 1, "the executeRun promise settlement/finally wakes once more");
+    assert.ok(woke.every((key) => key === seeded.sessionId), "wakes target the dispatched session key");
+    const runs = await env.store.runs.listSessionRuns("alice", seeded.sessionId, 10);
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0]!.status, "succeeded");
+    const finalQueue = await env.store.sessions.getQueue("alice", seeded.sessionId);
+    assert.equal(finalQueue.queue.activeRunId, "", "terminal release cleared the active run");
   } finally {
     await env.close();
   }

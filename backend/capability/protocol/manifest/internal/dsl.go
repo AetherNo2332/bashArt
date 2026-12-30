@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -263,9 +264,185 @@ func evalOperator(op string, arg any, ctx map[string]any) (any, error) {
 			return nil, invalidDSL("$gt requires numeric operands")
 		}
 		return leftNum > rightNum, nil
+	case "$filter":
+		return evalFilter(arg, ctx)
+	case "$len":
+		return evalLen(arg, ctx)
+	case "$eq":
+		return evalEquality(arg, ctx)
+	case "$in":
+		return evalIn(arg, ctx)
+	case "$and":
+		return evalAnd(arg, ctx)
+	case "$dataMime", "$dataPayload":
+		return evalDataPart(op, arg, ctx)
 	default:
 		return nil, invalidDSL("unsupported operator " + op)
 	}
+}
+
+// evalFilter keeps the array items for which the where condition holds, binding
+// each item to the declared name in the child scope.
+func evalFilter(arg any, ctx map[string]any) (any, error) {
+	spec, ok := arg.(map[string]any)
+	if !ok {
+		return nil, invalidDSL("$filter requires an object")
+	}
+	from, ok := spec["from"]
+	if !ok {
+		return nil, invalidDSL("$filter requires from")
+	}
+	name, ok := spec["as"].(string)
+	if !ok || strings.TrimSpace(name) == "" || strings.HasPrefix(name, "$") {
+		return nil, invalidDSL("$filter requires a binding name")
+	}
+	where, ok := spec["where"]
+	if !ok {
+		return nil, invalidDSL("$filter requires where")
+	}
+	source, err := evalExpr(from, ctx)
+	if err != nil {
+		return nil, err
+	}
+	if emptyValue(source) {
+		return []any{}, nil
+	}
+	items, ok := source.([]any)
+	if !ok {
+		items = []any{source}
+	}
+	out := make([]any, 0, len(items))
+	for _, item := range items {
+		child := make(map[string]any, len(ctx)+1)
+		for key, value := range ctx {
+			child[key] = value
+		}
+		child[name] = item
+		condition, err := evalExpr(where, child)
+		if err != nil {
+			return nil, err
+		}
+		if truthy(condition) {
+			out = append(out, item)
+		}
+	}
+	return out, nil
+}
+
+// evalLen returns the size of an array, object or rune string; other scalars
+// report zero, mirroring the schema's stateless truthy/falsy model.
+func evalLen(arg any, ctx map[string]any) (any, error) {
+	value, err := evalExpr(arg, ctx)
+	if err != nil {
+		return nil, err
+	}
+	switch typed := value.(type) {
+	case []any:
+		return float64(len(typed)), nil
+	case map[string]any:
+		return float64(len(typed)), nil
+	case string:
+		return float64(len([]rune(typed))), nil
+	default:
+		return 0, nil
+	}
+}
+
+func evalEquality(arg any, ctx map[string]any) (any, error) {
+	items, ok := arg.([]any)
+	if !ok || len(items) != 2 {
+		return nil, invalidDSL("$eq requires two operands")
+	}
+	left, err := evalExpr(items[0], ctx)
+	if err != nil {
+		return nil, err
+	}
+	right, err := evalExpr(items[1], ctx)
+	if err != nil {
+		return nil, err
+	}
+	return valuesEqual(left, right), nil
+}
+
+func evalIn(arg any, ctx map[string]any) (any, error) {
+	items, ok := arg.([]any)
+	if !ok || len(items) != 2 {
+		return nil, invalidDSL("$in requires two operands")
+	}
+	left, err := evalExpr(items[0], ctx)
+	if err != nil {
+		return nil, err
+	}
+	right, err := evalExpr(items[1], ctx)
+	if err != nil {
+		return nil, err
+	}
+	options, ok := right.([]any)
+	if !ok {
+		return nil, invalidDSL("$in requires an array of options")
+	}
+	for _, option := range options {
+		if valuesEqual(left, option) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func evalAnd(arg any, ctx map[string]any) (any, error) {
+	items, ok := arg.([]any)
+	if !ok {
+		return nil, invalidDSL("$and requires an array")
+	}
+	for _, item := range items {
+		value, err := evalExpr(item, ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !truthy(value) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func evalDataPart(op string, arg any, ctx map[string]any) (any, error) {
+	value, err := evalExpr(arg, ctx)
+	if err != nil {
+		return nil, err
+	}
+	text := scalarString(value)
+	if op == "$dataMime" {
+		return dataMIME(text), nil
+	}
+	return dataPayload(text), nil
+}
+
+// valuesEqual compares two decoded values structurally via their JSON
+// encoding, so strings, numbers, booleans and arrays compare without type
+// coercion between the wire forms.
+func valuesEqual(left, right any) bool {
+	leftJSON, _ := json.Marshal(left)
+	rightJSON, _ := json.Marshal(right)
+	return string(leftJSON) == string(rightJSON)
+}
+
+func dataMIME(value string) string {
+	if strings.HasPrefix(value, "data:") {
+		if index := strings.Index(value, ";"); index > 5 {
+			return value[5:index]
+		}
+	}
+	return "application/octet-stream"
+}
+
+func dataPayload(value string) string {
+	if strings.HasPrefix(value, "data:") {
+		if index := strings.Index(value, ","); index >= 0 {
+			return value[index+1:]
+		}
+	}
+	return value
 }
 
 func evalMap(arg any, ctx map[string]any) (any, error) {

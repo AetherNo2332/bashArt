@@ -17,6 +17,8 @@ const STATUS_ALIASES: Readonly<Record<string, AgentRunStatus>> = {
   waiting_resource: 'waiting_resource',
   waiting_approval: 'waiting_approval',
   awaiting_approval: 'waiting_approval',
+  // Session SSE 的 active_run 投影：等待审批时服务端仍视该 run 为活跃。
+  pending_approval: 'waiting_approval',
   compacting: 'compacting',
   compressing: 'compacting',
   succeeded: 'completed',

@@ -58,7 +58,7 @@ func (f *fakeStore) Reset(_ context.Context, actorID string, expectedRevision in
 }
 
 // TestDefaultPolicyMatchesLegacyDefaults pins the built-in defaults to the
-// legacy runtime_policy request group: 30 registrations/hour, 60 email codes/
+// legacy request-group policy: 30 registrations/hour, 60 email codes/
 // hour, 50 logins/IP/10m and 10 logins/(IP+account)/10m. It also pins the
 // snake_case JSON contract of the single policy document.
 func TestDefaultPolicyMatchesLegacyDefaults(t *testing.T) {

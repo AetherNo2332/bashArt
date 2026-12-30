@@ -14,7 +14,9 @@ import (
 	"bashart/backend/capability/task/logs"
 	"bashart/backend/capability/task/policy"
 	"bashart/backend/capability/task/providerquery"
+	"bashart/backend/capability/task/recovery"
 	"bashart/backend/capability/task/renew"
+	"bashart/backend/capability/task/rescue"
 	"bashart/backend/capability/task/retry"
 	"bashart/backend/capability/task/view"
 )
@@ -34,6 +36,8 @@ type Module struct {
 	provider  *providerquery.T
 	admin     *admin.T
 	policy    *policy.T
+	recovery  *recovery.T
+	rescue    *rescue.T
 }
 
 // New is the only constructor of capability/task.
@@ -78,7 +82,6 @@ func New(deps api.Deps) (*Module, error) {
 	}
 	retrySvc, err := retry.New(retry.Deps{
 		Store: deps.Store, Billing: deps.Billing, Snapshots: viewSvc, Authorizer: deps.CancelAuthorizer,
-		RetryPreparer: deps.RetryPreparer, Wake: deps.Wake, Now: deps.Now,
 	})
 	if err != nil {
 		return nil, err
@@ -95,9 +98,25 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
+	recoverySvc, err := recovery.New(recovery.Deps{
+		Store: deps.Store, Decision: deps.Recovery, Salvage: deps.Salvage, Audit: deps.Audit,
+		UpstreamQuery: deps.UpstreamQuery, Order: deps.Billing,
+		Now: deps.Now, NewID: deps.NewID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	rescueSvc, err := rescue.New(rescue.Deps{
+		Store: deps.Store, Billing: deps.Billing, Salvage: deps.Salvage,
+		Authorizer: deps.CancelAuthorizer, Audit: deps.Audit, Now: deps.Now,
+	})
+	if err != nil {
+		return nil, err
+	}
 	return &Module{store: deps.Store, intake: intakeSvc, execution: executionSvc, cancel: cancelSvc,
 		renew: renewSvc, delivery: deliverySvc, view: viewSvc, retry: retrySvc,
-		logs: logsSvc, provider: providerSvc, admin: adminSvc, policy: policySvc}, nil
+		logs: logsSvc, provider: providerSvc, admin: adminSvc, policy: policySvc,
+		recovery: recoverySvc, rescue: rescueSvc}, nil
 }
 
 // TypeForCapability is the single task-type naming rule.
@@ -116,7 +135,7 @@ func (m *Module) SubmitControlLease(ctx context.Context, principal api.Principal
 }
 
 // QuoteTask prices a prospective submission without writing a task or an order.
-func (m *Module) QuoteTask(ctx context.Context, principal api.Principal, target api.Target, intent api.Intent) (api.Quote, error) {
+func (m *Module) QuoteTask(ctx context.Context, principal api.Principal, target api.Target, intent api.Intent) (api.TaskQuote, error) {
 	return m.intake.Quote(ctx, principal, target, intent)
 }
 
@@ -171,18 +190,12 @@ func (m *Module) RetryTask(ctx context.Context, principal api.Principal, taskID 
 	return m.retry.Retry(ctx, principal, taskID)
 }
 
-// RequeueTask atomically transitions a failed or canceled task back to queued
-// when authorized by the owner and backed by a valid in-flight billing retry
-// base. Repeated calls with the same (task_id, idempotency_key) replay the
-// stored RequeueResult without bumping the epoch or creating a second attempt.
-func (m *Module) RequeueTask(ctx context.Context, principal api.Principal, req api.RequeueRequest) (api.RequeueResult, error) {
-	return m.retry.Requeue(ctx, principal, req)
-}
-
-// ListAttempts returns the owner-scoped execution attempt history of one task,
-// ordered by attempt_no ascending. Foreign and missing tasks answer ErrNotFound.
-func (m *Module) ListAttempts(ctx context.Context, principal api.Principal, taskID string) ([]api.AttemptRecord, error) {
-	return m.retry.ListAttempts(ctx, principal, taskID)
+// RescueMedia re-persists an already-produced task whose result persistence
+// failed. It is owner self-service: no billing decision and no regeneration; a
+// refunded order or any task whose provider call did not succeed refuses to the
+// administrator recovery axis.
+func (m *Module) RescueMedia(ctx context.Context, principal api.Principal, taskID string) (api.TaskRescueResult, error) {
+	return m.rescue.Rescue(ctx, principal, taskID)
 }
 
 // TypeForCapability is the method form used through api.ControlPlane.
@@ -263,16 +276,60 @@ func (m *Module) AdminUserTasks(ctx context.Context, userID string, query api.Ad
 	return m.admin.Tasks(ctx, userID, query)
 }
 
+// TaskCounts is the platform-wide overview task count axis (H-CHANNEL-18 read
+// axis). It reads only task-owned rows; other capabilities' facts stay in their
+// own ports. The actor gate lives at the surface, never in this capability.
+func (m *Module) TaskCounts(ctx context.Context) (api.AdminTaskCounts, error) {
+	return m.admin.Counts(ctx)
+}
+
+// QueuedTasks returns one page of the current non-terminal task snapshot,
+// global scope, for the overview. It is a real-time snapshot, not a cumulative
+// trend series. The actor gate lives at the surface.
+func (m *Module) QueuedTasks(ctx context.Context, query api.AdminQueueQuery) (api.TaskListPage, error) {
+	return m.admin.QueuedTasks(ctx, query)
+}
+
 // TaskFactForOrder returns the durable task evidence billing's refund scanner
 // asks for. A missing order has found=false and is not refund evidence.
 func (m *Module) TaskFactForOrder(ctx context.Context, orderID string) (status string, mediaRestored, providerSucceeded, resultPersistenceFailed, found bool, err error) {
 	return m.store.TaskFactForOrder(ctx, orderID)
 }
 
+// AdminRecoverMedia runs one administrator recovery action on a terminal task:
+// explicit billing decision, media salvage, requeue and audit. The actor comes
+// from the admin gate; the request body never names an actor.
+func (m *Module) AdminRecoverMedia(ctx context.Context, actor string, req api.MediaRecoveryRequest) (api.MediaRecoveryResult, error) {
+	return m.recovery.AdminRecoverMedia(ctx, actor, req)
+}
+
+// RecoverMediaBatch runs one batch of recovery actions with partial success.
+func (m *Module) RecoverMediaBatch(ctx context.Context, actor string, req api.MediaRecoveryBatchRequest) (api.MediaRecoveryBatchResult, error) {
+	return m.recovery.RecoverMediaBatch(ctx, actor, req)
+}
+
+// AdminRecoverMediaByURL runs one recover-by-URL action: the pasted upstream
+// media URL is ingested through the assets salvage seam, the refunded order is
+// closed by the explicit billing decision, and the task seals succeeded with
+// the registered resource. The actor comes from the admin gate.
+func (m *Module) AdminRecoverMediaByURL(ctx context.Context, actor string, req api.MediaRecoverByURLRequest) (api.MediaRecoverURLResult, error) {
+	return m.recovery.AdminRecoverMediaByURL(ctx, actor, req)
+}
+
+// AdminQueryUpstreamTask runs one administrator query-upstream action on a
+// failed video task: the frozen identity is looked up on the injected provider
+// seam; an upstream success is salvaged back into object storage and sealed
+// succeeded, other upstream states are reported as explicit non-recovered
+// results. The actor comes from the admin gate.
+func (m *Module) AdminQueryUpstreamTask(ctx context.Context, actor string, req api.MediaQueryUpstreamRequest) (api.MediaQueryUpstreamResult, error) {
+	return m.recovery.AdminQueryUpstreamTask(ctx, actor, req)
+}
+
 var _ api.ControlPlane = (*Module)(nil)
 var _ api.AdminUserTaskReader = (*Module)(nil)
-var _ api.RetryRequeuer = (*Module)(nil)
-var _ api.PolicyAdmin = (*Module)(nil)
+var _ api.TaskAdminOverviewReader = (*Module)(nil)
+var _ api.TaskPolicyAdmin = (*Module)(nil)
+var _ api.MediaRecoveryAdmin = (*Module)(nil)
 
 // GetTaskPolicy reads the task runtime policy document and its revision. A
 // nil policy store or a load failure answers the built-in default policy at

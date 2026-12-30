@@ -1,8 +1,7 @@
 package http
 
 import (
-	"math/big"
-	"net/http"
+		"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -23,7 +22,7 @@ func newAdminReadHandler(t *testing.T) (*Handler, *fakeAdmin, *fakeWallet) {
 		batchPage: api.RedeemBatchPage{
 			Batches: []api.RedeemBatch{{
 				ID: "b1", CreatedBy: adminUserID, Count: 2, RedeemedCount: 1,
-				Status: api.RedeemBatchActive, Microcredits: *big.NewInt(500),
+				Status: api.RedeemBatchActive, Microcredits: 500,
 			}},
 			Total:    1,
 			Page:     1,
@@ -31,7 +30,7 @@ func newAdminReadHandler(t *testing.T) (*Handler, *fakeAdmin, *fakeWallet) {
 		},
 		codePage: api.RedeemCodePage{
 			Codes: []api.RedeemCode{{
-				ID: "c1", BatchID: "b1", CodeSuffix: "abc", AmountMicrocredits: *big.NewInt(500),
+				ID: "c1", BatchID: "b1", CodeSuffix: "abc", AmountMicrocredits: 500,
 				Status: api.RedeemCodeUnredeemed,
 			}},
 			Total:    1,
@@ -63,7 +62,7 @@ func TestBillingHTTP_AdminLedgerRoute(t *testing.T) {
 	if admin.ledgerQuery != want {
 		t.Fatalf("ledger query = %+v, want %+v", admin.ledgerQuery, want)
 	}
-	if !strings.Contains(rec.Body.String(), `"Total":1`) || !strings.Contains(rec.Body.String(), `"ID":"e1"`) {
+	if !strings.Contains(rec.Body.String(), `"total":1`) || !strings.Contains(rec.Body.String(), `"id":"e1"`) {
 		t.Fatalf("ledger body = %s", rec.Body.String())
 	}
 	if rec := serve(handler, adminRequest(http.MethodGet, "/billing/admin/ledger", "")); rec.Code != http.StatusOK {
@@ -118,7 +117,7 @@ func TestBillingHTTP_AdminRedeemBatchesGetAndPost(t *testing.T) {
 	if admin.batchQuery != (api.RedeemBatchQuery{Status: "active", Page: 3, PageSize: 5}) {
 		t.Fatalf("batch query = %+v", admin.batchQuery)
 	}
-	if !strings.Contains(rec.Body.String(), `"ID":"b1"`) || !strings.Contains(rec.Body.String(), `"RedeemedCount":1`) {
+	if !strings.Contains(rec.Body.String(), `"id":"b1"`) || !strings.Contains(rec.Body.String(), `"redeemed_count":1`) {
 		t.Fatalf("batch body = %s", rec.Body.String())
 	}
 
@@ -169,7 +168,7 @@ func TestBillingHTTP_AdminRedeemCodesRoute(t *testing.T) {
 	if admin.codeQuery != (api.RedeemCodeQuery{Status: "unredeemed", Page: 2, PageSize: 20}) {
 		t.Fatalf("codes query = %+v", admin.codeQuery)
 	}
-	if !strings.Contains(rec.Body.String(), `"CodeSuffix":"abc"`) || strings.Contains(rec.Body.String(), `"Code":"`) {
+	if !strings.Contains(rec.Body.String(), `"code_suffix":"abc"`) || strings.Contains(rec.Body.String(), `"Code":"`) {
 		t.Fatalf("codes body = %s", rec.Body.String())
 	}
 

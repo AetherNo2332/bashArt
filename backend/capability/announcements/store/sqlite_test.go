@@ -318,6 +318,77 @@ func TestSQLite_AnnouncementCompareAndSwap(t *testing.T) {
 	}
 }
 
+func TestSQLite_RepublishClearsReadMarks(t *testing.T) {
+	s, _ := openSQLite(t)
+	ctx := context.Background()
+	now := fixedClock()
+	created, err := s.Create(ctx, api.Announcement{
+		ID: "ann-rp", Title: "公告", Level: api.LevelInfo, Status: api.StatusActive,
+		CreatedBy: "admin-1", Revision: 1, PublishedAt: now, CreatedAt: now, UpdatedAt: now,
+	}, nil)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := s.MarkRead(ctx, "user-1", []string{created.ID}, now); err != nil {
+		t.Fatalf("mark read: %v", err)
+	}
+	_, unread, err := s.Feed(ctx, "user-1")
+	if err != nil {
+		t.Fatalf("feed: %v", err)
+	}
+	if unread != 0 {
+		t.Fatalf("unread = %d, want 0", unread)
+	}
+
+	created.Title = "重发"
+	created.Status = api.StatusActive
+	created.ClosedAt = nil
+	created.PublishedAt = now
+	created.Revision = 2
+	if _, err := s.Update(ctx, created, 1, nil); err != nil {
+		t.Fatalf("republish: %v", err)
+	}
+
+	_, unread, err = s.Feed(ctx, "user-1")
+	if err != nil {
+		t.Fatalf("feed after republish: %v", err)
+	}
+	if unread != 1 {
+		t.Fatalf("unread after republish = %d, want 1", unread)
+	}
+	got, _, _ := s.GetAnnouncement(ctx, created.ID)
+	if got.Status != api.StatusActive || got.ClosedAt != nil {
+		t.Fatalf("republished = %+v", got)
+	}
+}
+
+func TestSQLite_CorruptRunsDegradeToNil(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	now := fixedClock()
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO banner_announcements (id, title, title_runs, notice_type, link, status, sort_order, starts_at, ends_at, created_by, revision, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		"ban-corrupt", "横幅", "{broken-json", api.NoticeNotice, "", api.BannerActive, 0, nil, nil, "admin-1", 1,
+		sqldb.TimeText(now), sqldb.TimeText(now)); err != nil {
+		t.Fatalf("insert corrupt runs: %v", err)
+	}
+	got, ok, err := s.GetBanner(ctx, "ban-corrupt")
+	if err != nil || !ok {
+		t.Fatalf("get = %+v ok=%v err=%v", got, ok, err)
+	}
+	if got.TitleRuns != nil {
+		t.Fatalf("runs = %+v, want nil", got.TitleRuns)
+	}
+	active, err := s.ActiveBanners(ctx, now)
+	if err != nil {
+		t.Fatalf("active: %v", err)
+	}
+	if len(active) != 1 || active[0].TitleRuns != nil {
+		t.Fatalf("active = %+v", active)
+	}
+}
+
 func TestSQLite_BannerCompareAndSwap(t *testing.T) {
 	s, _ := openSQLite(t)
 	ctx := context.Background()

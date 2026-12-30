@@ -17,10 +17,9 @@ import type {
   IssueGrantRequest,
   StorageQuotaGrant,
   StorageQuotaOverview,
-  StorageQuotaPolicy,
-  StorageQuotaPolicySnapshot,
   StorageQuotaStatus,
 } from './contracts'
+import type { StorageQuotaPolicy, StorageQuotaPolicySnapshot } from './policy'
 
 /** 用户读轴：当前账号配额读模型与本人发放记录。 */
 export interface StorageQuotaUserReadPort {

@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { AffiliatePorts } from '../model/ports'
 import type {
+  ReferralBonus,
+  ReferralCheckinResult,
   ReferralOverview,
   ReferralRecord,
   ReferralRecordKind,
@@ -9,7 +11,7 @@ import type {
 export const REFERRAL_PAGE_SIZE = 10
 
 /**
- * 推广中心数据投影：概览 + 双 Tab 记录分页。
+ * 推广中心数据投影：概览 + 双 Tab 记录分页 + 奖励状态 / 签到动作。
  * 不可用 / 403 由概览 `available=false` 表达；记录源缺失时为空页。
  */
 export function useReferral(ports: AffiliatePorts) {
@@ -18,6 +20,17 @@ export function useReferral(ports: AffiliatePorts) {
   const [total, setTotal] = useState(0)
   const [kind, setKind] = useState<ReferralRecordKind>('invite')
   const [page, setPage] = useState(1)
+  const [bonus, setBonus] = useState<ReferralBonus | null>(null)
+  const [checkinPending, setCheckinPending] = useState(false)
+  const [lastCheckin, setLastCheckin] = useState<ReferralCheckinResult | null>(null)
+  const [checkinError, setCheckinError] = useState<string | null>(null)
+
+  const refreshBonus = useCallback(() => {
+    ports
+      .getBonusStatus()
+      .then((next) => setBonus(next))
+      .catch(() => setBonus(null))
+  }, [ports])
 
   useEffect(() => {
     let alive = true
@@ -29,10 +42,11 @@ export function useReferral(ports: AffiliatePorts) {
       .catch(() => {
         if (alive) setOverview(null)
       })
+    refreshBonus()
     return () => {
       alive = false
     }
-  }, [ports])
+  }, [ports, refreshBonus])
 
   useEffect(() => {
     let alive = true
@@ -58,8 +72,36 @@ export function useReferral(ports: AffiliatePorts) {
     setPage(1)
   }
 
+  const checkin = useCallback(async () => {
+    setCheckinPending(true)
+    setCheckinError(null)
+    const result = await ports.checkin()
+    setCheckinPending(false)
+    if (result.ok) {
+      setLastCheckin(result.result)
+      refreshBonus()
+      return { ok: true as const, result: result.result }
+    }
+    setCheckinError(result.message)
+    return { ok: false as const, kind: result.kind, message: result.message }
+  }, [ports, refreshBonus])
+
   const pageCount = Math.max(1, Math.ceil(total / REFERRAL_PAGE_SIZE))
 
-  return { overview, records, total, kind, page, pageCount, switchKind, setPage }
+  return {
+    overview,
+    records,
+    total,
+    kind,
+    page,
+    pageCount,
+    switchKind,
+    setPage,
+    bonus,
+    checkinPending,
+    lastCheckin,
+    checkinError,
+    checkin,
+  }
 }
 

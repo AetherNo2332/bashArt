@@ -45,11 +45,16 @@ type agentWorkerModelStepMessage struct {
 	ToolCalls []map[string]any `json:"tool_calls"`
 }
 
+// agentWorkerModelStepUsage is the usage JSON of one model-step response. It
+// mirrors agentWorkerModelUsage: input_tokens and output_tokens are always
+// present, while cached_tokens / cache_write_tokens are omitted when the
+// provider did not report them (nil) and serialized as 0 for an explicit zero
+// reading (omitempty drops only nil pointers, never a pointer to 0).
 type agentWorkerModelStepUsage struct {
-	InputTokens      int64 `json:"input_tokens"`
-	OutputTokens     int64 `json:"output_tokens"`
-	CachedTokens     int64 `json:"cached_tokens"`
-	CacheWriteTokens int64 `json:"cache_write_tokens"`
+	InputTokens      int64  `json:"input_tokens"`
+	OutputTokens     int64  `json:"output_tokens"`
+	CachedTokens     *int64 `json:"cached_tokens,omitempty"`
+	CacheWriteTokens *int64 `json:"cache_write_tokens,omitempty"`
 }
 
 type agentWorkerModelStepResponse struct {

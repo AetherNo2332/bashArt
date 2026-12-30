@@ -14,6 +14,7 @@ export type {
   TaskListItemDTO,
   TaskListQueryDTO,
   TaskProviderQueryDTO,
+  TaskRescueResultDTO,
   TaskResourceDTO,
   TaskRetryAuthorizationDTO,
   TaskSnapshotDTO,
@@ -29,6 +30,7 @@ export {
   type TaskPolicyWire,
 } from './policy'
 export type {
+  RescueMediaPort,
   TaskAdminReadPort,
   TaskCancelPort,
   TaskListReadPort,

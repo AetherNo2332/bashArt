@@ -1,8 +1,8 @@
 // axis: canvas.writeback | root: Service
 
 // Package writeback 是 canvas 运行态回写门面实现：把 task 终态折算成一条 program 面命令，
-// 经唯一写入口 Write.Apply 落库（outputs 追加、currentOutputId 带 BaseVersion CAS 改指向、
-// status / error / lastTaskId）。
+// 经唯一写入口 Write.Apply 落库（outputs 追加并带基线、currentOutputId 带 BaseVersion CAS
+// 改指向、status / error / lastTaskId）。
 //
 // 它不 import task / generation：入参 api.TaskResult 是 canvas 自己的值类型，由装配层的
 // task 结果 sink 做一次纯值映射后调用。业务语义（怎么追加、何时改指向、CAS 基线取哪）
@@ -50,8 +50,9 @@ func New(d Deps) (*Service, error) {
 // ApplyResult 把任务终态写成一条 program 面画布命令。
 //
 // 幂等：OpID = "task-result:<taskId>"，同任务重复投递读回原回执，不重复追加 outputs。
-// 指针 CAS：currentOutputId 的 BaseVersion 取提交时冻结的 currentOutputId 字段行版本
-// （编码在 BusinessRef 里）；期间指针被改过则写核只追加输出、不改指向并回报 pointer_cas。
+// 基线：outputs 写入携带合并所依据的既有 outputs[] 行版本（基线过期由写核按通用
+// superseded 规则回报事后通知）；currentOutputId 的 BaseVersion 取提交时冻结的指针行版本
+// （编码在 BusinessRef 里），期间指针被改过则写核只追加输出、不改指向并回报 pointer_cas。
 // BusinessRef 无法解码 / 目标节点已删属于永久失败（返回分类错误，sink 可据此终止重试）。
 func (s *Service) ApplyResult(ctx context.Context, p api.Principal, result api.TaskResult) (api.Receipt, error) {
 	canvasID, nodeID, pointerVersion, err := api.DecodeBusinessRef(result.BusinessRef)
@@ -103,7 +104,7 @@ func (s *Service) ApplyResult(ctx context.Context, p api.Principal, result api.T
 	return s.writer.Apply(ctx, p, cmd)
 }
 
-func activeNodeType(snap api.Snapshot, nodeID string) (string, bool) {
+func activeNodeType(snap api.CanvasSnapshot, nodeID string) (string, bool) {
 	for _, n := range snap.Nodes {
 		if n.ID == nodeID {
 			if n.Deleted {
@@ -116,7 +117,7 @@ func activeNodeType(snap api.Snapshot, nodeID string) (string, bool) {
 }
 
 // buildWrites 组装 program 面字段写入。纯函数（输入快照 + 终态 → 命令体）。
-func buildWrites(snap api.Snapshot, nodeID, nodeType string, pointerVersion int64, taskID string, result api.TaskResult) ([]api.FieldWrite, error) {
+func buildWrites(snap api.CanvasSnapshot, nodeID, nodeType string, pointerVersion int64, taskID string, result api.TaskResult) ([]api.FieldWrite, error) {
 	status := strings.TrimSpace(result.Status)
 	var writes []api.FieldWrite
 	raw := func(v any) json.RawMessage {
@@ -131,7 +132,9 @@ func buildWrites(snap api.Snapshot, nodeID, nodeType string, pointerVersion int6
 	case api.TaskStatusSucceeded:
 		existingRaw, hasExisting := fieldRaw(snap, nodeID, nodeType, node.KeyOutputs)
 		var existing []node.Output
+		outputsBaseVersion := int64(0)
 		if hasExisting {
+			outputsBaseVersion = fieldVersion(snap, nodeID, nodeType, node.KeyOutputs)
 			parsed, err := node.ParseOutputs(existingRaw)
 			if err != nil {
 				return nil, api.NewError(api.ReasonConflict, "节点 %q 的 outputs 合形校验失败: %v", nodeID, err).
@@ -158,12 +161,12 @@ func buildWrites(snap api.Snapshot, nodeID, nodeType string, pointerVersion int6
 		}
 		merged := write.AppendOutputs(existing, added)
 		if len(merged) > len(existing) {
-			// 已知缺口（债务登记，本批不做 B2）：这条 outputs 写入**不带 BaseVersion**，
-			// 写核对 outputs 只校验形状、不校验基线，因此它是 LWW 整体覆盖——两个并发
-			// task 终态回写同一节点时，后写者按自己的快照整体覆盖 outputs[]，静默丢掉
-			// 先写者的产出（指针有 CAS，outputs 没有）。
+			// outputs 写入携带合并所依据的既有 outputs[] 行版本作为基线（与指针写入同一
+			// BaseVersion 口径）：基线过期时写核按通用 superseded 规则回报事后通知，
+			// 不再是无基线的静默整体覆盖。
 			writes = append(writes, api.FieldWrite{
 				NodeID: nodeID, Path: node.KeyOutputs, Op: api.FieldOpSet, Value: raw(merged),
+				BaseVersion: outputsBaseVersion,
 			})
 		}
 		writes = append(writes,
@@ -194,7 +197,7 @@ func buildWrites(snap api.Snapshot, nodeID, nodeType string, pointerVersion int6
 	return writes, nil
 }
 
-func fieldRaw(snap api.Snapshot, nodeID, nodeType, key string) (json.RawMessage, bool) {
+func fieldRaw(snap api.CanvasSnapshot, nodeID, nodeType, key string) (json.RawMessage, bool) {
 	decl, ok := node.FieldOf(nodeType, key)
 	if !ok {
 		return nil, false
@@ -205,4 +208,18 @@ func fieldRaw(snap api.Snapshot, nodeID, nodeType, key string) (json.RawMessage,
 		}
 	}
 	return nil, false
+}
+
+// fieldVersion 返回某字段行的行版本；字段行不存在时返回 0（未跟踪，不参与基线判定）。
+func fieldVersion(snap api.CanvasSnapshot, nodeID, nodeType, key string) int64 {
+	decl, ok := node.FieldOf(nodeType, key)
+	if !ok {
+		return 0
+	}
+	for _, f := range snap.Fields {
+		if f.NodeID == nodeID && f.Path == decl.Path {
+			return f.Version
+		}
+	}
+	return 0
 }

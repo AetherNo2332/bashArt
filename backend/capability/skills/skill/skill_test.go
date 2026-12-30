@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/skills/api"
+	"bashart/backend/capability/skills/skill/internal"
 	"bashart/backend/foundation/audit"
 	"bashart/backend/foundation/identity"
 	"bashart/backend/foundation/tx"
@@ -230,7 +231,7 @@ type stubExtractor struct {
 	err error
 }
 
-func (e stubExtractor) ExtractZIP(_ []byte, _, _ string) (api.RemoteSkillPackage, error) {
+func (e stubExtractor) ExtractZIP(_ []byte, _ api.ZIPExtractOptions) (api.RemoteSkillPackage, error) {
 	return e.pkg, e.err
 }
 
@@ -296,6 +297,16 @@ func TestRemoteInstallRespectsFetcher(t *testing.T) {
 	got, err := withRemote.Install(context.Background(), user, api.InstallSkillInput{Source: "github", URL: "https://github.com/a/b"})
 	if err != nil || got.Name != "Remote Skill" {
 		t.Fatalf("remote install = %+v err=%v", got, err)
+	}
+}
+
+func TestZIPCollectionRootEntry(t *testing.T) {
+	entry, body := internal.PickEntryFile([]api.SkillPackageFile{
+		{Path: "A/SKILL.md", Content: "child"},
+		{Path: "SKILL.md", Content: "root"},
+	})
+	if entry != "SKILL.md" || body != "root" {
+		t.Fatalf("resolved %q with %q", entry, body)
 	}
 }
 

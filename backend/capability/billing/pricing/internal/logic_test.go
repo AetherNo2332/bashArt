@@ -2,17 +2,11 @@ package internal
 
 import (
 	"errors"
-	"math/big"
+	"math"
 	"testing"
 
 	"bashart/backend/capability/billing/api"
 )
-
-func bigOf(value int64) big.Int {
-	var out big.Int
-	out.SetInt64(value)
-	return out
-}
 
 // TestQuoteText_ExactMicrocredits pins the arithmetic against hand-computed
 // values: every amount is an exact integer, never a float.
@@ -25,13 +19,13 @@ func TestQuoteText_ExactMicrocredits(t *testing.T) {
 	}{
 		{
 			name:   "four runes per token rounds up",
-			req:    api.QuoteRequest{Capability: "text", Text: "Hello, world!", TokenMicrocredits: bigOf(12345)},
+			req:    api.QuoteRequest{Capability: "text", Text: "Hello, world!", TokenMicrocredits: 12345},
 			want:   (4 + 4096) * 12345, // (13+3)/4 = 4 prompt tokens + default 4096
 			tokens: 4096,
 		},
 		{
 			name: "empty prompt only bills the cap",
-			req:  api.QuoteRequest{Capability: "text", MaxOutputTokens: 1, TokenMicrocredits: bigOf(1_000_000)},
+			req:  api.QuoteRequest{Capability: "text", MaxOutputTokens: 1, TokenMicrocredits: 1_000_000},
 			// (0+3)/4 = 0 prompt tokens, 1 output token.
 			want:   1_000_000,
 			tokens: 1,
@@ -41,9 +35,9 @@ func TestQuoteText_ExactMicrocredits(t *testing.T) {
 			req: api.QuoteRequest{
 				Capability:        "text",
 				MaxOutputTokens:   131072,
-				TokenMicrocredits: bigOf(1_000_000_000_000),
+				TokenMicrocredits: 7_000_000_000,
 			},
-			want:   131072 * 1_000_000_000_000,
+			want:   131072 * 7_000_000_000,
 			tokens: 131072,
 		},
 		{
@@ -52,7 +46,7 @@ func TestQuoteText_ExactMicrocredits(t *testing.T) {
 				Capability:        "text",
 				Text:              "x", // (1+3)/4 = 1 prompt token
 				MaxOutputTokens:   4096,
-				TokenMicrocredits: bigOf(1),
+				TokenMicrocredits: 1,
 				MultiplierBPS:     3333,
 			},
 			// (1 + 4096) * 3333 / 10000 = 13,655,301 / 10,000 = 1365
@@ -66,18 +60,18 @@ func TestQuoteText_ExactMicrocredits(t *testing.T) {
 			if err != nil {
 				t.Fatalf("quote: %v", err)
 			}
-			if got := quote.Microcredits.Int64(); got != tc.want {
+			if got := quote.Microcredits; got != tc.want {
 				t.Fatalf("microcredits = %d, want %d", got, tc.want)
 			}
 			if quote.OutputTokens != tc.tokens {
 				t.Fatalf("output tokens = %d, want %d", quote.OutputTokens, tc.tokens)
 			}
-			sum := big.NewInt(0)
+			var sum int64
 			for _, line := range quote.Lines {
-				sum.Add(sum, &line.Microcredits)
+				sum += line.Microcredits
 			}
-			if sum.Cmp(&quote.Microcredits) != 0 {
-				t.Fatalf("breakdown sums to %s, total is %s", sum.String(), quote.Microcredits.String())
+			if sum != quote.Microcredits {
+				t.Fatalf("breakdown sums to %d, total is %d", sum, quote.Microcredits)
 			}
 		})
 	}
@@ -94,25 +88,25 @@ func TestQuoteVideo_ExactMicrocredits(t *testing.T) {
 	}{
 		{
 			name:   "one second of the reference frame",
-			req:    api.QuoteRequest{Capability: "video", VideoMillis: 1000, VideoPixels: 1024 * 1024, TokenMicrocredits: bigOf(1)},
+			req:    api.QuoteRequest{Capability: "video", VideoMillis: 1000, VideoPixels: 1024 * 1024, TokenMicrocredits: 1},
 			want:   27_034, // ceil(24_576 * 1.1) = 27_034
 			tokens: 27_034,
 		},
 		{
 			name:   "five seconds of 720p",
-			req:    api.QuoteRequest{Capability: "video", VideoMillis: 5000, VideoPixels: 1280 * 720, TokenMicrocredits: bigOf(1000)},
+			req:    api.QuoteRequest{Capability: "video", VideoMillis: 5000, VideoPixels: 1280 * 720, TokenMicrocredits: 1000},
 			want:   118_800_000, // ceil(108_000 * 1.1) = 118_800 tokens * 1000
 			tokens: 118_800,
 		},
 		{
 			name:   "unknown duration falls back to the reference",
-			req:    api.QuoteRequest{Capability: "video", TokenMicrocredits: bigOf(1)},
+			req:    api.QuoteRequest{Capability: "video", TokenMicrocredits: 1},
 			want:   405_504, // ceil(368_640 * 1.1)
 			tokens: 405_504,
 		},
 		{
 			name:   "one millisecond still rounds up",
-			req:    api.QuoteRequest{Capability: "video", VideoMillis: 1, VideoPixels: 1, TokenMicrocredits: bigOf(7)},
+			req:    api.QuoteRequest{Capability: "video", VideoMillis: 1, VideoPixels: 1, TokenMicrocredits: 7},
 			want:   14, // formula 1 token, headroom ceil(1.1) = 2
 			tokens: 2,
 		},
@@ -123,7 +117,7 @@ func TestQuoteVideo_ExactMicrocredits(t *testing.T) {
 			if err != nil {
 				t.Fatalf("quote: %v", err)
 			}
-			if got := quote.Microcredits.Int64(); got != tc.want {
+			if got := quote.Microcredits; got != tc.want {
 				t.Fatalf("microcredits = %d, want %d", got, tc.want)
 			}
 			if quote.OutputTokens != tc.tokens {
@@ -177,7 +171,7 @@ func TestQuote_RejectsOutOfRangeInputs(t *testing.T) {
 		{"negative output", api.QuoteRequest{Capability: "text", MaxOutputTokens: -1}},
 		{"negative video duration", api.QuoteRequest{Capability: "video", VideoMillis: -1}},
 		{"negative video pixels", api.QuoteRequest{Capability: "video", VideoPixels: -1}},
-		{"negative token price", api.QuoteRequest{Capability: "text", TokenMicrocredits: bigOf(-1)}},
+		{"negative token price", api.QuoteRequest{Capability: "text", TokenMicrocredits: -1}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -216,25 +210,25 @@ func TestQuoteText_UsesTierPrices(t *testing.T) {
 		Capability:                       "text",
 		Text:                             "Hello, world!", // (13+3)/4 = 4 prompt tokens
 		MaxOutputTokens:                  4096,
-		InputTokenPriceMicrocredits:      bigOf(10),
-		OutputTokenPriceMicrocredits:     bigOf(20),
-		CachedTokenPriceMicrocredits:     bigOf(1),
-		CacheWriteTokenPriceMicrocredits: bigOf(2),
+		InputTokenPriceMicrocredits:      10,
+		OutputTokenPriceMicrocredits:     20,
+		CachedTokenPriceMicrocredits:     1,
+		CacheWriteTokenPriceMicrocredits: 2,
 	})
 	if err != nil {
 		t.Fatalf("quote: %v", err)
 	}
 	// 4 prompt tokens * 10 + 4096 output tokens * 20 = 81960.
-	if got, want := quote.Microcredits.Int64(), int64(4*10+4096*20); got != want {
+	if got, want := quote.Microcredits, int64(4*10+4096*20); got != want {
 		t.Fatalf("microcredits = %d, want %d", got, want)
 	}
 	if len(quote.Lines) != 2 {
 		t.Fatalf("lines = %+v, want prompt and output only", quote.Lines)
 	}
-	if quote.Lines[0].Label != "prompt_tokens" || quote.Lines[0].UnitMicrocredits.Int64() != 10 {
+	if quote.Lines[0].Label != "prompt_tokens" || quote.Lines[0].UnitMicrocredits != 10 {
 		t.Fatalf("prompt line = %+v", quote.Lines[0])
 	}
-	if quote.Lines[1].Label != "output_tokens" || quote.Lines[1].UnitMicrocredits.Int64() != 20 {
+	if quote.Lines[1].Label != "output_tokens" || quote.Lines[1].UnitMicrocredits != 20 {
 		t.Fatalf("output line = %+v", quote.Lines[1])
 	}
 }
@@ -246,24 +240,24 @@ func TestQuoteVideo_UsesOutputTierPrice(t *testing.T) {
 		Capability:                       "video",
 		VideoMillis:                      1000,
 		VideoPixels:                      1024 * 1024,
-		InputTokenPriceMicrocredits:      bigOf(100),
-		OutputTokenPriceMicrocredits:     bigOf(3),
-		CachedTokenPriceMicrocredits:     bigOf(50),
-		CacheWriteTokenPriceMicrocredits: bigOf(60),
+		InputTokenPriceMicrocredits:      100,
+		OutputTokenPriceMicrocredits:     3,
+		CachedTokenPriceMicrocredits:     50,
+		CacheWriteTokenPriceMicrocredits: 60,
 	})
 	if err != nil {
 		t.Fatalf("quote: %v", err)
 	}
 	// ceil(24_576 * 1.1) = 27_034 output tokens * 3 = 81_102.
-	if got, want := quote.Microcredits.Int64(), int64(27_034*3); got != want {
+	if got, want := quote.Microcredits, int64(27_034*3); got != want {
 		t.Fatalf("microcredits = %d, want %d", got, want)
 	}
 	if len(quote.Lines) != 2 {
 		t.Fatalf("lines = %+v, want formula and headroom", quote.Lines)
 	}
 	for _, line := range quote.Lines {
-		if line.UnitMicrocredits.Int64() != 3 {
-			t.Fatalf("video line %s used unit %d, want the output tier 3", line.Label, line.UnitMicrocredits.Int64())
+		if line.UnitMicrocredits != 3 {
+			t.Fatalf("video line %s used unit %d, want the output tier 3", line.Label, line.UnitMicrocredits)
 		}
 	}
 }
@@ -271,18 +265,18 @@ func TestQuoteVideo_UsesOutputTierPrice(t *testing.T) {
 // TestQuoteTiers_FallBackToFlatTokenPrice proves the old flat price stays in
 // charge when all four tiers are zero, whichever formula is used.
 func TestQuoteTiers_FallBackToFlatTokenPrice(t *testing.T) {
-	text, err := Quote(api.QuoteRequest{Capability: "text", Text: "x", MaxOutputTokens: 3, TokenMicrocredits: bigOf(7)})
+	text, err := Quote(api.QuoteRequest{Capability: "text", Text: "x", MaxOutputTokens: 3, TokenMicrocredits: 7})
 	if err != nil {
 		t.Fatalf("flat text: %v", err)
 	}
-	if got, want := text.Microcredits.Int64(), int64((1+3)*7); got != want {
+	if got, want := text.Microcredits, int64((1+3)*7); got != want {
 		t.Fatalf("flat text = %d, want %d", got, want)
 	}
-	video, err := Quote(api.QuoteRequest{Capability: "video", VideoMillis: 1, VideoPixels: 1, TokenMicrocredits: bigOf(7)})
+	video, err := Quote(api.QuoteRequest{Capability: "video", VideoMillis: 1, VideoPixels: 1, TokenMicrocredits: 7})
 	if err != nil {
 		t.Fatalf("flat video: %v", err)
 	}
-	if got, want := video.Microcredits.Int64(), int64(2*7); got != want {
+	if got, want := video.Microcredits, int64(2*7); got != want {
 		t.Fatalf("flat video = %d, want %d", got, want)
 	}
 }
@@ -295,28 +289,117 @@ func TestQuoteTiers_AnyNonZeroTierSelectsTierPricing(t *testing.T) {
 		Capability:                   "text",
 		Text:                         "Hello, world!",
 		MaxOutputTokens:              1,
-		TokenMicrocredits:            bigOf(999),
-		OutputTokenPriceMicrocredits: bigOf(5),
+		TokenMicrocredits:            999,
+		OutputTokenPriceMicrocredits: 5,
 	})
 	if err != nil {
 		t.Fatalf("quote: %v", err)
 	}
-	if got, want := quote.Microcredits.Int64(), int64(5); got != want {
+	if got, want := quote.Microcredits, int64(5); got != want {
 		t.Fatalf("microcredits = %d, want %d (prompt at the zero input tier)", got, want)
 	}
 }
 
-// TestQuoteTiers_RejectNegativePrices keeps every price a non-negative big.Int.
+// TestQuoteTiers_RejectNegativePrices keeps every price a non-negative int64.
 func TestQuoteTiers_RejectNegativePrices(t *testing.T) {
 	cases := []api.QuoteRequest{
-		{Capability: "text", InputTokenPriceMicrocredits: bigOf(-1)},
-		{Capability: "text", OutputTokenPriceMicrocredits: bigOf(-1)},
-		{Capability: "text", CachedTokenPriceMicrocredits: bigOf(-1)},
-		{Capability: "text", CacheWriteTokenPriceMicrocredits: bigOf(-1)},
+		{Capability: "text", InputTokenPriceMicrocredits: -1},
+		{Capability: "text", OutputTokenPriceMicrocredits: -1},
+		{Capability: "text", CachedTokenPriceMicrocredits: -1},
+		{Capability: "text", CacheWriteTokenPriceMicrocredits: -1},
 	}
 	for i, req := range cases {
 		if _, err := Quote(req); !errors.Is(err, api.ErrInvalidRequest) {
 			t.Errorf("case %d: err = %v, want ErrInvalidRequest", i, err)
 		}
+	}
+}
+
+// TestCheckedArithmetic_FailsClosedOnOverflow pins the fail-closed guards:
+// near MaxInt64, products and sums must return a classified error instead of
+// wrapping or truncating.
+func TestCheckedArithmetic_FailsClosedOnOverflow(t *testing.T) {
+	if _, err := CheckedMul(math.MaxInt64, 2); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("mul overflow err = %v, want ErrInvalidRequest", err)
+	}
+	if _, err := CheckedAdd(math.MaxInt64, 1); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("add overflow err = %v, want ErrInvalidRequest", err)
+	}
+	if _, err := CheckedSub(math.MinInt64, 1); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("sub overflow err = %v, want ErrInvalidRequest", err)
+	}
+	got, err := CheckedMul(123, 456)
+	if err != nil || got != 123*456 {
+		t.Fatalf("mul = %d, %v", got, err)
+	}
+	if _, err := ApplyMultiplier(math.MaxInt64, 10_000); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("apply multiplier overflow err = %v, want ErrInvalidRequest", err)
+	}
+	got, err = ApplyMultiplier(100, 0)
+	if err != nil || got != 100 {
+		t.Fatalf("apply multiplier unset = %d, %v", got, err)
+	}
+}
+
+// TestCheckNonNegativeMicrocredits_Bounds pins the non-negative boundary: zero,
+// positive values and the MaxMicrocredits ceiling pass; negatives and MinInt64
+// fail closed with ErrInvalidRequest.
+func TestCheckNonNegativeMicrocredits_Bounds(t *testing.T) {
+	cases := []struct {
+		name    string
+		amount  int64
+		wantErr bool
+	}{
+		{"zero is allowed", 0, false},
+		{"positive amount is allowed", 1_000_000, false},
+		{"ceiling is allowed", api.MaxMicrocredits, false},
+		{"negative amount is refused", -1, true},
+		{"minimum int64 is refused", math.MinInt64, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := CheckNonNegativeMicrocredits(tc.amount)
+			if tc.wantErr && err == nil {
+				t.Fatalf("CheckNonNegativeMicrocredits(%d) = nil, want ErrInvalidRequest", tc.amount)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("CheckNonNegativeMicrocredits(%d) = %v, want nil", tc.amount, err)
+			}
+			if tc.wantErr && !errors.Is(err, api.ErrInvalidRequest) {
+				t.Fatalf("CheckNonNegativeMicrocredits(%d) err = %v, want ErrInvalidRequest", tc.amount, err)
+			}
+		})
+	}
+}
+
+// TestCheckSignedMicrocredits_Bounds pins the symmetric signed boundary: zero,
+// positive and negative values inside the range pass; MinInt64 fails closed
+// because it has no symmetric positive counterpart.
+func TestCheckSignedMicrocredits_Bounds(t *testing.T) {
+	cases := []struct {
+		name    string
+		amount  int64
+		wantErr bool
+	}{
+		{"zero is allowed", 0, false},
+		{"positive grant is allowed", 1_000_000, false},
+		{"negative dock is allowed", -1_000_000, false},
+		{"positive ceiling is allowed", api.MaxMicrocredits, false},
+		{"negative ceiling is allowed", -api.MaxMicrocredits, false},
+		{"minimum int64 overflows the symmetric range", math.MinInt64, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := CheckSignedMicrocredits(tc.amount)
+			if tc.wantErr && err == nil {
+				t.Fatalf("CheckSignedMicrocredits(%d) = nil, want ErrInvalidRequest", tc.amount)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("CheckSignedMicrocredits(%d) = %v, want nil", tc.amount, err)
+			}
+			if tc.wantErr && !errors.Is(err, api.ErrInvalidRequest) {
+				t.Fatalf("CheckSignedMicrocredits(%d) err = %v, want ErrInvalidRequest", tc.amount, err)
+			}
+		})
 	}
 }

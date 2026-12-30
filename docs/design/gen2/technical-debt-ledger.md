@@ -60,12 +60,21 @@ outputs 字段写入是 LWW 整体覆盖；CAS 只覆盖指针 currentOutputId�
 
 **状态**
 
-**待裁定 + 待修**。退出条件涉及 canvas 域契约面与前端生成物，需**域负责人**拍板后再开工。
+**已销·已关闭（已施工收口 2026-12-27，R-02 → B；波 2 槽 6，提交 `df9945bf7`）**。用户 2026-12-27 拍板 B：outputs 带基线写入 `BaseVersion` CAS，对齐指针 `:178` 口径（裁定正文 `debt-rulings-2026-12-21.md` §7）。LWW 尾巴（过期 outputs 仍追加生效、基线未在提交时冻结）单独接账为 `admin-handoff-2026-12-24.md` H-FOLLOW-15（待 canvas 域负责人裁；不重开本条）。
+
+落地口径（施工后实读）：上方「证据」为**修前快照**，下列行号为修后状态——
+- `backend/modules/canvas/writeback/writeback.go:135-137,169` — outputs `FieldWrite` 携带基线：`outputsBaseVersion = fieldVersion(snap, nodeID, nodeType, node.KeyOutputs)`（合并所依据的既有 `outputs[]` 行版本；`fieldVersion` 在 `:213-214`，无既有行则 0 = 未跟踪）。
+- `backend/modules/canvas/write/runtime.go:12-13,52-56` — 缺口注释消项：outputs 带基线；基线过期（行版本 > BaseVersion）不阻止追加，按组装段通用 superseded 规则（`write.go:560`）在回执记 `ConflictSuperseded`（`Path=outputs`、带 serverVersion / clientBaseVersion）。
+- `backend/modules/canvas/api/contract.go` 仅注释更新（`BaseVersion` / `ConflictSuperseded` 口径），**契约形状未变**，前端生成物无需跟随。
+- 测试：`write/runtime_test.go` `TestRuntimeOutputsBaselineStaleReportsSuperseded`；`writeback/writeback_test.go` `TestApplyResultOutputsWriteCarriesBaseline`；既有指针 CAS 用例无回归。`go test ./modules/canvas/... -count=1` 全绿。
+
+遗留（未在本次裁定内，不自动扩口）：过期 outputs 仍是 LWW 追加生效（只补事后 superseded 通知，未做「过期即拒绝」硬 CAS 或 read-modify-write 重试）；基线取自回写瞬间快照，未像指针那样在 `BusinessRef` / `SubmissionView` 提交时冻结——如需硬拒绝或跨 task 生命周期冻结，须域负责人另裁。PG live 状态：2026-12-19 记录时本机 `BASHART_TEST_PG_DSN` 未设；2026-12-27 起本机 PG 17 + `BASHART_TEST_PG_DSN`（用户级环境变量）已就绪，U-01 已收口（`admin-handoff-2026-12-24.md` §H-USER-01），canvas 涉 SQL 改动按需以 `go test -tags pg_live -p 1` 补跑。
 
 **关联提交**
 
 - `22c0cd2c9` — 分析与注释（`refactor(canvas): 画布 - 运行域产出追加语义归位写核与字段键提为声明常量`）。
 - `6fd673454` — node 一轴一文件拆分背景（`refactor(canvas): 画布节点域 - 按能力轴拆分 node.go 为一轴一文件`）。
+- `df9945bf7` — R-02 施工（`feat(canvas): 画布回写 - R-02 outputs 带基线写入 BaseVersion 与 superseded 通知`）。
 
 ---
 
@@ -370,3 +379,4 @@ outputs 字段写入是 LWW 整体覆盖；CAS 只覆盖指针 currentOutputId�
 - DEBT-CANVAS-AX-05 与 `D-TIGHT-05`（`docs/design/gen2/subpackage-discipline-tightening-2026-12-22.md:226`）、`AGENTS.md:216` 是**同一议题的不同侧面**：D-TIGHT-05 记「双份邻接表」，本条记「本轮新增生产边无处登记」这一具体落点——两者**已同批结项**（提交 `538cf6c85`）。
 - DEBT-CANVAS-AX-02 已裁定并落地（词表真源归 `node`，新增同域边 `slot → node`，已登记）；DEBT-CANVAS-AX-03 已结项（@mention 属引用归一轴，不作为独立能力轴；落地为 `refs` **包内文件级拆分**，**未**新建独立子包——提交 `a7d39686f`；导出面零变化、同域边无变化）。两者与 AX-05 同属「登记真源与边集合」的同一批收口。
 - **跨域未决项不在本台账**：本台账范围声明见本文第 4 行（只收 canvas 跨子包轴散居分析挖出的条目），故 drama / 前端 / admin / stores 等跨域未决项另立唯一清单载体 `docs/design/gen2/open-decisions-2026-12-23.md`（编号 `OD-2026-12-23-01` ~ `OD-2026-12-23-12`，每条含现象与证据、候选口径、倾向、阻塞批次、结项条件、关联提交）。两本的分工：本文 = canvas 域内已定位缺陷；该文件 = 本轮跨域口径未决项。
+- **管理员面债务不进本台账（2026-12-24 确认）**：`DEBT-ADMIN-*` 条目（审计词表 / 投影往返 / 接线 / 声明三件套 / 限额 / sweep / 活动台账 / 引用计数等）统一登记在 `docs/design/gen2/admin-rulings-2026-12-24.md` §7 债务表；本台账范围仅限 canvas 跨子包轴，不为 admin 面开条目。

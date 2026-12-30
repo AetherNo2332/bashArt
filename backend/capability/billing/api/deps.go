@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	auditmodel "bashart/backend/foundation/audit"
@@ -29,11 +28,19 @@ type Ledger interface {
 	// The applied deltas are stored on the row as well; order movements are
 	// written through Orders.CommitNew / Orders.CommitTransition, which apply
 	// the entries' stored deltas in the order's own transaction.
-	Apply(ctx context.Context, entry LedgerEntry, availableDelta, reservedDelta big.Int) (Account, bool, error)
+	Apply(ctx context.Context, entry LedgerEntry, availableDelta, reservedDelta int64) (Account, bool, error)
 	// ApplyThen is Apply with a callback run inside the same transaction after
 	// the movement lands. A duplicate reference_key applies nothing and never
 	// runs the callback; a callback error rolls the whole movement back.
-	ApplyThen(ctx context.Context, entry LedgerEntry, availableDelta, reservedDelta big.Int, then func(tx.Tx) error) (Account, bool, error)
+	ApplyThen(ctx context.Context, entry LedgerEntry, availableDelta, reservedDelta int64, then func(tx.Tx) error) (Account, bool, error)
+	// ReverseThen appends one negative reversal movement and deducts it from
+	// available inside one transaction, running then after the movement lands.
+	// A reference_key recorded earlier is probed inside the same transaction:
+	// a same-body replay returns the current account with applied=false and
+	// never runs the callback; a different body returns ErrReferenceKeyConflict
+	// with no row and no callback. An insufficient balance refuses the whole
+	// write: no ledger row, no audit row, no account change.
+	ReverseThen(ctx context.Context, entry LedgerEntry, availableDelta, reservedDelta int64, then func(tx.Tx) error) (Account, bool, error)
 	// Account returns the current balance snapshot of one user.
 	Account(ctx context.Context, userID string) (Account, error)
 	// Entries pages one user's ledger, newest first in the ledger's explicit
@@ -45,6 +52,15 @@ type Ledger interface {
 	// types, inclusive created_at day bounds). It is the persistence read behind
 	// the administrator ledger.
 	EntriesAll(ctx context.Context, filter LedgerFilter, limit, offset int) ([]LedgerEntry, int64, error)
+	// TotalsByUserIDs aggregates the recharge / consumption totals of the given
+	// user IDs in one grouped query, computed from the ledger on read. A user
+	// with no ledger rows carries zero totals.
+	TotalsByUserIDs(ctx context.Context, userIDs []string) (map[string]AdminUserTotals, error)
+	// TotalAvailableMicrocredits sums the available balance of every credit
+	// account in one aggregate read. Reserved credits are excluded; an empty
+	// account table yields zero. This is the persistence seam behind the
+	// administrator overview balance total, not a per-user projection.
+	TotalAvailableMicrocredits(ctx context.Context) (int64, error)
 }
 
 // Orders is the billing_orders persistence seam. State changes are conditional
@@ -86,6 +102,10 @@ type Orders interface {
 	// ListOrders pages orders matching the normalized administrator filter,
 	// newest first by created_at then id.
 	ListOrders(ctx context.Context, filter OrderFilter, limit, offset int) ([]Order, int64, error)
+	// GetByIDs reads the orders for the normalized non-empty ids in one batch.
+	// Unknown ids are omitted; the caller aligns the returned rows to the
+	// requested ids.
+	GetByIDs(ctx context.Context, ids []string) ([]Order, error)
 }
 
 // Patrol is the operational reporting seam: the patrol and refund scans read
@@ -135,13 +155,15 @@ type Shop interface {
 	// ErrRedeemCodeExpired. The expiry check is part of the conditional update.
 	ClaimCode(ctx context.Context, code, userID string, at time.Time) (RedeemClaim, error)
 	// ListRedeemBatches pages redeem batches newest first by created_at then
-	// id, with the redeemed code count and derived status filled. status is
-	// "" (all), "active" or "redeemed".
-	ListRedeemBatches(ctx context.Context, status string, limit, offset int) ([]RedeemBatch, int64, error)
+	// id, with the redeemed / available / expired counts and derived status
+	// filled. The normalized query carries the status filter and the keyword
+	// substring (id, note or code suffix).
+	ListRedeemBatches(ctx context.Context, query RedeemBatchQuery, limit, offset int) ([]RedeemBatch, int64, error)
 	// ListRedeemCodes pages the codes of one batch newest first by created_at
-	// then id. status is "" (all), "redeemed" or "unredeemed". An unknown
-	// batch yields an empty page with total 0.
-	ListRedeemCodes(ctx context.Context, batchID, status string, limit, offset int) ([]RedeemCode, int64, error)
+	// then id. The normalized query carries the code status filter and the
+	// keyword substring on the display suffix. An unknown batch yields an empty
+	// page with total 0.
+	ListRedeemCodes(ctx context.Context, batchID string, query RedeemCodeQuery, limit, offset int) ([]RedeemCode, int64, error)
 	// GetRedeemCode reads one code by identity; an unknown id is ErrNotFound.
 	GetRedeemCode(ctx context.Context, codeID string) (RedeemCode, error)
 	// DisableBatchThen flags one unredeemed batch and its unredeemed codes
@@ -154,20 +176,12 @@ type Shop interface {
 	DisableCodeThen(ctx context.Context, codeID, actor, note string, at time.Time, then func(tx.Tx) error) (RedeemCode, error)
 }
 
-// CreditPolicyStore is the persistence slice for the credit policy document.
-// The adapter is assembled by assembly over the policysettings typed settings
-// key; this capability never imports that sibling's implementation (R2). It is
-// optional on Deps: a nil store serves the built-in default (0/0, Enabled=true,
-// DailyCheckinEnabled=false) on reads and fails writes with
-// ErrStoreUnavailable.
-type CreditPolicyStore interface {
-	// Load reads the current policy document and its revision. An absent row
-	// reports the built-in default at revision 0.
-	Load(ctx context.Context) (CreditPolicy, int64, error)
-	// Save persists one normalized, validated policy under CAS.
-	Save(ctx context.Context, actorID string, policy CreditPolicy, expectedRevision int64) (int64, error)
-	// Reset restores the built-in default policy under CAS.
-	Reset(ctx context.Context, actorID string, expectedRevision int64) (int64, error)
+// CostSource resolves the channel / catalog upstream cost prices for one
+// reserve. It is injected by assembly: billing never reads a channel price
+// table directly and keeps no second pricing table of its own. The request and
+// answer shapes are the CostSnapshotRequest / CostSnapshot DTOs in contract.go.
+type CostSource interface {
+	CostSnapshot(ctx context.Context, req CostSnapshotRequest) (CostSnapshot, error)
 }
 
 // Deps is the complete dependency statement of the billing capability: the
@@ -175,16 +189,31 @@ type CreditPolicyStore interface {
 // pure functions. There is no option bag and no post-construction injection.
 // Top-up checkout, provider callbacks, reconciliation, affiliate binding and
 // commissions belong to their own capabilities.
+// CreditPolicyStore is the persistence slice for the credit policy document.
+type CreditPolicyStore interface {
+	Load(ctx context.Context) (CreditPolicy, int64, error)
+	Save(ctx context.Context, actor string, policy CreditPolicy, expectedRevision int64) (int64, error)
+	Reset(ctx context.Context, actorID string, expectedRevision int64) (int64, error)
+}
+
 type Deps struct {
-	Ledger  Ledger
-	Orders  Orders
-	Patrol  Patrol
-	Backoff Backoff
-	Shop    Shop
-	// CreditPolicy is the optional persistence port for the credit policy
-	// document. Leaving it nil keeps existing callers working and serves the
-	// built-in safe default (0/0, Enabled=true, DailyCheckinEnabled=false).
+	Ledger       Ledger
+	Orders       Orders
+	Patrol       Patrol
 	CreditPolicy CreditPolicyStore
+	Backoff      Backoff
+	Shop         Shop
+
+	// CostSource resolves the channel / catalog upstream cost prices frozen at
+	// reserve. It may be nil: a nil port leaves every cost snapshot field
+	// unknown (nil), so an order can be reserved without a wired cost source.
+	CostSource CostSource
+
+	// ModelNames resolves the catalog code/name projection for admin order
+	// reads. It may be nil: a nil port (or an id with no projection) leaves the
+	// Order ModelCode/ModelName fields explicitly empty; billing never fabricates
+	// a code or name.
+	ModelNames ModelNameReader
 
 	// Now is injected so every timestamp is deterministic in tests.
 	Now func() time.Time

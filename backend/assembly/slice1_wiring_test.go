@@ -237,7 +237,7 @@ func testDeps(t *testing.T) assembly.Slice1Deps {
 		Assets:  assembly.AssetsDeps{Objects: objects, Local: objects, SealKey: bytes.Repeat([]byte("s"), 32)},
 		Billing: assembly.BillingDeps{Provider: "test-provider"},
 		Identity: assembly.IdentityDeps{
-			Providers: []identityapi.Provider{{
+			Providers: []identityapi.OAuthProvider{{
 				Name:         "example-oidc",
 				AuthorizeURL: "https://id.example.com/authorize",
 				TokenURL:     "https://id.example.com/token",
@@ -361,7 +361,7 @@ func TestSlice1_BillingRoutesAreMountedBehindAuth(t *testing.T) {
 		{"admin ledger anonymous", http.MethodGet, "/billing/admin/ledger", "", http.StatusForbidden},
 		{"admin redeem batches anonymous", http.MethodGet, "/billing/admin/redeem-batches", "", http.StatusForbidden},
 		{"admin redeem codes anonymous", http.MethodGet, "/billing/admin/redeem-batches/b1/codes", "", http.StatusForbidden},
-		{"export anonymous", http.MethodGet, "/payment/admin/reconciliations/export?day=2026-12-15", "", http.StatusForbidden},
+		{"reconciliation run export anonymous", http.MethodGet, "/payment/admin/reconciliations/export.csv", "", http.StatusForbidden},
 		{"orders anonymous", http.MethodGet, "/payment/admin/orders", "", http.StatusForbidden},
 		{"reconciliation run anonymous", http.MethodPost, "/payment/admin/reconciliations",
 			`{"day":"2026-12-15"}`, http.StatusForbidden},
@@ -372,6 +372,7 @@ func TestSlice1_BillingRoutesAreMountedBehindAuth(t *testing.T) {
 		{"notify is public", http.MethodPost, "/payment/notify?provider_order_id=provider-1", `{"paid":true}`, http.StatusServiceUnavailable},
 		{"legacy notify route is gone", http.MethodPost, "/billing/pay/notify?provider_order_id=provider-1", `{"paid":true}`, http.StatusNotFound},
 		{"legacy export route is gone", http.MethodGet, "/billing/recon/export?day=2026-12-15", "", http.StatusNotFound},
+		{"legacy payment day export route is gone", http.MethodGet, "/payment/admin/reconciliations/export?day=2026-12-15", "", http.StatusNotFound},
 		{"unknown billing route", http.MethodGet, "/billing/nope", "", http.StatusNotFound},
 	}
 	for _, tc := range cases {

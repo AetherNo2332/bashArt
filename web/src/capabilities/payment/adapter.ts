@@ -35,6 +35,7 @@ import type {
   ReconciliationItemQuery,
   ReconciliationPage,
   ReconciliationQuery,
+  RefundOrderRequest,
 } from './contracts'
 import type {
   PaymentAdminExportPort,
@@ -44,7 +45,6 @@ import type {
   PaymentChannelWritePort,
   PaymentProductAdminPort,
   PaymentProductWritePort,
-  PaymentReconciliationPort,
   PaymentSettingsPort,
 } from './ports'
 
@@ -54,10 +54,9 @@ export interface PaymentAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合对账 / 管理员读写 / CSV 导出与管理面配置轴；app 可按需取任一轴注入。 */
+/** 适配器聚合管理员读写 / CSV 导出与管理面配置轴；app 可按需取任一轴注入。 */
 export interface PaymentAdapter
-  extends PaymentReconciliationPort,
-    PaymentAdminExportPort,
+  extends PaymentAdminExportPort,
     PaymentAdminReadPort,
     PaymentAdminWritePort,
     PaymentChannelCatalogPort,
@@ -108,6 +107,8 @@ function classify(code: string, status: number, message: string): PaymentError {
       break
     case 'payment.illegal_transition':
     case 'payment.version_conflict':
+    case 'payment.reconciliation_running':
+    case 'payment.reconciliation_fenced':
       kind = 'conflict'
       break
     case 'payment.method':
@@ -222,10 +223,6 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
     return new Blob([bytes], { type: 'text/csv; charset=utf-8' })
   }
 
-  async function exportCsv(day: string, signal?: AbortSignal): Promise<Blob> {
-    return readCsv(`/payment/admin/reconciliations/export?day=${encodeURIComponent(day)}`, signal)
-  }
-
   async function listOrders(query: OrderQuery = {}, signal?: AbortSignal): Promise<OrderPage> {
     return requestJson<OrderPage>(
       joinUrl(baseUrl, `/payment/admin/orders${suffix(query)}`),
@@ -303,8 +300,14 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
     )
   }
 
-  async function runReconciliation(day: string, signal?: AbortSignal): Promise<ReconcileReport> {
-    return postJson<ReconcileReport>('/payment/admin/reconciliations', { day }, signal)
+  async function runReconciliation(
+    day: string,
+    provider?: string,
+    signal?: AbortSignal,
+  ): Promise<ReconcileReport> {
+    const trimmedProvider = (provider ?? '').trim()
+    const body = trimmedProvider !== '' ? { day, provider: trimmedProvider } : { day }
+    return postJson<ReconcileReport>('/payment/admin/reconciliations', body, signal)
   }
 
   async function queryOrder(id: string, signal?: AbortSignal): Promise<PaymentOrder> {
@@ -317,6 +320,18 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
   async function closeOrder(id: string, signal?: AbortSignal): Promise<PaymentOrder> {
     return postWithoutBody<PaymentOrder>(
       `/payment/admin/orders/${encodeURIComponent(id)}/close`,
+      signal,
+    )
+  }
+
+  async function refundOrder(
+    id: string,
+    req: RefundOrderRequest,
+    signal?: AbortSignal,
+  ): Promise<PaymentOrder> {
+    return postJson<PaymentOrder>(
+      `/payment/admin/orders/${encodeURIComponent(id)}/refund`,
+      req,
       signal,
     )
   }
@@ -372,6 +387,7 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
     write: ChannelConfigWrite,
     signal?: AbortSignal,
   ): Promise<ChannelConfigView> {
+    // channel_id 只走路径段（后端 handler 以路径回填，body 不携带）；写体仅按 wire 形状下发。
     return putJson<ChannelConfigView>(
       `/payment/admin/channels/${encodeURIComponent(channelId)}/config`,
       write,
@@ -463,7 +479,6 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
     })
 
   return {
-    exportCsv: (day, signal) => run(() => exportCsv(day, signal)),
     exportOrdersCsv: (query, signal) => run(() => exportOrdersCsv(query, signal)),
     exportReconciliationsCsv: (query, signal) => run(() => exportReconciliationsCsv(query, signal)),
     exportItemsCsv: (runId, query, signal) => run(() => exportItemsCsv(runId, query, signal)),
@@ -471,9 +486,10 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
     listReconciliations: (query, signal) => run(() => listReconciliations(query, signal)),
     listReconciliationItems: (runId, query, signal) =>
       run(() => listReconciliationItems(runId, query, signal)),
-    runReconciliation: (day, signal) => run(() => runReconciliation(day, signal)),
+    runReconciliation: (day, provider, signal) => run(() => runReconciliation(day, provider, signal)),
     queryOrder: (id, signal) => run(() => queryOrder(id, signal)),
     closeOrder: (id, signal) => run(() => closeOrder(id, signal)),
+    refundOrder: (id, req, signal) => run(() => refundOrder(id, req, signal)),
     listChannelCatalog: (signal) => run(() => listChannelCatalog(signal)),
     listChannelConfigs: (signal) => run(() => listChannelConfigs(signal)),
     getChannelConfig: (channelId, signal) => run(() => getChannelConfig(channelId, signal)),

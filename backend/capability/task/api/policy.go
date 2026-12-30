@@ -12,7 +12,7 @@ import "context"
 const KeyTaskPolicy = "task.policy"
 
 // Bounds and built-in defaults of the task policy document. They mirror the
-// legacy runtime_policy task-group defaults so an unpinned deployment behaves
+// legacy task-group policy defaults so an unpinned deployment behaves
 // as before: worker concurrency 8, active task limit 5, per-type timeouts
 // image/text/audio 8 minutes, video 60 minutes (never below 5 minutes) and
 // default 10 minutes.
@@ -55,11 +55,11 @@ type TaskPolicy struct {
 	DefaultTimeoutMinutes int `json:"default_timeout_minutes"`
 }
 
-// PolicyAdmin owns the administrator read/write path for the task runtime
+// TaskPolicyAdmin owns the administrator read/write path for the task runtime
 // policy document. Reads return the normalized policy plus its revision;
 // writes are CAS: a stale expected revision is a conflict, an out-of-range
 // document is ErrInvalidPolicy.
-type PolicyAdmin interface {
+type TaskPolicyAdmin interface {
 	// GetTaskPolicy reads the current policy document and its revision.
 	GetTaskPolicy(ctx context.Context) (TaskPolicy, int64, error)
 	// SaveTaskPolicy validates, normalizes and persists one policy document

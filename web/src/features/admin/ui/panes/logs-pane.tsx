@@ -10,18 +10,32 @@ import { Select } from '@/shared/ui/select'
 import { ConfirmDialog } from '@/shared/ui/dialog'
 import type { AdminConfigData } from '../../hooks/use-admin-data'
 import { useLogMedia } from '../../hooks/use-log-media'
-import { LOG_PAGE_SIZE, emptyLogQuery } from '../../model/log-query'
+import { CALL_LOG_OPERATIONS, LOG_PAGE_SIZE, emptyLogQuery } from '../../model/log-query'
 import type { AdminPorts } from '../../model/ports'
 import type {
   AdminConfig,
   AdminRow,
   AnalyticsLogQuery,
   AnalyticsLogStats,
+  CallLogRecoveryBatchResult,
+  CallLogRecoveryDraft,
+  CallLogRecoveryReceipt,
+  CallLogUpstreamTaskBatchResult,
+  CallLogUpstreamTaskDraft,
+  CallLogUpstreamTaskOutcome,
+  CallLogUrlRecoveryDraft,
 } from '../../model/types'
 import { EmptyState } from '@/shared/ui/empty-state'
 import { Notice } from '@/shared/ui/notice'
 import { StatCard } from '../controls/stat-card'
 import { StatusBadge } from '../controls/status-badge'
+import {
+  CallLogBatchQueryDialog,
+  CallLogBatchRecoveryDialog,
+  CallLogQueryTaskDialog,
+  CallLogRecoveryDialog,
+  CallLogUrlRecoveryDialog,
+} from './call-log-recovery-dialog'
 
 /** 列表列：列键与端口投影出的 AdminRow 键一一对应。 */
 const COLUMNS: readonly { rowKey: keyof AdminRow; labelKey: MessageKey }[] = [
@@ -39,6 +53,8 @@ const DETAIL_FIELDS: readonly { rowKey: keyof AdminRow; labelKey: MessageKey }[]
   { rowKey: 'user', labelKey: 'admin.logs.detail.field.user' },
   { rowKey: 'channel', labelKey: 'admin.logs.detail.field.channel' },
   { rowKey: 'model', labelKey: 'admin.logs.detail.field.model' },
+  { rowKey: 'modelCode', labelKey: 'admin.logs.detail.field.modelCode' },
+  { rowKey: 'modelName', labelKey: 'admin.logs.detail.field.modelName' },
   { rowKey: 'protocol', labelKey: 'admin.logs.detail.field.protocol' },
   { rowKey: 'kind', labelKey: 'admin.logs.detail.field.operation' },
   { rowKey: 'method', labelKey: 'admin.logs.detail.field.method' },
@@ -49,6 +65,30 @@ const DETAIL_FIELDS: readonly { rowKey: keyof AdminRow; labelKey: MessageKey }[]
   { rowKey: 'taskId', labelKey: 'admin.logs.detail.field.taskId' },
   { rowKey: 'providerRequestId', labelKey: 'admin.logs.detail.field.providerRequestId' },
   { rowKey: 'errorSummary', labelKey: 'admin.logs.detail.field.errorSummary' },
+  { rowKey: 'userDisplayName', labelKey: 'admin.logs.detail.field.userDisplayName' },
+  { rowKey: 'channelName', labelKey: 'admin.logs.detail.field.channelName' },
+  { rowKey: 'billingOrderId', labelKey: 'admin.logs.detail.field.billingOrderId' },
+  { rowKey: 'reservedMicrocredits', labelKey: 'admin.logs.detail.field.reservedMicrocredits' },
+  { rowKey: 'actualMicrocredits', labelKey: 'admin.logs.detail.field.actualMicrocredits' },
+  { rowKey: 'costMicrocredits', labelKey: 'admin.logs.detail.field.costMicrocredits' },
+  { rowKey: 'billingStatus', labelKey: 'admin.logs.detail.field.billingStatus' },
+  { rowKey: 'usageAvailable', labelKey: 'admin.logs.detail.field.usageAvailable' },
+  { rowKey: 'inputTokens', labelKey: 'admin.logs.detail.field.inputTokens' },
+  { rowKey: 'outputTokens', labelKey: 'admin.logs.detail.field.outputTokens' },
+  { rowKey: 'cachedTokens', labelKey: 'admin.logs.detail.field.cachedTokens' },
+  { rowKey: 'cacheWriteTokens', labelKey: 'admin.logs.detail.field.cacheWriteTokens' },
+  { rowKey: 'taskStatus', labelKey: 'admin.logs.detail.field.taskStatus' },
+  { rowKey: 'mediaStage', labelKey: 'admin.logs.detail.field.mediaStage' },
+  { rowKey: 'providerStatus', labelKey: 'admin.logs.detail.field.providerStatus' },
+  { rowKey: 'pollCount', labelKey: 'admin.logs.detail.field.pollCount' },
+  { rowKey: 'upstreamBaseUrl', labelKey: 'admin.logs.detail.field.upstreamBaseUrl' },
+  { rowKey: 'id', labelKey: 'admin.logs.detail.field.id' },
+  { rowKey: 'capability', labelKey: 'admin.logs.detail.field.capability' },
+  { rowKey: 'traceId', labelKey: 'admin.logs.detail.field.traceId' },
+  { rowKey: 'requestId', labelKey: 'admin.logs.detail.field.requestId' },
+  { rowKey: 'mediaResourceId', labelKey: 'admin.logs.detail.field.mediaResourceId' },
+  { rowKey: 'mediaKind', labelKey: 'admin.logs.detail.field.mediaKind' },
+  { rowKey: 'mediaName', labelKey: 'admin.logs.detail.field.mediaName' },
 ]
 
 /** 能力筛选项：与后端 capability 词汇对齐；列表项可按需增补。 */
@@ -58,6 +98,18 @@ const CAPABILITY_OPTIONS = [
   { value: 'video', labelKey: 'admin.logs.capability.video' },
   { value: 'audio', labelKey: 'admin.logs.capability.audio' },
 ] as const
+
+/** 调用日志操作枚举唯一真源＝生成物 `CALL_LOG_OPERATIONS`；此处只做文案映射，不另立字符串清单。 */
+const OPERATION_LABEL_KEYS: Record<(typeof CALL_LOG_OPERATIONS)[number], MessageKey> = {
+  create: 'admin.logs.filter.operation.create',
+  poll: 'admin.logs.filter.operation.poll',
+  agent: 'admin.logs.filter.operation.agent',
+  text: 'admin.logs.filter.operation.text',
+}
+const OPERATION_OPTIONS = CALL_LOG_OPERATIONS.map((operation) => ({
+  value: operation,
+  labelKey: OPERATION_LABEL_KEYS[operation],
+}))
 
 interface LogsNotice {
   tone: 'info' | 'warning' | 'danger'
@@ -71,6 +123,28 @@ function cellText(row: AdminRow, rowKey: keyof AdminRow): string {
 
 function rowFallbackKey(row: AdminRow): string {
   return String(row.id ?? row.time ?? '')
+}
+
+/** 模型列展示：优先模型名 → 模型编码 → provider model key；缺失回退短横，不造值。 */
+function modelCellText(row: AdminRow): string {
+  const name = cellText(row, 'modelName')
+  if (name !== '') return name
+  const code = cellText(row, 'modelCode')
+  if (code !== '') return code
+  return cellText(row, 'model')
+}
+
+/** 列表列展示：展示名优先，缺失回落裸标识；不造值。 */
+function rowCellText(row: AdminRow, rowKey: keyof AdminRow): string {
+  if (rowKey === 'user') {
+    const name = cellText(row, 'userDisplayName')
+    return name !== '' ? name : cellText(row, 'user')
+  }
+  if (rowKey === 'channel') {
+    const name = cellText(row, 'channelName')
+    return name !== '' ? name : cellText(row, 'channel')
+  }
+  return cellText(row, rowKey)
 }
 
 /** RFC3339 → `<input type="datetime-local">` 的本地时间值；非法 / 空返回空串。 */
@@ -111,6 +185,24 @@ export function LogsPane(props: {
   const [detailLoading, setDetailLoading] = useState(false)
   const [notice, setNotice] = useState<LogsNotice | null>(null)
   const [exporting, setExporting] = useState(false)
+  const [recoveryTarget, setRecoveryTarget] = useState<AdminRow | null>(null)
+  const [recoveryReceipt, setRecoveryReceipt] = useState<CallLogRecoveryReceipt | null>(null)
+  const [recovering, setRecovering] = useState(false)
+  const [batchOpen, setBatchOpen] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set())
+  const [batchResult, setBatchResult] = useState<CallLogRecoveryBatchResult | null>(null)
+  const [batchSubmitting, setBatchSubmitting] = useState(false)
+  const [urlRecoveryTarget, setUrlRecoveryTarget] = useState<AdminRow | null>(null)
+  const [urlRecoveryReceipt, setUrlRecoveryReceipt] = useState<CallLogRecoveryReceipt | null>(null)
+  const [urlRecovering, setUrlRecovering] = useState(false)
+  const [queryTarget, setQueryTarget] = useState<AdminRow | null>(null)
+  const [queryResult, setQueryResult] = useState<CallLogUpstreamTaskOutcome | null>(null)
+  const [querySubmitting, setQuerySubmitting] = useState(false)
+  const [batchQueryOpen, setBatchQueryOpen] = useState(false)
+  const [querySelectedIds, setQuerySelectedIds] = useState<ReadonlySet<string>>(new Set())
+  const [queryBatchResult, setQueryBatchResult] = useState<CallLogUpstreamTaskBatchResult | null>(null)
+  const [queryBatchSubmitting, setQueryBatchSubmitting] = useState(false)
+  const [refreshTick, setRefreshTick] = useState(0)
   const media = useLogMedia(ports)
 
   // 筛选草稿：输入期间不请求；点“应用筛选”才提交并回到第一页。
@@ -120,6 +212,7 @@ export function LogsPane(props: {
   const [channelDraft, setChannelDraft] = useState(query.channel ?? '')
   const [capabilityDraft, setCapabilityDraft] = useState(query.capability ?? '')
   const [keywordDraft, setKeywordDraft] = useState(query.keyword ?? '')
+  const [operationDraft, setOperationDraft] = useState(query.operation ?? '')
   const [fromDraft, setFromDraft] = useState(() => toLocalInputValue(query.from))
   const [toDraft, setToDraft] = useState(() => toLocalInputValue(query.to))
   const [channelOptions, setChannelOptions] = useState<{ value: string; label: string }[]>([])
@@ -131,6 +224,7 @@ export function LogsPane(props: {
     setChannelDraft(query.channel ?? '')
     setCapabilityDraft(query.capability ?? '')
     setKeywordDraft(query.keyword ?? '')
+    setOperationDraft(query.operation ?? '')
     setFromDraft(toLocalInputValue(query.from))
     setToDraft(toLocalInputValue(query.to))
   }, [query])
@@ -170,7 +264,7 @@ export function LogsPane(props: {
     return () => {
       alive = false
     }
-  }, [ports, query])
+  }, [ports, query, refreshTick])
 
   useEffect(() => {
     if (selectedId === null) {
@@ -196,7 +290,7 @@ export function LogsPane(props: {
     return () => {
       alive = false
     }
-  }, [ports, selectedId])
+  }, [ports, selectedId, refreshTick])
 
   const onExport = useCallback(async () => {
     setExporting(true)
@@ -228,6 +322,138 @@ export function LogsPane(props: {
     if (!ok) setNotice({ tone: 'warning', messageKey: 'admin.logs.media.unavailable' })
   }
 
+  const openRecovery = () => {
+    setRecoveryReceipt(null)
+    setRecoveryTarget(detail)
+  }
+
+  // 成功 / 有结果后手工刷新：列表经外壳 reload 递增 reloadKey 重取；统计 / 详情经 refreshTick 重取。
+  // 不引入定时器或轮询；失败 / 错误不刷新。
+  const refreshAfterSuccess = () => {
+    data.reload?.()
+    setRefreshTick((tick) => tick + 1)
+  }
+
+  const submitRecovery = async (draft: CallLogRecoveryDraft) => {
+    setRecovering(true)
+    setNotice(null)
+    const receipt = await ports.recoverCallLogMedia(draft)
+    setRecovering(false)
+    if (receipt === null) {
+      setNotice({ tone: 'warning', messageKey: 'admin.logs.recover.unavailable' })
+      return
+    }
+    setRecoveryReceipt(receipt)
+    setNotice({ tone: 'info', messageKey: 'admin.logs.recover.done' })
+    refreshAfterSuccess()
+  }
+
+  const openUrlRecovery = () => {
+    setUrlRecoveryReceipt(null)
+    setUrlRecoveryTarget(detail)
+  }
+
+  // URL 转存门禁：仅当日志带 task_id，且任务状态为 failed / succeeded 时可用；其余（含空状态）禁用。
+  const urlRecoveryEligible =
+    detail !== null &&
+    cellText(detail, 'taskId') !== '' &&
+    (cellText(detail, 'taskStatus') === 'failed' || cellText(detail, 'taskStatus') === 'succeeded')
+
+  // 媒体恢复 / 上游任务查询门禁：仅当日志带 task_id 时可用；URL 转存在此之上再加状态门禁。
+  const taskRecoveryEligible = detail !== null && cellText(detail, 'taskId') !== ''
+
+  const submitUrlRecovery = async (draft: CallLogUrlRecoveryDraft) => {
+    setUrlRecovering(true)
+    setNotice(null)
+    const receipt = await ports.recoverCallLogUrl(draft)
+    setUrlRecovering(false)
+    if (receipt === null) {
+      setNotice({ tone: 'warning', messageKey: 'admin.logs.recover.unavailable' })
+      return
+    }
+    setUrlRecoveryReceipt(receipt)
+    setNotice({ tone: 'info', messageKey: 'admin.logs.recover.done' })
+    refreshAfterSuccess()
+  }
+
+  const openQuery = () => {
+    setQueryResult(null)
+    setQueryTarget(detail)
+  }
+
+  const submitQuery = async (draft: CallLogUpstreamTaskDraft) => {
+    setQuerySubmitting(true)
+    setNotice(null)
+    const result = await ports.queryCallLogUpstreamTask(draft)
+    setQuerySubmitting(false)
+    setQueryResult(result)
+    if (result.ok) {
+      setNotice({ tone: 'info', messageKey: 'admin.logs.queryTask.done' })
+      refreshAfterSuccess()
+    } else {
+      // 分类原因由弹窗按 reason 显式展示；顶层保留通用不可用提示。
+      setNotice({ tone: 'warning', messageKey: 'admin.logs.queryTask.unavailable' })
+    }
+  }
+
+  const openBatchQuery = () => {
+    setQueryBatchResult(null)
+    setQuerySelectedIds(new Set())
+    setBatchQueryOpen(true)
+  }
+
+  const toggleBatchQuery = (id: string, checked: boolean) => {
+    setQuerySelectedIds((current) => {
+      const next = new Set(current)
+      if (checked) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
+
+  const submitBatchQuery = async (drafts: CallLogUpstreamTaskDraft[]) => {
+    setQueryBatchSubmitting(true)
+    setNotice(null)
+    const result = await ports.queryCallLogUpstreamTaskBatch(drafts)
+    setQueryBatchSubmitting(false)
+    if (result === null) {
+      setNotice({ tone: 'warning', messageKey: 'admin.logs.queryTask.unavailable' })
+      return
+    }
+    setQueryBatchResult(result)
+    setNotice({ tone: 'info', messageKey: 'admin.logs.queryTask.done' })
+    refreshAfterSuccess()
+  }
+
+  const openBatch = () => {
+    setBatchResult(null)
+    setSelectedIds(new Set())
+    setBatchOpen(true)
+  }
+
+  const toggleBatch = (id: string, checked: boolean) => {
+    setSelectedIds((current) => {
+      const next = new Set(current)
+      if (checked) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
+
+  const submitBatch = async (drafts: CallLogRecoveryDraft[]) => {
+    setBatchSubmitting(true)
+    setNotice(null)
+    const result = await ports.recoverCallLogMediaBatch(drafts)
+    setBatchSubmitting(false)
+    if (result === null) {
+      setNotice({ tone: 'warning', messageKey: 'admin.logs.recover.unavailable' })
+      return
+    }
+    setBatchResult(result)
+    setNotice({ tone: 'info', messageKey: 'admin.logs.recover.done' })
+    refreshAfterSuccess()
+  }
+
   const applyFilters = () => {
     onQueryChange({
       ...query,
@@ -238,6 +464,7 @@ export function LogsPane(props: {
       channel: channelDraft || null,
       capability: capabilityDraft || null,
       keyword: keywordDraft.trim() || null,
+      operation: operationDraft.trim() || null,
       from: toRfc3339(fromDraft),
       to: toRfc3339(toDraft),
     })
@@ -250,6 +477,7 @@ export function LogsPane(props: {
     setChannelDraft('')
     setCapabilityDraft('')
     setKeywordDraft('')
+    setOperationDraft('')
     setFromDraft('')
     setToDraft('')
     onQueryChange(emptyLogQuery())
@@ -280,9 +508,17 @@ export function LogsPane(props: {
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-caption text-muted">{t('admin.config.logs.description')}</p>
-        <Button variant="outline" size="sm" disabled={unavailable || exporting} onClick={() => void onExport()}>
-          {t('admin.action.exportLogsCsv')}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" disabled={unavailable} onClick={openBatch}>
+            {t('admin.logs.batchRecover')}
+          </Button>
+          <Button variant="outline" size="sm" disabled={unavailable} onClick={openBatchQuery}>
+            {t('admin.logs.batchQueryTask')}
+          </Button>
+          <Button variant="outline" size="sm" disabled={unavailable || exporting} onClick={() => void onExport()}>
+            {t('admin.action.exportLogsCsv')}
+          </Button>
+        </div>
       </div>
 
       <div className="flex flex-wrap items-end gap-2 rounded-md border border-line bg-surface p-3">
@@ -363,6 +599,23 @@ export function LogsPane(props: {
         </label>
 
         <label className="flex flex-col gap-1.5">
+          <span className="text-caption text-muted">{t('admin.logs.filter.operation')}</span>
+          <Select
+            aria-label={t('admin.logs.filter.operation')}
+            value={operationDraft}
+            onValueChange={(next) => setOperationDraft(next)}
+            options={[
+              { value: '', label: t('admin.filter.all') },
+              ...OPERATION_OPTIONS.map((option) => ({
+                value: option.value,
+                label: t(option.labelKey),
+              })),
+            ]}
+            className="w-36"
+          />
+        </label>
+
+        <label className="flex flex-col gap-1.5">
           <span className="text-caption text-muted">{t('admin.logs.filter.from')}</span>
           <Input
             type="datetime-local"
@@ -428,7 +681,8 @@ export function LogsPane(props: {
                     onClick={() => setSelectedId(rowId)}
                   >
                     {COLUMNS.map((column) => {
-                      const text = cellText(row, column.rowKey)
+                      const text =
+                        column.rowKey === 'model' ? modelCellText(row) : rowCellText(row, column.rowKey)
                       return (
                         <td key={column.rowKey} className="max-w-64 truncate px-3 py-2 text-fg">
                           {column.rowKey === 'status' ? <StatusBadge status={text} /> : text}
@@ -514,6 +768,37 @@ export function LogsPane(props: {
                     </Button>
                   </div>
                 ) : null}
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!taskRecoveryEligible}
+                    onClick={openRecovery}
+                  >
+                    {t('admin.logs.recover.title')}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!urlRecoveryEligible}
+                    onClick={openUrlRecovery}
+                  >
+                    {t('admin.logs.recoverUrl.title')}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!taskRecoveryEligible}
+                    onClick={openQuery}
+                  >
+                    {t('admin.logs.queryTask')}
+                  </Button>
+                </div>
+                {!taskRecoveryEligible ? (
+                  <p className="text-caption text-muted">{t('admin.logs.recover.gateHint')}</p>
+                ) : !urlRecoveryEligible ? (
+                  <p className="text-caption text-muted">{t('admin.logs.recoverUrl.gateHint')}</p>
+                ) : null}
                 <dl className="grid gap-2 sm:grid-cols-2">
                   {DETAIL_FIELDS.map((field) => (
                     <div key={field.rowKey} className="flex items-start justify-between gap-2 text-caption">
@@ -544,6 +829,55 @@ export function LogsPane(props: {
       >
         {media.preview ? <LogMediaContent media={media.preview} /> : null}
       </ConfirmDialog>
+
+      <CallLogRecoveryDialog
+        open={recoveryTarget !== null}
+        target={recoveryTarget}
+        submitting={recovering}
+        receipt={recoveryReceipt}
+        onClose={() => setRecoveryTarget(null)}
+        onSubmit={(draft) => void submitRecovery(draft)}
+      />
+
+      <CallLogUrlRecoveryDialog
+        open={urlRecoveryTarget !== null}
+        target={urlRecoveryTarget}
+        submitting={urlRecovering}
+        receipt={urlRecoveryReceipt}
+        onClose={() => setUrlRecoveryTarget(null)}
+        onSubmit={(draft) => void submitUrlRecovery(draft)}
+      />
+
+      <CallLogBatchRecoveryDialog
+        open={batchOpen}
+        rows={data.rows}
+        selectedIds={selectedIds}
+        submitting={batchSubmitting}
+        result={batchResult}
+        onToggle={toggleBatch}
+        onClose={() => setBatchOpen(false)}
+        onSubmit={(drafts) => void submitBatch(drafts)}
+      />
+
+      <CallLogQueryTaskDialog
+        open={queryTarget !== null}
+        target={queryTarget}
+        submitting={querySubmitting}
+        outcome={queryResult}
+        onClose={() => setQueryTarget(null)}
+        onSubmit={(draft) => void submitQuery(draft)}
+      />
+
+      <CallLogBatchQueryDialog
+        open={batchQueryOpen}
+        rows={data.rows}
+        selectedIds={querySelectedIds}
+        submitting={queryBatchSubmitting}
+        result={queryBatchResult}
+        onToggle={toggleBatchQuery}
+        onClose={() => setBatchQueryOpen(false)}
+        onSubmit={(drafts) => void submitBatchQuery(drafts)}
+      />
     </div>
   )
 }

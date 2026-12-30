@@ -189,7 +189,7 @@ func (m *Module) SendTestEmail(ctx context.Context, actorID, recipient string) e
 		UserID:   actorID,
 		Channel:  "email",
 		To:       addr.Address,
-		Template: "test",
+		Template: api.PurposeTest,
 		Subject:  "Test mail",
 		Body:     "This is a test mail sent from the admin panel.",
 	})

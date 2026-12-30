@@ -10,9 +10,12 @@ import type {
   AgentScopeRefDTO,
   AgentSessionContextDTO,
   AgentSessionDTO,
+  AgentSessionEventDTO,
   AgentSessionMessageDTO,
   AgentSessionMessageToolCallDTO,
   AgentSessionTraceDTO,
+  AgentSessionUsageBreakdownDTO,
+  AgentSessionUsageBucketDTO,
 } from '@/capabilities/agent'
 import type { SkillsCatalogPort, SkillsLibraryPort } from '@/capabilities/skills'
 import {
@@ -20,10 +23,12 @@ import {
   isTerminalRunStatus,
   mapToolResultStatus,
   normalizeRunStatus,
+  parseAgentMediaTaskResult,
   type AgentApprovalSnapshot,
   type AgentContextUsage,
   type AgentEvent,
   type AgentMessage,
+  type AgentMediaTaskPort,
   type AgentPorts,
   type AgentQueueEditResult,
   type AgentQueueEntry,
@@ -40,6 +45,8 @@ import {
   type AgentTraceRow,
   type AgentTraceStats,
   type AgentTransport,
+  type AgentUsageBreakdown,
+  type AgentUsageBucket,
   type ApprovalDecision,
   type ModelOption,
   type QueueEntryStatus,
@@ -80,6 +87,7 @@ export interface AgentCapabilityPortsOptions {
   skills?: Pick<SkillsCatalogPort, 'resolveSkills'> &
     Partial<Pick<SkillsCatalogPort, 'getCuration'>> &
     Partial<Pick<SkillsLibraryPort, 'listCategories'>>
+  mediaTasks?: AgentMediaTaskPort
   /** 提交幂等键生成器；测试可注入稳定实现。 */
   newId?: () => string
   now?: () => number
@@ -163,19 +171,56 @@ function toSessionSummary(session: AgentSessionDTO): AgentSessionSummary {
   }
 }
 
+function parseGenerationApprovalSummary(raw: string | undefined, expectedKind: 'image' | 'video'): AgentApprovalSnapshot['generation'] {
+  if (!raw) return undefined
+  try {
+    const value: unknown = JSON.parse(raw)
+    if (typeof value !== 'object' || value === null) return undefined
+    const row = value as Record<string, unknown>
+    if (
+      row.kind !== expectedKind ||
+      typeof row.model !== 'string' || !row.model.trim() ||
+      typeof row.prompt !== 'string' || !row.prompt.trim() ||
+      typeof row.resolution !== 'string' || !row.resolution.trim() ||
+      typeof row.amount_microcredits !== 'number' ||
+      !Number.isSafeInteger(row.amount_microcredits) ||
+      row.amount_microcredits <= 0
+    ) return undefined
+    if (expectedKind === 'video') {
+      if (typeof row.duration_seconds !== 'number' || !Number.isSafeInteger(row.duration_seconds) || row.duration_seconds <= 0) return undefined
+    } else if (row.duration_seconds !== undefined) return undefined
+    return {
+      kind: expectedKind,
+      model: row.model,
+      prompt: row.prompt,
+      resolution: row.resolution,
+      amountMicrocredits: row.amount_microcredits,
+      ...(typeof row.duration_seconds === 'number' ? { durationSeconds: row.duration_seconds } : {}),
+    }
+  } catch {
+    return undefined
+  }
+}
+
 function toApprovalSnapshot(approval: AgentApprovalViewDTO): AgentApprovalSnapshot {
+  const generationRequired = approval.tool_name === 'workbench.image.generate' || approval.tool_name === 'workbench.video.generate'
+  const generation = generationRequired
+    ? parseGenerationApprovalSummary(approval.summary, approval.tool_name === 'workbench.image.generate' ? 'image' : 'video')
+    : undefined
   return {
     approvalId: approval.id,
     title: approval.tool_name,
     objects: [
       {
         opId: approval.call_id,
-        label: approval.summary || approval.tool_name,
+        label: generation ? `${generation.kind} generation` : approval.summary || approval.tool_name,
         decision: 'pending',
       },
     ],
     reason: approval.summary ?? '',
     decided: false,
+    ...(generation ? { generation } : {}),
+    ...(generationRequired ? { generationRequired: true } : {}),
   }
 }
 
@@ -183,6 +228,7 @@ function toRunSummary(run: AgentRunDTO): AgentRunSummary {
   return {
     runId: run.id,
     sessionId: run.session_id,
+    ...(run.message_id ? { messageId: run.message_id } : {}),
     status: toRunStatus(run.status),
     latestSeq: run.latest_seq,
     ...(run.error
@@ -197,6 +243,7 @@ function toRunSummary(run: AgentRunDTO): AgentRunSummary {
       : {}),
     ...(run.approval ? { approval: toApprovalSnapshot(run.approval) } : {}),
     ...(run.created_at ? { createdAt: toTimestamp(run.created_at) } : {}),
+    ...(run.started_at ? { startedAt: toTimestamp(run.started_at) } : {}),
     ...(run.completed_at ? { completedAt: toTimestamp(run.completed_at) } : {}),
   }
 }
@@ -235,6 +282,7 @@ function mapToolCalls(dtos: readonly AgentSessionMessageToolCallDTO[] | undefine
     const status = hasResult ? mapToolResultStatus(call.result_status) : 'running'
     const callText = (call.call_text ?? '').trim()
     const resultText = (call.result_text ?? '').trim()
+    const mediaTask = status === 'done' ? parseAgentMediaTaskResult(resultText, toolName) : undefined
     const callSummary = callText !== '' ? callText : toolName
     const summary = hasResult && callSummary === toolName ? resultText || toolName : callSummary
     return {
@@ -242,6 +290,7 @@ function mapToolCalls(dtos: readonly AgentSessionMessageToolCallDTO[] | undefine
       toolName,
       status,
       summary,
+      ...(mediaTask ? { taskId: mediaTask.taskId, mediaTask } : {}),
       ...(status === 'failed' || status === 'rejected' ? { error: resultText || toolName } : {}),
     } satisfies ToolCallEntry
   })
@@ -271,7 +320,9 @@ function toAgentMessages(dto: AgentSessionMessageDTO): AgentMessage[] {
   const out: AgentMessage[] = []
   const toolCalls = mapToolCalls(dto.tool_calls)
   const runStatus = dto.run_status !== undefined ? toRunStatus(dto.run_status) : undefined
-  if (dto.text.trim() !== '' || toolCalls.length > 0) {
+  if (dto.text.trim() !== '' || toolCalls.length > 0 || dto.compaction !== undefined) {
+    const startedAt = dto.started_at ? toTimestamp(dto.started_at) : 0
+    const completedAt = dto.completed_at ? toTimestamp(dto.completed_at) : 0
     out.push({
       id: dto.id || `run:${dto.run_id ?? ''}`,
       kind: 'assistant',
@@ -281,8 +332,13 @@ function toAgentMessages(dto: AgentSessionMessageDTO): AgentMessage[] {
       toolCalls,
       attachments: [],
       createdAt,
+      ...(startedAt > 0 ? { startedAt } : {}),
+      ...(completedAt > 0 ? { completedAt } : {}),
       streaming: false,
       ...(runStatus !== undefined ? { status: runStatus } : {}),
+      ...(dto.compaction !== undefined
+        ? { compaction: { status: dto.compaction.status, automatic: true, text: '' } }
+        : {}),
     })
   }
   if (dto.error) {
@@ -311,15 +367,33 @@ function toAgentMessages(dto: AgentSessionMessageDTO): AgentMessage[] {
   return out
 }
 
+function toUsageBucket(dto: AgentSessionUsageBucketDTO): AgentUsageBucket {
+  return {
+    steps: dto.steps,
+    inputTokens: dto.input_tokens,
+    outputTokens: dto.output_tokens,
+    ...(dto.cached_tokens !== undefined ? { cached: dto.cached_tokens } : {}),
+    ...(dto.cache_write_tokens !== undefined ? { cacheWriteTokens: dto.cache_write_tokens } : {}),
+    cacheCountableInputTokens: dto.cache_countable_input_tokens,
+  }
+}
+
+function toUsageBreakdown(dto: AgentSessionUsageBreakdownDTO): AgentUsageBreakdown {
+  return { chat: toUsageBucket(dto.chat), compaction: toUsageBucket(dto.compaction) }
+}
+
 function toSessionTrace(dto: AgentSessionTraceDTO): { stats: AgentTraceStats; rows: AgentTraceRow[] } {
   const rows: AgentTraceRow[] = dto.rows.map((row) => ({
     id: row.id,
     modelId: row.model_id,
     used: row.used,
     ...(row.cached_tokens !== undefined ? { cached: row.cached_tokens } : {}),
+    ...(row.output_tokens !== undefined ? { outputTokens: row.output_tokens } : {}),
+    ...(row.cache_write_tokens !== undefined ? { cacheWriteTokens: row.cache_write_tokens } : {}),
     at: toTimestamp(row.at),
     phase: row.phase,
     cacheHitRatio: row.cache_hit_ratio,
+    ...(row.usage_breakdown !== undefined ? { usageBreakdown: toUsageBreakdown(row.usage_breakdown) } : {}),
     inputTokens: row.input_tokens,
     runId: row.run_id,
   }))
@@ -332,6 +406,9 @@ function toSessionTrace(dto: AgentSessionTraceDTO): { stats: AgentTraceStats; ro
       : {}),
     ...(dto.stats.recent_cache_hit_ratio !== undefined
       ? { recentCacheHitRatio: dto.stats.recent_cache_hit_ratio }
+      : {}),
+    ...(dto.stats.usage_breakdown !== undefined
+      ? { usageBreakdown: toUsageBreakdown(dto.stats.usage_breakdown) }
       : {}),
   }
   return { stats, rows }
@@ -444,8 +521,33 @@ function toQueueView(dto: AgentQueueDTO): AgentQueueView {
 }
 
 /**
+ * Session SSE 帧 → 域事件。`queue` 复用 `/queue` 的 DTO 投影（过滤已完成消息），
+ * `active_run` 走 `toRunSummary`（`pending_approval` → `waiting_approval`），null 原样透传。
+ * 域事件类型与 `AgentTransport['subscribeSessionEvents']` 的产出结构一致（该类型未从
+ * feature 门面再导出，故用显式结构标注）。
+ */
+function toSessionEvent(dto: AgentSessionEventDTO): {
+  kind: 'snapshot' | 'state'
+  sessionId: string
+  revision: number
+  at: number
+  queue: AgentQueueView
+  activeRun: AgentRunSummary | null
+} {
+  return {
+    kind: dto.kind,
+    sessionId: dto.session_id,
+    revision: dto.revision,
+    at: toTimestamp(dto.at),
+    queue: toQueueView(dto.queue),
+    activeRun: dto.active_run ? toRunSummary(dto.active_run) : null,
+  }
+}
+
+/**
  * 公共模型目录 → 域 ModelOption。
- * - 只取 enabled 且 capability=text 的逻辑模型；模型 id 用 `code`（Node profile 按 code 选模型）；
+ * - 只取 capability=text 的逻辑模型；模型 id 用 `code`（Node profile 按 code 选模型）；
+ *   合格集隐含启用，不读启停态；
  * - 公共列表不含 revision 能力规格；不在这里推导工具 / 视觉能力，仅保留文本对话基线；
  * - 同一 code 多行去重（与后端 profile 的 allowed 列表一致）。
  */
@@ -453,7 +555,7 @@ export function toAgentPublicModelOptions(dtos: readonly AgentPublicModelDTO[]):
   const seen = new Set<string>()
   const options: ModelOption[] = []
   for (const dto of dtos) {
-    if (!dto || dto.enabled !== true) continue
+    if (!dto) continue
     if (typeof dto.capability !== 'string' || dto.capability.trim().toLowerCase() !== 'text') continue
     const code = typeof dto.code === 'string' ? dto.code.trim() : ''
     if (code === '' || seen.has(code)) continue
@@ -698,6 +800,9 @@ export function createAgentCapabilityPorts(
     return loadSessionSnapshot(sessionId, signal)
   }
 
+  const getContext: NonNullable<AgentTransport['getContext']> = async (sessionId, signal) =>
+    toContextUsage(await management.getSessionContext(sessionId, signal))
+
   const getTrace: NonNullable<AgentTransport['getTrace']> = async (sessionId, signal) =>
     toSessionTrace(await management.getSessionTrace(sessionId, signal))
 
@@ -823,6 +928,25 @@ export function createAgentCapabilityPorts(
     })()
   }
 
+  const subscribeSessionEvents: NonNullable<AgentTransport['subscribeSessionEvents']> = (
+    sessionId,
+    signal,
+  ) => {
+    const subscribe = management.subscribeSessionEvents
+    if (typeof subscribe !== 'function') return (async function* () {})()
+    return (async function* () {
+      try {
+        for await (const dto of subscribe.call(management, sessionId, null, signal)) {
+          if (signal.aborted) return
+          yield toSessionEvent(dto)
+        }
+      } catch (error) {
+        if (signal.aborted || isAbortLike(error)) return
+        throw error
+      }
+    })()
+  }
+
   const listRuns: NonNullable<AgentTransport['listRuns']> = async (sessionId, signal) => {
     const runs = await management.listRuns(sessionId, signal)
     return runs.map(toRunSummary)
@@ -909,6 +1033,7 @@ export function createAgentCapabilityPorts(
     // 真实端口误标成不可用。只有后端确实没有端点的轴逐个转发 fallback 的空实现。
     openSession,
     loadSession,
+    getContext,
     getTrace,
     sendMessage,
     subscribeEvents,
@@ -950,6 +1075,8 @@ export function createAgentCapabilityPorts(
     getRun,
     cancelRun,
     getQueue,
+    // 能力层真实 implement 时才暴露会话级 SSE 主源；旧 fake / 缺端点时保持诚实降级。
+    ...(typeof management.subscribeSessionEvents === 'function' ? { subscribeSessionEvents } : {}),
     updateQueue,
     editQueuedMessage,
     removeQueuedMessage,
@@ -958,5 +1085,9 @@ export function createAgentCapabilityPorts(
     deleteSession,
   }
 
-  return { transport, accountScope: options.accountScope }
+  return {
+    transport,
+    accountScope: options.accountScope,
+    ...(options.mediaTasks ? { mediaTasks: options.mediaTasks } : {}),
+  }
 }

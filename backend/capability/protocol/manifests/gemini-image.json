@@ -1,0 +1,97 @@
+{
+  "apiVersion": "bashart.protocol/v1",
+  "id": "gemini-image",
+  "version": "2.0.0",
+  "name": "Google Gemini Image",
+  "vendor": "Google",
+  "description": "Gemini 图像生成 / 编辑 generateContent 协议插件。",
+  "categories": ["image"],
+  "scopes": ["admin.system-channel", "user.custom-channel", "canvas", "creation", "agent"],
+  "enabled": true,
+  "capabilities": {
+    "image": {
+      "ratios": {
+        "control": "select",
+        "kind": "ratio",
+        "values": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3"],
+        "default": "1:1"
+      },
+      "resolutions": {
+        "control": "select",
+        "kind": "resolution",
+        "values": ["1k", "2k", "4k"],
+        "default": "1k"
+      },
+      "maxOutputs": {
+        "control": "number",
+        "kind": "count",
+        "min": 1,
+        "max": 15,
+        "step": 1,
+        "default": 1
+      },
+      "references": {
+        "promptMaxChars": {"control": "number", "kind": "reference", "min": 0, "max": 32000, "step": 1, "default": 32000},
+        "maxImages": {"control": "number", "kind": "reference", "min": 0, "max": 16, "default": 16},
+        "maxImageBytes": {"control": "number", "kind": "reference", "min": 0, "max": 31457280, "default": 31457280}
+      },
+      "parameters": {
+        "aspectRatio": {"control": "text", "kind": "parameter", "default": "1:1"}
+      }
+    }
+  },
+  "create": {
+    "method": "POST",
+    "path": "/v1beta/models/{{model}}:generateContent",
+    "body": {
+      "contents": [
+        {
+          "role": "user",
+          "parts": {"$concatArrays": [
+            [{"text": {"$ref": "request.prompt"}}],
+            {"$map": {
+              "from": {"$sortByOrder": {"$ref": "request.images"}},
+              "as": "media",
+              "in": {"$if": {
+                "condition": {"$ref": "media.dataUrl"},
+                "then": {"inlineData": {
+                  "mimeType": {"$dataMime": {"$ref": "media.dataUrl"}},
+                  "data": {"$dataPayload": {"$ref": "media.dataUrl"}}
+                }},
+                "else": {"fileData": {
+                  "mimeType": {"$omitEmpty": {"$ref": "media.mimeType"}},
+                  "fileUri": {"$ref": "media.url"}
+                }}
+              }}
+            }}
+          ]}
+        }
+      ],
+      "generationConfig": {
+        "imageConfig": {
+          "aspectRatio": {"$omitEmpty": {"$ref": "request.aspectRatio"}},
+          "imageSize": {"$omitEmpty": {"$if": {
+            "condition": {"$in": [{"$coalesce": [{"$ref": "request.resolution"}, {"$ref": "request.quality"}]}, ["low", "1k"]]},
+            "then": "1K",
+            "else": {"$if": {
+              "condition": {"$in": [{"$coalesce": [{"$ref": "request.resolution"}, {"$ref": "request.quality"}]}, ["medium", "2k"]]},
+              "then": "2K",
+              "else": {"$if": {
+                "condition": {"$in": [{"$coalesce": [{"$ref": "request.resolution"}, {"$ref": "request.quality"}]}, ["high", "4k"]]},
+                "then": "4K",
+                "else": ""
+              }}
+            }}
+          }}}
+        }
+      }
+    }
+  },
+  "poll": {"method": "POST", "path": "/v1beta/models/{{model}}:generateContent"},
+  "response": {
+    "imagesPath": "candidates.0.content.parts",
+    "textPath": "candidates.0.content.parts.0.text",
+    "usagePath": "usageMetadata",
+    "messagePaths": ["error.message", "message"]
+  }
+}

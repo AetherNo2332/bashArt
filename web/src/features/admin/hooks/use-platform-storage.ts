@@ -2,6 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { MessageKey } from '@/i18n'
 import { useLeaveGuard } from '@/shared/hooks/use-leave-guard'
 import type { AdminPorts } from '../model/ports'
+import {
+  resetDraftForDriver,
+  validateStorageDraft,
+  type StorageDraftErrors,
+} from '../model/storage-validation'
 import type {
   AdminPlatformStorageConfig,
   AdminPlatformStorageDraft,
@@ -87,10 +92,12 @@ export interface PlatformStorageController {
   probing: boolean
   probe: AdminPlatformStorageProbe | null
   notice: PlatformStorageNotice | null
+  errors: StorageDraftErrors
   patch: <K extends keyof AdminPlatformStorageDraft>(
     key: K,
     value: AdminPlatformStorageDraft[K],
   ) => void
+  changeDriver: (nextDriver: string) => void
   reset: () => void
   save: () => void
   test: () => void
@@ -158,12 +165,20 @@ export function usePlatformStorage(ports: AdminPorts): PlatformStorageController
   const dirty = config !== null && isDirty(draft, config)
   useLeaveGuard(dirty)
 
+  // 草稿形状预检：基线未接通前无可校验基线，错误表为空；提交前复用同一纯函数。
+  const errors: StorageDraftErrors =
+    config !== null ? validateStorageDraft(draft, config) : {}
+
   const patch = useCallback(
     <K extends keyof AdminPlatformStorageDraft>(key: K, value: AdminPlatformStorageDraft[K]) => {
       setDraft((current) => ({ ...current, [key]: value }))
     },
     [],
   )
+
+  const changeDriver = useCallback((nextDriver: string) => {
+    setDraft((current) => resetDraftForDriver(current, nextDriver))
+  }, [])
 
   const reset = useCallback(() => {
     if (config === null) return
@@ -173,6 +188,10 @@ export function usePlatformStorage(ports: AdminPorts): PlatformStorageController
 
   const save = useCallback(() => {
     if (config === null || saving || probing) return
+    if (Object.keys(validateStorageDraft(draft, config)).length > 0) {
+      setNotice({ tone: 'danger', messageKey: 'admin.platformStorage.notice.invalid' })
+      return
+    }
     setSaving(true)
     setNotice(null)
     void (async () => {
@@ -206,6 +225,10 @@ export function usePlatformStorage(ports: AdminPorts): PlatformStorageController
 
   const test = useCallback(() => {
     if (config === null || saving || probing) return
+    if (Object.keys(validateStorageDraft(draft, config)).length > 0) {
+      setNotice({ tone: 'danger', messageKey: 'admin.platformStorage.notice.invalid' })
+      return
+    }
     setProbing(true)
     setNotice(null)
     void (async () => {
@@ -257,7 +280,9 @@ export function usePlatformStorage(ports: AdminPorts): PlatformStorageController
     probing,
     probe,
     notice,
+    errors,
     patch,
+    changeDriver,
     reset,
     save,
     test,

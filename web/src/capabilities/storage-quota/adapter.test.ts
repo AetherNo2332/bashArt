@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import type { FetchLike } from '@/foundation/http'
 import { createStorageQuotaAdapter, type StorageQuotaAdapter } from './adapter'
 import type { StorageQuotaError, StorageQuotaErrorCode } from './contracts'
+import { STORAGE_QUOTA_POLICY_FIELDS } from './policy'
 
 interface Call {
   input: string
@@ -132,6 +133,12 @@ describe('capabilities/storage-quota adapter', () => {
         reserved_bytes: 256,
         effective_bytes: 10_737_418_240,
         base_bytes: 21_474_836_480,
+        over_limit: true,
+        over_limit_since: '2026-12-23T08:00:00Z',
+        grace_expired: false,
+        read_only: false,
+        purchased_bytes: 5 * BYTES_PER_GB,
+        next_expires_at: '2027-01-01T00:00:00Z',
         grants: [GRANT_WIRE],
       }),
     )
@@ -145,6 +152,12 @@ describe('capabilities/storage-quota adapter', () => {
       reservedBytes: 256,
       effectiveBytes: 10_737_418_240,
       baseBytes: 21_474_836_480,
+      overLimit: true,
+      overLimitSince: '2026-12-23T08:00:00Z',
+      graceExpired: false,
+      readOnly: false,
+      purchasedBytes: 5 * BYTES_PER_GB,
+      nextExpiresAt: '2027-01-01T00:00:00Z',
     })
     expect(got.grants).toHaveLength(1)
     expect(calls[0]?.input).toBe('/storage-quota/admin/users/u1/storage')
@@ -304,5 +317,63 @@ describe('capabilities/storage-quota adapter', () => {
     expect(calls[0]?.input).toBe('/storage-quota/admin/policy/reset')
     expect(calls[0]?.init.method).toBe('POST')
     expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ expected_revision: 5 })
+  })
+
+  test('getPolicy 忽略未知 wire 键；缺失标量叶子 / 嵌套集合按旧行为投影（标量 undefined，集合空数组）', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(200, {
+        policy: {
+          default_base_bytes: 2 * BYTES_PER_GB,
+          grace_period_days: 7,
+          unknown_future_field: 'x',
+        },
+        revision: 1,
+      }),
+    )
+    const got = await makeAdapter(fetchImpl).getPolicy()
+
+    expect(Object.keys(got.policy).sort()).toEqual(
+      [...STORAGE_QUOTA_POLICY_FIELDS.map((field) => field.key), 'plans', 'overrides'].sort(),
+    )
+    // 未下发的标量叶子：旧手写字面量投影为 undefined，派生映射保持等价。
+    expect(got.policy.dailyUploadBytes).toBeUndefined()
+    expect(got.policy.maxUploadBytes).toBeUndefined()
+    expect(got.policy.maxUserBytes).toBeUndefined()
+    // 嵌套集合缺省保持空数组。
+    expect(got.policy.plans).toEqual([])
+    expect(got.policy.overrides).toEqual([])
+    expect((got.policy as unknown as Record<string, unknown>).unknownFutureField).toBeUndefined()
+  })
+
+  test('savePolicy 标量叶子按声明 wire 名下发；plans / overrides 元素映射保留', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, { policy: POLICY_WIRE, revision: 7 }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    await adapter.savePolicy(
+      {
+        defaultBaseBytes: 2 * BYTES_PER_GB,
+        gracePeriodDays: 7,
+        dailyUploadBytes: 10 * BYTES_PER_GB,
+        maxUploadBytes: 1 * BYTES_PER_GB,
+        maxUserBytes: 100 * BYTES_PER_GB,
+        plans: [{ planCode: 'pro', baseBytes: 20 * BYTES_PER_GB }],
+        overrides: [
+          { userId: 'u1', baseBytes: 5 * BYTES_PER_GB, maxBytes: null },
+          { userId: 'u2', baseBytes: null, maxBytes: 50 * BYTES_PER_GB },
+        ],
+      },
+      6,
+    )
+
+    const body = JSON.parse(String(calls[0]?.init.body))
+    expect(Object.keys(body.policy).sort()).toEqual(
+      [...STORAGE_QUOTA_POLICY_FIELDS.map((field) => field.wireKey), 'plans', 'overrides'].sort(),
+    )
+    expect(body.policy.plans).toEqual([{ plan_code: 'pro', base_bytes: 20 * BYTES_PER_GB }])
+    expect(Object.keys(body.policy.overrides[0]).sort()).toEqual(['base_bytes', 'user_id'])
+    expect(Object.keys(body.policy.overrides[1]).sort()).toEqual(['max_bytes', 'user_id'])
+    expect(body.policy).toEqual(POLICY_WIRE)
   })
 })

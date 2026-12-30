@@ -69,6 +69,7 @@ interface FakeConfig {
   trace?: { stats: AgentTraceStats; rows: AgentTraceRow[] }
   send?: (sessionId: string, request: AgentRunRequest) => Promise<AgentReceipt>
   loadSession?: (sessionId: string, signal?: AbortSignal) => Promise<AgentSessionSnapshot>
+  listRuns?: (sessionId: string, signal?: AbortSignal) => Promise<AgentRunSummary[]>
   subscribe?: (
     sessionId: string,
     cursor: string | null,
@@ -169,6 +170,10 @@ function makeTransport(config: FakeConfig = {}) {
       }
       return queueState
     }
+  }
+
+  if (config.listRuns) {
+    transport.listRuns = config.listRuns
   }
 
   return { calls, transport }
@@ -351,10 +356,9 @@ describe('AgentPageHost 整页工作区', () => {
         reasoningLevel: 'high',
       })
       await waitFor(() => (page.host.textContent ?? '').includes('Text C'))
-      const modelTrigger = page.host.querySelector('[aria-label="对话模型"]') as HTMLButtonElement | null
+      const modelTrigger = page.host.querySelector('[aria-label="对话模型 / 推理强度"]') as HTMLButtonElement | null
       expect(modelTrigger?.textContent).toContain('Text C')
-      const reasoningTrigger = page.host.querySelector('[aria-label="推理强度"]') as HTMLButtonElement | null
-      expect(reasoningTrigger?.textContent).toContain('深入')
+      expect(modelTrigger?.textContent).toContain('深入')
     } finally {
       await page.cleanup()
     }
@@ -379,6 +383,7 @@ describe('AgentPageHost 整页工作区', () => {
   test('/agent/:sid 直达加载快照与非终态 SSE；404 显示错误卡并返回新对话', async () => {
     let newClicked = 0
     const { calls, transport } = makeTransport({
+      sessions: [{ sessionId: 's-live', title: '海边日落海报', pinned: false, preview: '', updatedAt: 1 }],
       loadSession: async (sid) => {
         if (sid === 's-404') {
           throw { kind: 'not_found', status: 404, code: 'not_found', message: 'missing' }
@@ -412,6 +417,10 @@ describe('AgentPageHost 整页工作区', () => {
       await waitFor(() => (page.host.textContent ?? '').includes('历史消息'))
       await waitFor(() => (page.host.textContent ?? '').includes('续流内容'))
       expect(calls.loadSession).toEqual(['s-live'])
+      const header = page.host.querySelector('[data-agent-page] header')
+      expect(header?.textContent).toContain('海边日落海报')
+      expect(header?.textContent).not.toContain(zh['agent.status.completed'])
+      expect(page.host.querySelectorAll(`button[aria-label="${zh['agent.header.new']}"]`)).toHaveLength(1)
 
       await page.render({
         ports,
@@ -473,7 +482,7 @@ describe('AgentPageHost 整页工作区', () => {
       const sendModeBtn = page.host.querySelector('[aria-label^="发送方式"]')
       await click(sendModeBtn)
       expect(sendModeBtn?.getAttribute('aria-label')).toContain(zh['agent.composer.interject'])
-      const reasoningTrigger = page.host.querySelector('[aria-label="推理强度"]')
+      const reasoningTrigger = page.host.querySelector('[aria-label="对话模型 / 推理强度"]')
       expect(reasoningTrigger).not.toBeNull()
       const textarea = page.host.querySelector('[data-agent-composer] textarea') as HTMLTextAreaElement
       const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, 'value')!.set!
@@ -490,8 +499,8 @@ describe('AgentPageHost 整页工作区', () => {
         reasoningLevel: 'low',
       })
 
-      // 整页头部仍保持精简不露技能按钮；设置视图已接入真实 Skills 技能段，但仍隐藏假权限段。
-      expect(page.host.querySelector(`[aria-label="${zh['agent.header.skills']}"]`)).toBeNull()
+      // 整页头部提供技能库入口；设置视图已接入真实 Skills 技能段，但仍隐藏假权限段。
+      expect(page.host.querySelector(`[aria-label="${zh['agent.header.skills']}"]`)).not.toBeNull()
       await click(page.host.querySelector(`[aria-label="${zh['agent.header.settings']}"]`))
       await waitFor(() => (page.host.textContent ?? '').includes(zh['agent.settings.title']))
       expect(page.host.textContent).toContain(zh['agent.settings.openLibrary'])
@@ -514,6 +523,116 @@ describe('AgentPageHost 整页工作区', () => {
         },
       })
       await waitFor(() => exited === 1)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  test('整页重开、普通续聊与切换：恢复历史不重放旧 run；续聊按 messageId 一次性发现本轮并流式回答；切会话清旧追踪', async () => {
+    const oldAssistant = {
+      id: 'run:r-old',
+      kind: 'assistant' as const,
+      author: 'agent' as const,
+      text: '旧的回答',
+      reasoning: [],
+      toolCalls: [],
+      attachments: [],
+      createdAt: 1,
+      streaming: false,
+      status: 'completed' as const,
+    }
+    const subscribeCalls: Array<{ runId?: string; afterSeq?: number | null }> = []
+    let listRunsCalls = 0
+    const { calls, transport } = makeTransport({
+      sessions: [
+        { sessionId: 's-page', title: '当前会话', pinned: false, preview: '', updatedAt: 2 },
+        { sessionId: 's-other', title: '另一个会话', pinned: false, preview: '', updatedAt: 1 },
+      ],
+      loadSession: async (sid) => {
+        if (sid === 's-other') {
+          return snapshot({ sessionId: 's-other', messages: [userMessage('m-other', '另一个会话的消息')] })
+        }
+        return snapshot({
+          sessionId: 's-page',
+          messages: [userMessage('m-old', '旧的提问'), oldAssistant],
+        })
+      },
+      send: async (_sid, request) => ({
+        sessionId: 's-page',
+        messageId: 'm-new',
+        messages: [userMessage('m-new', request.prompt)],
+        conflicts: [],
+      }),
+      listRuns: async () => {
+        listRunsCalls += 1
+        // 旧终态 run 排第一（不得被误挂 / 重放）；新 run 按本轮 messageId 精确匹配。
+        const oldRun: AgentRunSummary = {
+          runId: 'r-old',
+          sessionId: 's-page',
+          messageId: 'm-old',
+          status: 'completed',
+          latestSeq: 3,
+          createdAt: 1,
+        }
+        const newRun: AgentRunSummary = {
+          runId: 'r-new',
+          sessionId: 's-page',
+          messageId: 'm-new',
+          status: 'running',
+          latestSeq: 2,
+          createdAt: 2,
+        }
+        return [oldRun, newRun]
+      },
+      subscribe: async function* (_sid, _cursor, _signal, options) {
+        subscribeCalls.push({ runId: options?.runId, afterSeq: options?.afterSeq })
+        if (options?.runId !== 'r-new') return
+        yield {
+          seq: 0,
+          kind: 'snapshot',
+          run: { runId: 'r-new', sessionId: 's-page', messageId: 'm-new', status: 'running', latestSeq: 2 },
+        }
+        yield { seq: 1, kind: 'text_delta', runId: 'r-new', text: '新的回答' }
+        yield {
+          seq: 2,
+          kind: 'terminal',
+          runId: 'r-new',
+          status: 'succeeded',
+          run: { runId: 'r-new', sessionId: 's-page', messageId: 'm-new', status: 'completed', latestSeq: 2 },
+        }
+      },
+    })
+    const ports: AgentPorts = { transport, accountScope: 'u-1' }
+    const page = await mountPage({ ports, sessionId: 's-page' })
+    try {
+      // 重开已结束的历史会话：历史消息可见，旧终态 run 不被自动重放。
+      await waitFor(() => (page.host.textContent ?? '').includes('旧的回答'))
+      expect(subscribeCalls).toEqual([])
+      expect(calls.loadSession).toEqual(['s-page'])
+
+      // 普通续聊：回执无 run_id，按 service messageId 发现本轮并重放 SSE。
+      const textarea = page.host.querySelector('[data-agent-composer] textarea') as HTMLTextAreaElement
+      const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, 'value')!.set!
+      const { act } = await import('react')
+      await act(async () => {
+        setter.call(textarea, '继续问')
+        textarea.dispatchEvent(new win.Event('input', { bubbles: true }) as unknown as Event)
+      })
+      await click(page.host.querySelector('[data-agent-composer] button[aria-busy]'))
+      await waitFor(() => calls.send.length === 1)
+      await waitFor(() => (page.host.textContent ?? '').includes('新的回答'), 2500)
+      expect(calls.send).toHaveLength(1)
+      expect(subscribeCalls).toEqual([{ runId: 'r-new', afterSeq: null }])
+      expect(page.host.textContent ?? '').toContain('旧的提问')
+      expect(page.host.textContent ?? '').toContain('旧的回答')
+      expect(page.host.querySelectorAll('[data-agent-composer]')).toHaveLength(1)
+
+      // 切换会话：加载另一会话历史；旧 run 追踪与消息不残留。
+      await page.render({ ports, sessionId: 's-other' })
+      await waitFor(() => (page.host.textContent ?? '').includes('另一个会话的消息'))
+      expect(calls.loadSession).toContain('s-other')
+      expect(page.host.textContent ?? '').not.toContain('新的回答')
+      expect(subscribeCalls).toHaveLength(1)
     } finally {
       await page.cleanup()
     }

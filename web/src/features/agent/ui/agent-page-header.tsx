@@ -1,8 +1,8 @@
 import {
   Activity,
-  MessageSquarePlus,
   PanelLeft,
   Settings,
+  Sparkles,
 } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
@@ -13,8 +13,8 @@ import type { AgentStatusTone } from '../hooks/use-agent-panel-status'
 import type { AgentPanelView } from '../model/store-conversation'
 
 /**
- * 整页头部：侧栏折叠/抽屉开关、标题与运行状态副标题、新建对话、轨迹、设置。
- * 不含浮窗拖拽手柄、停靠切换、关闭 X 与未开放的技能入口。
+ * 整页头部：侧栏折叠/抽屉开关、会话标题与进行中或异常状态、技能库弹窗入口、轨迹、设置。
+ * 不含浮窗拖拽手柄、停靠切换与关闭 X。
  */
 
 const TONE_TEXT: Record<AgentStatusTone, string> = {
@@ -26,18 +26,25 @@ const TONE_TEXT: Record<AgentStatusTone, string> = {
 
 export interface AgentPageHeaderProps {
   titleKey: string
+  sessionTitle?: string | undefined
   activeView: AgentPanelView
   sidebarOpen: boolean
-  statusLabelKey: string
+  statusLabelKey: string | null
   statusTone: AgentStatusTone
   traceDisabled: boolean
+  skillsDisabled?: boolean
+  skillsOpen?: boolean
+  selectedSkillCount?: number
+  onOpenSkills?: () => void
   onToggleSidebar: () => void
   onNavigate: (view: AgentPanelView) => void
-  onNew: () => void
 }
 
 export function AgentPageHeader(props: AgentPageHeaderProps) {
   const t = useT()
+  const title = props.sessionTitle || t(props.titleKey as MessageKey)
+  const selectedSkillCount = props.selectedSkillCount ?? 0
+  const skillsAccent = selectedSkillCount > 0 || props.skillsOpen === true
 
   return (
     <header className="flex h-14 shrink-0 items-center gap-2 px-4">
@@ -55,26 +62,45 @@ export function AgentPageHeader(props: AgentPageHeaderProps) {
       </Tooltip>
 
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="truncate text-heading font-semibold tracking-[-0.02em] text-fg">
-          {t(props.titleKey as MessageKey)}
+        <span title={title} className="truncate text-heading font-semibold tracking-[-0.02em] text-fg">
+          {title}
         </span>
-        <span className={cn('truncate text-label', TONE_TEXT[props.statusTone])}>
-          {t(props.statusLabelKey as MessageKey)}
-        </span>
+        {props.statusLabelKey && (
+          <span className={cn('truncate text-label', TONE_TEXT[props.statusTone])}>
+            {t(props.statusLabelKey as MessageKey)}
+          </span>
+        )}
       </div>
 
       <div className="ml-auto flex shrink-0 items-center gap-0.5 text-muted">
-        <Tooltip label={t('agent.header.new')}>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="rounded-full"
-            aria-label={t('agent.header.new')}
-            onClick={props.onNew}
+        {props.onOpenSkills ? (
+          <Tooltip
+            label={
+              props.skillsDisabled
+                ? t('agent.header.skillsUnavailable')
+                : t('agent.header.skills')
+            }
           >
-            <MessageSquarePlus className="size-4" />
-          </Button>
-        </Tooltip>
+            <Button
+              variant="ghost"
+              size={selectedSkillCount > 0 ? 'sm' : 'icon-sm'}
+              className={cn(
+                'rounded-full',
+                selectedSkillCount > 0 && 'h-7 gap-1 px-2 text-caption tabular-nums',
+                skillsAccent && 'text-accent',
+              )}
+              disabled={props.skillsDisabled}
+              aria-label={t('agent.header.skills')}
+              data-skill-count={selectedSkillCount}
+              aria-expanded={props.skillsOpen === true}
+              aria-haspopup="dialog"
+              onClick={props.onOpenSkills}
+            >
+              <Sparkles className="size-4" />
+              {selectedSkillCount > 0 ? <span>{selectedSkillCount}</span> : null}
+            </Button>
+          </Tooltip>
+        ) : null}
         <Tooltip label={t('agent.header.trace')}>
           <Button
             variant={props.activeView === 'trace' ? 'subtle' : 'ghost'}

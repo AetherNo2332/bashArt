@@ -238,16 +238,16 @@ const revokeGrantByReferenceSQL = `UPDATE user_storage_grants
 	WHERE reference_key = ? AND revoked_at IS NULL`
 
 // ListGrants returns one account's full ledger, newest first.
-func (s *S) ListGrants(ctx context.Context, userID string) ([]api.Grant, error) {
+func (s *S) ListGrants(ctx context.Context, userID string) ([]api.StorageGrant, error) {
 	rows, err := s.query(ctx, listGrantsSQL, userID)
 	if err != nil {
 		return nil, fmt.Errorf("%w: list grants: %w", api.ErrStoreUnavailable, err)
 	}
 	defer rows.Close()
 
-	out := []api.Grant{}
+	out := []api.StorageGrant{}
 	for rows.Next() {
-		var g api.Grant
+		var g api.StorageGrant
 		var paymentOrderID, productID, productName, referenceKey, note, createdBy sqldb.NullString
 		var startsAt, expiresAt, revokedAt, revokedBy, revokeReason, createdAt sqldb.NullString
 		if err := rows.Scan(&g.ID, &g.UserID, &g.Source, &paymentOrderID, &productID, &productName,
@@ -279,7 +279,7 @@ func (s *S) ListGrants(ctx context.Context, userID string) ([]api.Grant, error) 
 // by another row returns ErrGrantReferenceKeyTaken; the duplicate issuance is
 // not written. A new active grant clears the over-limit clock once the account
 // is back within its effective grant.
-func (s *S) InsertGrant(ctx context.Context, g api.Grant) error {
+func (s *S) InsertGrant(ctx context.Context, g api.StorageGrant) error {
 	_, err := s.exec(ctx, insertGrantSQL,
 		g.ID, g.UserID, g.Source, g.PaymentOrderID, g.ProductID, g.ProductName,
 		g.Bytes, g.DurationDays, sqldb.TimeText(g.StartsAt), sqldb.NullableTime(g.ExpiresAt),

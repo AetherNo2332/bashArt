@@ -7,17 +7,25 @@ import { Input } from '@/shared/ui/input'
 import { MediaImage } from '@/shared/ui/media-image'
 import { MediaVideo } from '@/shared/ui/media-video'
 import { Select } from '@/shared/ui/select'
+import { useDevice } from '@/shared/device/device-context'
 import { useResourcePreview } from '../hooks/use-resource-preview'
 import { EmptyState } from '@/shared/ui/empty-state'
 import { Notice } from '@/shared/ui/notice'
 import { StatCard } from './controls/stat-card'
 import { StatusBadge } from './controls/status-badge'
 import { StorageJobsSection } from './storage-jobs-section'
-import { formatBytes } from '../model/format'
+import { formatBytes, formatDurationMillis } from '../model/format'
 import { buildStorageResourceQuery, scopeFilterIncomplete } from '../model/resource-query'
+import { clampBatchSelection, isResourceReady } from '../model/storage-validation'
 import { useAdminAction } from '../hooks/use-admin-action'
 import type { AdminDeleteSummary, AdminPorts } from '../model/ports'
-import type { AdminRow, AdminStorageResourceStats } from '../model/types'
+import type {
+  AdminOutboxSummary,
+  AdminReference,
+  AdminResourceStat,
+  AdminRow,
+  AdminStorageResourceStats,
+} from '../model/types'
 
 /**
  * 后台存储资源面板：统计卡、关键词 / 类型 / 位置筛选、分页、勾选批量删除与文件预览。
@@ -29,6 +37,8 @@ import type { AdminRow, AdminStorageResourceStats } from '../model/types'
 
 const PAGE_SIZES = [20, 50, 100] as const
 const DEFAULT_PAGE_SIZE = 20
+/** 引用方明细截断：每组最多展示前 N 条，超出部分折叠为「等 N 处」。 */
+const REFERENCE_PREVIEW_LIMIT = 4
 
 interface PanelNotice {
   tone: 'info' | 'warning' | 'danger'
@@ -93,6 +103,55 @@ function optionLabel(options: readonly { value: string; label: string }[], value
   return options.find((option) => option.value === value)?.label ?? value
 }
 
+/** 规格：图片 width × height；音视频时长；其余占位为 `—`。 */
+function resourceSpec(row: AdminRow): string {
+  const width = typeof row.width === 'number' && row.width > 0 ? row.width : 0
+  const height = typeof row.height === 'number' && row.height > 0 ? row.height : 0
+  if (width > 0 && height > 0) return `${width} × ${height}`
+  return formatDurationMillis(typeof row.durationMillis === 'number' ? row.durationMillis : 0)
+}
+
+function objectFileName(objectKey: string): string {
+  return objectKey.split('/').filter(Boolean).at(-1) ?? ''
+}
+
+function StatGroup(props: { label: string; entries: AdminResourceStat[] }) {
+  if (props.entries.length === 0) return null
+  return (
+    <div className="rounded-md border border-line bg-surface px-3 py-2">
+      <p className="text-caption font-semibold text-muted">{props.label}</p>
+      <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+        {props.entries.map((entry) => (
+          <span key={entry.key} className="text-caption text-fg">
+            {entry.key}：{entry.resources} · {formatBytes(entry.storedBytes)}
+          </span>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** 告警明细：基础条数 + 待处理字节 / 最早待处理 / 最近错误码；缺失段不补造。 */
+function outboxAlertText(
+  t: ReturnType<typeof useT>,
+  kind: 'offload' | 'deletion',
+  summary: AdminOutboxSummary,
+): string {
+  const alertKey = kind === 'offload' ? 'admin.resources.alert.offload' : 'admin.resources.alert.deletion'
+  const parts: string[] = []
+  parts.push(t(alertKey, { pending: summary.pending, failed: summary.failed }))
+  if (summary.pendingBytes > 0) {
+    parts.push(t('admin.resources.alert.pendingBytes', { bytes: formatBytes(summary.pendingBytes) }))
+  }
+  if (summary.oldestPending) {
+    parts.push(t('admin.resources.alert.oldestPending', { time: summary.oldestPending }))
+  }
+  if (summary.lastErrorCode) {
+    parts.push(t('admin.resources.alert.lastError', { code: summary.lastErrorCode }))
+  }
+  return parts.join('；')
+}
+
 export function StorageResourcesPanel(props: { ports: AdminPorts }) {
   const t = useT()
   const ports = props.ports
@@ -111,6 +170,7 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
   const [provider, setProvider] = useState('')
   const [bucket, setBucket] = useState('')
   const [readiness, setReadiness] = useState('')
+  const [userQuery, setUserQuery] = useState('')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE)
   const [rows, setRows] = useState<AdminRow[]>([])
@@ -122,8 +182,12 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
   // 待确认删除的资源 ID：批量选择或单行删除共用同一二次确认弹窗。
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(null)
   const [deleting, setDeleting] = useState(false)
+  // 仲裁摘要 + 引用方明细：删除完成后弹窗逐条展开被拦资源与引用方。
+  const [referenceSummary, setReferenceSummary] = useState<AdminDeleteSummary | null>(null)
+  const [downloadingId, setDownloadingId] = useState('')
   const [notice, setNotice] = useState<PanelNotice | null>(null)
   const [refreshTick, setRefreshTick] = useState(0)
+  const device = useDevice()
   const { preview, open: openPreview, close: closePreview } = useResourcePreview(ports)
   const pageCheckboxRef = useRef<HTMLInputElement | null>(null)
 
@@ -144,6 +208,7 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
       const pageResult = await ports.listStorageResources(
         buildStorageResourceQuery({
           keyword,
+          userQuery,
           kind,
           location,
           state: stateFilter,
@@ -180,6 +245,7 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
     stateFilter,
     sort,
     userId,
+    userQuery,
     projectId,
     canvasId,
     scopeType,
@@ -215,6 +281,19 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
   const selectedIds = useMemo(() => Object.keys(selected), [selected])
   const selectedCount = selectedIds.length
 
+  // 引用方按被拦资源分组；`referenceTotal` 为全量，`references` 为截断明细。
+  const referenceGroups = useMemo(() => {
+    const summary = referenceSummary
+    if (!summary) return []
+    const byResource = new Map<string, AdminReference[]>()
+    for (const ref of summary.references) {
+      const list = byResource.get(ref.resourceId) ?? []
+      list.push(ref)
+      byResource.set(ref.resourceId, list)
+    }
+    return Array.from(byResource, ([resourceId, refs]) => ({ resourceId, refs }))
+  }, [referenceSummary])
+
   const pageSelected = rows.length > 0 && rows.every((row) => selected[String(row.id)] === true)
   const pageIndeterminate = !pageSelected && rows.some((row) => selected[String(row.id)] === true)
 
@@ -226,6 +305,10 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
 
   const applyKeyword = (value: string) => {
     setKeyword(value)
+    setPage(1)
+  }
+  const applyUserQuery = (value: string) => {
+    setUserQuery(value)
     setPage(1)
   }
   const applyKind = (value: string) => {
@@ -279,8 +362,38 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
   }
 
   const openPreviewRow = async (row: AdminRow) => {
+    if (!isResourceReady(row)) {
+      setNotice({ tone: 'warning', text: t('admin.resources.action.notReady') })
+      return
+    }
     const ok = await openPreview(row)
     if (!ok) setNotice({ tone: 'danger', text: t('admin.resources.preview.unavailable') })
+  }
+
+  const downloadRow = async (row: AdminRow) => {
+    const id = String(row.id)
+    if (!isResourceReady(row)) {
+      setNotice({ tone: 'warning', text: t('admin.resources.action.notReady') })
+      return
+    }
+    setDownloadingId(id)
+    try {
+      const blob = await ports.readStorageResourceFile(id)
+      if (blob === null) {
+        setNotice({ tone: 'danger', text: t('admin.resources.preview.unavailable') })
+        return
+      }
+      const url = device.download.createObjectUrl(blob)
+      try {
+        device.download.triggerDownload(url, objectFileName(String(row.objectKey ?? '')) || id)
+      } finally {
+        device.download.revokeObjectUrl(url)
+      }
+    } catch {
+      setNotice({ tone: 'danger', text: t('admin.resources.preview.unavailable') })
+    } finally {
+      setDownloadingId('')
+    }
   }
 
   const openDelete = (ids: string[]) => {
@@ -289,14 +402,18 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
   }
 
   const confirmDeleteResources = async () => {
-    const ids = pendingDeleteIds ?? []
-    if (ids.length === 0 || deleting) return
+    const { ids: rawIds, truncated } = clampBatchSelection(pendingDeleteIds ?? [])
+    if (rawIds.length === 0 || deleting) return
     setPendingDeleteIds(null)
     setDeleting(true)
     setNotice(null)
+    if (truncated) {
+      // 批量上限 100（N7）：超出部分未纳入本次删除，先按上限提交，避免后端 fail-closed 拒绝。
+      setNotice({ tone: 'warning', text: t('admin.resources.delete.batchLimit') })
+    }
     let summary: AdminDeleteSummary
     try {
-      summary = await actionApi.deleteResources(ids)
+      summary = await actionApi.deleteResources(rawIds)
     } catch {
       setDeleting(false)
       // 端口调用失败：所选资源未被移除，保留选择以便重试，不伪造成功。
@@ -315,12 +432,8 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
         referenced: referencedCount,
       }),
     })
-    if (summary.referenceTotal > 0) {
-      setNotice({
-        tone: 'info',
-        text: t('admin.resources.delete.references', { total: summary.referenceTotal }),
-      })
-    }
+    // 引用方明细随摘要带出；逐条展开在弹窗内，标题缺失留空不编造。
+    setReferenceSummary(summary)
     setRefreshTick((tick) => tick + 1)
   }
 
@@ -329,6 +442,9 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
     const entries: FilterChip[] = []
     if (keyword.trim()) {
       entries.push({ id: 'keyword', label: keyword.trim(), onRemove: () => applyKeyword('') })
+    }
+    if (userQuery.trim()) {
+      entries.push({ id: 'userQuery', label: userQuery.trim(), onRemove: () => applyUserQuery('') })
     }
     if (kind) {
       entries.push({ id: 'kind', label: optionLabel(kindOptions(t), kind), onRemove: () => applyKind('') })
@@ -381,7 +497,7 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
     }
     return entries
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [t, keyword, kind, location, stateFilter, readiness, provider, bucket, userId, projectId, canvasId, scopeType, scopeId])
+  }, [t, keyword, userQuery, kind, location, stateFilter, readiness, provider, bucket, userId, projectId, canvasId, scopeType, scopeId])
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
   const offloadAlert = stats !== null && (stats.offload.pending > 0 || stats.offload.failed > 0)
@@ -404,35 +520,16 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
         <StatCard label={t('admin.resources.stats.failedDeletion')} value={stats ? stats.failedDeletion : null} />
       </div>
 
-      {stats && stats.byProvider.length > 0 ? (
-        <div className="rounded-md border border-line bg-surface px-3 py-2">
-          <p className="text-caption font-semibold text-muted">{t('admin.resources.stats.byProvider')}</p>
-          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
-            {stats.byProvider.map((entry) => (
-              <span key={entry.key} className="text-caption text-fg">
-                {entry.key}：{entry.resources} · {formatBytes(entry.storedBytes)}
-              </span>
-            ))}
-          </div>
+      {stats ? (
+        <div className="grid gap-3 lg:grid-cols-3">
+          <StatGroup label={t('admin.resources.stats.byKind')} entries={stats.byKind} />
+          <StatGroup label={t('admin.resources.stats.byLocation')} entries={stats.byLocation} />
+          <StatGroup label={t('admin.resources.stats.byProvider')} entries={stats.byProvider} />
         </div>
       ) : null}
 
-      {offloadAlert ? (
-        <Notice tone="warning">
-          {t('admin.resources.alert.offload', {
-            pending: stats!.offload.pending,
-            failed: stats!.offload.failed,
-          })}
-        </Notice>
-      ) : null}
-      {deletionAlert ? (
-        <Notice tone="warning">
-          {t('admin.resources.alert.deletion', {
-            pending: stats!.deletion.pending,
-            failed: stats!.deletion.failed,
-          })}
-        </Notice>
-      ) : null}
+      {offloadAlert ? <Notice tone="warning">{outboxAlertText(t, 'offload', stats!.offload)}</Notice> : null}
+      {deletionAlert ? <Notice tone="warning">{outboxAlertText(t, 'deletion', stats!.deletion)}</Notice> : null}
 
       <StorageJobsSection ports={ports} />
 
@@ -442,6 +539,13 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
           onChange={(event) => applyKeyword(event.target.value)}
           placeholder={t('admin.resources.filter.keyword')}
           aria-label={t('admin.resources.filter.keyword')}
+          className="max-w-64"
+        />
+        <Input
+          value={userQuery}
+          onChange={(event) => applyUserQuery(event.target.value)}
+          placeholder={t('admin.resources.filter.userQuery')}
+          aria-label={t('admin.resources.filter.userQuery')}
           className="max-w-64"
         />
         <Select
@@ -603,10 +707,16 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
                   {t('admin.column.id')}
                 </th>
                 <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
+                  {t('admin.column.objectKey')}
+                </th>
+                <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
                   {t('admin.column.user')}
                 </th>
                 <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
                   {t('admin.column.kind')}
+                </th>
+                <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
+                  {t('admin.column.spec')}
                 </th>
                 <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
                   {t('admin.column.status')}
@@ -633,6 +743,9 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
                   {t('admin.resources.action.preview')}
                 </th>
                 <th className="px-3 py-2 text-right text-caption font-semibold text-muted">
+                  {t('admin.resources.action.download')}
+                </th>
+                <th className="px-3 py-2 text-right text-caption font-semibold text-muted">
                   {t('admin.resources.action.deleteRow')}
                 </th>
               </tr>
@@ -652,8 +765,14 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
                       />
                     </td>
                     <td className="max-w-64 truncate px-3 py-2 text-fg">{id}</td>
-                    <td className="max-w-40 truncate px-3 py-2 text-fg">{String(row.user ?? '')}</td>
+                    <td className="max-w-64 truncate px-3 py-2 text-fg" title={String(row.objectKey ?? '')}>
+                      {String(row.objectKey ?? '')}
+                    </td>
+                    <td className="max-w-40 truncate px-3 py-2 text-fg">
+                      {String(row.userName ?? row.user ?? '')}
+                    </td>
                     <td className="px-3 py-2 text-fg">{String(row.kind ?? '')}</td>
+                    <td className="px-3 py-2 text-fg">{resourceSpec(row)}</td>
                     <td className="px-3 py-2 text-fg">
                       <StatusBadge status={String(row.status ?? '')} />
                     </td>
@@ -666,8 +785,25 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
                     </td>
                     <td className="px-3 py-2 text-fg">{String(row.time ?? '')}</td>
                     <td className="px-3 py-2 text-right">
-                      <Button variant="outline" size="sm" onClick={() => void openPreviewRow(row)}>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={!isResourceReady(row)}
+                        title={isResourceReady(row) ? undefined : t('admin.resources.action.notReady')}
+                        onClick={() => void openPreviewRow(row)}
+                      >
                         {t('admin.resources.action.preview')}
+                      </Button>
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={!isResourceReady(row) || downloadingId !== ''}
+                        title={isResourceReady(row) ? undefined : t('admin.resources.action.notReady')}
+                        onClick={() => void downloadRow(row)}
+                      >
+                        {t('admin.resources.action.download')}
                       </Button>
                     </td>
                     <td className="px-3 py-2 text-right">
@@ -742,6 +878,8 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
               <MediaImage src={preview.url} alt={preview.filename} className="max-h-96 max-w-full" />
             ) : preview.kind === 'video' ? (
               <MediaVideo src={preview.url} controls preload="metadata" className="max-h-96 max-w-full" />
+            ) : preview.kind === 'audio' ? (
+              <audio controls src={preview.url} className="w-full" />
             ) : (
               <a href={preview.url} download={preview.filename} className="text-info underline">
                 {t('admin.resources.action.download')}
@@ -753,6 +891,35 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
           </div>
         </ConfirmDialog>
       ) : null}
+
+      <ConfirmDialog
+        open={referenceGroups.length > 0}
+        title={t('admin.resources.delete.referencesTitle')}
+        confirmLabel={t('admin.common.close')}
+        cancelLabel={t('admin.common.close')}
+        onConfirm={() => setReferenceSummary(null)}
+        onCancel={() => setReferenceSummary(null)}
+      >
+        <div className="flex max-h-96 flex-col gap-3 overflow-y-auto px-4 pb-4">
+          {referenceGroups.map((group) => (
+            <div key={group.resourceId} className="rounded-md border border-line bg-surface px-3 py-2">
+              <p className="text-caption font-semibold text-fg">{group.resourceId}</p>
+              <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+                {group.refs.slice(0, REFERENCE_PREVIEW_LIMIT).map((ref) => (
+                  <span key={ref.id} className="text-caption text-muted">
+                    {t('admin.resources.delete.referenceItem', { kind: ref.kind, title: ref.title || ref.id })}
+                  </span>
+                ))}
+                {group.refs.length > REFERENCE_PREVIEW_LIMIT ? (
+                  <span className="text-caption text-muted">
+                    {t('admin.resources.delete.referenceMore', { count: group.refs.length })}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          ))}
+        </div>
+      </ConfirmDialog>
     </div>
   )
 }

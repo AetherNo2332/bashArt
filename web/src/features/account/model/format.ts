@@ -66,6 +66,22 @@ export function formatBytes(bytes: number | null | undefined): string {
   return `${value.toFixed(1)} ${units[index]}`
 }
 
+/**
+ * 配额占用百分比 0–100；额度未知（≤0）返回 0，避免 aria-valuenow=0 误导由调用方另判。
+ */
+export function usagePercent(usedBytes: number, grantedBytes: number): number {
+  if (!Number.isFinite(usedBytes) || !Number.isFinite(grantedBytes) || grantedBytes <= 0) return 0
+  const ratio = (usedBytes / grantedBytes) * 100
+  return Math.min(100, Math.max(0, Math.round(ratio)))
+}
+
+/** 剩余容量 = 有效容量 − 已用；下限 0，不产生负余额语义。 */
+export function remainingQuotaBytes(effectiveBytes: number, usedBytes: number): number {
+  const effective = Number.isFinite(effectiveBytes) ? effectiveBytes : 0
+  const used = Number.isFinite(usedBytes) ? usedBytes : 0
+  return Math.max(0, effective - used)
+}
+
 /** RFC3339 时间 → 本地日期时间；null / 零值 / 不可解析占位为 `—`。 */
 export function formatStorageDateTime(value: string | null): string {
   if (isStorageZeroTime(value)) return '—'

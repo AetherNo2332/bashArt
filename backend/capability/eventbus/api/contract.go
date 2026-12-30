@@ -8,6 +8,7 @@ package api
 import "context"
 
 // Message is one opaque notification on a topic.
+// seam: eventbus / 进程内不透明唤醒消息，不出 wire
 type Message struct {
 	Topic   string
 	Payload []byte

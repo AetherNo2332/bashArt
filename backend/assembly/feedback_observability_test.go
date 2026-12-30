@@ -39,7 +39,7 @@ func TestPlatform_FeedbackRoundTripAndAttachmentReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec := g.request(http.MethodPost, "/api/feedback", g.user.Token, string(body))
+	rec := g.request(http.MethodPost, "/feedback", g.user.Token, string(body))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("submit feedback = %d %s, want 201", rec.Code, rec.Body.String())
 	}
@@ -56,7 +56,7 @@ func TestPlatform_FeedbackRoundTripAndAttachmentReference(t *testing.T) {
 	}
 
 	// An anonymous caller cannot submit or read.
-	if rec := g.request(http.MethodGet, "/api/feedback", "", ""); rec.Code != http.StatusUnauthorized {
+	if rec := g.request(http.MethodGet, "/feedback", "", ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("anonymous feedback list = %d, want 401", rec.Code)
 	}
 
@@ -64,7 +64,7 @@ func TestPlatform_FeedbackRoundTripAndAttachmentReference(t *testing.T) {
 	var ownPage struct {
 		Total int64 `json:"total"`
 	}
-	rec = g.request(http.MethodGet, "/api/feedback", g.user.Token, "")
+	rec = g.request(http.MethodGet, "/feedback", g.user.Token, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("own feedback list = %d %s", rec.Code, rec.Body.String())
 	}
@@ -74,7 +74,7 @@ func TestPlatform_FeedbackRoundTripAndAttachmentReference(t *testing.T) {
 	if ownPage.Total != 1 {
 		t.Fatalf("own feedback total = %d, want 1", ownPage.Total)
 	}
-	rec = g.request(http.MethodGet, "/api/feedback", g.other.Token, "")
+	rec = g.request(http.MethodGet, "/feedback", g.other.Token, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("other feedback list = %d %s", rec.Code, rec.Body.String())
 	}

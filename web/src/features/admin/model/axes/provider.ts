@@ -37,6 +37,15 @@ export interface ProviderPorts {
   toggleChannelModel(id: string, enabled: boolean): Promise<AdminWriteResult>
   reorderChannels(ids: string[]): Promise<AdminWriteResult>
   reorderChannelModels(channelId: string, ids: string[]): Promise<AdminWriteResult>
-  exportChannelsConfig(): Promise<Blob | ProviderUnavailable>
+  /** 导出凭证无关 JSON 信封；ids 为空导出全部，传入单 id 导出单渠道。 */
+  exportChannelsConfig(ids?: string[]): Promise<Blob | ProviderUnavailable>
   importChannelsConfig(file: File): Promise<ChannelConfigImportResult>
+  /** 复制渠道（含模型与价格档，不含凭证）。 */
+  duplicateChannel(id: string): Promise<AdminWriteResult>
+  /** 单独更新渠道并发上限。 */
+  updateConcurrencyLimit(id: string, limit: number): Promise<AdminWriteResult>
+  /** 启停一个渠道。 */
+  toggleChannel(id: string, enabled: boolean): Promise<AdminWriteResult>
+  /** 按渠道读取其模型列表（含停用模型）。 */
+  listChannelModelsByChannel(channelId: string): Promise<AdminRow[]>
 }

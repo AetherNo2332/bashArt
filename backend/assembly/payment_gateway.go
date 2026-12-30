@@ -229,6 +229,18 @@ func (g *routingGateway) Query(ctx context.Context, order paymentapi.PaymentOrde
 	return adapter.Query(ctx, order)
 }
 
+// Close resolves the channel adapter and forwards the upstream cancel. An
+// unknown channel, missing configuration, decryption failure or adapter
+// construction failure fails closed with ErrGatewayUnavailable; unsupported
+// operations and transport/upstream failures are classified by the adapter.
+func (g *routingGateway) Close(ctx context.Context, order paymentapi.PaymentOrder) error {
+	adapter, err := g.resolve(ctx, order.Provider)
+	if err != nil {
+		return err
+	}
+	return adapter.Close(ctx, order)
+}
+
 // Settlements pulls the trade bills of every configured channel and merges
 // them in manifest order. A channel that does not offer a bill endpoint
 // (common.ErrUnsupported) or that is not configured is skipped, not treated as

@@ -17,11 +17,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 	"strings"
 	"time"
 
 	"bashart/backend/capability/billing/api"
+	"bashart/backend/capability/billing/pricing"
 	"bashart/backend/capability/billing/store/internal/query"
 	idgen "bashart/backend/foundation/id"
 	"bashart/backend/foundation/sqldb"
@@ -88,14 +88,14 @@ func (s *S) sql(statement string) string { return statement }
 func (s *S) stamp() string { return sqldb.TimeText(s.now()) }
 
 // Apply appends one ledger entry and moves the account in one transaction.
-func (s *S) Apply(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta big.Int) (api.Account, bool, error) {
+func (s *S) Apply(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta int64) (api.Account, bool, error) {
 	return s.ApplyThen(ctx, entry, availableDelta, reservedDelta, nil)
 }
 
 // ApplyThen is Apply with a governance callback executed as the last step of
 // the same transaction, and only when the movement actually landed. A callback
 // error rolls the ledger row and the account update back together.
-func (s *S) ApplyThen(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta big.Int, then func(tx.Tx) error) (api.Account, bool, error) {
+func (s *S) ApplyThen(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta int64, then func(tx.Tx) error) (api.Account, bool, error) {
 	amount, err := query.Money(entry.AmountMicrocredits)
 	if err != nil {
 		return api.Account{}, false, err
@@ -129,6 +129,139 @@ func (s *S) ApplyThen(ctx context.Context, entry api.LedgerEntry, availableDelta
 	return account, applied, nil
 }
 
+// ReverseThen appends one negative reversal movement and deducts it from the
+// available balance in one transaction. The probe of the stored reference key
+// runs inside the locked account transaction: a same-body replay returns the
+// current account with applied=false and never runs the callback; a different
+// body returns ErrReferenceKeyConflict before any row is written. An
+// insufficient balance refuses the whole write, so no ledger row, no audit row
+// and no account change survives. The governance callback runs after the
+// movement lands, inside the same transaction.
+func (s *S) ReverseThen(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta int64, then func(tx.Tx) error) (api.Account, bool, error) {
+	amount, err := query.Money(entry.AmountMicrocredits)
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	available, err := query.Money(availableDelta)
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	reserved, err := query.Money(reservedDelta)
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	var (
+		account api.Account
+		applied bool
+	)
+	err = s.db.Atomic(ctx, func(tx tx.Tx) error {
+		var applyErr error
+		account, applied, applyErr = s.applyReversalTx(ctx, tx, entry, amount, available, reserved)
+		if applyErr != nil {
+			return applyErr
+		}
+		if applied && then != nil {
+			return then(tx)
+		}
+		return nil
+	})
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	return account, applied, nil
+}
+
+// applyReversalTx is the reversal ledger landing point, the negative sibling
+// of applyEntryTx. It takes the account row lock, judges the reference key
+// against the stored row, then applies the conditional deduction. The stored
+// snapshot is computed from the locked row, so it stays exact without a second
+// read.
+func (s *S) applyReversalTx(ctx context.Context, tx tx.Tx, entry api.LedgerEntry, amount, available, reserved int64) (api.Account, bool, error) {
+	if _, err := tx.Exec(ctx, s.sql(ensureAccountSQL), entry.UserID); err != nil {
+		return api.Account{}, false, err
+	}
+	current, err := s.lockedAccount(ctx, tx, entry.UserID)
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	existing, err := s.probeReversal(ctx, tx, entry.ReferenceKey)
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	if existing != nil {
+		if existing.UserID != entry.UserID || existing.OrderID != entry.OrderID ||
+			existing.AmountMicrocredits != entry.AmountMicrocredits {
+			return api.Account{}, false, api.ErrReferenceKeyConflict
+		}
+		return current, false, nil
+	}
+	// Fail closed before the conditional update: a balance that cannot cover
+	// the whole reversal leaves no ledger row, no audit entry and no account
+	// change. The update's WHERE clause is the second guard against a negative
+	// balance.
+	if current.AvailableMicrocredits < entry.AmountMicrocredits {
+		return api.Account{}, false, api.ErrInsufficientCredits
+	}
+	affected, err := tx.Exec(ctx, s.sql(updateAccountSQL), available, reserved, entry.UserID, available, reserved)
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	if affected == 0 {
+		return api.Account{}, false, api.ErrInsufficientCredits
+	}
+	availableMicro, err := pricing.CheckedAdd(current.AvailableMicrocredits, available)
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	reservedMicro, err := pricing.CheckedAdd(current.ReservedMicrocredits, reserved)
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	account := api.Account{
+		UserID:                entry.UserID,
+		AvailableMicrocredits: availableMicro,
+		ReservedMicrocredits:  reservedMicro,
+		Version:               current.Version + 1,
+	}
+	seq, err := s.nextEntrySeq(ctx, tx, entry.UserID)
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	if _, err := tx.Exec(ctx, s.sql(insertEntrySQL),
+		entry.ID, entry.UserID, entry.EntryType, amount, account.AvailableMicrocredits,
+		account.ReservedMicrocredits,
+		entry.ReferenceKey, entry.OrderID, entry.ActorUserID, entry.Memo, sqldb.TimeText(entry.CreatedAt),
+		available, reserved, seq,
+	); err != nil {
+		return api.Account{}, false, err
+	}
+	return account, true, nil
+}
+
+// probeReversal reads the stored reversal body for one reference key. A nil
+// entry means no row carries the key yet; an error aborts the transaction.
+func (s *S) probeReversal(ctx context.Context, tx tx.Tx, referenceKey string) (*api.LedgerEntry, error) {
+	rows, err := tx.Query(ctx, s.sql(selectReversalReferenceSQL), referenceKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		return nil, nil
+	}
+	var existing api.LedgerEntry
+	if err := rows.Scan(&existing.UserID, &existing.OrderID, &existing.AmountMicrocredits); err != nil {
+		return nil, err
+	}
+	return &existing, rows.Err()
+}
+
+// the transaction of Apply or of Orders.CommitNew / Orders.CommitTransition. It
+// takes the account row lock before reading anything else: on Postgres this is
+// the serialization point of every movement of one account, so the reference
 // applyEntryTx is the single ledger landing point, run on the caller's handle:
 // the transaction of Apply or of Orders.CommitNew / Orders.CommitTransition. It
 // takes the account row lock before reading anything else: on Postgres this is
@@ -168,11 +301,21 @@ func (s *S) applyEntryTx(ctx context.Context, tx tx.Tx, entry api.LedgerEntry, a
 		return api.Account{}, false, api.ErrInsufficientCredits
 	}
 	// The row lock above makes this arithmetic exact: no other writer can
-	// move the row between the locked read and this update.
+	// move the row between the locked read and this update. The sums are
+	// checked fail-closed; an overflow/underflow aborts the movement instead
+	// of wrapping the balance around.
+	availableMicro, err := pricing.CheckedAdd(current.AvailableMicrocredits, available)
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	reservedMicro, err := pricing.CheckedAdd(current.ReservedMicrocredits, reserved)
+	if err != nil {
+		return api.Account{}, false, err
+	}
 	account := api.Account{
 		UserID:                entry.UserID,
-		AvailableMicrocredits: query.FromInt64(current.AvailableMicrocredits.Int64() + available),
-		ReservedMicrocredits:  query.FromInt64(current.ReservedMicrocredits.Int64() + reserved),
+		AvailableMicrocredits: availableMicro,
+		ReservedMicrocredits:  reservedMicro,
 		Version:               current.Version + 1,
 	}
 	// Allocate the next per-user ledger sequence. This runs after the account
@@ -186,8 +329,8 @@ func (s *S) applyEntryTx(ctx context.Context, tx tx.Tx, entry api.LedgerEntry, a
 		return api.Account{}, false, err
 	}
 	if _, err := tx.Exec(ctx, s.sql(insertEntrySQL),
-		entry.ID, entry.UserID, entry.EntryType, amount, account.AvailableMicrocredits.Int64(),
-		account.ReservedMicrocredits.Int64(),
+		entry.ID, entry.UserID, entry.EntryType, amount, account.AvailableMicrocredits,
+		account.ReservedMicrocredits,
 		entry.ReferenceKey, entry.OrderID, entry.ActorUserID, entry.Memo, sqldb.TimeText(entry.CreatedAt),
 		available, reserved, seq,
 	); err != nil {
@@ -252,8 +395,8 @@ func (s *S) readAccount(ctx context.Context, db tx.Tx, statement, userID string)
 	if err := rows.Scan(&account.UserID, &available, &reserved, &account.Version); err != nil {
 		return api.Account{}, err
 	}
-	account.AvailableMicrocredits = query.FromInt64(available)
-	account.ReservedMicrocredits = query.FromInt64(reserved)
+	account.AvailableMicrocredits = available
+	account.ReservedMicrocredits = reserved
 	return account, rows.Err()
 }
 
@@ -357,8 +500,33 @@ func (s *S) insertOrder(ctx context.Context, db tx.Tx, order api.Order) (int64, 
 	if err != nil {
 		return 0, err
 	}
+	costInput, err := query.MoneyPtr(order.CostInputTokenPriceMicrocredits)
+	if err != nil {
+		return 0, err
+	}
+	costOutput, err := query.MoneyPtr(order.CostOutputTokenPriceMicrocredits)
+	if err != nil {
+		return 0, err
+	}
+	costCached, err := query.MoneyPtr(order.CostCachedTokenPriceMicrocredits)
+	if err != nil {
+		return 0, err
+	}
+	costCacheWrite, err := query.MoneyPtr(order.CostCacheWriteTokenPriceMicrocredits)
+	if err != nil {
+		return 0, err
+	}
+	costUnit, err := query.MoneyPtr(order.CostUnitPriceMicrocredits)
+	if err != nil {
+		return 0, err
+	}
+	costRate, err := query.MoneyPtr(order.CostCurrencyRateMicrocredits)
+	if err != nil {
+		return 0, err
+	}
 	return db.Exec(ctx, s.sql(insertOrderSQL),
-		order.ID, order.UserID, order.Capability, order.Status,
+		order.ID, order.UserID, order.Capability, order.ModelKey, order.LogicalModelID,
+		order.ChannelID, order.ChannelModelID, order.Quantity, order.ActualQuantity, order.Status,
 		order.BillingMode, sqldb.BoolArg(order.UsageAvailable, sqldb.DialectOf(s.db)),
 		order.MultiplierBPS,
 		sqldb.BoolArg(order.ChargeLimitSet, sqldb.DialectOf(s.db)), limit, reserved,
@@ -367,6 +535,7 @@ func (s *S) insertOrder(ctx context.Context, db tx.Tx, order api.Order) (int64, 
 		order.PriceTierID, order.PriceTierVersion, order.UserGroup, order.PriceCurrency, currencyRate,
 		order.VideoFormulaTokens, order.ReferenceVideoDurationMillis, order.ReferenceVideoPixels,
 		inputPrice, outputPrice, cachedPrice, cacheWritePrice, unitPrice,
+		costInput, costOutput, costCached, costCacheWrite, costUnit, order.CostCurrency, costRate,
 		order.InputTokens, order.OutputTokens, order.CachedTokens, order.CacheWriteTokens, order.ActualDurationMillis,
 		sqldb.TimeText(order.CreatedAt), sqldb.TimeText(order.UpdatedAt),
 	)
@@ -394,6 +563,29 @@ func (s *S) orderByIdempotency(ctx context.Context, db tx.Tx, userID, key string
 		return api.Order{}, err
 	}
 	return scanOrder(rows)
+}
+
+// GetByIDs reads the orders for the normalized ids in one batch. Unknown ids
+// are omitted; the caller aligns the returned rows to the requested ids.
+func (s *S) GetByIDs(ctx context.Context, ids []string) ([]api.Order, error) {
+	if len(ids) == 0 {
+		return []api.Order{}, nil
+	}
+	clause, _ := query.In("id", len(ids))
+	rows, err := s.db.Query(ctx, s.sql(selectOrderSQL+" WHERE "+clause+" ORDER BY created_at DESC, id DESC"), query.AnyArgs(ids)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []api.Order
+	for rows.Next() {
+		order, err := scanOrderRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, order)
+	}
+	return out, rows.Err()
 }
 
 // Update writes one order if its status is still expectedStatus.
@@ -448,7 +640,7 @@ func (s *S) updateOrder(ctx context.Context, db tx.Tx, order api.Order, expected
 		return 0, err
 	}
 	return db.Exec(ctx, s.sql(updateOrderSQL),
-		order.Status, order.BillingMode, sqldb.BoolArg(order.UsageAvailable, sqldb.DialectOf(s.db)),
+		order.Status, order.ActualQuantity, order.BillingMode, sqldb.BoolArg(order.UsageAvailable, sqldb.DialectOf(s.db)),
 		actual, refunded,
 		order.InputTokens, order.OutputTokens, order.CachedTokens, order.CacheWriteTokens, order.ActualDurationMillis,
 		order.ProviderReqID, order.UncertainReason, order.RefundIdempotencyKey,
@@ -761,7 +953,7 @@ func (s *S) ClaimCode(ctx context.Context, code, userID string, at time.Time) (a
 	if err := rows.Err(); err != nil {
 		return api.RedeemClaim{}, err
 	}
-	return api.RedeemClaim{AmountMicrocredits: query.FromInt64(amount), CodeHash: hash, CodeSuffix: suffix}, nil
+	return api.RedeemClaim{AmountMicrocredits: amount, CodeHash: hash, CodeSuffix: suffix}, nil
 }
 
 // scanOrder reads one order from a rows handle.
@@ -785,10 +977,14 @@ func scanOrderRow(rows Rows) (api.Order, error) {
 		usageAvailable, chargeLimitSet            bool
 		currencyRate, inputPrice, outputPrice     int64
 		cachedPrice, cacheWritePrice, unitPrice   int64
+		costInput, costOutput, costCached         *int64
+		costCacheWrite, costUnit, costRate        *int64
+		costCurrency                              string
 		started, settled, refundedAt, created, up string
 	)
 	if err := rows.Scan(
-		&order.ID, &order.UserID, &order.Capability, &order.Status,
+		&order.ID, &order.UserID, &order.Capability, &order.ModelKey, &order.LogicalModelID,
+		&order.ChannelID, &order.ChannelModelID, &order.Quantity, &order.ActualQuantity, &order.Status,
 		&order.BillingMode, &usageAvailable, &order.MultiplierBPS,
 		&chargeLimitSet, &limit, &reserved, &actual, &refunded,
 		&order.InputTokens, &order.OutputTokens, &order.CachedTokens, &order.CacheWriteTokens, &order.ActualDurationMillis,
@@ -796,22 +992,30 @@ func scanOrderRow(rows Rows) (api.Order, error) {
 		&order.PriceTierID, &order.PriceTierVersion, &order.UserGroup, &order.PriceCurrency, &currencyRate,
 		&order.VideoFormulaTokens, &order.ReferenceVideoDurationMillis, &order.ReferenceVideoPixels,
 		&inputPrice, &outputPrice, &cachedPrice, &cacheWritePrice, &unitPrice,
+		&costInput, &costOutput, &costCached, &costCacheWrite, &costUnit, &costCurrency, &costRate,
 		&started, &settled, &refundedAt, &created, &up,
 	); err != nil {
 		return api.Order{}, err
 	}
 	order.UsageAvailable = usageAvailable
 	order.ChargeLimitSet = chargeLimitSet
-	order.ChargeLimitMicrocredits = query.FromInt64(limit)
-	order.ReservedMicrocredits = query.FromInt64(reserved)
-	order.ActualMicrocredits = query.FromInt64(actual)
-	order.RefundedMicrocredits = query.FromInt64(refunded)
-	order.CurrencyRateMicrocredits = query.FromInt64(currencyRate)
-	order.InputTokenPriceMicrocredits = query.FromInt64(inputPrice)
-	order.OutputTokenPriceMicrocredits = query.FromInt64(outputPrice)
-	order.CachedTokenPriceMicrocredits = query.FromInt64(cachedPrice)
-	order.CacheWriteTokenPriceMicrocredits = query.FromInt64(cacheWritePrice)
-	order.UnitPriceMicrocredits = query.FromInt64(unitPrice)
+	order.ChargeLimitMicrocredits = limit
+	order.ReservedMicrocredits = reserved
+	order.ActualMicrocredits = actual
+	order.RefundedMicrocredits = refunded
+	order.CurrencyRateMicrocredits = currencyRate
+	order.InputTokenPriceMicrocredits = inputPrice
+	order.OutputTokenPriceMicrocredits = outputPrice
+	order.CachedTokenPriceMicrocredits = cachedPrice
+	order.CacheWriteTokenPriceMicrocredits = cacheWritePrice
+	order.UnitPriceMicrocredits = unitPrice
+	order.CostInputTokenPriceMicrocredits = costInput
+	order.CostOutputTokenPriceMicrocredits = costOutput
+	order.CostCachedTokenPriceMicrocredits = costCached
+	order.CostCacheWriteTokenPriceMicrocredits = costCacheWrite
+	order.CostUnitPriceMicrocredits = costUnit
+	order.CostCurrency = costCurrency
+	order.CostCurrencyRateMicrocredits = costRate
 	var err error
 	if order.StartedAt, err = sqldb.ParseTimeText(started); err != nil {
 		return api.Order{}, err
@@ -851,6 +1055,8 @@ const (
 
 	selectReferenceSQL = `SELECT reference_key FROM credit_ledger_entries WHERE reference_key = ?`
 
+	selectReversalReferenceSQL = `SELECT user_id, order_id, amount_microcredits FROM credit_ledger_entries WHERE reference_key = ?`
+
 	nextEntrySeqSQL = `SELECT COALESCE(MAX(entry_seq), 0) + 1 FROM credit_ledger_entries WHERE user_id = ?`
 
 	updateAccountSQL = `UPDATE credit_accounts
@@ -870,19 +1076,21 @@ const (
 	available_delta_microcredits, reserved_delta_microcredits FROM credit_ledger_entries`
 
 	insertOrderSQL = `INSERT INTO billing_orders
-	(id, user_id, capability, status, billing_mode, usage_available, multiplier_basis_points,
+	(id, user_id, capability, model_key, logical_model_id, channel_id, channel_model_id, quantity, actual_quantity, status, billing_mode, usage_available, multiplier_basis_points,
 	 charge_limit_set, charge_limit_microcredits, reserved_microcredits,
 	 provider_req_id, idempotency_key, uncertain_reason, refund_idempotency_key,
 	 price_tier_id, price_tier_version, user_group, price_currency, currency_rate_microcredits,
 	 video_formula_tokens, reference_video_duration_ms, reference_video_pixels,
 	 input_token_price_microcredits, output_token_price_microcredits, cached_token_price_microcredits,
 	 cache_write_token_price_microcredits, unit_price_microcredits,
+	 cost_input_token_price_microcredits, cost_output_token_price_microcredits, cost_cached_token_price_microcredits,
+	 cost_cache_write_token_price_microcredits, cost_unit_price_microcredits, cost_currency, cost_currency_rate_microcredits,
 	 input_tokens, output_tokens, cached_tokens, cache_write_tokens, actual_duration_ms,
 	 created_at, updated_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT (user_id, idempotency_key) WHERE idempotency_key <> '' DO NOTHING`
 
-	selectOrderSQL = `SELECT id, user_id, capability, status, billing_mode, usage_available,
+	selectOrderSQL = `SELECT id, user_id, capability, model_key, logical_model_id, channel_id, channel_model_id, quantity, actual_quantity, status, billing_mode, usage_available,
 	multiplier_basis_points, charge_limit_set, charge_limit_microcredits, reserved_microcredits,
 	actual_microcredits, refunded_microcredits,
 	input_tokens, output_tokens, cached_tokens, cache_write_tokens, actual_duration_ms,
@@ -891,10 +1099,12 @@ const (
 	video_formula_tokens, reference_video_duration_ms, reference_video_pixels,
 	input_token_price_microcredits, output_token_price_microcredits, cached_token_price_microcredits,
 	cache_write_token_price_microcredits, unit_price_microcredits,
+	cost_input_token_price_microcredits, cost_output_token_price_microcredits, cost_cached_token_price_microcredits,
+	cost_cache_write_token_price_microcredits, cost_unit_price_microcredits, cost_currency, cost_currency_rate_microcredits,
 	COALESCE(started_at, ''), COALESCE(settled_at, ''), COALESCE(refunded_at, ''),
 	created_at, updated_at FROM billing_orders`
 
-	updateOrderSQL = `UPDATE billing_orders SET status = ?, billing_mode = ?, usage_available = ?,
+	updateOrderSQL = `UPDATE billing_orders SET status = ?, actual_quantity = ?, billing_mode = ?, usage_available = ?,
 	actual_microcredits = ?, refunded_microcredits = ?,
 	input_tokens = ?, output_tokens = ?, cached_tokens = ?, cache_write_tokens = ?, actual_duration_ms = ?,
 	provider_req_id = ?, uncertain_reason = ?, refund_idempotency_key = ?,

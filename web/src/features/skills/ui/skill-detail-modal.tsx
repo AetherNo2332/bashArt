@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import { FileText, X } from 'lucide-react'
+import { FileText, Folder, X } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n/index'
 import { Button } from '@/shared/ui/button'
@@ -38,6 +38,21 @@ function TreeBranch(props: {
   onSelect: (path: string) => void
 }) {
   const { node, selectedPath, onSelect } = props
+  if (node.isDir) {
+    return (
+      <details open={selectedPath?.startsWith(node.path + '/')}>
+        <summary className="cursor-pointer truncate px-2 py-1 text-caption text-fg">
+          <Folder className="mr-2 inline size-3.5" />
+          {node.name}
+        </summary>
+        <div className="pl-3">
+          {node.children.map((child) => (
+            <TreeBranch key={child.path} node={child} selectedPath={selectedPath} onSelect={onSelect} />
+          ))}
+        </div>
+      </details>
+    )
+  }
   const selected = node.path === selectedPath
   return (
     <div>
@@ -53,13 +68,6 @@ function TreeBranch(props: {
         <FileText className="size-3.5 shrink-0" />
         <span className="truncate">{node.name}</span>
       </button>
-      {node.children.length > 0 ? (
-        <div className="pl-3">
-          {node.children.map((child) => (
-            <TreeBranch key={child.path} node={child} selectedPath={selectedPath} onSelect={onSelect} />
-          ))}
-        </div>
-      ) : null}
     </div>
   )
 }

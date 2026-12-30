@@ -15,6 +15,7 @@ import (
 
 	"bashart/backend/capability/payment/api"
 	"bashart/backend/foundation/sqldb"
+	"bashart/backend/foundation/sqltext"
 )
 
 // fixedUTCFormat is the fixed-width bound layout of the paid/created/credited
@@ -26,43 +27,43 @@ const fixedUTCFormat = "2006-01-02T15:04:05.000000000Z"
 // and provider filters are exact, the keyword is a literal substring over id /
 // trade_no / provider_order_id / user_id, and the time field selects which
 // timestamp the inclusive from/to day range compares against.
-func (s *S) ListOrders(ctx context.Context, q api.OrderQuery) (api.OrderPage, error) {
+func (s *S) ListOrders(ctx context.Context, q api.PaymentOrderQuery) (api.PaymentOrderPage, error) {
 	page, pageSize, err := pagination(q.Page, q.PageSize)
 	if err != nil {
-		return api.OrderPage{}, err
+		return api.PaymentOrderPage{}, err
 	}
 	where, args, err := s.ordersWhere(q)
 	if err != nil {
-		return api.OrderPage{}, err
+		return api.PaymentOrderPage{}, err
 	}
 	total, err := s.count(ctx, s.sql("SELECT COUNT(*) FROM payment_orders"+whereClause(where)), args)
 	if err != nil {
-		return api.OrderPage{}, err
+		return api.PaymentOrderPage{}, err
 	}
 	offset := (page - 1) * pageSize
 	dataArgs := append(append([]any{}, args...), pageSize, offset)
 	rows, err := s.db.Query(ctx, s.sql(selectPaymentOrderSQL+whereClause(where)+" ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"), dataArgs...)
 	if err != nil {
-		return api.OrderPage{}, err
+		return api.PaymentOrderPage{}, err
 	}
 	defer rows.Close()
 	orders := make([]api.PaymentOrder, 0, pageSize)
 	for rows.Next() {
 		order, scanErr := scanPaymentOrderRow(rows)
 		if scanErr != nil {
-			return api.OrderPage{}, scanErr
+			return api.PaymentOrderPage{}, scanErr
 		}
 		orders = append(orders, order)
 	}
 	if err := rows.Err(); err != nil {
-		return api.OrderPage{}, err
+		return api.PaymentOrderPage{}, err
 	}
-	return api.OrderPage{Orders: orders, Total: total, Page: page, PageSize: pageSize}, nil
+	return api.PaymentOrderPage{Orders: orders, Total: total, Page: page, PageSize: pageSize}, nil
 }
 
 // ordersWhere builds the shared payment-order WHERE clause and bound args used
 // by both the paged list and the unbounded export.
-func (s *S) ordersWhere(q api.OrderQuery) ([]string, []any, error) {
+func (s *S) ordersWhere(q api.PaymentOrderQuery) ([]string, []any, error) {
 	where := make([]string, 0, 8)
 	args := make([]any, 0, 10)
 	if status := strings.TrimSpace(q.Status); status != "" {
@@ -196,7 +197,7 @@ func exportLimit(limit int) int {
 // ExportOrders returns at most limit matching orders for CSV export, newest
 // first by created_at then id. It shares the paged list's WHERE construction
 // and column scan.
-func (s *S) ExportOrders(ctx context.Context, q api.OrderQuery, limit int) ([]api.PaymentOrder, error) {
+func (s *S) ExportOrders(ctx context.Context, q api.PaymentOrderQuery, limit int) ([]api.PaymentOrder, error) {
 	where, args, err := s.ordersWhere(q)
 	if err != nil {
 		return nil, err
@@ -219,13 +220,17 @@ func (s *S) ExportOrders(ctx context.Context, q api.OrderQuery, limit int) ([]ap
 }
 
 // reconciliationsWhere builds the run filter shared by the paged list and the
-// export: exact status, inclusive YYYY-MM-DD day bounds.
+// export: exact status, exact provider, inclusive YYYY-MM-DD day bounds.
 func (s *S) reconciliationsWhere(q api.ReconciliationQuery) ([]string, []any, error) {
-	where := make([]string, 0, 3)
-	args := make([]any, 0, 3)
+	where := make([]string, 0, 4)
+	args := make([]any, 0, 4)
 	if status := strings.TrimSpace(q.Status); status != "" {
 		where = append(where, "status = ?")
 		args = append(args, status)
+	}
+	if provider := strings.TrimSpace(q.Provider); provider != "" {
+		where = append(where, "provider = ?")
+		args = append(args, provider)
 	}
 	from := strings.TrimSpace(q.From)
 	to := strings.TrimSpace(q.To)
@@ -403,8 +408,98 @@ func (s *S) ExportReconciliationItems(ctx context.Context, q api.ReconciliationI
 	return items, rows.Err()
 }
 
+// principalIDs trims and de-duplicates the IN lookup batch and refuses a batch
+// above the cap instead of building an unbounded statement.
+func principalIDs(ids []string) ([]string, error) {
+	trimmed := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		trimmed = append(trimmed, id)
+	}
+	if len(trimmed) > api.MaxPrincipalLookupIDs {
+		return nil, fmt.Errorf("%w: principal lookup accepts at most %d ids", api.ErrLimitExceeded, api.MaxPrincipalLookupIDs)
+	}
+	return trimmed, nil
+}
+
+// stringArgs converts a trimmed id batch into the neutral query argument slice.
+func stringArgs(ids []string) []any {
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	return args
+}
+
+// OrderPrincipalByUserIDs aggregates the collected principal (paid_cents) of
+// paid orders grouped by buyer. A buyer with no paid order has no entry; an
+// empty batch returns an empty map.
+func (s *S) OrderPrincipalByUserIDs(ctx context.Context, userIDs []string) (map[string]int64, error) {
+	ids, err := principalIDs(userIDs)
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return map[string]int64{}, nil
+	}
+	rows, err := s.db.Query(ctx, s.sql(
+		`SELECT user_id, COALESCE(SUM(paid_cents), 0) FROM payment_orders
+		 WHERE status = 'paid' AND user_id IN (`+sqltext.Placeholders(len(ids))+`)
+		 GROUP BY user_id`), stringArgs(ids)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]int64, len(ids))
+	for rows.Next() {
+		var userID string
+		var principal int64
+		if err := rows.Scan(&userID, &principal); err != nil {
+			return nil, err
+		}
+		out[userID] = principal
+	}
+	return out, rows.Err()
+}
+
+// OrderPrincipalByIDs returns the collected principal (paid_cents) of paid
+// orders keyed by order id. An unknown or unpaid order has no entry; an empty
+// batch returns an empty map.
+func (s *S) OrderPrincipalByIDs(ctx context.Context, orderIDs []string) (map[string]int64, error) {
+	ids, err := principalIDs(orderIDs)
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return map[string]int64{}, nil
+	}
+	rows, err := s.db.Query(ctx, s.sql(
+		`SELECT id, paid_cents FROM payment_orders
+		 WHERE status = 'paid' AND id IN (`+sqltext.Placeholders(len(ids))+`)`), stringArgs(ids)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]int64, len(ids))
+	for rows.Next() {
+		var orderID string
+		var principal int64
+		if err := rows.Scan(&orderID, &principal); err != nil {
+			return nil, err
+		}
+		out[orderID] = principal
+	}
+	return out, rows.Err()
+}
+
 const (
-	selectReconciliationRunSQL = `SELECT id, day, status, checked, mismatched, created_at
+	selectReconciliationRunSQL = `SELECT id, day, provider, status, checked, mismatched, attempt_count,
+	started_at, lease_expires_at, finished_at, failure_code, failure_summary, created_at
 	FROM payment_reconciliation_runs`
 
 	selectReconciliationItemSQL = `SELECT id, run_id, payment_order_id, kind, detail, created_at
@@ -413,17 +508,27 @@ const (
 
 func scanReconciliationRunRow(rows Rows) (api.ReconciliationRun, error) {
 	var (
-		run             api.ReconciliationRun
-		createdAtString string
+		run                       api.ReconciliationRun
+		startedAt, leaseExpiresAt string
+		finishedAt, createdAt     string
 	)
-	if err := rows.Scan(&run.ID, &run.Day, &run.Status, &run.Checked, &run.Mismatched, &createdAtString); err != nil {
+	if err := rows.Scan(&run.ID, &run.Day, &run.Provider, &run.Status, &run.Checked, &run.Mismatched,
+		&run.AttemptCount, &startedAt, &leaseExpiresAt, &finishedAt, &run.FailureCode, &run.FailureSummary, &createdAt); err != nil {
 		return api.ReconciliationRun{}, err
 	}
-	createdAt, err := sqldb.ParseTimeText(createdAtString)
-	if err != nil {
+	var err error
+	if run.StartedAt, err = sqldb.ParseTimeText(startedAt); err != nil {
 		return api.ReconciliationRun{}, err
 	}
-	run.CreatedAt = createdAt
+	if run.LeaseExpiresAt, err = sqldb.ParseTimeText(leaseExpiresAt); err != nil {
+		return api.ReconciliationRun{}, err
+	}
+	if run.FinishedAt, err = sqldb.ParseTimeText(finishedAt); err != nil {
+		return api.ReconciliationRun{}, err
+	}
+	if run.CreatedAt, err = sqldb.ParseTimeText(createdAt); err != nil {
+		return api.ReconciliationRun{}, err
+	}
 	return run, nil
 }
 

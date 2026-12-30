@@ -946,6 +946,9 @@ test("dual-mode Pi contract: checkpoint + injected + pending tool recovery match
 });
 
 test("dual-mode Pi contract: threshold compaction is host-confirmed in both modes", async () => {
+  // The recovery ledger counts only the four messages, excluding Pi's
+  // model_change and thinking_level_change metadata. Indices are zero-based.
+  const lastReplacedMessageIndex = 3;
   const observations: Array<Record<string, unknown>> = [];
   for (const mode of dualModes()) {
     let modelCalls = 0;
@@ -1035,7 +1038,7 @@ test("dual-mode Pi contract: threshold compaction is host-confirmed in both mode
       replaces_through_index: number;
     };
     assert.equal(checkpoint.tokens_before, 22500);
-    assert.equal(checkpoint.replaces_through_index, 5);
+    assert.equal(checkpoint.replaces_through_index, lastReplacedMessageIndex);
     assert.ok(checkpoint.tokens_after > 0 && checkpoint.tokens_after < checkpoint.tokens_before);
     assert.ok(checkpoint.summary.length > 0);
     assert.equal(gate?.current?.id, "ck_new");
@@ -1066,7 +1069,7 @@ test("dual-mode Pi contract: threshold compaction is host-confirmed in both mode
       idShape: true,
       reason: "budget",
       tokensBefore: 22500,
-      replacesThroughIndex: 5,
+      replacesThroughIndex: lastReplacedMessageIndex,
       tokensShrunk: true,
       summaryPresent: true,
     },
@@ -1114,4 +1117,42 @@ test("dual-mode Pi contract: external cancellation resolves canceled and stops b
     { outcome: { status: "canceled" }, modelCalls: 1 },
     { outcome: { status: "canceled" }, modelCalls: 1 },
   ]);
+});
+
+test("provider-independent host contract: usage() sums all steps while lastUsage() tracks the final completed step", async () => {
+  let step = 0;
+  const bridge = {
+    async modelStep(_lease: Lease, stepId: string) {
+      step += 1;
+      return {
+        type: "model-step.result" as const,
+        protocol: PROTOCOL,
+        step_id: stepId,
+        status: "completed" as const,
+        message: { text: `step-${step}`, tool_calls: [] },
+        usage:
+          step === 1
+            ? { input_tokens: 500, output_tokens: 100, cached_tokens: 0 }
+            : { input_tokens: 640, output_tokens: 80, cached_tokens: 512 },
+        stop_reason: "stop" as const,
+        cost_microcredits: 0,
+      };
+    },
+  };
+  const provider = providerWith(async (_input, host) => {
+    await host.modelTurn({ messages: [{ role: "user", parts: [{ type: "text", text: "hi" }] }], tools: [] });
+    await host.modelTurn({
+      messages: [
+        { role: "user", parts: [{ type: "text", text: "hi" }] },
+        { role: "assistant", parts: [{ type: "text", text: "step-1" }] },
+        { role: "user", parts: [{ type: "text", text: "again" }] },
+      ],
+      tools: [],
+    });
+    return { status: "succeeded", final_text: "done" };
+  });
+  const { outcome, session } = await withSession(snapshotOf(), bridge, provider);
+  assert.deepEqual(outcome, { status: "succeeded", finalText: "done" });
+  assert.deepEqual(session.usage(), { input_tokens: 1140, output_tokens: 180, cached_tokens: 512 });
+  assert.deepEqual(session.lastUsage(), { input_tokens: 640, output_tokens: 80, cached_tokens: 512 });
 });

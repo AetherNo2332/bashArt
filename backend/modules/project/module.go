@@ -21,6 +21,7 @@ type Module struct {
 	store      api.Store
 	assets     api.AssetCatalog
 	references api.AssetReferences
+	canvases   api.CanvasCatalog
 	occupancy  api.Occupancy
 	access     api.AccessGate
 	audit      api.AuditSink
@@ -30,12 +31,12 @@ type Module struct {
 
 // New is the only constructor of modules/project.
 func New(deps api.Deps) (*Module, error) {
-	if deps.Store == nil || deps.Assets == nil || deps.References == nil || deps.Occupancy == nil ||
+	if deps.Store == nil || deps.Assets == nil || deps.References == nil || deps.Canvases == nil || deps.Occupancy == nil ||
 		deps.Access == nil || deps.Audit == nil || deps.Now == nil || deps.NewID == nil {
-		return nil, fmt.Errorf("%w: project Store, Assets, References, Occupancy, Access, Audit, Now and NewID are required", api.ErrInvalid)
+		return nil, fmt.Errorf("%w: project Store, Assets, References, Canvases, Occupancy, Access, Audit, Now and NewID are required", api.ErrInvalid)
 	}
 	return &Module{store: deps.Store, assets: deps.Assets, references: deps.References,
-		occupancy: deps.Occupancy, access: deps.Access, audit: deps.Audit, now: deps.Now, newID: deps.NewID}, nil
+		canvases: deps.Canvases, occupancy: deps.Occupancy, access: deps.Access, audit: deps.Audit, now: deps.Now, newID: deps.NewID}, nil
 }
 
 func requireUser(principal api.Principal) error {
@@ -66,6 +67,33 @@ func cleanName(raw string) (string, error) {
 	return name, nil
 }
 
+func cleanDescription(raw string) (string, error) {
+	description := strings.TrimSpace(raw)
+	if utf8.RuneCountInString(description) > api.MaxDescriptionLength {
+		return "", fmt.Errorf("%w: description must be at most %d characters", api.ErrInvalid, api.MaxDescriptionLength)
+	}
+	for _, r := range description {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' && r != '\r' {
+			return "", fmt.Errorf("%w: description contains control characters", api.ErrInvalid)
+		}
+	}
+	return description, nil
+}
+
+func cleanCoverResourceID(raw string) (string, error) {
+	cover := strings.TrimSpace(raw)
+	if cover == "" {
+		return "", nil
+	}
+	if utf8.RuneCountInString(cover) > api.MaxCoverResourceIDLength {
+		return "", fmt.Errorf("%w: cover_resource_id must be at most %d characters", api.ErrInvalid, api.MaxCoverResourceIDLength)
+	}
+	if strings.ContainsAny(cover, " \t\r\n") {
+		return "", fmt.Errorf("%w: cover_resource_id must be an opaque id", api.ErrInvalid)
+	}
+	return cover, nil
+}
+
 func nameFingerprint(name string) string {
 	sum := sha256.Sum256([]byte(name))
 	return hex.EncodeToString(sum[:])
@@ -90,6 +118,14 @@ func (m *Module) CreateProject(ctx context.Context, principal api.Principal, req
 	if err != nil {
 		return api.CreateProjectResult{}, err
 	}
+	description, err := cleanDescription(request.Description)
+	if err != nil {
+		return api.CreateProjectResult{}, err
+	}
+	cover, err := cleanCoverResourceID(request.CoverResourceID)
+	if err != nil {
+		return api.CreateProjectResult{}, err
+	}
 	key := strings.TrimSpace(request.IdempotencyKey)
 	if key == "" || len(key) > api.MaxIdempotencyKeyLength {
 		return api.CreateProjectResult{}, fmt.Errorf("%w: idempotency_key must be 1..%d characters", api.ErrInvalid, api.MaxIdempotencyKeyLength)
@@ -103,8 +139,8 @@ func (m *Module) CreateProject(ctx context.Context, principal api.Principal, req
 	if err != nil {
 		return api.CreateProjectResult{}, err
 	}
-	project := api.Project{ID: id, OwnerUserID: principal.UserID, Name: name, Status: api.StatusActive,
-		Revision: 1, CreatedAt: now, UpdatedAt: now}
+	project := api.Project{ID: id, OwnerUserID: principal.UserID, Name: name, Description: description,
+		CoverResourceID: cover, Status: api.StatusActive, Revision: 1, CreatedAt: now, UpdatedAt: now}
 	saved, replayed, err := m.store.CreateProject(ctx, project, key, nameFingerprint(name), ev)
 	if err != nil {
 		return api.CreateProjectResult{}, err
@@ -150,7 +186,44 @@ func (m *Module) GetProject(ctx context.Context, principal api.Principal, projec
 	if err != nil {
 		return api.ProjectDetail{}, err
 	}
-	return api.ProjectDetail{Project: project, Folders: folders, AssetLinks: links}, nil
+	canvasLinks, err := m.store.ListCanvasLinks(ctx, principal.UserID, id)
+	if err != nil {
+		return api.ProjectDetail{}, err
+	}
+	canvases, err := m.summariesByLinks(ctx, principal.UserID, canvasLinks)
+	if err != nil {
+		return api.ProjectDetail{}, err
+	}
+	return api.ProjectDetail{Project: project, Folders: folders, AssetLinks: links, Canvases: canvases}, nil
+}
+
+// summariesByLinks resolves the bound canvas ids to live summaries through the
+// canvas catalog, preserving link order. Unresolved ids (soft-deleted /
+// unmatched) are dropped at the read boundary and never written back to the
+// link rows.
+func (m *Module) summariesByLinks(ctx context.Context, ownerUserID string, links []api.CanvasLink) ([]api.CanvasSummary, error) {
+	out := []api.CanvasSummary{}
+	if len(links) == 0 {
+		return out, nil
+	}
+	ids := make([]string, 0, len(links))
+	for _, link := range links {
+		ids = append(ids, link.CanvasID)
+	}
+	summaries, err := m.canvases.SummariesByIDs(ctx, ownerUserID, ids)
+	if err != nil {
+		return nil, fmt.Errorf("%w: canvas catalog unavailable: %v", api.ErrUnavailable, err)
+	}
+	byID := make(map[string]api.CanvasSummary, len(summaries))
+	for _, summary := range summaries {
+		byID[summary.ID] = summary
+	}
+	for _, link := range links {
+		if summary, ok := byID[link.CanvasID]; ok {
+			out = append(out, summary)
+		}
+	}
+	return out, nil
 }
 
 // ReadProject is the narrow read edge for other domains: ownership and the
@@ -244,6 +317,10 @@ func (m *Module) DeleteProject(ctx context.Context, principal api.Principal, pro
 	if counts.AssetLinks > 0 {
 		release()
 		return fmt.Errorf("%w: project still has %d asset links; unbind them first", api.ErrInUse, counts.AssetLinks)
+	}
+	if counts.CanvasLinks > 0 {
+		release()
+		return fmt.Errorf("%w: project still has %d canvas links; unbind them first", api.ErrInUse, counts.CanvasLinks)
 	}
 	if counts.PendingReleases > 0 {
 		release()
@@ -590,6 +667,100 @@ func (m *Module) RetryPendingReleases(ctx context.Context, principal api.Princip
 		}
 	}
 	return released, firstErr
+}
+
+// ListCanvasLinks returns the caller's bound canvas summaries, in link order.
+func (m *Module) ListCanvasLinks(ctx context.Context, principal api.Principal, projectID string) ([]api.CanvasSummary, error) {
+	if err := requireUser(principal); err != nil {
+		return nil, err
+	}
+	id, err := cleanID(projectID)
+	if err != nil {
+		return nil, err
+	}
+	links, err := m.store.ListCanvasLinks(ctx, principal.UserID, id)
+	if err != nil {
+		return nil, err
+	}
+	return m.summariesByLinks(ctx, principal.UserID, links)
+}
+
+// LinkCanvas binds one caller-owned canvas to the project. The project must be
+// active; the catalog validates canvas ownership and existence, so a missing or
+// foreign canvas is refused as ErrNotFound. A canvas already bound to another
+// project conflicts.
+func (m *Module) LinkCanvas(ctx context.Context, principal api.Principal, projectID string, request api.LinkCanvasRequest) (api.CanvasLink, error) {
+	if err := requireUser(principal); err != nil {
+		return api.CanvasLink{}, err
+	}
+	id, err := cleanID(projectID)
+	if err != nil {
+		return api.CanvasLink{}, err
+	}
+	canvasID := strings.TrimSpace(request.CanvasID)
+	if canvasID == "" || utf8.RuneCountInString(canvasID) > api.MaxCanvasIDLength {
+		return api.CanvasLink{}, fmt.Errorf("%w: canvas_id is required and must be at most %d characters", api.ErrInvalid, api.MaxCanvasIDLength)
+	}
+	project, err := m.store.Project(ctx, principal.UserID, id)
+	if err != nil {
+		return api.CanvasLink{}, err
+	}
+	if project.Status != api.StatusActive {
+		return api.CanvasLink{}, api.ErrArchived
+	}
+	summaries, err := m.canvases.SummariesByIDs(ctx, principal.UserID, []string{canvasID})
+	if err != nil {
+		return api.CanvasLink{}, fmt.Errorf("%w: canvas catalog unavailable: %v", api.ErrUnavailable, err)
+	}
+	found := false
+	for _, summary := range summaries {
+		if summary.ID == canvasID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return api.CanvasLink{}, api.ErrNotFound
+	}
+	linkID, err := m.newID()
+	if err != nil {
+		return api.CanvasLink{}, fmt.Errorf("%w: mint canvas link id: %v", api.ErrUnavailable, err)
+	}
+	now := m.now().UTC()
+	link := api.CanvasLink{ID: linkID, ProjectID: id, OwnerUserID: principal.UserID, CanvasID: canvasID,
+		CreatedAt: now, UpdatedAt: now}
+	ev, err := m.event(principal.UserID, "canvas.link", api.EventKindMutation, "project_canvas_link", linkID,
+		"linked canvas to project", map[string]string{"canvas_id": canvasID}, now)
+	if err != nil {
+		return api.CanvasLink{}, err
+	}
+	if err := m.store.InsertCanvasLink(ctx, link, ev); err != nil {
+		return api.CanvasLink{}, err
+	}
+	return link, nil
+}
+
+// UnlinkCanvas removes the binding between the project and one canvas. A missing
+// binding or a foreign project is ErrNotFound.
+func (m *Module) UnlinkCanvas(ctx context.Context, principal api.Principal, projectID, canvasID string) (api.CanvasLink, error) {
+	if err := requireUser(principal); err != nil {
+		return api.CanvasLink{}, err
+	}
+	id, err := cleanID(projectID)
+	if err != nil {
+		return api.CanvasLink{}, err
+	}
+	cid, err := cleanID(canvasID)
+	if err != nil {
+		return api.CanvasLink{}, err
+	}
+	now := m.now().UTC()
+	ev, err := m.event(principal.UserID, "canvas.unlink", api.EventKindMutation, "project_canvas_link", cid,
+		"unlinked canvas from project", map[string]string{"canvas_id": cid}, now)
+	if err != nil {
+		return api.CanvasLink{}, err
+	}
+	return m.store.DeleteCanvasLink(ctx, principal.UserID, id, cid, ev)
 }
 
 // History returns the project's append-only history, oldest first within the

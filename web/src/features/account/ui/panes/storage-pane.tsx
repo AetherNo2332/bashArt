@@ -3,8 +3,13 @@ import { useT } from '@/i18n/react'
 import { EmptyState } from '@/shared/ui/empty-state'
 import { Notice } from '@/shared/ui/notice'
 import { Tag, type TagTone } from '@/shared/ui/tag'
-import { formatBytes, formatStorageDateTime } from '../../model/format'
-import { isStorageZeroTime } from '../../model/storage-grant'
+import {
+  formatBytes,
+  formatStorageDateTime,
+  remainingQuotaBytes,
+  usagePercent,
+} from '../../model/format'
+import { isStorageZeroTime, nextExpiresAt, purchasedBytes } from '../../model/storage-grant'
 import type {
   AccountStorageGrantEntry,
   AccountStorageGrantStatus,
@@ -44,12 +49,12 @@ function validityLabel(row: AccountStorageGrantEntry, t: ReturnType<typeof useT>
   })
 }
 
-/** 用量统计格：标签 + 字节投影。 */
-function UsageStat({ label, bytes }: { label: string; bytes: number }) {
+/** 用量统计格：标签 + 投影值（字节 / 日期文本由调用方格式化）。 */
+function UsageStat({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex flex-col gap-1 rounded-md border border-line-subtle bg-control-surface px-3 py-2">
       <span className="text-caption text-muted">{label}</span>
-      <span className="text-heading font-semibold text-fg">{formatBytes(bytes)}</span>
+      <span className="text-heading font-semibold text-fg">{value}</span>
     </div>
   )
 }
@@ -64,6 +69,19 @@ export function StoragePane({ data, ports }: PaneProps) {
   const usage = data.storageUsage
   const grants = data.storageGrants
 
+  const purchased = purchasedBytes(grants)
+  const expiry = nextExpiresAt(grants)
+  const effective = usage?.effectiveBytes ?? 0
+  const used = usage?.usedBytes ?? 0
+  const remaining = usage ? remainingQuotaBytes(usage.effectiveBytes, usage.usedBytes) : 0
+  const percent = usage ? usagePercent(usage.usedBytes, usage.effectiveBytes) : 0
+  const quotaKnown = usage !== null && effective > 0
+  const expiryLabel = expiry
+    ? formatStorageDateTime(expiry)
+    : grants.length > 0
+      ? t('account.storage.validity.permanent')
+      : '—'
+
   return (
     <div className="flex flex-col gap-4">
       <SettingsCard title={t('account.storage.quotaTitle')} description={t('account.storage.quotaDescription')}>
@@ -71,12 +89,47 @@ export function StoragePane({ data, ports }: PaneProps) {
           <Notice radius="lg" tone="info">{t('account.storage.quotaUnavailable')}</Notice>
         ) : (
           <div className="flex flex-col gap-3">
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <UsageStat label={t('account.storage.used')} bytes={usage.usedBytes} />
-              <UsageStat label={t('account.storage.reserved')} bytes={usage.reservedBytes} />
-              <UsageStat label={t('account.storage.effective')} bytes={usage.effectiveBytes} />
-              <UsageStat label={t('account.storage.base')} bytes={usage.baseBytes} />
+            <div className="flex items-center gap-3 rounded-md border border-line-subtle bg-control-surface px-3 py-2">
+              {quotaKnown ? (
+                <div
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={percent}
+                  aria-label={t('account.storage.quotaUsage', {
+                    used: formatBytes(used),
+                    effective: formatBytes(effective),
+                  })}
+                  className="h-1 min-w-32 flex-1 overflow-hidden rounded-full bg-control-surface"
+                >
+                  <div
+                    className={usage.overLimit ? 'h-full rounded-full bg-danger' : 'h-full rounded-full bg-accent'}
+                    style={{ width: `${percent}%` }}
+                  />
+                </div>
+              ) : (
+                <span role="status" className="min-w-32 flex-1 text-caption text-muted">
+                  {t('account.storage.quotaUnknown')}
+                </span>
+              )}
+              <span className="shrink-0 text-caption text-muted">
+                {t('account.storage.quotaUsage', { used: formatBytes(used), effective: formatBytes(effective) })}
+              </span>
+              {quotaKnown ? <Tag tone={usage.graceExpired ? 'danger' : usage.overLimit ? 'warning' : 'success'}>{percent}%</Tag> : null}
             </div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <UsageStat label={t('account.storage.used')} value={formatBytes(used)} />
+              <UsageStat label={t('account.storage.purchased')} value={formatBytes(purchased)} />
+              <UsageStat label={t('account.storage.remaining')} value={formatBytes(remaining)} />
+              <UsageStat label={t('account.storage.nextExpiresAt')} value={expiryLabel} />
+            </div>
+            <p className="text-caption text-muted">
+              {t('account.storage.baseReserved', {
+                base: formatBytes(usage.baseBytes),
+                effective: formatBytes(usage.effectiveBytes),
+                reserved: formatBytes(usage.reservedBytes),
+              })}
+            </p>
             <p className="text-caption text-muted">
               {t('account.storage.dailyUsage', {
                 used: formatBytes(usage.dailyUsedBytes),

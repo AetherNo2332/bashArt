@@ -1,8 +1,10 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -42,29 +44,47 @@ func newStore(t *testing.T, db *sql.DB) *S {
 	return s
 }
 
+// TestStore_ModelByLegacyIDPropagatesMalformedJSON plants a row whose
+// legacy_model_ids_json column holds invalid JSON directly (bypassing the typed
+// write path), proving the read path fails closed instead of silently dropping it.
+func TestStore_ModelByLegacyIDPropagatesMalformedJSON(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLite(t)
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	s := newStore(t, db)
+	if _, err := db.ExecContext(ctx, `INSERT INTO logical_models
+		(id, code, name, capability, enabled, legacy_model_ids_json, created_at, updated_at)
+		VALUES ('m-bad','a-bad','Bad','video',1,?, ?, ?)`, `["legacy-bad",`, ts(now), ts(now)); err != nil {
+		t.Fatalf("plant bad row: %v", err)
+	}
+	if _, err := s.ModelByLegacyID(ctx, "legacy-bad"); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("malformed legacy JSON = %v, want ErrInvalid", err)
+	}
+}
+
 func TestStore_RevisionPublishRouteJoinAndGroup(t *testing.T) {
 	ctx := context.Background()
 	db := openSQLite(t)
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	s := newStore(t, db)
 	model, err := s.SaveModel(ctx, api.LogicalModel{ID: "m1", Code: "video-x", Name: "Video X", Capability: "video",
-		Enabled: true, LegacyModelIDsJSON: `["legacy-video"]`, CreatedAt: now, UpdatedAt: now})
+		Enabled: true, LegacyModelIDs: []string{"legacy-video"}, CreatedAt: now, UpdatedAt: now})
 	if err != nil {
 		t.Fatalf("save model: %v", err)
 	}
 	if model.ID != "m1" || model.CreatedAt.IsZero() {
 		t.Fatalf("model = %+v", model)
 	}
-	rev1, err := s.PublishRevision(ctx, "m1", `{"capability":"video","operations":["text_to_video"]}`, `{}`, "admin", now)
+	rev1, err := s.PublishRevision(ctx, "m1", json.RawMessage(`{"capability":"video","operations":["text_to_video"]}`), json.RawMessage(`{}`), "admin", now)
 	if err != nil {
 		t.Fatalf("publish 1: %v", err)
 	}
-	rev2, err := s.PublishRevision(ctx, "m1", `{"capability":"video","operations":["reference_to_video"]}`, `{}`, "admin", now.Add(time.Second))
+	rev2, err := s.PublishRevision(ctx, "m1", json.RawMessage(`{"capability":"video","operations":["reference_to_video"]}`), json.RawMessage(`{}`), "admin", now.Add(time.Second))
 	if err != nil || rev2.Version != 2 || rev1.ID == rev2.ID {
 		t.Fatalf("publish 2 = %+v err=%v", rev2, err)
 	}
 	old, _ := s.Revision(ctx, rev1.ID)
-	if old.CapabilitySpecJSON != rev1.CapabilitySpecJSON {
+	if !bytes.Equal(old.CapabilitySpec, rev1.CapabilitySpec) {
 		t.Fatalf("old revision was rewritten: %+v", old)
 	}
 	active, _ := s.Model(ctx, "m1")
@@ -90,7 +110,7 @@ func TestStore_RevisionPublishRouteJoinAndGroup(t *testing.T) {
 		t.Fatalf("raw candidates = %+v err=%v", cands, err)
 	}
 	group, err := s.SaveGroup(ctx, api.UserGroup{ID: "g1", Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
-		PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: false, ModelOverridesJSON: "[]", CreatedAt: now, UpdatedAt: now})
+		PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: false, ModelOverrides: []api.GroupOverride{}, CreatedAt: now, UpdatedAt: now})
 	if err != nil {
 		t.Fatalf("save group: %v", err)
 	}
@@ -114,7 +134,7 @@ func TestStore_PartialUniqueIndexesAndAttemptReplay(t *testing.T) {
 	db := openSQLite(t)
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	s := newStore(t, db)
-	model := api.LogicalModel{ID: "m1", Code: "same", Name: "M", Capability: "image", Enabled: true, LegacyModelIDsJSON: "[]", CreatedAt: now, UpdatedAt: now}
+	model := api.LogicalModel{ID: "m1", Code: "same", Name: "M", Capability: "image", Enabled: true, LegacyModelIDs: []string{}, CreatedAt: now, UpdatedAt: now}
 	if _, err := s.SaveModel(ctx, model); err != nil {
 		t.Fatal(err)
 	}
@@ -128,8 +148,8 @@ func TestStore_PartialUniqueIndexesAndAttemptReplay(t *testing.T) {
 	if _, err := s.SaveModel(ctx, model); err != nil {
 		t.Fatalf("recreate archived code: %v", err)
 	}
-	rev, _ := s.PublishRevision(ctx, "m2", `{}`, `{}`, "admin", now)
-	sku := api.PriceSKU{ID: "s1", LogicalModelRevisionID: rev.ID, Code: "base", Name: "Base", SelectorJSON: "{}", CreatedAt: now, UpdatedAt: now}
+	rev, _ := s.PublishRevision(ctx, "m2", json.RawMessage(`{}`), json.RawMessage(`{}`), "admin", now)
+	sku := api.PriceSKU{ID: "s1", LogicalModelRevisionID: rev.ID, Code: "base", Name: "Base", Selector: json.RawMessage(`{}`), CreatedAt: now, UpdatedAt: now}
 	saved, err := s.SavePriceSKU(ctx, sku)
 	if err != nil {
 		t.Fatal(err)
@@ -182,11 +202,11 @@ func TestStore_PublishRevisionRollsBackOnUpdateFailure(t *testing.T) {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	s := newStore(t, db)
 	model := api.LogicalModel{ID: "m1", Code: "video-x", Name: "Video X", Capability: "video",
-		Enabled: true, LegacyModelIDsJSON: "[]", CreatedAt: now, UpdatedAt: now}
+		Enabled: true, LegacyModelIDs: []string{}, CreatedAt: now, UpdatedAt: now}
 	if _, err := s.SaveModel(ctx, model); err != nil {
 		t.Fatal(err)
 	}
-	rev, err := s.PublishRevision(ctx, "m1", `{}`, `{}`, "admin", now)
+	rev, err := s.PublishRevision(ctx, "m1", json.RawMessage(`{}`), json.RawMessage(`{}`), "admin", now)
 	if err != nil {
 		t.Fatalf("seed publish: %v", err)
 	}
@@ -194,7 +214,7 @@ func TestStore_PublishRevisionRollsBackOnUpdateFailure(t *testing.T) {
 		BEGIN SELECT RAISE(ABORT, 'injected update failure'); END`); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
-	if _, err := s.PublishRevision(ctx, "m1", `{}`, `{}`, "admin", now.Add(time.Second)); err == nil {
+	if _, err := s.PublishRevision(ctx, "m1", json.RawMessage(`{}`), json.RawMessage(`{}`), "admin", now.Add(time.Second)); err == nil {
 		t.Fatal("publish succeeded despite injected update failure")
 	}
 	active, err := s.Model(ctx, "m1")
@@ -219,7 +239,7 @@ func TestStore_PublishRevisionRollsBackOnUpdateFailure(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("revision rows = %d after rollback, want 1", count)
 	}
-	if _, err := s.PublishRevision(ctx, "missing", `{}`, `{}`, "admin", now); !errors.Is(err, api.ErrNotFound) {
+	if _, err := s.PublishRevision(ctx, "missing", json.RawMessage(`{}`), json.RawMessage(`{}`), "admin", now); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("missing model publish = %v, want ErrNotFound", err)
 	}
 }
@@ -230,7 +250,7 @@ func TestStore_GroupTransactionsRollBackOnFailure(t *testing.T) {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	s := newStore(t, db)
 	group, err := s.SaveGroup(ctx, api.UserGroup{ID: "g1", Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
-		PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, ModelOverridesJSON: "[]", CreatedAt: now, UpdatedAt: now})
+		PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, ModelOverrides: []api.GroupOverride{}, CreatedAt: now, UpdatedAt: now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,5 +283,85 @@ func TestStore_GroupTransactionsRollBackOnFailure(t *testing.T) {
 	}
 	if len(remaining) != 1 || remaining[0] != "ch1" {
 		t.Fatalf("grants after rolled-back delete = %v, want [ch1]", remaining)
+	}
+}
+
+func TestStore_RevisionsByIDsBatchRead(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLite(t)
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	s := newStore(t, db)
+	model := api.LogicalModel{ID: "m1", Code: "video-x", Name: "Video X", Capability: "video",
+		Enabled: true, LegacyModelIDs: []string{}, CreatedAt: now, UpdatedAt: now}
+	if _, err := s.SaveModel(ctx, model); err != nil {
+		t.Fatal(err)
+	}
+	rev1, err := s.PublishRevision(ctx, "m1", json.RawMessage(`{"capability":"video"}`), json.RawMessage(`{}`), "admin", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev2, err := s.PublishRevision(ctx, "m1", json.RawMessage(`{"capability":"video","operations":["reference_to_video"]}`), json.RawMessage(`{}`), "admin", now.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	byIDs, err := s.RevisionsByIDs(ctx, []string{rev1.ID, rev2.ID, "ghost"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byIDs) != 2 {
+		t.Fatalf("batch revisions = %d, want 2: %+v", len(byIDs), byIDs)
+	}
+	if !bytes.Equal(byIDs[rev1.ID].CapabilitySpec, rev1.CapabilitySpec) || byIDs[rev2.ID].Version != 2 {
+		t.Fatalf("batch revisions = %+v", byIDs)
+	}
+	if _, ok := byIDs["ghost"]; ok {
+		t.Fatal("missing id must stay absent from the batch map")
+	}
+	empty, err := s.RevisionsByIDs(ctx, nil)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty batch = %+v err=%v", empty, err)
+	}
+}
+
+func TestStore_ModelsByIDsBatchRead(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLite(t)
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	s := newStore(t, db)
+	first := api.LogicalModel{ID: "m1", Code: "video-x", Name: "Video X", Capability: "video",
+		Enabled: true, LegacyModelIDs: []string{}, CreatedAt: now, UpdatedAt: now}
+	second := api.LogicalModel{ID: "m2", Code: "image-y", Name: "Image Y", Capability: "image",
+		Enabled: true, LegacyModelIDs: []string{}, CreatedAt: now, UpdatedAt: now}
+	if _, err := s.SaveModel(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveModel(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ArchiveModel(ctx, "m2", now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	byIDs, err := s.ModelsByIDs(ctx, []string{"m1", "m2", "ghost"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byIDs) != 2 {
+		t.Fatalf("batch models = %d, want 2: %+v", len(byIDs), byIDs)
+	}
+	seen := map[string]bool{}
+	for _, model := range byIDs {
+		seen[model.ID] = true
+		if model.ID == "m2" && model.Name != "Image Y" {
+			t.Fatalf("archived row projection lost name: %+v", model)
+		}
+	}
+	if !seen["m1"] || !seen["m2"] || seen["ghost"] {
+		t.Fatalf("batch ids = %v, want m1+m2 only", seen)
+	}
+	empty, err := s.ModelsByIDs(ctx, nil)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty batch = %+v err=%v", empty, err)
 	}
 }

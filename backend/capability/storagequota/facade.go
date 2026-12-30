@@ -10,14 +10,14 @@ type QuotaReader = api.QuotaReader
 type GrantReader = api.GrantReader
 type GrantAdmin = api.GrantAdmin
 type ReservationBooker = api.ReservationBooker
-type PolicyAdmin = api.PolicyAdmin
+type StorageQuotaPolicyAdmin = api.StorageQuotaPolicyAdmin
 
 type QuotaStatus = api.QuotaStatus
-type Grant = api.Grant
+type StorageGrant = api.StorageGrant
 type IssueGrantRequest = api.IssueGrantRequest
 type AdminStorageOverview = api.AdminStorageOverview
 type Reservation = api.Reservation
-type ReserveRequest = api.ReserveRequest
+type UploadReserveRequest = api.UploadReserveRequest
 type StorageQuotaPolicy = api.StorageQuotaPolicy
 type PlanCapacity = api.PlanCapacity
 type UserCapacityOverride = api.UserCapacityOverride

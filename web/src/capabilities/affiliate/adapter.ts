@@ -13,8 +13,13 @@ import type {
   AffiliateAdminPromoterWire,
   AffiliateBindRequest,
   AffiliateBindResult,
+  AffiliateBonusPolicySaveRequest,
+  AffiliateBonusPolicySnapshotWire,
+  AffiliateBonusStatus,
+  AffiliateCheckinGrant,
   AffiliateCommissionPage,
   AffiliateCommissionQuery,
+  AffiliateEligibilityView,
   AffiliateError,
   AffiliateErrorCode,
   AffiliateReferralInviteePage,
@@ -23,9 +28,12 @@ import type {
   AffiliateSettings,
 } from './contracts'
 import type {
+  AffiliateAdminPolicyPort,
   AffiliateAdminPort,
   AffiliateAdminPromoterPort,
   AffiliateBindPort,
+  AffiliateBonusPort,
+  AffiliateEligibilityPort,
   AffiliateOverviewReaderPort,
   AffiliateSettingsPort,
 } from './ports'
@@ -36,13 +44,16 @@ export interface AffiliateAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合绑定 / 策略 / 后台佣金 / 后台推广者 / 用户推广读轴；app 可按需取任一轴注入。 */
+/** 适配器聚合绑定 / 策略 / 后台佣金 / 后台推广者 / 用户推广读 / 奖励签到 / 资格判定轴；app 可按需取任一轴注入。 */
 export interface AffiliateAdapter
   extends AffiliateBindPort,
     AffiliateSettingsPort,
     AffiliateAdminPort,
     AffiliateAdminPromoterPort,
-    AffiliateOverviewReaderPort {}
+    AffiliateAdminPolicyPort,
+    AffiliateOverviewReaderPort,
+    AffiliateBonusPort,
+    AffiliateEligibilityPort {}
 
 /** 读取失败响应体的 `{code,message}`；非 JSON 时退化为空 code。 */
 function readErrorBody(status: number, text: string): { code: string; message: string } {
@@ -158,6 +169,20 @@ export function createAffiliateAdapter(deps: AffiliateAdapterDeps): AffiliateAda
     )
   }
 
+  async function putJson<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+    return requestJson<T>(
+      joinUrl(baseUrl, path),
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(body),
+        signal,
+      },
+      fetchImpl,
+    )
+  }
+
   function paged(query: { page?: number; page_size?: number }): string {
     const params = new URLSearchParams()
     if (query.page !== undefined) params.set('page', String(query.page))
@@ -176,11 +201,19 @@ export function createAffiliateAdapter(deps: AffiliateAdapterDeps): AffiliateAda
         `/affiliate/admin/promoters/${encodeURIComponent(userId)}`,
         signal,
       ),
+    getBonusPolicy: (signal) => getJson<AffiliateBonusPolicySnapshotWire>('/affiliate/admin/policy', signal),
+    saveBonusPolicy: (req, signal) =>
+      putJson<AffiliateBonusPolicySnapshotWire>('/affiliate/admin/policy', req, signal),
+    resetBonusPolicy: (expectedRevision, signal) =>
+      postJson<AffiliateBonusPolicySnapshotWire>('/affiliate/admin/policy/reset', { expected_revision: expectedRevision }, signal),
     overview: (signal) => getJson<AffiliateReferralOverview>('/affiliate/overview', signal),
     invitees: (query: AffiliateReferralInviteeQuery = {}, signal) =>
       getJson<AffiliateReferralInviteePage>(`/affiliate/invitees${paged(query)}`, signal),
     ownCommissions: (query: AffiliateCommissionQuery = {}, signal) =>
       getJson<AffiliateCommissionPage>(`/affiliate/commissions${paged(query)}`, signal),
+    bonusStatus: (signal) => getJson<AffiliateBonusStatus>('/affiliate/bonus', signal),
+    checkin: (signal) => postJson<AffiliateCheckinGrant>('/affiliate/checkin', {}, signal),
+    eligibility: (signal) => getJson<AffiliateEligibilityView>('/affiliate/eligibility', signal),
   }
 
   const run = <T>(fn: () => Promise<T>): Promise<T> =>
@@ -193,8 +226,14 @@ export function createAffiliateAdapter(deps: AffiliateAdapterDeps): AffiliateAda
     settings: (signal) => run(() => adapter.settings(signal)),
     commissions: (query, signal) => run(() => adapter.commissions(query, signal)),
     adminPromoter: (userId, signal) => run(() => adapter.adminPromoter(userId, signal)),
+    getBonusPolicy: (signal) => run(() => adapter.getBonusPolicy(signal)),
+    saveBonusPolicy: (req, signal) => run(() => adapter.saveBonusPolicy(req, signal)),
+    resetBonusPolicy: (expectedRevision, signal) => run(() => adapter.resetBonusPolicy(expectedRevision, signal)),
     overview: (signal) => run(() => adapter.overview(signal)),
     invitees: (query, signal) => run(() => adapter.invitees(query, signal)),
     ownCommissions: (query, signal) => run(() => adapter.ownCommissions(query, signal)),
+    bonusStatus: (signal) => run(() => adapter.bonusStatus(signal)),
+    checkin: (signal) => run(() => adapter.checkin(signal)),
+    eligibility: (signal) => run(() => adapter.eligibility(signal)),
   }
 }

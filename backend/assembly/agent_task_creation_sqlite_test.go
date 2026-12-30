@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"math/big"
 	"path/filepath"
 	"testing"
 	"time"
@@ -69,7 +68,7 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 			DB: db, SQLDialect: "sqlite", KV: newMemKV(), Now: clock.Now, NewID: slice2ASeqIDs(),
 			Assets: assembly.AssetsDeps{Objects: objects, Local: objects, SealKey: bytes.Repeat([]byte("s"), 32)},
 			Identity: assembly.IdentityDeps{
-				Providers: []identityapi.Provider{{
+				Providers: []identityapi.OAuthProvider{{
 					Name: "test-oidc", AuthorizeURL: "https://id.example.com/authorize",
 					TokenURL: "https://id.example.com/token", UserInfoURL: "https://id.example.com/userinfo",
 					RedirectURL: "https://app.example.com/callback", ClientID: "cid", ClientSecret: "csecret", Scopes: "openid",
@@ -101,12 +100,12 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 		t.Fatalf("task principal: %v", err)
 	}
 	principal := e2eTaskPrincipal(t, &identityPrincipal)
-	if _, err := graph.Slice1.Billing.AdminGrant(ctx, userID, userID, *big.NewInt(1_000_000), "agent step test"); err != nil {
+	if _, err := graph.Slice1.Billing.AdminGrant(ctx, userID, userID, 1_000_000, "agent step test"); err != nil {
 		t.Fatalf("grant credits: %v", err)
 	}
 	channel, err := graph.ChannelAdmin.CreateChannel(ctx, userID, channeladminapi.ChannelWrite{
 		Name: "Agent Text Upstream", BaseURL: "https://agent.example.invalid", APIKey: "test-key", Enabled: true,
-		ModelsJSON: "[]", RetiredModelsJSON: "[]",
+		Models: []string{}, RetiredModels: []string{},
 	})
 	if err != nil {
 		t.Fatalf("create channel: %v", err)
@@ -114,11 +113,11 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 	groups := graph.LogicalModel
 	if _, err := groups.Create(ctx, userID, logicalmodelapi.UserGroup{
 		Code: "default", Name: "Default", RatioBasisPoints: 10000, PointsPerUSD: 7000000,
-		PointsPerCNY: 1000000, AllChannels: true, ModelOverridesJSON: "[]",
+		PointsPerCNY: 1000000, AllChannels: true, ModelOverrides: []logicalmodelapi.GroupOverride{},
 	}); err != nil {
 		t.Fatalf("create default group: %v", err)
 	}
-	textChannelModel, err := graph.ChannelAdmin.SaveChannelModel(ctx, userID, channeladminapi.ChannelModel{
+	textChannelModel, err := graph.ChannelAdmin.SaveChannelModel(ctx, userID, channeladminapi.ChannelModelWrite{
 		ChannelID: channel.ID, ModelKey: "mock-text", ProviderModelKey: "mock-text", Capability: "text",
 		Protocol: "text.openai", Enabled: true, PriceConfigured: true,
 	})
@@ -130,18 +129,18 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 	})
 	textModel, err := graph.LogicalModel.CreateModel(ctx, userID, logicalmodelapi.LogicalModel{
 		Code: "text-logical", Name: "Text Logical", Capability: "text", Enabled: true,
-		BillingMode: "token", CacheWritePriceMicrocredits: 7,
+		BillingMode: "token", CacheWriteTokenPriceMicrocredits: 7,
 	})
 	if err != nil {
 		t.Fatalf("create text logical model: %v", err)
 	}
-	revision, err := graph.LogicalModel.PublishRevision(ctx, userID, textModel.ID, string(textSpec), "{}")
+	revision, err := graph.LogicalModel.PublishRevision(ctx, userID, textModel.ID, json.RawMessage(textSpec), json.RawMessage("{}"))
 	if err != nil {
 		t.Fatalf("publish text revision: %v", err)
 	}
 	if _, err := graph.LogicalModel.SavePriceSKU(ctx, userID, logicalmodelapi.PriceSKU{
 		LogicalModelRevisionID: revision.ID, Code: "text-default", Name: "default",
-		SelectorKey: "{}", SelectorJSON: "{}", BillingMode: "token", Enabled: true,
+		SelectorKey: "{}", Selector: json.RawMessage("{}"), BillingMode: "token", Enabled: true,
 		InputTokenPriceMicrocredits: 10, OutputTokenPriceMicrocredits: 30, CachedTokenPriceMicrocredits: 3,
 	}); err != nil {
 		t.Fatalf("save text price sku: %v", err)
@@ -213,7 +212,7 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 			MaxOutputTokens int64 `json:"max_output_tokens"`
 		} `json:"request"`
 	}
-	if err := json.Unmarshal([]byte(claim.Task.InputJSON), &frozen); err != nil {
+	if err := json.Unmarshal(claim.Task.InputJSON, &frozen); err != nil {
 		t.Fatalf("frozen input json: %v (%s)", err, claim.Task.InputJSON)
 	}
 	if frozen.RunID != "run-1" || frozen.StepID != "step-1" || frozen.Request.System != "be helpful" ||
@@ -233,8 +232,8 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read settled order: %v", err)
 	}
-	if stepOrder.Status != "settled" || stepOrder.ActualMicrocredits.Int64() != 2330 {
-		t.Fatalf("settled order = status %q actual %s, want settled/2330", stepOrder.Status, stepOrder.ActualMicrocredits.String())
+	if stepOrder.Status != "settled" || stepOrder.ActualMicrocredits != 2330 {
+		t.Fatalf("settled order = status %q actual %d, want settled/2330", stepOrder.Status, stepOrder.ActualMicrocredits)
 	}
 	stepSnapshot, err := graph.Task.Snapshot(ctx, principal, stepHandle.TaskID)
 	if err != nil || stepSnapshot.Execution.Status != "succeeded" {
@@ -254,7 +253,7 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 	runHandle, err := graph.Task.SubmitControlLease(ctx, principal, taskapi.Submission{
 		Target: taskapi.Target{Kind: "agent", ID: userID}, ConsumerKind: "agent",
 		BusinessRef: "run-2", IdempotencyKey: "agent.run:run-2",
-		Intent: taskapi.Intent{Capability: "agent.run", Operation: "run"},
+		Intent: taskapi.Intent{Capability: "agent.run", Operation: "run", Options: map[string]any{"scope": map[string]any{"type": "home", "id": "self"}}},
 	})
 	if err != nil {
 		t.Fatalf("submit control lease: %v", err)
@@ -284,9 +283,20 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 		t.Fatalf("control lease delivery delivered=%d err=%v sink.calls=%d", delivered, err, sink.calls)
 	}
 	runSnapshot, err := graph.Task.Snapshot(ctx, principal, runHandle.TaskID)
-	if err != nil || runSnapshot.Execution.Status != "succeeded" || !runSnapshot.Execution.Unbilled ||
-		runSnapshot.Billing.OrderID != "" {
-		t.Fatalf("control lease snapshot = %+v err=%v", runSnapshot, err)
+	var frozenControlInput struct {
+		RunID   string `json:"run_id"`
+		Options struct {
+			Scope struct {
+				Type string `json:"type"`
+				ID   string `json:"id"`
+			} `json:"scope"`
+		} `json:"options"`
+	}
+	inputErr := json.Unmarshal(runSnapshot.Input, &frozenControlInput)
+	if err != nil || inputErr != nil || runSnapshot.Execution.Status != "succeeded" || !runSnapshot.Execution.Unbilled ||
+		runSnapshot.Billing.OrderID != "" || frozenControlInput.RunID != "run-2" ||
+		frozenControlInput.Options.Scope.Type != "home" || frozenControlInput.Options.Scope.ID != "self" {
+		t.Fatalf("control lease snapshot = %+v inputErr=%v err=%v", runSnapshot, inputErr, err)
 	}
 	// The paid path must refuse an unbilled plan and the control path must
 	// refuse a priced plan: zero price never masquerades as a reservation.

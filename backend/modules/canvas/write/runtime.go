@@ -9,14 +9,11 @@ package write
 //     CAS 不一致时不拒绝整条命令：该指针写入被跳过并回报 ConflictPointerCAS，同命令里的
 //     outputs 追加仍照常生效（"追加永远允许；改指向要带 BaseVersion，不一致只追加、不改指向"）。
 //
+// outputs[] 写入同样携带合并所依据的既有行版本作为基线（回写侧填 BaseVersion）；基线过期
+// （行版本 > BaseVersion）不阻止追加，按通用 superseded 规则在回执里记一条事后通知。
+//
 // **追加语义**（合并 + 去重 + 产出 ID 铸造）：AppendOutputs 与 OutputID 是这条轴的
 // 唯一实现，调用方（writeback）只负责把任务终态折算成一批新产出再交给它们。
-//
-// 已知缺口（债务登记，本批不做 B2）：上面的 CAS 只覆盖**指针** currentOutputId；
-// outputs[] 的写入是 LWW 整体覆盖——写核对 outputs 只校验形状、不校验基线。两个并发
-// task 终态回写同一节点时，后写者按自己的快照整体覆盖 outputs[]，静默丢掉先写者的
-// 产出（连 superseded 通知都不发）。修法要给契约面新增"追加"语义（api/dto.go +
-// 前端生成物），属独立批次，由域负责人裁决。
 //
 // 这里不 import 任何兄弟业务子包：节点类型声明、字段路径与 outputs schema 都来自 node。
 
@@ -54,7 +51,8 @@ func stringValue(raw json.RawMessage) (string, bool) {
 
 // checkOutputsValue 校验要写入的 outputs[] 值。
 //
-// 它只校验**形状**，不校验基线：outputs 的写入是 LWW 整体覆盖（缺口见文件头）。
+// 它只校验**形状**；基线过期判定走组装段的通用 superseded 规则（BaseVersion > 0 且
+// 行版本 > BaseVersion），不在此重复。
 func checkOutputsValue(raw json.RawMessage) error {
 	if _, err := node.ParseOutputs(raw); err != nil {
 		return invalid("%s", err.Error()).WithSubcode(api.SubcodeInvalidReference)

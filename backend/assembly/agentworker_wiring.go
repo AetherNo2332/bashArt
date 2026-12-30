@@ -61,11 +61,11 @@ func AgentWorkerWiringConfigFromEnv(lookup func(string) string) (AgentWorkerWiri
 		DelegationTTL:       agentgateway.DefaultDelegationTTL,
 		ApprovalTTL:         agentgateway.DefaultApprovalTTL,
 		MaxSteps:            12,
-		MaxTokensPerStep:    4096,
+		MaxTokensPerStep:    16_384,
 		MaxCostMicrocredits: 50000,
 		ContextWindow:       131072,
-		DefinitionID:        "platform.agent",
-		DefinitionVersion:   1,
+		DefinitionID:        agentWorkerDefaultDefinitionID,
+		DefinitionVersion:   agentWorkerDefaultDefinitionVersion,
 		Now:                 time.Now,
 	}
 	var err error
@@ -260,7 +260,7 @@ func AttachAgentWorker(p *Platform, deps PlatformDeps, cfg AgentWorkerWiringConf
 // and the live owner/target binding on every tool invocation. It never trusts
 // the Node-supplied control triple on its own.
 func newAgentWorkerVerifyControl(p *Platform) AgentWorkerVerifyControl {
-	return func(ctx context.Context, ownerUserID, runID string, control AgentWorkerControlRef) error {
+	return func(ctx context.Context, ownerUserID, runID string, scope agentWorkerScopeRef, control AgentWorkerControlRef) error {
 		if strings.TrimSpace(ownerUserID) == "" || strings.TrimSpace(runID) == "" ||
 			!agentWorkerExecutionValidID(control.WorkerID) || !agentWorkerExecutionValidID(control.LeaseID) || control.Fence <= 0 {
 			return agentWorkerExecutionLeaseLostError("control lease is no longer valid")
@@ -289,7 +289,7 @@ func newAgentWorkerVerifyControl(p *Platform) AgentWorkerVerifyControl {
 		if err != nil {
 			return agentWorkerExecutionLeaseError(err)
 		}
-		if !agentWorkerExecutionControlSnapshotValid(snapshot, ownerUserID, runID) {
+		if !agentWorkerExecutionControlSnapshotValid(snapshot, ownerUserID, runID) || !agentWorkerControlScopeMatchesInput(snapshot.Input, snapshot.BusinessRef, scope) {
 			return agentWorkerExecutionLeaseLostError("control lease is no longer valid")
 		}
 		if err := p.Workbench.Slice1.Identity.Authorize(ctx, principal, identityapi.AccessRequest{

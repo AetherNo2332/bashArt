@@ -208,7 +208,7 @@ func completionOf(snapshot api.TaskSnapshot) api.Completion {
 		OwnerUserID: snapshot.UserID, BusinessRef: snapshot.BusinessRef,
 	}
 	if len(snapshot.Result) > 0 {
-		completion.ResultJSON = string(snapshot.Result)
+		completion.ResultJSON = snapshot.Result
 	}
 	return completion
 }

@@ -43,6 +43,7 @@ func (f *fakeUserOSS) TestUserOSS(_ context.Context, _ string) (api.UserOSSTestR
 func TestUserOSS_GETReturnsMaskedConfigWithoutSecret(t *testing.T) {
 	fake := &fakeUserOSS{
 		view: api.UserOSSSettingsView{
+			AllowUserS3: true,
 			Config: &api.UserOSSConfig{
 				Provider:             api.UserOSSProviderAliyun,
 				Enabled:              true,
@@ -55,6 +56,8 @@ func TestUserOSS_GETReturnsMaskedConfigWithoutSecret(t *testing.T) {
 				LocationID:           "loc-1",
 				Version:              2,
 				CreatedAt:            time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC),
+				TestedAt:             time.Date(2026, 12, 26, 8, 30, 0, 0, time.UTC),
+				TestedDigest:         "abc123",
 			},
 			History: []api.UserOSSVersionMeta{
 				{Version: 2, Provider: api.UserOSSProviderAliyun, Enabled: true, LocationID: "loc-1"},
@@ -85,8 +88,17 @@ func TestUserOSS_GETReturnsMaskedConfigWithoutSecret(t *testing.T) {
 		!body.Settings.Config.CredentialConfigured || body.Settings.Config.Version != 2 {
 		t.Fatalf("config = %+v", body.Settings.Config)
 	}
+	if body.Settings.Config.TestedDigest != "abc123" || body.Settings.Config.TestedAt.IsZero() {
+		t.Fatalf("tested facts = %+v", body.Settings.Config)
+	}
 	if len(body.Settings.History) != 2 {
 		t.Fatalf("history = %+v", body.Settings.History)
+	}
+	if !body.Settings.AllowUserS3 {
+		t.Fatalf("allow_user_s3 = false, want true: %+v", body.Settings)
+	}
+	if !strings.Contains(rec.Body.String(), `"allow_user_s3":true`) {
+		t.Fatalf("wire field allow_user_s3 missing: %s", rec.Body.String())
 	}
 	// The secret access key never leaves the capability: the response carries no
 	// plaintext secret field.
@@ -112,7 +124,7 @@ func TestUserOSS_PUTPreservesBlankCredentials(t *testing.T) {
 	handler := newLibraryHandler(t, services)
 
 	// A blank credential pair means "keep the previously sealed credential".
-	body := `{"Provider":"aliyun","Enabled":true,"Bucket":"new-bucket","Endpoint":"https://oss.example.com","Region":"","PathPrefix":"","PublicBaseURL":"","CDNBaseURL":"","S3Preset":"","PathStyle":false,"AccessKeyID":"","SecretAccessKey":"","SessionToken":""}`
+	body := `{"provider":"aliyun","enabled":true,"bucket":"new-bucket","endpoint":"https://oss.example.com","region":"","path_prefix":"","public_base_url":"","cdn_base_url":"","s3_preset":"","path_style":false,"access_key_id":"","secret_access_key":"","session_token":""}`
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, libraryRequest(http.MethodPut, "/assets/settings/oss", body))
 	if rec.Code != http.StatusOK {
@@ -140,7 +152,7 @@ func TestUserOSS_PUTPreservesBlankCredentials(t *testing.T) {
 
 func TestUserOSS_POSTRunsSavedConfigProbe(t *testing.T) {
 	fake := &fakeUserOSS{
-		testOut: api.UserOSSTestResult{OK: true, Reason: api.StorageProbeOK, Message: "connected"},
+		testOut: api.UserOSSTestResult{OK: true, Reason: api.StorageProbeOK, Message: "connected", Digest: "abc123", TestedAt: time.Date(2026, 12, 26, 8, 30, 0, 0, time.UTC)},
 	}
 	services := &libraryServices{fakeAdminServices: &fakeAdminServices{}}
 	services.ossUserOSS = fake
@@ -162,6 +174,9 @@ func TestUserOSS_POSTRunsSavedConfigProbe(t *testing.T) {
 	}
 	if !out.Probe.OK || out.Probe.Reason != api.StorageProbeOK {
 		t.Fatalf("probe = %+v", out.Probe)
+	}
+	if out.Probe.Digest != "abc123" || out.Probe.TestedAt.IsZero() {
+		t.Fatalf("probe digest/at = %+v", out.Probe)
 	}
 }
 

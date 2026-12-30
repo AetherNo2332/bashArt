@@ -25,9 +25,10 @@ func TestAgentWorkerScopeSkills_ProfileAndFileReadAcrossBusinessScopes(t *testin
 		snap: skillsapi.ResolvedSkillsSnapshot{
 			Scope: skillsapi.DefaultScopeDrama,
 			Items: []skillsapi.ResolvedSkill{{
-				SkillID: "sk-drama", Name: "Drama Guide", VersionLabel: "v1", VersionID: "ver-drama",
-				Files: []string{"SKILL.md", "refs/shots.md"}, Source: skillsapi.ResolvedSourceDefault,
-				Instructions: "Use the drama shot guide.",
+				SkillID: "sk-drama", Name: "Drama Guide", Summary: "Use the drama shot guide.", VersionLabel: "v1", VersionID: "ver-drama",
+				EntryPath: "SKILL.md",
+				Files:     []string{"SKILL.md", "refs/shots.md"}, Source: skillsapi.ResolvedSourceDefault,
+				Instructions: "Full body must not be projected.",
 			}},
 		},
 		files: skillsapi.SaveSkillFilesResult{
@@ -75,6 +76,8 @@ func TestAgentWorkerScopeSkills_ProfileAndFileReadAcrossBusinessScopes(t *testin
 				Skills []struct {
 					ID        string   `json:"id"`
 					VersionID string   `json:"version_id"`
+					Summary   string   `json:"summary"`
+					EntryPath string   `json:"entry_path"`
 					Files     []string `json:"files"`
 					Source    string   `json:"source"`
 				} `json:"skills"`
@@ -99,9 +102,9 @@ func TestAgentWorkerScopeSkills_ProfileAndFileReadAcrossBusinessScopes(t *testin
 					t.Fatalf("tool %s scopes %v omit requested scope %q", tool.Name, tool.Scopes, tc.scopeType)
 				}
 			}
-			wantTools := []string{skillsagent.ToolFileRead}
+			wantTools := []string{skillsagent.ToolFileList, skillsagent.ToolFileRead}
 			if tc.wantDrama {
-				wantTools = append(append([]string{}, dramaTools...), skillsagent.ToolFileRead)
+				wantTools = append(append([]string{}, dramaTools...), skillsagent.ToolFileList, skillsagent.ToolFileRead)
 			}
 			if !reflect.DeepEqual(toolNames, wantTools) {
 				t.Fatalf("profile tools = %v, want %v", toolNames, wantTools)
@@ -111,6 +114,7 @@ func TestAgentWorkerScopeSkills_ProfileAndFileReadAcrossBusinessScopes(t *testin
 			}
 			got := wire.Skills[0]
 			if got.ID != "sk-drama" || got.VersionID != "ver-drama" || got.Source != "default" ||
+				got.Summary != "Use the drama shot guide." || got.EntryPath != "SKILL.md" ||
 				!reflect.DeepEqual(got.Files, []string{"SKILL.md", "refs/shots.md"}) {
 				t.Fatalf("profile skill view = %+v", got)
 			}

@@ -59,7 +59,7 @@ func newPlatformTestGraph(t *testing.T) *platformTestGraph {
 			DB: db, SQLDialect: "sqlite", KV: newMemKV(), Now: clock.Now, NewID: slice2ASeqIDs(),
 			Assets: assembly.AssetsDeps{Objects: objects, Local: objects, SealKey: bytes.Repeat([]byte("s"), 32)},
 			Identity: assembly.IdentityDeps{
-				Providers: []identityapi.Provider{{
+				Providers: []identityapi.OAuthProvider{{
 					Name: "test-oidc", AuthorizeURL: "https://id.example.com/authorize",
 					TokenURL: "https://id.example.com/token", UserInfoURL: "https://id.example.com/userinfo",
 					RedirectURL: "https://app.example.com/callback", ClientID: "cid", ClientSecret: "csecret", Scopes: "openid",
@@ -187,14 +187,14 @@ func TestPlatform_M1NonCanvasHTTPEntry(t *testing.T) {
 		t.Fatalf("agent tool providers = %d, want Drama and skills", len(providers))
 	}
 	catalog := g.graph.AgentToolCatalog()
-	if catalog == nil || len(catalog.Catalog()) != 5 {
-		t.Fatalf("agent tool catalog = %+v, want the four Drama tools and skill.file.read", catalog)
+	if catalog == nil || len(catalog.Catalog()) != 6 {
+		t.Fatalf("agent tool catalog = %+v, want the four Drama tools and skill.file.{list,read}", catalog)
 	}
 	names := map[string]bool{}
 	for _, spec := range catalog.Catalog() {
 		names[string(spec.Name)] = true
 	}
-	for _, want := range []string{"drama.work.list", "drama.shot.list", "skill.file.read"} {
+	for _, want := range []string{"drama.work.list", "drama.shot.list", "skill.file.list", "skill.file.read"} {
 		if !names[want] {
 			t.Fatalf("agent tool catalog lacks %q", want)
 		}

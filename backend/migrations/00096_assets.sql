@@ -1,0 +1,27 @@
+-- 00096_assets: readable bucket column on the immutable storage-location snapshot
+-- table. The bucket fact previously lived only inside value_json; this migration
+-- promotes it to a typed column the read model can select directly, without
+-- decoding the JSON snapshot on every admin read.
+--
+-- Ownership: capability/assets. No new table is created and ownership.txt is not
+-- touched. storage_locations already owns physical placement snapshots; this
+-- column only surfaces one placement fact the row already records in value_json.
+--
+-- Column semantics:
+--   bucket  storage bucket / container name for the object storage backend;
+--           empty string means the fact is unknown (local placement, or a
+--           legacy snapshot written before this migration). The read path keeps
+--           the value_json document as a compatible fallback for rows that have
+--           not been rewritten, so an empty column never fabricates a bucket.
+--
+-- Backfill semantics for rows that existed before this migration: the column
+-- takes its default '' rather than a dialect-specific JSON extraction. Those
+-- legacy rows still decode the bucket from their value_json snapshot on read;
+-- a later upsert/refresh of the same row persists the bucket onto the column.
+-- There is no destructive rewrite here, so the rollback boundary is simply
+-- dropping the column (the value_json snapshot still carries the fact).
+--
+-- Portable SQLite + Postgres: a plain ALTER TABLE ADD COLUMN with a NOT NULL
+-- DEFAULT ''; no partial index and no dialect-specific JSON function.
+
+ALTER TABLE storage_locations ADD COLUMN bucket TEXT NOT NULL DEFAULT '';

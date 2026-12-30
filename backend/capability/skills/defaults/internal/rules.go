@@ -21,7 +21,7 @@ func NormalizeScope(scope string) (string, error) {
 		return api.DefaultScopeGlobal, nil
 	}
 	switch s {
-	case api.DefaultScopeGlobal, api.DefaultScopeCanvas, api.DefaultScopeDrama, api.DefaultScopePlatform:
+	case api.DefaultScopeGlobal, api.DefaultScopeCanvas, api.DefaultScopeDrama, api.DefaultScopePlatform, api.DefaultScopeHome:
 		return s, nil
 	default:
 		return "", Invalid("unsupported agent skill defaults scope %q", scope)

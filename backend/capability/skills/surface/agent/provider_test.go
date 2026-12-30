@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -114,12 +113,25 @@ func requireReadResult(t *testing.T, result toolapi.Result) FileReadResult {
 
 func TestProvider_ToolsContract(t *testing.T) {
 	specs := (&Provider{}).Tools()
-	if len(specs) != 1 {
-		t.Fatalf("Tools() = %d specs, want 1", len(specs))
+	if len(specs) != 2 {
+		t.Fatalf("Tools() = %d specs, want 2", len(specs))
 	}
 	spec := specs[0]
 	if spec.Name != toolapi.Name(ToolFileRead) || ToolFileRead != "skill.file.read" {
 		t.Fatalf("tool name = %q, want skill.file.read", spec.Name)
+	}
+	listSpec := specs[1]
+	if listSpec.Name != toolapi.Name(ToolFileList) || ToolFileList != "skill.file.list" {
+		t.Fatalf("list tool name = %q, want skill.file.list", listSpec.Name)
+	}
+	if listSpec.Version != 1 || listSpec.Write || listSpec.Approval != toolapi.ApprovalNone {
+		t.Fatalf("list spec version/write/approval = %d/%v/%v", listSpec.Version, listSpec.Write, listSpec.Approval)
+	}
+	if !reflect.DeepEqual(listSpec.Scopes, []string{"platform", "canvas", "drama", "drama_episode", "home"}) {
+		t.Fatalf("list scopes = %v", listSpec.Scopes)
+	}
+	if !json.Valid(listSpec.InputSchema) || !json.Valid(listSpec.OutputSchema) {
+		t.Fatalf("list schemas are not valid JSON: %s / %s", listSpec.InputSchema, listSpec.OutputSchema)
 	}
 	if spec.Version != 1 || spec.Write || spec.Approval != toolapi.ApprovalNone {
 		t.Fatalf("spec version/write/approval = %d/%v/%v", spec.Version, spec.Write, spec.Approval)
@@ -127,7 +139,7 @@ func TestProvider_ToolsContract(t *testing.T) {
 	if !reflect.DeepEqual(spec.Surfaces, []string{"agent"}) {
 		t.Fatalf("surfaces = %v, want [agent]", spec.Surfaces)
 	}
-	if !reflect.DeepEqual(spec.Scopes, []string{"platform", "canvas", "drama", "drama_episode"}) {
+	if !reflect.DeepEqual(spec.Scopes, []string{"platform", "canvas", "drama", "drama_episode", "home"}) {
 		t.Fatalf("scopes = %v", spec.Scopes)
 	}
 	if spec.Cost != (toolapi.CostHint{}) {
@@ -372,7 +384,7 @@ func TestInvoke_RejectsInvalidArgumentsAndPaths(t *testing.T) {
 	}
 	_, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": exactPath}, "ver-1"))
 	te := requireToolAPIError(t, err, toolapi.ErrInvalid)
-	if !strings.Contains(te.Message, "was not found") {
+	if !strings.Contains(te.Message, "not found") {
 		t.Fatalf("1000-rune path error = %q, want not-found classification", te.Message)
 	}
 	longRunes := strings.Repeat("中", MaxReadPathLength+1)
@@ -422,15 +434,16 @@ func TestInvoke_ReadableExtensionsAndAvailableFilesHint(t *testing.T) {
 	checkHint := func(t *testing.T, err error, wantFragment string) {
 		t.Helper()
 		te := requireToolAPIError(t, err, toolapi.ErrInvalid)
-		before, hint, found := strings.Cut(te.Message, "available readable files:")
+		before, hint, found := strings.Cut(te.Message, "; ")
 		if !found {
-			t.Fatalf("error = %q, want available-files hint", te.Message)
+			t.Fatalf("error = %q, want ultra-short skill.file.list hint", te.Message)
 		}
-		if !strings.Contains(before, wantFragment) {
-			t.Fatalf("error = %q, want fragment %q", te.Message, wantFragment)
+		if before != wantFragment {
+			t.Fatalf("error = %q, want prefix %q", te.Message, wantFragment)
 		}
-		if strings.TrimSpace(hint) != strings.Join(readable, ", ") {
-			t.Fatalf("hint = %q, want sorted readable list %v", hint, readable)
+		wantHint := fmt.Sprintf("%d files -> skill.file.list", len(readable))
+		if hint != wantHint {
+			t.Fatalf("hint = %q, want %q", hint, wantHint)
 		}
 		for _, hidden := range []string{"assets/logo.png", "hidden/.secret.md", "credentials.json", "binary.txt", "ctrl.txt"} {
 			if strings.Contains(hint, hidden) {
@@ -440,37 +453,51 @@ func TestInvoke_ReadableExtensionsAndAvailableFilesHint(t *testing.T) {
 	}
 	t.Run("disallowed_extension", func(t *testing.T) {
 		_, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "assets/logo.png"}, "ver-1"))
-		checkHint(t, err, "not a readable text file")
+		checkHint(t, err, "unreadable")
 	})
 	t.Run("secret_basename", func(t *testing.T) {
 		_, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "credentials.json"}, "ver-1"))
-		checkHint(t, err, "not a readable text file")
+		checkHint(t, err, "unreadable")
 	})
 	t.Run("dot_segment", func(t *testing.T) {
 		_, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "hidden/.secret.md"}, "ver-1"))
-		checkHint(t, err, "not a readable text file")
+		checkHint(t, err, "unreadable")
 	})
 	t.Run("binary_content", func(t *testing.T) {
 		_, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "binary.txt"}, "ver-1"))
-		checkHint(t, err, "not readable text")
+		checkHint(t, err, "binary")
 	})
 	t.Run("control_content", func(t *testing.T) {
 		_, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "ctrl.txt"}, "ver-1"))
-		checkHint(t, err, "not readable text")
+		checkHint(t, err, "binary")
 	})
 	t.Run("missing_file", func(t *testing.T) {
 		_, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "refs/missing.md"}, "ver-1"))
-		checkHint(t, err, "was not found")
+		checkHint(t, err, "not found")
 	})
 	if reader.calls == 0 {
 		t.Fatal("readable-path errors should come from an authorized snapshot lookup")
 	}
 
+	// Small skill packages (<= maxAvailableFilesHint) list readable paths inline
+	// without leaking unreadable/binary/secret files.
+	smallProvider, _, _ := newProviderFixture(t, []skillsapi.SkillPackageFile{
+		{Path: "SKILL.md", Content: "# ok\n"},
+		{Path: "refs/guide.md", Content: "# guide\n"},
+		{Path: "credentials.json", Content: `{"password":"x"}`},
+		{Path: "assets/logo.png", Content: "\x89PNG"},
+	})
+	_, err := smallProvider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "missing.md"}, "ver-1"))
+	smallErr := requireToolAPIError(t, err, toolapi.ErrInvalid)
+	if smallErr.Message != "not found; SKILL.md, refs/guide.md" {
+		t.Fatalf("small readable hint error = %q", smallErr.Message)
+	}
+
 	// A version without any readable file still answers with an explicit hint.
 	emptyProvider, _, _ := newProviderFixture(t, []skillsapi.SkillPackageFile{{Path: "assets/logo.png", Content: "\x89PNG"}})
-	_, err := emptyProvider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "notes.txt"}, "ver-1"))
+	_, err = emptyProvider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "notes.txt"}, "ver-1"))
 	te := requireToolAPIError(t, err, toolapi.ErrInvalid)
-	if !strings.Contains(te.Message, "no readable files are available") {
+	if te.Message != "not found; 0 files" {
 		t.Fatalf("empty readable hint error = %q", te.Message)
 	}
 }
@@ -483,12 +510,9 @@ func TestInvoke_AvailableHintIsBounded(t *testing.T) {
 	provider, _, _ := newProviderFixture(t, files)
 	_, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "missing.md"}, "ver-1"))
 	te := requireToolAPIError(t, err, toolapi.ErrInvalid)
-	sort.Strings(nil)
-	if !strings.Contains(te.Message, "(+12 more)") {
-		t.Fatalf("hint = %q, want bounded +12 more marker", te.Message)
-	}
-	if !strings.Contains(te.Message, "notes/00.txt") || strings.Contains(te.Message, "notes/59.txt") {
-		t.Fatalf("hint truncation is wrong: %q", te.Message)
+	want := "not found; 60 files -> skill.file.list"
+	if te.Message != want {
+		t.Fatalf("hint = %q, want %q", te.Message, want)
 	}
 }
 
@@ -510,8 +534,8 @@ func TestInvoke_RejectsBinaryControlCharacters(t *testing.T) {
 		provider, _, _ := newProviderFixture(t, files)
 		_, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "data.txt"}, "ver-1"))
 		te := requireToolAPIError(t, err, toolapi.ErrInvalid)
-		if !strings.Contains(te.Message, "not readable text") {
-			t.Fatalf("control U+%04X error = %q, want non-text classification", r, te.Message)
+		if !strings.Contains(te.Message, "binary") {
+			t.Fatalf("control U+%04X error = %q, want binary classification", r, te.Message)
 		}
 	}
 	allowed := []string{"\tok\n", "ok\n", "ok\r\n", "中文😀\t\r\n"}
@@ -530,7 +554,7 @@ func TestInvoke_RejectsBinaryControlCharacters(t *testing.T) {
 	provider, _, _ := newProviderFixture(t, []skillsapi.SkillPackageFile{{Path: "data.txt", Content: string([]byte{0xff, 0xfe, 'a'})}})
 	_, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{"skill_id": "sk-1", "path": "data.txt"}, "ver-1"))
 	te := requireToolAPIError(t, err, toolapi.ErrInvalid)
-	if !strings.Contains(te.Message, "not readable text") {
+	if !strings.Contains(te.Message, "binary") {
 		t.Fatalf("invalid UTF-8 error = %q", te.Message)
 	}
 }
@@ -745,3 +769,113 @@ func TestInvoke_ReaderErrorClassification(t *testing.T) {
 		}
 	})
 }
+
+func TestInvoke_FileReadSoftNewlineSnapAndNextOffset(t *testing.T) {
+	line1 := strings.Repeat("甲", 18) + "\n"
+	line2 := strings.Repeat("乙", 18) + "\n"
+	line3 := strings.Repeat("丙", 10)
+	content := line1 + line2 + line3
+	provider, _, _ := newProviderFixture(t, []skillsapi.SkillPackageFile{
+		{Path: "long.md", Content: content},
+	})
+	res, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{
+		"skill_id": "sk-1", "path": "long.md", "offset": 0, "limit": 22,
+	}, "ver-1"))
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	page1 := requireReadResult(t, res)
+	if !page1.HasMore || page1.Content != line1 || page1.NextOffset != utf8.RuneCountInString(line1) {
+		t.Fatalf("page1 = %+v, want snapped at newline after line1 (%d runes)", page1, utf8.RuneCountInString(line1))
+	}
+	res2, err := provider.Invoke(context.Background(), fileReadCall(t, map[string]any{
+		"skill_id": "sk-1", "path": "long.md", "offset": page1.NextOffset, "limit": 100,
+	}, "ver-1"))
+	if err != nil {
+		t.Fatalf("Invoke page2: %v", err)
+	}
+	page2 := requireReadResult(t, res2)
+	if page2.HasMore || page2.NextOffset != 0 || page2.Content != line2+line3 {
+		t.Fatalf("page2 = %+v", page2)
+	}
+	if page1.Content+page2.Content != content {
+		t.Fatalf("concatenated pages differ from content")
+	}
+}
+
+func TestInvoke_FileListPrefixPagingAndRunes(t *testing.T) {
+	provider, _, _ := newProviderFixture(t, []skillsapi.SkillPackageFile{
+		{Path: "SKILL.md", Content: "# 标题"},
+		{Path: "references/combat/01.md", Content: "甲乙丙"},
+		{Path: "references/combat/02.md", Content: "abcdef"},
+		{Path: "references/combat/03.md", Content: "x"},
+		{Path: "references/story/01.md", Content: "story"},
+		{Path: "assets/logo.png", Content: "\x89PNG"},
+		{Path: "credentials.json", Content: `{"k":"v"}`},
+	})
+	callList := func(args any, pin string) toolapi.Call {
+		raw, err := json.Marshal(args)
+		if err != nil {
+			t.Fatalf("marshal list args: %v", err)
+		}
+		return toolapi.Call{
+			Name:       ToolFileList,
+			Run:        toolapi.RunRef{RunID: "run-1", LeaseID: "lease-1", Surface: "agent", ScopeID: "platform"},
+			Caller:     toolapi.PrincipalView{UserID: "alice"},
+			Args:       raw,
+			VersionPin: pin,
+		}
+	}
+	decodeList := func(res toolapi.Result) FileListResult {
+		t.Helper()
+		var out FileListResult
+		if err := json.Unmarshal([]byte(res.Content[0].Text), &out); err != nil {
+			t.Fatalf("decode list %q: %v", res.Content[0].Text, err)
+		}
+		return out
+	}
+
+	res, err := provider.Invoke(context.Background(), callList(map[string]any{
+		"skill_id": "sk-1", "prefix": "references/combat", "limit": 2,
+	}, "ver-1"))
+	if err != nil {
+		t.Fatalf("list invoke: %v", err)
+	}
+	page1 := decodeList(res)
+	if page1.TotalFiles != 3 || !page1.HasMore || page1.NextOffset != 2 || page1.Prefix != "references/combat" {
+		t.Fatalf("page1 = %+v", page1)
+	}
+	want1 := []FileListEntry{{Path: "references/combat/01.md", Runes: 3}, {Path: "references/combat/02.md", Runes: 6}}
+	if !reflect.DeepEqual(page1.Files, want1) {
+		t.Fatalf("page1 files = %+v, want %+v", page1.Files, want1)
+	}
+
+	res2, err := provider.Invoke(context.Background(), callList(map[string]any{
+		"skill_id": "sk-1", "prefix": "references/combat", "offset": page1.NextOffset, "limit": 2,
+	}, "ver-1"))
+	if err != nil {
+		t.Fatalf("list page2 invoke: %v", err)
+	}
+	page2 := decodeList(res2)
+	if page2.TotalFiles != 3 || page2.HasMore || page2.NextOffset != 0 || len(page2.Files) != 1 || page2.Files[0].Path != "references/combat/03.md" {
+		t.Fatalf("page2 = %+v", page2)
+	}
+
+	// Unfiltered listing excludes binary and secret files.
+	allRes, err := provider.Invoke(context.Background(), callList(map[string]any{"skill_id": "sk-1"}, "ver-1"))
+	if err != nil {
+		t.Fatalf("list all: %v", err)
+	}
+	all := decodeList(allRes)
+	if all.TotalFiles != 5 || all.HasMore {
+		t.Fatalf("all = %+v, want 5 readable files", all)
+	}
+
+	// Invalid pin/args fail closed.
+	_, err = provider.Invoke(context.Background(), callList(map[string]any{"skill_id": "sk-1"}, ""))
+	requireToolAPIError(t, err, toolapi.ErrInvalid)
+	_, err = provider.Invoke(context.Background(), callList(map[string]any{"skill_id": "sk-1", "limit": MaxListLimit + 1}, "ver-1"))
+	requireToolAPIError(t, err, toolapi.ErrInvalid)
+}
+
+var _ toolapi.Provider = (*Provider)(nil)

@@ -13,10 +13,11 @@ import { formatStorageDate } from '../../model/format'
 import type { AdminFeedbackRow } from '../../model/types'
 
 /**
- * 反馈处置抽屉：改状态 + 写内部备注 + 写用户可见答复。
+ * 反馈处置抽屉：只做「改状态 + 写内部备注 + 写可见回复」这一条处置不变量。
  *
- * 正文 / 类型 / 提交人 / 时间 / 附件均为只读事实：提交人只展示后端给的 user_id，
- * 附件只展示资源 id（不拉取素材 URL、不做下载）。保存后的刷新由 hook 负责。
+ * 正文 / 类型 / 提交人 / 时间 / 附件均为只读事实：提交人姓名 / 邮箱 / 联系方式为提交时点快照，
+ * 附件只展示资源 id（不拉取素材 URL、不做下载）。内部备注仅管理员可见，官方答复对用户可见，两层分开。
+ * 保存后的刷新由 hook 负责。
  */
 export function FeedbackHandleDialog(props: {
   open: boolean
@@ -65,8 +66,12 @@ export function FeedbackHandleDialog(props: {
                   {status === null ? row.status : t(status.labelKey)}
                 </Tag>
                 <Tag tone="default">
-                  {t('admin.feedback.meta.submitter', { userId: row.user_id })}
+                  {row.user_name || row.user_id}
                 </Tag>
+                {row.user_email ? <Tag tone="default">{row.user_email}</Tag> : null}
+                {row.contact && row.contact !== row.user_email ? (
+                  <Tag tone="default">{row.contact}</Tag>
+                ) : null}
                 <Tag tone="default">
                   {t('admin.feedback.meta.createdAt', { time: formatStorageDate(row.created_at) })}
                 </Tag>
@@ -97,6 +102,20 @@ export function FeedbackHandleDialog(props: {
                   </ul>
                 )}
               </div>
+
+              {row.reply ? (
+                <div className="flex flex-col gap-1.5">
+                  <p className="text-caption font-semibold text-muted">
+                    {t('admin.feedback.field.reply')}
+                  </p>
+                  <p className="whitespace-pre-wrap text-ui leading-[var(--lh-body)] text-fg">
+                    {row.reply}
+                  </p>
+                  {row.replied_at ? (
+                    <p className="text-caption text-muted">{formatStorageDate(row.replied_at)}</p>
+                  ) : null}
+                </div>
+              ) : null}
 
               {row.handled_by !== undefined && row.handled_by !== '' ? (
                 <div className="flex flex-col gap-1.5">
@@ -131,27 +150,6 @@ export function FeedbackHandleDialog(props: {
 
               <label className="flex flex-col gap-1.5">
                 <span className="text-caption font-semibold text-muted">
-                  {t('admin.feedback.field.reply')}
-                </span>
-                <Textarea
-                  aria-label={t('admin.feedback.field.reply')}
-                  value={props.draftReply}
-                  rows={4}
-                  disabled={props.submitting}
-                  placeholder={t('admin.feedback.field.replyPlaceholder')}
-                  onChange={(event) => props.onReplyChange(event.target.value)}
-                />
-                {row.replied_at ? (
-                  <span className="text-caption text-muted">
-                    {t('admin.feedback.meta.replied', {
-                      time: formatStorageDate(row.replied_at),
-                    })}
-                  </span>
-                ) : null}
-              </label>
-
-              <label className="flex flex-col gap-1.5">
-                <span className="text-caption font-semibold text-muted">
                   {t('admin.feedback.field.adminNote')}
                 </span>
                 <Textarea
@@ -161,6 +159,20 @@ export function FeedbackHandleDialog(props: {
                   disabled={props.submitting}
                   placeholder={t('admin.feedback.field.adminNotePlaceholder')}
                   onChange={(event) => props.onNoteChange(event.target.value)}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1.5">
+                <span className="text-caption font-semibold text-muted">
+                  {t('admin.feedback.field.reply')}
+                </span>
+                <Textarea
+                  aria-label={t('admin.feedback.field.reply')}
+                  value={props.draftReply}
+                  rows={3}
+                  disabled={props.submitting}
+                  placeholder={t('admin.feedback.field.replyPlaceholder')}
+                  onChange={(event) => props.onReplyChange(event.target.value)}
                 />
               </label>
 

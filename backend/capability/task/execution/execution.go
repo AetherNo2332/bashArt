@@ -7,12 +7,12 @@ package execution
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/task/api"
 )
 
@@ -27,7 +27,7 @@ type store interface {
 type billing interface {
 	MarkRunning(ctx context.Context, orderID, providerReqID string) error
 	Settle(ctx context.Context, orderID string, usage api.Usage) error
-	Order(ctx context.Context, orderID string) (api.Order, error)
+	Order(ctx context.Context, orderID string) (billingapi.Order, error)
 }
 
 // Deps is the execution facade's complete dependency statement.
@@ -122,9 +122,8 @@ func validate(task api.ExecutionTask, workerID string, now time.Time) error {
 		task.GrantExpiresAt.IsZero() || !task.GrantExpiresAt.After(now) {
 		return fmt.Errorf("%w: control grant is missing or expired", api.ErrLeaseInvalid)
 	}
-	var capabilities []string
-	if err := json.Unmarshal([]byte(task.CapabilitiesJSON), &capabilities); err != nil || len(capabilities) == 0 {
-		return fmt.Errorf("%w: control grant capabilities are empty or malformed", api.ErrLeaseInvalid)
+	if len(task.Capabilities) == 0 {
+		return fmt.Errorf("%w: control grant capabilities are empty", api.ErrLeaseInvalid)
 	}
 	if task.BindingEpoch <= 0 || task.BindingEpoch != task.TaskEpoch {
 		return fmt.Errorf("%w: binding epoch does not match the task epoch", api.ErrLeaseLost)
@@ -181,7 +180,7 @@ func (t *T) Apply(ctx context.Context, command Command) error {
 		}
 		usage := completion.Usage
 		if usage.InputTokens < 0 || usage.OutputTokens < 0 || usage.CachedTokens < 0 ||
-			usage.CacheWriteTokens < 0 || usage.ActualDurationMillis < 0 {
+			usage.CacheWriteTokens < 0 || usage.ActualDurationMillis < 0 || usage.Quantity < 0 {
 			return fmt.Errorf("%w: usage counters must be non-negative", api.ErrInvalid)
 		}
 		// An unbilled control lease has no billing order: its terminal write

@@ -6,11 +6,11 @@ package internal
 import (
 	"errors"
 	"fmt"
-	"math/big"
 	"strings"
 	"time"
 
 	"bashart/backend/capability/billing/api"
+	"bashart/backend/capability/billing/pricing"
 )
 
 // Entry types written by this capability. They are the vocabulary of the
@@ -19,13 +19,14 @@ const (
 	EntryTypeRedeem             = "redeem"
 	EntryTypeAdminGrant         = "admin_grant"
 	EntryTypeAdminAdjustment    = "admin_adjustment"
-	EntryTypeSignupBonus        = "signup_bonus"
-	EntryTypeCheckinBonus       = "checkin_bonus"
-	EntryTypePaymentTopup       = "payment_topup"
+	EntryTypeSignupBonus        = api.EntryTypeSignupBonus
+	EntryTypeCheckinBonus       = api.EntryTypeCheckinBonus
+	EntryTypePaymentTopup       = api.EntryTypePaymentTopup
 	EntryTypeReferralCommission = "referral_commission"
 	EntryTypeOrderReserve       = "order_reserve"
 	EntryTypeOrderSettle        = "order_settle"
 	EntryTypeOrderRefund        = "order_refund"
+	EntryTypePaymentReversal    = api.EntryTypePaymentTopupReversal
 )
 
 // Reference key prefixes. The unique index on reference_key is the capability's
@@ -34,6 +35,9 @@ const (
 	ReferenceRedeem             = "redeem:"
 	ReferenceAdminGrant         = "admin_grant:"
 	ReferenceReferralCommission = "referral_commission:"
+	ReferenceSignupBonus        = "signup:"
+	ReferenceCheckinBonus       = "checkin:"
+	ReferencePaymentReversal    = "payment_reversal:"
 )
 
 // IncomeEntryType is the aggregate filter value documented in api.
@@ -97,23 +101,25 @@ func ResolveFilter(entryType string) []string {
 // checkStoredDelta) rather than re-deriving the split from the type. Deltas
 // stays the vocabulary of the non-settlement types and the reference rule for
 // the plain settlement shape.
-func Deltas(entryType string, amount big.Int) (big.Int, big.Int, error) {
-	var available, reserved big.Int
+func Deltas(entryType string, amount int64) (int64, int64, error) {
+	var available, reserved int64
 	switch entryType {
 	case EntryTypeRedeem, EntryTypeAdminGrant, EntryTypeAdminAdjustment,
 		EntryTypeSignupBonus, EntryTypeCheckinBonus, EntryTypePaymentTopup,
 		EntryTypeReferralCommission:
-		available.Set(&amount)
+		available = amount
 	case EntryTypeOrderReserve:
-		available.Neg(&amount)
-		reserved.Set(&amount)
+		available = -amount
+		reserved = amount
 	case EntryTypeOrderSettle:
-		reserved.Neg(&amount)
+		reserved = -amount
 	case EntryTypeOrderRefund:
-		available.Set(&amount)
-		reserved.Neg(&amount)
+		available = amount
+		reserved = -amount
+	case EntryTypePaymentReversal:
+		available = -amount
 	default:
-		return big.Int{}, big.Int{}, Invalid("wallet: unknown ledger entry type %q", entryType)
+		return 0, 0, Invalid("wallet: unknown ledger entry type %q", entryType)
 	}
 	return available, reserved, nil
 }
@@ -138,28 +144,28 @@ func VerifyChain(account api.Account, entries []api.LedgerEntry) error {
 		return nil
 	}
 	newest := entries[0]
-	if newest.AvailableAfterMicrocredits.Cmp(&account.AvailableMicrocredits) != 0 ||
-		newest.ReservedAfterMicrocredits.Cmp(&account.ReservedMicrocredits) != 0 {
+	if newest.AvailableAfterMicrocredits != account.AvailableMicrocredits ||
+		newest.ReservedAfterMicrocredits != account.ReservedMicrocredits {
 		return Invalid("wallet: ledger imbalance: newest snapshot does not match the account of %s", account.UserID)
 	}
-	available := new(big.Int).Set(&newest.AvailableAfterMicrocredits)
-	reserved := new(big.Int).Set(&newest.ReservedAfterMicrocredits)
+	available := newest.AvailableAfterMicrocredits
+	reserved := newest.ReservedAfterMicrocredits
 	for i := 0; i < len(entries); i++ {
 		entry := entries[i]
-		availableDelta := new(big.Int).Set(&entry.AvailableDeltaMicrocredits)
-		reservedDelta := new(big.Int).Set(&entry.ReservedDeltaMicrocredits)
-		if err := checkStoredDelta(entry, *availableDelta, *reservedDelta); err != nil {
+		availableDelta := entry.AvailableDeltaMicrocredits
+		reservedDelta := entry.ReservedDeltaMicrocredits
+		if err := checkStoredDelta(entry, availableDelta, reservedDelta); err != nil {
 			return err
 		}
-		previousAvailable := new(big.Int).Sub(available, availableDelta)
-		previousReserved := new(big.Int).Sub(reserved, reservedDelta)
-		if previousAvailable.Sign() < 0 || previousReserved.Sign() < 0 {
+		previousAvailable := available - availableDelta
+		previousReserved := reserved - reservedDelta
+		if previousAvailable < 0 || previousReserved < 0 {
 			return Invalid("wallet: ledger imbalance: entry %s leaves a negative balance", entry.ID)
 		}
 		if i+1 < len(entries) {
 			previous := entries[i+1]
-			if previous.AvailableAfterMicrocredits.Cmp(previousAvailable) != 0 ||
-				previous.ReservedAfterMicrocredits.Cmp(previousReserved) != 0 {
+			if previous.AvailableAfterMicrocredits != previousAvailable ||
+				previous.ReservedAfterMicrocredits != previousReserved {
 				return Invalid("wallet: ledger imbalance: entry %s does not chain into %s", previous.ID, entry.ID)
 			}
 		}
@@ -177,21 +183,19 @@ func VerifyChain(account api.Account, entries []api.LedgerEntry) error {
 // the charged amount: the exact stored split is what the chain verifies, and
 // the split rules (hold release, supplement, restore) are the order package's
 // business. An unknown entry type is still rejected, never trusted as data.
-func checkStoredDelta(entry api.LedgerEntry, availableDelta, reservedDelta big.Int) error {
+func checkStoredDelta(entry api.LedgerEntry, availableDelta, reservedDelta int64) error {
 	expectedAvailable, expectedReserved, err := Deltas(entry.EntryType, entry.AmountMicrocredits)
 	if err != nil {
 		return err
 	}
 	if entry.EntryType == EntryTypeOrderSettle {
-		var total big.Int
-		total.Add(&availableDelta, &reservedDelta)
-		if availableDelta.Sign() > 0 || reservedDelta.Sign() > 0 ||
-			total.Cmp(new(big.Int).Neg(&entry.AmountMicrocredits)) != 0 {
+		total := availableDelta + reservedDelta
+		if availableDelta > 0 || reservedDelta > 0 || total != -entry.AmountMicrocredits {
 			return Invalid("wallet: ledger imbalance: settlement entry %s carries an invalid stored delta", entry.ID)
 		}
 		return nil
 	}
-	if availableDelta.Cmp(&expectedAvailable) != 0 || reservedDelta.Cmp(&expectedReserved) != 0 {
+	if availableDelta != expectedAvailable || reservedDelta != expectedReserved {
 		return Invalid("wallet: ledger imbalance: entry %s carries a stored delta that does not match its type", entry.ID)
 	}
 	return nil
@@ -236,21 +240,91 @@ func ValidateCommissionCredit(req api.CommissionCreditRequest) error {
 		return Invalid("wallet: commission reference_key is required")
 	case !strings.HasPrefix(req.ReferenceKey, ReferenceReferralCommission):
 		return Invalid("wallet: commission reference_key must start with %q", ReferenceReferralCommission)
-	case req.AmountMicrocredits.Sign() <= 0:
+	case req.AmountMicrocredits <= 0:
 		return Invalid("wallet: commission amount must be positive")
 	}
 	return nil
 }
 
-// ValidateBatch applies the redeem-batch bounds: 1..5000 codes, positive value.
-func ValidateBatch(count int, amount big.Int) error {
+// BonusEntryType resolves the bonus entry type from the reference-key prefix.
+// The two marketing grant types are deliberately split so the U5 recharge
+// total (payment_topup only) can never count them.
+func BonusEntryType(referenceKey string) (string, error) {
 	switch {
-	case count <= 0:
+	case strings.HasPrefix(referenceKey, ReferenceSignupBonus):
+		return EntryTypeSignupBonus, nil
+	case strings.HasPrefix(referenceKey, ReferenceCheckinBonus):
+		return EntryTypeCheckinBonus, nil
+	default:
+		return "", Invalid("wallet: bonus reference_key must start with %q or %q", ReferenceSignupBonus, ReferenceCheckinBonus)
+	}
+}
+
+// ValidateBonusCredit checks the bonus grant facts before the entry is built.
+// The amount must be positive and the referenceKey prefix must select one of
+// the two bonus entry types.
+func ValidateBonusCredit(req api.BonusCreditRequest) error {
+	switch {
+	case strings.TrimSpace(req.EntryID) == "":
+		return Invalid("wallet: bonus entry id is required")
+	case strings.TrimSpace(req.UserID) == "":
+		return Invalid("wallet: bonus user_id is required")
+	case strings.TrimSpace(req.ReferenceKey) == "":
+		return Invalid("wallet: bonus reference_key is required")
+	case req.AmountMicrocredits <= 0:
+		return Invalid("wallet: bonus amount must be positive")
+	}
+	if _, err := BonusEntryType(req.ReferenceKey); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ValidateReversalEntry checks one top-up reversal submitted through the
+// billing public contract: a payee, the reversed order, an actor and audit
+// reason, an idempotent reference key bound to the order, and a positive amount.
+// The reversal deducts the whole credited magnitude back; no partial reversal
+// exists, so a zero or negative amount is rejected.
+func ValidateReversalEntry(req api.ReversalEntry) error {
+	switch {
+	case strings.TrimSpace(req.UserID) == "":
+		return Invalid("wallet: reversal user_id is required")
+	case strings.TrimSpace(req.OrderID) == "":
+		return Invalid("wallet: reversal order_id is required")
+	case strings.TrimSpace(req.ReferenceKey) == "":
+		return Invalid("wallet: reversal reference_key is required")
+	case !strings.HasPrefix(req.ReferenceKey, ReferencePaymentReversal):
+		return Invalid("wallet: reversal reference_key must start with %q", ReferencePaymentReversal)
+	case strings.TrimSpace(req.ActorUserID) == "":
+		return Invalid("wallet: reversal actor_user_id is required")
+	case strings.TrimSpace(req.Reason) == "":
+		return Invalid("wallet: reversal reason is required")
+	case req.AmountMicrocredits <= 0:
+		return Invalid("wallet: reversal amount must be positive")
+	}
+	if err := pricing.CheckNonNegativeMicrocredits(req.AmountMicrocredits); err != nil {
+		return Invalid("wallet: reversal amount: %v", err)
+	}
+	return nil
+}
+
+func ValidateGrantMicrocredits(amount int64) error {
+	return pricing.CheckSignedMicrocredits(amount)
+}
+
+// ValidateBatch applies the redeem-batch bounds: 1..5000 codes, positive value.
+func ValidateBatch(count int, amount int64) error {
+	if count <= 0 {
 		return Invalid("wallet: batch count must be >= 1")
-	case count > maxRedeemBatch:
+	}
+	if count > maxRedeemBatch {
 		return LimitExceeded("wallet: batch count %d is above the %d ceiling", count, maxRedeemBatch)
-	case amount.Sign() <= 0:
+	}
+	if amount <= 0 {
 		return Invalid("wallet: batch amount must be positive")
+	}
+	if err := pricing.CheckNonNegativeMicrocredits(amount); err != nil {
+		return Invalid("wallet: batch amount: %v", err)
 	}
 	return nil
 }
@@ -334,6 +408,7 @@ func StoreError(err error) error {
 		api.ErrStoreUnavailable, api.ErrInvalidRequest, api.ErrLimitExceeded,
 		api.ErrNotFound, api.ErrIllegalTransition, api.ErrRefundExceeds,
 		api.ErrInsufficientCredits, api.ErrRedeemCodeExpired,
+		api.ErrReferenceKeyConflict,
 	} {
 		if errors.Is(err, sentinel) {
 			return err

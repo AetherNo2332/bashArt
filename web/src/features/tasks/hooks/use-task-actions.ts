@@ -5,7 +5,7 @@ import type {
   TaskRetryGateResult,
   TasksPorts,
 } from '../model/ports'
-import type { TaskItem } from '../model/types'
+import type { TaskRescueResult } from '../model/types'
 
 export interface TaskActionsApi {
   busy: boolean
@@ -14,37 +14,41 @@ export interface TaskActionsApi {
   lastRetry: TaskRetryGateResult | null
   /** 取消请求的最近回执（区分已取消 / 已请求取消）。 */
   lastCancel: TaskCancelResult | null
+  /** 主人端重存的最近回执（只含 recovered / replayed 与产物资源，不伪造 TaskItem）。 */
+  lastRescue: TaskRescueResult | null
   /** 最近一次本地快照上游事实查询结果；null = 尚未查询。 */
   lastProviderQuery: Record<string, string> | null
   retry: (taskId: string) => Promise<TaskRetryGateResult | null>
   cancel: (taskId: string) => Promise<TaskCancelResult | null>
-  recoverMedia: (taskId: string) => Promise<TaskItem | null>
+  recoverMedia: (taskId: string) => Promise<TaskRescueResult | null>
   queryProvider: (taskId: string) => Promise<Record<string, string> | null>
   exportDiagnostics: (taskId: string) => Promise<string | null>
   clearFeedback: () => void
 }
 
 /**
- * 任务写动作：重试授权门禁 / 取消 / 缺口动作，经端口执行。
+ * 任务写动作：重试授权门禁 / 取消 / 主人端重存 / 缺口动作，经端口执行。
  *
  * 每个动作失败都归一化为分类失败（TaskFailure）；成功只记录真实回执：
  * - retry 只保存重试授权结果，不把任务状态改成“重跑成功”，也不在本地改写任务；
  * - cancel 保存 Handle 投影，页面据此区分“已取消”与“已请求取消”；
+ * - recoverMedia 保存重存回执（recovered / replayed + 产物资源），不伪造完整 TaskItem；
  * - queryProvider 保存只读本地快照事实（不向上游发请求、不改任务状态）；
- * - 缺口动作（恢复媒体 / 查询上游 / 导出诊断）由端口诚实拒绝或返回空结果，
- *   这里不造本地假成功回执。
+ * - 缺口动作（导出诊断）由端口诚实拒绝或返回空结果，这里不造本地假成功回执。
  */
 export function useTaskActions(ports: TasksPorts): TaskActionsApi {
   const [busy, setBusy] = useState(false)
   const [lastError, setLastError] = useState<TaskFailure | null>(null)
   const [lastRetry, setLastRetry] = useState<TaskRetryGateResult | null>(null)
   const [lastCancel, setLastCancel] = useState<TaskCancelResult | null>(null)
+  const [lastRescue, setLastRescue] = useState<TaskRescueResult | null>(null)
   const [lastProviderQuery, setLastProviderQuery] = useState<Record<string, string> | null>(null)
 
   const clearFeedback = useCallback(() => {
     setLastError(null)
     setLastRetry(null)
     setLastCancel(null)
+    setLastRescue(null)
     setLastProviderQuery(null)
   }, [])
 
@@ -55,6 +59,7 @@ export function useTaskActions(ports: TasksPorts): TaskActionsApi {
       setLastError(null)
       setLastRetry(null)
       setLastCancel(null)
+      setLastRescue(null)
       setLastProviderQuery(null)
       try {
         const result = await ports.actions.retry(taskId)
@@ -77,6 +82,7 @@ export function useTaskActions(ports: TasksPorts): TaskActionsApi {
       setLastError(null)
       setLastRetry(null)
       setLastCancel(null)
+      setLastRescue(null)
       setLastProviderQuery(null)
       try {
         const result = await ports.actions.cancel(taskId)
@@ -93,15 +99,18 @@ export function useTaskActions(ports: TasksPorts): TaskActionsApi {
   )
 
   const recoverMedia = useCallback(
-    async (taskId: string): Promise<TaskItem | null> => {
+    async (taskId: string): Promise<TaskRescueResult | null> => {
       if (busy) return null
       setBusy(true)
       setLastError(null)
       setLastRetry(null)
       setLastCancel(null)
+      setLastRescue(null)
       setLastProviderQuery(null)
       try {
-        return await ports.actions.recoverMedia(taskId)
+        const result = await ports.actions.recoverMedia(taskId)
+        setLastRescue(result)
+        return result
       } catch (reason: unknown) {
         setLastError(toTaskFailure(reason))
         return null
@@ -119,6 +128,7 @@ export function useTaskActions(ports: TasksPorts): TaskActionsApi {
       setLastError(null)
       setLastRetry(null)
       setLastCancel(null)
+      setLastRescue(null)
       setLastProviderQuery(null)
       try {
         const facts = await ports.actions.queryProvider(taskId)
@@ -141,6 +151,7 @@ export function useTaskActions(ports: TasksPorts): TaskActionsApi {
       setLastError(null)
       setLastRetry(null)
       setLastCancel(null)
+      setLastRescue(null)
       setLastProviderQuery(null)
       try {
         const bundle = await ports.actions.exportDiagnostics(taskId)
@@ -160,6 +171,7 @@ export function useTaskActions(ports: TasksPorts): TaskActionsApi {
     lastError,
     lastRetry,
     lastCancel,
+    lastRescue,
     lastProviderQuery,
     retry,
     cancel,

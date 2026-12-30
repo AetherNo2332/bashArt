@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"bashart/backend/foundation/identity"
 	"bashart/backend/foundation/sqldb"
@@ -55,6 +56,7 @@ func newTestServer(t *testing.T) *testServer {
 		Authorizer:   contracttest.AllowAll{},
 		ChangeSink:   &contracttest.RecordingSink{},
 		ChangeSource: contracttest.NeverWake{},
+		Now:          func() time.Time { return time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC) },
 	})
 	if err != nil {
 		t.Fatal(err)

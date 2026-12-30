@@ -138,16 +138,16 @@ describe('生成物 ↔ 适配器（B3 收敛）', () => {
     }
   })
 
-  test('⑥ 生成物类型集合 ⊆ KNOWN_TYPES；未声明类型适配成空表', () => {
+  test('⑥ 生成物类型集合 ⊆ 派生词表；未声明类型适配成空表', () => {
     for (const entry of GENERATED_TYPES) {
-      // 走 parseNodeType：落回 'unknown' 就说明 KNOWN_TYPES 与生成物脱节（D-CANVAS-09）。
+      // 走 parseNodeType：落回 'unknown' 就说明词表与生成物脱节（D-CANVAS-09）。
       const parsed: string = parseNodeType(entry.type)
       expect(parsed).toBe(entry.type)
     }
-    expect(declarationsFor('convert')).toEqual([])
+    expect(declarationsFor('convert' as NodeType)).toEqual([])
     expect(declarationsFor('unknown')).toEqual([])
     expect(isContainerType('unknown')).toBe(false)
-    expect(isContainerType('convert')).toBe(false)
+    expect(isContainerType('convert' as NodeType)).toBe(false)
   })
 
   test('⑦ 每条字段都声明了 control，且 control 与 kind 相容（v2 生成物）', () => {

@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -469,7 +468,7 @@ func TestAgentWorkerV2TwoInstancesTakeoverAndFaults(t *testing.T) {
 				DB: db, SQLDialect: "postgres", KV: kv, Now: nowFn, NewID: newID,
 				Assets: assembly.AssetsDeps{Objects: objects, Local: objects, SealKey: bytes.Repeat([]byte("s"), 32)},
 				Identity: assembly.IdentityDeps{
-					Providers: []identityapi.Provider{{
+					Providers: []identityapi.OAuthProvider{{
 						Name: "test-oidc", AuthorizeURL: "https://id.example.com/authorize",
 						TokenURL: "https://id.example.com/token", UserInfoURL: "https://id.example.com/userinfo",
 						RedirectURL: "https://app.example.com/callback", ClientID: "cid", ClientSecret: "csecret", Scopes: "openid",
@@ -562,18 +561,18 @@ func TestAgentWorkerV2TwoInstancesTakeoverAndFaults(t *testing.T) {
 
 	channel, err := graphA.ChannelAdmin.CreateChannel(ctx, adminID, channeladminapi.ChannelWrite{
 		Name: "V2 Agent Text Upstream", BaseURL: strings.Replace(upstream.URL, "127.0.0.1", "localhost", 1), APIKey: "test-key", Enabled: true,
-		ModelsJSON: "[]", RetiredModelsJSON: "[]",
+		Models: []string{}, RetiredModels: []string{},
 	})
 	if err != nil {
 		t.Fatalf("create channel: %v", err)
 	}
 	if _, err := graphA.LogicalModel.Create(ctx, adminID, logicalmodelapi.UserGroup{
 		Code: "default", Name: "Default", RatioBasisPoints: 10000, PointsPerUSD: 7000000,
-		PointsPerCNY: 1000000, AllChannels: true, ModelOverridesJSON: "[]",
+		PointsPerCNY: 1000000, AllChannels: true, ModelOverrides: []logicalmodelapi.GroupOverride{},
 	}); err != nil {
 		t.Fatalf("create default group: %v", err)
 	}
-	channelModel, err := graphA.ChannelAdmin.SaveChannelModel(ctx, adminID, channeladminapi.ChannelModel{
+	channelModel, err := graphA.ChannelAdmin.SaveChannelModel(ctx, adminID, channeladminapi.ChannelModelWrite{
 		ChannelID: channel.ID, ModelKey: "v2-agent-chat", ProviderModelKey: "v2-agent-chat",
 		Capability: "text", Protocol: "chat-completion", Enabled: true, PriceConfigured: true,
 	})
@@ -583,18 +582,18 @@ func TestAgentWorkerV2TwoInstancesTakeoverAndFaults(t *testing.T) {
 	textSpec, _ := json.Marshal(map[string]any{"version": 1, "capability": "text", "operations": []string{"text"}})
 	textModel, err := graphA.LogicalModel.CreateModel(ctx, adminID, logicalmodelapi.LogicalModel{
 		Code: "agent-text", Name: "V2 Agent Text", Capability: "text", Enabled: true,
-		BillingMode: "token", CacheWritePriceMicrocredits: 1,
+		BillingMode: "token", CacheWriteTokenPriceMicrocredits: 1,
 	})
 	if err != nil {
 		t.Fatalf("create text model: %v", err)
 	}
-	revision, err := graphA.LogicalModel.PublishRevision(ctx, adminID, textModel.ID, string(textSpec), "{}")
+	revision, err := graphA.LogicalModel.PublishRevision(ctx, adminID, textModel.ID, json.RawMessage(textSpec), json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatalf("publish text revision: %v", err)
 	}
 	if _, err := graphA.LogicalModel.SavePriceSKU(ctx, adminID, logicalmodelapi.PriceSKU{
 		LogicalModelRevisionID: revision.ID, Code: "v2-agent-default", Name: "default",
-		SelectorKey: "{}", SelectorJSON: "{}", BillingMode: "token", Enabled: true,
+		SelectorKey: "{}", Selector: json.RawMessage(`{}`), BillingMode: "token", Enabled: true,
 		InputTokenPriceMicrocredits: 1, OutputTokenPriceMicrocredits: 1, CachedTokenPriceMicrocredits: 1,
 	}); err != nil {
 		t.Fatalf("save text SKU: %v", err)
@@ -604,7 +603,7 @@ func TestAgentWorkerV2TwoInstancesTakeoverAndFaults(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("save text route: %v", err)
 	}
-	if _, err := graphA.Slice1.Billing.AdminGrant(ctx, adminID, userID, *big.NewInt(100_000_000), "V2 agent run"); err != nil {
+	if _, err := graphA.Slice1.Billing.AdminGrant(ctx, adminID, userID, 100_000_000, "V2 agent run"); err != nil {
 		t.Fatalf("grant credits: %v", err)
 	}
 	imageBytes := miniPNG(t)
@@ -727,7 +726,7 @@ func TestAgentWorkerV2TwoInstancesTakeoverAndFaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("account before: %v", err)
 	}
-	beforeAvailable := accountBefore.AvailableMicrocredits.Int64()
+	beforeAvailable := accountBefore.AvailableMicrocredits
 
 	status, raw := v1JSON(t, client, http.MethodPost, serverA.URL+"/agent/conversations/messages", user.Token, map[string]any{
 		"scope":           map[string]string{"type": "asset", "id": asset.ID},
@@ -1009,8 +1008,8 @@ func TestAgentWorkerV2TwoInstancesTakeoverAndFaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("account after: %v", err)
 	}
-	if beforeAvailable-accountAfter.AvailableMicrocredits.Int64() != totalActual || accountAfter.ReservedMicrocredits.Int64() != 0 {
-		t.Fatalf("V2 balance delta=%d reserved=%d want actual=%d", beforeAvailable-accountAfter.AvailableMicrocredits.Int64(), accountAfter.ReservedMicrocredits.Int64(), totalActual)
+	if beforeAvailable-accountAfter.AvailableMicrocredits != totalActual || accountAfter.ReservedMicrocredits != 0 {
+		t.Fatalf("V2 balance delta=%d reserved=%d want actual=%d", beforeAvailable-accountAfter.AvailableMicrocredits, accountAfter.ReservedMicrocredits, totalActual)
 	}
 	var goJournal int
 	if err := dbA.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_platform_operations WHERE owner_user_id=$1 AND run_id=$2 AND status='succeeded'`, userID, runID).Scan(&goJournal); err != nil || goJournal != 1 {

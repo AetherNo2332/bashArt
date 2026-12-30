@@ -215,6 +215,8 @@ export class HostLoopSession implements RunSession {
   private tools: ToolTurnCoordinator | undefined;
   private modelTurnHost: HostModelTurn | undefined;
   private sessionSignal: AbortSignal | undefined;
+  private compactionPhase: "idle" | "running" | "confirmed" | "failed" = "idle";
+  private compactionAttempt = 0;
 
   constructor(options: HostLoopSessionOptions) {
     if (!options.provider || typeof options.provider.run !== "function" || typeof options.provider.id !== "string") {
@@ -348,7 +350,10 @@ export class HostLoopSession implements RunSession {
     this.modelTurnHost = modelTurnHost;
 
     const host: LoopHost = {
-      modelTurn: (input, requestSignal) => modelTurnHost.modelTurn(input, requestSignal),
+      modelTurn: async (input, requestSignal) => {
+        if (input.purpose === "compaction") await this.beginCompaction(requestSignal);
+        return modelTurnHost.modelTurn(input, requestSignal);
+      },
       executeTool: (input, requestSignal) => this.executeTool(input, requestSignal),
       ...(bridge.compaction
         ? {
@@ -360,6 +365,7 @@ export class HostLoopSession implements RunSession {
 
     try {
       const outcome = await this.options.provider.run(loopInput, host, this.sessionSignal!);
+      await this.finishUnconfirmedCompaction(signal);
       try {
         assertLoopContract("LoopOutcome", outcome);
       } catch (error) {
@@ -378,6 +384,7 @@ export class HostLoopSession implements RunSession {
       }
       return outcomeOfProvider(outcome);
     } catch (error) {
+      await this.finishUnconfirmedCompaction(signal);
       if (signal.aborted) return { status: "canceled" };
       if (this.tools?.failure) {
         return { status: "failed", error: { code: this.tools.failure.code, message: this.tools.failure.message } };
@@ -419,6 +426,44 @@ export class HostLoopSession implements RunSession {
     };
   }
 
+  /**
+   * Public, provider-neutral compaction status. Only three progress facts are
+   * published on the existing `status` event: started, confirmed, failed exit.
+   * The summary text and internal prompts never enter the event payload.
+   */
+  private async enqueueCompactionStatus(
+    status: "compacting" | "compacted" | "compaction_failed",
+    ordinal: number,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (!this.outbox) return;
+    this.outbox.add("compaction", ordinal, { kind: "status", status });
+    await this.outbox.flush(signal ?? this.sessionSignal);
+  }
+
+  private async beginCompaction(signal?: AbortSignal): Promise<void> {
+    if (!this.outbox || this.compactionPhase === "running") return;
+    this.compactionAttempt += 1;
+    this.compactionPhase = "running";
+    await this.enqueueCompactionStatus("compacting", (this.compactionAttempt - 1) * 2, signal);
+  }
+
+  /** A started compaction that never reached host confirmation must not spin. */
+  private async finishUnconfirmedCompaction(signal: AbortSignal): Promise<void> {
+    if (!this.outbox || this.compactionPhase !== "running" || signal.aborted) return;
+    this.compactionPhase = "failed";
+    try {
+      await this.enqueueCompactionStatus(
+        "compaction_failed",
+        (this.compactionAttempt - 1) * 2 + 1,
+        signal,
+      );
+    } catch {
+      // The terminal outcome remains authoritative; a best-effort public
+      // status failure must not rewrite the run result.
+    }
+  }
+
   private async compact(request: CompactionRequest, signal?: AbortSignal): Promise<void> {
     assertLoopContract("CompactionRequest", request);
     const { candidate, ref } = request;
@@ -454,20 +499,58 @@ export class HostLoopSession implements RunSession {
       tokensAfter: candidate.tokens_after,
       throughEntryId: ref.continuity_ref,
     };
-    await gate.submit(
-      {
-        compaction: (lease, id, reason, checkpoint, sig) =>
-          compactionMethod.call(this.options.bridge, lease, id, reason, checkpoint, sig),
-      },
-      this.options.lease,
-      legacy,
-      this.outbox?.confirmedSeq ?? 0,
+    if (this.compactionPhase !== "running") {
+      // Direct host.compact calls (e.g. tests / providers submitting a
+      // candidate without a model turn) still get one complete notice.
+      this.compactionAttempt += 1;
+      this.compactionPhase = "running";
+    }
+    try {
+      await gate.submit(
+        {
+          compaction: (lease, id, reason, checkpoint, sig) =>
+            compactionMethod.call(this.options.bridge, lease, id, reason, checkpoint, sig),
+        },
+        this.options.lease,
+        legacy,
+        this.outbox?.confirmedSeq ?? 0,
+        signal ?? this.sessionSignal,
+      );
+    } catch (error) {
+      this.compactionPhase = "failed";
+      try {
+        await this.enqueueCompactionStatus(
+          "compaction_failed",
+          (this.compactionAttempt - 1) * 2 + 1,
+          signal ?? this.sessionSignal,
+        );
+      } catch {
+        // Preserve the authoritative compaction error below.
+      }
+      throw error;
+    }
+    this.compactionPhase = "confirmed";
+    await this.enqueueCompactionStatus(
+      "compacted",
+      (this.compactionAttempt - 1) * 2 + 1,
       signal ?? this.sessionSignal,
     );
   }
 
   usage(): import("../../frames.js").Usage | undefined {
     return this.modelTurnHost?.usage();
+  }
+
+  lastUsage(): import("../../frames.js").Usage | undefined {
+    return this.modelTurnHost?.lastUsage();
+  }
+
+  lastChatUsage(): import("../../frames.js").Usage | undefined {
+    return this.modelTurnHost?.lastChatUsage();
+  }
+
+  usageBreakdown(): import("../../frames.js").UsageBreakdown | undefined {
+    return this.modelTurnHost?.usageBreakdown();
   }
 
   async dispose(): Promise<void> {

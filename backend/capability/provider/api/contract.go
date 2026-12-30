@@ -196,6 +196,7 @@ type AgentResult = struct {
 
 // FetchRequest is the transport-neutral upstream request handed to the injected
 // Fetch port. foundation/outbound is adapted to this shape only in assembly/.
+// seam: provider/transport / 出站 fetch 端口形状，不出 wire
 type FetchRequest struct {
 	Method  string
 	URL     string
@@ -204,6 +205,7 @@ type FetchRequest struct {
 }
 
 // FetchResponse is the neutral upstream response.
+// seam: provider/transport / 出站响应端口形状（Body []byte），不出 wire
 type FetchResponse struct {
 	Status  int
 	Headers map[string]string
@@ -211,6 +213,7 @@ type FetchResponse struct {
 }
 
 // ExecuteRequest is the trusted adapter's call to the neutral transport.
+// seam: provider/transport / 传输中性调用端口，不出 wire
 type ExecuteRequest struct {
 	BaseURL      string
 	Spec         RequestSpec
@@ -218,6 +221,7 @@ type ExecuteRequest struct {
 }
 
 // ExecuteResult is the bounded, redacted upstream response.
+// seam: provider/transport / 脱敏上游响应端口，不出 wire
 type ExecuteResult struct {
 	Status  int
 	Headers map[string]string
@@ -227,4 +231,47 @@ type ExecuteResult struct {
 // Executor is the provider capability's neutral execution surface.
 type Executor interface {
 	Execute(ctx context.Context, request ExecuteRequest) (ExecuteResult, error)
+}
+
+// QueryTaskRequest is the read-only upstream task query. The caller records the
+// upstream protocol id and request identity from the durable task snapshot;
+// the provider capability never invents or re-derives them. Headers are extra
+// outbound headers injected by the trusted host, never by an adapter.
+// seam: provider/query / 上游任务查询端口，不出 wire
+type QueryTaskRequest struct {
+	// Protocol is the adapter metadata ID (legacy aliases are accepted as a
+	// fallback). It selects the adapter that owns the poll translation.
+	Protocol string
+	// BaseURL is the configured upstream root for the selected adapter.
+	BaseURL string
+	// Model is the model recorded on the submitted task.
+	Model string
+	// Capability is the generation axis (text/image/video/audio) of the task.
+	Capability string
+	// Operation is the recorded provider operation, when the adapter needs it.
+	Operation string
+	// ProviderTaskID is the upstream request id recorded at acceptance.
+	ProviderTaskID string
+	// Headers are extra outbound headers injected by the trusted host.
+	Headers map[string]string
+	// Metadata is the opaque adapter metadata recorded at submission.
+	Metadata map[string]any
+}
+
+// QueryTaskResult is the bounded, redacted projection of one upstream poll.
+// Media carries URL references only; large base64 data URLs, weights and free
+// metadata are not copied out of the adapter result.
+// seam: provider/query / 上游轮询脱敏投影端口，不出 wire
+type QueryTaskResult struct {
+	TaskID  string
+	Status  Status
+	Stage   string
+	Message string
+	Media   []MediaReference
+}
+
+// TaskQuerier is the narrow read-only upstream task query surface. It performs
+// exactly one request: no polling loop, no persistence, no call log.
+type TaskQuerier interface {
+	QueryTask(ctx context.Context, request QueryTaskRequest) (QueryTaskResult, error)
 }

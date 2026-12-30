@@ -62,7 +62,7 @@ func newDelivery(t *testing.T, log Ports, idErr error) *T {
 func message() api.Delivery {
 	return api.Delivery{
 		UserID: "u1", Channel: "email", To: "alice@example.com",
-		Template: "verify_email", Subject: "your code", Body: "code 123456",
+		Template: api.PurposeVerifyEmail, Subject: "your code", Body: "code 123456",
 	}
 }
 
@@ -90,8 +90,8 @@ func TestDeliver_SendsOnceAndLogsSentWithStageHostAndDuration(t *testing.T) {
 	}
 	entry := log.logs[0]
 	if entry.ID != "log-1" || entry.UserID != "u1" || entry.ToAddress != "alice@example.com" ||
-		entry.Template != "verify_email" || entry.Subject != "your code" ||
-		entry.Status != "sent" || entry.Error != "" || !entry.CreatedAt.Equal(fixedNow().Add(37*time.Millisecond)) {
+		entry.Template != api.PurposeVerifyEmail || entry.Subject != "your code" ||
+		entry.Status != api.StatusSent || entry.Error != "" || !entry.CreatedAt.Equal(fixedNow().Add(37*time.Millisecond)) {
 		t.Fatalf("log entry = %+v", entry)
 	}
 	if entry.Stage != mailmodel.StageComplete {
@@ -115,7 +115,7 @@ func TestDeliver_SendFailureRecordsTheFailedStageAndIsReportedUnavailable(t *tes
 		t.Fatalf("send calls = %d, logs = %d; want 1 and 1", sender.calls, len(log.logs))
 	}
 	entry := log.logs[0]
-	if entry.Status != "failed" || entry.Error != "smtp: 451" || entry.Reason != "smtp: 451" {
+	if entry.Status != api.StatusFailed || entry.Error != "smtp: 451" || entry.Reason != "smtp: 451" {
 		t.Fatalf("failed log entry = %+v", entry)
 	}
 	if entry.Stage != mailmodel.StageAuth {

@@ -4,11 +4,26 @@ import type { MessageKey } from '@/i18n'
 import { ConfirmDialog } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { InputNumber } from '@/shared/ui/input-number'
+import { Select } from '@/shared/ui/select'
 import { Switch } from '@/shared/ui/switch'
-import { Textarea } from '@/shared/ui/textarea'
 import { FieldRow } from '@/shared/ui/field-row'
 import type { AdminPorts } from '../../model/ports'
 import type { AdminRow, AdminUserGroupDraft } from '../../model/types'
+import {
+  BADGE_STYLE_NONE,
+  BADGE_STYLE_SVIP,
+  BADGE_STYLE_VIP,
+  MAX_GROUP_RATIO_BPS,
+  bpsToRatioDecimal,
+  creditsToMicro,
+  groupChannelWarning,
+  microToCredits,
+  normalizeBadgeStyle,
+  parseOverrideRows,
+  ratioDecimalToBps,
+  serializeOverrideRows,
+} from '../../model/group-pricing'
+import type { GroupOverrideRow } from '../../model/group-pricing'
 
 /**
  * 用户分组编辑器弹窗（新建 / 编辑共用）。纯展示 + 回调；不直接发 IO，提交态与端口调用由 hook 注入。
@@ -18,6 +33,10 @@ import type { AdminRow, AdminUserGroupDraft } from '../../model/types'
  * 不沿用上一次的残留草稿。编辑态 code 只读（后端也拒绝改 code）。
  * 编辑态显式渠道授权从 `listUserGroupChannels` 读取；读取失败时不提交 `channelIds`，
  * 避免把未知授权覆盖成空集。
+ *
+ * 单位换算（U10）：倍率录入小数（1 = 100%）提交 ×10000；积分录入展示值提交 ×1e6；展示 ÷10000 / ÷1e6。
+ * 模型覆盖（U11）走结构化行编辑，组装 `GroupOverrideRow[]` 再序列化 JSON；空列表落 `[]`。
+ * 徽章样式（U12）词表选择 none / vip / svip，自由字符串不再下发。
  */
 
 function rowString(row: AdminRow | null, key: string): string {
@@ -36,6 +55,13 @@ function rowBoolean(row: AdminRow | null, key: string): boolean {
 
 type GrantLoadState = 'idle' | 'loading' | 'ready' | 'failed'
 
+const EMPTY_OVERRIDE: GroupOverrideRow = {
+  modelKey: '',
+  ratioBasisPoints: 0,
+  pointsPerUsdMicro: 0,
+  pointsPerCnyMicro: 0,
+}
+
 function GroupDialogBody(props: {
   open: boolean
   initial: AdminRow | null
@@ -50,14 +76,14 @@ function GroupDialogBody(props: {
   const [code, setCode] = useState(() => rowString(props.initial, 'code'))
   const [description, setDescription] = useState(() => rowString(props.initial, 'description'))
   const [badgeLabel, setBadgeLabel] = useState(() => rowString(props.initial, 'badgeLabel'))
-  const [badgeStyle, setBadgeStyle] = useState(() => rowString(props.initial, 'badgeStyle'))
+  const [badgeStyle, setBadgeStyle] = useState(() => normalizeBadgeStyle(rowString(props.initial, 'badgeStyle')))
   const [sortOrder, setSortOrder] = useState(() => rowNumber(props.initial, 'sortOrder'))
-  const [ratioBasisPoints, setRatioBasisPoints] = useState(() => rowNumber(props.initial, 'ratioBasisPoints'))
-  const [pointsPerUsd, setPointsPerUsd] = useState(() => rowNumber(props.initial, 'pointsPerUsd'))
-  const [pointsPerCny, setPointsPerCny] = useState(() => rowNumber(props.initial, 'pointsPerCny'))
+  const [ratioBps, setRatioBps] = useState(() => rowNumber(props.initial, 'ratioBasisPoints'))
+  const [pointsPerUsdMicro, setPointsPerUsdMicro] = useState(() => rowNumber(props.initial, 'pointsPerUsd'))
+  const [pointsPerCnyMicro, setPointsPerCnyMicro] = useState(() => rowNumber(props.initial, 'pointsPerCny'))
   const [allChannels, setAllChannels] = useState(() => rowBoolean(props.initial, 'allChannels'))
-  const [modelOverridesJson, setModelOverridesJson] = useState(() =>
-    rowString(props.initial, 'modelOverridesJson'),
+  const [rows, setRows] = useState<GroupOverrideRow[]>(
+    () => parseOverrideRows(props.initial?.modelOverrides) ?? [],
   )
   const [channels, setChannels] = useState<AdminRow[]>([])
   const [selectedChannels, setSelectedChannels] = useState<string[]>([])
@@ -99,22 +125,33 @@ function GroupDialogBody(props: {
     )
   }
 
+  const updateRow = (index: number, patch: Partial<GroupOverrideRow>) => {
+    setRows((prev) => prev.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)))
+  }
+
+  const addRow = () => {
+    setRows((prev) => [...prev, { ...EMPTY_OVERRIDE }])
+  }
+
+  const removeRow = (index: number) => {
+    setRows((prev) => prev.filter((_, rowIndex) => rowIndex !== index))
+  }
+
   const handleConfirm = () => {
     if (name.trim() === '' || code.trim() === '') {
       setError('admin.error.empty')
       return
     }
-    const overrides = modelOverridesJson.trim()
-    if (overrides !== '') {
-      try {
-        if (!Array.isArray(JSON.parse(overrides))) {
-          setError('admin.error.json')
-          return
-        }
-      } catch {
-        setError('admin.error.json')
-        return
-      }
+    // 部分填写的覆盖行：模型标识为空则丢弃；模型标识存在而倍率越界交后端拒绝。
+    const kept = rows.filter((row) => row.modelKey !== '')
+    const invalid = kept.some(
+      (row) =>
+        row.ratioBasisPoints < 0 ||
+        row.ratioBasisPoints > MAX_GROUP_RATIO_BPS,
+    )
+    if (invalid) {
+      setError('admin.error.invalid')
+      return
     }
     setError(null)
     const draft: AdminUserGroupDraft = {
@@ -122,13 +159,13 @@ function GroupDialogBody(props: {
       name: name.trim(),
       description: description.trim(),
       badgeLabel: badgeLabel.trim(),
-      badgeStyle: badgeStyle.trim(),
+      badgeStyle,
       sortOrder,
-      ratioBasisPoints,
-      pointsPerUsd,
-      pointsPerCny,
+      ratioBasisPoints: ratioBps,
+      pointsPerUsd: pointsPerUsdMicro,
+      pointsPerCny: pointsPerCnyMicro,
       allChannels,
-      modelOverridesJson: overrides,
+      modelOverrides: serializeOverrideRows(kept),
     }
     // 仅成功读到现有授权时才把 channelIds 交给写轴；读取失败 / 仍在加载时不改写。
     if (editing && grantState === 'ready') {
@@ -136,6 +173,13 @@ function GroupDialogBody(props: {
     }
     props.onSubmit(draft)
   }
+
+  const badgeStyleOptions = [
+    { value: BADGE_STYLE_NONE, labelKey: 'admin.field.groupBadgeStyle.option.none' },
+    { value: BADGE_STYLE_VIP, labelKey: 'admin.field.groupBadgeStyle.option.vip' },
+    { value: BADGE_STYLE_SVIP, labelKey: 'admin.field.groupBadgeStyle.option.svip' },
+  ].map((option) => ({ value: option.value, label: t(option.labelKey as MessageKey) }))
+  const badgePreviewVisible = badgeStyle !== BADGE_STYLE_NONE && badgeLabel.trim() !== ''
 
   return (
     <ConfirmDialog
@@ -182,12 +226,19 @@ function GroupDialogBody(props: {
             />
           </FieldRow>
           <FieldRow label={t('admin.field.groupBadgeStyle')} htmlFor="group-badge-style">
-            <Input
-              id="group-badge-style"
-              value={badgeStyle}
-              onChange={(event) => setBadgeStyle(event.target.value)}
-              placeholder={t('admin.field.groupBadgeStyle.placeholder')}
-            />
+            <div className="flex items-center gap-2">
+              <Select
+                aria-label={t('admin.field.groupBadgeStyle')}
+                value={badgeStyle}
+                onValueChange={setBadgeStyle}
+                options={badgeStyleOptions}
+              />
+              {badgePreviewVisible ? (
+                <span className="rounded border border-line bg-surface px-1.5 py-0.5 text-caption text-fg">
+                  {badgeLabel.trim()}
+                </span>
+              ) : null}
+            </div>
           </FieldRow>
         </div>
         <div className="grid grid-cols-4 gap-3">
@@ -200,38 +251,96 @@ function GroupDialogBody(props: {
           </FieldRow>
           <FieldRow label={t('admin.field.ratioBasisPoints')}>
             <InputNumber
-              value={ratioBasisPoints}
+              value={bpsToRatioDecimal(ratioBps)}
               min={0}
-              onChange={(next) => setRatioBasisPoints(next ?? 0)}
+              step={0.01}
+              onChange={(next) => setRatioBps(next === null ? 0 : ratioDecimalToBps(next))}
             />
           </FieldRow>
           <FieldRow label={t('admin.field.pointsPerUsd')}>
             <InputNumber
-              value={pointsPerUsd}
+              value={microToCredits(pointsPerUsdMicro)}
               min={0}
-              onChange={(next) => setPointsPerUsd(next ?? 0)}
+              step={0.01}
+              onChange={(next) => setPointsPerUsdMicro(next === null ? 0 : creditsToMicro(next))}
             />
           </FieldRow>
           <FieldRow label={t('admin.field.pointsPerCny')}>
             <InputNumber
-              value={pointsPerCny}
+              value={microToCredits(pointsPerCnyMicro)}
               min={0}
-              onChange={(next) => setPointsPerCny(next ?? 0)}
+              step={0.01}
+              onChange={(next) => setPointsPerCnyMicro(next === null ? 0 : creditsToMicro(next))}
             />
           </FieldRow>
         </div>
-        <FieldRow label={t('admin.field.groupModelOverrides')} htmlFor="group-model-overrides">
-          <Textarea
-            id="group-model-overrides"
-            rows={2}
-            value={modelOverridesJson}
-            onChange={(event) => setModelOverridesJson(event.target.value)}
-            placeholder={t('admin.field.groupModelOverrides.placeholder')}
-          />
+
+        <FieldRow label={t('admin.field.groupModelOverrides')}>
+          <div className="flex flex-col gap-2">
+            {rows.map((row, index) => (
+              <div key={index} className="grid grid-cols-[1fr_1fr_1fr_1fr_auto] items-center gap-2">
+                <Input
+                  aria-label={t('admin.field.groupOverride.modelKey' as MessageKey)}
+                  value={row.modelKey}
+                  onChange={(event) => updateRow(index, { modelKey: event.target.value })}
+                  placeholder={t('admin.field.groupOverride.modelKey' as MessageKey)}
+                />
+                <InputNumber
+                  aria-label={t('admin.field.groupOverride.ratio' as MessageKey)}
+                  value={bpsToRatioDecimal(row.ratioBasisPoints)}
+                  min={0}
+                  step={0.01}
+                  onChange={(next) =>
+                    updateRow(index, { ratioBasisPoints: next === null ? 0 : ratioDecimalToBps(next) })
+                  }
+                />
+                <InputNumber
+                  aria-label={t('admin.field.groupOverride.usd' as MessageKey)}
+                  value={microToCredits(row.pointsPerUsdMicro)}
+                  min={0}
+                  step={0.01}
+                  onChange={(next) =>
+                    updateRow(index, { pointsPerUsdMicro: next === null ? 0 : creditsToMicro(next) })
+                  }
+                />
+                <InputNumber
+                  aria-label={t('admin.field.groupOverride.cny' as MessageKey)}
+                  value={microToCredits(row.pointsPerCnyMicro)}
+                  min={0}
+                  step={0.01}
+                  onChange={(next) =>
+                    updateRow(index, { pointsPerCnyMicro: next === null ? 0 : creditsToMicro(next) })
+                  }
+                />
+                <button
+                  type="button"
+                  aria-label={t('admin.field.groupOverride.remove' as MessageKey)}
+                  onClick={() => removeRow(index)}
+                  className="text-caption text-danger hover:underline"
+                >
+                  {t('admin.field.groupOverride.remove' as MessageKey)}
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              aria-label={t('admin.field.groupOverride.add' as MessageKey)}
+              onClick={addRow}
+              className="self-start text-caption text-brand hover:underline"
+            >
+              {t('admin.field.groupOverride.add' as MessageKey)}
+            </button>
+          </div>
         </FieldRow>
+
         <FieldRow label={t('admin.field.allChannels')}>
-          <div className="flex h-9 items-center">
-            <Switch checked={allChannels} onCheckedChange={setAllChannels} />
+          <div className="flex flex-col gap-1">
+            <div className="flex h-9 items-center">
+              <Switch checked={allChannels} onCheckedChange={setAllChannels} />
+            </div>
+            {groupChannelWarning(allChannels, selectedChannels) ? (
+              <span className="text-caption text-muted">{t('admin.field.groupChannelsNoModels' as MessageKey)}</span>
+            ) : null}
           </div>
         </FieldRow>
         {editing ? (

@@ -12,6 +12,7 @@ import (
 	"math"
 	"strings"
 
+	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/task/api"
 )
 
@@ -22,7 +23,7 @@ type store interface {
 }
 
 type billing interface {
-	Order(ctx context.Context, orderID string) (api.Order, error)
+	Order(ctx context.Context, orderID string) (billingapi.Order, error)
 }
 
 // Deps is the snapshot facade's dependency statement.
@@ -61,7 +62,7 @@ func (t *T) Snapshot(ctx context.Context, principal api.Principal, taskID string
 		return api.TaskSnapshot{}, api.ErrNotFound
 	}
 	if snapshot.Resources == nil {
-		snapshot.Resources = []api.Resource{}
+		snapshot.Resources = []api.TaskResource{}
 	}
 	if snapshot.Execution.Unbilled {
 		// A non-billing control lease has no order to join. Its snapshot keeps
@@ -131,7 +132,7 @@ func (t *T) ListTasks(ctx context.Context, principal api.Principal, query api.Ta
 	}
 	for i := range page.Items {
 		if page.Items[i].Resources == nil {
-			page.Items[i].Resources = []api.Resource{}
+			page.Items[i].Resources = []api.TaskResource{}
 		}
 	}
 	page.Page = normalized.Page
@@ -157,6 +158,7 @@ func normalizeListQuery(query api.TaskListQuery) (api.TaskListQuery, error) {
 	query.Capability = strings.TrimSpace(query.Capability)
 	query.LogicalModelID = strings.TrimSpace(query.LogicalModelID)
 	query.Model = strings.TrimSpace(query.Model)
+	query.Keyword = strings.TrimSpace(query.Keyword)
 	if query.CanvasID != "" {
 		if query.TargetKind != "" && query.TargetKind != "canvas" {
 			return api.TaskListQuery{}, fmt.Errorf("%w: canvas_id conflicts with target_kind %q", api.ErrInvalid, query.TargetKind)

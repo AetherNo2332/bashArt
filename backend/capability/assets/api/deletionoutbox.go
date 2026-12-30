@@ -8,24 +8,24 @@ import (
 
 // DeletionJob is one row of the deletion outbox.
 type DeletionJob struct {
-	ID             string
-	ResourceID     string
-	UserID         string
-	ObjectKey      string
-	Status         string
-	Attempts       int
-	NextAttemptAt  time.Time
-	LastError      string
-	LeaseOwner     string
-	LeaseExpiresAt time.Time
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	ID             string    `json:"id"`
+	ResourceID     string    `json:"resource_id"`
+	UserID         string    `json:"user_id"`
+	ObjectKey      string    `json:"object_key"`
+	Status         string    `json:"status"`
+	Attempts       int       `json:"attempts"`
+	NextAttemptAt  time.Time `json:"next_attempt_at"`
+	LastError      string    `json:"last_error"`
+	LeaseOwner     string    `json:"lease_owner"`
+	LeaseExpiresAt time.Time `json:"lease_expires_at"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 // DeletionJobPage is one page of deletion outbox rows plus its total.
 type DeletionJobPage struct {
-	Items    []DeletionJob
-	Total    int64
-	Page     int
-	PageSize int
+	Items    []DeletionJob `json:"items"`
+	Total    int64         `json:"total"`
+	Page     int           `json:"page"`
+	PageSize int           `json:"page_size"`
 }

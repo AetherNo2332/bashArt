@@ -14,7 +14,7 @@ func TestDeliver_RequiresEnabledUsableConfigBeforeTouchingTheTransportOrLog(t *t
 	ctx := context.Background()
 	send := api.Delivery{
 		UserID: "u1", Channel: "email", To: "alice@example.com",
-		Template: "verify_email", Subject: "your code", Body: "123456",
+		Template: api.PurposeVerifyEmail, Subject: "your code", Body: "123456",
 	}
 	cases := []struct {
 		name      string
@@ -64,7 +64,7 @@ func TestDeliver_BuildsTransportFromPersistedConfigEachAttempt(t *testing.T) {
 	}
 	if err := module.Deliver(ctx, api.Delivery{
 		UserID: "u1", Channel: "email", To: "alice@example.com",
-		Template: "verify_email", Subject: "your code", Body: "123456",
+		Template: api.PurposeVerifyEmail, Subject: "your code", Body: "123456",
 	}); err != nil {
 		t.Fatalf("deliver: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestDeliver_BuildsTransportFromPersistedConfigEachAttempt(t *testing.T) {
 		t.Fatalf("built From = %q", built.From)
 	}
 	entry := fixture.Store.Logs[0]
-	if entry.Status != "sent" || entry.Stage != mailmodel.StageComplete ||
+	if entry.Status != api.StatusSent || entry.Stage != mailmodel.StageComplete ||
 		entry.SMTPHost != "smtp.example.com" || entry.DurationMS != 0 {
 		t.Fatalf("delivery log = %+v", entry)
 	}
@@ -102,7 +102,7 @@ func TestDeliver_PropagatesFailedTransportStageAndHostIntoTheLog(t *testing.T) {
 		t.Fatalf("delivery log rows = %d, want 1", len(fixture.Store.Logs))
 	}
 	entry := fixture.Store.Logs[0]
-	if entry.Status != "failed" || entry.Stage != mailmodel.StageAuth || entry.Reason != "smtp: 535" {
+	if entry.Status != api.StatusFailed || entry.Stage != mailmodel.StageAuth || entry.Reason != "smtp: 535" {
 		t.Fatalf("failed log = %+v", entry)
 	}
 	if entry.SMTPHost != "smtp-target.example.com" {
@@ -148,8 +148,8 @@ func TestSendTestEmail_UsesPersistedConfigAndFailsClosedWhenDisabled(t *testing.
 		t.Fatalf("test mail log rows = %d, want 1", len(enabled.Store.Logs))
 	}
 	entry := enabled.Store.Logs[0]
-	if entry.UserID != "admin-1" || entry.Template != "test" || entry.Purpose != "test" ||
-		entry.Status != "sent" || entry.Stage != mailmodel.StageComplete || entry.SMTPHost != "smtp-test.example.com" {
+	if entry.UserID != "admin-1" || entry.Template != api.PurposeTest || entry.Purpose != api.PurposeTest ||
+		entry.Status != api.StatusSent || entry.Stage != mailmodel.StageComplete || entry.SMTPHost != "smtp-test.example.com" {
 		t.Fatalf("test mail log = %+v", entry)
 	}
 }

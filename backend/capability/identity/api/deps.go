@@ -22,6 +22,14 @@ type Directory interface {
 	UserByLogin(ctx context.Context, login string) (User, error)
 	HasAdmin(ctx context.Context) (bool, error)
 	UserCount(ctx context.Context) (int, error)
+	// CountActiveAdminsExcluding reports how many active administrators exist,
+	// excluding one account id. The last-administrator protection reads it before
+	// a role demotion, a disable or a bulk disable: zero means the excluded
+	// account is the last admin and the action must be refused.
+	CountActiveAdminsExcluding(ctx context.Context, excludeID string) (int, error)
+	// CountUsersByGroupCode reports how many accounts hold the given user-group
+	// code. It backs the group-side "in use" count owned by the group domain.
+	CountUsersByGroupCode(ctx context.Context, code string) (int, error)
 }
 
 // Registrar is the write side of the account table. Update is deliberately one
@@ -128,6 +136,31 @@ type AuditRecorder interface {
 type AdminStore interface {
 	List(ctx context.Context, query AdminUserQuery) (AdminUserPage, error)
 	ApplyStatus(ctx context.Context, userID, status string, updatedAt time.Time) (bool, error)
+	// BatchByIDs resolves summaries by id, omitting unknown ids. It backs the
+	// read-only directory reader BatchByIDs.
+	BatchByIDs(ctx context.Context, ids []string) ([]AdminUserSummary, error)
+	// SearchIDs returns account ids matching the query, bounded by limit.
+	SearchIDs(ctx context.Context, query string, limit int) ([]string, error)
+	// OverviewTotals aggregates the account lifecycle counts owned by identity
+	// for the administrator overview. It reads only the users table.
+	OverviewTotals(ctx context.Context) (UserOverviewTotals, error)
+}
+
+// ActivityLedger is the persistence port of the identity login-activity daily
+// ledger. It is optional (nil = the login path records no activity and the
+// metrics reader serves an empty projection); the store behind it owns only
+// the user_activity_days table and reads no other domain's rows.
+//
+// RecordLogin is an idempotent upsert keyed by (userID, day): the same day
+// accumulates login_count, and first/last_active_at bracket that day's logins.
+// CountActiveUsersInWindow returns COUNT(DISTINCT user_id) for the inclusive
+// [startDay, endDay] day range. DailyActivity returns one row per calendar day
+// present in the range, grouped by day; missing days are zero-filled by the
+// module, never by the store.
+type ActivityLedger interface {
+	RecordLogin(ctx context.Context, userID, day string, now time.Time) error
+	CountActiveUsersInWindow(ctx context.Context, startDay, endDay string) (int, error)
+	DailyActivity(ctx context.Context, startDay, endDay string) ([]ActivityTrendDay, error)
 }
 
 // PromoterBinder forwards the affiliate code a registration carried to the
@@ -136,6 +169,21 @@ type AdminStore interface {
 // best-effort: a binding failure must never fail the registration.
 type PromoterBinder interface {
 	BindReferral(ctx context.Context, userID, code string) error
+}
+
+// SignupHook is the post-registration callback the affiliate bonus axis plugs
+// into. It is optional (nil = no hook) and best-effort: a hook failure must
+// never fail or roll back the registration, which has already committed. The
+// hook owner is responsible for its own idempotency (reference_key signup:<id>).
+type SignupHook interface {
+	OnRegistered(ctx context.Context, userID string) error
+}
+
+// GroupCatalog answers whether a user-group code exists. The group definition
+// lives outside identity; the port is optional (nil = the existence check is
+// skipped) and fail-closed on a read failure once injected.
+type GroupCatalog interface {
+	GroupExists(ctx context.Context, code string) (bool, error)
 }
 
 // PolicySource reads the access registration facts owned by policysettings. The
@@ -178,6 +226,14 @@ type Deps struct {
 	// registration carried. Optional; failure never fails registration.
 	PromoterBinder PromoterBinder
 
+	// SignupHook fires after the account has committed (password registration
+	// and OAuth first registration). Optional; failure never fails registration.
+	SignupHook SignupHook
+
+	// Groups resolves the existence of a user-group code. Optional; when nil
+	// the group-code existence check is skipped.
+	Groups GroupCatalog
+
 	// Policy is the registration/login policy source. Required: a missing policy
 	// source fails closed at construction instead of admitting a registration or
 	// projecting a hardcoded policy.
@@ -196,6 +252,11 @@ type Deps struct {
 	// Admin is the administrator directory persistence port.
 	Admin AdminStore
 
+	// Activity is the login-activity daily ledger persistence port. Optional:
+	// when nil, successful logins record no activity and the metrics reader
+	// serves an empty projection; a wiring gap never fails authentication.
+	Activity ActivityLedger
+
 	// Now is injected so every timestamp decision is deterministic in tests.
 	Now func() time.Time
 	// NewID mints row identities (UUIDv7 in production).
@@ -208,7 +269,7 @@ type Deps struct {
 	// Rand is the entropy source for session tokens, codes and PKCE verifiers.
 	Rand io.Reader
 	// Providers is the threshold OAuth/OIDC table (OIDC and Linux.do rows).
-	Providers []Provider
+	Providers []OAuthProvider
 	// OAuthProviderSource, when set, resolves the provider table again on each
 	// OAuth request instead of reading only the static Providers table. The
 	// composition root uses it for policy-driven rows (Linux.do): an
@@ -216,7 +277,7 @@ type Deps struct {
 	// next login without a restart. A nil source keeps the static table. A
 	// source error fails the login closed; a row that fails provider validation
 	// is dropped rather than taking the other providers down with it.
-	OAuthProviderSource func(ctx context.Context) ([]Provider, error)
+	OAuthProviderSource func(ctx context.Context) ([]OAuthProvider, error)
 	// Scopes is the registered target-kind allowlist of scopeauthz.
 	Scopes []string
 	// GrantKeys is the ordered worker-grant HMAC key set: the first entry signs,

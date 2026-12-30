@@ -1,4 +1,9 @@
 import { describe, expect, test } from 'bun:test'
+import type {
+  OrderPage,
+  ProductPage,
+  ReconcileReport,
+} from '@/capabilities/payment'
 import {
   createUnavailableAdminPorts,
   type AdminPaymentOrderQuery,
@@ -17,31 +22,40 @@ import {
  */
 
 const PAYMENT_ORDER = {
-  ID: 'order-1',
-  UserID: 'u1',
-  ProductID: 'credits-100',
-  Provider: 'testpay',
-  ProviderOrderID: 'po-1',
-  TradeNo: 'trade-1',
-  AmountCents: 1000,
-  PaidCents: 1000,
-  Currency: 'CNY',
-  Status: 'paid',
-  CreditedMicrocredits: 100000000,
-  StockReserved: false,
-  IdempotencyKey: 'idem-1',
-  PayURL: '',
-  CreatedAt: '2026-12-18T00:00:00Z',
-  UpdatedAt: '2026-12-18T00:01:00Z',
-  PaidAt: '2026-12-18T00:01:00Z',
-  CreditedAt: '2026-12-18T00:02:00Z',
+  id: 'order-1',
+  user_id: 'u1',
+  product_id: 'credits-100',
+  product_name: '100 积分',
+  provider: 'testpay',
+  provider_order_id: 'po-1',
+  trade_no: 'trade-1',
+  amount_cents: 1000,
+  paid_cents: 1000,
+  currency: 'CNY',
+  status: 'paid',
+  credited_microcredits: 100000000,
+  stock_reserved: false,
+  idempotency_key: 'idem-1',
+  pay_url: '',
+  created_at: '2026-12-18T00:00:00Z',
+  updated_at: '2026-12-18T00:01:00Z',
+  paid_at: '2026-12-18T00:01:00Z',
+  credited_at: '2026-12-18T00:02:00Z',
+  refunded_at: '',
+  refunded_by: '',
+  refund_reason: '',
+}
+
+const REFUNDED_ORDER = {
+  ...PAYMENT_ORDER,
+  status: 'refunded',
+  refunded_at: '2026-12-18T00:05:00Z',
+  refunded_by: 'admin-1',
+  refund_reason: '用户重复支付',
 }
 
 function makeCapability(overrides: Partial<PaymentAdminCapability> = {}): PaymentAdminCapability {
   const base: PaymentAdminCapability = {
-    async exportCsv() {
-      return new Blob(['csv'])
-    },
     async exportOrdersCsv() {
       return new Blob(['csv'])
     },
@@ -52,22 +66,25 @@ function makeCapability(overrides: Partial<PaymentAdminCapability> = {}): Paymen
       return new Blob(['csv'])
     },
     async listOrders() {
-      return { Orders: [], Total: 0, Page: 1, PageSize: 20 }
+      return { orders: [], total: 0, page: 1, page_size: 20 }
     },
     async listReconciliations() {
-      return { Runs: [], Total: 0, Page: 1, PageSize: 20 }
+      return { runs: [], total: 0, page: 1, page_size: 20 }
     },
     async listReconciliationItems() {
-      return { Items: [], Total: 0, Page: 1, PageSize: 20 }
+      return { items: [], total: 0, page: 1, page_size: 20 }
     },
     async runReconciliation(day) {
-      return { Day: day, RunID: 'run-1', Checked: 0, Mismatched: 0, Items: [] }
+      return { day, run_id: 'run-1', checked: 0, mismatched: 0, provider: 'testpay', items: [] }
     },
     async queryOrder() {
       return PAYMENT_ORDER
     },
     async closeOrder() {
-      return { ...PAYMENT_ORDER, Status: 'closed' }
+      return { ...PAYMENT_ORDER, status: 'closed' }
+    },
+    async refundOrder() {
+      return REFUNDED_ORDER
     },
   }
   return { ...base, ...overrides }
@@ -84,7 +101,7 @@ describe('payment → admin 端口读轴 query 透传', () => {
       makeCapability({
         async listOrders(query, signal) {
           calls.push({ query, signal })
-          return { Orders: [PAYMENT_ORDER], Total: 11, Page: 2, PageSize: 10 }
+          return { orders: [PAYMENT_ORDER], total: 11, page: 2, page_size: 10 }
         },
       }),
     )
@@ -121,9 +138,14 @@ describe('payment → admin 端口读轴 query 透传', () => {
         {
           order: 'order-1',
           user: 'u1',
+          productName: '100 积分',
+          provider: 'testpay',
           amount: '1000 CNY',
           status: 'paid',
           time: '2026-12-18T00:00:00Z',
+          refundedAt: '',
+          refundedBy: '',
+          refundReason: '',
         },
       ],
       total: 11,
@@ -137,7 +159,7 @@ describe('payment → admin 端口读轴 query 透传', () => {
       makeCapability({
         async listOrders(query) {
           queries.push(query)
-          return { Orders: null, Total: 0, Page: 1, PageSize: 30 }
+          return { orders: null, total: 0, page: 1, page_size: 30 } as unknown as OrderPage
         },
       }),
     )
@@ -153,19 +175,26 @@ describe('payment → admin 端口读轴 query 透传', () => {
         async listReconciliations(query) {
           queries.push(query)
           return {
-            Runs: [
+            runs: [
               {
-                ID: 'run-1',
-                Day: '2026-12-17',
-                Status: 'done',
-                Checked: 3,
-                Mismatched: 0,
-                CreatedAt: '2026-12-18T00:00:00Z',
+                id: 'run-1',
+                day: '2026-12-17',
+                status: 'done',
+                checked: 3,
+                mismatched: 0,
+                provider: 'testpay',
+                attempt_count: 1,
+                started_at: '2026-12-18T00:00:00Z',
+                lease_expires_at: '2026-12-18T00:10:00:00Z',
+                finished_at: '2026-12-18T00:01:00:00Z',
+                failure_code: '',
+                failure_summary: '',
+                created_at: '2026-12-18T00:00:00Z',
               },
             ],
-            Total: 1,
-            Page: 3,
-            PageSize: 5,
+            total: 1,
+            page: 3,
+            page_size: 5,
           }
         },
       }),
@@ -190,6 +219,7 @@ describe('payment → admin 端口读轴 query 透传', () => {
           day: '2026-12-17',
           checked: 3,
           mismatched: 0,
+          provider: 'testpay',
           status: 'done',
           time: '2026-12-18T00:00:00Z',
         },
@@ -206,35 +236,35 @@ describe('payment → admin 端口读轴 query 透传', () => {
         async listReconciliationItems(runId, query) {
           calls.push({ runId, query })
           return {
-            Items: [
+            items: [
               {
-                ID: 'item-1',
-                RunID: 'run-1',
-                PaymentOrderID: 'order-1',
-                Kind: 'mismatched',
-                Detail: 'amount diff',
-                CreatedAt: '2026-12-18T00:00:00Z',
+                id: 'item-1',
+                run_id: 'run-1',
+                payment_order_id: 'order-1',
+                kind: 'amount_mismatch',
+                detail: 'amount diff',
+                created_at: '2026-12-18T00:00:00Z',
               },
             ],
-            Total: 1,
-            Page: 2,
-            PageSize: 5,
+            total: 1,
+            page: 2,
+            page_size: 5,
           }
         },
       }),
     )
-    const query: AdminPaymentReconciliationItemQuery = { result: 'mismatched', page: 2, pageSize: 5 }
+    const query: AdminPaymentReconciliationItemQuery = { result: 'amount_mismatch', page: 2, pageSize: 5 }
 
     const page = await ports.listPaymentReconciliationItems('run-1', query)
 
     expect(calls).toEqual([
-      { runId: 'run-1', query: { result: 'mismatched', page: 2, page_size: 5 } },
+      { runId: 'run-1', query: { result: 'amount_mismatch', page: 2, page_size: 5 } },
     ])
     expect(page).toEqual({
       rows: [
         {
           order: 'order-1',
-          kind: 'mismatched',
+          kind: 'amount_mismatch',
           reference: 'item-1',
           time: '2026-12-18T00:00:00Z',
           memo: 'amount diff',
@@ -247,14 +277,10 @@ describe('payment → admin 端口读轴 query 透传', () => {
 })
 
 describe('payment → admin 导出轴错误分类透传', () => {
-  test('四条导出成功返回能力包 Blob 并透传 signal', async () => {
+  test('三条导出成功返回能力包 Blob 并透传 signal', async () => {
     const calls: Array<{ method: string; args: unknown[] }> = []
     const blob = new Blob(['a,b\n'], { type: 'text/csv' })
     const capability = makeCapability({
-      async exportCsv(day, signal) {
-        calls.push({ method: 'exportCsv', args: [day, signal] })
-        return blob
-      },
       async exportOrdersCsv(query, signal) {
         calls.push({ method: 'exportOrdersCsv', args: [query, signal] })
         return blob
@@ -271,25 +297,20 @@ describe('payment → admin 导出轴错误分类透传', () => {
     const ports = makePorts(capability)
     const controller = new AbortController()
 
-    await expect(ports.exportPaymentReconciliationCsv('2026-12-18', controller.signal)).resolves.toBe(blob)
     await expect(ports.exportPaymentOrdersCsv(controller.signal)).resolves.toBe(blob)
     await expect(ports.exportPaymentRunsCsv(controller.signal)).resolves.toBe(blob)
     await expect(ports.exportPaymentItemsCsv('run-1', controller.signal)).resolves.toBe(blob)
 
     expect(calls).toEqual([
-      { method: 'exportCsv', args: ['2026-12-18', controller.signal] },
       { method: 'exportOrdersCsv', args: [{}, controller.signal] },
       { method: 'exportReconciliationsCsv', args: [{}, controller.signal] },
       { method: 'exportItemsCsv', args: ['run-1', {}, controller.signal] },
     ])
   })
 
-  test('四条导出失败保留分类化错误（forbidden / 校验 / 网络），不吞成 null', async () => {
+  test('三条导出失败保留分类化错误（forbidden / 网络），不吞成 null', async () => {
     const failure = { kind: 'forbidden', status: 403, code: 'payment.forbidden', message: 'denied' }
     const capability = makeCapability({
-      async exportCsv() {
-        throw failure
-      },
       async exportOrdersCsv() {
         throw failure
       },
@@ -303,24 +324,12 @@ describe('payment → admin 导出轴错误分类透传', () => {
     const ports = makePorts(capability)
 
     for (const call of [
-      () => ports.exportPaymentReconciliationCsv('2026-12-18'),
       () => ports.exportPaymentOrdersCsv(),
       () => ports.exportPaymentRunsCsv(),
       () => ports.exportPaymentItemsCsv('run-1'),
     ]) {
       await expect(call()).rejects.toMatchObject(failure)
     }
-
-    const invalid = { kind: 'invalid', status: 400, code: 'payment.day', message: 'day is required' }
-    await expect(
-      makePorts(
-        makeCapability({
-          async exportCsv() {
-            throw invalid
-          },
-        }),
-      ).exportPaymentReconciliationCsv(''),
-    ).rejects.toMatchObject(invalid)
 
     const network = { kind: 'network', status: 0, code: '', message: 'network down' }
     await expect(
@@ -337,17 +346,18 @@ describe('payment → admin 导出轴错误分类透传', () => {
 
 describe('payment → admin 写轴：手动对账 / 查单 / 关单', () => {
   test('runPaymentReconciliation 调真实能力包并对账回执映射为域摘要', async () => {
-    const calls: Array<{ day: string; signal: AbortSignal | undefined }> = []
+    const calls: Array<{ day: string; provider: string | undefined; signal: AbortSignal | undefined }> = []
     const ports = makePorts(
       makeCapability({
-        async runReconciliation(day, signal) {
-          calls.push({ day, signal })
+        async runReconciliation(day, provider, signal) {
+          calls.push({ day, provider, signal })
           return {
-            Day: '2026-12-18',
-            RunID: 'run-1',
-            Checked: 6,
-            Mismatched: 1,
-            Items: ['mismatched|order-1|amount diff'],
+            day: '2026-12-18',
+            run_id: 'run-1',
+            checked: 6,
+            mismatched: 1,
+            provider: 'testpay',
+            items: ['mismatched|order-1|amount diff'],
           }
         },
       }),
@@ -355,7 +365,7 @@ describe('payment → admin 写轴：手动对账 / 查单 / 关单', () => {
     const controller = new AbortController()
 
     await expect(
-      ports.runPaymentReconciliation('2026-12-18', controller.signal),
+      ports.runPaymentReconciliation('2026-12-18', undefined, controller.signal),
     ).resolves.toEqual({
       ok: true,
       report: {
@@ -363,24 +373,55 @@ describe('payment → admin 写轴：手动对账 / 查单 / 关单', () => {
         runId: 'run-1',
         checked: 6,
         mismatched: 1,
+        provider: 'testpay',
         items: ['mismatched|order-1|amount diff'],
       },
     })
-    expect(calls).toEqual([{ day: '2026-12-18', signal: controller.signal }])
+    expect(calls).toEqual([{ day: '2026-12-18', provider: undefined, signal: controller.signal }])
   })
 
-  test('runPaymentReconciliation 空 Items（wire null）归一为空数组', async () => {
+  test('runPaymentReconciliation 非空 provider 透传给能力包', async () => {
+    const calls: Array<{ day: string; provider: string | undefined }> = []
+    const ports = makePorts(
+      makeCapability({
+        async runReconciliation(day, provider) {
+          calls.push({ day, provider })
+          return {
+            day,
+            run_id: 'r-9',
+            checked: 0,
+            mismatched: 0,
+            provider: provider ?? '',
+            items: [],
+          }
+        },
+      }),
+    )
+
+    await ports.runPaymentReconciliation('2026-12-18', 'stripe')
+
+    expect(calls).toEqual([{ day: '2026-12-18', provider: 'stripe' }])
+  })
+
+  test('runPaymentReconciliation 空 items（wire null）归一为空数组', async () => {
     const ports = makePorts(
       makeCapability({
         async runReconciliation(day) {
-          return { Day: day, RunID: 'run-2', Checked: 0, Mismatched: 0, Items: null }
+          return {
+            day,
+            run_id: 'run-2',
+            checked: 0,
+            mismatched: 0,
+            provider: '',
+            items: null,
+          } as unknown as ReconcileReport
         },
       }),
     )
 
     await expect(ports.runPaymentReconciliation('2026-12-18')).resolves.toEqual({
       ok: true,
-      report: { day: '2026-12-18', runId: 'run-2', checked: 0, mismatched: 0, items: [] },
+      report: { day: '2026-12-18', runId: 'run-2', checked: 0, mismatched: 0, provider: '', items: [] },
     })
   })
 
@@ -394,7 +435,7 @@ describe('payment → admin 写轴：手动对账 / 查单 / 关单', () => {
         },
         async closeOrder(id, signal) {
           calls.push({ method: 'closeOrder', id, signal })
-          return { ...PAYMENT_ORDER, ID: id, Status: 'closed', PaidCents: 0, StockReserved: false }
+          return { ...PAYMENT_ORDER, id, status: 'closed', paid_cents: 0, stock_reserved: false }
         },
       }),
     )
@@ -407,6 +448,7 @@ describe('payment → admin 写轴：手动对账 / 查单 / 关单', () => {
         id: 'order-1',
         userId: 'u1',
         productId: 'credits-100',
+        productName: '100 积分',
         provider: 'testpay',
         providerOrderId: 'po-1',
         tradeNo: 'trade-1',
@@ -422,6 +464,9 @@ describe('payment → admin 写轴：手动对账 / 查单 / 关单', () => {
         updatedAt: '2026-12-18T00:01:00Z',
         paidAt: '2026-12-18T00:01:00Z',
         creditedAt: '2026-12-18T00:02:00Z',
+        refundedAt: '',
+        refundedBy: '',
+        refundReason: '',
       },
     })
 
@@ -437,6 +482,91 @@ describe('payment → admin 写轴：手动对账 / 查单 / 关单', () => {
       { method: 'queryOrder', id: 'order-1', signal: controller.signal },
       { method: 'closeOrder', id: 'order-9', signal: undefined },
     ])
+  })
+
+  test('refundPaymentOrder 透传订单 id 与裁剪后的备注，回执订单映射退款事实', async () => {
+    const calls: Array<{ id: string; req: { reason?: string }; signal: AbortSignal | undefined }> = []
+    const ports = makePorts(
+      makeCapability({
+        async refundOrder(id, req, signal) {
+          calls.push({ id, req, signal })
+          return REFUNDED_ORDER
+        },
+      }),
+    )
+    const controller = new AbortController()
+
+    const result = await ports.refundPaymentOrder('order-1', '  用户重复支付 ', controller.signal)
+
+    expect(result).toEqual({
+      ok: true,
+      order: expect.objectContaining({
+        id: 'order-1',
+        status: 'refunded',
+        refundedAt: '2026-12-18T00:05:00Z',
+        refundedBy: 'admin-1',
+        refundReason: '用户重复支付',
+      }),
+    })
+    expect(calls).toEqual([
+      { id: 'order-1', req: { reason: '用户重复支付' }, signal: controller.signal },
+    ])
+  })
+
+  test('refundPaymentOrder 空备注不下发 reason 字段', async () => {
+    const calls: Array<{ id: string; req: { reason?: string } }> = []
+    const ports = makePorts(
+      makeCapability({
+        async refundOrder(id, req) {
+          calls.push({ id, req })
+          return REFUNDED_ORDER
+        },
+      }),
+    )
+
+    const result = await ports.refundPaymentOrder('order-1', '   ')
+
+    expect(result.ok).toBe(true)
+    expect(calls).toEqual([{ id: 'order-1', req: {} }])
+  })
+
+  test('listPayments 行携带退款事实（时间 / 操作者 / 原因）', async () => {
+    const ports = makePorts(
+      makeCapability({
+        async listOrders() {
+          return { orders: [REFUNDED_ORDER], total: 1, page: 1, page_size: 20 }
+        },
+      }),
+    )
+
+    const page = await ports.listPayments()
+
+    expect(page.rows[0]).toEqual(
+      expect.objectContaining({
+        status: 'refunded',
+        refundedAt: '2026-12-18T00:05:00Z',
+        refundedBy: 'admin-1',
+        refundReason: '用户重复支付',
+      }),
+    )
+  })
+
+  test('refundPaymentOrder 分类化失败保留 kind/message/status/code，不伪造成功', async () => {
+    const ports = makePorts(
+      makeCapability({
+        async refundOrder() {
+          throw { kind: 'conflict', status: 409, code: 'payment.illegal_transition', message: 'illegal transition' }
+        },
+      }),
+    )
+
+    await expect(ports.refundPaymentOrder('order-1')).resolves.toEqual({
+      ok: false,
+      kind: 'conflict',
+      message: 'illegal transition',
+      status: 409,
+      code: 'payment.illegal_transition',
+    })
   })
 
   test('写轴分类化失败（forbidden / conflict / not_found / unavailable / 网络）保留 kind/message/status/code', async () => {
@@ -511,30 +641,32 @@ describe('payment → admin 写轴：手动对账 / 查单 / 关单', () => {
 
 describe('payment → admin 商品目录读轴', () => {
   const PRODUCT = {
-    ID: 'credits-100',
-    Name: '100 积分',
-    Kind: 'credits',
-    Microcredits: 100000000,
-    PriceCents: 1000,
-    Currency: 'CNY',
-    Stock: 100,
-    Active: true,
-    StorageBytes: 0,
-    StorageDays: 0,
-    PerUserLimit: 0,
+    id: 'credits-100',
+    name: '100 积分',
+    kind: 'credits',
+    microcredits: 100000000,
+    price_cents: 1000,
+    currency: 'CNY',
+    stock: 100,
+    active: true,
+    storage_bytes: 0,
+    storage_days: 0,
+    duration_mode: 'days',
+    per_user_limit: 0,
   }
   const STORAGE_PRODUCT = {
-    ID: 'storage-10g',
-    Name: '10GB 存储',
-    Kind: 'storage',
-    Microcredits: 0,
-    PriceCents: 500,
-    Currency: 'CNY',
-    Stock: 0,
-    Active: false,
-    StorageBytes: 10 * 1024 ** 3,
-    StorageDays: 30,
-    PerUserLimit: 1,
+    id: 'storage-10g',
+    name: '10GB 存储',
+    kind: 'storage',
+    microcredits: 0,
+    price_cents: 500,
+    currency: 'CNY',
+    stock: 0,
+    active: false,
+    storage_bytes: 10 * 1024 ** 3,
+    storage_days: 30,
+    duration_mode: 'days',
+    per_user_limit: 1,
   }
 
   test('listPaymentProducts 映射 page/pageSize/keyword/active 并投影商品行', async () => {
@@ -543,7 +675,7 @@ describe('payment → admin 商品目录读轴', () => {
       makeCapability({
         async listProducts(query) {
           calls.push(query)
-          return { Products: [PRODUCT, STORAGE_PRODUCT], Total: 2, Page: 3, PageSize: 20 }
+          return { products: [PRODUCT, STORAGE_PRODUCT], total: 2, page: 3, page_size: 20 }
         },
       }),
     )
@@ -569,6 +701,7 @@ describe('payment → admin 商品目录读轴', () => {
           microcredits: 100000000,
           storageBytes: 0,
           storageDays: 0,
+          durationMode: 'days',
           perUserLimit: 0,
           active: true,
           status: 'active',
@@ -584,6 +717,7 @@ describe('payment → admin 商品目录读轴', () => {
           microcredits: 0,
           storageBytes: 10 * 1024 ** 3,
           storageDays: 30,
+          durationMode: 'days',
           perUserLimit: 1,
           active: false,
           status: 'disabled',
@@ -598,13 +732,13 @@ describe('payment → admin 商品目录读轴', () => {
     )
   })
 
-  test('listPaymentProducts 保留 active=false 精确过滤；空查询不下发筛选；null Products 归一为空行', async () => {
+  test('listPaymentProducts 保留 active=false 精确过滤；空查询不下发筛选；null products 归一为空行', async () => {
     const queries: unknown[] = []
     const ports = makePorts(
       makeCapability({
         async listProducts(query) {
           queries.push(query)
-          return { Products: null, Total: 0, Page: 1, PageSize: 30 }
+          return { products: null, total: 0, page: 1, page_size: 30 } as unknown as ProductPage
         },
       }),
     )
@@ -650,7 +784,6 @@ describe('payment → admin 未接通 fallback', () => {
     const ports = createUnavailableAdminPorts()
     const unavailable = { kind: 'unavailable', message: '', status: 0, code: '' }
 
-    await expect(ports.exportPaymentReconciliationCsv('2026-12-18')).rejects.toMatchObject(unavailable)
     await expect(ports.exportPaymentOrdersCsv()).rejects.toMatchObject(unavailable)
     await expect(ports.exportPaymentRunsCsv()).rejects.toMatchObject(unavailable)
     await expect(ports.exportPaymentItemsCsv('run-1')).rejects.toMatchObject(unavailable)

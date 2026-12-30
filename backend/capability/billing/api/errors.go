@@ -20,13 +20,18 @@ var (
 	// ErrRefundExceeds is the cumulative refund invariant:
 	// refunded + amount <= reserved - actual.
 	ErrRefundExceeds = errclass.NewError(errclass.ClassConflict, "billing.refund_exceeds", "refund exceeds the held remainder")
-	// ErrIllegalTransition is returned by the order state machine for any
+	// IllegalTransition is returned by the order state machine for any
 	// transition the matrix does not allow.
 	ErrIllegalTransition = errclass.NewError(errclass.ClassConflict, "billing.illegal_transition", "illegal order transition")
 	// ErrRetryNotAllowed is returned by PrepareRetry when the order is not in a
 	// state whose hold can be re-armed in place (settled, uncertain or
 	// refunded).
 	ErrRetryNotAllowed = errclass.NewError(errclass.ClassConflict, "billing.retry_not_allowed", "order retry is not allowed")
+	// ErrReferenceKeyConflict is returned when an idempotent reference key was
+	// recorded by an earlier call with a different body (another user, order or
+	// amount). The stored row wins; the caller must not retry under the same
+	// key.
+	ErrReferenceKeyConflict = errclass.NewError(errclass.ClassConflict, "billing.reference_key_conflict", "reference key recorded with a different body")
 	// ErrNotFound covers an unknown order or redeem code.
 	ErrNotFound = errclass.NewError(errclass.ClassNotFound, "billing.not_found", "not found")
 	// ErrRedeemCodeExpired covers a redeem code whose batch expiry is at or

@@ -29,29 +29,29 @@ function makeAdapter(fetchImpl: FetchLike, baseUrl = ''): BillingAdapter {
 }
 
 describe('capabilities/billing adapter', () => {
-  test('adminLedger 编码筛选 / 分页参数并解码 PascalCase 流水页', async () => {
+  test('adminLedger 编码筛选 / 分页参数并解码 snake_case 流水页', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {
-        Entries: [
+        entries: [
           {
-            ID: 'e1',
-            UserID: 'u1',
-            EntryType: 'admin_grant',
-            AmountMicrocredits: 500,
-            AvailableAfterMicrocredits: 500,
-            ReservedAfterMicrocredits: 0,
-            AvailableDeltaMicrocredits: 500,
-            ReservedDeltaMicrocredits: 0,
-            ReferenceKey: 'admin_grant:e1',
-            OrderID: '',
-            ActorUserID: 'admin-1',
-            Memo: 'top up',
-            CreatedAt: '2026-12-18T00:00:00Z',
+            id: 'e1',
+            user_id: 'u1',
+            entry_type: 'admin_grant',
+            amount_microcredits: 500,
+            available_after_microcredits: 500,
+            reserved_after_microcredits: 0,
+            available_delta_microcredits: 500,
+            reserved_delta_microcredits: 0,
+            reference_key: 'admin_grant:e1',
+            order_id: '',
+            actor_user_id: 'admin-1',
+            memo: 'top up',
+            created_at: '2026-12-18T00:00:00Z',
           },
         ],
-        Total: 1,
-        Page: 2,
-        PageSize: 10,
+        total: 1,
+        page: 2,
+        page_size: 10,
       }),
     )
     const adapter = makeAdapter(fetchImpl)
@@ -65,10 +65,10 @@ describe('capabilities/billing adapter', () => {
       page_size: 10,
     })
 
-    expect(page.Total).toBe(1)
-    expect(page.Page).toBe(2)
-    expect(page.PageSize).toBe(10)
-    expect(page.Entries?.[0]?.ID).toBe('e1')
+    expect(page.total).toBe(1)
+    expect(page.page).toBe(2)
+    expect(page.page_size).toBe(10)
+    expect(page.entries?.[0]?.id).toBe('e1')
     expect(calls[0]?.input).toBe(
       '/billing/admin/ledger?user_id=u1&entry_type=income&from=2026-12-01&to=2026-12-18&page=2&page_size=10',
     )
@@ -81,8 +81,8 @@ describe('capabilities/billing adapter', () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {
         accounts: {
-          'u 1': { UserID: 'u 1', AvailableMicrocredits: 1200, ReservedMicrocredits: 30, Version: 2 },
-          'u/2': { UserID: 'u/2', AvailableMicrocredits: '900', ReservedMicrocredits: 0, Version: 1 },
+          'u 1': { user_id: 'u 1', available_microcredits: 1200, reserved_microcredits: 30, version: 2 },
+          'u/2': { user_id: 'u/2', available_microcredits: 900, reserved_microcredits: 0, version: 1 },
         },
       }),
     )
@@ -96,12 +96,12 @@ describe('capabilities/billing adapter', () => {
     expect(calls[0]?.init.credentials).toBe('include')
     expect(calls[0]?.init.signal).toBe(signal)
     expect(accounts['u 1']).toEqual({
-      UserID: 'u 1',
-      AvailableMicrocredits: 1200,
-      ReservedMicrocredits: 30,
-      Version: 2,
+      user_id: 'u 1',
+      available_microcredits: 1200,
+      reserved_microcredits: 30,
+      version: 2,
     })
-    expect(accounts['u/2']?.AvailableMicrocredits).toBe('900')
+    expect(accounts['u/2']?.available_microcredits).toBe(900)
   })
 
   test('adminAccounts 空数组不发请求并直接返回空表', async () => {
@@ -130,89 +130,220 @@ describe('capabilities/billing adapter', () => {
   test('redeemBatches 打 /billing/admin/redeem-batches 并解码批次页', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {
-        Batches: [
-          { ID: 'b1', CreatedBy: 'admin-1', Count: 2, RedeemedCount: 1, Status: 'active', Microcredits: 500, Note: 'campaign', CreatedAt: '2026-12-18T00:00:00Z', Disabled: false, DisabledAt: '', DisabledBy: '', ExpiresAt: '2027-01-01T00:00:00Z', Codes: null },
+        batches: [
+          {
+            id: 'b1',
+            created_by: 'admin-1',
+            count: 2,
+            redeemed_count: 1,
+            available_count: 1,
+            expired_count: 0,
+            status: 'active',
+            microcredits: 500,
+            note: 'campaign',
+            created_at: '2026-12-18T00:00:00Z',
+            disabled: false,
+            disabled_at: '',
+            disabled_by: '',
+            expires_at: '2027-01-01T00:00:00Z',
+            codes: null,
+          },
         ],
-        Total: 1,
-        Page: 1,
-        PageSize: 5,
+        total: 1,
+        page: 1,
+        page_size: 5,
       }),
     )
     const adapter = makeAdapter(fetchImpl)
 
     const page = await adapter.redeemBatches({ status: 'active', page: 1, page_size: 5 })
 
-    expect(page.Batches?.[0]?.ID).toBe('b1')
-    expect(page.Total).toBe(1)
+    expect(page.batches?.[0]?.id).toBe('b1')
+    expect(page.total).toBe(1)
     expect(calls[0]?.input).toBe('/billing/admin/redeem-batches?status=active&page=1&page_size=5')
   })
 
   test('redeemCodes 携带 batchId 路径段与 status 筛选', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {
-        Codes: [
-          { ID: 'c1', BatchID: 'b1', CodeSuffix: '000abc', AmountMicrocredits: 500, Status: 'unredeemed', Disabled: false, RedeemedBy: '', RedeemedAt: '', DisabledAt: '', DisabledBy: '', CreatedAt: '2026-12-18T00:00:00Z', ExpiresAt: '2027-01-01T00:00:00Z' },
+        codes: [
+          {
+            id: 'c1',
+            batch_id: 'b1',
+            code_suffix: '000abc',
+            amount_microcredits: 500,
+            status: 'unredeemed',
+            disabled: false,
+            redeemed_by: '',
+            redeemed_at: '',
+            disabled_at: '',
+            disabled_by: '',
+            created_at: '2026-12-18T00:00:00Z',
+            expires_at: '2027-01-01T00:00:00Z',
+          },
         ],
-        Total: 1,
-        Page: 1,
-        PageSize: 5,
+        total: 1,
+        page: 1,
+        page_size: 5,
       }),
     )
     const adapter = makeAdapter(fetchImpl)
 
     const page = await adapter.redeemCodes('b1', { status: 'unredeemed', page: 1, page_size: 5 })
 
-    expect(page.Codes?.[0]?.ID).toBe('c1')
+    expect(page.codes?.[0]?.id).toBe('c1')
     expect(calls[0]?.input).toBe('/billing/admin/redeem-batches/b1/codes?status=unredeemed&page=1&page_size=5')
   })
 
-  test('listOrders 编码订单筛选并解码订单页', async () => {
+  test('listOrders 编码订单筛选并解码订单页（模型标识字段原样透传）', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {
-        Orders: [
-          { ID: 'o1', UserID: 'u1', Capability: 'text', Status: 'settled', BillingMode: 'token',
-            ReservedMicrocredits: 1000, ActualMicrocredits: 800, RefundedMicrocredits: 0,
-            ProviderReqID: '', IdempotencyKey: 'idem-1', UncertainReason: '',
-            CreatedAt: '2026-12-18T00:00:00Z', UpdatedAt: '2026-12-18T00:01:00Z' },
+        orders: [
+          {
+            id: 'o1',
+            user_id: 'u1',
+            capability: 'text',
+            status: 'settled',
+            billing_mode: 'token',
+            reserved_microcredits: 1000,
+            actual_microcredits: 800,
+            refunded_microcredits: 0,
+            provider_req_id: '',
+            idempotency_key: 'idem-1',
+            uncertain_reason: '',
+            model_key: 'gpt-image-1',
+            model_code: 'gpt-image',
+            model_name: 'GPT Image',
+            created_at: '2026-12-18T00:00:00Z',
+            updated_at: '2026-12-18T00:01:00Z',
+          },
         ],
-        Total: 1, Page: 1, PageSize: 10,
+        total: 1,
+        page: 1,
+        page_size: 10,
       }),
     )
     const adapter = makeAdapter(fetchImpl)
 
     const page = await adapter.listOrders({ status: 'settled', keyword: 'o1' })
-    expect(page.Orders?.[0]?.ID).toBe('o1')
+    expect(page.orders?.[0]?.id).toBe('o1')
+    expect(page.orders?.[0]?.model_key).toBe('gpt-image-1')
+    expect(page.orders?.[0]?.model_code).toBe('gpt-image')
+    expect(page.orders?.[0]?.model_name).toBe('GPT Image')
     expect(calls[0]?.input).toBe('/billing/admin/orders?status=settled&keyword=o1')
+  })
+
+  test('getOrderMetrics 编码 capability/from/to 并解码 total 与分组桶', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        total: {
+          orders: 10,
+          settled_orders: 8,
+          revenue_microcredits: 6_000_000,
+          known_cost_orders: 7,
+          unknown_cost_orders: 3,
+          cost_microcredits: 2_000_000,
+          profit_microcredits: 4_000_000,
+          profit_margin_bps: 6_667,
+          cost_coverage_bps: 8_750,
+        },
+        groups: [
+          {
+            capability: 'image',
+            orders: 6,
+            settled_orders: 5,
+            revenue_microcredits: 4_000_000,
+            known_cost_orders: 4,
+            unknown_cost_orders: 2,
+            cost_microcredits: 1_500_000,
+            profit_microcredits: 2_500_000,
+            profit_margin_bps: 6_250,
+            cost_coverage_bps: 8_000,
+          },
+        ],
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const metrics = await adapter.getOrderMetrics({ capability: 'image', from: '2026-12-01', to: '2026-12-18' })
+
+    expect(metrics.total.orders).toBe(10)
+    expect(metrics.total.unknown_cost_orders).toBe(3)
+    expect(metrics.groups[0]?.capability).toBe('image')
+    expect(calls[0]?.input).toBe(
+      '/billing/admin/orders/metrics?capability=image&from=2026-12-01&to=2026-12-18',
+    )
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+  })
+
+  test('getOrderMetrics 非法日期 400 / 未接通 503 归一为分类错误', async () => {
+    const { fetchImpl: f400 } = fakeFetch(() =>
+      jsonResponse(400, { code: 'billing.invalid_request', message: 'bad date' }),
+    )
+    const adapter400 = makeAdapter(f400)
+    await expect(adapter400.getOrderMetrics()).rejects.toMatchObject({ kind: 'invalid', status: 400 })
+
+    const { fetchImpl: f503 } = fakeFetch(() =>
+      jsonResponse(503, { code: 'billing.unavailable', message: 'down' }),
+    )
+    const adapter503 = makeAdapter(f503)
+    await expect(adapter503.getOrderMetrics()).rejects.toMatchObject({ kind: 'unavailable', status: 503 })
   })
 
   test('getRedeemCode 解包 {code} 信封', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {
-        code: { ID: 'c1', BatchID: 'b1', CodeSuffix: '000abc', AmountMicrocredits: 500, Status: 'unredeemed',
-          Disabled: false, RedeemedBy: '', RedeemedAt: '', DisabledAt: '', DisabledBy: '',
-          CreatedAt: '2026-12-18T00:00:00Z', ExpiresAt: '2027-01-01T00:00:00Z' },
+        code: {
+          id: 'c1',
+          batch_id: 'b1',
+          code_suffix: '000abc',
+          amount_microcredits: 500,
+          status: 'unredeemed',
+          disabled: false,
+          redeemed_by: '',
+          redeemed_at: '',
+          disabled_at: '',
+          disabled_by: '',
+          created_at: '2026-12-18T00:00:00Z',
+          expires_at: '2027-01-01T00:00:00Z',
+        },
       }),
     )
     const adapter = makeAdapter(fetchImpl)
 
     const code = await adapter.getRedeemCode('c1')
-    expect(code.ID).toBe('c1')
-    expect(code.CodeSuffix).toBe('000abc')
+    expect(code.id).toBe('c1')
+    expect(code.code_suffix).toBe('000abc')
     expect(calls[0]?.input).toBe('/billing/admin/redeem-codes/c1')
   })
 
   test('disableBatch POST 备注并解包 {batch} 信封', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {
-        batch: { ID: 'b1', CreatedBy: 'admin-1', Count: 2, RedeemedCount: 0, Status: 'active',
-          Microcredits: 500, Note: 'campaign', CreatedAt: '2026-12-18T00:00:00Z',
-          Disabled: true, DisabledAt: '2026-12-18T01:00:00Z', DisabledBy: 'admin-1', ExpiresAt: '', Codes: null },
+        batch: {
+          id: 'b1',
+          created_by: 'admin-1',
+          count: 2,
+          redeemed_count: 0,
+          available_count: 0,
+          expired_count: 0,
+          status: 'active',
+          microcredits: 500,
+          note: 'campaign',
+          created_at: '2026-12-18T00:00:00Z',
+          disabled: true,
+          disabled_at: '2026-12-18T01:00:00Z',
+          disabled_by: 'admin-1',
+          expires_at: '',
+          codes: null,
+        },
       }),
     )
     const adapter = makeAdapter(fetchImpl)
 
     const batch = await adapter.disableBatch('b1', 'revoke')
-    expect(batch.Disabled).toBe(true)
+    expect(batch.disabled).toBe(true)
     expect(calls[0]?.input).toBe('/billing/admin/redeem-batches/b1/disable')
     expect(calls[0]?.init.method).toBe('POST')
     expect(calls[0]?.init.body).toBe(JSON.stringify({ note: 'revoke' }))
@@ -221,15 +352,26 @@ describe('capabilities/billing adapter', () => {
   test('disableCode POST 备注并解包 {code} 信封', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {
-        code: { ID: 'c1', BatchID: 'b1', CodeSuffix: '000abc', AmountMicrocredits: 500, Status: 'unredeemed',
-          Disabled: true, RedeemedBy: '', RedeemedAt: '', DisabledAt: '2026-12-18T01:00:00Z',
-          DisabledBy: 'admin-1', CreatedAt: '2026-12-18T00:00:00Z', ExpiresAt: '' },
+        code: {
+          id: 'c1',
+          batch_id: 'b1',
+          code_suffix: '000abc',
+          amount_microcredits: 500,
+          status: 'unredeemed',
+          disabled: true,
+          redeemed_by: '',
+          redeemed_at: '',
+          disabled_at: '2026-12-18T01:00:00Z',
+          disabled_by: 'admin-1',
+          created_at: '2026-12-18T00:00:00Z',
+          expires_at: '',
+        },
       }),
     )
     const adapter = makeAdapter(fetchImpl)
 
     const code = await adapter.disableCode('c1', 'revoke')
-    expect(code.Disabled).toBe(true)
+    expect(code.disabled).toBe(true)
     expect(calls[0]?.input).toBe('/billing/admin/redeem-codes/c1/disable')
     expect(calls[0]?.init.body).toBe(JSON.stringify({ note: 'revoke' }))
   })
@@ -238,16 +380,28 @@ describe('capabilities/billing adapter', () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {
         batch: {
-          ID: 'b1', CreatedBy: 'admin-1', Count: 2, RedeemedCount: 0, Status: 'active',
-          Microcredits: 500, Note: 'campaign', CreatedAt: '2026-12-18T00:00:00Z',
-          Disabled: false, DisabledAt: '', DisabledBy: '', ExpiresAt: '', Codes: ['CODE-1', 'CODE-2'],
+          id: 'b1',
+          created_by: 'admin-1',
+          count: 2,
+          redeemed_count: 0,
+          available_count: 2,
+          expired_count: 0,
+          status: 'active',
+          microcredits: 500,
+          note: 'campaign',
+          created_at: '2026-12-18T00:00:00Z',
+          disabled: false,
+          disabled_at: '',
+          disabled_by: '',
+          expires_at: '',
+          codes: ['CODE-1', 'CODE-2'],
         },
       }),
     )
     const adapter = makeAdapter(fetchImpl)
 
     const batch = await adapter.createRedeemBatch({ microcredits: 500, count: 2, note: 'campaign' })
-    expect(batch.Codes).toEqual(['CODE-1', 'CODE-2'])
+    expect(batch.codes).toEqual(['CODE-1', 'CODE-2'])
     expect(calls[0]?.input).toBe('/billing/admin/redeem-batches')
     expect(calls[0]?.init.method).toBe('POST')
     expect(calls[0]?.init.body).toBe(
@@ -259,10 +413,21 @@ describe('capabilities/billing adapter', () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {
         batch: {
-          ID: 'b1', CreatedBy: 'admin-1', Count: 2, RedeemedCount: 0, Status: 'active',
-          Microcredits: 500, Note: 'campaign', CreatedAt: '2026-12-18T00:00:00Z',
-          Disabled: false, DisabledAt: '', DisabledBy: '', ExpiresAt: '2027-01-01T00:00:00Z',
-          Codes: ['CODE-1', 'CODE-2'],
+          id: 'b1',
+          created_by: 'admin-1',
+          count: 2,
+          redeemed_count: 0,
+          available_count: 2,
+          expired_count: 0,
+          status: 'active',
+          microcredits: 500,
+          note: 'campaign',
+          created_at: '2026-12-18T00:00:00Z',
+          disabled: false,
+          disabled_at: '',
+          disabled_by: '',
+          expires_at: '2027-01-01T00:00:00Z',
+          codes: ['CODE-1', 'CODE-2'],
         },
       }),
     )
@@ -274,7 +439,7 @@ describe('capabilities/billing adapter', () => {
       note: 'campaign',
       expiresAt: '2027-01-01T00:00:00.000Z',
     })
-    expect(batch.ExpiresAt).toBe('2027-01-01T00:00:00Z')
+    expect(batch.expires_at).toBe('2027-01-01T00:00:00Z')
     expect(calls[0]?.init.body).toBe(
       JSON.stringify({
         microcredits: 500,
@@ -288,10 +453,19 @@ describe('capabilities/billing adapter', () => {
   test('resolveOrder POST resolve 动作并回传订单快照', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {
-        ID: 'o1', UserID: 'u1', Capability: 'text', Status: 'settled', BillingMode: 'token',
-        ReservedMicrocredits: 1000, ActualMicrocredits: 800, RefundedMicrocredits: 0,
-        ProviderReqID: '', IdempotencyKey: 'idem-1', UncertainReason: '',
-        CreatedAt: '2026-12-18T00:00:00Z', UpdatedAt: '2026-12-18T00:01:00Z',
+        id: 'o1',
+        user_id: 'u1',
+        capability: 'text',
+        status: 'settled',
+        billing_mode: 'token',
+        reserved_microcredits: 1000,
+        actual_microcredits: 800,
+        refunded_microcredits: 0,
+        provider_req_id: '',
+        idempotency_key: 'idem-1',
+        uncertain_reason: '',
+        created_at: '2026-12-18T00:00:00Z',
+        updated_at: '2026-12-18T00:01:00Z',
       }),
     )
     const adapter = makeAdapter(fetchImpl)
@@ -302,7 +476,7 @@ describe('capabilities/billing adapter', () => {
       amountMicrocredits: 800,
       note: 'operator review',
     })
-    expect(order.ID).toBe('o1')
+    expect(order.id).toBe('o1')
     expect(calls[0]?.input).toBe('/billing/orders')
     expect(calls[0]?.init.method).toBe('POST')
     expect(calls[0]?.init.body).toBe(
@@ -319,11 +493,14 @@ describe('capabilities/billing adapter', () => {
   test('resolveOrdersBatch POST 条目并回传逐条结果汇总', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {
-        Outcomes: [
-          { OrderID: 'o1', Action: 'settle', Status: 'settled', AmountMicrocredits: 800, Message: '' },
-          { OrderID: 'o2', Action: 'refund', Status: 'failed', AmountMicrocredits: 0, Message: 'illegal transition' },
+        outcomes: [
+          { order_id: 'o1', action: 'settle', status: 'settled', amount_microcredits: 800, message: '' },
+          { order_id: 'o2', action: 'refund', status: 'failed', amount_microcredits: 0, message: 'illegal transition' },
         ],
-        Settled: 1, Refunded: 0, Failed: 1, Skipped: 0,
+        settled: 1,
+        refunded: 0,
+        failed: 1,
+        skipped: 0,
       }),
     )
     const adapter = makeAdapter(fetchImpl)
@@ -332,8 +509,8 @@ describe('capabilities/billing adapter', () => {
       { order_id: 'o1', action: 'settle', amount_microcredits: 800 },
       { order_id: 'o2', action: 'refund', amount_microcredits: 0 },
     ])
-    expect(result.Settled).toBe(1)
-    expect(result.Failed).toBe(1)
+    expect(result.settled).toBe(1)
+    expect(result.failed).toBe(1)
     expect(calls[0]?.init.method).toBe('POST')
     expect(calls[0]?.init.body).toBe(
       JSON.stringify({ items: [
@@ -347,17 +524,17 @@ describe('capabilities/billing adapter', () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {
         account: {
-          UserID: 'u1',
-          AvailableMicrocredits: 2_500_000,
-          ReservedMicrocredits: 500_000,
-          Version: 7,
+          user_id: 'u1',
+          available_microcredits: 2_500_000,
+          reserved_microcredits: 500_000,
+          version: 7,
         },
       }),
     )
     const adapter = makeAdapter(fetchImpl)
 
     const account = await adapter.grantCredits({ userId: 'u1', amountMicrocredits: 500_000, memo: 'bonus' })
-    expect(account.Version).toBe(7)
+    expect(account.version).toBe(7)
     expect(calls[0]?.input).toBe('/billing/admin/grant')
     expect(calls[0]?.init.method).toBe('POST')
     expect(calls[0]?.init.body).toBe(
@@ -369,20 +546,20 @@ describe('capabilities/billing adapter', () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {
         account: {
-          UserID: 'u1',
-          AvailableMicrocredits: 2_000_000,
-          ReservedMicrocredits: 500_000,
-          Version: 3,
+          user_id: 'u1',
+          available_microcredits: 2_000_000,
+          reserved_microcredits: 500_000,
+          version: 3,
         },
       }),
     )
     const adapter = makeAdapter(fetchImpl)
 
     const account = await adapter.account()
-    expect(account.UserID).toBe('u1')
-    expect(account.AvailableMicrocredits).toBe(2_000_000)
-    expect(account.ReservedMicrocredits).toBe(500_000)
-    expect(account.Version).toBe(3)
+    expect(account.user_id).toBe('u1')
+    expect(account.available_microcredits).toBe(2_000_000)
+    expect(account.reserved_microcredits).toBe(500_000)
+    expect(account.version).toBe(3)
     expect(calls[0]?.input).toBe('/billing/account')
     expect(calls[0]?.init.method).toBe('GET')
     expect(calls[0]?.init.credentials).toBe('include')
@@ -393,19 +570,19 @@ describe('capabilities/billing adapter', () => {
       jsonResponse(200, {
         entries: [
           {
-            ID: 'e1',
-            UserID: 'u1',
-            EntryType: 'income',
-            AmountMicrocredits: 1_000_000,
-            AvailableAfterMicrocredits: 2_000_000,
-            ReservedAfterMicrocredits: 0,
-            AvailableDeltaMicrocredits: 1_000_000,
-            ReservedDeltaMicrocredits: 0,
-            ReferenceKey: 'redeem:e1',
-            OrderID: '',
-            ActorUserID: 'u1',
-            Memo: 'top up',
-            CreatedAt: '2026-12-18T00:00:00Z',
+            id: 'e1',
+            user_id: 'u1',
+            entry_type: 'income',
+            amount_microcredits: 1_000_000,
+            available_after_microcredits: 2_000_000,
+            reserved_after_microcredits: 0,
+            available_delta_microcredits: 1_000_000,
+            reserved_delta_microcredits: 0,
+            reference_key: 'redeem:e1',
+            order_id: '',
+            actor_user_id: 'u1',
+            memo: 'top up',
+            created_at: '2026-12-18T00:00:00Z',
           },
         ],
         total: 1,
@@ -415,13 +592,46 @@ describe('capabilities/billing adapter', () => {
 
     const page = await adapter.ledger({ entry_type: 'income', limit: 20, offset: 0 })
     expect(page.total).toBe(1)
-    expect(page.entries?.[0]?.ID).toBe('e1')
+    expect(page.entries?.[0]?.id).toBe('e1')
     expect(calls[0]?.input).toBe('/billing/ledger?entry_type=income&limit=20&offset=0')
+  })
+
+  test('redeem POST 明文码并解包核销后账户快照', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        account: {
+          user_id: 'u1',
+          available_microcredits: 2_500_000,
+          reserved_microcredits: 500_000,
+          version: 4,
+        },
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const account = await adapter.redeem('CODE-123')
+
+    expect(account.version).toBe(4)
+    expect(calls[0]?.input).toBe('/billing/redeem')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.body).toBe(JSON.stringify({ code: 'CODE-123' }))
+  })
+
+  test('redeem 已过期码归一为 code_expired 分类错误', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(409, { code: 'billing.redeem_code_expired', message: 'expired' }),
+    )
+    await expect(makeAdapter(fetchImpl).redeem('CODE-123')).rejects.toMatchObject({
+      kind: 'code_expired',
+      status: 409,
+      code: 'billing.redeem_code_expired',
+    })
   })
 
   test('AbortSignal 透传；baseUrl 拼接端点', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
-      jsonResponse(200, { Entries: [], Total: 0, Page: 0, PageSize: 0 }),
+      jsonResponse(200, { entries: [], total: 0, page: 0, page_size: 0 }),
     )
     const adapter = makeAdapter(fetchImpl, '/api')
     const controller = new AbortController()

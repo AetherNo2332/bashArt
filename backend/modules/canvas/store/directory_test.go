@@ -121,3 +121,73 @@ func TestCanvasStore_DirectoryCrossAccountAndEmptyScope(t *testing.T) {
 		t.Fatalf("Delete 空 scope error = %v", err)
 	}
 }
+
+func TestCanvasStore_SummariesByIDs(t *testing.T) {
+	s := mustTestStore(t)
+	ctx := context.Background()
+
+	if _, err := s.Create(ctx, "alice", "c1", "画布一", "2026-12-17T00:00:01Z"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Create(ctx, "alice", "c2", "画布二", "2026-12-17T00:00:02Z"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Create(ctx, "alice", "c3", "画布三", "2026-12-17T00:00:03Z"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Create(ctx, "bob", "c1", "bob 的", "2026-12-17T00:00:04Z"); err != nil {
+		t.Fatal(err)
+	}
+
+	// c1 一条活节点 + 一条软删节点；NodeCount 只统计活节点。
+	if _, err := s.db.Exec(ctx, nodeUpsertSQL, "alice", "c1", "n1", "text", 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(ctx, nodeUpsertSQL, "alice", "c1", "n2", "text", 2, 1); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.SummariesByIDs(ctx, "alice", []string{"c1", "c3", "missing", "c2"})
+	if err != nil {
+		t.Fatalf("SummariesByIDs: %v", err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("结果数量 = %d, %+v", len(got), got)
+	}
+	// 顺序与 List 一致：updated_at desc → c3, c2, c1。
+	wantIDs := []string{"c3", "c2", "c1"}
+	for i, want := range wantIDs {
+		if got[i].ID != want {
+			t.Fatalf("顺序 = %+v，期望 %v", got, wantIDs)
+		}
+	}
+	if got[2].NodeCount != 1 {
+		t.Fatalf("c1 活节点数 = %d，期望 1", got[2].NodeCount)
+	}
+
+	// 跨账号隔离：bob 的 c1 不在 alice 结果内；bob 只读到自己的 c1。
+	bobBatch, err := s.SummariesByIDs(ctx, "bob", []string{"c2", "c1"})
+	if err != nil || len(bobBatch) != 1 || bobBatch[0].Title != "bob 的" {
+		t.Fatalf("bob 批量摘要 = %+v, %v", bobBatch, err)
+	}
+
+	// 空列表返回非 nil 空切片。
+	empty, err := s.SummariesByIDs(ctx, "alice", nil)
+	if err != nil || len(empty) != 0 || empty == nil {
+		t.Fatalf("空列表 = %#v, %v", empty, err)
+	}
+
+	// 空 scope 拒绝（fail-closed）。
+	if _, err := s.SummariesByIDs(ctx, "", []string{"c1"}); !errors.Is(err, ErrEmptyOwnerScope) {
+		t.Fatalf("空 scope error = %v", err)
+	}
+
+	// 软删条目被过滤。
+	if err := s.Delete(ctx, "alice", "c1", "2026-12-17T00:00:05Z"); err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.SummariesByIDs(ctx, "alice", []string{"c1", "c2", "c3"})
+	if err != nil || len(after) != 2 {
+		t.Fatalf("软删后 = %+v, %v", after, err)
+	}
+}

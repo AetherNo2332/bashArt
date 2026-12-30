@@ -1,0 +1,111 @@
+{
+  "apiVersion": "bashart.protocol/v1",
+  "id": "minimax-video",
+  "version": "2.0.0",
+  "name": "MiniMax Hailuo Video",
+  "vendor": "MiniMax",
+  "description": "MiniMax Hailuo 视频生成 v2 异步任务协议插件。",
+  "categories": ["video"],
+  "scopes": ["admin.system-channel", "user.custom-channel", "canvas", "creation", "agent"],
+  "enabled": true,
+  "capabilities": {
+    "video": {
+      "ratios": {
+        "control": "select",
+        "kind": "ratio",
+        "values": ["16:9", "9:16", "1:1", "4:3", "3:4", "adaptive"],
+        "default": "16:9"
+      },
+      "resolutions": {
+        "control": "select",
+        "kind": "resolution",
+        "values": ["768P", "1080P"],
+        "default": "768P"
+      },
+      "durations": {
+        "control": "number",
+        "kind": "duration",
+        "min": 1,
+        "max": 15,
+        "step": 1,
+        "default": 6
+      },
+      "references": {
+        "promptMaxChars": {"control": "number", "kind": "reference", "min": 0, "max": 8000, "step": 1, "default": 8000},
+        "minImages": {"control": "number", "kind": "reference", "min": 0, "max": 9, "default": 0},
+        "maxImages": {"control": "number", "kind": "reference", "min": 0, "max": 9, "default": 9},
+        "maxVideos": {"control": "number", "kind": "reference", "min": 0, "max": 3, "default": 3},
+        "maxAudios": {"control": "number", "kind": "reference", "min": 0, "max": 3, "default": 3},
+        "maxImageBytes": {"control": "number", "kind": "reference", "min": 0, "max": 31457280, "default": 31457280}
+      },
+      "parameters": {
+        "watermark": {"control": "switch", "kind": "parameter", "default": false},
+        "generateAudio": {"control": "switch", "kind": "parameter", "default": false}
+      }
+    }
+  },
+  "create": {
+    "method": "POST",
+    "path": "/v2/video_generation",
+    "body": {
+      "model": {"$ref": "request.model"},
+      "content": {"$concatArrays": [
+        [{"type": "text", "text": {"$ref": "request.prompt"}}],
+        {"$map": {
+          "from": {"$sortByOrder": {"$ref": "request.images"}},
+          "as": "media",
+          "in": {"type": "image_url", "image_url": {"url": {"$ref": "media.value"}}, "role": {"$coalesce": [{"$ref": "media.role"}, "reference_image"]}}
+        }},
+        {"$map": {
+          "from": {"$sortByOrder": {"$ref": "request.videos"}},
+          "as": "media",
+          "in": {"type": "video_url", "video_url": {"url": {"$ref": "media.value"}}, "role": {"$coalesce": [{"$ref": "media.role"}, "reference_video"]}}
+        }},
+        {"$map": {
+          "from": {"$sortByOrder": {"$ref": "request.audios"}},
+          "as": "media",
+          "in": {"type": "audio_url", "audio_url": {"url": {"$ref": "media.value"}}, "role": {"$coalesce": [{"$ref": "media.role"}, "reference_audio"]}}
+        }}
+      ]},
+      "duration": {"$if": {"condition": {"$gt": [{"$ref": "request.duration"}, 0]}, "then": {"$ref": "request.duration"}, "else": 6}},
+      "resolution": {"$coalesce": [{"$ref": "request.resolution"}, "768P"]},
+      "ratio": {"$if": {
+        "condition": {"$and": [
+          {"$gt": [{"$len": {"$filter": {
+            "from": {"$sortByOrder": {"$ref": "request.images"}},
+            "as": "media",
+            "where": {"$in": [{"$ref": "media.role"}, ["first_frame", "last_frame"]]}
+          }}}, 0]},
+          {"$eq": [
+            {"$len": {"$ref": "request.images"}},
+            {"$len": {"$filter": {
+              "from": {"$sortByOrder": {"$ref": "request.images"}},
+              "as": "media",
+              "where": {"$in": [{"$ref": "media.role"}, ["first_frame", "last_frame"]]}
+            }}}
+          ]}
+        ]},
+        "then": "adaptive",
+        "else": {"$coalesce": [{"$ref": "request.aspectRatio"}, {"$if": {
+          "condition": {"$gt": [{"$len": {"$filter": {
+            "from": {"$sortByOrder": {"$ref": "request.images"}},
+            "as": "media",
+            "where": {"$in": [{"$ref": "media.role"}, ["first_frame", "last_frame"]]}
+          }}}, 0]},
+          "then": "adaptive",
+          "else": "16:9"
+        }}]}
+      }},
+      "aigc_watermark": {"$ref": "request.watermark"},
+      "generate_audio": {"$ref": "request.generateAudio"}
+    }
+  },
+  "poll": {"method": "GET", "path": "/v2/query/video_generation/{{taskId}}"},
+  "response": {
+    "statusMap": {"queueing": "pending", "queued": "pending", "processing": "processing", "running": "processing", "success": "succeeded", "succeeded": "succeeded", "completed": "succeeded", "fail": "failed", "failed": "failed", "cancel": "cancelled", "cancelled": "cancelled"},
+    "taskIdPaths": ["task.id", "task.task_id", "task_id", "id"],
+    "statusPaths": ["task.status", "status"],
+    "videosPaths": ["task.content.url", "content.url", "video_url", "file.url"],
+    "messagePaths": ["task.error.message", "task.message", "base_resp.status_msg", "message", "error.message"]
+  }
+}

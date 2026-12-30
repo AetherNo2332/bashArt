@@ -12,8 +12,10 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	assetsapi "bashart/backend/capability/assets/api"
 	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
+	canvasapi "bashart/backend/modules/canvas/api"
 	project "bashart/backend/modules/project"
 	"bashart/backend/modules/project/api"
 	"bashart/backend/modules/project/api/contracttest"
@@ -21,7 +23,7 @@ import (
 )
 
 type assetVersionOwner struct {
-	version api.AssetVersion
+	version assetsapi.AssetVersion
 	owner   string
 }
 
@@ -33,20 +35,20 @@ type fakeAssets struct {
 
 func newFakeAssets() *fakeAssets {
 	return &fakeAssets{versions: map[string]assetVersionOwner{
-		"asset-1:1": {api.AssetVersion{ID: "v-1", AssetID: "asset-1", Version: 1, ResourceID: "res-1"}, "user-a"},
-		"asset-1:2": {api.AssetVersion{ID: "v-2", AssetID: "asset-1", Version: 2, ResourceID: "res-1"}, "user-a"},
-		"asset-2:1": {api.AssetVersion{ID: "v-3", AssetID: "asset-2", Version: 1, ResourceID: "res-2"}, "user-a"},
-		"asset-b:1": {api.AssetVersion{ID: "v-b", AssetID: "asset-b", Version: 1, ResourceID: "res-b"}, "user-b"},
+		"asset-1:1": {assetsapi.AssetVersion{ID: "v-1", AssetID: "asset-1", Version: 1, ResourceID: "res-1"}, "user-a"},
+		"asset-1:2": {assetsapi.AssetVersion{ID: "v-2", AssetID: "asset-1", Version: 2, ResourceID: "res-1"}, "user-a"},
+		"asset-2:1": {assetsapi.AssetVersion{ID: "v-3", AssetID: "asset-2", Version: 1, ResourceID: "res-2"}, "user-a"},
+		"asset-b:1": {assetsapi.AssetVersion{ID: "v-b", AssetID: "asset-b", Version: 1, ResourceID: "res-b"}, "user-b"},
 	}}
 }
 
-func (f *fakeAssets) Pin(_ context.Context, ownerUserID, assetID string, version int32) (api.AssetVersion, error) {
+func (f *fakeAssets) Pin(_ context.Context, ownerUserID, assetID string, version int32) (assetsapi.AssetVersion, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
 	found, ok := f.versions[fmt.Sprintf("%s:%d", assetID, version)]
 	if !ok || found.owner != ownerUserID {
-		return api.AssetVersion{}, errors.New("asset version not found")
+		return assetsapi.AssetVersion{}, errors.New("asset version not found")
 	}
 	return found.version, nil
 }
@@ -100,6 +102,35 @@ func (f *fakeReferences) countForResource(resourceID string) int {
 		}
 	}
 	return count
+}
+
+// fakeCanvases mirrors the canvas catalog read port. Seeded summaries win;
+// echo returns a summary for any other id (permissive default for contract
+// tests); absent ids are simply omitted.
+type fakeCanvases struct {
+	mu        sync.Mutex
+	summaries map[string]canvasapi.CanvasSummary
+	echo      bool
+	err       error
+}
+
+func (f *fakeCanvases) SummariesByIDs(_ context.Context, _ string, ids []string) ([]canvasapi.CanvasSummary, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return nil, f.err
+	}
+	out := []canvasapi.CanvasSummary{}
+	for _, id := range ids {
+		if summary, ok := f.summaries[id]; ok {
+			out = append(out, summary)
+			continue
+		}
+		if f.echo {
+			out = append(out, canvasapi.CanvasSummary{ID: id, Title: "Canvas " + id})
+		}
+	}
+	return out, nil
 }
 
 type fakeOccupancy struct {
@@ -159,18 +190,19 @@ func (f *fakeAudit) Record(context.Context, string, string, string, string, stri
 }
 
 type moduleFixture struct {
-	t      *testing.T
-	mod    *project.Module
-	st     *projstore.S
-	db     *sql.DB
-	assets *fakeAssets
-	refs   *fakeReferences
-	occ    *fakeOccupancy
-	access *fakeAccess
-	audit  *fakeAudit
-	now    time.Time
-	idMu   sync.Mutex
-	seq    int
+	t        *testing.T
+	mod      *project.Module
+	st       *projstore.S
+	db       *sql.DB
+	assets   *fakeAssets
+	refs     *fakeReferences
+	canvases *fakeCanvases
+	occ      *fakeOccupancy
+	access   *fakeAccess
+	audit    *fakeAudit
+	now      time.Time
+	idMu     sync.Mutex
+	seq      int
 }
 
 func newModuleFixture(t *testing.T) *moduleFixture {
@@ -194,10 +226,11 @@ func newModuleFixture(t *testing.T) *moduleFixture {
 		t.Fatalf("new store: %v", err)
 	}
 	f := &moduleFixture{t: t, st: st, db: db, assets: newFakeAssets(), refs: newFakeReferences(),
-		occ: &fakeOccupancy{report: clearOccupancyReport()}, access: &fakeAccess{allow: true}, audit: &fakeAudit{},
+		canvases: &fakeCanvases{summaries: map[string]canvasapi.CanvasSummary{}, echo: true},
+		occ:      &fakeOccupancy{report: clearOccupancyReport()}, access: &fakeAccess{allow: true}, audit: &fakeAudit{},
 		now: time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)}
 	mod, err := project.New(api.Deps{
-		Store: st, Assets: f.assets, References: f.refs, Occupancy: f.occ, Access: f.access, Audit: f.audit,
+		Store: st, Assets: f.assets, References: f.refs, Canvases: f.canvases, Occupancy: f.occ, Access: f.access, Audit: f.audit,
 		Now: func() time.Time { return f.now },
 		NewID: func() (string, error) {
 			f.idMu.Lock()
@@ -292,6 +325,27 @@ func TestProject_CreateReplayListDetailRenameArchive(t *testing.T) {
 	again, err := f.mod.ArchiveProject(ctx, userA(), second.ID, 0)
 	if err != nil || again.Revision != archived.Revision || again.Status != api.StatusArchived {
 		t.Fatalf("archive idempotent=%+v err=%v", again, err)
+	}
+}
+
+func TestProject_HeadDescriptionAndCoverRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	f := newModuleFixture(t)
+	head, err := f.mod.CreateProject(ctx, userA(), api.CreateProjectRequest{
+		Name: "Head", IdempotencyKey: "create-head", Description: "  一段纯文本描述  ", CoverResourceID: "res-head-1"})
+	if err != nil {
+		t.Fatalf("head create: %v", err)
+	}
+	if head.Project.Description != "一段纯文本描述" || head.Project.CoverResourceID != "res-head-1" {
+		t.Fatalf("head=%+v", head.Project)
+	}
+	if _, err := f.mod.CreateProject(ctx, userA(), api.CreateProjectRequest{
+		Name: "Bad Cover", IdempotencyKey: "create-bad", CoverResourceID: "res with space"}); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("bad cover err=%v", err)
+	}
+	headDetail, err := f.mod.GetProject(ctx, userA(), head.Project.ID)
+	if err != nil || headDetail.Project.Description != "一段纯文本描述" || headDetail.Project.CoverResourceID != "res-head-1" {
+		t.Fatalf("detail head=%+v err=%v", headDetail.Project, err)
 	}
 }
 

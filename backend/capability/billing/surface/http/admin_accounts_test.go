@@ -3,7 +3,6 @@ package http
 import (
 	"context"
 	"encoding/json"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -28,14 +27,16 @@ func (f *fakeAdminAccounts) AdminAccounts(_ context.Context, userIDs []string) (
 	return f.accounts, f.err
 }
 
+func (f *fakeAdminAccounts) AdminTotalsByUserIDs(_ context.Context, userIDs []string) (map[string]api.AdminUserTotals, error) {
+	f.calls++
+	return make(map[string]api.AdminUserTotals, len(userIDs)), f.err
+}
+
 func accountJSON(userID string, available, reserved int64, version int64) api.Account {
-	var a, r big.Int
-	a.SetInt64(available)
-	r.SetInt64(reserved)
 	return api.Account{
 		UserID:                userID,
-		AvailableMicrocredits: a,
-		ReservedMicrocredits:  r,
+		AvailableMicrocredits: available,
+		ReservedMicrocredits:  reserved,
 		Version:               version,
 	}
 }
@@ -121,10 +122,10 @@ func TestBillingHTTP_AdminAccountsBatchProjection(t *testing.T) {
 	}
 	var body struct {
 		Accounts map[string]struct {
-			UserID                string `json:"UserID"`
-			AvailableMicrocredits int64  `json:"AvailableMicrocredits"`
-			ReservedMicrocredits  int64  `json:"ReservedMicrocredits"`
-			Version               int64  `json:"Version"`
+			UserID                string `json:"user_id"`
+			AvailableMicrocredits int64  `json:"available_microcredits"`
+			ReservedMicrocredits  int64  `json:"reserved_microcredits"`
+			Version               int64  `json:"version"`
 		} `json:"accounts"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {

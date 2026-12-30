@@ -20,9 +20,11 @@ import (
 type fakeAuth struct {
 	registerErr     error
 	loginErr        error
+	presetErr       error
 	lastUserID      string
 	lastSessionID   string
 	lastAvatar      []byte
+	lastPreset      string
 	lastEmailCode   string
 	lastTerms       bool
 	lastCurrentPass string
@@ -137,6 +139,24 @@ func (f *fakeAuth) UpdateAvatar(_ context.Context, userID string, data []byte) (
 	return profile, nil
 }
 
+func (f *fakeAuth) SelectAvatarPreset(_ context.Context, userID, preset string) (api.Profile, error) {
+	if f.presetErr != nil {
+		return api.Profile{}, f.presetErr
+	}
+	f.lastUserID = userID
+	f.lastPreset = preset
+	profile := f.profile
+	profile.UserID = userID
+	profile.AvatarMode = api.AvatarModePreset
+	profile.AvatarPreset = preset
+	profile.AvatarVersion++
+	return profile, nil
+}
+
+func (f *fakeAuth) ResetAvatar(ctx context.Context, userID string) (api.Profile, error) {
+	return f.SelectAvatarPreset(ctx, userID, string(api.DefaultAvatarPreset))
+}
+
 func (f *fakeAuth) Logout(_ context.Context, userID string, fingerprint api.RequestFingerprint) error {
 	f.lastUserID = userID
 	f.lastFingerprint = fingerprint
@@ -160,8 +180,14 @@ func (f fakeIssuer) TaskPrincipal(_ context.Context, userID string) (api.Princip
 }
 
 type fakeAvatars struct {
-	put  map[string][]byte
-	load map[string][]byte
+	put     map[string][]byte
+	load    map[string][]byte
+	deleted []fakeAvatarDelete
+}
+
+type fakeAvatarDelete struct {
+	userID  string
+	version int64
 }
 
 func newFakeAvatars() *fakeAvatars {
@@ -176,6 +202,13 @@ func (f *fakeAvatars) Put(_ context.Context, userID string, _ int64, png []byte)
 func (f *fakeAvatars) Load(_ context.Context, userID string) ([]byte, bool, error) {
 	data, ok := f.load[userID]
 	return data, ok, nil
+}
+
+func (f *fakeAvatars) Delete(_ context.Context, userID string, version int64) error {
+	f.deleted = append(f.deleted, fakeAvatarDelete{userID: userID, version: version})
+	delete(f.put, userID)
+	delete(f.load, userID)
+	return nil
 }
 
 // fakeSettings is the surface's fake port: it returns a snapshot the test
@@ -215,7 +248,7 @@ func newHandlerWithSettings(t *testing.T, auth api.Authenticator, issuer api.Pri
 	t.Helper()
 	handler, err := New(Deps{
 		Auth: auth, Issuer: issuer, Avatars: avatars, PublicSettings: settings,
-		Admin: fakeAdmin{}, Policy: fakePolicyAdmin{},
+		Admin: fakeAdmin{}, Policy: fakeIdentityPolicyAdmin{},
 		Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil },
 	})
 	if err != nil {
@@ -274,17 +307,17 @@ func (fakeAdmin) BulkDisable(context.Context, string, []string) (api.BulkDisable
 	return api.BulkDisableResult{}, nil
 }
 
-// fakePolicyAdmin is the no-op administrator policy port used by the surface
+// fakeIdentityPolicyAdmin is the no-op administrator policy port used by the surface
 // tests that do not exercise the /identity/admin/policy routes.
-type fakePolicyAdmin struct{}
+type fakeIdentityPolicyAdmin struct{}
 
-func (fakePolicyAdmin) GetPolicy(context.Context) (api.IdentityPolicy, int64, error) {
+func (fakeIdentityPolicyAdmin) GetPolicy(context.Context) (api.IdentityPolicy, int64, error) {
 	return api.IdentityPolicy{}, 0, nil
 }
-func (fakePolicyAdmin) SavePolicy(context.Context, string, api.IdentityPolicy, int64) (int64, error) {
+func (fakeIdentityPolicyAdmin) SavePolicy(context.Context, string, api.IdentityPolicy, int64) (int64, error) {
 	return 0, nil
 }
-func (fakePolicyAdmin) ResetPolicy(context.Context, string, int64) (int64, error) {
+func (fakeIdentityPolicyAdmin) ResetPolicy(context.Context, string, int64) (int64, error) {
 	return 0, nil
 }
 
@@ -327,7 +360,8 @@ func TestLogin_FailureIs401AndDoesNotLeakDetails(t *testing.T) {
 func TestAvatar_RequiresOwnSession(t *testing.T) {
 	avatars := newFakeAvatars()
 	avatars.load["u1"] = []byte("png-bytes")
-	handler := newHandler(t, &fakeAuth{}, fakeIssuer{}, avatars)
+	auth := &fakeAuth{profile: api.Profile{AvatarMode: api.AvatarModeUpload}}
+	handler := newHandler(t, auth, fakeIssuer{}, avatars)
 
 	if recorder := request(t, handler, http.MethodGet, "/identity/avatar", "", ""); recorder.Code != http.StatusUnauthorized {
 		t.Fatalf("anonymous avatar read = %d", recorder.Code)
@@ -359,6 +393,98 @@ func TestAvatar_UploadStoresTheNormalizedBytes(t *testing.T) {
 		t.Fatalf("stored bytes = %q", avatars.put["u1"])
 	}
 }
+
+// TestAvatar_PresetSelectsAndDeletesTheStoredObject pins that a preset selection
+// goes through the session-resolved account, calls the capability preset write,
+// and deletes the old versioned object; the stored bytes are cleared from the
+// fake store.
+func TestAvatar_PresetSelectsAndDeletesTheStoredObject(t *testing.T) {
+	avatars := newFakeAvatars()
+	avatars.load["u1"] = []byte("old-png")
+	auth := &fakeAuth{profile: api.Profile{AvatarMode: api.AvatarModeUpload, AvatarVersion: 3}}
+	handler := newHandler(t, auth, fakeIssuer{}, avatars)
+
+	recorder := request(t, handler, http.MethodPost, "/identity/avatar/preset", `{"preset":"rocket"}`, "good")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("preset select = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if auth.lastUserID != "u1" || auth.lastPreset != "rocket" {
+		t.Fatalf("auth last user/preset = %q/%q", auth.lastUserID, auth.lastPreset)
+	}
+	if len(avatars.deleted) != 1 {
+		t.Fatalf("deleted objects = %d, want 1: %+v", len(avatars.deleted), avatars.deleted)
+	}
+	if avatars.deleted[0] != (fakeAvatarDelete{userID: "u1", version: 3}) {
+		t.Fatalf("delete = %+v", avatars.deleted[0])
+	}
+	if _, ok := avatars.load["u1"]; ok {
+		t.Fatal("stored bytes were not cleared")
+	}
+}
+
+// TestAvatar_PresetRejectsUnknownAtTheCapability maps an invalid preset classified
+// by the capability to a 400 without touching the storage port.
+func TestAvatar_PresetRejectsUnknownAtTheCapability(t *testing.T) {
+	avatars := newFakeAvatars()
+	auth := &fakeAuth{presetErr: fmt.Errorf("%w: unknown avatar preset", api.ErrInvalid)}
+	handler := newHandler(t, auth, fakeIssuer{}, avatars)
+
+	recorder := request(t, handler, http.MethodPost, "/identity/avatar/preset", `{"preset":"not-a-preset"}`, "good")
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("unknown preset = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if len(avatars.deleted) != 0 {
+		t.Fatalf("refused preset still deleted an object: %+v", avatars.deleted)
+	}
+}
+
+// TestAvatar_ResetRestoresDefaultAndDeletesTheStoredObject pins the default reset
+// endpoint: the capability reset is called, the default preset is projected,
+// and the old object is deleted under the old version.
+func TestAvatar_ResetRestoresDefaultAndDeletesTheStoredObject(t *testing.T) {
+	avatars := newFakeAvatars()
+	avatars.load["u1"] = []byte("old-png")
+	auth := &fakeAuth{profile: api.Profile{AvatarMode: api.AvatarModeUpload, AvatarVersion: 2}}
+	handler := newHandler(t, auth, fakeIssuer{}, avatars)
+
+	recorder := request(t, handler, http.MethodPost, "/identity/avatar/default", "", "good")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("reset = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if auth.lastPreset != string(api.DefaultAvatarPreset) {
+		t.Fatalf("last preset = %q, want %q", auth.lastPreset, api.DefaultAvatarPreset)
+	}
+	if len(avatars.deleted) != 1 || avatars.deleted[0] != (fakeAvatarDelete{userID: "u1", version: 2}) {
+		t.Fatalf("delete records = %+v", avatars.deleted)
+	}
+}
+
+// TestAvatar_PresetModeDoesNotServeStoredBytes pins the read guard: an account
+// on preset mode gets a 404 even if an old stored object lingers in the store.
+func TestAvatar_PresetModeDoesNotServeStoredBytes(t *testing.T) {
+	avatars := newFakeAvatars()
+	avatars.load["u1"] = []byte("old-png")
+	auth := &fakeAuth{profile: api.Profile{AvatarMode: api.AvatarModePreset}}
+	handler := newHandler(t, auth, fakeIssuer{}, avatars)
+
+	recorder := request(t, handler, http.MethodGet, "/identity/avatar", "", "good")
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("preset-mode read = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+}
+
+// TestAvatar_PresetRoutesRequireOwnSession pins that both new write routes need
+// a resolved session.
+func TestAvatar_PresetRoutesRequireOwnSession(t *testing.T) {
+	handler := newHandler(t, &fakeAuth{}, fakeIssuer{}, newFakeAvatars())
+	if recorder := request(t, handler, http.MethodPost, "/identity/avatar/preset", `{"preset":"cat"}`, ""); recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous preset select = %d", recorder.Code)
+	}
+	if recorder := request(t, handler, http.MethodPost, "/identity/avatar/default", "", ""); recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous reset = %d", recorder.Code)
+	}
+}
+
 
 func TestAvatar_UploadAboveTheBodyCapIsRejected(t *testing.T) {
 	handler := newHandler(t, &fakeAuth{}, fakeIssuer{}, newFakeAvatars())

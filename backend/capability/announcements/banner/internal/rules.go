@@ -1,6 +1,6 @@
-// Package internal owns the banner invariant rules: notice-type vocabulary,
-// link shape, title-run validation and the valid display window. It holds no
-// port, no clock and no IO.
+// Package internal owns the banner invariant rules: notice-type / status
+// vocabulary, link shape, title-run whitelist validation and the valid display
+// window. It holds no port, no clock and no IO.
 package internal
 
 import (
@@ -8,23 +8,31 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"bashart/backend/capability/announcements/api"
 	"bashart/backend/foundation/outbound"
 )
 
-// maxRunTextLength bounds one title-run segment.
-const maxRunTextLength = 200
-
 // ValidateCreate checks a banner creation payload.
 func ValidateCreate(in api.CreateBannerInput) error {
-	if strings.TrimSpace(in.Title) == "" {
+	title := strings.TrimSpace(in.Title)
+	if title == "" {
 		return invalid("title is required")
+	}
+	if utf8.RuneCountInString(title) > api.MaxTitleRunes {
+		return invalid("title is too long")
+	}
+	if err := validateRuns(in.TitleRuns); err != nil {
+		return err
 	}
 	if err := validateLink(in.Link); err != nil {
 		return err
 	}
-	if err := validateRuns(in.TitleRuns); err != nil {
+	if _, err := ValidateNoticeType(in.NoticeType); err != nil {
+		return err
+	}
+	if _, err := ValidateStatus(in.Status); err != nil {
 		return err
 	}
 	return ValidateWindowTimes(in.StartsAt, in.EndsAt)
@@ -35,16 +43,32 @@ func ValidateUpdate(in api.UpdateBannerInput) error {
 	if err := ValidateExpectedRevision(in.ExpectedRevision); err != nil {
 		return err
 	}
-	if in.Title != nil && strings.TrimSpace(*in.Title) == "" {
-		return invalid("title must not be empty")
+	if in.Title != nil {
+		title := strings.TrimSpace(*in.Title)
+		if title == "" {
+			return invalid("title must not be empty")
+		}
+		if utf8.RuneCountInString(title) > api.MaxTitleRunes {
+			return invalid("title is too long")
+		}
+	}
+	if in.TitleRuns != nil {
+		if err := validateRuns(in.TitleRuns); err != nil {
+			return err
+		}
 	}
 	if in.Link != nil {
 		if err := validateLink(*in.Link); err != nil {
 			return err
 		}
 	}
-	if in.TitleRuns != nil {
-		if err := validateRuns(in.TitleRuns); err != nil {
+	if in.NoticeType != nil {
+		if _, err := ValidateNoticeType(*in.NoticeType); err != nil {
+			return err
+		}
+	}
+	if in.Status != nil {
+		if _, err := ValidateStatus(*in.Status); err != nil {
 			return err
 		}
 	}
@@ -60,30 +84,34 @@ func ValidateExpectedRevision(expectedRevision int64) error {
 	return nil
 }
 
-// NormalizeNoticeType maps an explicit type onto the vocabulary; unknown
-// values fall back to notice.
-func NormalizeNoticeType(noticeType string) string {
+// ValidateNoticeType maps an explicit type onto the vocabulary. An empty input
+// keeps the notice default; any other unknown value fails closed instead of
+// silently falling back.
+func ValidateNoticeType(noticeType string) (string, error) {
 	noticeType = strings.TrimSpace(strings.ToLower(noticeType))
-	known := map[string]bool{
-		api.NoticeNotice: true, api.NoticeActivity: true, api.NoticeUpdate: true, api.NoticeWarning: true,
+	if noticeType == "" {
+		return api.NoticeNotice, nil
 	}
-	if known[noticeType] {
-		return noticeType
+	switch noticeType {
+	case api.NoticeNotice, api.NoticeActivity, api.NoticeUpdate, api.NoticeWarning:
+		return noticeType, nil
 	}
-	return api.NoticeNotice
+	return "", invalid("unknown banner notice type")
 }
 
-// NormalizeStatus maps an explicit status onto the vocabulary; unknown values
-// fall back to inactive.
-func NormalizeStatus(status string) string {
+// ValidateStatus maps an explicit status onto the vocabulary. An empty input
+// keeps the inactive default; any other unknown value fails closed instead of
+// silently falling back.
+func ValidateStatus(status string) (string, error) {
 	status = strings.TrimSpace(strings.ToLower(status))
-	known := map[string]bool{
-		api.BannerActive: true, api.BannerInactive: true,
+	if status == "" {
+		return api.BannerInactive, nil
 	}
-	if known[status] {
-		return status
+	switch status {
+	case api.BannerActive, api.BannerInactive:
+		return status, nil
 	}
-	return api.BannerInactive
+	return "", invalid("unknown banner status")
 }
 
 // ValidateWindowTimes rejects an end time at or before the start time.
@@ -114,6 +142,9 @@ func validateLink(link string) error {
 	if link == "" {
 		return nil
 	}
+	if utf8.RuneCountInString(link) > api.MaxBannerLinkRunes {
+		return invalid("link is too long")
+	}
 	if strings.HasPrefix(link, "/") {
 		return nil
 	}
@@ -127,16 +158,61 @@ func validateLink(link string) error {
 }
 
 func validateRuns(runs []api.BannerTitleRun) error {
-	if len(runs) == 0 {
-		return nil
+	if len(runs) > api.MaxBannerTitleRuns {
+		return invalid("too many title runs")
 	}
-	for _, run := range runs {
-		if len(run.Text) > maxRunTextLength {
-			return invalid("title run text is too long")
+	total := 0
+	for i, run := range runs {
+		if run.FontWeight != "" && !isValidWeight(run.FontWeight) {
+			return invalid("title run %d: unknown font weight", i)
 		}
-		if run.FontSize < 0 {
-			return invalid("title run font size must be non-negative")
+		if run.FontFamily != "" && !isValidFamily(run.FontFamily) {
+			return invalid("title run %d: unknown font family", i)
 		}
+		if run.Color != "" && !isValidColor(run.Color) {
+			return invalid("title run %d: color must be #RGB or #RRGGBB", i)
+		}
+		if run.FontSize != 0 && (run.FontSize < api.BannerFontSizeMin || run.FontSize > api.BannerFontSizeMax) {
+			return invalid("title run %d: font size must be between %d and %d", i, api.BannerFontSizeMin, api.BannerFontSizeMax)
+		}
+		total += utf8.RuneCountInString(run.Text)
+	}
+	if total > api.MaxTitleRunes {
+		return invalid("styled title is too long")
 	}
 	return nil
+}
+
+func isValidWeight(weight string) bool {
+	switch weight {
+	case api.BannerWeightNormal, api.BannerWeightMedium, api.BannerWeightSemiBold, api.BannerWeightBold:
+		return true
+	}
+	return false
+}
+
+func isValidFamily(family string) bool {
+	switch family {
+	case api.BannerFamilySans, api.BannerFamilySerif, api.BannerFamilyMono:
+		return true
+	}
+	return false
+}
+
+// isValidColor accepts #RGB and #RRGGBB hex strings.
+func isValidColor(color string) bool {
+	if len(color) != 4 && len(color) != 7 {
+		return false
+	}
+	if color[0] != '#' {
+		return false
+	}
+	for _, r := range color[1:] {
+		switch {
+		case r >= '0' && r <= '9', r >= 'a' && r <= 'f', r >= 'A' && r <= 'F':
+		default:
+			return false
+		}
+	}
+	return true
 }

@@ -2,6 +2,7 @@ package contracttest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -33,7 +34,7 @@ func (s *RecordingStore) ArchiveModel(ctx context.Context, id string, now time.T
 	s.calls++
 	return s.Store.ArchiveModel(ctx, id, now)
 }
-func (s *RecordingStore) PublishRevision(ctx context.Context, modelID, spec, defaults, actor string, now time.Time) (api.Revision, error) {
+func (s *RecordingStore) PublishRevision(ctx context.Context, modelID string, spec, defaults json.RawMessage, actor string, now time.Time) (api.Revision, error) {
 	s.calls++
 	return s.Store.PublishRevision(ctx, modelID, spec, defaults, actor, now)
 }
@@ -87,6 +88,11 @@ type FaultStore struct {
 	WrapGroupNotFound bool
 	ModelByCodeErr    error
 	GroupErr          error
+	RevisionErr       error
+	RevisionsByIDsErr error
+	PriceSKUsErr      error
+	ModelsErr         error
+	ModelsByIDsErr    error
 }
 
 func (s FaultStore) ModelByCode(ctx context.Context, code string) (api.LogicalModel, error) {
@@ -109,4 +115,39 @@ func (s FaultStore) Group(ctx context.Context, code string) (api.UserGroup, erro
 		return api.UserGroup{}, fmt.Errorf("store group lookup: %w", err)
 	}
 	return group, err
+}
+
+func (s FaultStore) Revision(ctx context.Context, id string) (api.Revision, error) {
+	if s.RevisionErr != nil {
+		return api.Revision{}, s.RevisionErr
+	}
+	return s.Store.Revision(ctx, id)
+}
+
+func (s FaultStore) RevisionsByIDs(ctx context.Context, ids []string) (map[string]api.Revision, error) {
+	if s.RevisionsByIDsErr != nil {
+		return nil, s.RevisionsByIDsErr
+	}
+	return s.Store.RevisionsByIDs(ctx, ids)
+}
+
+func (s FaultStore) PriceSKUs(ctx context.Context, revisionID string) ([]api.PriceSKU, error) {
+	if s.PriceSKUsErr != nil {
+		return nil, s.PriceSKUsErr
+	}
+	return s.Store.PriceSKUs(ctx, revisionID)
+}
+
+func (s FaultStore) Models(ctx context.Context, includeArchived bool) ([]api.LogicalModel, error) {
+	if s.ModelsErr != nil {
+		return nil, s.ModelsErr
+	}
+	return s.Store.Models(ctx, includeArchived)
+}
+
+func (s FaultStore) ModelsByIDs(ctx context.Context, ids []string) ([]api.LogicalModel, error) {
+	if s.ModelsByIDsErr != nil {
+		return nil, s.ModelsByIDsErr
+	}
+	return s.Store.ModelsByIDs(ctx, ids)
 }

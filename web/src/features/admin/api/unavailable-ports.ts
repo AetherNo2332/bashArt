@@ -5,20 +5,25 @@ import type {
   AdminWriteResult,
 } from '../model/ports'
 import type {
+  AdminActivityMetrics,
   AdminFailure,
   AdminFeedbackHandleResult,
   AdminListPage,
+  AdminOrderMetrics,
   AdminPaymentOrderResult,
   AdminPaymentReconcileResult,
   AdminPerformanceSnapshotResult,
+  AdminProviderCatalogFailure,
   AdminPlatformStorageConfig,
   AdminPlatformStorageProbe,
   AdminRow,
   AdminStorageJobRow,
   AdminStorageProbe,
   AdminStorageResourceStats,
+  AdminBatchResult,
   AnalyticsLogStats,
   BillingBulkResolveResult,
+  CallLogUpstreamTaskOutcome,
   ChannelConfigImportResult,
   RedeemBatchCreateResult,
 } from '../model/types'
@@ -48,6 +53,16 @@ const UNAVAILABLE_WRITE: AdminWriteResult = { ok: false, kind: 'unavailable', me
 
 /** 未接通动作结果：明确分类为 unavailable，不造假成功回执。 */
 const UNAVAILABLE_ACTION: AdminActionResult = { ok: false, kind: 'unavailable', message: '' }
+
+/** 未接通技能写操作：明确分类为 unavailable。 */
+const UNAVAILABLE_MUTATION: { ok: false } & AdminFailure = {
+  ok: false,
+  kind: 'unavailable',
+  message: '',
+}
+
+/** 未接通批量写结果：不伪造受影响行数。 */
+const UNAVAILABLE_BATCH: AdminBatchResult = { ok: false, kind: 'unavailable', message: '' }
 
 /** 系统性能完整快照未接通：分类化失败（code 为空），不返回零值快照冒充健康。 */
 const UNAVAILABLE_PERFORMANCE: AdminPerformanceSnapshotResult = {
@@ -89,6 +104,14 @@ const UNAVAILABLE_ORDER: AdminPaymentOrderResult = {
   code: '',
 }
 
+/** 服务商目录向导未接通：分类化 unavailable，不返回空目录 / 假校验通过 / 假安装回执。 */
+const UNAVAILABLE_PROVIDER_CATALOG: AdminProviderCatalogFailure = {
+  kind: 'unavailable',
+  message: '',
+  status: 0,
+  code: '',
+}
+
 const EMPTY_BULK_DISABLE = { disabled: [], skipped: [] }
 
 /** 未接通新建批次：失败回执，不伪造成功与明文码。 */
@@ -120,8 +143,6 @@ const NULL_STATS: Promise<AdminStorageResourceStats | null> = Promise.resolve(nu
 const NULL_PLATFORM_CONFIG: Promise<AdminPlatformStorageConfig | null> = Promise.resolve(null)
 const NULL_PLATFORM_PROBE: Promise<AdminPlatformStorageProbe | null> = Promise.resolve(null)
 
-const UNAVAILABLE_MUTATION = { ok: false as const, ...UNAVAILABLE_FAILURE }
-
 let instance: AdminPorts | null = null
 
 export function createUnavailableAdminPorts(): AdminPorts {
@@ -144,6 +165,10 @@ export function createUnavailableAdminPorts(): AdminPorts {
     // 推广人联动读轴未接通回退：不伪造推广数据或策略快照。
     getAdminPromoter: async () => null,
     getAffiliateSettings: async () => null,
+    // 注册 / 签到赠送策略未接通回退：读轴 null、写轴 unavailable，不造假默认赠送额度。
+    getAffiliateBonusPolicy: async () => null,
+    saveAffiliateBonusPolicy: async () => UNAVAILABLE_WRITE,
+    resetAffiliateBonusPolicy: async () => UNAVAILABLE_WRITE,
     listUserGroups: emptyPage,
     createUserGroup: async () => UNAVAILABLE_ACTION,
     updateUserGroup: async () => UNAVAILABLE_ACTION,
@@ -155,7 +180,7 @@ export function createUnavailableAdminPorts(): AdminPorts {
     // 反馈收件箱未接通回退：读轴返回 null（不当作空收件箱）、写轴返回 unavailable。
     listFeedbacks: async () => null,
     handleFeedback: async () => UNAVAILABLE_FEEDBACK_HANDLE,
-    deleteFeedback: async () => UNAVAILABLE_ACTION,
+    deleteFeedback: async () => UNAVAILABLE_FEEDBACK_HANDLE,
     // 系统性能只读轴未接通回退：完整快照分类失败、进程子集 null，不造假指标。
     getSystemPerformance: async () => UNAVAILABLE_PERFORMANCE,
     getSystemPerformanceProcess: nullRow,
@@ -174,6 +199,7 @@ export function createUnavailableAdminPorts(): AdminPorts {
     deleteLogicalRoute: async () => UNAVAILABLE_WRITE,
     saveLogicalPriceSKU: async () => UNAVAILABLE_WRITE,
     deleteLogicalPriceSKU: async () => UNAVAILABLE_WRITE,
+    simulateLogicalModel: async () => { throw UNAVAILABLE_FAILURE },
     listChannelHealth: async () => null,
     listChannelModelHealth: async () => null,
     toggleChannelModel: async () => UNAVAILABLE_WRITE,
@@ -190,6 +216,19 @@ export function createUnavailableAdminPorts(): AdminPorts {
     deleteChannelModel: async () => UNAVAILABLE_WRITE,
     exportChannelsConfig: async () => null,
     importChannelsConfig: async () => UNAVAILABLE_CHANNEL_CONFIG_IMPORT,
+    duplicateChannel: async () => UNAVAILABLE_WRITE,
+    updateConcurrencyLimit: async () => UNAVAILABLE_WRITE,
+    toggleChannel: async () => UNAVAILABLE_WRITE,
+    listChannelModelsByChannel: async () => [],
+    // 规格价格档与批量写轴未接通回退：读轴抛错，写轴分类化 unavailable，不造假价格或行数。
+    listPriceTiers: async () => {
+      throw new Error('unavailable')
+    },
+    savePriceTier: async () => UNAVAILABLE_ACTION,
+    deletePriceTier: async () => UNAVAILABLE_ACTION,
+    batchDeleteChannelModels: async () => UNAVAILABLE_BATCH,
+    batchRepriceChannelModels: async () => UNAVAILABLE_BATCH,
+    batchUpdateChannelModelProtocol: async () => UNAVAILABLE_BATCH,
 
     listPayments: emptyPage,
     listCreditOperations: emptyPage,
@@ -199,13 +238,13 @@ listAffiliateCommissions: emptyPage,
     listPaymentReconciliationItems: emptyPage,
     listRedeemCodes: emptyPage,
     listBillingOrders: emptyPage,
-    exportPaymentReconciliationCsv: unavailableBlob,
     exportPaymentOrdersCsv: unavailableBlob,
     exportPaymentRunsCsv: unavailableBlob,
     exportPaymentItemsCsv: unavailableBlob,
     runPaymentReconciliation: async () => UNAVAILABLE_RECONCILE,
     queryPaymentOrder: async () => UNAVAILABLE_ORDER,
     closePaymentOrder: async () => UNAVAILABLE_ORDER,
+    refundPaymentOrder: async () => UNAVAILABLE_ORDER,
     // 支付渠道配置管理面未接通回退：读轴返回 null、写轴返回 unavailable，不造假配置或成功回执。
     listPaymentChannelCatalog: async () => null,
     listPaymentChannelConfigs: async () => null,
@@ -228,6 +267,9 @@ listAffiliateCommissions: emptyPage,
     getCreditPolicy: async () => null,
     saveCreditPolicy: async () => UNAVAILABLE_WRITE,
     resetCreditPolicy: async () => UNAVAILABLE_WRITE,
+    // 成本/利润概览未接通回退：读轴返回 null，不当作空指标冒充事实。
+    getOrderMetrics: async (): Promise<AdminOrderMetrics | null> => null,
+    getActivityMetrics: async (): Promise<AdminActivityMetrics | null> => null,
     // 用户详情分域读轴未接通回退：空账户集合 / null 分页，不造假积分、任务或审计数据。
     getUserCreditAccounts: async () => [],
     getUserLedger: async () => null,
@@ -302,6 +344,20 @@ listAffiliateCommissions: emptyPage,
     getCallLogStats: async (): Promise<AnalyticsLogStats | null> => null,
     readCallLogMedia: nullBlob,
     exportCallLogsCsv: nullBlob,
+    // 媒体恢复 / URL 转存 / 上游任务查询链路未接通回退：归一为 null，不伪造成功回执或任务快照。
+    recoverCallLogMedia: async () => null,
+    recoverCallLogUrl: async () => null,
+    recoverCallLogMediaBatch: async () => null,
+    queryCallLogUpstreamTask: async (): Promise<CallLogUpstreamTaskOutcome> => ({
+      ok: false,
+      reason: 'unavailable',
+    }),
+    queryCallLogUpstreamTaskBatch: async () => null,
+    // 服务商目录向导未接通回退：读 / 校验 / 安装均返回分类化 unavailable。
+    getProviderCatalog: async () => ({ ok: false, ...UNAVAILABLE_PROVIDER_CATALOG }),
+    refreshProviderCatalog: async () => ({ ok: false, ...UNAVAILABLE_PROVIDER_CATALOG }),
+    verifyProviderCatalogKey: async () => ({ ok: false, ...UNAVAILABLE_PROVIDER_CATALOG }),
+    installProviderCatalog: async () => ({ ok: false, ...UNAVAILABLE_PROVIDER_CATALOG }),
   }
   return instance
 }

@@ -85,7 +85,7 @@ func TestAgentWorkerPlatform_ExplicitZeroClockSkew(t *testing.T) {
 		Models:        env.models,
 		Owners:        env.owners,
 		Journal:       env.journal,
-		VerifyControl: func(context.Context, string, string, AgentWorkerControlRef) error { return nil },
+		VerifyControl: func(context.Context, string, string, agentWorkerScopeRef, AgentWorkerControlRef) error { return nil },
 	})
 	if err != nil {
 		t.Fatalf("NewAgentWorkerPlatform with explicit zero skew: %v", err)
@@ -117,7 +117,7 @@ func TestAgentWorkerPlatform_ExplicitZeroClockSkew(t *testing.T) {
 	if _, err := NewAgentWorkerPlatform(AgentWorkerPlatformDeps{
 		ServiceToken: "svc", DelegationKey: "del", ApprovalKey: "app", ClockSkew: -time.Millisecond,
 		Catalog: env.catalog, Models: env.models, Owners: env.owners, Journal: env.journal,
-		VerifyControl: func(context.Context, string, string, AgentWorkerControlRef) error { return nil },
+		VerifyControl: func(context.Context, string, string, agentWorkerScopeRef, AgentWorkerControlRef) error { return nil },
 	}); err == nil {
 		t.Fatal("NewAgentWorkerPlatform accepted a negative clock skew")
 	}

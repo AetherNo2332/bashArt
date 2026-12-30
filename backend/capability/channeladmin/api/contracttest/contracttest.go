@@ -86,7 +86,7 @@ func (m *Memory) CreateChannel(_ context.Context, ch api.ChannelWrite) (api.Chan
 func displayOf(ch api.ChannelWrite) api.Channel {
 	return api.Channel{ID: ch.ID, UserID: ch.UserID, Scope: ch.Scope, Enabled: ch.Enabled, Name: ch.Name,
 		SortOrder: ch.SortOrder, BaseURL: ch.BaseURL, APIFormat: ch.APIFormat, ConcurrencyLimit: ch.ConcurrencyLimit,
-		ProxyURL: ch.ProxyURL, ModelsJSON: ch.ModelsJSON, RetiredModelsJSON: ch.RetiredModelsJSON,
+		ProxyURL: ch.ProxyURL, Models: ch.Models, RetiredModels: ch.RetiredModels,
 		CatalogProviderID: ch.CatalogProviderID, Revision: ch.Revision, CreatedAt: ch.CreatedAt, UpdatedAt: ch.UpdatedAt}
 }
 
@@ -104,8 +104,8 @@ func (m *Memory) UpdateChannel(_ context.Context, ch api.ChannelWrite) (api.Chan
 	if ch.SecretKey == "" {
 		ch.SecretKey = old.SecretKey
 	}
-	if ch.HeadersJSON == "" {
-		ch.HeadersJSON = old.HeadersJSON
+	if len(ch.Headers) == 0 {
+		ch.Headers = old.Headers
 	}
 	ch.Revision = old.Revision + 1
 	if ch.Revision < 1 {
@@ -196,7 +196,7 @@ func (m *Memory) Credentials(_ context.Context, id string) (api.ChannelCredentia
 		return api.ChannelCredentials{}, api.ErrNotFound
 	}
 	return api.ChannelCredentials{APIKey: ch.APIKey, SecretKey: ch.SecretKey, BaseURL: ch.BaseURL,
-		APIFormat: ch.APIFormat, ProxyURL: ch.ProxyURL, HeadersJSON: ch.HeadersJSON}, nil
+		APIFormat: ch.APIFormat, ProxyURL: ch.ProxyURL, Headers: ch.Headers}, nil
 }
 
 // SaveChannelModel implements api.Store.
@@ -254,7 +254,7 @@ func (m *Memory) ChannelModelAccess(_ context.Context, channelModelID string) (a
 	}
 	return api.ChannelModelAccess{
 		ChannelID: channel.ID, ChannelModelEnabled: model.Enabled, ChannelEnabled: channel.Enabled,
-		CapabilityConfigJSON: model.CapabilityConfigJSON,
+		CapabilityConfig: model.CapabilityConfig,
 	}, nil
 }
 
@@ -287,12 +287,15 @@ func (m *Memory) ChannelModelSnapshot(_ context.Context, includeDisabled bool) (
 		out = append(out, api.ChannelModelRow{
 			ChannelID: channel.ID, ChannelName: channel.Name, ChannelEnabled: channel.Enabled,
 			ChannelModelID: model.ID, ModelKey: model.ModelKey, ProviderModelKey: model.ProviderModelKey,
-			DisplayName: model.DisplayName, ChannelLabel: model.ChannelLabel, TagsJSON: model.TagsJSON,
+			DisplayName: model.DisplayName, ChannelLabel: model.ChannelLabel, Tags: model.Tags,
 			Description: model.Description, Icon: model.Icon, Capability: model.Capability, Protocol: model.Protocol,
 			BillingMode: model.BillingMode, UnitPriceMicrocredits: model.UnitPriceMicrocredits,
 			InputTokenPriceMicrocredits: model.InputTokenPriceMicrocredits, OutputTokenPriceMicrocredits: model.OutputTokenPriceMicrocredits,
 			CachedTokenPriceMicrocredits: model.CachedTokenPriceMicrocredits, CacheWriteTokenPriceMicrocredits: model.CacheWriteTokenPriceMicrocredits,
-			PriceConfigured: model.PriceConfigured, CapabilityConfigJSON: model.CapabilityConfigJSON,
+			PriceConfigured: model.PriceConfigured, PriceVersion: model.PriceVersion,
+			PriceCurrency: model.PriceCurrency, CapabilityConfig: model.CapabilityConfig,
+			CapabilityVersion: model.CapabilityVersion, CatalogModelKey: model.CatalogModelKey,
+			ReferenceVideoBilling: model.ReferenceVideoBilling,
 			Enabled: model.Enabled, SortOrder: model.SortOrder, Revision: model.Revision, UpdatedAt: model.UpdatedAt,
 		})
 	}
@@ -521,6 +524,167 @@ func (m *Memory) DeletePriceTier(_ context.Context, id string, _ time.Time) erro
 	return nil
 }
 
+// DuplicateChannel implements api.Store. It copies only non-secret columns and
+// never consults the stored API key, secret key or headers. IDs are allocated
+// outside the double's lock because the test ID generator may use the same Mutex.
+func (m *Memory) DuplicateChannel(_ context.Context, sourceID, newID, name string, now time.Time, nextID func() (string, error)) (api.Channel, error) {
+	if nextID == nil {
+		return api.Channel{}, api.ErrConflict
+	}
+	type sourceModel struct {
+		model api.ChannelModel
+		tiers []api.PriceTier
+	}
+	m.mu.Lock()
+	source, ok := m.channels[sourceID]
+	if !ok {
+		m.mu.Unlock()
+		return api.Channel{}, api.ErrNotFound
+	}
+	if source.Scope != api.ScopeSystem {
+		m.mu.Unlock()
+		return api.Channel{}, api.ErrScopeForbidden
+	}
+	if _, exists := m.channels[newID]; exists {
+		m.mu.Unlock()
+		return api.Channel{}, api.ErrConflict
+	}
+	copyCh := source
+	copyCh.ID, copyCh.Name = newID, name
+	copyCh.APIKey, copyCh.SecretKey, copyCh.Headers = "", "", nil
+	copyCh.Revision, copyCh.CreatedAt, copyCh.UpdatedAt = 1, now, now
+
+	modelIDs := make([]string, 0)
+	for _, model := range m.models {
+		if model.ChannelID == sourceID {
+			modelIDs = append(modelIDs, model.ID)
+		}
+	}
+	for i := 1; i < len(modelIDs); i++ {
+		for j := i; j > 0 && modelIDs[j] < modelIDs[j-1]; j-- {
+			modelIDs[j], modelIDs[j-1] = modelIDs[j-1], modelIDs[j]
+		}
+	}
+	sources := make([]sourceModel, 0, len(modelIDs))
+	for _, oldModelID := range modelIDs {
+		entry := sourceModel{model: m.models[oldModelID]}
+		for _, tier := range m.tiers {
+			if tier.ChannelModelID == oldModelID {
+				entry.tiers = append(entry.tiers, tier)
+			}
+		}
+		sources = append(sources, entry)
+	}
+	m.mu.Unlock()
+
+	newModels := make(map[string]api.ChannelModel, len(sources))
+	newTiers := make(map[string]api.PriceTier)
+	for _, entry := range sources {
+		modelID, err := nextID()
+		if err != nil {
+			return api.Channel{}, err
+		}
+		model := entry.model
+		model.ID, model.ChannelID = modelID, newID
+		model.Revision, model.CreatedAt, model.UpdatedAt = 1, now, now
+		newModels[modelID] = model
+		for _, tier := range entry.tiers {
+			tierID, err := nextID()
+			if err != nil {
+				return api.Channel{}, err
+			}
+			tier.ID, tier.ChannelModelID = tierID, modelID
+			tier.CreatedAt, tier.UpdatedAt = now, now
+			newTiers[tierID] = tier
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.channels[newID] = copyCh
+	for id, model := range newModels {
+		m.models[id] = model
+	}
+	for id, tier := range newTiers {
+		m.tiers[id] = tier
+	}
+	return displayOf(copyCh), nil
+}
+
+// assertLiveModels verifies every id before any in-memory mutation.
+func (m *Memory) assertLiveModels(ids []string) error {
+	for _, id := range ids {
+		model, ok := m.models[id]
+		if !ok {
+			return api.ErrNotFound
+		}
+		ch, ok := m.channels[model.ChannelID]
+		if !ok || ch.Scope != api.ScopeSystem {
+			return api.ErrNotFound
+		}
+	}
+	return nil
+}
+
+// BatchDeleteChannelModels implements api.Store.
+func (m *Memory) BatchDeleteChannelModels(_ context.Context, ids []string, _ time.Time) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.assertLiveModels(ids); err != nil {
+		return 0, err
+	}
+	for _, id := range ids {
+		for tierID, tier := range m.tiers {
+			if tier.ChannelModelID == id {
+				delete(m.tiers, tierID)
+			}
+		}
+		delete(m.models, id)
+	}
+	return len(ids), nil
+}
+
+// BatchRepriceChannelModels implements api.Store.
+func (m *Memory) BatchRepriceChannelModels(_ context.Context, ids []string, patch api.ChannelModelPricePatch, now time.Time) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.assertLiveModels(ids); err != nil {
+		return 0, err
+	}
+	for _, id := range ids {
+		model := m.models[id]
+		if patch.UnitPriceMicrocredits != nil {
+			model.UnitPriceMicrocredits = *patch.UnitPriceMicrocredits
+		}
+		if patch.InputTokenPriceMicrocredits != nil {
+			model.InputTokenPriceMicrocredits = *patch.InputTokenPriceMicrocredits
+		}
+		if patch.OutputTokenPriceMicrocredits != nil {
+			model.OutputTokenPriceMicrocredits = *patch.OutputTokenPriceMicrocredits
+		}
+		model.Revision++
+		model.UpdatedAt = now
+		m.models[id] = model
+	}
+	return len(ids), nil
+}
+
+// BatchUpdateChannelModelProtocol implements api.Store.
+func (m *Memory) BatchUpdateChannelModelProtocol(_ context.Context, ids []string, proto string, now time.Time) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.assertLiveModels(ids); err != nil {
+		return 0, err
+	}
+	for _, id := range ids {
+		model := m.models[id]
+		model.Protocol = proto
+		model.Revision++
+		model.UpdatedAt = now
+		m.models[id] = model
+	}
+	return len(ids), nil
+}
+
 // InsertCallLog implements api.Store.
 func (m *Memory) InsertCallLog(_ context.Context, log api.ApiCallLog) error {
 	m.mu.Lock()
@@ -531,7 +695,7 @@ func (m *Memory) InsertCallLog(_ context.Context, log api.ApiCallLog) error {
 
 // CallLogs implements api.Store. The double applies the same equality filters
 // and newest-first order as the SQL store, without SQL dialect behavior.
-func (m *Memory) CallLogs(_ context.Context, filter api.CallLogFilter) ([]api.ApiCallLog, int64, error) {
+func (m *Memory) CallLogs(_ context.Context, filter api.CallLogQuery) ([]api.ApiCallLog, int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var matched []api.ApiCallLog
@@ -549,6 +713,9 @@ func (m *Memory) CallLogs(_ context.Context, filter api.CallLogFilter) ([]api.Ap
 			continue
 		}
 		if filter.Status != "" && log.Status != filter.Status {
+			continue
+		}
+		if filter.Operation != "" && log.Operation != filter.Operation {
 			continue
 		}
 		matched = append(matched, log)
@@ -585,7 +752,7 @@ func (m *Memory) CallLogByID(_ context.Context, id string) (api.ApiCallLog, erro
 }
 
 // CallLogStats implements api.Store.
-func (m *Memory) CallLogStats(_ context.Context, filter api.CallLogFilter) (api.CallLogStats, error) {
+func (m *Memory) CallLogStats(_ context.Context, filter api.CallLogQuery) (api.CallLogStats, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	stats := api.CallLogStats{}
@@ -604,6 +771,9 @@ func (m *Memory) CallLogStats(_ context.Context, filter api.CallLogFilter) (api.
 			continue
 		}
 		if filter.Status != "" && log.Status != filter.Status {
+			continue
+		}
+		if filter.Operation != "" && log.Operation != filter.Operation {
 			continue
 		}
 		stats.Total++
@@ -646,7 +816,7 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		b, memory := build()
 		created, err := b.Admin.CreateChannel(ctx, "admin-1", api.ChannelWrite{
 			Name: "Primary", BaseURL: "https://api.example.com", APIKey: "sk-live-secret", SecretKey: "signing-secret",
-			HeadersJSON: `{"Authorization":"Bearer secret"}`, Enabled: true,
+			Headers: map[string]string{"Authorization": "Bearer secret"}, Enabled: true,
 		})
 		if err != nil {
 			t.Fatalf("create: %v", err)
@@ -686,7 +856,7 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		model, err := b.Admin.SaveChannelModel(ctx, "admin-1", api.ChannelModel{
+		model, err := b.Admin.SaveChannelModel(ctx, "admin-1", api.ChannelModelWrite{
 			ChannelID: channel.ID, ModelKey: "video-1", Capability: "video", Protocol: "acme.video.v1",
 			Enabled: true, PriceConfigured: true, PriceCurrency: "credits",
 		})

@@ -26,9 +26,9 @@ func raw(v any) json.RawMessage {
 }
 
 // baseSnapshot builds: image target (id "img") + image source "src" with one output + text node "txt" + text+literal slots.
-func baseSnapshot() api.Snapshot {
+func baseSnapshot() api.CanvasSnapshot {
 	targetRefsPath := mustPath("image", node.KeyReferences)
-	return api.Snapshot{
+	return api.CanvasSnapshot{
 		Canvas: api.CanvasRecord{ID: "c1", OwnerScope: "u1", Revision: 3},
 		Nodes: []api.NodeRecord{
 			{ID: "img", Type: "image", Version: 2},
@@ -90,13 +90,13 @@ func TestResolveOrdersAndExpands(t *testing.T) {
 func TestResolveStaleAndInvalid(t *testing.T) {
 	cases := []struct {
 		name    string
-		mutate  func(*api.Snapshot)
+		mutate  func(*api.CanvasSnapshot)
 		reason  api.Reason
 		subcode string
 	}{
 		{
 			name: "deleted source node",
-			mutate: func(s *api.Snapshot) {
+			mutate: func(s *api.CanvasSnapshot) {
 				for i, n := range s.Nodes {
 					if n.ID == "src" {
 						s.Nodes[i].Deleted = true
@@ -107,7 +107,7 @@ func TestResolveStaleAndInvalid(t *testing.T) {
 		},
 		{
 			name: "source without current output",
-			mutate: func(s *api.Snapshot) {
+			mutate: func(s *api.CanvasSnapshot) {
 				out := s.Fields[:0]
 				for _, f := range s.Fields {
 					if f.NodeID == "src" && f.Path == mustPath("image", node.KeyCurrentOutputID) {
@@ -121,7 +121,7 @@ func TestResolveStaleAndInvalid(t *testing.T) {
 		},
 		{
 			name: "asset source fail-closed",
-			mutate: func(s *api.Snapshot) {
+			mutate: func(s *api.CanvasSnapshot) {
 				for i, f := range s.Fields {
 					if f.NodeID == "img" && f.Path == mustPath("image", node.KeyReferences) {
 						s.Fields[i].Value = raw(map[string]any{
@@ -135,7 +135,7 @@ func TestResolveStaleAndInvalid(t *testing.T) {
 		},
 		{
 			name: "unresolved mention",
-			mutate: func(s *api.Snapshot) {
+			mutate: func(s *api.CanvasSnapshot) {
 				for i, f := range s.Fields {
 					if f.NodeID == "img" && f.Path == mustPath("image", node.KeyPrompt) {
 						s.Fields[i].Value = raw("一只猫 @不存在")
@@ -146,7 +146,7 @@ func TestResolveStaleAndInvalid(t *testing.T) {
 		},
 		{
 			name: "literal on non-text kind",
-			mutate: func(s *api.Snapshot) {
+			mutate: func(s *api.CanvasSnapshot) {
 				for i, f := range s.Fields {
 					if f.NodeID == "img" && f.Path == mustPath("image", node.KeyReferences) {
 						s.Fields[i].Value = raw(map[string]any{

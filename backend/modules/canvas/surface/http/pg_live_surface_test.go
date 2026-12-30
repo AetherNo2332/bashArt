@@ -18,6 +18,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
@@ -63,6 +64,7 @@ func TestPG_Live_CanvasSurface(t *testing.T) {
 		Authorizer:   contracttest.AllowAll{},
 		ChangeSink:   &contracttest.RecordingSink{},
 		ChangeSource: contracttest.NeverWake{},
+		Now:          func() time.Time { return time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC) },
 	})
 	if err != nil {
 		t.Fatal(err)

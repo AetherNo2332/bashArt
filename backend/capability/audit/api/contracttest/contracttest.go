@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/audit/api"
+	"bashart/backend/foundation/requestmeta"
 	"bashart/backend/foundation/tx"
 )
 
@@ -85,9 +86,14 @@ func fakeDeps() (api.Deps, *memoryJournal) {
 	}, journal
 }
 
+// Deps / Recorder are contracttest-facing aliases so a root-level test can wire
+// the module without naming api/deps.go ports directly (guard G3).
+type Deps = api.Deps
+type Recorder = api.Recorder
+
 // Run exercises every Recorder method with one positive and one decisive
 // negative case.
-func Run(t *testing.T, newRecorder func(api.Deps) (api.Recorder, error)) {
+func Run(t *testing.T, newRecorder func(Deps) (Recorder, error)) {
 	t.Helper()
 	ctx := context.Background()
 
@@ -145,6 +151,84 @@ func Run(t *testing.T, newRecorder func(api.Deps) (api.Recorder, error)) {
 		got := journal.entries[0]
 		if got.Reason != "manual correction" || got.RequestID != "req-1" || got.TraceID != "trace-1" {
 			t.Fatalf("correlation fields lost: %+v", got)
+		}
+	})
+
+	t.Run("append_fills_correlation_from_requestmeta", func(t *testing.T) {
+		deps, journal := fakeDeps()
+		rec, err := newRecorder(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		bound := requestmeta.Bind(context.Background(), "req-ctx", "trace-ctx")
+		err = rec.Append(bound, api.Entry{ActorUserID: "admin-1", Action: "x", TargetType: "user"})
+		if err != nil {
+			t.Fatalf("append: %v", err)
+		}
+		got := journal.entries[0]
+		if got.RequestID != "req-ctx" || got.TraceID != "trace-ctx" {
+			t.Fatalf("correlation ids = %q / %q, want req-ctx / trace-ctx", got.RequestID, got.TraceID)
+		}
+	})
+
+	t.Run("append_tx_fills_correlation_from_requestmeta", func(t *testing.T) {
+		deps, journal := fakeDeps()
+		rec, err := newRecorder(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		bound := requestmeta.Bind(context.Background(), "req-tx", "trace-tx")
+		err = rec.AppendTx(bound, noopTx{}, api.Entry{ActorUserID: "admin-1", Action: "x", TargetType: "user"})
+		if err != nil {
+			t.Fatalf("append tx: %v", err)
+		}
+		got := journal.entries[0]
+		if got.RequestID != "req-tx" || got.TraceID != "trace-tx" {
+			t.Fatalf("correlation ids = %q / %q, want req-tx / trace-tx", got.RequestID, got.TraceID)
+		}
+	})
+
+	t.Run("append_keeps_caller_supplied_correlation", func(t *testing.T) {
+		deps, journal := fakeDeps()
+		rec, err := newRecorder(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		bound := requestmeta.Bind(context.Background(), "req-ctx", "trace-ctx")
+		err = rec.Append(bound, api.Entry{
+			ActorUserID: "admin-1", Action: "x", TargetType: "user",
+			RequestID: "req-body", TraceID: "trace-body",
+		})
+		if err != nil {
+			t.Fatalf("append: %v", err)
+		}
+		got := journal.entries[0]
+		if got.RequestID != "req-body" || got.TraceID != "trace-body" {
+			t.Fatalf("correlation ids = %q / %q, want req-body / trace-body", got.RequestID, got.TraceID)
+		}
+	})
+
+	t.Run("append_leaves_empty_correlation_without_context", func(t *testing.T) {
+		deps, journal := fakeDeps()
+		rec, err := newRecorder(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		err = rec.Append(context.Background(), api.Entry{ActorUserID: "admin-1", Action: "x", TargetType: "user"})
+		if err != nil {
+			t.Fatalf("append: %v", err)
+		}
+		got := journal.entries[0]
+		if got.RequestID != "" || got.TraceID != "" {
+			t.Fatalf("correlation ids = %q / %q, want empty", got.RequestID, got.TraceID)
+		}
+		err = rec.AppendTx(context.Background(), noopTx{}, api.Entry{ActorUserID: "admin-1", Action: "x", TargetType: "user"})
+		if err != nil {
+			t.Fatalf("append tx: %v", err)
+		}
+		got = journal.entries[1]
+		if got.RequestID != "" || got.TraceID != "" {
+			t.Fatalf("correlation ids = %q / %q, want empty", got.RequestID, got.TraceID)
 		}
 	})
 

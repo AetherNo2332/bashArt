@@ -6,10 +6,14 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	"bashart/backend/foundation/identity"
 	"bashart/backend/modules/canvas/api"
 )
+
+// contractFixedClock 是合同夹具注入的业务时钟：目录行时间戳可复现，不依赖墙钟。
+var contractFixedClock = time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC)
 
 // NewModule 是被测模块的构造入口：拿注入的端口，返回读 / 写门面。
 // 外部实现（装配层）用它验证自己的装配满足 canvas 冻结合同。
@@ -313,7 +317,7 @@ func newHarness(t *testing.T, newModule NewModule, authz api.Authorizer) *harnes
 	if authz == nil {
 		authz = AllowAll{}
 	}
-	read, write, err := newModule(api.Deps{Store: store, Directory: store, References: store, Authorizer: authz, ChangeSink: sink, ChangeSource: NeverWake{}})
+	read, write, err := newModule(api.Deps{Store: store, Directory: store, References: store, Authorizer: authz, ChangeSink: sink, ChangeSource: NeverWake{}, Now: func() time.Time { return contractFixedClock }})
 	if err != nil {
 		t.Fatalf("构造模块失败: %v", err)
 	}

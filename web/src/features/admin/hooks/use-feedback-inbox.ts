@@ -14,6 +14,14 @@ export interface FeedbackInboxNotice {
 
 type LoadStatus = 'loading' | 'ready' | 'unavailable'
 
+/** 本地派生的状态计数（按当前列表行统计，不造后端轴）。 */
+export interface FeedbackStatusCounts {
+  pending: number
+  processing: number
+  resolved: number
+  closed: number
+}
+
 export interface FeedbackInboxController {
   status: LoadStatus
   rows: AdminFeedbackRow[]
@@ -23,9 +31,6 @@ export interface FeedbackInboxController {
   /** 当前筛选（'' = 全部），与 query 同源。 */
   statusFilter: string
   kindFilter: string
-  /** 搜索输入框草稿（点搜索或回车后写入 query.keyword）。 */
-  keywordInput: string
-  /** 当前生效关键字（'' = 不过滤）。 */
   keywordFilter: string
   /** 正在处置的行；null 表示抽屉关闭。 */
   selected: AdminFeedbackRow | null
@@ -33,14 +38,15 @@ export interface FeedbackInboxController {
   draftNote: string
   draftReply: string
   submitting: boolean
-  /** 正在确认删除的行；null 表示确认弹窗关闭。 */
+  /** 待删除确认的行；null 表示确认对话框关闭。 */
   deleteTarget: AdminFeedbackRow | null
   deleting: boolean
   notice: FeedbackInboxNotice | null
+  /** 当前列表行按状态的本地计数。 */
+  counts: FeedbackStatusCounts
   setStatusFilter: (next: string) => void
   setKindFilter: (next: string) => void
-  setKeywordInput: (next: string) => void
-  applyKeyword: () => void
+  setKeywordFilter: (next: string) => void
   goPage: (next: number) => void
   openHandle: (row: AdminFeedbackRow) => void
   closeHandle: () => void
@@ -48,25 +54,34 @@ export interface FeedbackInboxController {
   setDraftNote: (next: string) => void
   setDraftReply: (next: string) => void
   submit: () => void
-  openDelete: (row: AdminFeedbackRow) => void
-  closeDelete: () => void
+  requestDelete: (row: AdminFeedbackRow) => void
+  cancelDelete: () => void
   confirmDelete: () => void
   reload: () => void
+}
+
+/** 按当前列表行派生状态计数；词表外状态不计入任何桶。 */
+function countByStatus(rows: AdminFeedbackRow[]): FeedbackStatusCounts {
+  const counts: FeedbackStatusCounts = { pending: 0, processing: 0, resolved: 0, closed: 0 }
+  for (const row of rows) {
+    if (row.status in counts) counts[row.status as keyof FeedbackStatusCounts] += 1
+  }
+  return counts
 }
 
 /**
  * 用户反馈收件箱 hook（feedback 能力包管理端轴）：
  *
- * - 读轴：按 status / kind / keyword 筛选 + 分页读 `/admin/feedback`；读不到落 unavailable，
+ * 读轴：按 status / kind / 关键字筛选 + 分页读 `/admin/feedback`；读不到落 unavailable，
  *   不把「读不到」当成空收件箱；
- * - 处置：抽屉草稿（状态 + 内部备注 + 用户可见答复）经 PATCH 提交，成功后半刷新列表；
- * - 删除：确认后经 DELETE 硬删除并刷新列表；
+ * - 处置：抽屉草稿（状态 + 内部备注 + 可见回复）经 PATCH 提交，成功后半刷新列表
+ *   （保持当前页与筛选，但列表以服务端为准——状态改动后可能不再匹配当前筛选，如实消失）；
+ * - 删除：显式终态之后的硬删除（不可归档），二次确认后调可选删除轴；未接通不展示动作；
  * - 附件只作为只读资源 id 展示，不拉取素材 URL、不做下载。
  */
 export function useFeedbackInbox(ports: AdminPorts): FeedbackInboxController {
   const [status, setStatus] = useState<LoadStatus>('loading')
   const [query, setQuery] = useState<AdminFeedbackQuery>(() => emptyFeedbackQuery())
-  const [keywordInput, setKeywordInput] = useState('')
   const [rows, setRows] = useState<AdminFeedbackRow[]>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
@@ -81,6 +96,8 @@ export function useFeedbackInbox(ports: AdminPorts): FeedbackInboxController {
   const aliveRef = useRef(true)
 
   useEffect(() => {
+    // StrictMode 会挂载 → 清理 → 再挂载：每次挂载都要复位存活标记，
+    // 否则首次清理置 false 后异步读轴结果全被丢弃，页面永久停在加载态。
     aliveRef.current = true
     return () => {
       aliveRef.current = false
@@ -123,10 +140,9 @@ export function useFeedbackInbox(ports: AdminPorts): FeedbackInboxController {
     setQuery((current) => ({ ...current, page: 1, kind: filterValue(next) }))
   }, [])
 
-  const applyKeyword = useCallback(() => {
-    const trimmed = keywordInput.trim()
-    setQuery((current) => ({ ...current, page: 1, keyword: trimmed }))
-  }, [keywordInput])
+  const setKeywordFilter = useCallback((next: string) => {
+    setQuery((current) => ({ ...current, page: 1, keyword: filterValue(next) }))
+  }, [])
 
   const goPage = useCallback((next: number) => {
     setQuery((current) => (next === current.page ? current : { ...current, page: next }))
@@ -188,49 +204,54 @@ export function useFeedbackInbox(ports: AdminPorts): FeedbackInboxController {
     })()
   }, [draftNote, draftReply, draftStatus, load, ports, selected, submitting])
 
-  const openDelete = useCallback((row: AdminFeedbackRow) => {
+  const requestDelete = useCallback((row: AdminFeedbackRow) => {
     setDeleteTarget(row)
     setNotice(null)
   }, [])
 
-  const closeDelete = useCallback(() => {
-    if (deleting) return
+  const cancelDelete = useCallback(() => {
     setDeleteTarget(null)
-  }, [deleting])
+    setDeleting(false)
+  }, [])
 
   const confirmDelete = useCallback(() => {
     if (deleteTarget === null || deleting) return
     const id = deleteTarget.id
+    const remove = ports.deleteFeedback
+    if (typeof remove !== 'function') {
+      setDeleteTarget(null)
+      return
+    }
     setDeleting(true)
     setNotice(null)
     void (async () => {
       let result
       try {
-        result = await ports.deleteFeedback(id)
+        result = await remove(id)
       } catch {
         if (!aliveRef.current) return
         setDeleting(false)
-        setNotice({ tone: 'danger', messageKey: 'admin.feedback.notice.deleteFailed' })
+        setNotice({ tone: 'danger', messageKey: 'admin.feedback.notice.failed' })
         return
       }
       if (!aliveRef.current) return
       setDeleting(false)
+      setDeleteTarget(null)
       if (!result.ok) {
         setNotice({
           tone: result.kind === 'forbidden' ? 'warning' : 'danger',
           messageKey:
             result.kind === 'forbidden'
               ? 'admin.feedback.notice.forbidden'
-              : 'admin.feedback.notice.deleteFailed',
+              : 'admin.feedback.notice.failed',
           detail: result.message,
         })
         return
       }
-      setDeleteTarget(null)
       setNotice({ tone: 'info', messageKey: 'admin.feedback.notice.deleted' })
       await load(true)
     })()
-  }, [deleteTarget, deleting, load, ports])
+  }, [deleting, deleteTarget, load, ports])
 
   const reload = useCallback(() => {
     void load(false)
@@ -244,8 +265,7 @@ export function useFeedbackInbox(ports: AdminPorts): FeedbackInboxController {
     pageSize: query.pageSize,
     statusFilter: query.status ?? '',
     kindFilter: query.kind ?? '',
-    keywordInput,
-    keywordFilter: query.keyword,
+    keywordFilter: query.keyword ?? '',
     selected,
     draftStatus,
     draftNote,
@@ -254,10 +274,10 @@ export function useFeedbackInbox(ports: AdminPorts): FeedbackInboxController {
     deleteTarget,
     deleting,
     notice,
+    counts: countByStatus(rows),
     setStatusFilter,
     setKindFilter,
-    setKeywordInput,
-    applyKeyword,
+    setKeywordFilter,
     goPage,
     openHandle,
     closeHandle,
@@ -265,8 +285,8 @@ export function useFeedbackInbox(ports: AdminPorts): FeedbackInboxController {
     setDraftNote,
     setDraftReply,
     submit,
-    openDelete,
-    closeDelete,
+    requestDelete,
+    cancelDelete,
     confirmDelete,
     reload,
   }

@@ -26,11 +26,12 @@ var _ api.SnapshotReader = (*Module)(nil)
 // snapshot then fails closed with api.ErrUnavailable.
 func New(deps api.Deps) (*Module, error) {
 	snapshots, err := snapshot.New(snapshot.Deps{
-		Database:  deps.Database,
-		Redis:     deps.Redis,
-		Build:     deps.Build,
-		StartedAt: deps.StartedAt,
-		Now:       deps.Now,
+		Database:     deps.Database,
+		Redis:        deps.Redis,
+		RedisRuntime: deps.RedisRuntime,
+		Build:        deps.Build,
+		StartedAt:    deps.StartedAt,
+		Now:          deps.Now,
 	})
 	if err != nil {
 		return nil, err
@@ -45,6 +46,6 @@ func (m *Module) ProcessSnapshot() api.ProcessSnapshot {
 }
 
 // Snapshot returns the full read-only snapshot.
-func (m *Module) Snapshot(ctx context.Context) (api.Snapshot, error) {
+func (m *Module) Snapshot(ctx context.Context) (api.ObservabilitySnapshot, error) {
 	return m.snapshots.Snapshot(ctx)
 }

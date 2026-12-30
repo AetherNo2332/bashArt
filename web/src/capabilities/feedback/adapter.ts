@@ -11,13 +11,12 @@
 
 import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/http'
 import type {
-  AdminFeedbackPageQuery,
+  AdminFeedbackQuery,
   FeedbackDTO,
   FeedbackError,
   FeedbackErrorCode,
-  FeedbackHandleInput,
   FeedbackPageDTO,
-  MyFeedbackPageQuery,
+  HandleFeedbackInput,
   SubmitFeedbackInput,
 } from './contracts'
 import type { FeedbackAdminPort, FeedbackUserPort } from './ports'
@@ -106,34 +105,66 @@ function normalize(err: unknown): FeedbackError {
 }
 
 /** 管理端列表 query：只下发后端认识的参数，空筛选不下发（后端空串即不过滤）。 */
-function pageQuery(query: AdminFeedbackPageQuery): string {
+function pageQuery(query: AdminFeedbackQuery): string {
   const params = new URLSearchParams()
-  params.set('page', String(query.page))
-  params.set('page_size', String(query.page_size))
+  if (query.page !== undefined) params.set('page', String(query.page))
+  if (query.page_size !== undefined) params.set('page_size', String(query.page_size))
   if (query.status !== undefined && query.status !== '') params.set('status', query.status)
   if (query.kind !== undefined && query.kind !== '') params.set('kind', query.kind)
-  if (query.q !== undefined && query.q.trim() !== '') params.set('q', query.q.trim())
-  return `?${params.toString()}`
+  if (query.q !== undefined && query.q !== '') params.set('q', query.q)
+  const raw = params.toString()
+  return raw === '' ? '' : `?${raw}`
 }
 
-function myPageQuery(query?: MyFeedbackPageQuery): string {
-  const params = new URLSearchParams()
-  if (query?.page !== undefined) params.set('page', String(query.page))
-  if (query?.page_size !== undefined) params.set('page_size', String(query.page_size))
-  const encoded = params.toString()
-  return encoded ? `?${encoded}` : ''
-}
+/** 适配器聚合：管理员处置轴 + 用户侧提交 / 本人列表轴。 */
+export interface FeedbackAdapter extends FeedbackAdminPort, FeedbackUserPort {}
 
-export function createFeedbackAdapter(deps: FeedbackAdapterDeps): FeedbackAdminPort & FeedbackUserPort {
+export function createFeedbackAdapter(deps: FeedbackAdapterDeps): FeedbackAdapter {
   const fetchImpl = deps.fetchImpl
   const baseUrl = deps.baseUrl ?? ''
 
   return {
-    async myFeedbacks(query, signal) {
+    async pageFeedbacks(query, signal) {
       try {
         return await requestJson<FeedbackPageDTO>(
-          joinUrl(baseUrl, `/api/feedback${myPageQuery(query)}`),
+          joinUrl(baseUrl, `/admin/feedback${pageQuery(query)}`),
           { method: 'GET', credentials: 'include', signal },
+          fetchImpl,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+
+    async handleFeedback(id, input: HandleFeedbackInput, signal) {
+      try {
+        // 后端 AdminNote / Reply 是 *string：JSON null（nil）表示「不改动既有值」，空串表示显式清空；
+        // 适配器原样透传，不替调用方猜省略语义。
+        return await requestJson<FeedbackDTO>(
+          joinUrl(baseUrl, `/admin/feedback/${encodeURIComponent(id)}`),
+          {
+            method: 'PATCH',
+            credentials: 'include',
+            signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              status: input.status,
+              admin_note: input.admin_note,
+              reply: input.reply,
+            }),
+          },
+          fetchImpl,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+
+    async deleteFeedback(id, signal) {
+      try {
+        await requestJson<null>(
+          joinUrl(baseUrl, `/admin/feedback/${encodeURIComponent(id)}`),
+          { method: 'DELETE', credentials: 'include', signal },
           fetchImpl,
         )
       } catch (err) {
@@ -144,7 +175,7 @@ export function createFeedbackAdapter(deps: FeedbackAdapterDeps): FeedbackAdminP
     async submitFeedback(input: SubmitFeedbackInput, signal) {
       try {
         return await requestJson<FeedbackDTO>(
-          joinUrl(baseUrl, '/api/feedback'),
+          joinUrl(baseUrl, '/feedback'),
           {
             method: 'POST',
             credentials: 'include',
@@ -159,59 +190,16 @@ export function createFeedbackAdapter(deps: FeedbackAdapterDeps): FeedbackAdminP
       }
     },
 
-    async pageFeedbacks(query, signal) {
+    async myFeedbacks(query, signal) {
       try {
+        const params = new URLSearchParams()
+        params.set('page', String(query.page))
+        params.set('page_size', String(query.page_size))
         return await requestJson<FeedbackPageDTO>(
-          joinUrl(baseUrl, `/admin/feedback${pageQuery(query)}`),
+          joinUrl(baseUrl, `/feedback?${params.toString()}`),
           { method: 'GET', credentials: 'include', signal },
           fetchImpl,
         )
-      } catch (err) {
-        throw normalize(err)
-      }
-    },
-
-    async handleFeedback(id, input: FeedbackHandleInput, signal) {
-      try {
-        return await requestJson<FeedbackDTO>(
-          joinUrl(baseUrl, `/admin/feedback/${encodeURIComponent(id)}`),
-          {
-            method: 'PATCH',
-            credentials: 'include',
-            signal,
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              status: input.status,
-              admin_note: input.admin_note,
-              ...(input.reply !== undefined ? { reply: input.reply } : {}),
-            }),
-          },
-          fetchImpl,
-        )
-      } catch (err) {
-        throw normalize(err)
-      }
-    },
-
-    async deleteFeedback(id, signal) {
-      try {
-        const response = await fetchImpl(
-          joinUrl(baseUrl, `/admin/feedback/${encodeURIComponent(id)}`),
-          { method: 'DELETE', credentials: 'include', signal },
-        )
-        if (response.ok) return
-        let code = ''
-        let message = response.statusText || 'feedback delete failed'
-        try {
-          const payload = (await response.json()) as { code?: unknown; message?: unknown; error?: { code?: unknown; message?: unknown } }
-          if (typeof payload.code === 'string') code = payload.code
-          else if (typeof payload.error?.code === 'string') code = payload.error.code
-          if (typeof payload.message === 'string' && payload.message !== '') message = payload.message
-          else if (typeof payload.error?.message === 'string' && payload.error.message !== '') message = payload.error.message
-        } catch {
-          // non-JSON error body
-        }
-        throw classify(code, response.status, message)
       } catch (err) {
         throw normalize(err)
       }

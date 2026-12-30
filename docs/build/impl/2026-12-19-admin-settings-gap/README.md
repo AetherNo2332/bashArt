@@ -3,6 +3,8 @@
 > 集成分支：`feat/canvas-greenfield-capability-wiring`；基线 HEAD：`742cee216`。
 > 本目录的 8 份 lane 报告（`policy-runtime.md`、`mail.md`、`storage.md`、`channels-models.md`、`logs-feedback.md`、`identity-access.md`、`payment-billing.md`、`appearance-announcements.md`）与 `_common-brief.md` 为各 lane 原始落地材料；本报告汇总集成结果、验收证据、共享文件冲突处理与遗留/未做项。
 > 集成方式：`git merge --no-ff --no-commit <branch>`，按任务建议顺序逐 lane 语义解冲突（不做简单 ours/theirs 丢弃），每 lane 解完显式按路径暂存并提交；冲突热点集中在装配层、policysettings 键目录、channeladmin 合同、admin 注册表/适配器/钩子与 i18n 文案。
+>
+> **2026-12-26 后置注记**：providercatalog 四端点 + 三步向导已落地并挂载 `channels-workspace`（`3453fc265` 等）；本文 2026-12-19 的「缺失 / 未接」为当时记录。
 
 ## 1. 集成总览
 

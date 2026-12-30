@@ -33,18 +33,15 @@ export interface AgentSendResultDTO {
 }
 
 /**
- * `GET /api/models` 公共目录行（logicalmodel `api.LogicalModel` 的公开投影）。
- * 仅声明前端实际读取的字段；模型能力规格 / 默认选项不在公共列表中，
- * 不在此复制第二份能力判定表。
+ * `GET /api/models` 公共目录摘要行（logicalmodel 公开投影）。
+ * 仅声明目录候选所需字段：不下发图标 / 描述 / 价格 / revision 指针与启停态；
+ * 合格集隐含启用，消费方不再按 `enabled` 过滤。
  */
 export interface AgentPublicModelDTO {
   id: string
   code: string
   name: string
-  icon?: string
-  description?: string
   capability: string
-  enabled: boolean
   sort_order: number
   revision_sequence?: number
   active_revision_id?: string
@@ -71,8 +68,14 @@ export interface AgentApprovalViewDTO {
 export interface AgentRunDTO {
   id: string
   session_id: string
+  /** The user message this run was dispatched for (`agent_runs.message_id`). */
+  message_id: string
   scope: AgentScopeRefDTO
-  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'canceled'
+  /**
+   * Wire run status. Session SSE 的 `active_run` 还会投影等待审批的
+   * `pending_approval`（域内归一为 `waiting_approval`）。
+   */
+  status: 'queued' | 'running' | 'pending_approval' | 'succeeded' | 'failed' | 'canceled'
   model?: string
   skill_ids?: string[]
   budget_microcredits?: number
@@ -138,8 +141,15 @@ export interface AgentSessionMessageDTO {
   reasoning_level?: string
   run_id?: string
   run_status?: string
+  started_at?: string
+  completed_at?: string
   error?: AgentRunErrorDTO
   tool_calls?: AgentSessionMessageToolCallDTO[]
+  compaction?: AgentSessionMessageCompactionDTO
+}
+
+export interface AgentSessionMessageCompactionDTO {
+  status: 'running' | 'done' | 'failed' | 'cancelled'
 }
 
 /** `GET /agent/sessions/{id}/messages` 的 keyset 页（按创建顺序升序）。 */
@@ -165,6 +175,21 @@ export interface AgentSessionUsageDTO {
   output_tokens: number
   cached_tokens?: number
   cache_write_tokens?: number
+}
+
+export interface AgentSessionUsageBucketDTO {
+  steps: number
+  input_tokens: number
+  output_tokens: number
+  cached_tokens?: number
+  cache_write_tokens?: number
+  /** Input of steps that reported `cached_tokens`; 0 means no valid cache denominator. */
+  cache_countable_input_tokens: number
+}
+
+export interface AgentSessionUsageBreakdownDTO {
+  chat: AgentSessionUsageBucketDTO
+  compaction: AgentSessionUsageBucketDTO
 }
 
 export interface AgentSessionCheckpointDTO {
@@ -202,6 +227,7 @@ export interface AgentSessionTraceRowDTO {
   cached_tokens?: number
   cache_write_tokens?: number
   cache_hit_ratio: number | null
+  usage_breakdown?: AgentSessionUsageBreakdownDTO
   at: string
   phase: 'after'
 }
@@ -212,6 +238,7 @@ export interface AgentSessionTraceStatsDTO {
   cache_hit_ratio: number | null
   recent_input_tokens?: number
   recent_cache_hit_ratio?: number | null
+  usage_breakdown?: AgentSessionUsageBreakdownDTO
 }
 
 export interface AgentSessionTraceDTO {
@@ -257,6 +284,26 @@ export interface AgentQueueDTO {
   active_run_id?: string
   active_run_message_id?: string
   items: AgentQueuedMessageDTO[]
+}
+
+/**
+ * `GET /agent/sessions/{id}/events` 的 Session SSE 帧（建连首帧 `snapshot`，
+ * 之后只在状态指纹变化时推 `state`）。
+ *
+ * - `id:` 行等于 `queue.revision`；同 revision 也可能因 `active_run.status`
+ *   变化（如 running → pending_approval → running）再推一帧；
+ * - `active_run` 是当前活跃 Run 的投影（可能处于 `pending_approval`），
+ *   无活跃 Run 时为 `null`。`null` 不代表本轮终态，消息终态仍由 Run SSE 的
+ *   `terminal` 收尾；
+ * - 心跳是 SSE 注释行 `: ping`，不是数据帧。
+ */
+export interface AgentSessionEventDTO {
+  kind: 'snapshot' | 'state'
+  session_id: string
+  revision: number
+  at: string
+  queue: AgentQueueDTO
+  active_run: AgentRunDTO | null
 }
 
 export interface AgentDeleteResultDTO {

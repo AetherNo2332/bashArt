@@ -2,6 +2,9 @@
  * policysettings 能力包对外合同（与后端 `capability/policysettings` HTTP 面逐条对齐）。
  *
  * 对齐口径（以后端源码为准，不凭想象改 wire）：
+ * - wire DTO 由后端声明生成物提供，落点 `./generated/contracts.ts`（`// Code generated`
+ *   标记，真源 `backend/capability/policysettings/api` DTO 与 `surface/http` 路由）；本文件以
+ *   既有导出名转发 wire 别名，DTO 投影派生自 wire 别名，不再手写 wire 字段清单；
  * - GET `/admin/settings?key=...` 响应：`{key, value, updated_by, created_at, updated_at, revision}`，
  *   `value` 为原始 JSON（后端 `json.RawMessage`），本包不解码成具名结构；
  * - PUT `/admin/settings/{key}?expected_revision=N` 请求体即原始 JSON 值，响应
@@ -13,7 +16,39 @@
  */
 
 // ---------------------------------------------------------------------------
-// 响应 DTO（wire 形状，字段名与后端 handler 写出的键一致）
+// wire DTO（转发自生成物；字段名与后端 Go json tag 一致）
+// ---------------------------------------------------------------------------
+
+import type {
+  AppearanceUpdateAnnouncement as AppearanceUpdatesWireGen,
+  AppearanceUpdateBlock as AppearanceUpdateBlockWireGen,
+  AppearanceUpdateRelease as AppearanceUpdateReleaseWireGen,
+  MaskedPlatformStorageConfig as MaskedStorageWireGen,
+  PlatformStorageConfigInput as StorageInputWireGen,
+  PublicAppearance as PublicAppearanceWireGen,
+  Setting as SettingWireGen,
+} from './generated/contracts'
+import {
+  cdnAuthModes,
+  drawingEngines,
+  platformStorageDrivers,
+  s3Presets,
+} from './generated/vocab'
+
+type SettingWire = SettingWireGen
+type PublicAppearanceWire = PublicAppearanceWireGen
+type PlatformStorageConfigInputWire = StorageInputWireGen
+type MaskedPlatformStorageConfigWire = MaskedStorageWireGen
+
+export type {
+  SettingWire,
+  PublicAppearanceWire,
+  PlatformStorageConfigInputWire,
+  MaskedPlatformStorageConfigWire,
+}
+
+// ---------------------------------------------------------------------------
+// 响应 DTO（能力包 camelCase 投影；翻译由适配器在边界完成）
 // ---------------------------------------------------------------------------
 
 /** 一条系统设置行；`value` 保留原始 JSON 结构，由消费方按自身形状解码。 */
@@ -32,6 +67,71 @@ export interface PolicySetting {
 export interface PolicySettingStored {
   key: string
   revision: number
+}
+
+/** 版本更新块类型闭词表（服务端校验；wire 仍为普通字符串，不在生成物注册枚举组）。 */
+export const APPEARANCE_UPDATE_BLOCK_TYPES = ['text', 'image', 'video'] as const
+export type AppearanceUpdateBlockType = (typeof APPEARANCE_UPDATE_BLOCK_TYPES)[number]
+
+/** 版本更新块布局闭词表（空值按 full 读侧回落）。 */
+export const APPEARANCE_UPDATE_LAYOUTS = ['full', 'half'] as const
+export type AppearanceUpdateLayout = (typeof APPEARANCE_UPDATE_LAYOUTS)[number]
+
+/** 承载正文文本的块类型闭集；其余块类型（image / video）承载媒体 URL。 */
+export const APPEARANCE_UPDATE_TEXT_TYPES: readonly AppearanceUpdateBlockType[] = ['text']
+
+/**
+ * 判断块类型是否承载正文文本；其余类型承载媒体 URL。
+ * 口径与后端 `validateAppearanceUpdates`（module.go）一致，分类描述归能力包，前端不二次判断类型。
+ */
+export function isAppearanceTextBlockType(type: string): boolean {
+  return (APPEARANCE_UPDATE_TEXT_TYPES as readonly string[]).includes(type)
+}
+
+/** 一条版本更新块（前端 camelCase 投影）。 */
+export interface AppearanceUpdateBlock {
+  id: string
+  type: string
+  text: string
+  mediaUrl: string
+  caption: string
+  layout: string
+}
+
+/** 一个版本发布（前端 camelCase 投影；`blocks` 数组顺序即展示顺序）。 */
+export interface AppearanceUpdateRelease {
+  id: string
+  version: string
+  title: string
+  date: string
+  blocks: AppearanceUpdateBlock[]
+}
+
+/**
+ * 站点外观内的版本更新公告子结构（前端 camelCase 投影）。
+ *
+ * 无已读标记 / 级别 / 置顶 / 发布时间戳；排序由 `releases` / `blocks` 数组顺序承载。
+ * 未配置时 `enabled=false`、`currentVersion=''`、`releases=[]`。
+ */
+export interface AppearanceUpdates {
+  enabled: boolean
+  currentVersion: string
+  releases: AppearanceUpdateRelease[]
+}
+
+/** 安全空更新公告：失败 / 缺行时 fail-closed 隐藏全部版本块。 */
+export const EMPTY_APPEARANCE_UPDATES: AppearanceUpdates = {
+  enabled: false,
+  currentVersion: '',
+  releases: [],
+}
+
+/**
+ * 公开端可展示的发布条目：仅当公告开启时按 `releases` 数组顺序返回。
+ * 不做已读 / 未读、置顶或级别排序；顺序即展示顺序。
+ */
+export function publicChangelogReleases(appearance: PublicAppearance): AppearanceUpdateRelease[] {
+  return appearance.updates.enabled ? appearance.updates.releases : []
 }
 
 /**
@@ -57,6 +157,7 @@ export interface PublicAppearance {
   icpEnabled: boolean
   icpNumber: string
   purchaseLink: string
+  updates: AppearanceUpdates
 }
 
 /** 公开特性开关投影（与后端 `policy.PublicFeatures` 字段一一对应）。 */
@@ -87,27 +188,17 @@ export interface FeaturesProjection {
 // 平台存储配置（B9b 管理面：masked 读 / CAS 保存 / 草稿自检）
 // ---------------------------------------------------------------------------
 
-/** 平台存储驱动枚举；与后端 `policy.Driver*` 常量对齐。 */
-export const PLATFORM_STORAGE_DRIVERS = [
-  'local',
-  'aliyun',
-  'tencent',
-  'qiniu',
-  'volcengine',
-  's3',
-] as const
+/** 平台存储驱动枚举；取值来自后端生成物 `./generated/vocab.ts`（真源 `api/contract.go`）。 */
+export const PLATFORM_STORAGE_DRIVERS = platformStorageDrivers
+export type PlatformStorageDriver = (typeof platformStorageDrivers)[number]
 
-export type PlatformStorageDriver = (typeof PLATFORM_STORAGE_DRIVERS)[number]
+/** CDN 鉴权模式枚举；取值来自后端生成物 `./generated/vocab.ts`（真源 `api/contract.go`）。 */
+export const CDN_AUTH_MODES = cdnAuthModes
+export type CdnAuthMode = (typeof cdnAuthModes)[number]
 
-/** CDN 鉴权模式枚举；与后端 `policy.CDNAuth*` 常量对齐。 */
-export const CDN_AUTH_MODES = ['public', 'qiniu'] as const
-
-export type CdnAuthMode = (typeof CDN_AUTH_MODES)[number]
-
-/** S3 兼容预设枚举；与后端 `policy.Preset*` 常量对齐。 */
-export const S3_PRESETS = ['aws', 'r2', 'b2', 'rustfs', 'custom'] as const
-
-export type S3Preset = (typeof S3_PRESETS)[number]
+/** S3 兼容预设枚举；取值来自后端生成物 `./generated/vocab.ts`（真源 `api/contract.go`）。 */
+export const S3_PRESETS = s3Presets
+export type S3Preset = (typeof s3Presets)[number]
 
 /**
  * 平台存储配置提交草稿（前端 camelCase；适配器在边界翻译成 wire snake_case）。
@@ -173,10 +264,10 @@ export interface PlatformStorageProbeVerdict {
 // 画布默认引擎（`drawing_engine` 公开读轴）
 // ---------------------------------------------------------------------------
 
-/** 受支持的画布编辑器引擎枚举；与后端 `policy.Engine*` 常量对齐。 */
-export const DRAWING_ENGINES = ['excalidraw', 'tldraw'] as const
+/** 受支持的画布编辑器引擎枚举；取值来自后端生成物 `./generated/vocab.ts`（真源 `policy.Engine*`）。 */
+export const DRAWING_ENGINES = drawingEngines
 
-export type DrawingEngine = (typeof DRAWING_ENGINES)[number]
+export type DrawingEngine = (typeof drawingEngines)[number]
 
 /** fail-closed 默认引擎：缺行 / 坏值 / 未知值一律回退 excalidraw。 */
 export const DEFAULT_DRAWING_ENGINE: DrawingEngine = 'excalidraw'

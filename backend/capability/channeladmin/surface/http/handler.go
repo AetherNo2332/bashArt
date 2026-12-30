@@ -11,6 +11,7 @@ import (
 
 	"bashart/backend/capability/channeladmin/api"
 	"bashart/backend/capability/channeladmin/transfer"
+	taskapi "bashart/backend/capability/task/api"
 	"bashart/backend/foundation/httpx"
 )
 
@@ -75,7 +76,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !decode(w, r, &body) {
 			return
 		}
-		writeResult(w, map[string]string{"status": "reordered"}, h.admin.ReorderChannels(r.Context(), actor, body.IDs))
+		writeResult(w, api.OperationStatusResult{Status: "reordered"}, h.admin.ReorderChannels(r.Context(), actor, body.IDs))
 	// Configuration transfer endpoints must precede the generic /admin/channels/{id}
 	// branch. GET /admin/channels/export returns a credential-free envelope;
 	// POST /admin/channels/import upserts one.
@@ -133,6 +134,32 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		item, err := h.admin.UpdateConcurrencyLimit(r.Context(), actor, id, body.Limit)
 		writeResult(w, item, err)
+	case strings.HasPrefix(path, "/admin/channels/") && strings.HasSuffix(path, "/models"):
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w, "GET")
+			return
+		}
+		rest := strings.TrimPrefix(path, "/admin/channels/")
+		id := strings.TrimSuffix(rest, "/models")
+		if id == "" || strings.Contains(id, "/") {
+			writeError(w, http.StatusNotFound, "channeladmin.not_found", "not found")
+			return
+		}
+		items, err := h.directory.ChannelModels(r.Context(), id, true)
+		writeResult(w, items, err)
+	case strings.HasPrefix(path, "/admin/channels/") && strings.HasSuffix(path, "/duplicate"):
+		if r.Method != http.MethodPost {
+			methodNotAllowed(w, "POST")
+			return
+		}
+		rest := strings.TrimPrefix(path, "/admin/channels/")
+		id := strings.TrimSuffix(rest, "/duplicate")
+		if id == "" || strings.Contains(id, "/") {
+			writeError(w, http.StatusNotFound, "channeladmin.not_found", "not found")
+			return
+		}
+		item, err := h.admin.DuplicateChannel(r.Context(), actor, id)
+		writeResult(w, item, err)
 	case strings.HasPrefix(path, "/admin/channels/") && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
 		id := strings.TrimPrefix(path, "/admin/channels/")
 		if id == "" || strings.Contains(id, "/") {
@@ -140,7 +167,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if r.Method == http.MethodDelete {
-			writeResult(w, map[string]string{"status": "deleted"}, h.admin.DeleteChannel(r.Context(), actor, id))
+			writeResult(w, api.OperationStatusResult{Status: "deleted"}, h.admin.DeleteChannel(r.Context(), actor, id))
 			return
 		}
 		var body api.ChannelWrite
@@ -152,6 +179,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeResult(w, item, err)
 	case path == "/admin/channel-models/snapshot" && r.Method == http.MethodGet:
 		items, err := h.directory.ChannelModelSnapshot(r.Context(), r.URL.Query().Get("include_disabled") == "true")
+		writeResult(w, items, err)
+	case path == "/admin/channel-models" && r.Method == http.MethodGet:
+		items, err := h.directory.ChannelModelSnapshot(r.Context(), true)
+		writeResult(w, items, err)
+	case path == "/admin/price-tiers" && r.Method == http.MethodGet:
+		channelModelID := strings.TrimSpace(r.URL.Query().Get("channel_model_id"))
+		if channelModelID == "" {
+			writeError(w, http.StatusBadRequest, "channeladmin.error", "channel_model_id is required")
+			return
+		}
+		items, err := h.directory.PriceTiers(r.Context(), channelModelID, true)
 		writeResult(w, items, err)
 	case path == "/admin/channel-health":
 		if r.Method != http.MethodGet {
@@ -181,6 +219,39 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		items, err := h.admin.ImportUpstreamModels(r.Context(), actor, id, body.Candidates)
 		writeResult(w, items, err)
+	case path == "/admin/channel-models/batch-delete":
+		if r.Method != http.MethodPost {
+			methodNotAllowed(w, "POST")
+			return
+		}
+		var body api.ChannelModelBatchDeleteRequest
+		if !decode(w, r, &body) {
+			return
+		}
+		updated, err := h.admin.BatchDeleteChannelModels(r.Context(), actor, body.IDs)
+		writeResult(w, api.ChannelModelBatchResult{Updated: updated}, err)
+	case path == "/admin/channel-models/batch-reprice":
+		if r.Method != http.MethodPost {
+			methodNotAllowed(w, "POST")
+			return
+		}
+		var body api.ChannelModelBatchRepriceRequest
+		if !decode(w, r, &body) {
+			return
+		}
+		updated, err := h.admin.BatchRepriceChannelModels(r.Context(), actor, body)
+		writeResult(w, api.ChannelModelBatchResult{Updated: updated}, err)
+	case path == "/admin/channel-models/batch-protocol":
+		if r.Method != http.MethodPost {
+			methodNotAllowed(w, "POST")
+			return
+		}
+		var body api.ChannelModelBatchProtocolRequest
+		if !decode(w, r, &body) {
+			return
+		}
+		updated, err := h.admin.BatchUpdateChannelModelProtocol(r.Context(), actor, body)
+		writeResult(w, api.ChannelModelBatchResult{Updated: updated}, err)
 	case path == "/admin/channel-models/reorder":
 		if r.Method != http.MethodPut {
 			methodNotAllowed(w, "PUT")
@@ -193,7 +264,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !decode(w, r, &body) {
 			return
 		}
-		writeResult(w, map[string]string{"status": "reordered"}, h.admin.ReorderChannelModels(r.Context(), actor, body.ChannelID, body.IDs))
+		writeResult(w, api.OperationStatusResult{Status: "reordered"}, h.admin.ReorderChannelModels(r.Context(), actor, body.ChannelID, body.IDs))
 	case strings.HasPrefix(path, "/admin/channel-models/") && strings.HasSuffix(path, "/probe") && r.Method == http.MethodPost:
 		id := segment(path, "/admin/channel-models/", "/probe")
 		result, err := h.admin.TestChannelModel(r.Context(), actor, id)
@@ -209,7 +280,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		item, err := h.admin.ToggleChannelModel(r.Context(), actor, id, body.Enabled)
 		writeResult(w, item, err)
 	case path == "/admin/channel-models" && r.Method == http.MethodPost:
-		var body api.ChannelModel
+		var body api.ChannelModelWrite
 		if !decode(w, r, &body) {
 			return
 		}
@@ -221,7 +292,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "channeladmin.not_found", "not found")
 			return
 		}
-		writeResult(w, map[string]string{"status": "deleted"}, h.admin.DeleteChannelModel(r.Context(), actor, id))
+		writeResult(w, api.OperationStatusResult{Status: "deleted"}, h.admin.DeleteChannelModel(r.Context(), actor, id))
 	case path == "/admin/price-tiers" && r.Method == http.MethodPost:
 		var body api.PriceTier
 		if !decode(w, r, &body) {
@@ -235,7 +306,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "channeladmin.not_found", "not found")
 			return
 		}
-		writeResult(w, map[string]string{"status": "deleted"}, h.admin.DeletePriceTier(r.Context(), actor, id))
+		writeResult(w, api.OperationStatusResult{Status: "deleted"}, h.admin.DeletePriceTier(r.Context(), actor, id))
 	case path == "/admin/channels" || path == "/admin/channel-models" || path == "/admin/price-tiers":
 		methodNotAllowed(w, "GET, POST, PUT, DELETE")
 	default:
@@ -292,6 +363,18 @@ func writeResultStatus(w http.ResponseWriter, status int, value any, err error) 
 		case errors.Is(err, api.ErrPriceTierNotFound):
 			code = http.StatusNotFound
 		case errors.Is(err, api.ErrOutboundUnavailable):
+			code = http.StatusServiceUnavailable
+		// Task-owned recovery/query classification (3B). The recovery write and
+		// upstream query seams propagate taskapi sentinels unchanged; these map
+		// here by errors.Is, never by message string.
+		case errors.Is(err, taskapi.ErrNotFound):
+			code = http.StatusNotFound
+		case errors.Is(err, taskapi.ErrRecoveryInvalidRequest), errors.Is(err, taskapi.ErrInvalid):
+			code = http.StatusBadRequest
+		case errors.Is(err, taskapi.ErrRecoveryStateConflict), errors.Is(err, taskapi.ErrRecoveryIdempotencyConflict),
+			errors.Is(err, taskapi.ErrMediaRecoveryRefunded):
+			code = http.StatusConflict
+		case errors.Is(err, taskapi.ErrRecoveryUnavailable):
 			code = http.StatusServiceUnavailable
 		}
 		writeError(w, code, "channeladmin.error", err.Error())

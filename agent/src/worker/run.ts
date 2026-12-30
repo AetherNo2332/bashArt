@@ -208,7 +208,15 @@ export async function executeClaimedRun(options: ExecuteClaimedRunOptions): Prom
       let cancelRequested = snapshot?.cancel_requested === true;
       if (kind === "canceled") cancelRequested = true;
       const usage = session?.usage?.();
-      const usageField = usage ? { usage } : {};
+      const lastUsage = session?.lastUsage?.();
+      const lastChatUsage = session?.lastChatUsage?.();
+      const usageBreakdown = session?.usageBreakdown?.();
+      const usageField = {
+        ...(usage ? { usage } : {}),
+        ...(lastUsage ? { last_usage: lastUsage } : {}),
+        ...(lastChatUsage ? { last_chat_usage: lastChatUsage } : {}),
+        ...(usageBreakdown ? { usage_breakdown: usageBreakdown } : {}),
+      };
 
       if (cancelRequested) {
         try {

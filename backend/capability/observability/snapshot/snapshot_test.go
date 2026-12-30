@@ -63,14 +63,46 @@ func (f *fakeRedis) RedisInfo(context.Context) (string, error) {
 	return f.info, nil
 }
 
+// fakeRuntime answers the optional DBSize and pool reads, or fails on demand.
+type fakeRuntime struct {
+	keys      int64
+	pool      api.RedisPoolStats
+	keysErr   error
+	poolErr   error
+	keysCalls int
+	poolCalls int
+}
+
+func (f *fakeRuntime) RedisKeys(context.Context) (int64, error) {
+	f.keysCalls++
+	if f.keysErr != nil {
+		return 0, f.keysErr
+	}
+	return f.keys, nil
+}
+
+func (f *fakeRuntime) RedisPool(context.Context) (api.RedisPoolStats, error) {
+	f.poolCalls++
+	if f.poolErr != nil {
+		return api.RedisPoolStats{}, f.poolErr
+	}
+	return f.pool, nil
+}
+
 func newSnapshot(t *testing.T, database databaseProbe, redis redisProbe) *T {
 	t.Helper()
+	return newSnapshotWithRuntime(t, database, redis, nil)
+}
+
+func newSnapshotWithRuntime(t *testing.T, database databaseProbe, redis redisProbe, runtime redisRuntime) *T {
+	t.Helper()
 	snapshots, err := New(Deps{
-		Database:  database,
-		Redis:     redis,
-		Build:     api.BuildSummary{Version: "v1", Revision: "abc", DatabaseDriver: "sqlite"},
-		StartedAt: sampleClock().Add(-time.Hour),
-		Now:       sampleClock,
+		Database:     database,
+		Redis:        redis,
+		RedisRuntime: runtime,
+		Build:        api.BuildSummary{Version: "v1", Revision: "abc", BuildTime: "2026-12-24T09:00:00Z", DatabaseDriver: "sqlite"},
+		StartedAt:    sampleClock().Add(-time.Hour),
+		Now:          sampleClock,
 	})
 	if err != nil {
 		t.Fatalf("new snapshot: %v", err)
@@ -112,6 +144,12 @@ func TestProcess_ReadsTheRuntimeWithoutAnyPort(t *testing.T) {
 	if process.Build.DatabaseDriver != "sqlite" {
 		t.Fatalf("build summary = %+v, want the injected driver", process.Build)
 	}
+	if process.Build.Version != "v1" || process.Build.Revision != "abc" {
+		t.Fatalf("build summary = %+v, want version and revision carried through", process.Build)
+	}
+	if process.Build.BuildTime != "2026-12-24T09:00:00Z" {
+		t.Fatalf("build summary = %+v, want build_time carried through", process.Build)
+	}
 }
 
 func TestSnapshot_ProjectsEveryAxis(t *testing.T) {
@@ -137,6 +175,78 @@ func TestSnapshot_ProjectsEveryAxis(t *testing.T) {
 	}
 	if !snapshot.CollectedAt.Equal(sampleClock()) {
 		t.Fatalf("collected_at = %s, want the injected clock reading", snapshot.CollectedAt)
+	}
+}
+
+func TestSnapshot_ProjectsConnectedFlagsAndRuntimeStats(t *testing.T) {
+	database := &fakeDatabase{stats: api.DatabaseStats{MaxOpenConnections: 20, InUse: 4}}
+	runtime := &fakeRuntime{
+		keys: 42,
+		pool: api.RedisPoolStats{Hits: 30, Misses: 10, Timeouts: 2, Total: 8, Idle: 5, Stale: 1, Pending: 0},
+	}
+	snapshots := newSnapshotWithRuntime(t, database, &fakeRedis{info: redisSampleInfo}, runtime)
+
+	snapshot, err := snapshots.Snapshot(context.Background())
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if !snapshot.Database.Connected {
+		t.Fatalf("database.connected = false, want true on the ping success path")
+	}
+	if !snapshot.Redis.Configured || !snapshot.Redis.Connected {
+		t.Fatalf("redis = %+v, want configured and connected", snapshot.Redis)
+	}
+	if snapshot.Redis.Keys != 42 {
+		t.Fatalf("redis.keys = %d, want the DBSize read", snapshot.Redis.Keys)
+	}
+	if snapshot.Redis.Pool != (api.RedisPoolStats{Hits: 30, Misses: 10, Timeouts: 2, Total: 8, Idle: 5, Stale: 1, Pending: 0}) {
+		t.Fatalf("redis.pool = %+v, want the pool projection", snapshot.Redis.Pool)
+	}
+	if snapshot.Status != api.StatusHealthy {
+		t.Fatalf("status = %q, want healthy", snapshot.Status)
+	}
+}
+
+func TestSnapshot_LeavesRuntimeCountersZeroWhenTheRuntimeReadFails(t *testing.T) {
+	runtime := &fakeRuntime{keysErr: errors.New("no DBSize"), poolErr: errors.New("no pool")}
+	snapshots := newSnapshotWithRuntime(t, &fakeDatabase{}, &fakeRedis{info: redisSampleInfo}, runtime)
+
+	snapshot, err := snapshots.Snapshot(context.Background())
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if snapshot.Redis.Keys != 0 || snapshot.Redis.Pool != (api.RedisPoolStats{}) {
+		t.Fatalf("redis runtime counters = %+v, want zeros on a failed runtime read", snapshot.Redis)
+	}
+	if !snapshot.Redis.Connected {
+		t.Fatalf("redis.connected = false, want the INFO read to keep the axis connected")
+	}
+}
+
+func TestSnapshot_StatusIsDegradedIsDerivedPurely(t *testing.T) {
+	// The snapshot endpoint fails closed on an unwired or failing axis; the
+	// aggregate status is still derived from the collected axis facts.
+	cases := []struct {
+		name            string
+		dbConnected     bool
+		redisConfigured bool
+		redisConnected  bool
+		runtimeValid    bool
+		want            api.Status
+	}{
+		{"healthy", true, true, true, true, api.StatusHealthy},
+		{"database down", false, true, true, true, api.StatusDegraded},
+		{"redis not configured", true, false, false, true, api.StatusDegraded},
+		{"redis disconnected", true, true, false, true, api.StatusDegraded},
+		{"runtime invalid", true, true, true, false, api.StatusDegraded},
+		{"nothing answers", false, false, false, false, api.StatusDegraded},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := deriveStatus(tc.dbConnected, tc.redisConfigured, tc.redisConnected, tc.runtimeValid); got != tc.want {
+				t.Fatalf("status = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

@@ -3,6 +3,7 @@
 > 状态：**方案设计，只落文档，不改业务代码**（串行设计第 1 股）。
 > 口径：设计意图以本文件 + `docs/design/gen2/payment-admin-wiring-2026-12-18.md` + `AGENTS.md` 为准；架构守卫口径以 `backend/ARCHITECTURE.md`、`web/ARCHITECTURE.md` 为准。
 > 本文补齐 `payment-admin-wiring-2026-12-18.md §7` 债务台账四行：**订单 CSV / 对账批次 / 明细 CSV 导出、手工触发对账、订单查单 / 关单写面、对账明细第二轮 UI**。
+> **2026-12-27 口径注（X13）**：本文为历史设计记录；文中「子包声明同形本地接口 / `checkout` 只声明同形本地接口 / 本地接口与 `api.Payments` 方法集保持同形」等做法**已废止**——端口签名引用提供方 `api` DTO，或用 `type X = 提供方api.X` 别名，不得另声明同形类型。现行判定见 `admin-rulings-2026-12-24.md` §1 X13。
 
 ---
 
@@ -19,7 +20,7 @@
 | `store/` | `store.go` / `queries.go` / `notifications.go`，持有 `WrapSQL` 与事务边界 | 缺 `FindByID`、`AdvanceThen`、`RecordReconciliationThen`、3 个导出查询 |
 | `surface/http/handler.go` | `POST /payment/notify`；`GET /payment/admin/orders`、`/reconciliations`、`/reconciliations/{run_id}/items`、`/reconciliations/export?day=`；`requireAdmin` 解析 live actor（当前读路由丢弃 actor）、`writeClassified` | 无写路由；无 3 条扩展导出路由 |
 | `module.go` / `facade.go` | `Module` 实现 `Pay`/`Maintenance`/`AdminRead`；`ExportCSV(day)` = `checkout.Reconcile` + `checkout.RenderCSV` | 未实现 admin 写；`New` 未接 `Audit` |
-| 迁移 `00048_payment.sql` / `00049_payment.sql` | `payment_orders`（PK `id`）、`payment_reconciliation_runs`（`day` 唯一）、`payment_reconciliation_items`（`run_id`,`kind` 索引） | **本次无需新迁移**（所有字段已存在；`id` 主键可查、导出走既有列） |
+| 迁移 `00048_payment.sql` / `00049_payment.sql` | `payment_orders`（PK `id`）、`payment_reconciliation_runs`（`day` 唯一）、`payment_reconciliation_items`（`run_id`,`kind` 索引） | **本次无需新迁移**（所有字段已存在；`id` 主键可查、导出走既有列）。**2026-12-26 列口径修订**：施工当轮时点事实；后续可按 §11.3 在 owner 域前缀迁移补结构化列 / 索引并做双目标与 DTO / 生成物同步。 |
 
 **前端已落地**
 
@@ -101,7 +102,7 @@
 - **不建** `payment/adminwrite/`、`payment/export/`、`payment/internal/csv`、`payment/csv/` 等新子包：前者复制规则，后者不是不变量（且 G1 会把域根任意新目录当不变量子包）。
 - **不建** 第二份 CSV 净化（`checkout` 的 `csvField` 删除，唯一实现在 `records/internal/csv.go`）。
 - **不建** 第二份查单/关单状态机：admin 变体只调用既有 `credit`/`close`/`Reconcile` 组合。
-- **不建** 新迁移：schema 已足。
+- **不建** 新迁移：schema 已足。**2026-12-26 列口径修订**：施工当轮时点事实；后续可按 §11.3 在 owner 域前缀迁移补结构化列 / 索引并做双目标与 DTO / 生成物同步。
 - **不建** 通用 `foundation/csv`：当前唯一消费者是 payment，按 AGENTS §3.1 通用层准入"拒绝预留式抽象"。
 
 ### 2.3 门面边 / 端口边与 DAG
@@ -548,7 +549,7 @@ intent 策略表（单源）：
 | **G3 `api/deps.go` 引用面** | `api.Payments`/`Patrol`/`Gateway`/`Deps` 新增方法与字段；实现仍在 `store`（assembly 注入）；`checkout` 只声明同形本地接口，不 import `api.Payments` | 注意 `contracttest.Memory` 在 `api/contracttest`（属于 `api/**` 允许）；`surface/http/handler_test.go` 的 fake 需实现 `AdminWrite`、`AdminExport`（测试包 `surface/http` 只针对 `api` 接口） |
 | **G4 无全局状态** | 无新增包级可变变量；审计 `action` 名用字符串常量放 `checkout/internal`（只读常量） | 通过 |
 | **G5 子包纪律 / DAG** | **不新增子包、不新增 sibling 边**，`dag.txt` 不变；门面文件零兄弟 import 保持；`internal/` 编译器隔离 | 通过；`checkout/internal/csv` 不建 |
-| **G6 迁移归属** | 无新迁移（schema 已足） | 通过 |
+| **G6 迁移归属** | 无新迁移（schema 已足）。**2026-12-26 列口径修订**：施工当轮时点事实；后续可按 §11.3 在 owner 域前缀迁移补结构化列 / 索引并做双目标与 DTO / 生成物同步。 | 通过 |
 | **G7 单包构建** | `go build ./capability/payment/...`、逐域 isolated 构建 | `module.go`/`api` 签名变更同批更新 `assembly/slice1.go` 与全部 fake（contracttest、surface 测试） |
 | **G8 禁轮询（后端）** | 新方法不引入 `time.NewTicker/Tick/After/NewTimer/AfterFunc` | 通过 |
 | **IO 能力名册** | `Gateway` 新增 `Query` 仍走既有 gateway 适配器（`assembly.paymentGateway`）；`Audit` 注入是 `foundation/audit.Sink`（能力包 `audit.Module` 直接满足），非新增 IO 门面实现 | 检查名册中 payment gateway 条目已登记；若无则同时登记，不新增实现类 |

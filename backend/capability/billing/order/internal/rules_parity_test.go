@@ -53,10 +53,10 @@ func TestBillingRules_BillingModeParity(t *testing.T) {
 			quote, err := p.Quote(api.QuoteRequest{
 				Capability:            "video",
 				BillingMode:           tc.raw,
-				UnitPriceMicrocredits: bigOf(1),
+				UnitPriceMicrocredits: 1,
 				VideoMillis:           1000,
 				DurationMillis:        1000,
-				TokenMicrocredits:     bigOf(1),
+				TokenMicrocredits:     1,
 			})
 			if err != nil {
 				t.Fatalf("quote(%q): %v", tc.raw, err)
@@ -73,7 +73,7 @@ func TestBillingRules_BillingModeParity(t *testing.T) {
 	if err != nil || orderMode != pricing.BillingModeToken {
 		t.Fatalf("empty order mode = %q, %v; want token", orderMode, err)
 	}
-	quote, err := p.Quote(api.QuoteRequest{Capability: "video", TokenMicrocredits: bigOf(1)})
+	quote, err := p.Quote(api.QuoteRequest{Capability: "video", TokenMicrocredits: 1})
 	if err != nil || quote.BillingMode != orderMode {
 		t.Fatalf("default quote mode = %q, %v; want %q", quote.BillingMode, err, orderMode)
 	}
@@ -86,7 +86,7 @@ func TestBillingRules_BillingModeParity(t *testing.T) {
 			t.Errorf("pricing.CanonicalBillingMode(%q) accepted an unknown spelling", raw)
 		}
 		if _, err := p.Quote(api.QuoteRequest{
-			Capability: "video", BillingMode: raw, UnitPriceMicrocredits: bigOf(1), DurationMillis: 1000,
+			Capability: "video", BillingMode: raw, UnitPriceMicrocredits: 1, DurationMillis: 1000,
 		}); !errors.Is(err, api.ErrInvalidRequest) {
 			t.Errorf("quote(%q) err = %v, want ErrInvalidRequest", raw, err)
 		}
@@ -142,20 +142,21 @@ func TestBillingRules_MultiplierParity(t *testing.T) {
 	// The ceiling also holds through Quote: 1<<40 is a valid quote multiplier,
 	// 1<<40+1 is refused before any formula runs.
 	if _, err := p.Quote(api.QuoteRequest{
-		Capability: "video", BillingMode: "fixed", UnitPriceMicrocredits: bigOf(1), MultiplierBPS: 1 << 40,
+		Capability: "video", BillingMode: "fixed", UnitPriceMicrocredits: 1, MultiplierBPS: 1 << 40,
 	}); err != nil {
 		t.Fatalf("quote at the ceiling: %v", err)
 	}
 	if _, err := p.Quote(api.QuoteRequest{
-		Capability: "video", BillingMode: "fixed", UnitPriceMicrocredits: bigOf(1), MultiplierBPS: 1<<40 + 1,
+		Capability: "video", BillingMode: "fixed", UnitPriceMicrocredits: 1, MultiplierBPS: 1<<40 + 1,
 	}); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("quote above the ceiling err = %v, want ErrInvalidRequest", err)
 	}
 }
 
 // TestBillingRules_CeilSecondsParity locks the one per_second rounding rule:
-// Quote's quantity and order.PlanSettle's charge agree on every duration,
-// including the MaxInt64 boundary where adding 999 would overflow.
+// Quote's quantity and order.PlanSettle's charge agree on every duration. The
+// near-MaxInt64 boundary fails closed on overflow rather than wrapping; the
+// parity table keeps durations whose product stays inside int64.
 func TestBillingRules_CeilSecondsParity(t *testing.T) {
 	p := newPricing(t)
 	if got := pricing.CeilSeconds(0); got != 0 {
@@ -176,7 +177,7 @@ func TestBillingRules_CeilSecondsParity(t *testing.T) {
 		{"half second rounds up", 1500, 2},
 		{"9001 ms rounds to ten", 9001, 10},
 		{"exact ten seconds", 10_000, 10},
-		{"MaxInt64 does not overflow", math.MaxInt64, 9_223_372_036_854_776},
+		{"large safe duration", 9_000_000_000_000_000, 9_000_000_000_000},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -189,31 +190,31 @@ func TestBillingRules_CeilSecondsParity(t *testing.T) {
 				Capability:            "video",
 				BillingMode:           "per_second",
 				DurationMillis:        tc.millis,
-				UnitPriceMicrocredits: bigOf(1),
+				UnitPriceMicrocredits: 1,
 			})
 			if err != nil {
 				t.Fatalf("quote: %v", err)
 			}
-			if quote.Quantity != tc.want || quote.Microcredits.Int64() != tc.want {
-				t.Fatalf("quote quantity/microcredits = %d/%s, want %d", quote.Quantity, quote.Microcredits.String(), tc.want)
+			if quote.Quantity != tc.want || quote.Microcredits != tc.want {
+				t.Fatalf("quote quantity/microcredits = %d/%d, want %d", quote.Quantity, quote.Microcredits, tc.want)
 			}
 
 			order := api.Order{
 				ID:                    "order-per-second",
 				BillingMode:           BillingModePerSecond,
-				UnitPriceMicrocredits: bigOf(1),
+				UnitPriceMicrocredits: 1,
 				MultiplierBPS:         10_000,
 			}
-			order.ReservedMicrocredits = bigOf(math.MaxInt64)
+			order.ReservedMicrocredits = math.MaxInt64
 			plan, err := PlanSettle(order, api.SettleRequest{ActualDurationMillis: tc.millis})
 			if err != nil {
 				t.Fatalf("PlanSettle: %v", err)
 			}
-			if plan.Actual.Int64() != tc.want {
-				t.Fatalf("PlanSettle actual = %s, want %d", plan.Actual.String(), tc.want)
+			if plan.Actual != tc.want {
+				t.Fatalf("PlanSettle actual = %d, want %d", plan.Actual, tc.want)
 			}
-			if plan.Actual.Sign() <= 0 {
-				t.Fatalf("PlanSettle actual wrapped to %s", plan.Actual.String())
+			if plan.Actual <= 0 {
+				t.Fatalf("PlanSettle actual wrapped to %d", plan.Actual)
 			}
 		})
 	}

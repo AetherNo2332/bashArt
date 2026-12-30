@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test'
-import { formatCompactCount, formatMoney, formatPercent, formatRecordTime } from './format'
+import {
+  formatCompactCount,
+  formatMoney,
+  formatPercent,
+  formatRecordTime,
+  remainingQuotaBytes,
+  usagePercent,
+} from './format'
 
 describe('展示格式化', () => {
   test('大数字紧凑展示', () => {
@@ -21,5 +28,20 @@ describe('展示格式化', () => {
     expect(formatRecordTime(0)).toBe('')
     expect(formatRecordTime(Number.NaN)).toBe('')
     expect(formatRecordTime(1_700_000_000_000).length).toBeGreaterThan(0)
+  })
+})
+
+describe('配额占用派生', () => {
+  test('usagePercent 0–100 归一，额度未知返回 0', () => {
+    expect(usagePercent(512, 1024)).toBe(50)
+    expect(usagePercent(1024, 512)).toBe(100)
+    expect(usagePercent(-1, 1024)).toBe(0)
+    expect(usagePercent(512, 0)).toBe(0)
+  })
+
+  test('remainingQuotaBytes 下限 0，不产生负值', () => {
+    expect(remainingQuotaBytes(1024, 256)).toBe(768)
+    expect(remainingQuotaBytes(256, 1024)).toBe(0)
+    expect(remainingQuotaBytes(Number.NaN, 100)).toBe(0)
   })
 })

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { createUnavailableAdminPorts } from '../api/unavailable-ports'
 import { useAdminRoute } from '../hooks/use-admin-route'
 import type { AdminPorts } from '../model/ports'
+import type { AdminCurrentActor } from '../model/types'
 import { AdminShell } from './admin-shell'
 
 /**
@@ -11,6 +12,7 @@ import { AdminShell } from './admin-shell'
 export function AdminPage(props: {
   ports?: AdminPorts
   headerAccount?: ReactNode
+  currentActor?: AdminCurrentActor
   onNavigate?: (to: string) => void
   onOpenWorkspace?: () => void
   onOpenSettings?: () => void
@@ -22,6 +24,7 @@ export function AdminPage(props: {
       route={route}
       ports={resolvedPorts}
       headerAccount={props.headerAccount}
+      currentActor={props.currentActor}
       onNavigate={props.onNavigate}
       onOpenWorkspace={props.onOpenWorkspace}
       onOpenSettings={props.onOpenSettings}

@@ -45,8 +45,13 @@ func New(deps Deps) (*T, error) {
 	return &T{source: deps.Source, channels: deps.Channels, policy: deps.Policy, covers: deps.Covers}, nil
 }
 
-// Candidates applies group visibility, enabled flags and priority ordering.
-func (t *T) Candidates(ctx context.Context, modelID, groupCode string) ([]api.RouteCandidate, error) {
+// Evaluate is the single routing pass over all configured routes. It records
+// the channel capability fact snapshot and the reason codes that keep a route
+// out of the permitted pool; Candidates is derived from its InPool flags.
+func (t *T) Evaluate(ctx context.Context, modelID, groupCode string) ([]api.RouteEvaluation, error) {
+	if t.channels == nil {
+		return nil, api.ErrChannelDirectoryUnavailable
+	}
 	if groupCode == "" {
 		groupCode = "default"
 	}
@@ -62,37 +67,62 @@ func (t *T) Candidates(ctx context.Context, modelID, groupCode string) ([]api.Ro
 	if err != nil {
 		return nil, err
 	}
-	out := make([]api.RouteCandidate, 0, len(raw))
+	out := make([]api.RouteEvaluation, 0, len(raw))
 	for _, item := range raw {
-		if !item.Route.Enabled || item.Route.Weight <= 0 {
-			continue
+		ev := api.RouteEvaluation{Candidate: item}
+		switch {
+		case !item.Route.Enabled:
+			ev.Reasons = append(ev.Reasons, api.RouteReasonRouteDisabled)
+		case item.Route.Weight <= 0:
+			ev.Reasons = append(ev.Reasons, api.RouteReasonWeightInvalid)
+		default:
+			access, err := t.channels.ChannelAccess(ctx, item.ChannelModelID)
+			if errors.Is(err, api.ErrNotFound) {
+				ev.Reasons = append(ev.Reasons, api.RouteReasonChannelModelMissing)
+			} else if err != nil {
+				return nil, err
+			} else {
+				ev.Candidate.ChannelID = access.ChannelID
+				ev.Candidate.ChannelEnabled = access.ChannelEnabled
+				ev.Candidate.ChannelModelEnabled = access.ChannelModelEnabled
+				ev.Candidate.CapabilityConfig = access.CapabilityConfig
+				switch {
+				case !access.ChannelEnabled:
+					ev.Reasons = append(ev.Reasons, api.RouteReasonChannelDisabled)
+				case !access.ChannelModelEnabled:
+					ev.Reasons = append(ev.Reasons, api.RouteReasonChannelModelDisabled)
+				case !policy.AllChannels && !allowed[access.ChannelID]:
+					ev.Reasons = append(ev.Reasons, api.RouteReasonGroupChannelDenied)
+					// 路由期纵深防御：发布后渠道能力被改小时，承诺不再被覆盖的候选直接淘汰。
+				case !t.covers(string(access.CapabilityConfig), string(item.CapabilitySpec)):
+					ev.Reasons = append(ev.Reasons, api.RouteReasonCapabilityConflict)
+				}
+			}
 		}
-		access, err := t.channels.ChannelAccess(ctx, item.ChannelModelID)
-		if errors.Is(err, api.ErrNotFound) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		item.ChannelID, item.ChannelEnabled, item.ChannelModelEnabled = access.ChannelID, access.ChannelEnabled, access.ChannelModelEnabled
-		if !item.ChannelEnabled || !item.ChannelModelEnabled {
-			continue
-		}
-		if !policy.AllChannels && !allowed[item.ChannelID] {
-			continue
-		}
-		// 路由期纵深防御：发布后渠道能力被改小时，承诺不再被覆盖的候选直接淘汰。
-		if !t.covers(access.CapabilityConfigJSON, item.CapabilitySpecJSON) {
-			continue
-		}
-		out = append(out, item)
+		ev.InPool = len(ev.Reasons) == 0
+		out = append(out, ev)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Route.Priority != out[j].Route.Priority {
-			return out[i].Route.Priority > out[j].Route.Priority
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Candidate.Route.Priority != out[j].Candidate.Route.Priority {
+			return out[i].Candidate.Route.Priority > out[j].Candidate.Route.Priority
 		}
-		return out[i].Route.ID < out[j].Route.ID
+		return out[i].Candidate.Route.ID < out[j].Candidate.Route.ID
 	})
+	return out, nil
+}
+
+// Candidates applies group visibility, enabled flags and priority ordering.
+func (t *T) Candidates(ctx context.Context, modelID, groupCode string) ([]api.RouteCandidate, error) {
+	evaluations, err := t.Evaluate(ctx, modelID, groupCode)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.RouteCandidate, 0, len(evaluations))
+	for _, ev := range evaluations {
+		if ev.InPool {
+			out = append(out, ev.Candidate)
+		}
+	}
 	return out, nil
 }
 

@@ -71,6 +71,9 @@ func (s *S) insert(ctx context.Context, db tx.Tx, entry api.Entry) error {
 		entry.Reason,
 		entry.RequestID,
 		entry.TraceID,
+		entry.SnapshotUsername,
+		entry.SnapshotDisplayName,
+		entry.SnapshotAccount,
 	)
 	return err
 }
@@ -100,7 +103,8 @@ func (s *S) Page(ctx context.Context, filter api.Filter) ([]api.Entry, int64, er
 		)
 		if err := rows.Scan(&entry.ID, &entry.ActorUserID, &entry.Action, &entry.TargetType,
 			&entry.TargetID, &entry.Summary, &metadata, &created, &entry.Reason,
-			&entry.RequestID, &entry.TraceID); err != nil {
+			&entry.RequestID, &entry.TraceID, &entry.SnapshotUsername,
+			&entry.SnapshotDisplayName, &entry.SnapshotAccount); err != nil {
 			return nil, 0, err
 		}
 		decoded, err := query.DecodeMetadata(metadata)
@@ -153,12 +157,12 @@ func pageStatement(where string) string { return pageSQLPrefix + where + pageSQL
 
 const (
 	insertSQL = `INSERT INTO admin_audit_events
-	(id, actor_user_id, action, target_type, target_id, summary, metadata_json, created_at, reason, request_id, trace_id)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	(id, actor_user_id, action, target_type, target_id, summary, metadata_json, created_at, reason, request_id, trace_id, snapshot_username, snapshot_display_name, snapshot_account)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 	countSQLPrefix = `SELECT COUNT(*) FROM admin_audit_events`
 
-	pageSQLPrefix = `SELECT id, actor_user_id, action, target_type, target_id, summary, metadata_json, created_at, reason, request_id, trace_id
+	pageSQLPrefix = `SELECT id, actor_user_id, action, target_type, target_id, summary, metadata_json, created_at, reason, request_id, trace_id, snapshot_username, snapshot_display_name, snapshot_account
 	FROM admin_audit_events`
 
 	pageSQLSuffix = " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"

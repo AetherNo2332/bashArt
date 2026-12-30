@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/task/api"
 )
 
@@ -41,11 +42,11 @@ func (s *fakeStore) ListTasks(_ context.Context, userID string, query api.TaskLi
 }
 
 type fakeBilling struct {
-	order api.Order
+	order billingapi.Order
 	err   error
 }
 
-func (b *fakeBilling) Order(context.Context, string) (api.Order, error) {
+func (b *fakeBilling) Order(context.Context, string) (billingapi.Order, error) {
 	return b.order, b.err
 }
 
@@ -53,9 +54,9 @@ func viewFixture() (*T, *fakeStore, *fakeBilling) {
 	store := &fakeStore{snapshot: api.TaskSnapshot{
 		ID: "task-1", UserID: "user-1", Execution: api.Execution{Status: "succeeded", Stage: "completed", Progress: 100},
 		Billing:   api.Billing{OrderID: "order-1"},
-		Resources: []api.Resource{{ID: "res-1", Kind: "image"}},
+		Resources: []api.TaskResource{{ID: "res-1", Kind: "image"}},
 	}}
-	billing := &fakeBilling{order: api.Order{ID: "order-1", UserID: "user-1", Status: "settled",
+	billing := &fakeBilling{order: billingapi.Order{ID: "order-1", UserID: "user-1", Status: "settled",
 		ReservedMicrocredits: 1000, ActualMicrocredits: 900}}
 	svc, err := New(Deps{Store: store, Billing: billing})
 	if err != nil {
@@ -175,11 +176,11 @@ func TestListTasks_NormalizesCanvasScopeFiltersAndPagination(t *testing.T) {
 	svc, store, _ := viewFixture()
 	store.listPage = api.TaskListPage{Total: 2, Items: []api.TaskListItem{
 		{ID: "task-1", Status: "failed"},
-		{ID: "task-2", Status: "queued", Resources: []api.Resource{}},
+		{ID: "task-2", Status: "queued", Resources: []api.TaskResource{}},
 	}}
 	page, err := svc.ListTasks(context.Background(), api.Principal{UserID: "user-1", OwnerKind: "user"}, api.TaskListQuery{
 		Status: " failed ", CanvasID: " canvas-1 ", ConsumerKind: " canvas ", Type: " canvas_image ",
-		Capability: " image ", LogicalModelID: " model-1 ", Model: " mock-image ",
+		Capability: " image ", LogicalModelID: " model-1 ", Model: " mock-image ", Keyword: " mock-image ",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -190,6 +191,7 @@ func TestListTasks_NormalizesCanvasScopeFiltersAndPagination(t *testing.T) {
 	want := api.TaskListQuery{
 		Status: "failed", TargetKind: "canvas", TargetID: "canvas-1", ConsumerKind: "canvas",
 		Type: "canvas_image", Capability: "image", LogicalModelID: "model-1", Model: "mock-image",
+		Keyword: "mock-image",
 		Page: 1, PageSize: api.DefaultTaskPageSize,
 	}
 	if store.listQuery != want {

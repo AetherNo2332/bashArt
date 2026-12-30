@@ -98,6 +98,9 @@ type Lifecycle interface {
 	Create(ctx context.Context, p Principal, title string) (CanvasCreated, error)
 	Rename(ctx context.Context, p Principal, canvasID, title string) (CanvasSummary, error)
 	Delete(ctx context.Context, p Principal, canvasID string) error
+	// SummariesByIDs 按 ID 批量取当前账号下未软删画布摘要；失配 / 越权 / 已软删的
+	// ID 不出现在结果中，避免存在性侧信道。
+	SummariesByIDs(ctx context.Context, p Principal, canvasIDs []string) ([]CanvasSummary, error)
 }
 
 // ResourceReferenceCheck 是删除仲裁用的只读引用投影：某条存储资源是否仍被
@@ -185,7 +188,9 @@ type FieldWrite struct {
 	Op FieldOp `json:"op"`
 	// Value 是字段值；unset 时忽略。
 	Value json.RawMessage `json:"value"`
-	// BaseVersion 是观测值：上送用于诊断与本地未确认保护，不是拒绝条件。
+	// BaseVersion 是字段写入的基线版本（客户端 / 回写侧看到该字段时的行版本）：
+	// 过期时由写核按 superseded 规则回报事后通知；它不是通用拒绝条件，字段写入仍按
+	// LWW 生效。唯一以它做硬性 CAS 拒绝的是 currentOutputId 改指向（pointer_cas）。
 	BaseVersion int64 `json:"baseVersion"`
 }
 
@@ -263,8 +268,8 @@ type ChangeOp struct {
 type ConflictType string
 
 const (
-	// ConflictSuperseded 是事后通知：本写入覆盖了一个比 BaseVersion 更新的字段值。
-	// 写入已生效，不改变已发生的事实，只提示"你写的基线已经不是最新"。
+	// ConflictSuperseded 是事后通知：本写入覆盖了一个比 BaseVersion 更新的字段值
+	// （含回写侧 outputs[] 追加）。写入已生效，不改变已发生的事实，只提示"你写的基线已经不是最新"。
 	ConflictSuperseded ConflictType = "superseded"
 	// ConflictScope 是结构性冲突：scopeId 归属移动违反 frame / submap 互斥与不嵌套约束。
 	ConflictScope ConflictType = "scope_conflict"

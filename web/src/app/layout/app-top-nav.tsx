@@ -8,7 +8,9 @@ import type { AnnouncementsBannerPort, AnnouncementsFeedPort } from '@/features/
 import { usePublicAppearance, usePublicFeatureState } from '../providers/public-settings-provider'
 import { useTheme } from '../providers/theme-provider'
 import { AnnouncementsBannerSlot, ConnectedAnnouncementsFeed } from './announcements-mount'
+import { ChangelogMenu } from './changelog-menu'
 import { ProductControls } from './product-controls'
+import { StorageQuotaMeter } from './storage-quota-meter'
 import { TopNavAccount } from './top-nav-account'
 import {
   activeTopNavGroupId,
@@ -72,8 +74,8 @@ export function AppTopNav({
 
   return (
     <>
-      <header className="studio-navigation w-full" data-scrolled={scrolled}>
-        <div className="studio-navigation-inner mx-auto flex h-full w-full max-w-[1280px] items-center gap-5 px-6 py-3">
+      <header className="studio-navigation bc-vt-top-nav w-full" data-scrolled={scrolled}>
+        <div className="studio-navigation-inner flex h-full w-full items-center gap-5 px-6 py-3">
           <Link to="/" className="studio-navigation-brand" onMouseEnter={() => undefined}>
             <span className="studio-navigation-logo" aria-hidden="true">
               <span className="studio-navigation-logo-glyph" style={logoStyle} />
@@ -125,6 +127,8 @@ export function AppTopNav({
 
           <div className="studio-navigation-account ml-auto flex shrink-0 items-center gap-2">
             <ConnectedAnnouncementsFeed port={announcements?.feedPort} />
+            <ChangelogMenu />
+            <StorageQuotaMeter />
             <ProductControls />
             <TopNavAccount />
           </div>

@@ -16,6 +16,7 @@ import (
 	"bashart/backend/capability/logicalmodel/group"
 	"bashart/backend/capability/logicalmodel/reasoning"
 	"bashart/backend/capability/logicalmodel/routing"
+	"bashart/backend/capability/logicalmodel/simulation"
 	"bashart/backend/capability/logicalmodel/window"
 	"bashart/backend/foundation/tx"
 )
@@ -23,16 +24,19 @@ import (
 // Module is the logicalmodel aggregate. All mutable facts live in the injected
 // store; published revision rows are insert-only in that store.
 type Module struct {
-	store    api.Store
-	audit    api.Audit
-	channels api.ChannelDirectory
-	now      func() time.Time
-	newID    func() (string, error)
-	group    *group.T
-	catalog  *catalog.T
-	routing  *routing.T
-	attempts *attempts.T
-	defaults api.Defaults
+	store        api.Store
+	audit        api.Audit
+	channels     api.ChannelDirectory
+	groupUsers   api.GroupUserCounter
+	frontendGate api.FrontendModelsGate
+	now          func() time.Time
+	newID        func() (string, error)
+	group        *group.T
+	catalog      *catalog.T
+	routing      *routing.T
+	simulation   *simulation.T
+	attempts     *attempts.T
+	defaults     api.Defaults
 }
 
 // New is the only constructor of capability/logicalmodel.
@@ -52,14 +56,15 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &Module{store: deps.Store, audit: deps.Audit, channels: deps.Channels, now: deps.Now, newID: deps.NewID,
+	m := &Module{store: deps.Store, audit: deps.Audit, channels: deps.Channels, groupUsers: deps.GroupUsers,
+		frontendGate: deps.FrontendModelsGate, now: deps.Now, newID: deps.NewID,
 		group: groupSvc, catalog: catalogSvc, attempts: attemptSvc, defaults: unavailableDefaults{}}
 	if deps.DefaultStore != nil && deps.ValidateModel != nil {
 		defaultsSvc, err := defaultmodels.New(defaultmodels.Deps{
 			Store:         deps.DefaultStore,
 			ValidateModel: deps.ValidateModel,
-			Audit: func(ctx context.Context, _ tx.Tx, actor, action, targetType, targetID, summary string, metadata map[string]string) error {
-				return m.record(ctx, actor, action, targetType, targetID, summary, metadata)
+			Audit: func(ctx context.Context, txn tx.Tx, actor, action, targetType, targetID, summary string, metadata map[string]string) error {
+				return m.recordTx(ctx, txn, actor, action, targetType, targetID, summary, metadata)
 			},
 			Now: deps.Now,
 		})
@@ -73,6 +78,15 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, err
 	}
 	m.routing = routingSvc
+	simulationSvc, err := simulation.New(simulation.Deps{
+		Evaluate: m.routing.Evaluate,
+		Select:   m.routing.Select,
+		Covers:   capabilityguard.Covers,
+	})
+	if err != nil {
+		return nil, err
+	}
+	m.simulation = simulationSvc
 	return m, nil
 }
 
@@ -91,20 +105,20 @@ func defaultsUnavailable() error {
 	return fmt.Errorf("%w: model defaults are not configured", api.ErrInvalid)
 }
 
-func (unavailableDefaults) Resolve(context.Context, string, string) (api.ModelDefault, bool, error) {
-	return api.ModelDefault{}, false, defaultsUnavailable()
+func (unavailableDefaults) Resolve(context.Context, string, string) (api.ModelDefaultResolve, bool, error) {
+	return api.ModelDefaultResolve{}, false, defaultsUnavailable()
 }
 
-func (unavailableDefaults) Get(context.Context, string, string, string) (api.ModelDefault, bool, error) {
-	return api.ModelDefault{}, false, defaultsUnavailable()
+func (unavailableDefaults) Get(context.Context, string, string, string) (api.ModelDefaultRow, bool, error) {
+	return api.ModelDefaultRow{}, false, defaultsUnavailable()
 }
 
-func (unavailableDefaults) List(context.Context, string, string) ([]api.ModelDefault, error) {
+func (unavailableDefaults) List(context.Context, string, string) ([]api.ModelDefaultRow, error) {
 	return nil, defaultsUnavailable()
 }
 
-func (unavailableDefaults) Set(context.Context, string, string, string, string, string, int64) (api.ModelDefault, error) {
-	return api.ModelDefault{}, defaultsUnavailable()
+func (unavailableDefaults) Set(context.Context, string, string, string, string, string, int64) (api.ModelDefaultRow, error) {
+	return api.ModelDefaultRow{}, defaultsUnavailable()
 }
 
 func (m *Module) stamp() time.Time { return m.now().UTC() }
@@ -114,6 +128,16 @@ func (m *Module) record(ctx context.Context, actor, action, targetType, targetID
 		return fmt.Errorf("%w: actor is required", api.ErrInvalid)
 	}
 	if err := m.audit.Record(ctx, actor, action, targetType, targetID, summary, metadata); err != nil {
+		return fmt.Errorf("logicalmodel: audit: %w", err)
+	}
+	return nil
+}
+
+func (m *Module) recordTx(ctx context.Context, txn tx.Tx, actor, action, targetType, targetID, summary string, metadata map[string]string) error {
+	if strings.TrimSpace(actor) == "" {
+		return fmt.Errorf("%w: actor is required", api.ErrInvalid)
+	}
+	if err := m.audit.RecordTx(ctx, txn, actor, action, targetType, targetID, summary, metadata); err != nil {
 		return fmt.Errorf("logicalmodel: audit: %w", err)
 	}
 	return nil
@@ -135,17 +159,6 @@ func validCapability(raw string) bool {
 	}
 }
 
-func validateLegacyJSON(raw string) error {
-	if strings.TrimSpace(raw) == "" {
-		return nil
-	}
-	var ids []string
-	if err := json.Unmarshal([]byte(raw), &ids); err != nil {
-		return fmt.Errorf("%w: legacy_model_ids_json: %v", api.ErrInvalid, err)
-	}
-	return nil
-}
-
 func (m *Module) validateModelFields(model api.LogicalModel) error {
 	model.Code = strings.TrimSpace(model.Code)
 	if model.Code == "" || strings.TrimSpace(model.Name) == "" {
@@ -154,13 +167,13 @@ func (m *Module) validateModelFields(model api.LogicalModel) error {
 	if !validCapability(model.Capability) {
 		return fmt.Errorf("%w: capability must be text, image, video or audio", api.ErrInvalid)
 	}
-	for _, price := range []int64{model.UnitPriceMicrocredits, model.InputPriceMicrocredits, model.OutputPriceMicrocredits,
-		model.CachedPriceMicrocredits, model.CacheWritePriceMicrocredits} {
+	for _, price := range []int64{model.UnitPriceMicrocredits, model.InputTokenPriceMicrocredits, model.OutputTokenPriceMicrocredits,
+		model.CachedTokenPriceMicrocredits, model.CacheWriteTokenPriceMicrocredits} {
 		if price < 0 {
 			return fmt.Errorf("%w: prices must be non-negative", api.ErrInvalid)
 		}
 	}
-	return validateLegacyJSON(model.LegacyModelIDsJSON)
+	return nil
 }
 
 // CreateModel inserts the public catalog row.
@@ -188,8 +201,8 @@ func (m *Module) CreateModel(ctx context.Context, actor string, model api.Logica
 	now := m.stamp()
 	model.CreatedAt, model.UpdatedAt = now, now
 	model.RevisionSequence, model.ActiveRevisionID = 0, ""
-	if model.LegacyModelIDsJSON == "" {
-		model.LegacyModelIDsJSON = "[]"
+	if model.LegacyModelIDs == nil {
+		model.LegacyModelIDs = []string{}
 	}
 	if model.PricePolicy == "" {
 		model.PricePolicy = "channel"
@@ -232,8 +245,8 @@ func (m *Module) UpdateModel(ctx context.Context, actor string, model api.Logica
 	model.CreatedAt = existing.CreatedAt
 	model.UpdatedAt = m.stamp()
 	model.RevisionSequence, model.ActiveRevisionID = existing.RevisionSequence, existing.ActiveRevisionID
-	if model.LegacyModelIDsJSON == "" {
-		model.LegacyModelIDsJSON = "[]"
+	if model.LegacyModelIDs == nil {
+		model.LegacyModelIDs = []string{}
 	}
 	saved, err := m.store.SaveModel(ctx, model)
 	if err != nil {
@@ -260,22 +273,22 @@ func (m *Module) ArchiveModel(ctx context.Context, actor, id string) error {
 }
 
 // PublishRevision atomically creates the next immutable revision.
-func (m *Module) PublishRevision(ctx context.Context, actor, modelID, capabilitySpecJSON, defaultOptionsJSON string) (api.Revision, error) {
+func (m *Module) PublishRevision(ctx context.Context, actor, modelID string, capabilitySpec, defaultOptions json.RawMessage) (api.Revision, error) {
 	if err := requireActor(actor); err != nil {
 		return api.Revision{}, err
 	}
 	// The reasoning declaration is part of the revision's capability promise;
 	// validate its shape before the immutable row is written.
-	if err := reasoning.Validate(capabilitySpecJSON); err != nil {
+	if err := reasoning.Validate(string(capabilitySpec)); err != nil {
 		return api.Revision{}, err
 	}
 	// The optional token-window declaration is part of the revision's
 	// capability promise too; malformed/zero/negative/fractional values fail
 	// closed before the immutable row is written.
-	if err := window.Validate(capabilitySpecJSON); err != nil {
+	if err := window.Validate(string(capabilitySpec)); err != nil {
 		return api.Revision{}, err
 	}
-	revision, err := m.catalog.Publish(ctx, modelID, capabilitySpecJSON, defaultOptionsJSON, actor)
+	revision, err := m.catalog.Publish(ctx, modelID, capabilitySpec, defaultOptions, actor)
 	if err != nil {
 		return api.Revision{}, err
 	}
@@ -310,7 +323,7 @@ func (m *Module) SaveRoute(ctx context.Context, actor string, route api.Route) (
 	} else if err != nil {
 		// 非 ErrNotFound 的读失败照原样传播。
 		return api.Route{}, err
-	} else if !capabilityguard.Covers(access.CapabilityConfigJSON, rev.CapabilitySpecJSON) {
+	} else if !capabilityguard.Covers(string(access.CapabilityConfig), string(rev.CapabilitySpec)) {
 		return api.Route{}, fmt.Errorf("%w: revision %s not covered by channel model %s",
 			api.ErrCapabilityMismatch, route.LogicalModelRevisionID, route.ChannelModelID)
 	}
@@ -373,8 +386,8 @@ func (m *Module) SavePriceSKU(ctx context.Context, actor string, sku api.PriceSK
 		}
 		sku.ID = id
 	}
-	if sku.SelectorJSON == "" {
-		sku.SelectorJSON = "{}"
+	if sku.Selector == nil {
+		sku.Selector = json.RawMessage("{}")
 	}
 	now := m.stamp()
 	sku.CreatedAt, sku.UpdatedAt = now, now
@@ -417,23 +430,161 @@ func (m *Module) Models(ctx context.Context, includeArchived bool) ([]api.Logica
 	return m.store.Models(ctx, includeArchived)
 }
 
+// ModelNamesByIDs resolves catalog code/name facts for a batch of model keys
+// (H-CHANNEL-16 / P8). It reuses the catalog batch read; there is no second
+// model list or name cache. Missing ids are absent from the projection and no
+// name is fabricated; prices are never projected here.
+func (m *Module) ModelNamesByIDs(ctx context.Context, ids []string) ([]api.ModelNameProjection, error) {
+	models, err := m.store.ModelsByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.ModelNameProjection, 0, len(models))
+	for _, model := range models {
+		out = append(out, api.ModelNameProjection{ID: model.ID, Code: model.Code, Name: model.Name})
+	}
+	return out, nil
+}
+
+// FrontendModels projects the catalog models eligible for the frontend model
+// switch (H-CHANNEL-19 / A7). The catalog is the single source: enabled models
+// whose active revision row is present. Archived/disabled/revision-less models
+// and channel/upstream models are excluded; the revision batch read and a
+// missing active revision row fail closed rather than being projected as
+// usable.
+func (m *Module) FrontendModels(ctx context.Context) ([]api.FrontendModelSummary, error) {
+	models, err := m.store.Models(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	revisionIDs := make([]string, 0, len(models))
+	for _, model := range models {
+		if model.Enabled && model.ActiveRevisionID != "" {
+			revisionIDs = append(revisionIDs, model.ActiveRevisionID)
+		}
+	}
+	revisions, err := m.store.RevisionsByIDs(ctx, revisionIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.FrontendModelSummary, 0, len(models))
+	for _, model := range models {
+		if !model.Enabled || model.ActiveRevisionID == "" {
+			continue
+		}
+		if _, ok := revisions[model.ActiveRevisionID]; !ok {
+			return nil, fmt.Errorf("%w: active revision %s of model %s", api.ErrNotFound, model.ActiveRevisionID, model.ID)
+		}
+		out = append(out, api.FrontendModelSummary{
+			ID: model.ID, Code: model.Code, Name: model.Name,
+			Capability: model.Capability, SortOrder: model.SortOrder,
+		})
+	}
+	return out, nil
+}
+
+// FrontendModelsEnabled reports the site-level switch gating the public
+// /api/models catalog. A nil injected port fails closed (false, nil); a
+// non-nil port delegates, and any read error propagates unchanged. The
+// qualified model set itself is still FrontendModels; this method only
+// resolves the on/off switch.
+func (m *Module) FrontendModelsEnabled(ctx context.Context) (bool, error) {
+	if m.frontendGate == nil {
+		return false, nil
+	}
+	return m.frontendGate.FrontendModelsEnabled(ctx)
+}
+
 // AdminModels projects active models into the narrow admin directory view.
-// It does not change model catalog ownership or expose archived rows.
+// It does not change model catalog ownership or expose archived rows. Route
+// availability and capability-source error classifications are derived from
+// the same routing evaluation used by Candidates and Simulate. Active
+// revisions are read in one batch; a pinned active revision whose row is
+// missing is a read failure, not an empty spec.
 func (m *Module) AdminModels(ctx context.Context) ([]api.AdminModelView, error) {
 	models, err := m.store.Models(ctx, false)
 	if err != nil {
 		return nil, err
 	}
+	revisionIDs := make([]string, 0, len(models))
+	for _, model := range models {
+		if model.ActiveRevisionID != "" {
+			revisionIDs = append(revisionIDs, model.ActiveRevisionID)
+		}
+	}
+	revisions, err := m.store.RevisionsByIDs(ctx, revisionIDs)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]api.AdminModelView, 0, len(models))
 	for _, model := range models {
-		out = append(out, api.AdminModelView{
-			ID: model.ID, Code: model.Code, Name: model.Name, Capability: model.Capability,
-			Enabled: model.Enabled, RevisionSequence: model.RevisionSequence,
+		view := api.AdminModelView{
+			ID: model.ID, Code: model.Code, Name: model.Name, Icon: model.Icon,
+			Description: model.Description, Capability: model.Capability, Enabled: model.Enabled,
+			SortOrder: model.SortOrder, RevisionSequence: model.RevisionSequence,
 			ActiveRevisionID: model.ActiveRevisionID, SourceChannelModelID: model.SourceChannelModelID,
-			PricePolicy: model.PricePolicy, BillingMode: model.BillingMode, UpdatedAt: model.UpdatedAt,
-		})
+			PricePolicy: model.PricePolicy, BillingMode: model.BillingMode,
+			UnitPriceMicrocredits: model.UnitPriceMicrocredits, UpdatedAt: model.UpdatedAt,
+		}
+		if model.ActiveRevisionID != "" {
+			revision, ok := revisions[model.ActiveRevisionID]
+			if !ok {
+				return nil, fmt.Errorf("%w: active revision %s of model %s", api.ErrNotFound, model.ActiveRevisionID, model.ID)
+			}
+			view.CapabilitySpec = revision.CapabilitySpec
+		}
+		out = append(out, m.simulation.Project(ctx, model, view))
 	}
 	return out, nil
+}
+
+// AdminModelDetail returns one model's editor prefill payload (raw model,
+// active revision, price SKUs) together with the route availability
+// projection. Availability, conflict and reason facts come from the same
+// simulation.Project pass as AdminModels; there is no second availability
+// rule on the detail surface. Revision and SKU read failures are propagated as
+// explicit errors; only a model with no active revision keeps the empty
+// revision/SKU state.
+func (m *Module) AdminModelDetail(ctx context.Context, id string) (api.AdminModelDetail, error) {
+	model, err := m.store.Model(ctx, id)
+	if err != nil {
+		return api.AdminModelDetail{}, err
+	}
+	detail := api.AdminModelDetail{
+		Model:     model,
+		PriceSKUs: []api.PriceSKU{},
+		Routes:    []api.AdminRouteView{},
+	}
+	if model.ActiveRevisionID != "" {
+		revision, err := m.store.Revision(ctx, model.ActiveRevisionID)
+		if err != nil {
+			return api.AdminModelDetail{}, err
+		}
+		detail.Revision = &revision
+		skus, err := m.store.PriceSKUs(ctx, revision.ID)
+		if err != nil {
+			return api.AdminModelDetail{}, err
+		}
+		if skus != nil {
+			detail.PriceSKUs = skus
+		}
+	}
+	view := api.AdminModelView{
+		ID: model.ID, Code: model.Code, Name: model.Name, Icon: model.Icon,
+		Description: model.Description, Capability: model.Capability, Enabled: model.Enabled,
+		SortOrder: model.SortOrder, RevisionSequence: model.RevisionSequence,
+		ActiveRevisionID: model.ActiveRevisionID, SourceChannelModelID: model.SourceChannelModelID,
+		PricePolicy: model.PricePolicy, BillingMode: model.BillingMode,
+		UnitPriceMicrocredits: model.UnitPriceMicrocredits, UpdatedAt: model.UpdatedAt,
+	}
+	projected := m.simulation.Project(ctx, model, view)
+	detail.RouteAvailable = projected.RouteAvailable
+	detail.RouteError = projected.RouteError
+	detail.CapabilitySourceError = projected.CapabilitySourceError
+	if projected.Routes != nil {
+		detail.Routes = projected.Routes
+	}
+	return detail, nil
 }
 
 // Revision returns one revision snapshot.
@@ -456,6 +607,51 @@ func (m *Module) Candidates(ctx context.Context, modelID, groupCode string) ([]a
 	return m.routing.Candidates(ctx, modelID, groupCode)
 }
 
+// Evaluate returns every configured route with its routing facts and exclusion
+// reasons, from the same pass that produces Candidates.
+func (m *Module) Evaluate(ctx context.Context, modelID, groupCode string) ([]api.RouteEvaluation, error) {
+	return m.routing.Evaluate(ctx, modelID, groupCode)
+}
+
+// Simulate is the admin read-only route-simulation operation. It validates the
+// intent before any lookup, checks model existence, reuses the routing and
+// capability-coverage rules, and records the logical_model.simulate audit.
+func (m *Module) Simulate(ctx context.Context, actor, modelID string, intent api.SimulationIntent) (api.SimulationResult, error) {
+	if err := requireActor(actor); err != nil {
+		return api.SimulationResult{}, err
+	}
+	intent, err := m.simulation.Validate(intent)
+	if err != nil {
+		return api.SimulationResult{}, err
+	}
+	if m.channels == nil {
+		return api.SimulationResult{}, api.ErrChannelDirectoryUnavailable
+	}
+	model, err := m.store.Model(ctx, modelID)
+	if err != nil {
+		return api.SimulationResult{}, err
+	}
+	if !model.ArchivedAt.IsZero() {
+		return api.SimulationResult{}, api.ErrNotFound
+	}
+	revision := api.Revision{}
+	if model.ActiveRevisionID != "" {
+		revision, err = m.store.Revision(ctx, model.ActiveRevisionID)
+		if err != nil {
+			return api.SimulationResult{}, err
+		}
+	}
+	result, err := m.simulation.Simulate(ctx, model, revision, intent)
+	if err != nil {
+		return api.SimulationResult{}, err
+	}
+	if err := m.record(ctx, actor, "logical_model.simulate", "logical_model", modelID,
+		"simulated logical model route", map[string]string{"capability": intent.Capability, "operation": intent.Operation}); err != nil {
+		return api.SimulationResult{}, err
+	}
+	return result, nil
+}
+
 // Select chooses a weighted candidate inside the top priority.
 func (m *Module) Select(ctx context.Context, modelID, groupCode string, seed int64) (api.RouteCandidate, error) {
 	candidates, err := m.routing.Candidates(ctx, modelID, groupCode)
@@ -470,7 +666,11 @@ func (m *Module) Resolve(ctx context.Context, modelID, groupCode string, seed in
 	return m.routing.Resolve(ctx, modelID, groupCode, seed)
 }
 
-// Create adds a validated user group.
+// Create adds a validated user group. The persisted row is returned through the
+// same read projection as Group/List/UpdateChannels: ChannelIDs/IsDefault/
+// OverrideCount/UserCount are computed facts, never a zeroed write payload. A
+// missing identity count port or a count read failure fails closed through the
+// same ErrGroupUserCounterUnavailable semantics as the read paths.
 func (m *Module) Create(ctx context.Context, actor string, g api.UserGroup) (api.UserGroup, error) {
 	if err := requireActor(actor); err != nil {
 		return api.UserGroup{}, err
@@ -484,7 +684,7 @@ func (m *Module) Create(ctx context.Context, actor string, g api.UserGroup) (api
 	} else if !errors.Is(err, api.ErrGroupNotFound) {
 		return api.UserGroup{}, err
 	}
-	if err := m.validateGroup(g); err != nil {
+	if err := m.validateGroup(&g); err != nil {
 		return api.UserGroup{}, err
 	}
 	if strings.TrimSpace(g.ID) == "" {
@@ -503,23 +703,38 @@ func (m *Module) Create(ctx context.Context, actor string, g api.UserGroup) (api
 	if err := m.record(ctx, actor, "user_group.create", "user_group", saved.ID, "created user group", map[string]string{"code": saved.Code}); err != nil {
 		return api.UserGroup{}, err
 	}
-	return saved, nil
+	return m.projectGroup(ctx, saved)
 }
 
-func (m *Module) validateGroup(g api.UserGroup) error {
+func (m *Module) validateGroup(g *api.UserGroup) error {
 	if strings.TrimSpace(g.Name) == "" {
 		return fmt.Errorf("%w: group name is required", api.ErrInvalid)
 	}
-	if strings.TrimSpace(g.ModelOverridesJSON) == "" {
-		g.ModelOverridesJSON = "[]"
+	if g.ModelOverrides == nil {
+		g.ModelOverrides = []api.GroupOverride{}
 	}
-	if _, err := m.group.Validate(g); err != nil {
+	// BadgeStyle vocabulary: empty normalizes to BadgeStyleNone (migration
+	// 00016 column DEFAULT 'none'); any value outside the three-word list
+	// fails closed as ErrInvalid instead of being persisted or coerced.
+	g.BadgeStyle = strings.TrimSpace(g.BadgeStyle)
+	if g.BadgeStyle == "" {
+		g.BadgeStyle = api.BadgeStyleNone
+	}
+	switch g.BadgeStyle {
+	case api.BadgeStyleNone, api.BadgeStyleVIP, api.BadgeStyleSVIP:
+	default:
+		return fmt.Errorf("%w: badge_style %q is not one of %s/%s/%s",
+			api.ErrInvalid, g.BadgeStyle, api.BadgeStyleNone, api.BadgeStyleVIP, api.BadgeStyleSVIP)
+	}
+	if _, err := m.group.Validate(*g); err != nil {
 		return err
 	}
 	return nil
 }
 
-// Update changes an existing group while protecting the default code.
+// Update changes an existing group while protecting the default code. The
+// persisted row is returned through the same read projection as Group/List/
+// UpdateChannels; see Create for the fail-closed count-port semantics.
 func (m *Module) Update(ctx context.Context, actor string, g api.UserGroup) (api.UserGroup, error) {
 	if err := requireActor(actor); err != nil {
 		return api.UserGroup{}, err
@@ -534,14 +749,14 @@ func (m *Module) Update(ctx context.Context, actor string, g api.UserGroup) (api
 	if g.Code != existing.Code {
 		return api.UserGroup{}, fmt.Errorf("%w: group code cannot be changed after creation", api.ErrInvalid)
 	}
-	if err := m.validateGroup(g); err != nil {
+	if err := m.validateGroup(&g); err != nil {
 		return api.UserGroup{}, err
 	}
 	g.Code = existing.Code
 	g.CreatedAt = existing.CreatedAt
 	g.UpdatedAt = m.stamp()
-	if strings.TrimSpace(g.ModelOverridesJSON) == "" {
-		g.ModelOverridesJSON = "[]"
+	if g.ModelOverrides == nil {
+		g.ModelOverrides = []api.GroupOverride{}
 	}
 	saved, err := m.store.SaveGroup(ctx, g)
 	if err != nil {
@@ -550,10 +765,12 @@ func (m *Module) Update(ctx context.Context, actor string, g api.UserGroup) (api
 	if err := m.record(ctx, actor, "user_group.update", "user_group", saved.ID, "updated user group", nil); err != nil {
 		return api.UserGroup{}, err
 	}
-	return saved, nil
+	return m.projectGroup(ctx, saved)
 }
 
-// Delete removes a group unless it is the protected default group.
+// Delete removes a group unless it is the protected default group or still
+// holds accounts. The account count comes from the injected identity port; a
+// missing port or a read failure fails closed and never deletes the group.
 func (m *Module) Delete(ctx context.Context, actor, id string) error {
 	if err := requireActor(actor); err != nil {
 		return err
@@ -565,23 +782,95 @@ func (m *Module) Delete(ctx context.Context, actor, id string) error {
 	if existing.Code == "default" {
 		return api.ErrDefaultGroupProtected
 	}
+	if m.groupUsers == nil {
+		return api.ErrGroupUserCounterUnavailable
+	}
+	count, err := m.groupUsers.CountUsersByGroupCode(ctx, existing.Code)
+	if err != nil {
+		return fmt.Errorf("logicalmodel: count users in group %q: %w", existing.Code, err)
+	}
+	if count > 0 {
+		return fmt.Errorf("%w: group %q still holds %d account(s)", api.ErrGroupInUse, existing.Code, count)
+	}
 	if err := m.store.DeleteGroup(ctx, id); err != nil {
 		return err
 	}
 	return m.record(ctx, actor, "user_group.delete", "user_group", id, "deleted user group", nil)
 }
 
-// Group returns one group by code.
+// Group returns one group by code, projected with the read-time facts.
 func (m *Module) Group(ctx context.Context, code string) (api.UserGroup, error) {
 	if code == "" {
 		code = "default"
 	}
-	return m.store.Group(ctx, code)
+	g, err := m.store.Group(ctx, code)
+	if err != nil {
+		return api.UserGroup{}, err
+	}
+	return m.projectGroup(ctx, g)
 }
 
-// List returns all groups.
+// List returns all groups, each projected with the read-time facts.
 func (m *Module) List(ctx context.Context) ([]api.UserGroup, error) {
-	return m.store.Groups(ctx)
+	groups, err := m.store.Groups(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.UserGroup, 0, len(groups))
+	for _, g := range groups {
+		projected, err := m.projectGroup(ctx, g)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, projected)
+	}
+	return out, nil
+}
+
+// projectGroup assembles the admin read projection for one stored group. The
+// four added fields are computed values; no new column is persisted. Channel
+// grants follow the Policy read path: explicit grants are listed only when the
+// group is not all-channels, and the store already returns them sorted and
+// deduplicated. OverrideCount reuses the group.Validate parse, so the override
+// JSON is parsed here through the single existing parser instead of a second
+// hand-rolled decode. UserCount reads the injected identity port; a missing
+// port or a read failure fails closed (same occupancy semantics as Delete)
+// instead of reporting a zero count or swallowing the error. Group, List and
+// UpdateChannels share this projection; Create and Update return through it too,
+// so a write response carries the same facts as the matching read response.
+func (m *Module) projectGroup(ctx context.Context, g api.UserGroup) (api.UserGroup, error) {
+	overrides, err := m.group.Validate(g)
+	if err != nil {
+		return api.UserGroup{}, err
+	}
+	projected := g
+	if !g.AllChannels {
+		channels, err := m.store.GroupChannels(ctx, g.ID)
+		if err != nil {
+			return api.UserGroup{}, err
+		}
+		projected.ChannelIDs = channels
+	}
+	projected.IsDefault = g.Code == "default"
+	projected.OverrideCount = len(overrides)
+	if m.groupUsers == nil {
+		return api.UserGroup{}, api.ErrGroupUserCounterUnavailable
+	}
+	userCount, err := m.groupUsers.CountUsersByGroupCode(ctx, g.Code)
+	if err != nil {
+		return api.UserGroup{}, fmt.Errorf("logicalmodel: count users in group %q: %w", g.Code, err)
+	}
+	projected.UserCount = userCount
+	return projected, nil
+}
+
+// groupByCode reads the stored group row without the admin read projection.
+// Code "" normalizes to "default", matching Policy.
+func (m *Module) groupByCode(ctx context.Context, code string) (api.UserGroup, error) {
+	if code == "" {
+		code = "default"
+	}
+	return m.store.Group(ctx, code)
 }
 
 // Policy projects one group into the storage-free routing policy.
@@ -614,7 +903,7 @@ func (m *Module) Policy(ctx context.Context, code string) (api.GroupPolicy, erro
 
 // EffectiveMultiplier returns the combined group/model multiplier.
 func (m *Module) EffectiveMultiplier(ctx context.Context, code, modelKey string) (int64, error) {
-	g, err := m.Group(ctx, code)
+	g, err := m.groupByCode(ctx, code)
 	if err != nil {
 		return 0, err
 	}
@@ -623,7 +912,7 @@ func (m *Module) EffectiveMultiplier(ctx context.Context, code, modelKey string)
 
 // ConvertPrice applies the group multiplier and currency rate.
 func (m *Module) ConvertPrice(ctx context.Context, code string, priceMicrocredits int64, currency, modelKey string) (int64, error) {
-	g, err := m.Group(ctx, code)
+	g, err := m.groupByCode(ctx, code)
 	if err != nil {
 		return 0, err
 	}
@@ -645,7 +934,10 @@ func (m *Module) UpdateChannels(ctx context.Context, actor, groupID string, chan
 	if err := m.record(ctx, actor, "user_group.update_channels", "user_group", groupID, "replaced explicit channel grants", map[string]string{"channels": fmt.Sprint(len(channelIDs))}); err != nil {
 		return api.UserGroup{}, err
 	}
-	return group, nil
+	// Return the persisted group re-projected from the read-time facts instead
+	// of the pre-update snapshot: ChannelIDs/IsDefault/OverrideCount/UserCount
+	// are read projections, never a stale row.
+	return m.projectGroup(ctx, group)
 }
 
 // GroupChannels lists the explicit channel grants recorded for one group.
@@ -675,9 +967,11 @@ func (m *Module) Recover(ctx context.Context, taskID string, routeRun, attempts 
 }
 
 var (
-	_ api.Directory = (*Module)(nil)
-	_ api.Admin     = (*Module)(nil)
-	_ api.Router    = (*Module)(nil)
-	_ api.Groups    = (*Module)(nil)
-	_ api.Attempts  = (*Module)(nil)
+	_ api.Directory          = (*Module)(nil)
+	_ api.Admin              = (*Module)(nil)
+	_ api.Router             = (*Module)(nil)
+	_ api.Groups             = (*Module)(nil)
+	_ api.Attempts           = (*Module)(nil)
+	_ api.Simulator          = (*Module)(nil)
+	_ api.FrontendModelsGate = (*Module)(nil)
 )

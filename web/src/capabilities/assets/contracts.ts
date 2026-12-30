@@ -1,79 +1,178 @@
 /**
- * assets 能力包对外合同（与后端 `capability/assets` HTTP 面逐条对齐）。
+ * assets 能力包对外合同（与后端 `capability/assets` HTTP 面对齐）。
  *
- * 对齐口径（以后端源码为准，不凭想象改 wire）：
- * - 后端 api DTO **当前无 json tag**，`encoding/json` 按 Go 字段名序列化（PascalCase，
- *   如 `UsedBytes` / `ID` / `UserID`）；时间字段为 RFC3339 字符串；
+ * 对齐口径：
+ * - wire DTO 由后端声明生成物提供，落点 `./generated/contracts.ts`（`// Code generated`
+ *   标记，真源 `backend/capability/assets/api` DTO 与 `surface/http` 路由）；本文件以
+ *   `*Wire` 别名转发，DTO 投影派生自 wire 别名，不再手写 wire 字段清单；
  * - 响应外层包装键为 snake_case（`reservation` / `session` / `resource` /
  *   `result` / `descriptor` / `folder` / `asset` / `version` / `representation` / `probe` /
- *   `scope`）；分页列表响应直接是 `{items,total,page,page_size}`，不再额外包一层。
- * - 配额 / 额度账本轴已迁出本包，归 `capabilities/storage-quota`（wire 见该包 contracts）。
+ *   `scope`）；分页列表响应直接是 `{items,total,page,page_size}`，不再额外包一层；
+ * - 配额 / 额度账本轴已迁出本包，归 `capabilities/storage-quota`（wire 见该包 contracts）；
  * - 错误体为 `{"code":"assets.xxx","message":"..."}`；
  * - 会话由 HttpOnly session cookie 维持，前端调用必须带 `credentials: 'include'`。
  *
- * 后端侧契约风险（缺口，见最终报告）：api DTO 缺 json tag 导致 PascalCase wire；
- * 一旦后端补 tag，本包字段映射需同步。本文件只放纯类型 + 错误分类常量。
+ * 本文件只放纯类型 + 错误分类常量；不含 IO / 浏览器 API。
  */
 
 // ---------------------------------------------------------------------------
-// 响应 DTO（PascalCase wire，字段名与后端 Go 字段一致）
+// wire DTO（转发自生成物；字段名与后端 Go json tag 一致）
 // ---------------------------------------------------------------------------
 
-/** 一条资源行（后端 `Resource`）。 */
-export interface AssetsResource {
-  ID: string
-  UserID: string
-  Kind: string
-  ObjectKey: string
-  StoredBytes: number
-  IngestMode: string
-  PlaybackStatus: string
-  PlaybackObjectKey: string
-  UploadKey: string
-  CreatedAt: string
-  StorageLocation: string
-  Container: string
-  VideoCodec: string
-  AudioCodec: string
-  Width: number
-  Height: number
-  DurationMillis: number
-  FastStart: boolean
-  NeedsTranscode: boolean
-  ProbedAt: string
-  ProbeError: string
-  /**
-   * PR#40 回收站字段（后端 `Resource.TrashedAt / DeletionPending / DeletionError`）。
-   * 零值时间为 `0001-01-01T00:00:00Z`；`DeletionPending` 表示失败的硬删除 outbox
-   * 仍持有该行，`DeletionError` 是最近一次失败原因。
-   */
-  TrashedAt: string
-  DeletionPending: boolean
-  DeletionError: string
+import type {
+  AdminResourceFilter as AdminResourceFilterWire,
+  AdminResourceItem as AdminResourceItemWire,
+  AdminResourcePage as AdminResourcePageWire,
+  AdminResourceStat as AdminResourceStatWire,
+  AdminStorageStats as AdminStorageStatsWire,
+  Asset as AssetWire,
+  AssetFolder as AssetFolderWire,
+  AssetFolderFilter as AssetFolderFilterWire,
+  AssetFolderPage as AssetFolderPageWire,
+  AssetRepresentation as AssetRepresentationWire,
+  AssetVersion as AssetVersionWire,
+  AssetsPolicy as AssetsPolicyWire,
+  DeleteResult as DeleteResultWire,
+  DeletionJob as AdminDeletionJobWire,
+  DeletionJobPage as AdminDeletionJobPageWire,
+  DeletionSummary as DeletionSummaryWire,
+  JobFilter as JobFilterWire,
+  MigrationFilter as MigrationFilterWire,
+  MigrationJob as MigrationJobWire,
+  MigrationPage as MigrationPageWire,
+  OffloadJob as AdminOffloadJobWire,
+  OffloadJobPage as AdminOffloadJobPageWire,
+  OffloadSummary as OffloadSummaryWire,
+  ProbeInfo as ProbeInfoWire,
+  ResolvedURL as ResolvedURLWire,
+  Reservation as ReservationWire,
+  Resource as ResourceWire,
+  ResourceOutcome as ResourceOutcomeWire,
+  ResourceReference as ResourceReferenceWire,
+  ResourceScope as ResourceScopeWire,
+  RestoreResult as RestoreResultWire,
+  SaveUserOSSRequest as SaveUserOSSRequestWire,
+  StorageProbeResult as StorageProbeResultWire,
+  TrashResult as TrashResultWire,
+  UserOSSConfig as UserOSSConfigWire,
+  UserOSSSettingsView as UserOSSSettingsViewWire,
+  UserOSSTestResult as UserOSSTestResultWire,
+  UserOSSVersionMeta as UserOSSVersionMetaWire,
+} from './generated/contracts'
 
-  // migration 00075/00076 事实列；未知事实保持空串 / 0，前端不推断。
-  MimeType: string
-  SizeBytes: number
-  Provider: string
-  Bucket: string
-  PublicURL: string
-  /** `ready` / `uploading` / `blocked`；未知事实为空串。 */
-  Status: string
-  StorageLocID: string
+export type {
+  AdminDeletionJobWire,
+  AdminDeletionJobPageWire,
+  AdminOffloadJobWire,
+  AdminOffloadJobPageWire,
+  AdminResourceFilterWire,
+  AdminResourceItemWire,
+  AdminResourcePageWire,
+  AdminResourceStatWire,
+  AdminStorageStatsWire,
+  AssetWire,
+  AssetFolderWire,
+  AssetFolderFilterWire,
+  AssetFolderPageWire,
+  AssetRepresentationWire,
+  AssetVersionWire,
+  AssetsPolicyWire,
+  DeleteResultWire,
+  DeletionSummaryWire,
+  JobFilterWire,
+  MigrationFilterWire,
+  MigrationJobWire,
+  MigrationPageWire,
+  OffloadSummaryWire,
+  ProbeInfoWire,
+  ResolvedURLWire,
+  ReservationWire,
+  ResourceWire,
+  ResourceOutcomeWire,
+  ResourceReferenceWire,
+  ResourceScopeWire,
+  RestoreResultWire,
+  SaveUserOSSRequestWire,
+  StorageProbeResultWire,
+  TrashResultWire,
+  UserOSSConfigWire,
+  UserOSSSettingsViewWire,
+  UserOSSTestResultWire,
+  UserOSSVersionMetaWire,
 }
 
-/** 上传预留（后端 `Reservation`）。 */
-export interface AssetsReservation {
-  ID: string
-  UserID: string
-  UploadKey: string
-  Size: number
-  Day: string
-  ExpiresAt: string
-  CreatedAt: string
+// ---------------------------------------------------------------------------
+// 调用方 / 目录轴 wire 投影（既有导出名保留，形状派生自生成物 wire 别名）
+// ---------------------------------------------------------------------------
+
+/** 一条资源行（生成物 `Resource`；后端 `api.Resource`）。 */
+export type AssetsResource = ResourceWire
+
+/** 上传预留（生成物 `Reservation`；后端 `api.Reservation`）。 */
+export type AssetsReservation = ReservationWire
+
+/** 一次批量生命周期调用里单个资源的分类结果（生成物 `ResourceOutcome`）。 */
+export type AssetsResourceOutcome = ResourceOutcomeWire
+
+/** 删除仲裁结果（生成物 `DeleteResult`）。 */
+export type AssetsDeleteResult = DeleteResultWire
+
+/** 引用方明细（生成物 `ResourceReference`）；取不到的字段留空，不编造。 */
+export type AdminReference = ResourceReferenceWire
+
+/** 移入回收站的分类结果（生成物 `TrashResult`）。 */
+export type AssetsTrashResult = TrashResultWire
+
+/** 还原的分类结果（生成物 `RestoreResult`）。 */
+export type AssetsRestoreResult = RestoreResultWire
+
+/**
+ * 签出的稳定读 URL（生成物 `ResolvedURL`）。
+ * `expires_at`：signed URL 为有效 RFC3339 时间串；legacy 直链兜底时为 `null`（无有效期 /
+ * 永久）。后端不再下发零值时间串；不用 `0` 哨兵表达永久。
+ */
+export type AssetsResolvedURL = ResolvedURLWire
+
+/** 目录条目（生成物 `Asset`）。 */
+export type AssetsAsset = AssetWire
+
+/** 素材版本（生成物 `AssetVersion`）。 */
+export type AssetsAssetVersion = AssetVersionWire
+
+/** 版本派生资源（生成物 `AssetRepresentation`）。 */
+export type AssetsAssetRepresentation = AssetRepresentationWire
+
+/** 目录节点（生成物 `AssetFolder`）。 */
+export type AssetsAssetFolder = AssetFolderWire
+
+/** 一页目录文件夹（生成物 `AssetFolderPage`）。 */
+export type AssetsFolderPage = AssetFolderPageWire
+
+/** 媒体探测结论（生成物 `ProbeInfo`）。 */
+export type AssetsProbeInfo = ProbeInfoWire
+
+/** 一页资源（后端 `AdminResourcePage`；调用方 `GET /assets/resources|/assets/trash` 与
+ *  管理面 `GET /assets/admin/resources` 共用同一分页形状）。 */
+export interface AssetsResourcePage {
+  items: AssetsResource[]
+  total: number
+  page: number
+  page_size: number
 }
 
-/** 分片上传会话状态（后端 `ChunkState`）。 */
+/** 资源归属作用域（生成物 `ResourceScope`；适配器按 `scope_type` / `scope_id` 编参）。 */
+export interface AssetsResourceScope {
+  Type: string
+  ID: string
+}
+
+/**
+ * 分片上传会话状态（手写 seam 镜像）。后端 `ChunkState.PartSizes` 是分片号 → 字节数的
+ * `Record<number, number>` 索引；tsdeclgen（`backend/scripts/tsdeclgen/**`）当前只支持
+ * string 键 map，不导出非字符串键映射，因此该会话状态不能进生成物合同，保留为本包手写
+ * 投影。扩口点：生成器补齐非 string 键 map 支持后，再把本 seam 切生成物；在此之前不在
+ * 生成物侧手写化或搬运字段。
+ */
 export interface AssetsChunkState {
   SessionID: string
   UserID: string
@@ -87,130 +186,13 @@ export interface AssetsChunkState {
   ExpiresAt: string
 }
 
-/** 一次批量生命周期调用里单个资源的分类结果（后端 `ResourceOutcome`）。 */
-export interface AssetsResourceOutcome {
-  ResourceID: string
-  /** `deleted` / `trashed` / `restored` / `failed` / `referenced` / `not_found`。 */
-  Outcome: string
-  /** 稳定机器可读原因：`referenced` / `not_found` / `delete_failed` / `delete_commit_failed` /
-   *  `deletion_pending` / `already_trashed` / `already_active`；普通成功为空串。 */
-  Reason: string
-}
-
-/** 删除仲裁结果（后端 `DeleteResult`）。 */
-export interface AssetsDeleteResult {
-  Deleted: string[]
-  Failed: string[]
-  Referenced: string[]
-  /** 缺失或不属于调用方的 ID（不确认存在性）。 */
-  NotFound: string[]
-  /** 按请求顺序逐 ID 分类。 */
-  Outcomes: AssetsResourceOutcome[]
-  /** 被引用资源的引用方明细（后端截断前 N 条，`ReferenceTotal` 为全量条数）。 */
-  References: AdminReference[]
-  ReferenceTotal: number
-}
-
-/** 引用方明细（后端 `ResourceReference`）；取不到的字段留空，不编造。 */
-export interface AdminReference {
-  ResourceID: string
-  Kind: string
-  ID: string
-  Title: string
-}
-
-/** 移入回收站的分类结果（后端 `TrashResult`）。 */
-export interface AssetsTrashResult {
-  Trashed: string[]
-  Failed: string[]
-  Referenced: string[]
-  NotFound: string[]
-  Outcomes: AssetsResourceOutcome[]
-}
-
-/** 还原的分类结果（后端 `RestoreResult`）。 */
-export interface AssetsRestoreResult {
-  Restored: string[]
-  Failed: string[]
-  NotFound: string[]
-  Outcomes: AssetsResourceOutcome[]
-}
-
-/** 资源归属作用域（后端 `ResourceScope`）；由调用域决定语义，assets 只校验 token 形状。 */
-export interface AssetsResourceScope {
-  Type: string
-  ID: string
-}
-
-/** 签出的稳定读 URL（后端 `ResolvedURL`）。 */
-export interface AssetsResolvedURL {
-  URL: string
-  ExpiresAt: string
-}
-
-/** 密封读描述符（后端 `access.Descriptor`），经 `?d=` 回读。 */
+/** 密封读描述符（后端 `access.Descriptor`，不在 assets api 生成物面内），经 `?d=` 回读。 */
 export interface AssetsDescriptor {
   ResourceID: string
   UserID: string
   ObjectKey: string
   Mode: string
   ExpiresAt: string
-}
-
-/** 目录条目（后端 `Asset`）。 */
-export interface AssetsAsset {
-  ID: string
-  OwnerUserID: string
-  FolderID: string
-  Name: string
-  Kind: string
-  Status: string
-  CreatedAt: string
-}
-
-/** 素材版本（后端 `AssetVersion`）。 */
-export interface AssetsAssetVersion {
-  ID: string
-  AssetID: string
-  Version: number
-  ResourceID: string
-  CreatedAt: string
-  Representations: AssetsAssetRepresentation[]
-}
-
-/** 版本派生资源（后端 `AssetRepresentation`）。 */
-export interface AssetsAssetRepresentation {
-  ID: string
-  AssetVersionID: string
-  Kind: string
-  ResourceID: string
-  CreatedAt: string
-}
-
-/** 目录节点（后端 `AssetFolder`）。 */
-export interface AssetsAssetFolder {
-  ID: string
-  OwnerUserID: string
-  ParentID: string
-  Name: string
-  CreatedAt: string
-}
-
-/** 一页资源（后端 `AdminResourcePage`；调用方 `GET /assets/resources|/assets/trash` 与
- *  管理面 `GET /assets/admin/resources` 共用同一分页形状）。 */
-export interface AssetsResourcePage {
-  items: AssetsResource[]
-  total: number
-  page: number
-  page_size: number
-}
-
-/** 一页目录文件夹（后端 `AssetFolderPage`）。 */
-export interface AssetsFolderPage {
-  items: AssetsAssetFolder[]
-  total: number
-  page: number
-  page_size: number
 }
 
 // ---------------------------------------------------------------------------
@@ -273,7 +255,7 @@ export interface AssetsFolderFilter {
 }
 
 // ---------------------------------------------------------------------------
-// 管理面 DTO（§3.3：`/assets/admin/resources` 端点；PascalCase wire）
+// 管理面 DTO（§3.3：`/assets/admin/resources` 端点）
 // ---------------------------------------------------------------------------
 
 /**
@@ -286,146 +268,60 @@ export interface AssetsFolderFilter {
  */
 export interface AdminResourceFilter extends AssetsResourceFilter {
   user_id?: string
+  /** 自由文本账号检索（wire `user_query`；后端经目录端口解析为 user_id IN (...)）。 */
+  user_query?: string
+  /** 已解析的用户 ID 清单（wire `user_ids`；一般由后端解析，前端仅透传）。 */
+  user_ids?: string[]
   /** 结构化 ownership 过滤；与直接 scope 字段冲突时抛分类化 invalid。 */
   scopes?: AssetsResourceScope[]
-  /** migration 00075 事实列过滤：供应商 / 桶 / 就绪状态；空串表示不筛选。 */
+  /** 派生事实过滤：供应商 / 桶（匹配快照派生值，未绑定回退事实列）；空串表示不筛选。 */
   provider?: string
   bucket?: string
   /** `ready` / `uploading` / `blocked`；空串表示不筛选。 */
   status?: string
 }
 
-/** 一条管理面资源行；复用后端 `Resource` 形状（见上方 `AssetsResource`）。 */
-export type AdminResource = AssetsResource
+/** 一条管理面资源行；对齐生成物 `AdminResourceItem`（带 `user_name` 投影）。 */
+export type AdminResource = AdminResourceItemWire
 
-/** `GET /assets/admin/resources` 分页响应（与调用方资源页同形状）。 */
-export type AdminResourcePage = AssetsResourcePage
+/** `GET /assets/admin/resources` 分页响应（对齐生成物 `AdminResourcePage`）。 */
+export type AdminResourcePage = AdminResourcePageWire
 
-/** 按 kind / location 聚合的一条统计（后端 `AdminResourceStat`）。 */
-export interface AdminResourceStat {
-  Key: string
-  Resources: number
-  StoredBytes: number
-}
+/** 按 kind / location 聚合的一条统计（生成物 `AdminResourceStat`）。 */
+export type AdminResourceStat = AdminResourceStatWire
 
-/** 卸载摘要（后端 `AdminStorageStats.Offload`）；无对应行时计数为 0、时间留空。 */
-export interface AdminOffloadSummary {
-  Pending: number
-  Failed: number
-  PendingBytes: number
-  OldestPending: string
-  LastErrorCode: string
-}
+/** 卸载摘要（生成物 `OffloadSummary`）；无对应行时计数为 0、时间留空。 */
+export type AdminOffloadSummary = OffloadSummaryWire
 
-/** 删除摘要（后端 `AdminStorageStats.Deletion`）。 */
-export interface AdminDeletionSummary {
-  Pending: number
-  Failed: number
-  OldestPending: string
-  LastErrorCode: string
-}
+/** 删除摘要（生成物 `DeletionSummary`）。 */
+export type AdminDeletionSummary = DeletionSummaryWire
 
-/** `GET /assets/admin/resources/stats` 响应内的存储统计（后端 `AdminStorageStats`）。 */
-export interface AdminStorageStats {
-  TotalResources: number
-  TotalStoredBytes: number
-  ByKind: AdminResourceStat[]
-  ByLocation: AdminResourceStat[]
-  /** 按存储位置推导的供应商口径（无 provider 列时为 local / remote）。 */
-  ByProvider: AdminResourceStat[]
-  ReadyResources: number
-  UploadingResources: number
-  BlockedResources: number
-  Offload: AdminOffloadSummary
-  Deletion: AdminDeletionSummary
-  /** 旧字段别名：待卸载 = 待处理 + 失败；删除失败沿用失败计数。 */
-  PendingOffload: number
-  FailedDeletion: number
-  /** ready 状态头计数（与 ReadyResources 同口径）。 */
-  ReadyCount: number
-  /** Q7 口径：资源声明字节（size_bytes，未知 0 退化为持久化字节）。 */
-  LogicalBytes: number
-  /** 实际占用后端存储的持久化字节（SUM(stored_bytes)）。 */
-  PhysicalBytes: number
-  /** 物理字节按记录位置拆分：本地 / 远端。 */
-  LocalBytes: number
-  RemoteBytes: number
-}
+/** `GET /assets/admin/resources/stats` 响应内的存储统计（生成物 `AdminStorageStats`）。 */
+export type AdminStorageStats = AdminStorageStatsWire
 
 /**
  * outbox 作业列表查询（`GET /assets/admin/offload-jobs`、`/deletion-jobs`）。
  * `status` 空串匹配全部；`page` / `page_size` 后端兜底 1 / 20。
  */
-export interface AdminJobFilter {
-  status?: string
-  page?: number
-  page_size?: number
-}
+export type AdminJobFilter = JobFilterWire
 
-/** 一条 OSS 卸载作业（后端 `OffloadJob`）。 */
-export interface AdminOffloadJob {
-  ID: string
-  ResourceID: string
-  UserID: string
-  LocalPath: string
-  Size: number
-  Status: string
-  Attempts: number
-  NextAttemptAt: string
-  LastError: string
-  LeaseOwner: string
-  LeaseExpiresAt: string
-  CreatedAt: string
-  UpdatedAt: string
-}
+/** 一条 OSS 卸载作业（生成物 `OffloadJob`）。 */
+export type AdminOffloadJob = AdminOffloadJobWire
 
-/** 一条删除作业（后端 `DeletionJob`）。 */
-export interface AdminDeletionJob {
-  ID: string
-  ResourceID: string
-  UserID: string
-  ObjectKey: string
-  Status: string
-  Attempts: number
-  NextAttemptAt: string
-  LastError: string
-  LeaseOwner: string
-  LeaseExpiresAt: string
-  CreatedAt: string
-  UpdatedAt: string
-}
+/** 一条删除作业（生成物 `DeletionJob`）。 */
+export type AdminDeletionJob = AdminDeletionJobWire
 
-/** 一页卸载作业。 */
-export interface AdminOffloadJobPage {
-  items: AdminOffloadJob[]
-  total: number
-  page: number
-  page_size: number
-}
+/** 一页卸载作业（生成物 `OffloadJobPage`）。 */
+export type AdminOffloadJobPage = AdminOffloadJobPageWire
 
-/** 一页删除作业。 */
-export interface AdminDeletionJobPage {
-  items: AdminDeletionJob[]
-  total: number
-  page: number
-  page_size: number
-}
+/** 一页删除作业（生成物 `DeletionJobPage`）。 */
+export type AdminDeletionJobPage = AdminDeletionJobPageWire
 
 /** 管理面批量删除仲裁结果；复用本人删除的 `Deleted / Failed / Referenced` 形状。 */
 export type AdminDeleteResult = AssetsDeleteResult
 
-/** `POST /assets/admin/storage/test` 连接自检结论（后端 `StorageProbeResult`）。 */
-export interface AdminStorageProbe {
-  OK: boolean
-  Message: string
-  /** RFC3339 字符串；零值时为后端时间零值。 */
-  TestedAt: string
-  Digest: string
-  Bytes: number
-  /** 机器可读结论：`ok` / `read_back_mismatch` / `credentials_invalid` / `bucket_not_found` /
-   *  `endpoint_unreachable` / `skipped`（见 `ASSETS_STORAGE_PROBE_*`）。 */
-  Reason: string
-}
+/** `POST /assets/admin/storage/test` 连接自检结论（生成物 `StorageProbeResult`）。 */
+export type AdminStorageProbe = StorageProbeResultWire
 
 /** `StorageProbeResult.Reason` 的成功值。 */
 export const ASSETS_STORAGE_PROBE_OK = 'ok'
@@ -447,75 +343,20 @@ export const ASSETS_STORAGE_PROBE_SKIPPED = 'skipped'
 export const USER_OSS_PROVIDERS = ['aliyun', 'tencent', 'qiniu', 'volcengine', 's3'] as const
 export type UserOSSProvider = (typeof USER_OSS_PROVIDERS)[number]
 
-/** 用户 OSS masked 读模型（后端 `UserOSSConfig`；secret 不回显，只报是否已配置）。 */
-export interface UserOSSConfig {
-  Provider: string
-  Enabled: boolean
-  Bucket: string
-  Endpoint: string
-  Region: string
-  PathPrefix: string
-  PublicBaseURL: string
-  CDNBaseURL: string
-  S3Preset: string
-  PathStyle: boolean
-  CredentialConfigured: boolean
-  LocationID: string
-  Version: number
-  CreatedAt: string
-}
+/** 用户 OSS masked 读模型（生成物 `UserOSSConfig`；secret 不回显，只报是否已配置）。 */
+export type UserOSSConfig = UserOSSConfigWire
 
-/** 一条历史修订记录（后端 `UserOSSVersionMeta`，非密历史）。 */
-export interface UserOSSVersionMeta {
-  Version: number
-  Provider: string
-  Enabled: boolean
-  LocationID: string
-  CreatedAt: string
-}
+/** 一条历史修订记录（生成物 `UserOSSVersionMeta`，非密历史）。 */
+export type UserOSSVersionMeta = UserOSSVersionMetaWire
 
-/** 当前生效 masked 配置 + 修订历史（后端 `UserOSSSettingsView`；从未保存时 Config 为 null）。 */
-export interface UserOSSSettingsView {
-  Config: UserOSSConfig | null
-  History: UserOSSVersionMeta[]
-}
+/** 当前生效 masked 配置 + 修订历史（生成物 `UserOSSSettingsView`；从未保存时 Config 为 null）。 */
+export type UserOSSSettingsView = UserOSSSettingsViewWire
 
-/** 保存用户 OSS 请求体（后端 `SaveUserOSSRequest`；凭证成对留空保留既有密封凭证）。 */
-export interface SaveUserOSSRequest {
-  Provider: string
-  Enabled: boolean
-  Bucket: string
-  Endpoint: string
-  Region: string
-  PathPrefix: string
-  PublicBaseURL: string
-  CDNBaseURL: string
-  S3Preset: string
-  PathStyle: boolean
-  AccessKeyID: string
-  SecretAccessKey: string
-  SessionToken: string
-}
+/** 保存用户 OSS 请求体（生成物 `SaveUserOSSRequest`；凭证成对留空保留既有密封凭证）。 */
+export type SaveUserOSSRequest = SaveUserOSSRequestWire
 
-/** 用户 OSS 连通性自检结论（后端 `UserOSSTestResult`；`Reason` 为稳定机器可读判定）。 */
-export interface UserOSSTestResult {
-  OK: boolean
-  Message: string
-  Reason: string
-  TestedAt: string
-}
-
-/** 媒体探测结论（后端 `ProbeInfo`）。 */
-export interface AssetsProbeInfo {
-  Container: string
-  VideoCodec: string
-  AudioCodec: string
-  Width: number
-  Height: number
-  DurationMillis: number
-  FastStart: boolean
-  NeedsTranscode: boolean
-}
+/** 用户 OSS 连通性自检结论（生成物 `UserOSSTestResult`；`reason` 为稳定机器可读判定）。 */
+export type UserOSSTestResult = UserOSSTestResultWire
 
 // ---------------------------------------------------------------------------
 // 请求体 DTO（外层 JSON 键为 snake_case，与后端 handler 解码标签一致）

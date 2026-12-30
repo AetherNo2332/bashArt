@@ -300,8 +300,7 @@ type agentWorkerModelView struct {
 }
 
 // agentWorkerToolView projects a live catalog spec into the profile response.
-// The toolapi.Spec has no description field, so description stays empty; the
-// name/version/schema/write/approval/cost fields match the offline export.
+// Tool instructions come from the same provider as the offline export.
 type agentWorkerToolView struct {
 	Name         string           `json:"name"`
 	Version      int              `json:"version"`
@@ -318,13 +317,14 @@ type agentWorkerToolView struct {
 // agentWorkerSkillView projects one resolved skill into the internal platform
 // profile response consumed by the Node worker.
 type agentWorkerSkillView struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Version      string   `json:"version,omitempty"`
-	VersionID    string   `json:"version_id"`
-	Files        []string `json:"files"`
-	Source       string   `json:"source"`
-	Instructions string   `json:"instructions"`
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Version   string   `json:"version,omitempty"`
+	VersionID string   `json:"version_id"`
+	Summary   string   `json:"summary,omitempty"`
+	EntryPath string   `json:"entry_path,omitempty"`
+	Files     []string `json:"files"`
+	Source    string   `json:"source"`
 }
 
 type agentWorkerProfileResponse struct {
@@ -342,6 +342,8 @@ func agentWorkerSkillScope(scopeType string) string {
 	switch scopeType {
 	case "platform":
 		return skillsapi.DefaultScopePlatform
+	case "home":
+		return skillsapi.DefaultScopeHome
 	case "canvas":
 		return skillsapi.DefaultScopeCanvas
 	case "drama", "drama_episode":
@@ -361,7 +363,7 @@ type agentWorkerProfileRequest struct {
 // admission; declared tool scopes still decide which tools each scope sees.
 func agentWorkerScopeEnabled(scopeType string) bool {
 	switch scopeType {
-	case "platform", "asset", "canvas", "drama", "drama_episode":
+	case "platform", "home", "asset", "canvas", "drama", "drama_episode":
 		return true
 	}
 	return false
@@ -374,7 +376,7 @@ func agentWorkerScopeUsable(scope agentWorkerScopeRef) bool {
 	if !agentWorkerScopeEnabled(scope.Type) {
 		return false
 	}
-	if scope.Type == "platform" {
+	if scope.Type == "platform" || scope.Type == "home" {
 		return scope.ID == "self"
 	}
 	return strings.TrimSpace(scope.ID) != ""
@@ -471,7 +473,7 @@ func agentWorkerToolViewFromSpec(spec toolapi.Spec, scopeType string) agentWorke
 	view := agentWorkerToolView{
 		Name:         string(spec.Name),
 		Version:      spec.Version,
-		Description:  "",
+		Description:  spec.Description,
 		Write:        spec.Write,
 		Approval:     spec.Approval.String(),
 		Cost:         spec.Cost,
@@ -564,7 +566,7 @@ func (h *AgentWorkerPlatform) serveAgentWorkerProfile(w http.ResponseWriter, r *
 
 	scopeEnabled := false
 	switch scope.Type {
-	case "platform":
+	case "platform", "home":
 		scopeEnabled = scope.ID == "self"
 	default:
 		scopeEnabled = agentWorkerScopeEnabled(scope.Type)
@@ -605,13 +607,14 @@ func (h *AgentWorkerPlatform) serveAgentWorkerProfile(w http.ResponseWriter, r *
 				name = id
 			}
 			skills = append(skills, agentWorkerSkillView{
-				ID:           id,
-				Name:         name,
-				Version:      strings.TrimSpace(item.VersionLabel),
-				VersionID:    strings.TrimSpace(item.VersionID),
-				Files:        agentWorkerSkillFiles(item.Files),
-				Source:       strings.TrimSpace(item.Source),
-				Instructions: item.Instructions,
+				ID:        id,
+				Name:      name,
+				Version:   strings.TrimSpace(item.VersionLabel),
+				VersionID: strings.TrimSpace(item.VersionID),
+				Summary:   strings.TrimSpace(item.Summary),
+				EntryPath: strings.TrimSpace(item.EntryPath),
+				Files:     agentWorkerSkillFiles(item.Files),
+				Source:    strings.TrimSpace(item.Source),
 			})
 		}
 	}
@@ -669,10 +672,10 @@ func (h *AgentWorkerPlatform) agentWorkerModelProjection(ctx context.Context, mo
 	if err != nil {
 		return view
 	}
-	if capability, present, err := reasoning.Parse(revision.CapabilitySpecJSON); err == nil && present {
+	if capability, present, err := reasoning.Parse(string(revision.CapabilitySpec)); err == nil && present {
 		view.Reasoning = &capability
 	}
-	if declared, present, err := window.Parse(revision.CapabilitySpecJSON); err == nil && present {
+	if declared, present, err := window.Parse(string(revision.CapabilitySpec)); err == nil && present {
 		view.ContextWindow = declared.ContextWindow
 		view.MaxOutputTokens = declared.MaxOutputTokens
 	}

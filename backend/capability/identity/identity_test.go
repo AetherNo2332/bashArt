@@ -24,6 +24,9 @@ func TestIdentity_Contract(t *testing.T) {
 			Principals: module,
 			Authorizer: module,
 			Grants:     module,
+			Directory:  module,
+			Activity:   module,
+			Overview:   module,
 		}, nil
 	})
 }

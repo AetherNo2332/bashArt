@@ -10,6 +10,7 @@
  * not make a run uncancellable). After a terminal transition, every guarded
  * write fails `lease_lost` with zero mutation.
  */
+import { titleFromText } from './sessions.js';
 import { AgentStoreError, isUniqueViolation } from './errors.js';
 import {
   assertLease,
@@ -47,6 +48,8 @@ import type {
   TerminalInput,
   TerminalResult,
   TerminalUsage,
+  TerminalUsageBreakdown,
+  TerminalUsageBucket,
   WorkerEvent,
 } from './types.js';
 import { isTerminalRunStatus } from './types.js';
@@ -122,6 +125,36 @@ function terminalUsagePayload(usage: TerminalUsage): Record<string, number> {
   return payload;
 }
 
+function terminalUsageBucketPayload(bucket: TerminalUsageBucket): Record<string, number> {
+  return {
+    steps: requireNonNegativeInt(bucket.steps, 'usageBreakdown.steps'),
+    input_tokens: requireNonNegativeInt(bucket.inputTokens, 'usageBreakdown.inputTokens'),
+    output_tokens: requireNonNegativeInt(bucket.outputTokens, 'usageBreakdown.outputTokens'),
+    ...(bucket.cachedTokens !== undefined
+      ? { cached_tokens: requireNonNegativeInt(bucket.cachedTokens, 'usageBreakdown.cachedTokens') }
+      : {}),
+    ...(bucket.cacheWriteTokens !== undefined
+      ? {
+          cache_write_tokens: requireNonNegativeInt(
+            bucket.cacheWriteTokens,
+            'usageBreakdown.cacheWriteTokens',
+          ),
+        }
+      : {}),
+    cache_countable_input_tokens: requireNonNegativeInt(
+      bucket.cacheCountableInputTokens,
+      'usageBreakdown.cacheCountableInputTokens',
+    ),
+  };
+}
+
+function terminalUsageBreakdownPayload(breakdown: TerminalUsageBreakdown): Record<string, Record<string, number>> {
+  return {
+    chat: terminalUsageBucketPayload(breakdown.chat),
+    compaction: terminalUsageBucketPayload(breakdown.compaction),
+  };
+}
+
 function buildTerminalPayload(input: TerminalInput): string {
   const payload: Record<string, unknown> = {};
   if (
@@ -138,6 +171,9 @@ function buildTerminalPayload(input: TerminalInput): string {
   if (input.finalText !== undefined && input.finalText.trim() !== '') payload['final_text'] = input.finalText;
   payload['status'] = input.status;
   if (input.usage) payload['usage'] = terminalUsagePayload(input.usage);
+  if (input.lastUsage) payload['last_usage'] = terminalUsagePayload(input.lastUsage);
+  if (input.lastChatUsage) payload['last_chat_usage'] = terminalUsagePayload(input.lastChatUsage);
+  if (input.usageBreakdown) payload['usage_breakdown'] = terminalUsageBreakdownPayload(input.usageBreakdown);
   return JSON.stringify(payload);
 }
 
@@ -995,6 +1031,14 @@ export class RunsStore {
       );
       if (updated.changes !== 1) throw new AgentStoreError('conflict', 'run terminal transition lost a race');
       await this.releaseQueueAndMessageTx(tx, ownerUserId, run, nowStr);
+      if (input.status === 'succeeded' && input.suggestedTitle && run.scopeType === 'home') {
+        // Same lease and transaction as the terminal event. A concurrent rename wins.
+        await tx.run(
+          `UPDATE agent_sessions SET title=?
+           WHERE id=? AND user_id=? AND status='active' AND deleted_at IS NULL AND title=?`,
+          [input.suggestedTitle.title, run.sessionId, ownerUserId, titleFromText(input.suggestedTitle.firstText)],
+        );
+      }
       const finalRun = await readRun(tx, ctx, ownerUserId, runId);
       return { duplicate: false, run: finalRun, releasePending: hasControlTask };
     });

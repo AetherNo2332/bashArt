@@ -746,7 +746,7 @@ func TestAssetsHTTP_ResolveDecodes(t *testing.T) {
 	resource := g.register(&g.alice, "photo.png", 12, "image")
 
 	resolved := g.resolveURL(&g.alice, resource.ID, "")
-	if resolved.URL == "" || resolved.ExpiresAt.IsZero() {
+	if resolved.URL == "" || resolved.ExpiresAt == nil {
 		t.Fatalf("resolved url = %+v", resolved)
 	}
 	parsed, err := url.Parse(resolved.URL)
@@ -770,8 +770,8 @@ func TestAssetsHTTP_ResolveDecodes(t *testing.T) {
 		descriptor.ObjectKey != "objects/"+g.alice.UserID+"/photo.png" || descriptor.Mode != "file" {
 		t.Fatalf("descriptor = %+v", descriptor)
 	}
-	if !descriptor.ExpiresAt.Equal(resolved.ExpiresAt) {
-		t.Fatalf("descriptor expiry = %s, want %s", descriptor.ExpiresAt, resolved.ExpiresAt)
+	if resolved.ExpiresAt == nil || !descriptor.ExpiresAt.Equal(*resolved.ExpiresAt) {
+		t.Fatalf("descriptor expiry = %s, want %s", descriptor.ExpiresAt, *resolved.ExpiresAt)
 	}
 
 	// The decode endpoint also accepts the same live session as a bearer token.

@@ -1,7 +1,7 @@
 import type { AdminRow, ConfigAction } from './types'
 
 /**
- * admin 配置动作的纯函数辅助：日期校验 / 业务日推导 / 下载文件名 / 动作可用性。
+ * admin 配置动作的纯函数辅助：日期校验 / 业务日推导 / 动作可用性。
  * 不含 React / IO；文案与提示由渲染层按错误码取 i18n。
  */
 
@@ -44,11 +44,6 @@ export function previousBusinessDay(nowMs: number): string {
   const date = new Date(nowMs)
   date.setDate(date.getDate() - 1)
   return formatLocalDay(date)
-}
-
-/** 对账 CSV 下载文件名：`reconciliation-<day>.csv`。 */
-export function exportReconciliationFilename(day: string): string {
-  return `reconciliation-${day.trim()}.csv`
 }
 
 /** 测试邮件收件人错误码：空 → empty；地址形状由后端校验。 */

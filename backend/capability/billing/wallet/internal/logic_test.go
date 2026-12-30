@@ -2,7 +2,7 @@ package internal
 
 import (
 	"errors"
-	"math/big"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -10,29 +10,39 @@ import (
 	"bashart/backend/capability/billing/api"
 )
 
-func bigOf(value int64) big.Int {
-	var out big.Int
-	out.SetInt64(value)
-	return out
-}
+func bigOf(value int64) int64 { return value }
 
-// TestIncomeTypes_IsTheSevenTypeAggregate is the documented income definition.
-func TestIncomeTypes_IsTheSevenTypeAggregate(t *testing.T) {
-	want := []string{
-		EntryTypeRedeem, EntryTypeAdminGrant, EntryTypeAdminAdjustment,
-		EntryTypeSignupBonus, EntryTypeCheckinBonus, EntryTypePaymentTopup,
-		EntryTypeReferralCommission,
+// TestIncomeTypes_IsTheIncomeAggregate is the documented income definition:
+// the aggregate holds exactly the declared income entry types and never leaks
+// an expense type. This pins the type set as a data fact; it does not fix a
+// hard-coded count that would force a rename when the vocabulary grows.
+func TestIncomeTypes_IsTheIncomeAggregate(t *testing.T) {
+	want := map[string]bool{
+		EntryTypeRedeem:             true,
+		EntryTypeAdminGrant:         true,
+		EntryTypeAdminAdjustment:    true,
+		EntryTypeSignupBonus:        true,
+		EntryTypeCheckinBonus:       true,
+		EntryTypePaymentTopup:       true,
+		EntryTypeReferralCommission: true,
 	}
 	got := IncomeTypes()
-	if len(got) != len(want) {
-		t.Fatalf("income types = %v", got)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("income[%d] = %q, want %q", i, got[i], want[i])
+	seen := make(map[string]bool, len(got))
+	for _, name := range got {
+		if seen[name] {
+			t.Fatalf("income type %q declared more than once", name)
 		}
-		if !IsIncome(want[i]) {
-			t.Fatalf("%q is not income", want[i])
+		seen[name] = true
+		if !want[name] {
+			t.Fatalf("unexpected income type %q", name)
+		}
+		if !IsIncome(name) {
+			t.Fatalf("%q is not classified as income", name)
+		}
+	}
+	for name := range want {
+		if !seen[name] {
+			t.Fatalf("income type %q missing from the aggregate", name)
 		}
 	}
 	for _, expense := range []string{EntryTypeOrderReserve, EntryTypeOrderSettle, EntryTypeOrderRefund, "mystery"} {
@@ -47,8 +57,8 @@ func TestResolveFilter_MapsTheThreeShapes(t *testing.T) {
 	if got := ResolveFilter(""); got != nil {
 		t.Fatalf("empty filter = %v, want nil (all types)", got)
 	}
-	if got := ResolveFilter("income"); len(got) != 7 {
-		t.Fatalf("income filter = %v", got)
+	if got := ResolveFilter("income"); !slices.Equal(got, IncomeTypes()) {
+		t.Fatalf("income filter = %v, want the income aggregate %v", got, IncomeTypes())
 	}
 	if got := ResolveFilter(" payment_topup "); len(got) != 1 || got[0] != "payment_topup" {
 		t.Fatalf("exact filter = %v", got)
@@ -81,9 +91,9 @@ func TestDeltas_IsTheBalanceVocabulary(t *testing.T) {
 			t.Errorf("%s: %v", tc.entryType, err)
 			continue
 		}
-		if available.Int64() != tc.available || reserved.Int64() != tc.reserved {
-			t.Errorf("%s: deltas = %s/%s, want %d/%d", tc.entryType,
-				available.String(), reserved.String(), tc.available, tc.reserved)
+		if available != tc.available || reserved != tc.reserved {
+			t.Errorf("%s: deltas = %d/%d, want %d/%d", tc.entryType,
+				available, reserved, tc.available, tc.reserved)
 		}
 	}
 	if _, _, err := Deltas("mystery", bigOf(1)); !errors.Is(err, api.ErrInvalidRequest) {
@@ -448,5 +458,58 @@ func TestReferencePrefixes_AreDistinct(t *testing.T) {
 	at := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	if at.IsZero() {
 		t.Fatal("clock fixture is zero")
+	}
+}
+
+// TestBonusEntryType_MapsThePrefixes pins the two marketing grant entry types and
+// rejects any other reference-key prefix: the bonus rows must never land as
+// payment_topup or referral_commission.
+func TestBonusEntryType_MapsThePrefixes(t *testing.T) {
+	cases := map[string]string{
+		"signup:u1":             EntryTypeSignupBonus,
+		"checkin:u1:2026-12-24": EntryTypeCheckinBonus,
+	}
+	for ref, want := range cases {
+		got, err := BonusEntryType(ref)
+		if err != nil {
+			t.Fatalf("BonusEntryType(%q): %v", ref, err)
+		}
+		if got != want {
+			t.Fatalf("BonusEntryType(%q) = %q, want %q", ref, got, want)
+		}
+	}
+	for _, bad := range []string{"referral:u1", "payment:u1", "signup-u1", ""} {
+		if _, err := BonusEntryType(bad); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("prefix %q accepted: %v", bad, err)
+		}
+	}
+}
+
+// TestValidateBonusCredit_ChecksFacts pins the bonus grant validation: positive
+// amount, owner, entry id and a bonus prefix reference key.
+func TestValidateBonusCredit_ChecksFacts(t *testing.T) {
+	base := api.BonusCreditRequest{
+		EntryID:            "e1",
+		UserID:             "u1",
+		ReferenceKey:       "signup:u1",
+		AmountMicrocredits: bigOf(100),
+	}
+	if err := ValidateBonusCredit(base); err != nil {
+		t.Fatalf("valid bonus rejected: %v", err)
+	}
+	missing := base
+	missing.EntryID = ""
+	if err := ValidateBonusCredit(missing); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("missing entry id accepted: %v", err)
+	}
+	zero := base
+	zero.AmountMicrocredits = 0
+	if err := ValidateBonusCredit(zero); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("zero amount accepted: %v", err)
+	}
+	unknownPrefix := base
+	unknownPrefix.ReferenceKey = "referral:u1"
+	if err := ValidateBonusCredit(unknownPrefix); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("unknown prefix accepted: %v", err)
 	}
 }

@@ -82,6 +82,8 @@ interface FakeConfig {
   sessions?: AgentSessionSummary[]
   run?: AgentRunSummary
   openRun?: AgentRunSummary
+  /** 重开浮窗时 openSession 返回的会话快照（含历史消息 / 终态 run）。 */
+  openSnapshot?: AgentSessionSnapshot
   loadSessions?: Record<string, AgentSessionSnapshot>
   /** 依次返回的 listRuns 结果（缺省为 `[run]` 或 `[]`）。 */
   listRunsResponses?: AgentRunSummary[][]
@@ -153,6 +155,7 @@ function createFakeTransport(config: FakeConfig = {}): FakeControl {
 
   const transport: AgentTransport = {
     async openSession(): Promise<AgentSessionSnapshot> {
+      if (config.openSnapshot) return config.openSnapshot
       return snapshot(config.openRun ? { run: config.openRun } : {})
     },
     async loadSession(sessionId): Promise<AgentSessionSnapshot> {
@@ -382,7 +385,7 @@ describe('AgentPanel 真实端口接线', () => {
     const page = await mountPanel(
       {
         models: [MODEL_A, MODEL_B],
-        run: runSummary(),
+        run: runSummary({ messageId: 'm-1' }),
         firstEvents: [
           { seq: 0, kind: 'snapshot', run: runSummary() },
           { seq: 1, kind: 'text_delta', runId: 'r1', text: 'Hello' },
@@ -530,7 +533,7 @@ describe('AgentPanel 真实端口接线', () => {
     const { useAgentStore } = await import('../model/store')
     const page = await mountPanel({
       models: [MODEL_A],
-      run: runSummary(),
+      run: runSummary({ messageId: 'm-1' }),
       firstEvents: [
         { seq: 0, kind: 'snapshot', run: runSummary() },
         { seq: 1, kind: 'text_delta', runId: 'r1', text: 'Working' },
@@ -571,7 +574,7 @@ describe('AgentPanel 真实端口接线', () => {
     const { useAgentStore } = await import('../model/store')
     const page = await mountPanel({
       models: [MODEL_A],
-      run: runSummary(),
+      run: runSummary({ messageId: 'm-1' }),
       firstEvents: [
         { seq: 0, kind: 'snapshot', run: runSummary() },
         { seq: 1, kind: 'text_delta', runId: 'r1', text: 'Working' },
@@ -620,7 +623,7 @@ describe('AgentPanel 真实端口接线', () => {
       await waitFor(() => useAgentStore.getState().dataLoading === false)
       expect(useAgentStore.getState().models).toEqual([])
       expect(useAgentStore.getState().modelId).toBeUndefined()
-      const modelTrigger = emptyPage.panel.querySelector('[aria-label="对话模型"]') as HTMLButtonElement | null
+      const modelTrigger = emptyPage.panel.querySelector('[aria-label="对话模型 / 推理强度"]') as HTMLButtonElement | null
       expect(modelTrigger).not.toBeNull()
       expect(modelTrigger?.disabled).toBe(true)
       expect(modelTrigger?.textContent).toContain('模型目录未就绪')
@@ -632,7 +635,7 @@ describe('AgentPanel 真实端口接线', () => {
     try {
       await waitFor(() => useAgentStore.getState().models.length === 2)
       expect(useAgentStore.getState().modelId).toBe('text-a')
-      const modelTrigger = page.panel.querySelector('[aria-label="对话模型"]') as HTMLButtonElement | null
+      const modelTrigger = page.panel.querySelector('[aria-label="对话模型 / 推理强度"]') as HTMLButtonElement | null
       expect(modelTrigger?.disabled).toBe(false)
       expect(modelTrigger?.textContent).toContain('Text A')
     } finally {
@@ -754,11 +757,12 @@ describe('AgentPanel 真实端口接线', () => {
     }
   })
 
-  test('发送回执无 run_id 时用有界 listRuns 发现调度器新建的 run 并接入 SSE', async () => {
+  test('发送回执无 run_id 时用一次性 listRuns 按 messageId 精确发现调度器新建的 run 并接入 SSE', async () => {
     const { useAgentStore } = await import('../model/store')
     const page = await mountPanel({
       models: [MODEL_A],
-      listRunsResponses: [[], [runSummary()]],
+      // 旧历史 run 排第一、新 run 的 messageId 与本轮回执 m-1 精确匹配：必须选中后者（不取 runs[0]）。
+      listRunsResponses: [[runSummary({ runId: 'r-old', status: 'completed', messageId: 'm-old' }), runSummary({ messageId: 'm-1' })]],
       firstEvents: [
         { seq: 0, kind: 'snapshot', run: runSummary() },
         { seq: 1, kind: 'text_delta', runId: 'r1', text: 'Later' },
@@ -794,7 +798,7 @@ describe('AgentPanel 真实端口接线', () => {
     const { useAgentStore } = await import('../model/store')
     const page = await mountPanel({
       models: [MODEL_A],
-      run: runSummary(),
+      run: runSummary({ messageId: 'm-1' }),
       firstEvents: [
         { seq: 0, kind: 'snapshot', run: runSummary() },
         { seq: 1, kind: 'text_delta', runId: 'r1', text: 'Partial' },
@@ -829,7 +833,7 @@ describe('AgentPanel 真实端口接线', () => {
     const { useAgentStore } = await import('../model/store')
     const page = await mountPanel({
       models: [MODEL_A],
-      run: runSummary(),
+      run: runSummary({ messageId: 'm-1' }),
       firstEvents: [],
       gate: false,
       restEvents: [
@@ -1210,6 +1214,90 @@ describe('AgentPanel 真实端口接线', () => {
       await waitFor(() => page.fake.calls.loadSession.includes('s2'))
       await waitFor(() => useAgentStore.getState().sessionId === 's2')
       expect(page.panel.textContent).toContain('from session two')
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  test('浮窗重开：恢复历史不重放旧 run，普通续聊按 messageId 选中新 run 并流式回答', async () => {
+    const { useAgentStore } = await import('../model/store')
+    const history = snapshot({
+      sessionId: 's1',
+      messages: [
+        {
+          id: 'm-old',
+          kind: 'user',
+          author: 'user',
+          text: '旧的提问',
+          reasoning: [],
+          toolCalls: [],
+          attachments: [],
+          createdAt: 1,
+        },
+        {
+          id: 'run:r-old',
+          kind: 'assistant',
+          author: 'agent',
+          text: '旧的回答',
+          reasoning: [],
+          toolCalls: [],
+          attachments: [],
+          createdAt: 1,
+          streaming: false,
+          status: 'completed',
+        },
+      ],
+    })
+    const page = await mountPanel({
+      models: [MODEL_A],
+      openSnapshot: history,
+      listRunsResponses: [
+        [
+          // 旧终态 run 排第一：不得被当成本轮挂接 / 重放。
+          runSummary({ runId: 'r-old', messageId: 'm-old', status: 'completed', latestSeq: 3 }),
+          runSummary({ runId: 'r1', messageId: 'm-1', status: 'running', latestSeq: 2 }),
+        ],
+      ],
+      firstEvents: [
+        {
+          seq: 0,
+          kind: 'snapshot',
+          run: runSummary({ runId: 'r1', messageId: 'm-1', status: 'running', latestSeq: 2 }),
+        },
+        { seq: 1, kind: 'text_delta', runId: 'r1', text: '新的回答' },
+      ],
+      restEvents: [
+        {
+          seq: 2,
+          kind: 'terminal',
+          runId: 'r1',
+          status: 'succeeded',
+          run: runSummary({ runId: 'r1', messageId: 'm-1', status: 'completed', latestSeq: 2 }),
+        },
+      ],
+    })
+    try {
+      await waitFor(
+        () => useAgentStore.getState().models.length === 1 && (page.panel.textContent ?? '').includes('旧的回答'),
+      )
+      // 重开终态历史：不自动重放旧 run。
+      expect(page.fake.calls.subscribe).toHaveLength(0)
+      await typeDraft(page.panel, '继续问')
+      await click(page.panel.querySelector('[data-agent-composer] button[aria-busy]'))
+      await waitFor(() => page.fake.calls.send.length === 1)
+      await waitFor(() => (page.panel.textContent ?? '').includes('新的回答'), 2500)
+      expect(page.fake.calls.subscribe[0]).toMatchObject({
+        sessionId: 's1',
+        options: { runId: 'r1', afterSeq: null },
+      })
+      page.fake.resolveGate()
+      await waitFor(() => useAgentStore.getState().runStatus === 'completed')
+      const state = useAgentStore.getState()
+      expect(state.messages.filter((message) => message.kind === 'user')).toHaveLength(2)
+      expect(state.messages.find((message) => message.id === 'run:r-old')?.text).toBe('旧的回答')
+      expect(state.messages.find((message) => message.id === 'run:r1')?.text).toBe('新的回答')
+      expect(state.messages.filter((message) => message.id === 'run:r-old')).toHaveLength(1)
+      expect(page.panel.textContent ?? '').toContain('旧的回答')
     } finally {
       await page.cleanup()
     }

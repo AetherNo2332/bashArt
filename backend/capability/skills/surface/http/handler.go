@@ -242,7 +242,13 @@ func (h *Handler) userInstallZip(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	collection := r.FormValue("collection")
+	if len(r.Form["collection"]) > 1 || (collection != "" && collection != "true" && collection != "false") {
+		httpx.WriteError(w, http.StatusBadRequest, "skills.invalid", "collection must be true or false")
+		return
+	}
 	detail, err := h.catalog.InstallSkillZip(r.Context(), principal, api.InstallSkillZipInput{
+		Collection: collection == "true",
 		Archive:    archive,
 		Filename:   filename,
 		Name:       strings.TrimSpace(r.FormValue("name")),

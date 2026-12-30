@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/storagequota/api"
+	"bashart/backend/capability/storagequota/grant"
 	"bashart/backend/capability/storagequota/policy"
 	"bashart/backend/capability/storagequota/quota"
 	"bashart/backend/foundation/id"
@@ -23,6 +24,7 @@ type Module struct {
 	quota  *quota.T
 	store  api.Store
 	policy *policy.T
+	grant  *grant.T
 	now    func() time.Time
 	newID  func() (string, error)
 }
@@ -33,7 +35,7 @@ var (
 	_ api.GrantReader       = (*Module)(nil)
 	_ api.GrantAdmin        = (*Module)(nil)
 	_ api.ReservationBooker = (*Module)(nil)
-	_ api.PolicyAdmin       = (*Module)(nil)
+	_ api.StorageQuotaPolicyAdmin = (*Module)(nil)
 )
 
 // New validates the dependency statement and freezes the module.
@@ -48,6 +50,10 @@ func New(deps api.Deps) (*Module, error) {
 		Store:        deps.Policy,
 		PlanResolver: deps.PlanResolver,
 	})
+	if err != nil {
+		return nil, err
+	}
+	gt, err := grant.New(grant.Deps{})
 	if err != nil {
 		return nil, err
 	}
@@ -77,6 +83,7 @@ func New(deps api.Deps) (*Module, error) {
 		quota:  q,
 		store:  deps.Store,
 		policy: pf,
+		grant:  gt,
 		now:    deps.Now,
 		newID:  newID,
 	}, nil
@@ -88,7 +95,7 @@ func (m *Module) Status(ctx context.Context, userID string) (api.QuotaStatus, er
 }
 
 // ListMyGrants reads the caller's own ledger.
-func (m *Module) ListMyGrants(ctx context.Context, userID string) ([]api.Grant, error) {
+func (m *Module) ListMyGrants(ctx context.Context, userID string) ([]api.StorageGrant, error) {
 	if userID == "" {
 		return nil, api.ErrInvalidInput
 	}
@@ -112,36 +119,43 @@ func (m *Module) StorageOverview(ctx context.Context, userID string) (api.AdminS
 	if err != nil {
 		return api.AdminStorageOverview{}, err
 	}
+	purchasedBytes, nextExpiresAt := m.grant.Summary(grants, m.now())
 	return api.AdminStorageOverview{
 		UserID:         userID,
 		UsedBytes:      status.UsedBytes,
 		ReservedBytes:  status.ReservedBytes,
 		EffectiveBytes: status.EffectiveBytes,
 		BaseBytes:      status.BaseBytes,
+		OverLimit:      status.OverLimit,
+		OverLimitSince: status.OverLimitSince,
+		GraceExpired:   status.GraceExpired,
+		ReadOnly:       status.ReadOnly,
+		PurchasedBytes: purchasedBytes,
+		NextExpiresAt:  nextExpiresAt,
 		Grants:         grants,
 	}, nil
 }
 
 // IssueGrant writes one ledger row.
-func (m *Module) IssueGrant(ctx context.Context, req api.IssueGrantRequest) (api.Grant, error) {
+func (m *Module) IssueGrant(ctx context.Context, req api.IssueGrantRequest) (api.StorageGrant, error) {
 	if req.UserID == "" {
-		return api.Grant{}, api.ErrInvalidInput
+		return api.StorageGrant{}, api.ErrInvalidInput
 	}
 	if req.Bytes <= 0 {
-		return api.Grant{}, api.ErrInvalidInput
+		return api.StorageGrant{}, api.ErrInvalidInput
 	}
 	if req.DurationDays < 0 || req.DurationDays > api.MaxGrantDays {
-		return api.Grant{}, api.ErrInvalidInput
+		return api.StorageGrant{}, api.ErrInvalidInput
 	}
 	source := req.Source
 	if source == "" {
 		source = api.GrantSourceAdmin
 	}
 	if source != api.GrantSourceAdmin && source != api.GrantSourcePayment {
-		return api.Grant{}, api.ErrInvalidInput
+		return api.StorageGrant{}, api.ErrInvalidInput
 	}
 	if source == api.GrantSourcePayment && req.PaymentOrderID == "" {
-		return api.Grant{}, api.ErrInvalidInput
+		return api.StorageGrant{}, api.ErrInvalidInput
 	}
 
 	now := m.now()
@@ -156,9 +170,9 @@ func (m *Module) IssueGrant(ctx context.Context, req api.IssueGrantRequest) (api
 
 	id, err := m.newID()
 	if err != nil {
-		return api.Grant{}, api.ErrStoreUnavailable
+		return api.StorageGrant{}, api.ErrStoreUnavailable
 	}
-	grant := api.Grant{
+	grant := api.StorageGrant{
 		ID:             id,
 		UserID:         req.UserID,
 		Source:         source,
@@ -175,7 +189,7 @@ func (m *Module) IssueGrant(ctx context.Context, req api.IssueGrantRequest) (api
 		CreatedAt:      now,
 	}
 	if err := m.store.InsertGrant(ctx, grant); err != nil {
-		return api.Grant{}, err
+		return api.StorageGrant{}, err
 	}
 	return grant, nil
 }
@@ -203,7 +217,7 @@ func (m *Module) RevokeGrantByReference(ctx context.Context, referenceKey, revok
 }
 
 // ReserveUpload records one admission promise before bytes move.
-func (m *Module) ReserveUpload(ctx context.Context, req api.ReserveRequest) (api.Reservation, error) {
+func (m *Module) ReserveUpload(ctx context.Context, req api.UploadReserveRequest) (api.Reservation, error) {
 	return m.quota.ReserveUpload(ctx, req)
 }
 

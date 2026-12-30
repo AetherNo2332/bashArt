@@ -2,14 +2,25 @@ import { describe, expect, test } from 'bun:test'
 import { normalizeRunStatus } from './run-status'
 import {
   applyRunEvent,
+  createRunEventLedger,
   finalizeRunMessages,
+  isRunEventConsumed,
   mapToolResultStatus,
+  markRunEventConsumed,
   runAssistantMessageId,
   type RunEventContext,
 } from './run-stream'
-import type { AgentEvent, AgentMessage, AgentRunSummary } from './types'
+import type { AgentApprovalSnapshot, AgentEvent, AgentMessage, AgentRunSummary } from './types'
 
 const NOW = 1_700_000_000_000
+
+const APPROVAL: AgentApprovalSnapshot = {
+  approvalId: 'ap-1',
+  title: 'canvas.write',
+  objects: [{ opId: 'op-1', label: 'write node', decision: 'pending' }],
+  reason: 'needs approval',
+  decided: false,
+}
 
 function runSummary(overrides: Partial<AgentRunSummary> = {}): AgentRunSummary {
   return {
@@ -232,8 +243,150 @@ describe('applyRunEvent', () => {
 
   test('finalizeRunMessages 只调整已有助手消息的流态，不凭空创建消息', () => {
     const started = reduce([], { seq: 1, kind: 'text_delta', runId: 'r1', text: 'hello' })
-    const stopped = finalizeRunMessages(started.messages, 'r1', 'cancelled')
-    expect(stopped[0]).toMatchObject({ streaming: false, status: 'cancelled', text: 'hello' })
+    const stopped = finalizeRunMessages(started.messages, 'r1', 'cancelled', NOW + 4_000)
+    expect(stopped[0]).toMatchObject({
+      streaming: false,
+      status: 'cancelled',
+      text: 'hello',
+      startedAt: NOW,
+      completedAt: NOW + 4_000,
+    })
     expect(finalizeRunMessages([], 'missing', 'cancelled')).toEqual([])
+  })
+
+  test('snapshot 写入 startedAt，后续增量不覆盖；terminal 定格 completedAt', () => {
+    const snapshot = reduce([], {
+      seq: 0,
+      kind: 'snapshot',
+      run: runSummary({ startedAt: NOW - 3_000 }),
+    })
+    const delta = reduce(
+      snapshot.messages,
+      { seq: 1, kind: 'text_delta', runId: 'r1', text: 'Hi' },
+      { now: NOW + 2_000 },
+    )
+    expect(delta.messages[0]?.startedAt).toBe(NOW - 3_000)
+
+    const done = reduce(
+      delta.messages,
+      {
+        seq: 2,
+        kind: 'terminal',
+        runId: 'r1',
+        status: 'succeeded',
+        run: runSummary({ status: 'completed', startedAt: NOW - 3_000, completedAt: NOW + 17_000 }),
+      },
+      { now: NOW + 19_000 },
+    )
+    expect(done.messages[0]?.startedAt).toBe(NOW - 3_000)
+    expect(done.messages[0]?.completedAt).toBe(NOW + 17_000)
+  })
+})
+
+describe('原始事件级判重账本', () => {
+  test('同一 seq 的 approval + status 都要生效；重复的同 (seq, kind) 跳过；重复文本照常追加', () => {
+    const ledger = createRunEventLedger('r1')
+    let messages: AgentMessage[] = []
+    const snapshot: AgentEvent = { seq: 0, kind: 'snapshot', run: runSummary() }
+    expect(isRunEventConsumed(ledger, 'r1', snapshot)).toBe(false)
+    let res = reduce(messages, snapshot)
+    markRunEventConsumed(ledger, 'r1', snapshot)
+    messages = res.messages
+
+    // 适配器把一帧拆成 approval + status 两个同 seq 域事件：两个都要消费。
+    const approvalEvent: AgentEvent = { seq: 1, kind: 'approval', runId: 'r1', approval: APPROVAL }
+    const statusEvent: AgentEvent = { seq: 1, kind: 'status', runId: 'r1', status: 'pending_approval' }
+    expect(isRunEventConsumed(ledger, 'r1', approvalEvent)).toBe(false)
+    expect(isRunEventConsumed(ledger, 'r1', statusEvent)).toBe(false)
+    res = reduce(messages, approvalEvent, { runStatus: null })
+    markRunEventConsumed(ledger, 'r1', approvalEvent)
+    messages = res.messages
+    expect(res.approval).toEqual(APPROVAL)
+    res = reduce(messages, statusEvent, { runStatus: null })
+    markRunEventConsumed(ledger, 'r1', statusEvent)
+    messages = res.messages
+    expect(res.runStatus).toBe('waiting_approval')
+    expect(res.needsApprovalRefresh).toBe(true)
+
+    // 同 (seq, kind) 的重复投递才是重放：跳过；但同一帧的另一个 kind 已经生效。
+    expect(isRunEventConsumed(ledger, 'r1', approvalEvent)).toBe(true)
+    expect(isRunEventConsumed(ledger, 'r1', statusEvent)).toBe(true)
+
+    // 文本永不去重：新 seq 上相同的正文逐次追加。
+    const first: AgentEvent = { seq: 2, kind: 'text_delta', runId: 'r1', text: '哈' }
+    const second: AgentEvent = { seq: 3, kind: 'text_delta', runId: 'r1', text: '哈' }
+    expect(isRunEventConsumed(ledger, 'r1', first)).toBe(false)
+    res = reduce(messages, first, { runStatus: 'waiting_approval' })
+    markRunEventConsumed(ledger, 'r1', first)
+    messages = res.messages
+    expect(isRunEventConsumed(ledger, 'r1', second)).toBe(false)
+    res = reduce(messages, second, { runStatus: 'waiting_approval' })
+    markRunEventConsumed(ledger, 'r1', second)
+    expect(res.messages[0]?.text).toBe('哈哈')
+  })
+
+  test('snapshot 沿用恢复游标 seq（不是存储事件序号）：与已消费事件同 seq 仍应用，且不重复追加文本', () => {
+    const ledger = createRunEventLedger('r1')
+    let messages: AgentMessage[] = []
+    const snapshot: AgentEvent = { seq: 0, kind: 'snapshot', run: runSummary() }
+    let res = reduce(messages, snapshot)
+    markRunEventConsumed(ledger, 'r1', snapshot)
+    messages = res.messages
+    for (const event of [
+      { seq: 1, kind: 'text_delta', runId: 'r1', text: '先看工具' },
+      { seq: 2, kind: 'tool_call', runId: 'r1', callId: 'call-1', name: 'canvas.read' },
+      { seq: 3, kind: 'tool_result', runId: 'r1', callId: 'call-1', name: 'canvas.read', status: 'ok' },
+    ] as AgentEvent[]) {
+      res = reduce(messages, event, { afterTool: event.kind === 'tool_result' })
+      markRunEventConsumed(ledger, 'r1', event)
+      messages = res.messages
+    }
+    expect(ledger.seq).toBe(3)
+    // 重连：afterSeq = 3，服务端首帧 snapshot 的 seq 也是 3（不是存储 event seq）。
+    const cursorSnapshot: AgentEvent = {
+      seq: 3,
+      kind: 'snapshot',
+      run: runSummary({ status: 'waiting_approval', approval: APPROVAL }),
+    }
+    expect(isRunEventConsumed(ledger, 'r1', cursorSnapshot)).toBe(false)
+    const snapRes = reduce(messages, cursorSnapshot, { afterTool: true, runStatus: 'running' })
+    expect(snapRes.runStatus).toBe('waiting_approval')
+    expect(snapRes.messages.find((message) => message.id === runAssistantMessageId('r1'))?.text).toBe('先看工具')
+    // 工具后的分隔状态经 snapshot 刷新仍保留。
+    expect(snapRes.afterTool).toBe(true)
+    markRunEventConsumed(ledger, 'r1', cursorSnapshot)
+    messages = snapRes.messages
+    // snapshot 是连接态刷新：再次重连收到同 seq snapshot 仍要应用，不能被账本吞掉。
+    expect(isRunEventConsumed(ledger, 'r1', cursorSnapshot)).toBe(false)
+
+    const nextText: AgentEvent = { seq: 4, kind: 'text_delta', runId: 'r1', text: '继续' }
+    expect(isRunEventConsumed(ledger, 'r1', nextText)).toBe(false)
+    const next = reduce(messages, nextText, { afterTool: snapRes.afterTool, runStatus: snapRes.runStatus })
+    expect(next.messages.find((message) => message.id === runAssistantMessageId('r1'))?.text).toBe('先看工具\n\n继续')
+    // 已消费的存储事件重放仍被识别（例如重连重叠投递了 seq 3 的 tool_result）。
+    expect(
+      isRunEventConsumed(ledger, 'r1', {
+        seq: 3,
+        kind: 'tool_result',
+        runId: 'r1',
+        callId: 'call-1',
+        name: 'canvas.read',
+        status: 'ok',
+      }),
+    ).toBe(true)
+  })
+
+  test('账本按 run 隔离：切到新 run 清空已消费集合，旧 run 的 seen 不影响新 run', () => {
+    const ledger = createRunEventLedger('r1')
+    const oldEvent: AgentEvent = { seq: 1, kind: 'text_delta', runId: 'r1', text: 'old' }
+    markRunEventConsumed(ledger, 'r1', oldEvent)
+    expect(isRunEventConsumed(ledger, 'r1', oldEvent)).toBe(true)
+    expect(isRunEventConsumed(ledger, 'r2', oldEvent)).toBe(false)
+    markRunEventConsumed(ledger, 'r2', { seq: 1, kind: 'text_delta', runId: 'r2', text: 'new' })
+    expect(ledger.runId).toBe('r2')
+    expect(ledger.seq).toBe(1)
+    // r1 已消费的集合被清空，之后不会再拿旧 run 的账本判断。
+    expect(isRunEventConsumed(ledger, 'r1', oldEvent)).toBe(false)
+    expect(isRunEventConsumed(ledger, 'r2', { seq: 1, kind: 'text_delta', runId: 'r2', text: 'new' })).toBe(true)
   })
 })

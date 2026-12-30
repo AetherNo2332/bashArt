@@ -1,5 +1,5 @@
 import { unavailableAxes, type TasksPorts } from '../model/ports'
-import { TASK_PAGE_SIZE, emptySyncState } from '../model/types'
+import { TASK_LOG_PAGE_SIZE, TASK_PAGE_SIZE, emptySyncState } from '../model/types'
 
 /** 端口未接入错误：页面据此渲染 disabled 占位与缺口文案，不造本地假成功链路。 */
 export class UnavailablePortError extends Error {
@@ -37,7 +37,8 @@ export function createUnavailableTasksPorts(accountScope = 'unauthenticated'): T
           hasNext: false,
         }),
       get: (taskId: string) => rejectUnavailable(`catalog.get:${taskId}`),
-      logs: () => Promise.resolve([]),
+      logs: () =>
+        Promise.resolve({ items: [], total: 0, page: 1, pageSize: TASK_LOG_PAGE_SIZE, hasNext: false }),
     },
     actions: {
       retry: (taskId: string) => rejectUnavailable(`actions.retryGate:${taskId}`),
@@ -45,6 +46,9 @@ export function createUnavailableTasksPorts(accountScope = 'unauthenticated'): T
       recoverMedia: (taskId: string) => rejectUnavailable(`actions.recoverMedia:${taskId}`),
       queryProvider: (taskId: string) => rejectUnavailable(`actions.queryProvider:${taskId}`),
       exportDiagnostics: () => Promise.resolve(null),
+    },
+    access: {
+      resolve: (resourceId: string) => rejectUnavailable(`access.resolve:${resourceId}`),
     },
     sync: {
       getSync: () => Promise.resolve(emptySyncState()),

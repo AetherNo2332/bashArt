@@ -267,10 +267,7 @@ func TestRun_PersistedStorageSystemIsAdoptedWithoutEnvConflict(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal persisted config: %v", err)
 	}
-	db, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
+	db := openSQLiteForTest(t, dsn)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err = db.Exec(`INSERT INTO system_settings (key, value_json, updated_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
 		"storage.system", string(body), "test", now, now)
@@ -489,20 +486,22 @@ func TestRun_RejectsStableKeyProblemsBeforeWiring(t *testing.T) {
 // preset/path-style facts onto the infra StorageConfig; the mapper itself adds
 // no storage rule.
 func TestPlatformSnapshotToStorageConfigCarriesDelivery(t *testing.T) {
-	snap := assembly.PlatformStorageSnapshot{
-		Driver:            "s3",
-		Bucket:            "assets",
-		Endpoint:          "https://s3.example.com",
-		Region:            "eu-west-1",
-		PathPrefix:        "assets",
-		CDNBaseURL:        "https://cdn.example.com",
-		CDNAuthMode:       "public",
-		RequireCDN:        true,
-		AllowPrivateProxy: true,
-		AccessKeyID:       "ak",
-		AccessKeySecret:   "sk",
-		S3Preset:          "r2",
-		PathStyle:         true,
+	snap := assembly.PlatformStorageRuntime{
+		PlatformStorageConfig: assembly.PlatformStorageConfig{
+			Driver:            "s3",
+			Bucket:            "assets",
+			Endpoint:          "https://s3.example.com",
+			Region:            "eu-west-1",
+			PathPrefix:        "assets",
+			CDNBaseURL:        "https://cdn.example.com",
+			CDNAuthMode:       "public",
+			RequireCDN:        true,
+			AllowPrivateProxy: true,
+			AccessKeyID:       "ak",
+			S3Preset:          "r2",
+			PathStyle:         true,
+		},
+		AccessKeySecretPlain: "sk",
 	}
 	cfg := platformSnapshotToStorageConfig(snap, assembly.StorageTuning{})
 

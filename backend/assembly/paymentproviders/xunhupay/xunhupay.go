@@ -332,6 +332,14 @@ func (g *gateway) Query(ctx context.Context, order api.PaymentOrder) (api.Paymen
 	return result, nil
 }
 
+// Close: XunHuPay exposes no cancel endpoint; the old adapter only re-queried
+// and marked the order locally, which this adapter does not fabricate. The
+// operation is reported unsupported so the capability proceeds with the local
+// close.
+func (g *gateway) Close(context.Context, api.PaymentOrder) error {
+	return common.UnsupportedOperation("xunhupay-aggregate has no cancel endpoint")
+}
+
 // Settlements fails closed: XunHuPay has no trade bill download endpoint.
 func (g *gateway) Settlements(context.Context, string) ([]api.PaymentOrder, error) {
 	return nil, common.Unsupported("xunhupay-aggregate has no trade bill endpoint")

@@ -38,11 +38,10 @@ const {
   TaskPortError,
   UnavailablePortError,
   emptyFilters,
-  wiredTaskAxes,
 } = await import('@/features/tasks')
 const { createTasksCapabilityPorts } = await import('./tasks-capability-ports')
 
-type TaskMethod = 'listTasks' | 'snapshot' | 'logs' | 'queryProvider' | 'cancel' | 'retry'
+type TaskMethod = 'listTasks' | 'snapshot' | 'logs' | 'queryProvider' | 'cancel' | 'retry' | 'rescueMedia'
 
 interface RecordedCalls {
   calls: Array<{ method: TaskMethod; args: unknown[] }>
@@ -99,6 +98,11 @@ function makeFakeCapability(overrides: Partial<TaskCapability> = {}): RecordedCa
       calls.push({ method: 'retry', args: [taskId, signal] })
       if (overrides.retry) return overrides.retry(taskId, signal)
       throw new Error('retry override missing')
+    },
+    async rescueMedia(taskId, signal) {
+      calls.push({ method: 'rescueMedia', args: [taskId, signal] })
+      if (overrides.rescueMedia) return overrides.rescueMedia(taskId, signal)
+      throw new Error('rescueMedia override missing')
     },
   }
   return { calls, capability }
@@ -247,7 +251,7 @@ describe('tasks-capability-ports：列表映射 / 状态映射 / 分页', () => 
       canvasId: 'canvas-1',
       kind: 'image',
       modelId: 'lm-1',
-      keyword: 'ignored server-side',
+      keyword: '  search term  ',
     }
     const page = await ports.catalog.list(filters, { page: 2, pageSize: 20 }, signal)
 
@@ -259,8 +263,9 @@ describe('tasks-capability-ports：列表映射 / 状态映射 / 分页', () => 
       canvas_id: 'canvas-1',
       logical_model_id: 'lm-1',
       type: 'canvas_image',
-      // 域 cancelled 入参 → 后端 wire canceled；keyword 不发送（后端无此参数）。
+      // 域 cancelled 入参 → 后端 wire canceled；keyword trim 后透传服务端检索。
       status: 'canceled',
+      keyword: 'search term',
     })
     expect(fake.calls[0]?.args[1]).toBe(signal)
 
@@ -789,16 +794,22 @@ describe('tasks-capability-ports：公共模型 / 画布目录与降级轴', () 
     })
   })
 
-  test('新 adapter 覆盖 fallback：日志与只读上游事实已接通，无端点的恢复媒体 / 导出诊断 / 同步仍诚实降级', async () => {
+  test('新 adapter 覆盖 fallback：日志 / 上游事实 / 重存已接通，导出诊断 / 同步仍诚实降级；未注入 assets 时 access 轴拒绝', async () => {
     const fetchImpl = (async () => jsonResponse([])) as unknown as FetchLike
-    const fake = makeFakeCapability()
+    const fake = makeFakeCapability({
+      rescueMedia: async () => ({
+        task_id: 'task-1',
+        status: 'recovered',
+        replayed: false,
+        resource: { id: 'res-1', kind: 'image', role: 'output', name: 'out.png' },
+      }),
+    })
     const ports = createTasksCapabilityPorts(fake.capability, {
       accountScope: 'user-1',
       baseUrl: '/api',
       fetchImpl,
     })
     expect(ports.available).toBe(true)
-    expect(ports.availability).toEqual(wiredTaskAxes())
     expect(ports.availability).toMatchObject({
       list: true,
       detail: true,
@@ -807,16 +818,32 @@ describe('tasks-capability-ports：公共模型 / 画布目录与降级轴', () 
       models: true,
       canvases: true,
       logs: true,
-      recoverMedia: false,
+      recoverMedia: true,
       queryProvider: true,
       exportDiagnostics: false,
       sync: false,
+      assetsAccess: false,
     })
 
-    // 日志轴：真实调用能力包 logs（第一页 100 条），空页映射为空数组。
-    await expect(ports.catalog.logs('task-1')).resolves.toEqual([])
+    // 日志轴：真实调用能力包 logs（第一页 100 条），空页映射为空日志页。
+    await expect(ports.catalog.logs('task-1')).resolves.toEqual({
+      items: [],
+      total: 0,
+      page: 1,
+      pageSize: 50,
+      hasNext: false,
+    })
     const logsCall = fake.calls.find((call) => call.method === 'logs')
     expect(logsCall?.args.slice(0, 2)).toEqual(['task-1', { page: 1, page_size: 100 }])
+
+    // 分页参数透传：第二页按请求页读取，适配器不硬编码页码。
+    await ports.catalog.logs('task-1', { page: 2, pageSize: 100 })
+    const logsCallPage2 = fake.calls.find(
+      (call) =>
+        call.method === 'logs' &&
+        (call.args[1] as { page?: number } | undefined)?.page === 2,
+    )
+    expect(logsCallPage2?.args.slice(0, 2)).toEqual(['task-1', { page: 2, page_size: 100 }])
 
     // 上游事实轴：只读本地快照 DTO，映射为真实非空键值；Go 零值时间与空字段不进入展示。
     await expect(ports.actions.queryProvider('task-1')).resolves.toEqual({
@@ -832,8 +859,18 @@ describe('tasks-capability-ports：公共模型 / 画布目录与降级轴', () 
     })
     expect(fake.calls.filter((call) => call.method === 'queryProvider')).toHaveLength(1)
 
+    // 重存轴：真实调用能力包 rescueMedia，回执映射为域结果（不伪造完整 TaskItem）。
+    await expect(ports.actions.recoverMedia('task-1')).resolves.toEqual({
+      taskId: 'task-1',
+      status: 'recovered',
+      replayed: false,
+      resource: { id: 'res-1', kind: 'image', role: 'output', name: 'out.png' },
+    })
+
+    // 未注入 assets 访问能力：access.resolve 沿用 fallback 诚实拒绝，不伪造直链。
+    await expect(ports.access.resolve('res-1', 'file')).rejects.toBeInstanceOf(UnavailablePortError)
+
     // 仍无端点的动作：拒绝 / 空结果，绝不伪造成功。
-    await expect(ports.actions.recoverMedia('task-1')).rejects.toBeInstanceOf(UnavailablePortError)
     await expect(ports.actions.exportDiagnostics('task-1')).resolves.toBeNull()
     await expect(ports.sync.getSync('task-1')).resolves.toEqual({
       mode: null,
@@ -843,8 +880,37 @@ describe('tasks-capability-ports：公共模型 / 画布目录与降级轴', () 
     await expect(ports.sync.setSync('task-1', 'project')).rejects.toBeInstanceOf(
       UnavailablePortError,
     )
-    // 只有日志 / 上游事实两个真实轴调用过能力包；缺口动作没有调用能力包。
-    expect(fake.calls.map((call) => call.method)).toEqual(['logs', 'queryProvider'])
+    // 只有日志 / 上游事实 / 重存三个真实轴调用过能力包；缺口动作没有调用能力包。
+    expect(fake.calls.map((call) => call.method)).toEqual(['logs', 'logs', 'queryProvider', 'rescueMedia'])
+  })
+
+  test('access.resolve：注入 assets 能力后按资源 ID + 模式签出，时间串映射为 epoch / null', async () => {
+    const fetched: Array<{ id: string; mode: string }> = []
+    const fake = makeFakeCapability()
+    const ports = createTasksCapabilityPorts(fake.capability, {
+      accountScope: 'user-1',
+      baseUrl: '/api',
+      fetchImpl: (async () => jsonResponse([])) as unknown as FetchLike,
+      assets: {
+        resolve: async (resourceId, mode) => {
+          fetched.push({ id: resourceId, mode })
+          return { url: 'https://files.example/out.png', expires_at: '2026-12-28T01:00:00Z' }
+        },
+      },
+    })
+    expect(ports.availability.assetsAccess).toBe(true)
+    await expect(ports.access.resolve('res-1', 'file')).resolves.toEqual({
+      url: 'https://files.example/out.png',
+      expiresAt: Date.parse('2026-12-28T01:00:00Z'),
+    })
+    await expect(ports.access.resolve('res-2', 'playback')).resolves.toEqual({
+      url: 'https://files.example/out.png',
+      expiresAt: Date.parse('2026-12-28T01:00:00Z'),
+    })
+    expect(fetched).toEqual([
+      { id: 'res-1', mode: 'file' },
+      { id: 'res-2', mode: 'playback' },
+    ])
   })
 })
 
@@ -995,11 +1061,17 @@ describe('tasks-capability-ports：真实 task adapter 贯通', () => {
     })
 
     const logs = await ports.catalog.logs('task-1')
-    expect(logs).toEqual([
-      { at: Date.parse('2026-01-05T00:03:00.000Z'), level: 'error', message: 'provider timeout' },
-      { at: Date.parse('2026-01-05T00:02:00.000Z'), level: 'warn', message: 'retrying provider poll' },
-      { at: Date.parse('2026-01-05T00:01:00.000Z'), level: 'info', message: 'queued' },
-    ])
+    expect(logs).toEqual({
+      items: [
+        { at: Date.parse('2026-01-05T00:03:00.000Z'), level: 'error', message: 'provider timeout' },
+        { at: Date.parse('2026-01-05T00:02:00.000Z'), level: 'warn', message: 'retrying provider poll' },
+        { at: Date.parse('2026-01-05T00:01:00.000Z'), level: 'info', message: 'queued' },
+      ],
+      total: 4,
+      page: 1,
+      pageSize: 100,
+      hasNext: true,
+    })
     expect(seen[0]?.method).toBe('GET')
     expect(seen[0]?.url).toBe('/api/tasks/task-1/logs?page=1&page_size=100')
 

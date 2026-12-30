@@ -14,7 +14,7 @@ import (
 
 // DefaultPolicy returns the built-in fail-safe policy used when no policy row
 // is configured, the load fails, or a leaf is absent or out of range. The
-// values mirror the legacy runtime_policy task-group defaults: worker
+// values mirror the legacy task-group policy defaults: worker
 // concurrency 8, active task limit 5, image/text/audio 8 minutes, video 60
 // minutes and default 10 minutes.
 func DefaultPolicy() api.TaskPolicy {

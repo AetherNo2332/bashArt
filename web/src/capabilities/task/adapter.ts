@@ -25,6 +25,7 @@ import type {
   TaskListPageDTO,
   TaskListQueryDTO,
   TaskProviderQueryDTO,
+  TaskRescueResultDTO,
   TaskRetryAuthorizationDTO,
   TaskSnapshotDTO,
 } from './contracts'
@@ -36,6 +37,7 @@ import {
   type TaskPolicyWire,
 } from './policy'
 import type {
+  RescueMediaPort,
   TaskAdminReadPort,
   TaskCancelPort,
   TaskListReadPort,
@@ -59,6 +61,7 @@ export interface TaskAdapter
     TaskProviderQueryPort,
     TaskCancelPort,
     TaskRetryGatePort,
+    RescueMediaPort,
     TaskPolicyAdminPort {}
 
 function isTaskError(value: unknown): value is TaskError {
@@ -90,8 +93,18 @@ function classify(code: string, status: number, message: string): TaskError {
     case 'task.charge_limit_exceeded':
     case 'task.retry_cap_unavailable':
     case 'task.media_recovery_refunded':
+    case 'task.recovery_state_conflict':
+    case 'task.recovery_idempotency_conflict':
     case 'task.revision_conflict':
       kind = 'conflict'
+      break
+    case 'task.insufficient_credits':
+      kind = 'forbidden'
+      break
+    case 'task.recovery_unavailable':
+    case 'task.billing_unavailable':
+    case 'task.unavailable':
+      kind = 'unavailable'
       break
     case 'task.invalid':
     case 'task.invalid_policy':
@@ -103,10 +116,6 @@ function classify(code: string, status: number, message: string): TaskError {
       break
     case 'task.method':
       kind = 'method'
-      break
-    case 'task.billing_unavailable':
-    case 'task.unavailable':
-      kind = 'unavailable'
       break
     case 'task.internal':
       kind = 'unknown'
@@ -194,6 +203,7 @@ function listQueryString(query: TaskListQueryDTO): string {
   appendText('capability', query.capability)
   appendText('logical_model_id', query.logical_model_id)
   appendText('model', query.model)
+  appendText('keyword', query.keyword)
   if (query.page !== undefined) qs.set('page', String(query.page))
   if (query.page_size !== undefined) qs.set('page_size', String(query.page_size))
   const suffix = qs.toString()
@@ -294,6 +304,12 @@ export function createTaskAdapter(deps: TaskAdapterDeps): TaskAdapter {
     retry(taskId, signal) {
       // 重试门禁无 body：上限从任务耐久授权额推导，调用方不能通过请求抬高上限。
       return run(() => send<TaskRetryAuthorizationDTO>('POST', taskPath(taskId, '/retry'), undefined, signal))
+    },
+    rescueMedia(taskId, signal) {
+      // 主人端重存无 body：资格闸门、打捞源与尝试计数全部来自任务耐久事实。
+      return run(() =>
+        send<TaskRescueResultDTO>('POST', taskPath(taskId, '/recover-media'), undefined, signal),
+      )
     },
     getPolicy(signal) {
       return run(() =>

@@ -4,7 +4,7 @@ import type { AgentPorts } from '../api/ports'
 import { useAgentConversation } from '../hooks/use-agent-conversation'
 import { useAgentData } from '../hooks/use-agent-data'
 import { useAgentPanelConfig } from '../hooks/use-agent-panel-config'
-import { registerBuiltinAgentPanelConfigs, platformPanelDeclaration } from '../model/configs'
+import { homePanelDeclaration, registerBuiltinAgentPanelConfigs } from '../model/configs'
 import { describeConfigStatus } from '../model/panel-config'
 import { registerBuiltinAgentPanelAdapters } from '../model/run-request'
 import { getAgentPanelAdapter } from '../model/run-request/registry'
@@ -39,7 +39,7 @@ export interface AgentPageHostProps {
 /**
  * 整页宿主（/agent、/agent/new、/agent/:sessionId）：
  * - 每次挂载新建独立 createAgentStore()，与全局悬浮面板 useAgentStore 完全隔离；
- * - 固定 platform/self，启用 skills（经 `/api/skills/resolved?scope=platform` 拉取并随发送体携带 `skill_ids`）；
+ * - 固定 home/self，定义沿用 `platform.agent`，启用技能；悬浮助手仍固定 platform/self；
  * - 新建首发拿到 sessionId 回执后触发 onSessionCreated(sid)；随后同一实例接收相同 sessionId prop 时
  *   直接跳过 loadSession，保护活跃 SSE 流式输出不被中断。
  */
@@ -63,15 +63,15 @@ export function AgentPageHost(props: AgentPageHostProps) {
 
   useAgentData({
     ports: props.ports,
-    declaration: platformPanelDeclaration,
+    declaration: homePanelDeclaration,
     store,
     mode: 'blank',
     loadSkills: true,
   })
 
-  const config = useAgentPanelConfig(platformPanelDeclaration, store)
-  const adapter = getAgentPanelAdapter('platform')
-  const status = describeConfigStatus(platformPanelDeclaration.configId)
+  const config = useAgentPanelConfig(homePanelDeclaration, store)
+  const adapter = getAgentPanelAdapter('home')
+  const status = describeConfigStatus(homePanelDeclaration.configId)
 
   const onNewSessionRef = useRef(props.onNewSession)
   onNewSessionRef.current = props.onNewSession
@@ -83,7 +83,7 @@ export function AgentPageHost(props: AgentPageHostProps) {
   const conversation = useAgentConversation({
     ports: props.ports,
     adapter,
-    declaration: platformPanelDeclaration,
+    declaration: homePanelDeclaration,
     scopeId: 'self',
     store,
     onActiveSessionRemoved: () => onNewSessionRef.current?.(),
@@ -172,8 +172,10 @@ export function AgentPageHost(props: AgentPageHostProps) {
 
   const pendingStartMessage = useMemo<AgentMessage | null>(() => {
     if (!props.start || targetSessionId !== '') return null
+    const pendingKey = `page:pending:${props.start.idempotencyKey}`
     return {
-      id: `page:pending:${props.start.idempotencyKey}`,
+      id: pendingKey,
+      clientKey: pendingKey,
       kind: 'user',
       author: 'user',
       text: props.start.prompt,
@@ -214,11 +216,13 @@ export function AgentPageHost(props: AgentPageHostProps) {
         conversation={conversation}
         config={config}
         bindings={bindings}
+        mediaTasks={props.ports.mediaTasks}
         status={status}
         pendingStartMessage={pendingStartMessage}
         autoFocusComposer={Boolean(props.start && targetSessionId === '')}
         onSelectSession={handleSelectSession}
         onNewSession={handleNewSession}
+        skillsOpen={skillsOpen}
         onOpenSkills={() => setSkillsOpen(true)}
         onNavigate={props.onNavigate}
       />

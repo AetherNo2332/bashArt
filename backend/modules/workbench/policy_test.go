@@ -135,6 +135,9 @@ func (t *countingTasks) Submit(_ context.Context, _ api.Principal, _ api.TaskSub
 func (t *countingTasks) Snapshot(context.Context, api.Principal, string) (api.TaskView, error) {
 	return api.TaskView{}, api.ErrNotFound
 }
+func (t *countingTasks) Quote(context.Context, api.Principal, api.TaskRequest) (api.AgentQuote, error) {
+	return api.AgentQuote{}, nil
+}
 
 type testAccess struct{ allow bool }
 

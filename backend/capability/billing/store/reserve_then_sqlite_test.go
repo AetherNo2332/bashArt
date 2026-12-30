@@ -261,7 +261,7 @@ func TestReserveThen_CallbackFailureRollsBackOrderAndHold(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reserve after rollback: %v", err)
 	}
-	if recovered.Status != "reserved" || recovered.ReservedMicrocredits.Int64() != 500 {
+	if recovered.Status != "reserved" || recovered.ReservedMicrocredits != 500 {
 		t.Fatalf("recovered order = %+v, want reserved/500", recovered)
 	}
 	if got := countRows(t, db, `SELECT COUNT(*) FROM billing_orders WHERE id = ?`, recovered.ID); got != 1 {
@@ -334,7 +334,7 @@ func TestReserveThen_ReplaySkipsCallback(t *testing.T) {
 	if second.ID != first.ID {
 		t.Fatalf("replay returned order %q, want the stored %q", second.ID, first.ID)
 	}
-	if second.Status != "reserved" || second.ReservedMicrocredits.Int64() != 400 {
+	if second.Status != "reserved" || second.ReservedMicrocredits != 400 {
 		t.Fatalf("replayed order = %+v, want the stored reserved/400 order", second)
 	}
 
@@ -356,8 +356,8 @@ func TestReserveThen_ReplaySkipsCallback(t *testing.T) {
 	if otherCalls != 0 {
 		t.Fatalf("same-key callback calls = %d, want 0", otherCalls)
 	}
-	if other.ID != first.ID || other.ReservedMicrocredits.Int64() != 400 {
-		t.Fatalf("same-key order = %q/%d, want the stored %q/400", other.ID, other.ReservedMicrocredits.Int64(), first.ID)
+	if other.ID != first.ID || other.ReservedMicrocredits != 400 {
+		t.Fatalf("same-key order = %q/%d, want the stored %q/400", other.ID, other.ReservedMicrocredits, first.ID)
 	}
 
 	if got := countRows(t, db, `SELECT COUNT(*) FROM billing_orders`); got != 1 {
@@ -496,4 +496,41 @@ func TestReserveThen_PreMintedOrderID(t *testing.T) {
 	if available, reserved := atomicAccount(t, s, "u1"); available != 999_500 || reserved != 500 {
 		t.Fatalf("account after reserve+replay = %d/%d, want 999500/500", available, reserved)
 	}
+}
+
+// TestReserve_PersistsModelRouteFactsThroughModule drives the real Module over
+// the real store: the four model/route facts sent on ReserveRequest are persisted
+// on the order row and readable back.
+func TestReserve_PersistsModelRouteFactsThroughModule(t *testing.T) {
+	ctx := context.Background()
+	s, db, module := newReserveThenModule(t, "u1", 1_000_000)
+	const key = "reserve-model-facts"
+
+	order, err := module.Reserve(ctx, billingapi.ReserveRequest{
+		UserID:                       "u1",
+		Capability:                   "text",
+		IdempotencyKey:               key,
+		Microcredits:                 bigOf(500),
+		OutputTokenPriceMicrocredits: bigOf(1),
+		ModelKey:                     "mk-1",
+		LogicalModelID:               "lm-1",
+		ChannelID:                    "ch-1",
+		ChannelModelID:               "cm-1",
+	})
+	if err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	if order.ModelKey != "mk-1" || order.LogicalModelID != "lm-1" ||
+		order.ChannelID != "ch-1" || order.ChannelModelID != "cm-1" {
+		t.Fatalf("reserve order facts = %+v", order)
+	}
+	for col, want := range map[string]string{
+		"model_key": "mk-1", "logical_model_id": "lm-1",
+		"channel_id": "ch-1", "channel_model_id": "cm-1",
+	} {
+		if got := textValue(t, db, "SELECT "+col+" FROM billing_orders WHERE id = ?", order.ID); got != want {
+			t.Fatalf("raw "+col+" = %q, want %q", got, want)
+		}
+	}
+	_ = s
 }

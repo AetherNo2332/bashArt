@@ -18,8 +18,11 @@ type AdminUserSummary struct {
 	UserGroup     string    `json:"user_group"`
 	IsPromoter    bool      `json:"is_promoter"`
 	EmailVerified bool      `json:"email_verified"`
-	CreatedAt     time.Time `json:"created_at"`
-	LastLoginAt   time.Time `json:"last_login_at"`
+	// Provider is the primary (first / oldest) federated binding's provider,
+	// empty when the account has no federated binding.
+	Provider    string    `json:"provider,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	LastLoginAt time.Time `json:"last_login_at"`
 }
 
 // AdminUserQuery filters the directory. An empty Search matches every account;
@@ -27,6 +30,7 @@ type AdminUserSummary struct {
 // Promoter leaves the promoter flag unfiltered; true selects only promoters and
 // false only non-promoters. The subject owns users.is_promoter, so this filter
 // stays inside identity and never reads a second domain's tables.
+// seam: identity/admin / 端口过滤参数（wire 由本地 adminUserPageWire），不出 wire
 type AdminUserQuery struct {
 	Search   string
 	Role     string
@@ -38,6 +42,7 @@ type AdminUserQuery struct {
 }
 
 // AdminUserPage is the paginated directory result.
+// seam: identity/admin / 端口结果（投影到本地 adminUserPageWire），不出 wire
 type AdminUserPage struct {
 	Items    []AdminUserSummary
 	Total    int
@@ -46,13 +51,17 @@ type AdminUserPage struct {
 }
 
 // AdminUserDetail extends the list row with the provider bindings and phone.
+// seam: identity/admin / 端口结果（投影到本地 wire），不出 wire
 type AdminUserDetail struct {
 	AdminUserSummary
 	Phone      string
 	Identities []Identity
 }
 
-// AdminUserCreateRequest creates a managed account.
+// AdminUserCreateRequest creates a managed account. Status is optional: a nil
+// or empty value defaults to active; an explicit value must be "active" or
+// "disabled".
+// seam: identity/admin / 端口入参（由本地 wire body 构造），不出 wire
 type AdminUserCreateRequest struct {
 	Username    string
 	Email       string
@@ -60,6 +69,7 @@ type AdminUserCreateRequest struct {
 	Password    string
 	DisplayName string
 	Role        string
+	Status      *string
 	UserGroup   string
 	IsPromoter  bool
 }
@@ -69,6 +79,7 @@ type AdminUserCreateRequest struct {
 // explicit empty string to clear the stored value (a cleared DisplayName stays
 // empty; reads do not substitute the username). Role and Status must be a valid
 // non-empty value when present. IsPromoter accepts true or false.
+// seam: identity/admin / 端口入参（由本地 wire body 构造），不出 wire
 type AdminUserUpdateRequest struct {
 	DisplayName *string
 	Role        *string
@@ -78,6 +89,7 @@ type AdminUserUpdateRequest struct {
 }
 
 // BulkDisableResult reports which targets were disabled and which were skipped.
+// seam: identity/admin / 端口结果（投影到本地 wire），不出 wire
 type BulkDisableResult struct {
 	Disabled []string
 	Skipped  []string

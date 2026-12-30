@@ -5,6 +5,7 @@ import type {
   AdminChannelDTO,
   AdminChannelModelDTO,
   AdminChannelModelHealthDTO,
+  CallLogQueryUpstreamBatchResultDTO,
 } from './contracts'
 
 interface Call {
@@ -124,6 +125,12 @@ describe('capabilities/channeladmin adapter', () => {
       channel_model_id: 'm1',
       model_key: 'model-key',
       display_name: 'Model 1',
+      provider_model_key: 'provider-model-key',
+      channel_label: 'label',
+      billing_mode: 'token',
+      price_version: 1,
+      price_currency: 'credits',
+      capability_version: 1,
       capability: 'chat',
       protocol: 'openai',
       enabled: false,
@@ -239,6 +246,12 @@ describe('capabilities/channeladmin adapter', () => {
       channel_model_id: 'm1',
       model_key: 'model-key',
       display_name: 'Model 1',
+      provider_model_key: 'provider-model-key',
+      channel_label: 'label',
+      billing_mode: 'token',
+      price_version: 1,
+      price_currency: 'credits',
+      capability_version: 1,
       capability: 'chat',
       protocol: 'openai',
       enabled: true,
@@ -262,12 +275,13 @@ describe('capabilities/channeladmin adapter', () => {
 
     const createdChannel = await adapter.createChannel({
       name: 'Primary',
+      sort_order: 0,
       base_url: 'https://api.example.com',
       api_format: 'openai',
       concurrency_limit: 4,
       enabled: true,
       proxy_url: '',
-      models_json: '',
+      models: [],
       api_key: 'sk',
       secret_key: '',
     })
@@ -276,12 +290,14 @@ describe('capabilities/channeladmin adapter', () => {
 
     const updatedChannel = await adapter.updateChannel('c1', {
       name: 'Primary',
+      sort_order: 0,
       base_url: 'https://api.example.com',
       api_format: 'openai',
       concurrency_limit: 4,
       enabled: true,
       proxy_url: '',
-      models_json: '',
+      models: [],
+      headers: { Authorization: 'Bearer x' },
       api_key: '',
       secret_key: '',
     })
@@ -299,7 +315,7 @@ describe('capabilities/channeladmin adapter', () => {
       provider_model_key: '',
       display_name: 'Model 1',
       channel_label: '',
-      tags_json: '',
+      tags: [{ text: 'hot', color: 'red' }],
       description: '',
       sort_order: 0,
       icon: '',
@@ -312,7 +328,7 @@ describe('capabilities/channeladmin adapter', () => {
       cached_token_price_microcredits: 0,
       cache_write_token_price_microcredits: 0,
       price_configured: false,
-      capability_config_json: '',
+      capability_config: { version: 1 },
       enabled: true,
     })
     expect(createdModel.revision).toBe(7)
@@ -324,7 +340,7 @@ describe('capabilities/channeladmin adapter', () => {
       provider_model_key: '',
       display_name: 'Model 1',
       channel_label: '',
-      tags_json: '',
+      tags: [{ text: 'hot', color: 'red' }],
       description: '',
       sort_order: 0,
       icon: '',
@@ -337,7 +353,7 @@ describe('capabilities/channeladmin adapter', () => {
       cached_token_price_microcredits: 0,
       cache_write_token_price_microcredits: 0,
       price_configured: false,
-      capability_config_json: '',
+      capability_config: { version: 1 },
       enabled: true,
     })
     expect(updatedModel.revision).toBe(7)
@@ -350,7 +366,7 @@ describe('capabilities/channeladmin adapter', () => {
 
   test('exportChannels 走 GET /admin/channels/export，ids 以逗号拼接', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
-      jsonResponse(200, { format: 'bashart.system-channels', version: 1, exportedAt: '2026-12-21T00:00:00Z', channels: [] }),
+      jsonResponse(200, { format: 'bashart.system-channels', version: 1, exported_at: '2026-12-21T00:00:00Z', channels: [] }),
     )
     const adapter = createChannelAdminAdapter({ fetchImpl })
     const file = await adapter.exportChannels(['c1', 'c2'])
@@ -362,7 +378,7 @@ describe('capabilities/channeladmin adapter', () => {
 
   test('exportChannels 无 ids 时不带查询串', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
-      jsonResponse(200, { format: 'bashart.system-channels', version: 1, exportedAt: '2026-12-21T00:00:00Z', channels: [] }),
+      jsonResponse(200, { format: 'bashart.system-channels', version: 1, exported_at: '2026-12-21T00:00:00Z', channels: [] }),
     )
     const adapter = createChannelAdminAdapter({ fetchImpl })
     await adapter.exportChannels()
@@ -370,11 +386,11 @@ describe('capabilities/channeladmin adapter', () => {
   })
 
   test('importChannels 走 POST /admin/channels/import 回传信封', async () => {
-    const result = { createdChannels: ['legacy'], updatedChannels: [], savedModels: 2, savedTiers: 1, errors: [] }
+    const result = { created_channels: ['legacy'], updated_channels: [], saved_models: 2, saved_tiers: 1, errors: [] }
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, result))
     const adapter = createChannelAdminAdapter({ fetchImpl })
     const file = {
-      format: 'yingce.system-channels', version: 1, exportedAt: '2026-12-21T00:00:00Z',
+      format: 'yingce.system-channels', version: 1, exported_at: '2026-12-21T00:00:00Z',
       channels: [],
     }
     const got = await adapter.importChannels(file)
@@ -390,7 +406,7 @@ describe('capabilities/channeladmin adapter', () => {
     )
     const adapter = createChannelAdminAdapter({ fetchImpl })
     try {
-      await adapter.importChannels({ format: 'evil', version: 1, exportedAt: '', channels: [] })
+      await adapter.importChannels({ format: 'evil', version: 1, exported_at: '', channels: [] })
       throw new Error('should have thrown')
     } catch (err) {
       expect((err as { kind: string }).kind).toBe('invalid')
@@ -461,9 +477,9 @@ describe('capabilities/channeladmin adapter', () => {
         unique_users: 3,
       },
       trend: [{ day: '2026-12-21', requests: 4, succeeded: 3, failed: 1, success_rate: 0.75, avg_latency_ms: 110 }],
-      models: [{ model: 'm1', capability: 'image', requests: 10, succeeded: 8, failed: 2, success_rate: 0.8, unique_users: 3, avg_latency_ms: 120 }],
-      users: [{ user_id: 'u1', requests: 5, succeeded: 4, failed: 1, success_rate: 0.8, last_seen_at: '2026-12-21T10:00:00Z' }],
-      failures: [{ model: 'm1', capability: 'image', error_summary: 'boom', count: 2, last_seen_at: '2026-12-21T10:00:00Z' }],
+      models: [{ model: 'm1', capability: 'image', requests: 10, succeeded: 8, failed: 2, success_rate: 0.8, unique_users: 3, avg_latency_ms: 120, p50_latency_ms: 90, p95_latency_ms: 310 }],
+      users: [{ user_id: 'u1', requests: 5, succeeded: 4, failed: 1, success_rate: 0.8, last_seen_at: '2026-12-21T10:00:00Z', top_models: ['m1'], user_display_name: 'Alice' }],
+      failures: [{ model: 'm1', capability: 'image', error_summary: 'boom', error_type: 'upstream_error', count: 2, last_seen_at: '2026-12-21T10:00:00Z' }],
     }
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, analytics))
     const adapter = createChannelAdminAdapter({ baseUrl: '/api', fetchImpl })
@@ -479,5 +495,288 @@ describe('capabilities/channeladmin adapter', () => {
     expect(calls[0]?.init.method).toBe('GET')
     expect(calls[0]?.init.credentials).toBe('include')
     expect(calls[0]?.input).toBe('/api/admin/api-logs/analytics?model=m1&status=succeeded')
+  })
+
+  test('新增端点投递正确的方法、路径与请求体', async () => {
+    const tier = {
+      id: 't1',
+      channel_model_id: 'm1',
+      selector_key: 'default',
+      selector: { resolution: '720p' },
+      unit_price_microcredits: 100,
+      input_token_price_microcredits: 0,
+      output_token_price_microcredits: 0,
+      cached_token_price_microcredits: 0,
+      cache_write_token_price_microcredits: 0,
+      cost_unit_price_microcredits: 0,
+      cost_input_token_price_microcredits: 0,
+      cost_output_token_price_microcredits: 0,
+      cost_cached_token_price_microcredits: 0,
+      cost_cache_write_token_price_microcredits: 0,
+      cost_configured: false,
+      reference_video_unit_price_microcredits: 0,
+      reference_video_output_token_price_microcredits: 0,
+      token_price_rules_enabled: false,
+      token_price_rules: {},
+      price_configured: true,
+      enabled: true,
+      price_version: 1,
+    }
+    const { fetchImpl, calls } = fakeFetch((input) => {
+      if (input.startsWith('/admin/price-tiers?')) return jsonResponse(200, [tier])
+      if (input.includes('/batch-')) return jsonResponse(200, { updated: 2 })
+      if (input.endsWith('/models')) return jsonResponse(200, [])
+      return jsonResponse(200, { id: 'c1', scope: 'system', enabled: true, name: 'Dup' })
+    })
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    await adapter.duplicateChannel('c1')
+    await adapter.updateConcurrencyLimit('c1', 12)
+    await adapter.listChannelModelsByChannel('c1')
+    await adapter.listPriceTiers('m1')
+    await adapter.savePriceTier(tier)
+    await adapter.deletePriceTier('t1')
+    await adapter.batchDeleteChannelModels(['m1', 'm2'])
+    await adapter.batchRepriceChannelModels(['m1', 'm2'], { unit_price_microcredits: 200 })
+    await adapter.batchUpdateChannelModelProtocol(['m1', 'm2'], 'openai')
+
+    expect(calls.map((call) => [call.init.method, call.input])).toEqual([
+      ['POST', '/admin/channels/c1/duplicate'],
+      ['PUT', '/admin/channels/c1/concurrency'],
+      ['GET', '/admin/channels/c1/models'],
+      ['GET', '/admin/price-tiers?channel_model_id=m1'],
+      ['POST', '/admin/price-tiers'],
+      ['DELETE', '/admin/price-tiers/t1'],
+      ['POST', '/admin/channel-models/batch-delete'],
+      ['POST', '/admin/channel-models/batch-reprice'],
+      ['POST', '/admin/channel-models/batch-protocol'],
+    ])
+    expect(JSON.parse(String(calls[1]?.init.body))).toEqual({ limit: 12 })
+    expect(JSON.parse(String(calls[7]?.init.body))).toEqual({
+      ids: ['m1', 'm2'],
+      unit_price_microcredits: 200,
+    })
+    expect(JSON.parse(String(calls[8]?.init.body))).toEqual({
+      ids: ['m1', 'm2'],
+      protocol: 'openai',
+    })
+  })
+
+  test('recoverUrl 投递 URL 转存请求体并回传回执 DTO', async () => {
+    const receipt = {
+      log_id: 'log-1',
+      task_id: 'task-1',
+      order_id: 'order-1',
+      status: 'replayed',
+      replayed: true,
+    }
+    const { fetchImpl, calls } = fakeFetch((input) => {
+      if (input.endsWith('/recover-url')) return jsonResponse(200, receipt)
+      return jsonResponse(200, { status: 'ok' })
+    })
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const got = await adapter.recoverUrl('log-1', {
+      url: 'https://cdn.example.com/media/poster.png',
+      provider_request_id: 'p1',
+      decision: 'restore_charge',
+      amount_microcredits: 120,
+      reason: '上游媒体丢失，按 URL 转存',
+      idempotency_key: 'idem-1',
+    })
+
+    expect(got).toEqual(receipt)
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.input).toBe('/admin/api-logs/log-1/recover-url')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      url: 'https://cdn.example.com/media/poster.png',
+      provider_request_id: 'p1',
+      decision: 'restore_charge',
+      amount_microcredits: 120,
+      reason: '上游媒体丢失，按 URL 转存',
+      idempotency_key: 'idem-1',
+    })
+  })
+
+  test('recoverUrl waive 省略金额；503 归 unavailable', async () => {
+    let requestIndex = 0
+    const { fetchImpl, calls } = fakeFetch((input) => {
+      requestIndex += 1
+      if (input.endsWith('/recover-url') && requestIndex === 1) {
+        return jsonResponse(200, {
+          log_id: 'log-1',
+          status: 'replayed',
+          replayed: false,
+        })
+      }
+      return jsonResponse(503, { code: 'channeladmin.unavailable', message: 'upstream down' })
+    })
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const waive = await adapter.recoverUrl('log-1', {
+      url: 'https://cdn.example.com/media/poster.png',
+      decision: 'waive',
+      reason: '免款重排',
+    })
+    expect(waive).toEqual({ log_id: 'log-1', status: 'replayed', replayed: false })
+    expect(calls[0]?.input).toBe('/admin/api-logs/log-1/recover-url')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      url: 'https://cdn.example.com/media/poster.png',
+      decision: 'waive',
+      reason: '免款重排',
+    })
+
+    const unavailable = await adapter.recoverUrl('log-1', {
+      url: 'https://cdn.example.com/media/poster.png',
+      decision: 'waive',
+      reason: '免款重排',
+    }).catch((err) => err)
+    expect(unavailable.kind).toBe('unavailable')
+    expect(unavailable.status).toBe(503)
+  })
+
+  test('recoverUrl 400 错误分类为 invalid', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(400, { code: 'channeladmin.invalid_request', message: 'bad url' }),
+    )
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const err = await adapter
+      .recoverUrl('log-1', { url: 'ftp://x', decision: 'waive', reason: 'r' })
+      .catch((e) => e)
+    expect(err.kind).toBe('invalid')
+    expect(err.status).toBe(400)
+  })
+
+  test('新增写端点失败时保留分类化错误，不返回假成功', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(400, { code: 'channeladmin.error', message: 'invalid ids' }),
+    )
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const err = await adapter.batchDeleteChannelModels(['missing']).catch((e) => e)
+    expect(err.kind).toBe('invalid')
+    expect(err.status).toBe(400)
+    expect(err.code).toBe('channeladmin.error')
+    expect(err.message).toBe('invalid ids')
+  })
+
+  test('queryUpstreamTask 携带可选决策 / 金额 / 原因 / 幂等键并回传结果 DTO', async () => {
+    const result = {
+      task_id: 'task-1',
+      order_id: 'order-1',
+      provider_request_id: 'p1',
+      status: 'succeeded',
+      provider_status: 'succeeded',
+      recovered: true,
+      replayed: false,
+      resource: { id: 'asset-1', kind: 'image', role: 'poster', name: 'poster.png' },
+    }
+    const { fetchImpl, calls } = fakeFetch((input) => {
+      if (input.endsWith('/query-task')) return jsonResponse(200, result)
+      return jsonResponse(200, { status: 'ok' })
+    })
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const got = await adapter.queryUpstreamTask('log-1', {
+      provider_request_id: 'p1',
+      decision: 'restore_charge',
+      amount_microcredits: 120,
+      reason: '退款订单按决策恢复',
+      idempotency_key: 'idem-1',
+    })
+
+    expect(got).toEqual(result)
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.input).toBe('/admin/api-logs/log-1/query-task')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      provider_request_id: 'p1',
+      decision: 'restore_charge',
+      amount_microcredits: 120,
+      reason: '退款订单按决策恢复',
+      idempotency_key: 'idem-1',
+    })
+  })
+
+  test('queryUpstreamTask 空输入下发空 body；上游 processing 结果原样回传', async () => {
+    const processing = {
+      task_id: 'task-1',
+      status: 'failed',
+      provider_status: 'processing',
+      recovered: false,
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, processing))
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const got = await adapter.queryUpstreamTask('log-1', undefined)
+
+    expect(got).toEqual(processing)
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({})
+  })
+
+  test('queryUpstreamTaskBatch 投递 items 并回传逐条回执（部分成功）', async () => {
+    const batch: CallLogQueryUpstreamBatchResultDTO = {
+      items: [
+        {
+          log_id: 'log-1',
+          task_id: 'task-1',
+          result: {
+            status: 'succeeded',
+            provider_status: 'succeeded',
+            recovered: true,
+          },
+        },
+        { log_id: 'log-2', error: 'call_log_no_task' },
+      ],
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, batch))
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const got = await adapter.queryUpstreamTaskBatch({
+      items: [
+        { log_id: 'log-1', decision: 'waive', reason: '免款重排' },
+        { log_id: 'log-2' },
+      ],
+    })
+
+    expect(got).toEqual(batch)
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.input).toBe('/admin/api-logs/query-task-batch')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      items: [
+        { log_id: 'log-1', decision: 'waive', reason: '免款重排' },
+        { log_id: 'log-2' },
+      ],
+    })
+  })
+
+  test('queryUpstreamTask 失败按状态分类：400 invalid / 404 not_found / 409 conflict / 503 unavailable', async () => {
+    let requestIndex = 0
+    const { fetchImpl } = fakeFetch(() => {
+      requestIndex += 1
+      if (requestIndex === 1) return jsonResponse(400, { code: 'channeladmin.invalid_request', message: 'decision required' })
+      if (requestIndex === 2) return jsonResponse(404, { code: 'channeladmin.not_found', message: 'no log' })
+      if (requestIndex === 3) return jsonResponse(409, { code: 'channeladmin.conflict', message: 'state conflict' })
+      return jsonResponse(503, { code: 'channeladmin.unavailable', message: 'upstream down' })
+    })
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const invalid = await adapter.queryUpstreamTask('log-1', {}).catch((e) => e)
+    expect(invalid.kind).toBe('invalid')
+    expect(invalid.status).toBe(400)
+
+    const missing = await adapter.queryUpstreamTask('log-1', {}).catch((e) => e)
+    expect(missing.kind).toBe('not_found')
+    expect(missing.status).toBe(404)
+
+    const conflict = await adapter.queryUpstreamTask('log-1', {}).catch((e) => e)
+    expect(conflict.kind).toBe('conflict')
+    expect(conflict.status).toBe(409)
+
+    const unavailable = await adapter.queryUpstreamTask('log-1', {}).catch((e) => e)
+    expect(unavailable.kind).toBe('unavailable')
+    expect(unavailable.status).toBe(503)
   })
 })

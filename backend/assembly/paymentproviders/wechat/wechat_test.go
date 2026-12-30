@@ -242,3 +242,36 @@ func TestQueryAndSettlements(t *testing.T) {
 		t.Fatalf("404 query = %+v, %v", zero, err)
 	}
 }
+
+func TestCloseCancelsUpstream(t *testing.T) {
+	var capturedBody []byte
+	var rt testkit.RoundTripFunc = func(req *http.Request) (*http.Response, error) {
+		if req.Method != http.MethodPost || !strings.HasSuffix(req.URL.Path, "/out-trade-no/order-7/close") {
+			return nil, errors.New("unexpected request " + req.URL.String())
+		}
+		capturedBody, _ = common.ReadLimited(req.Body, common.MaxResponseBytes)
+		return testkit.Response(req, 200, nil, signHeaders(t, nil, fixedNow)), nil
+	}
+	g := newGateway(t, nil, rt)
+	if err := g.Close(context.Background(), api.PaymentOrder{ProviderOrderID: "order-7"}); err != nil {
+		t.Fatalf("Close = %v", err)
+	}
+	var payload map[string]string
+	if err := json.Unmarshal(capturedBody, &payload); err != nil || payload["mchid"] != "1900000001" {
+		t.Fatalf("close payload = %v, err = %v", payload, err)
+	}
+	// A 404 (already closed or unknown to the provider) is treated as closed.
+	notExistRT := testkit.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		body := []byte(`{"code":"ORDER_NOT_EXIST","message":"x"}`)
+		return testkit.Response(req, 404, body, signHeaders(t, body, fixedNow)), nil
+	})
+	if err := newGateway(t, nil, notExistRT).Close(context.Background(), api.PaymentOrder{ProviderOrderID: "order-missing"}); err != nil {
+		t.Fatalf("Close 404 = %v", err)
+	}
+	failRT := testkit.RoundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("boom")
+	})
+	if err := newGateway(t, nil, failRT).Close(context.Background(), api.PaymentOrder{ProviderOrderID: "order-8"}); !errors.Is(err, api.ErrGatewayUnavailable) {
+		t.Fatalf("Close transport err = %v", err)
+	}
+}

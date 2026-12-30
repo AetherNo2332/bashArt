@@ -25,6 +25,7 @@ import {
   resolveReasoningLevel,
   resolveSelectedSkills,
   resolveStaticProfile,
+  selectFrozenSkillVersions,
   selectProfileModel,
   selectProfileTools,
   type StaticAgentProfileInput,
@@ -205,11 +206,20 @@ export async function buildInitialSnapshot(
   // ∪ explicitly requested skills). Snapshot build / execution / recovery
   // validate it as an exact list: an empty list stays empty and never
   // re-expands the profile's current defaults. The frozen wire Snapshot schema
-  // has no skills/prompt field, so formatted instructions for the selected
-  // resolved skills are attached only to the runtime-only `systemPrompt`.
+  // has no skills/prompt field, so only the lightweight skill index (summary +
+  // entry path) is attached to runtime-only `systemPrompt`; full SKILL.md
+  // content is loaded on demand via skill.file.read.
   const selectedSkills = resolveSelectedSkills(effectiveStatic, requestedSkills);
+  const frozenSkillVersions = selectFrozenSkillVersions(
+    selectedSkills.map((skill) => skill.id),
+    parseSkillVersionsJson(input.message.skillVersionsJson),
+  );
   const skillsSection = formatSkillsPromptSection(selectedSkills);
-  const tools: ToolSpec[] = selectProfileTools(normalized, { scopeType, staticProfile: effectiveStatic });
+  const tools: ToolSpec[] = selectProfileTools(normalized, {
+    scopeType,
+    staticProfile: effectiveStatic,
+    hasPinnedSkills: Object.keys(frozenSkillVersions).length > 0,
+  });
 
   // Continuation recovery (prior terminal runs of this session), if any.
   let continuation: Awaited<ReturnType<typeof buildContinuationRecovery>> = null;

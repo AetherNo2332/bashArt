@@ -2,11 +2,12 @@
  * admin 域端口（纯类型声明）。IO 一律经此注入，业务组件不直接访问 services / 持久化。
  *
  * 形状：一条能力轴一个文件、一个窄接口；本文件只做聚合与再导出，不再声明方法。
- * 27 条轴：user / user-group / user-inspection / affiliate /
+ * 30 条轴：user / user-group / user-inspection / affiliate /
  * audit / mail / provider / provider-probe / model-catalog / model-default / payment-order /
  * payment-channel / billing / skill-tool / policy-setting / asset-resource /
  * asset-job / platform-storage / storage-quota / storage-quota-policy / task-policy /
- * identity-policy / assets-policy / announcement / analytics / system-performance / feedback。
+ * identity-policy / assets-policy / announcement / analytics / system-performance / feedback /
+ * provider-catalog / price-tier / model-batch。
  * 每条轴的端口契约声明在 ./axes/ 下的同名文件（目录 = 能力轴声明面：一个文件一条轴）。
  *
  * 后端合同未对齐的能力，端口按各轴自己的形状表达「未接通」（读轴用本轴具名的
@@ -33,6 +34,7 @@ import type { MailPorts, MailUnavailable } from './axes/mail'
 import type { ProviderPorts, ProviderUnavailable } from './axes/provider'
 import type { ProviderProbePorts, ProviderProbeUnavailable, UpstreamCandidateRow, ProbeRow } from './axes/provider-probe'
 import type { ModelCatalogPorts, ModelCatalogUnavailable } from './axes/model-catalog'
+import type { LogicalSimulationPorts } from './axes/logical-simulation'
 import type { PaymentOrderPorts } from './axes/payment-order'
 import type { PaymentChannelPorts, PaymentChannelUnavailable } from './axes/payment-channel'
 import type { BillingPorts } from './axes/billing'
@@ -45,12 +47,16 @@ import type { StorageQuotaPorts, StorageQuotaUnavailable } from './axes/storage-
 import type { StorageQuotaPolicyPorts, StorageQuotaPolicyUnavailable } from './axes/storage-quota-policy'
 import type { TaskPolicyPorts, TaskPolicyUnavailable } from './axes/task-policy'
 import type { IdentityPolicyPorts, IdentityPolicyUnavailable } from './axes/identity-policy'
+import type { IdentityActivityPorts, IdentityActivityUnavailable } from './axes/identity-activity'
 import type { ModelDefaultsPorts, ModelDefaultsUnavailable } from './axes/model-default'
 import type { AssetsPolicyPorts, AssetsPolicyUnavailable } from './axes/assets-policy'
-import type { AnnouncementPorts } from './axes/announcement'
+import type { AnnouncementPorts, AdminAnnouncementQuery, AdminBannerQuery } from './axes/announcement'
 import type { AnalyticsPorts, AnalyticsUnavailable } from './axes/analytics'
 import type { SystemPerformancePorts, SystemPerformanceUnavailable } from './axes/system-performance'
 import type { FeedbackAdminPorts, FeedbackUnavailable } from './axes/feedback'
+import type { ProviderCatalogPorts } from './axes/provider-catalog'
+import type { PriceTierPorts } from './axes/price-tier'
+import type { ModelBatchPorts } from './axes/model-batch'
 
 export type { AdminActionResult, AdminWriteResult }
 export type { UserPorts, UserUnavailable }
@@ -62,6 +68,7 @@ export type { MailPorts, MailUnavailable }
 export type { ProviderPorts, ProviderUnavailable }
 export type { ProviderProbePorts, ProviderProbeUnavailable, UpstreamCandidateRow, ProbeRow }
 export type { ModelCatalogPorts, ModelCatalogUnavailable }
+export type { LogicalSimulationPorts } from './axes/logical-simulation'
 export type { PaymentOrderPorts }
 export type { PaymentChannelPorts, PaymentChannelUnavailable }
 export type { BillingPorts }
@@ -74,12 +81,16 @@ export type { StorageQuotaPorts, StorageQuotaUnavailable }
 export type { StorageQuotaPolicyPorts, StorageQuotaPolicyUnavailable }
 export type { TaskPolicyPorts, TaskPolicyUnavailable }
 export type { IdentityPolicyPorts, IdentityPolicyUnavailable }
+export type { IdentityActivityPorts, IdentityActivityUnavailable }
 export type { ModelDefaultsPorts, ModelDefaultsUnavailable }
 export type { AssetsPolicyPorts, AssetsPolicyUnavailable }
-export type { AnnouncementPorts }
+export type { AnnouncementPorts, AdminAnnouncementQuery, AdminBannerQuery }
 export type { AnalyticsPorts, AnalyticsUnavailable }
 export type { SystemPerformancePorts, SystemPerformanceUnavailable }
 export type { FeedbackAdminPorts, FeedbackUnavailable }
+export type { ProviderCatalogPorts }
+export type { PriceTierPorts }
+export type { ModelBatchPorts }
 
 /**
  * admin 域端口聚合体：各能力轴窄接口的交集。
@@ -98,6 +109,7 @@ export interface AdminPorts extends
   ProviderPorts,
   ProviderProbePorts,
   ModelCatalogPorts,
+  LogicalSimulationPorts,
   PaymentOrderPorts,
   PaymentChannelPorts,
   BillingPorts,
@@ -110,9 +122,13 @@ export interface AdminPorts extends
   StorageQuotaPolicyPorts,
   TaskPolicyPorts,
   IdentityPolicyPorts,
+  IdentityActivityPorts,
   ModelDefaultsPorts,
   AssetsPolicyPorts,
   AnnouncementPorts,
   AnalyticsPorts,
   SystemPerformancePorts,
-  FeedbackAdminPorts {}
+  FeedbackAdminPorts,
+  ProviderCatalogPorts,
+  PriceTierPorts,
+  ModelBatchPorts {}

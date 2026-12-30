@@ -21,6 +21,8 @@ const maxAccounts = 100
 // the billing store through api.Ledger, without importing api/deps.go.
 type ledger interface {
 	Account(ctx context.Context, userID string) (api.Account, error)
+	TotalsByUserIDs(ctx context.Context, userIDs []string) (map[string]api.AdminUserTotals, error)
+	TotalAvailableMicrocredits(ctx context.Context) (int64, error)
 }
 
 // Deps is the admin facade's dependency statement.
@@ -50,21 +52,9 @@ func New(deps Deps) (*T, error) {
 // zero version, and another adapter may report api.ErrNotFound / ClassNotFound.
 // Any other ledger failure is classified as ClassUnavailable.
 func (t *T) Snapshots(ctx context.Context, userIDs []string) (map[string]api.Account, error) {
-	ids := make([]string, 0, len(userIDs))
-	seen := make(map[string]struct{}, len(userIDs))
-	for _, raw := range userIDs {
-		id := strings.TrimSpace(raw)
-		if id == "" {
-			continue
-		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		ids = append(ids, id)
-	}
-	if len(ids) > maxAccounts {
-		return nil, errclass.NewError(errclass.ClassInvalid, "billing.admin.accounts", "billing admin accounts: too many user IDs")
+	ids, err := normalizeIDs(userIDs)
+	if err != nil {
+		return nil, err
 	}
 	accounts := make(map[string]api.Account, len(ids))
 	for _, id := range ids {
@@ -81,4 +71,69 @@ func (t *T) Snapshots(ctx context.Context, userIDs []string) (map[string]api.Acc
 		accounts[id] = account
 	}
 	return accounts, nil
+}
+
+// Totals projects the recharge/consumption totals of the trimmed, deduplicated,
+// non-empty user IDs, aggregated from the ledger on read. The same maxAccounts
+// bound applies as Snapshots; a missing account carries zero totals rather
+// than being omitted. Any ledger failure is classified as ClassUnavailable.
+func (t *T) Totals(ctx context.Context, userIDs []string) (map[string]api.AdminUserTotals, error) {
+	ids, err := normalizeIDs(userIDs)
+	if err != nil {
+		return nil, err
+	}
+	totals, err := t.ledger.TotalsByUserIDs(ctx, ids)
+	if err != nil {
+		if errors.Is(err, api.ErrNotFound) || errclass.Is(err, errclass.ClassNotFound) {
+			totals = nil
+		} else {
+			return nil, errclass.Wrap(errclass.ClassUnavailable, "billing.store", "billing admin totals unavailable", err)
+		}
+	}
+	out := make(map[string]api.AdminUserTotals, len(ids))
+	for _, id := range ids {
+		if row, ok := totals[id]; ok {
+			out[id] = row
+		} else {
+			out[id] = api.AdminUserTotals{}
+		}
+	}
+	return out, nil
+}
+
+// OverviewTotal returns the sum of every account's available balance across
+// all users, aggregated from the account rows on read. Reserved credits are
+// excluded. A not-found / empty account set yields zero; any other ledger
+// failure is classified as ClassUnavailable.
+func (t *T) OverviewTotal(ctx context.Context) (int64, error) {
+	total, err := t.ledger.TotalAvailableMicrocredits(ctx)
+	if err != nil {
+		if errors.Is(err, api.ErrNotFound) || errclass.Is(err, errclass.ClassNotFound) {
+			return 0, nil
+		}
+		return 0, errclass.Wrap(errclass.ClassUnavailable, "billing.store", "billing admin overview total unavailable", err)
+	}
+	return total, nil
+}
+
+// normalizeIDs trims, drops blanks, deduplicates and caps the requested user ID
+// list before any read.
+func normalizeIDs(userIDs []string) ([]string, error) {
+	ids := make([]string, 0, len(userIDs))
+	seen := make(map[string]struct{}, len(userIDs))
+	for _, raw := range userIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	if len(ids) > maxAccounts {
+		return nil, errclass.NewError(errclass.ClassInvalid, "billing.admin.accounts", "billing admin accounts: too many user IDs")
+	}
+	return ids, nil
 }

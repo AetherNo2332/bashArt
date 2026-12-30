@@ -16,6 +16,7 @@ import { AgentStoreError } from './errors.js';
 import { ApprovalsStore } from './approvals.js';
 import { CleanupStore } from './cleanup.js';
 import { LeasesStore, maintenanceBackoffMs, releaseBackoffMs } from './leases.js';
+import { RunsStore } from './runs.js';
 import { nowOf, type StoreContext } from './core.js';
 import type {
   ControlReleasePort,
@@ -38,11 +39,13 @@ export class MaintenanceStore {
   private readonly leases: LeasesStore;
   private readonly approvals: ApprovalsStore;
   private readonly cleanup: CleanupStore;
+  private readonly runs: RunsStore;
 
   constructor(private readonly ctx: StoreContext) {
     this.leases = new LeasesStore(ctx);
     this.approvals = new ApprovalsStore(ctx);
     this.cleanup = new CleanupStore(ctx);
+    this.runs = new RunsStore(ctx);
   }
 
   /**
@@ -65,9 +68,11 @@ export class MaintenanceStore {
       let already = false;
       let errorCode = '';
       try {
+        const run = await this.runs.getRun(item.ownerUserId, item.runId);
         const result = await releaseControl.release({
           ownerUserId: item.ownerUserId,
           runId: item.runId,
+          scope: { type: run.scopeType, id: run.scopeId },
           taskId: item.taskId,
           leaseId: item.leaseId,
           workerId: item.workerId,

@@ -2,6 +2,7 @@ package intake
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"bashart/backend/capability/task/api"
 	internalrules "bashart/backend/capability/task/intake/internal"
+	"bashart/backend/foundation/identity"
 	"bashart/backend/foundation/tx"
 )
 
@@ -89,22 +91,22 @@ func (l *fakeLimits) ActiveTaskLimit(context.Context) (int, error) {
 type fakeAuthorizer struct {
 	calls          int
 	err            error
-	grant          *api.Grant
+	grant          *api.TaskControlGrant
 	now            time.Time
 	lastCapability string
 }
 
-func (a *fakeAuthorizer) Authorize(_ context.Context, principal api.Principal, _ string, _ api.Target, _, _, capability string) (api.Grant, error) {
+func (a *fakeAuthorizer) Authorize(_ context.Context, principal api.Principal, _ string, _ api.Target, _, _, capability string) (api.TaskControlGrant, error) {
 	a.calls++
 	a.lastCapability = capability
 	if a.err != nil {
-		return api.Grant{}, a.err
+		return api.TaskControlGrant{}, a.err
 	}
 	if a.grant != nil {
 		return *a.grant, nil
 	}
-	return api.Grant{ID: "grant-1", ExpiresAt: a.now.Add(time.Hour), Subject: principal.UserID,
-		OwnerUserID: principal.UserID, Capabilities: []string{"write"}}, nil
+	return api.TaskControlGrant{ID: "grant-1", ExpiresAt: a.now.Add(time.Hour), Subject: principal.UserID,
+		OwnerUserID: principal.UserID, Capabilities: []identity.Capability{"write"}}, nil
 }
 
 type fakePreparer struct {
@@ -117,6 +119,7 @@ type fakePreparer struct {
 func fullReserve() api.ReserveSnapshot {
 	return api.ReserveSnapshot{
 		Capability: "image", BillingMode: "fixed", Microcredits: 1000,
+		Model: "mock-image", LogicalModelID: "model-1", ChannelID: "channel-1", ChannelModelID: "cm-1",
 		ChargeLimitSet: true, ChargeLimitMicrocredits: 1000, MultiplierBPS: 10000,
 		PriceTierID: "tier-1", PriceTierVersion: 3, UserGroup: "default", PriceCurrency: "CNY",
 		CurrencyRateMicrocredits: 10000, VideoFormulaTokens: 7, ReferenceVideoDurationMillis: 5000,
@@ -131,8 +134,8 @@ func fakePrepared() api.Prepared {
 		TaskType: "canvas_image", Capability: "image", Operation: "text_to_image",
 		LogicalModelID: "model-1", LogicalModelRevisionID: "rev-1", RouteID: "route-1",
 		ChannelModelID: "cm-1", ChannelID: "channel-1", Model: "mock-image", Protocol: "image.openai",
-		InputJSON:          `{"prompt":"hello token=sk-secret-token-123","api_key":"hidden"}`,
-		PlanJSON:           `{"authorization":"Bearer supersecret"}`,
+		InputJSON:          json.RawMessage(`{"prompt":"hello token=sk-secret-token-123","api_key":"hidden"}`),
+		PlanJSON:           json.RawMessage(`{"authorization":"Bearer supersecret"}`),
 		ChargeMicrocredits: reserve.Microcredits, MultiplierBPS: reserve.MultiplierBPS, Reserve: reserve,
 	}
 }
@@ -170,15 +173,15 @@ func (fakeTx) Query(context.Context, string, ...any) (tx.Rows, error) {
 type fakeBilling struct {
 	reserveCalls int
 	thenCalls    int
-	lastRequest  api.ReserveRequest
+	lastRequest  api.OrderReserveRequest
 	reserveErr   error
 	skipThen     bool
 	replayOrder  string
 	returnOrder  string
-	override     func(ctx context.Context, request api.ReserveRequest, then func(tx.Tx) error) (string, bool, error)
+	override     func(ctx context.Context, request api.OrderReserveRequest, then func(tx.Tx) error) (string, bool, error)
 }
 
-func (b *fakeBilling) Reserve(ctx context.Context, request api.ReserveRequest, then func(tx.Tx) error) (string, bool, error) {
+func (b *fakeBilling) Reserve(ctx context.Context, request api.OrderReserveRequest, then func(tx.Tx) error) (string, bool, error) {
 	b.reserveCalls++
 	b.lastRequest = request
 	if b.override != nil {
@@ -241,7 +244,7 @@ func intakeFixture(t *testing.T) *intakeFakes {
 }
 
 func intakePrincipal() api.Principal {
-	return api.Principal{UserID: "user-1", OwnerKind: "user", Actor: "user", Capabilities: []string{"write"}}
+	return api.Principal{UserID: "user-1", OwnerKind: "user", Actor: "user", Capabilities: []identity.Capability{"write"}}
 }
 
 func intakeSubmission() api.Submission {
@@ -251,9 +254,12 @@ func intakeSubmission() api.Submission {
 	}
 }
 
-func reserveRequestSnapshot(request api.ReserveRequest) api.ReserveSnapshot {
+func reserveRequestSnapshot(request api.OrderReserveRequest) api.ReserveSnapshot {
 	return api.ReserveSnapshot{
 		Capability: request.Capability, BillingMode: request.BillingMode, Microcredits: request.Microcredits,
+		Model: request.Model, LogicalModelID: request.LogicalModelID, ChannelID: request.ChannelID,
+		ChannelModelID: request.ChannelModelID, Quantity: request.Quantity,
+		Resolution: request.Resolution, VideoSeconds: request.VideoSeconds,
 		ChargeLimitSet: request.ChargeLimitSet, ChargeLimitMicrocredits: request.ChargeLimitMicrocredits,
 		MultiplierBPS: request.MultiplierBPS, PriceTierID: request.PriceTierID, PriceTierVersion: request.PriceTierVersion,
 		UserGroup: request.UserGroup, PriceCurrency: request.PriceCurrency,
@@ -298,11 +304,11 @@ func TestSubmit_CommitsInsideReserveCallbackAndProtectsSecrets(t *testing.T) {
 	if f.store.lastTxn == nil {
 		t.Fatal("InsertSubmitted did not receive the reserve callback transaction")
 	}
-	if strings.Contains(draft.Prepared.InputJSON, "sk-secret") || strings.Contains(draft.Prepared.InputJSON, "hidden") {
-		t.Fatalf("secret survived input redaction: %s", draft.Prepared.InputJSON)
+	if strings.Contains(string(draft.Prepared.InputJSON), "sk-secret") || strings.Contains(string(draft.Prepared.InputJSON), "hidden") {
+		t.Fatalf("secret survived input redaction: %s", string(draft.Prepared.InputJSON))
 	}
-	if strings.Contains(draft.Prepared.PlanJSON, "supersecret") {
-		t.Fatalf("bearer secret survived plan redaction: %s", draft.Prepared.PlanJSON)
+	if strings.Contains(string(draft.Prepared.PlanJSON), "supersecret") {
+		t.Fatalf("bearer secret survived plan redaction: %s", string(draft.Prepared.PlanJSON))
 	}
 	request := f.billing.lastRequest
 	if request.UserID != "user-1" || request.OrderID != handle.OrderID ||
@@ -315,6 +321,123 @@ func TestSubmit_CommitsInsideReserveCallbackAndProtectsSecrets(t *testing.T) {
 	if draft.Prepared.Reserve != fullReserve() || draft.Prepared.ChargeMicrocredits != 1000 ||
 		draft.Prepared.MultiplierBPS != 10000 {
 		t.Fatalf("draft prepared snapshot = %+v", draft.Prepared)
+	}
+}
+
+// The reserve request carries the Prepared top-level model/route facts, and the
+// Prepared top-level wins over any disagreeing fact pre-filled on the snapshot.
+func TestSubmit_OrderReserveRequestCarriesPreparedModelRouteFacts(t *testing.T) {
+	f := intakeFixture(t)
+	prepared := fakePrepared()
+	// Pre-fill disagreeing facts on the snapshot; the Prepared top-level must
+	// overwrite them when the snapshot is normalized.
+	prepared.Reserve.Model = "stale-snapshot-model"
+	prepared.Reserve.ChannelModelID = "stale-cm"
+	f.prep.out = prepared
+	if _, err := f.svc.Submit(context.Background(), intakePrincipal(), intakeSubmission()); err != nil {
+		t.Fatal(err)
+	}
+	req := f.billing.lastRequest
+	if req.Model != "mock-image" || req.LogicalModelID != "model-1" ||
+		req.ChannelID != "channel-1" || req.ChannelModelID != "cm-1" {
+		t.Fatalf("reserve request facts = %+v", req)
+	}
+}
+
+// The reserve request carries the Prepared.Reserve Quantity count fact unchanged:
+// a non-zero image count reaches the billing seam, and the draft keeps it too.
+func TestSubmit_OrderReserveRequestCarriesQuantity(t *testing.T) {
+	f := intakeFixture(t)
+	prepared := fakePrepared()
+	prepared.Reserve.Quantity = 3
+	f.prep.out = prepared
+	if _, err := f.svc.Submit(context.Background(), intakePrincipal(), intakeSubmission()); err != nil {
+		t.Fatal(err)
+	}
+	req := f.billing.lastRequest
+	if req.Quantity != 3 {
+		t.Fatalf("reserve request quantity = %d, want 3", req.Quantity)
+	}
+	if draft := f.store.lastDraft; draft.Prepared.Reserve.Quantity != 3 {
+		t.Fatalf("draft reserve quantity = %d, want 3", draft.Prepared.Reserve.Quantity)
+	}
+}
+
+// Quantity 0 (not provided / unknown) is carried through as 0: intake does not
+// default or backfill a 1.
+func TestSubmit_OrderReserveRequestKeepsQuantityZeroWhenUnknown(t *testing.T) {
+	f := intakeFixture(t)
+	prepared := fakePrepared()
+	prepared.Reserve.Quantity = 0
+	f.prep.out = prepared
+	if _, err := f.svc.Submit(context.Background(), intakePrincipal(), intakeSubmission()); err != nil {
+		t.Fatal(err)
+	}
+	req := f.billing.lastRequest
+	if req.Quantity != 0 {
+		t.Fatalf("reserve request quantity = %d, want 0", req.Quantity)
+	}
+}
+
+// The reserve request carries the snapshot's request-side selector facts
+// (Resolution, VideoSeconds) unchanged, and the draft keeps them too.
+func TestSubmit_OrderReserveRequestCarriesSelectorFacts(t *testing.T) {
+	f := intakeFixture(t)
+	prepared := fakePrepared()
+	prepared.Reserve.Resolution = "1080p"
+	prepared.Reserve.VideoSeconds = 5
+	f.prep.out = prepared
+	if _, err := f.svc.Submit(context.Background(), intakePrincipal(), intakeSubmission()); err != nil {
+		t.Fatal(err)
+	}
+	req := f.billing.lastRequest
+	if req.Resolution != "1080p" || req.VideoSeconds != 5 {
+		t.Fatalf("reserve request selectors = resolution=%q video_seconds=%d, want 1080p/5",
+			req.Resolution, req.VideoSeconds)
+	}
+	if draft := f.store.lastDraft; draft.Prepared.Reserve.Resolution != "1080p" ||
+		draft.Prepared.Reserve.VideoSeconds != 5 {
+		t.Fatalf("draft reserve selectors = %+v", draft.Prepared.Reserve)
+	}
+}
+
+// Selector facts empty / 0 are carried through as empty / 0: intake does not
+// fabricate a value when the preparer leaves them unknown.
+func TestSubmit_OrderReserveRequestKeepsSelectorFactsZeroWhenUnknown(t *testing.T) {
+	f := intakeFixture(t)
+	prepared := fakePrepared()
+	f.prep.out = prepared
+	if _, err := f.svc.Submit(context.Background(), intakePrincipal(), intakeSubmission()); err != nil {
+		t.Fatal(err)
+	}
+	req := f.billing.lastRequest
+	if req.Resolution != "" || req.VideoSeconds != 0 {
+		t.Fatalf("reserve request selectors = resolution=%q video_seconds=%d, want empty/0",
+			req.Resolution, req.VideoSeconds)
+	}
+}
+
+// The unbilled control lease path must clear the whole Reserve snapshot, model
+// facts included, and never reach billing.
+func TestSubmitControlLease_ClearsReserveModelFacts(t *testing.T) {
+	f := intakeFixture(t)
+	prepared := controlPrepared()
+	prepared.Model = "control-model"
+	prepared.LogicalModelID = "control-logical"
+	prepared.ChannelID = "control-channel"
+	prepared.ChannelModelID = "control-cm"
+	f.prep.out = prepared
+	if _, err := f.svc.SubmitControlLease(context.Background(), intakePrincipal(), controlSubmission()); err != nil {
+		t.Fatal(err)
+	}
+	draft := f.store.lastDraft
+	if draft.Prepared.Reserve.Model != "" || draft.Prepared.Reserve.LogicalModelID != "" ||
+		draft.Prepared.Reserve.ChannelID != "" || draft.Prepared.Reserve.ChannelModelID != "" ||
+		draft.Prepared.Reserve.Quantity != 0 {
+		t.Fatalf("control lease reserve facts = %+v", draft.Prepared.Reserve)
+	}
+	if f.billing.reserveCalls != 0 {
+		t.Fatalf("control lease reached billing: reserve=%d", f.billing.reserveCalls)
 	}
 }
 
@@ -333,9 +456,9 @@ func TestSubmit_DeniedTargetNeverReachesPreflightOrStore(t *testing.T) {
 
 func TestSubmit_GrantMustBeCompleteAndLive(t *testing.T) {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	valid := api.Grant{ID: "grant-1", ExpiresAt: now.Add(time.Hour), Subject: "user-1",
-		OwnerUserID: "user-1", Capabilities: []string{"write"}}
-	cases := map[string]api.Grant{
+	valid := api.TaskControlGrant{ID: "grant-1", ExpiresAt: now.Add(time.Hour), Subject: "user-1",
+		OwnerUserID: "user-1", Capabilities: []identity.Capability{"write"}}
+	cases := map[string]api.TaskControlGrant{
 		"missing_id":           {ExpiresAt: valid.ExpiresAt, Subject: valid.Subject, Capabilities: valid.Capabilities},
 		"missing_subject":      {ID: valid.ID, ExpiresAt: valid.ExpiresAt, Capabilities: valid.Capabilities},
 		"missing_capabilities": {ID: valid.ID, ExpiresAt: valid.ExpiresAt, Subject: valid.Subject},
@@ -703,8 +826,9 @@ func controlSubmission() api.Submission {
 
 func controlPrepared() api.Prepared {
 	return api.Prepared{TaskType: "agent_run", Capability: "agent.run", Operation: "run",
-		InputJSON: `{"run_id":"run-1","options":{"note":"token=sk-secret-token-123"}}`, PlanJSON: `{"kind":"control_lease"}`,
-		Unbilled: true}
+		InputJSON: json.RawMessage(`{"run_id":"run-1","options":{"note":"token=sk-secret-token-123"}}`),
+		PlanJSON:  json.RawMessage(`{"kind":"control_lease"}`),
+		Unbilled:  true}
 }
 
 func TestSubmitControlLease_CommitsWithoutBillingAndRedactsSecrets(t *testing.T) {
@@ -732,8 +856,8 @@ func TestSubmitControlLease_CommitsWithoutBillingAndRedactsSecrets(t *testing.T)
 	if draft.OrderID != "" || !draft.Prepared.Unbilled || draft.Prepared.Reserve.Microcredits != 0 {
 		t.Fatalf("control draft = %+v", draft)
 	}
-	if strings.Contains(draft.Prepared.InputJSON, "sk-secret-token-123") {
-		t.Fatalf("secret survived control lease redaction: %s", draft.Prepared.InputJSON)
+	if strings.Contains(string(draft.Prepared.InputJSON), "sk-secret-token-123") {
+		t.Fatalf("secret survived control lease redaction: %s", string(draft.Prepared.InputJSON))
 	}
 }
 

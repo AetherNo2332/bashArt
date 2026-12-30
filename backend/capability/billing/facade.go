@@ -8,23 +8,21 @@ import "bashart/backend/capability/billing/api"
 
 // Public aliases only: no logic, no state, no branches (facade.go discipline).
 type (
-	Quoter              = api.Quoter
-	OrderManager        = api.OrderManager
-	RetryPreparer       = api.RetryPreparer
-	Wallet              = api.Wallet
-	AdminRead           = api.AdminRead
-	AdminAccountsReader = api.AdminAccountsReader
-	CreditPolicyManager = api.CreditPolicyManager
+	Quoter                     = api.Quoter
+	OrderManager               = api.OrderManager
+	Wallet                     = api.Wallet
+	BillingAdminRead           = api.BillingAdminRead
+	AdminAccountsReader        = api.AdminAccountsReader
+	AdminOrderMetricsReader    = api.AdminOrderMetricsReader
+	BillingAdminOverviewReader = api.BillingAdminOverviewReader
 
-	Quote               = api.Quote
-	QuoteLine           = api.QuoteLine
-	QuoteRequest        = api.QuoteRequest
-	Order               = api.Order
-	PrepareRetryRequest = api.PrepareRetryRequest
-	Account             = api.Account
-	LedgerEntry         = api.LedgerEntry
-	Thresholds          = api.Thresholds
-	CreditPolicy        = api.CreditPolicy
+	BillingQuote = api.BillingQuote
+	QuoteLine    = api.QuoteLine
+	QuoteRequest = api.QuoteRequest
+	Order        = api.Order
+	Account      = api.Account
+	LedgerEntry  = api.LedgerEntry
+	Thresholds   = api.Thresholds
 
 	LedgerQuery      = api.LedgerQuery
 	LedgerPage       = api.LedgerPage
@@ -34,6 +32,12 @@ type (
 	RedeemCode       = api.RedeemCode
 	RedeemCodeQuery  = api.RedeemCodeQuery
 	RedeemCodePage   = api.RedeemCodePage
+
+	OrderMetricsQuery      = api.OrderMetricsQuery
+	OrderMetricsResult     = api.OrderMetricsResult
+	OrderMetricsBucket     = api.OrderMetricsBucket
+	OrderMetricsGroup      = api.OrderMetricsGroup
+	OrderMetricsModelGroup = api.OrderMetricsModelGroup
 )
 
 const (

@@ -33,7 +33,7 @@ type activeLimits interface {
 }
 
 type authorizer interface {
-	Authorize(ctx context.Context, principal api.Principal, taskID string, target api.Target, consumerKind, workbenchKind, capability string) (api.Grant, error)
+	Authorize(ctx context.Context, principal api.Principal, taskID string, target api.Target, consumerKind, workbenchKind, capability string) (api.TaskControlGrant, error)
 }
 
 // identityWriteCapability is the identity permission this gate asks for: every
@@ -47,7 +47,7 @@ type preparer interface {
 }
 
 type billing interface {
-	Reserve(ctx context.Context, request api.ReserveRequest, then func(tx.Tx) error) (orderID string, wrote bool, err error)
+	Reserve(ctx context.Context, request api.OrderReserveRequest, then func(tx.Tx) error) (orderID string, wrote bool, err error)
 }
 
 type wake interface {
@@ -119,7 +119,7 @@ func (t *T) Submit(ctx context.Context, principal api.Principal, submission api.
 		return api.Handle{}, err
 	}
 
-	// 2. Target authorization and control Grant happen before route or pricing.
+	// 2. Target authorization and control TaskControlGrant happen before route or pricing.
 	grant, err := t.authorizer.Authorize(ctx, principal, taskID, submission.Target,
 		submission.ConsumerKind, submission.WorkbenchKind, identityWriteCapability)
 	if err != nil {
@@ -180,7 +180,7 @@ func (t *T) Submit(ctx context.Context, principal api.Principal, submission api.
 		Prepared: prepared, Grant: grant, KeyHash: keyHash, Fingerprint: fingerprint,
 		Now: t.now().UTC(),
 	}
-	request := reserveRequestOf(principal.UserID, taskID, orderID, prepared.Reserve)
+	request := reserveRequestOf(principal.UserID, taskID, orderID, prepared)
 
 	wroteLocally := false
 	reservedOrderID, billingWrote, reserveErr := t.billing.Reserve(ctx, request, func(txn tx.Tx) error {
@@ -354,29 +354,29 @@ func normalizeControlPrepared(prepared *api.Prepared, capability string) error {
 }
 
 // Quote runs authorization before preflight and never writes a task or an order.
-func (t *T) Quote(ctx context.Context, principal api.Principal, target api.Target, intent api.Intent) (api.Quote, error) {
+func (t *T) Quote(ctx context.Context, principal api.Principal, target api.Target, intent api.Intent) (api.TaskQuote, error) {
 	if err := internal.ValidatePrincipal(principal); err != nil {
-		return api.Quote{}, err
+		return api.TaskQuote{}, err
 	}
 	if strings.TrimSpace(target.Kind) == "" || strings.TrimSpace(target.ID) == "" {
-		return api.Quote{}, fmt.Errorf("%w: target kind and id are required", api.ErrInvalid)
+		return api.TaskQuote{}, fmt.Errorf("%w: target kind and id are required", api.ErrInvalid)
 	}
 	if err := internal.ValidateIntent(intent); err != nil {
-		return api.Quote{}, err
+		return api.TaskQuote{}, err
 	}
 	taskID, err := t.newID()
 	if err != nil || strings.TrimSpace(taskID) == "" {
-		return api.Quote{}, fmt.Errorf("%w: cannot mint preview id", api.ErrInvalid)
+		return api.TaskQuote{}, fmt.Errorf("%w: cannot mint preview id", api.ErrInvalid)
 	}
 	grant, err := t.authorizer.Authorize(ctx, principal, taskID, target, "", "", identityWriteCapability)
 	if err != nil {
 		if errors.Is(err, api.ErrDenied) {
-			return api.Quote{}, fmt.Errorf("%w: %w", api.ErrDenied, err)
+			return api.TaskQuote{}, fmt.Errorf("%w: %w", api.ErrDenied, err)
 		}
-		return api.Quote{}, err
+		return api.TaskQuote{}, err
 	}
 	if err := internal.ValidateGrant(grant, t.now()); err != nil {
-		return api.Quote{}, err
+		return api.TaskQuote{}, err
 	}
 	prepared, err := t.preparer.Prepare(ctx, api.PrepareRequest{
 		TaskID: taskID, UserID: principal.UserID, Capability: intent.Capability, Operation: intent.Operation,
@@ -385,16 +385,16 @@ func (t *T) Quote(ctx context.Context, principal api.Principal, target api.Targe
 		MaxChargeMicrocredits: intent.MaxChargeMicrocredits,
 	})
 	if err != nil {
-		return api.Quote{}, err
+		return api.TaskQuote{}, err
 	}
 	if err := normalizePrepared(&prepared, intent.Capability); err != nil {
-		return api.Quote{}, err
+		return api.TaskQuote{}, err
 	}
 	if intent.MaxChargeMicrocredits > 0 && prepared.Reserve.Microcredits > intent.MaxChargeMicrocredits {
-		return api.Quote{}, fmt.Errorf("%w: quoted %d exceeds authorized %d", api.ErrChargeLimitExceeded,
+		return api.TaskQuote{}, fmt.Errorf("%w: quoted %d exceeds authorized %d", api.ErrChargeLimitExceeded,
 			prepared.Reserve.Microcredits, intent.MaxChargeMicrocredits)
 	}
-	return api.Quote{
+	return api.TaskQuote{
 		AmountMicrocredits: prepared.Reserve.Microcredits, MultiplierBPS: prepared.Reserve.MultiplierBPS,
 		Lines: []string{}, LogicalModelID: prepared.LogicalModelID,
 		LogicalModelRevisionID: prepared.LogicalModelRevisionID, ChannelID: prepared.ChannelID,
@@ -417,6 +417,17 @@ func normalizePrepared(prepared *api.Prepared, capability string) error {
 		prepared.TaskType = TypeForCapability(prepared.Capability)
 	}
 	prepared.Reserve.Capability = prepared.Capability
+	// The model/route facts are copied from the Prepared top-level facts. The
+	// Prepared top-level is authoritative: if the pre-filled Reserve already
+	// carried a non-empty fact that disagrees with Prepared, the Prepared value
+	// overwrites it. These carry key/id only; no display name is projected here.
+	prepared.Reserve.Model = prepared.Model
+	prepared.Reserve.LogicalModelID = prepared.LogicalModelID
+	prepared.Reserve.ChannelID = prepared.ChannelID
+	prepared.Reserve.ChannelModelID = prepared.ChannelModelID
+	// Quantity is a usage count fact carried from Prepared.Reserve unchanged:
+	// normalizePrepared does not default or backfill it, and a 0 stays 0. The
+	// non-image fixed quantity=1 rule belongs to the billing side, not intake.
 	if prepared.Reserve.Microcredits <= 0 && prepared.ChargeMicrocredits > 0 {
 		prepared.Reserve.Microcredits = prepared.ChargeMicrocredits
 	}
@@ -438,10 +449,24 @@ func normalizePrepared(prepared *api.Prepared, capability string) error {
 	return nil
 }
 
-func reserveRequestOf(userID, taskID, orderID string, snapshot api.ReserveSnapshot) api.ReserveRequest {
-	return api.ReserveRequest{
+func reserveRequestOf(userID, taskID, orderID string, prepared api.Prepared) api.OrderReserveRequest {
+	snapshot := prepared.Reserve
+	return api.OrderReserveRequest{
 		UserID: userID, OrderID: orderID, IdempotencyKey: "task:" + taskID,
 		Capability: snapshot.Capability, BillingMode: snapshot.BillingMode,
+		// Model/route facts were copied from the Prepared top-level by
+		// normalizePrepared; they carry key/id only, no display name.
+		Model:          snapshot.Model,
+		LogicalModelID: snapshot.LogicalModelID,
+		ChannelID:      snapshot.ChannelID,
+		ChannelModelID: snapshot.ChannelModelID,
+		// Quantity is a usage count fact carried through unchanged; intake does
+		// not default or rewrite it (0 stays 0).
+		Quantity: snapshot.Quantity,
+		// Resolution and VideoSeconds are request-side selector facts carried
+		// through unchanged; intake neither interprets nor fabricates them.
+		Resolution:   snapshot.Resolution,
+		VideoSeconds: snapshot.VideoSeconds,
 		Microcredits: snapshot.Microcredits, ChargeLimitSet: snapshot.ChargeLimitSet,
 		ChargeLimitMicrocredits: snapshot.ChargeLimitMicrocredits, MultiplierBPS: snapshot.MultiplierBPS,
 		PriceTierID: snapshot.PriceTierID, PriceTierVersion: snapshot.PriceTierVersion,

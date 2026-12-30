@@ -173,6 +173,106 @@ func check(key string) bool { return strings.Contains(key, "..") }
 	}
 }
 
+func TestContractShapeAdvisory_WireTagsWithoutCommentRequirement(t *testing.T) {
+	files := map[string]string{
+		// Wire DTO with one untagged field: wire gap note.
+		"capability/foo/api/wire.go": `package api
+
+type Wire struct {
+	ID     string ` + "`json:\"id\"`" + `
+	Title  string
+	Owner  string ` + "`json:\"owner\"`" + `
+	Note   string ` + "`json:\"note\"`" + `
+	Amount int64  ` + "`json:\"amount\"`" + `
+}
+`,
+		// Zero-tag structs are internal/seam shapes by code shape alone:
+		// no doc-comment annotation is required, annotated or not.
+		"capability/foo/api/seam.go": `package api
+
+// SeamEntry is the ledger entry seam.
+// seam: billing / ledger entry request
+type SeamEntry struct {
+	OrderID string
+	UserID  string
+	Amount  int64
+	Memo    string
+	Key     string
+}
+`,
+		"capability/foo/api/candidate.go": `package api
+
+type Candidate struct {
+	OrderID string
+	UserID  string
+	Amount  int64
+	Memo    string
+	Key     string
+}
+`,
+	}
+	notes := contractShapeNotes(fixture(t, files), "")
+	joined := strings.Join(notes, "\n")
+	for _, want := range []string{
+		"capability/foo/api/wire.go",
+		"exported wire DTO fields lack an explicit json tag",
+		"Wire.Title",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected note containing %q, got:\n%s", want, joined)
+		}
+	}
+	for _, unwanted := range []string{"seam", "SeamEntry", "Candidate", "注释"} {
+		if strings.Contains(joined, unwanted) {
+			t.Fatalf("zero-tag struct must not require a seam comment, got:\n%s", joined)
+		}
+	}
+	obs := captureObserve(t, func() { runContractShapeAdvisory(fixture(t, files), "") })
+	if !strings.Contains(obs, "arch: observe: contract-shape-advisory:") {
+		t.Fatalf("expected advisory observe output, got %q", obs)
+	}
+	// Classification noise never becomes a hard finding.
+	wantClean(t, runRule(t, ruleDuplicateWireShape, files))
+}
+
+func TestContractShapeAdvisory_SameNameDifferentShapeObserveOnly(t *testing.T) {
+	files := map[string]string{
+		"capability/foo/api/contract.go": `package api
+
+type Order struct {
+	ID     string ` + "`json:\"id\"`" + `
+	Status string ` + "`json:\"status\"`" + `
+	Amount int64  ` + "`json:\"amount\"`" + `
+}
+`,
+		"capability/bar/api/contract.go": `package api
+
+type Order struct {
+	OrderID   string ` + "`json:\"order_id\"`" + `
+	UserID    string ` + "`json:\"user_id\"`" + `
+	ProductID string ` + "`json:\"product_id\"`" + `
+	Quantity  int64  ` + "`json:\"quantity\"`" + `
+	Total     int64  ` + "`json:\"total\"`" + `
+	Currency  string ` + "`json:\"currency\"`" + `
+}
+`,
+	}
+	notes := contractShapeNotes(fixture(t, files), "")
+	joined := strings.Join(notes, "\n")
+	for _, want := range []string{
+		`same-name api type "Order" declared with different shapes`,
+		"capability/bar/api.Order",
+		"capability/foo/api.Order",
+		"X13 triage pending",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected observe note containing %q, got:\n%s", want, joined)
+		}
+	}
+	// Observe only this round: same-name different-shape is never a hard finding.
+	wantClean(t, runRule(t, ruleDuplicateWireShape, files))
+}
+
 func TestAdvisories_NeverProduceFindings(t *testing.T) {
 	// A fixture that hits all three advisories must still produce zero hard
 	// findings and zero exit-code changes: advisory lines are observe-only.

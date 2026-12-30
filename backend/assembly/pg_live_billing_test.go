@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"math/big"
 	"os"
 	"strings"
 	"testing"
@@ -73,13 +72,13 @@ func newPGGraph(t *testing.T) *adminSurfaceGraph {
 func TestPG_Live_BillingSettleRefundRestore(t *testing.T) {
 	ctx := context.Background()
 	g := newPGGraph(t)
-	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(1_000_000), "seed"); err != nil {
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, 1_000_000, "seed"); err != nil {
 		t.Fatalf("grant: %v", err)
 	}
 	// token: 2 input @10 + 3 output @20 = 80; hold 1000 -> refund 920.
 	o, err := g.graph.Billing.Reserve(ctx, billingapi.ReserveRequest{
-		UserID: g.user.UserID, Capability: "text", IdempotencyKey: "pg-token-1", Microcredits: *big.NewInt(1000),
-		BillingMode: "token", InputTokenPriceMicrocredits: *big.NewInt(10), OutputTokenPriceMicrocredits: *big.NewInt(20),
+		UserID: g.user.UserID, Capability: "text", IdempotencyKey: "pg-token-1", Microcredits: 1000,
+		BillingMode: "token", InputTokenPriceMicrocredits: 10, OutputTokenPriceMicrocredits: 20,
 	})
 	if err != nil {
 		t.Fatalf("reserve: %v", err)
@@ -88,32 +87,32 @@ func TestPG_Live_BillingSettleRefundRestore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("settle: %v", err)
 	}
-	if o.Status != "settled" || o.ActualMicrocredits.Int64() != 80 || o.RefundedMicrocredits.Int64() != 920 {
+	if o.Status != "settled" || o.ActualMicrocredits != 80 || o.RefundedMicrocredits != 920 {
 		t.Fatalf("settle order = %+v", o)
 	}
 	// refundable order 500; refund with caller idem; replay; restore with usage 1 in @10 = 10.
 	r, err := g.graph.Billing.Reserve(ctx, billingapi.ReserveRequest{
-		UserID: g.user.UserID, Capability: "text", IdempotencyKey: "pg-token-2", Microcredits: *big.NewInt(500),
-		BillingMode: "token", InputTokenPriceMicrocredits: *big.NewInt(10), OutputTokenPriceMicrocredits: *big.NewInt(20),
+		UserID: g.user.UserID, Capability: "text", IdempotencyKey: "pg-token-2", Microcredits: 500,
+		BillingMode: "token", InputTokenPriceMicrocredits: 10, OutputTokenPriceMicrocredits: 20,
 	})
 	if err != nil {
 		t.Fatalf("reserve2: %v", err)
 	}
-	rf, err := g.graph.Billing.Refund(ctx, r.ID, *big.NewInt(500), g.admin.UserID, "pg refund", "pg-key-1")
+	rf, err := g.graph.Billing.Refund(ctx, r.ID, 500, g.admin.UserID, "pg refund", "pg-key-1")
 	if err != nil {
 		t.Fatalf("refund: %v", err)
 	}
-	if rf.Status != "refunded" || rf.RefundedMicrocredits.Int64() != 500 {
+	if rf.Status != "refunded" || rf.RefundedMicrocredits != 500 {
 		t.Fatalf("refund order = %+v", rf)
 	}
-	if _, err := g.graph.Billing.Refund(ctx, r.ID, *big.NewInt(500), g.admin.UserID, "pg refund", "pg-key-1"); err != nil {
+	if _, err := g.graph.Billing.Refund(ctx, r.ID, 500, g.admin.UserID, "pg refund", "pg-key-1"); err != nil {
 		t.Fatalf("refund replay: %v", err)
 	}
 	rs, err := g.graph.Billing.Restore(ctx, g.admin.UserID, billingapi.SettleRequest{OrderID: r.ID, InputTokens: 1})
 	if err != nil {
 		t.Fatalf("restore: %v", err)
 	}
-	if rs.Status != "settled" || rs.ActualMicrocredits.Int64() != 10 || rs.RefundedMicrocredits.Int64() != 490 {
+	if rs.Status != "settled" || rs.ActualMicrocredits != 10 || rs.RefundedMicrocredits != 490 {
 		t.Fatalf("restore order = %+v", rs)
 	}
 	acct, err := g.graph.Billing.Account(ctx, g.user.UserID)
@@ -125,7 +124,7 @@ func TestPG_Live_BillingSettleRefundRestore(t *testing.T) {
 	} else if total < 4 {
 		t.Fatalf("ledger page total = %d, want at least 4", total)
 	}
-	t.Logf("PG_LIVE_OK account available=%s reserved=%s actual=%s refunded=%s", acct.AvailableMicrocredits.String(), acct.ReservedMicrocredits.String(), o.ActualMicrocredits.String(), rf.RefundedMicrocredits.String())
+	t.Logf("PG_LIVE_OK account available=%d reserved=%d actual=%d refunded=%d", acct.AvailableMicrocredits, acct.ReservedMicrocredits, o.ActualMicrocredits, rf.RefundedMicrocredits)
 }
 
 // TestPG_Live_ConcurrentRefundsDifferentKeys proves on PostgreSQL READ
@@ -135,11 +134,11 @@ func TestPG_Live_BillingSettleRefundRestore(t *testing.T) {
 func TestPG_Live_ConcurrentRefundsDifferentKeys(t *testing.T) {
 	ctx := context.Background()
 	g := newPGGraph(t)
-	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(1000), "seed"); err != nil {
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, 1000, "seed"); err != nil {
 		t.Fatalf("grant: %v", err)
 	}
 	o, err := g.graph.Billing.Reserve(ctx, billingapi.ReserveRequest{
-		UserID: g.user.UserID, Capability: "text", IdempotencyKey: "pg-race", Microcredits: *big.NewInt(300),
+		UserID: g.user.UserID, Capability: "text", IdempotencyKey: "pg-race", Microcredits: 300,
 	})
 	if err != nil {
 		t.Fatalf("reserve: %v", err)
@@ -147,7 +146,7 @@ func TestPG_Live_ConcurrentRefundsDifferentKeys(t *testing.T) {
 	errs := make(chan error, 2)
 	for _, key := range []string{"pg-race-a", "pg-race-b"} {
 		go func(k string) {
-			_, err := g.graph.Billing.Refund(ctx, o.ID, *big.NewInt(300), g.admin.UserID, "race", k)
+			_, err := g.graph.Billing.Refund(ctx, o.ID, 300, g.admin.UserID, "race", k)
 			errs <- err
 		}(key)
 	}
@@ -171,8 +170,8 @@ func TestPG_Live_ConcurrentRefundsDifferentKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("order read: %v", err)
 	}
-	if read.Status != "refunded" || read.RefundedMicrocredits.Int64() != 300 {
-		t.Fatalf("order after race = status %q refunded %s, want refunded 300", read.Status, read.RefundedMicrocredits.String())
+	if read.Status != "refunded" || read.RefundedMicrocredits != 300 {
+		t.Fatalf("order after race = status %q refunded %d, want refunded 300", read.Status, read.RefundedMicrocredits)
 	}
 	var n int
 	var sum int64
@@ -188,8 +187,8 @@ func TestPG_Live_ConcurrentRefundsDifferentKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("account: %v", err)
 	}
-	if acct.AvailableMicrocredits.Int64() != 1000 || acct.ReservedMicrocredits.Int64() != 0 {
-		t.Fatalf("account after race = available %s reserved %s, want 1000/0", acct.AvailableMicrocredits.String(), acct.ReservedMicrocredits.String())
+	if acct.AvailableMicrocredits != 1000 || acct.ReservedMicrocredits != 0 {
+		t.Fatalf("account after race = available %d reserved %d, want 1000/0", acct.AvailableMicrocredits, acct.ReservedMicrocredits)
 	}
 	if _, _, err := g.graph.Billing.Ledger(ctx, g.user.UserID, "", 100, 0); err != nil {
 		t.Fatalf("ledger page after concurrent refund: %v", err)
@@ -204,12 +203,12 @@ func TestPG_Live_ConcurrentRefundsDifferentKeys(t *testing.T) {
 func TestPG_Live_SettleRollbackOnLedgerFailure(t *testing.T) {
 	ctx := context.Background()
 	g := newPGGraph(t)
-	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(1000), "seed"); err != nil {
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, 1000, "seed"); err != nil {
 		t.Fatalf("grant: %v", err)
 	}
 	o, err := g.graph.Billing.Reserve(ctx, billingapi.ReserveRequest{
-		UserID: g.user.UserID, Capability: "text", IdempotencyKey: "pg-rollback", Microcredits: *big.NewInt(500),
-		BillingMode: "token", InputTokenPriceMicrocredits: *big.NewInt(10),
+		UserID: g.user.UserID, Capability: "text", IdempotencyKey: "pg-rollback", Microcredits: 500,
+		BillingMode: "token", InputTokenPriceMicrocredits: 10,
 	})
 	if err != nil {
 		t.Fatalf("reserve: %v", err)
@@ -227,15 +226,15 @@ func TestPG_Live_SettleRollbackOnLedgerFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("order read after rollback: %v", err)
 	}
-	if read.Status != "reserved" || read.ActualMicrocredits.Sign() != 0 {
-		t.Fatalf("order after failed settle = status %q actual %s, want reserved/0", read.Status, read.ActualMicrocredits.String())
+	if read.Status != "reserved" || read.ActualMicrocredits != 0 {
+		t.Fatalf("order after failed settle = status %q actual %d, want reserved/0", read.Status, read.ActualMicrocredits)
 	}
 	acct, err := g.graph.Billing.Account(ctx, g.user.UserID)
 	if err != nil {
 		t.Fatalf("account after rollback: %v", err)
 	}
-	if acct.AvailableMicrocredits.Int64() != 500 || acct.ReservedMicrocredits.Int64() != 500 {
-		t.Fatalf("account after failed settle = available %s reserved %s, want 500/500", acct.AvailableMicrocredits.String(), acct.ReservedMicrocredits.String())
+	if acct.AvailableMicrocredits != 500 || acct.ReservedMicrocredits != 500 {
+		t.Fatalf("account after failed settle = available %d reserved %d, want 500/500", acct.AvailableMicrocredits, acct.ReservedMicrocredits)
 	}
 	var n int
 	if err := g.db.QueryRowContext(ctx, `SELECT count(*) FROM credit_ledger_entries WHERE order_id = $1 AND entry_type = 'order_settle'`, o.ID).Scan(&n); err != nil {
@@ -291,7 +290,7 @@ func TestPG_Live_PaidOnSubsecondBoundary(t *testing.T) {
 			Provider: "testpay", AmountCents: 1000, Currency: "CNY", Status: "pending",
 			IdempotencyKey: fmt.Sprintf("pg-bound-k-%d", i), CreatedAt: g.now, UpdatedAt: g.now,
 		}
-		draft.CreditedMicrocredits = *big.NewInt(500)
+		draft.CreditedMicrocredits = 500
 		if _, created, err := store.Create(ctx, draft); err != nil || !created {
 			t.Fatalf("create %d: created=%v err=%v", i, created, err)
 		}
@@ -408,7 +407,7 @@ func TestPG_Live_RedeemCodeHashAndExpiry(t *testing.T) {
 	}
 
 	expiry := g.now.Add(time.Hour)
-	batch, err := g.graph.Billing.CreateRedeemBatch(ctx, g.admin.UserID, *big.NewInt(5000), 2, "pg hash expiry", expiry)
+	batch, err := g.graph.Billing.CreateRedeemBatch(ctx, g.admin.UserID, 5000, 2, "pg hash expiry", expiry)
 	if err != nil {
 		t.Fatalf("create timed batch: %v", err)
 	}
@@ -481,7 +480,7 @@ func TestPG_Live_RedeemCodeHashAndExpiry(t *testing.T) {
 		t.Fatalf("claim before expiry: %v", err)
 	}
 	afterClaim, err := g.graph.Billing.Account(ctx, g.user.UserID)
-	if err != nil || afterClaim.AvailableMicrocredits.Cmp(new(big.Int).Add(&before.AvailableMicrocredits, big.NewInt(5000))) != 0 {
+	if err != nil || afterClaim.AvailableMicrocredits != before.AvailableMicrocredits+5000 {
 		t.Fatalf("account after claim = %+v err %v, want +5000", afterClaim, err)
 	}
 
@@ -495,14 +494,14 @@ func TestPG_Live_RedeemCodeHashAndExpiry(t *testing.T) {
 		t.Fatalf("expired claim = %v, want ErrRedeemCodeExpired", err)
 	}
 	afterExpired, err := g.graph.Billing.Account(ctx, g.user.UserID)
-	if err != nil || afterExpired.AvailableMicrocredits.Cmp(&afterClaim.AvailableMicrocredits) != 0 {
-		t.Fatalf("expired claim moved the balance: before %s after %s err %v",
-			afterClaim.AvailableMicrocredits.String(), afterExpired.AvailableMicrocredits.String(), err)
+	if err != nil || afterExpired.AvailableMicrocredits != afterClaim.AvailableMicrocredits {
+		t.Fatalf("expired claim moved the balance: before %d after %d err %v",
+			afterClaim.AvailableMicrocredits, afterExpired.AvailableMicrocredits, err)
 	}
 
 	// A batch created without expires_at stays claimable even after the clock
 	// that expired the previous batch.
-	forever, err := g.graph.Billing.CreateRedeemBatch(ctx, g.admin.UserID, *big.NewInt(700), 1, "pg forever", time.Time{})
+	forever, err := g.graph.Billing.CreateRedeemBatch(ctx, g.admin.UserID, 700, 1, "pg forever", time.Time{})
 	if err != nil || !forever.ExpiresAt.IsZero() {
 		t.Fatalf("no-expiry batch = %+v err %v", forever, err)
 	}
@@ -510,7 +509,7 @@ func TestPG_Live_RedeemCodeHashAndExpiry(t *testing.T) {
 		t.Fatalf("claim no-expiry batch: %v", err)
 	}
 	final, err := g.graph.Billing.Account(ctx, g.user.UserID)
-	if err != nil || final.AvailableMicrocredits.Cmp(new(big.Int).Add(&afterExpired.AvailableMicrocredits, big.NewInt(700))) != 0 {
+	if err != nil || final.AvailableMicrocredits != afterExpired.AvailableMicrocredits+700 {
 		t.Fatalf("account after no-expiry claim = %+v err %v, want +700", final, err)
 	}
 	t.Logf("PG_LIVE_REDEEM_HASH_EXPIRY_OK hash=%s suffix=%s", hash[:12], suffix)

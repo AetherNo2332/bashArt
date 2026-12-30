@@ -39,11 +39,11 @@ func (f *fakeMediaSource) ReadLogMedia(_ context.Context, _ api.LogMediaRef) ([]
 // the module's type assertion succeeds.
 type analyticsMemory struct {
 	*contracttest.Memory
-	gotFilter api.CallLogFilter
+	gotFilter api.CallLogQuery
 	out       api.CallLogAnalytics
 }
 
-func (a *analyticsMemory) CallLogAnalytics(_ context.Context, filter api.CallLogFilter) (api.CallLogAnalytics, error) {
+func (a *analyticsMemory) CallLogAnalytics(_ context.Context, filter api.CallLogQuery) (api.CallLogAnalytics, error) {
 	a.gotFilter = filter
 	return a.out, nil
 }
@@ -111,12 +111,12 @@ func TestModule_CallLogMediaHappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := module.CallLogMedia(ctx, "cl1")
+	meta, data, err := module.CallLogMedia(ctx, "cl1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Kind != "video" || got.Name != "clip.mp4" || got.MimeType != "video/mp4" || string(got.Data) != "bytes" {
-		t.Fatalf("media = %+v", got)
+	if meta.Kind != "video" || meta.Name != "clip.mp4" || meta.MimeType != "video/mp4" || string(data) != "bytes" {
+		t.Fatalf("media = %+v", meta)
 	}
 	if media.readCalls != 1 {
 		t.Fatalf("read calls = %d, want 1", media.readCalls)
@@ -133,7 +133,7 @@ func TestModule_CallLogMediaNilSourceFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := module.CallLogMedia(ctx, "cl1"); !errors.Is(err, api.ErrOutboundUnavailable) {
+	if _, _, err := module.CallLogMedia(ctx, "cl1"); !errors.Is(err, api.ErrOutboundUnavailable) {
 		t.Fatalf("nil media source = %v, want ErrOutboundUnavailable", err)
 	}
 }
@@ -148,7 +148,7 @@ func TestModule_CallLogAnalyticsDefaultsWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := module.CallLogAnalytics(ctx, api.CallLogFilter{}); err != nil {
+	if _, err := module.CallLogAnalytics(ctx, api.CallLogQuery{}); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
@@ -171,10 +171,10 @@ func TestModule_CallLogAnalyticsRejectsInvalidWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	if _, err := module.CallLogAnalytics(ctx, api.CallLogFilter{From: now, To: now.Add(-time.Hour)}); !errors.Is(err, api.ErrInvalidCallLog) {
+	if _, err := module.CallLogAnalytics(ctx, api.CallLogQuery{From: now, To: now.Add(-time.Hour)}); !errors.Is(err, api.ErrInvalidCallLog) {
 		t.Fatalf("from>to = %v, want ErrInvalidCallLog", err)
 	}
-	if _, err := module.CallLogAnalytics(ctx, api.CallLogFilter{From: now, To: now.Add(400 * 24 * time.Hour)}); !errors.Is(err, api.ErrInvalidCallLog) {
+	if _, err := module.CallLogAnalytics(ctx, api.CallLogQuery{From: now, To: now.Add(400 * 24 * time.Hour)}); !errors.Is(err, api.ErrInvalidCallLog) {
 		t.Fatalf("span>366d = %v, want ErrInvalidCallLog", err)
 	}
 	if !analytics.gotFilter.From.IsZero() {
@@ -189,7 +189,7 @@ func TestModule_CallLogAnalyticsStoreNotWiredFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = module.CallLogAnalytics(ctx, api.CallLogFilter{})
+	_, err = module.CallLogAnalytics(ctx, api.CallLogQuery{})
 	if !errors.Is(err, api.ErrOutboundUnavailable) {
 		t.Fatalf("non-analytics store = %v, want ErrOutboundUnavailable", err)
 	}

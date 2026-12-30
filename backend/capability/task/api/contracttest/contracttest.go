@@ -5,6 +5,7 @@ package contracttest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -12,21 +13,38 @@ import (
 	"testing"
 	"time"
 
+	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/task/api"
+	"bashart/backend/foundation/identity"
 	"bashart/backend/foundation/tx"
 )
 
-// controlPlane is the private constraint for Run. api.ControlPlane and
-// *task.Module both satisfy it structurally, so callers never spell api.Deps.
+// controlPlane is the private user-face constraint for Run. It mirrors
+// api.ControlPlane: submission, quote, snapshot, owner list, cancel, retry and
+// the naming rule. The admin read axes (AdminUserTaskReader, TaskAdminOverviewReader,
+// ...) are separate contracts and must not be folded into this seam, so a caller
+// typed as api.ControlPlane still satisfies it.
 type controlPlane interface {
 	SubmitForPrincipal(ctx context.Context, principal api.Principal, submission api.Submission) (api.Handle, error)
 	SubmitControlLease(ctx context.Context, principal api.Principal, submission api.Submission) (api.Handle, error)
-	QuoteTask(ctx context.Context, principal api.Principal, target api.Target, intent api.Intent) (api.Quote, error)
+	QuoteTask(ctx context.Context, principal api.Principal, target api.Target, intent api.Intent) (api.TaskQuote, error)
 	Snapshot(ctx context.Context, principal api.Principal, taskID string) (api.TaskSnapshot, error)
 	ListTasks(ctx context.Context, principal api.Principal, query api.TaskListQuery) (api.TaskListPage, error)
 	CancelTask(ctx context.Context, principal api.Principal, taskID, reason string) (api.Handle, error)
 	RetryTask(ctx context.Context, principal api.Principal, taskID string) (api.RetryAuthorization, error)
+	RescueMedia(ctx context.Context, principal api.Principal, taskID string) (api.TaskRescueResult, error)
 	TypeForCapability(capability string) string
+}
+
+// overviewSeam is the private constraint for RunOverview. The read methods
+// mirror api.TaskAdminOverviewReader; the two submit methods are only used to build
+// the in-memory fixture rows. The public read contract stays on
+// api.TaskAdminOverviewReader; this combined local interface wires the suite only.
+type overviewSeam interface {
+	SubmitForPrincipal(ctx context.Context, principal api.Principal, submission api.Submission) (api.Handle, error)
+	SubmitControlLease(ctx context.Context, principal api.Principal, submission api.Submission) (api.Handle, error)
+	TaskCounts(ctx context.Context) (api.AdminTaskCounts, error)
+	QueuedTasks(ctx context.Context, query api.AdminQueueQuery) (api.TaskListPage, error)
 }
 
 type callLog struct{ events []string }
@@ -119,12 +137,12 @@ func (s *memoryStore) seedWinner(taskID, orderID, status, fingerprint string) {
 	s.tasks[taskID] = api.TaskSnapshot{
 		ID: taskID, UserID: "user-1", Type: "canvas_image", ConsumerKind: "workbench",
 		TargetKind: "workbench", TargetID: "user-1", Execution: api.Execution{Status: status, Stage: status},
-		Billing: api.Billing{OrderID: orderID}, Resources: []api.Resource{},
+		Billing: api.Billing{OrderID: orderID}, Resources: []api.TaskResource{},
 	}
 	s.summaries[taskID] = memorySummary{userID: "user-1", orderID: orderID, item: api.TaskListItem{
 		ID: taskID, Type: "canvas_image", ConsumerKind: "workbench", TargetKind: "workbench",
 		TargetID: "user-1", Status: status, Stage: status, AuthorizedMicrocredits: 1000,
-		Resources: []api.Resource{},
+		Resources: []api.TaskResource{},
 	}}
 	s.epochs[taskID] = 1
 }
@@ -143,7 +161,7 @@ func memoryTaskItem(draft api.Draft, status, stage string) api.TaskListItem {
 		WorkbenchKind: draft.Submission.WorkbenchKind, Application: draft.Submission.Application,
 		BusinessRef: draft.Submission.BusinessRef, LogicalModelID: draft.Prepared.LogicalModelID,
 		Model: draft.Prepared.Model, Status: status, Stage: stage, AuthorizedMicrocredits: authorized,
-		Resources: []api.Resource{}, CreatedAt: draft.Now, UpdatedAt: draft.Now,
+		Resources: []api.TaskResource{}, CreatedAt: draft.Now, UpdatedAt: draft.Now,
 	}
 }
 
@@ -179,7 +197,7 @@ func (s *memoryStore) InsertSubmitted(_ context.Context, txn tx.Tx, draft api.Dr
 		ID: draft.TaskID, UserID: draft.Principal.UserID, Type: draft.Prepared.TaskType,
 		ConsumerKind: draft.Submission.ConsumerKind, TargetKind: draft.Submission.Target.Kind,
 		TargetID: draft.Submission.Target.ID, Execution: api.Execution{Status: "queued", Stage: "queued"},
-		Billing: api.Billing{OrderID: draft.OrderID}, Resources: []api.Resource{},
+		Billing: api.Billing{OrderID: draft.OrderID}, Resources: []api.TaskResource{},
 		CreatedAt: draft.Now, UpdatedAt: draft.Now,
 	}
 	s.summaries[draft.TaskID] = memorySummary{userID: draft.Principal.UserID, orderID: draft.OrderID,
@@ -198,7 +216,7 @@ func (s *memoryStore) InsertControlTask(_ context.Context, draft api.Draft) erro
 		ID: draft.TaskID, UserID: draft.Principal.UserID, Type: draft.Prepared.TaskType,
 		ConsumerKind: draft.Submission.ConsumerKind, TargetKind: draft.Submission.Target.Kind,
 		TargetID: draft.Submission.Target.ID, Execution: api.Execution{Status: "queued", Stage: "queued", Unbilled: true},
-		Resources: []api.Resource{}, CreatedAt: draft.Now, UpdatedAt: draft.Now,
+		Resources: []api.TaskResource{}, CreatedAt: draft.Now, UpdatedAt: draft.Now,
 	}
 	s.summaries[draft.TaskID] = memorySummary{userID: draft.Principal.UserID, orderID: draft.OrderID,
 		item: memoryTaskItem(draft, "queued", "queued")}
@@ -223,7 +241,7 @@ func (s *memoryStore) ClaimNext(_ context.Context, consumerKind, capability, tas
 	}
 	task := api.ExecutionTask{TaskID: "task-1", UserID: "user-1", OwnerKind: "user",
 		ConsumerKind: "workbench", TargetKind: "workbench", TargetID: "user-1", BillingOrderID: "order-1",
-		GrantID: "grant-1", GrantSubject: "user-1", CapabilitiesJSON: `["write"]`,
+		GrantID: "grant-1", GrantSubject: "user-1", Capabilities: []string{"write"},
 		GrantExpiresAt: now.Add(time.Hour), BindingEpoch: 2, TaskEpoch: 2, LeaseOwner: workerID,
 		LeaseExpiresAt: now.Add(lease), Status: "running", Stage: "claimed", AuthorizedMicrocredits: 1000}
 	leaseValue := api.Lease{TaskID: task.TaskID, WorkerID: workerID, Epoch: 2, ExpiresAt: task.LeaseExpiresAt,
@@ -381,7 +399,7 @@ func (s *memoryStore) ListTasks(_ context.Context, userID string, query api.Task
 			continue
 		}
 		if item.Resources == nil {
-			item.Resources = []api.Resource{}
+			item.Resources = []api.TaskResource{}
 		}
 		rows = append(rows, item)
 	}
@@ -390,6 +408,73 @@ func (s *memoryStore) ListTasks(_ context.Context, userID string, query api.Task
 			return rows[i].CreatedAt.After(rows[j].CreatedAt)
 		}
 		return rows[i].ID > rows[j].ID
+	})
+	total := int64(len(rows))
+	start := (query.Page - 1) * query.PageSize
+	if start > len(rows) {
+		start = len(rows)
+	}
+	end := start + query.PageSize
+	if end > len(rows) {
+		end = len(rows)
+	}
+	items := make([]api.TaskListItem, end-start)
+	copy(items, rows[start:end])
+	return api.TaskListPage{Items: items, Total: total, Page: query.Page, PageSize: query.PageSize}, nil
+}
+
+// AdminTaskCounts derives the platform-wide status buckets from the fake task
+// rows, excluding unbilled control leases the same wording the SQL store uses.
+func (s *memoryStore) AdminTaskCounts(_ context.Context) (api.AdminTaskCounts, error) {
+	var out api.AdminTaskCounts
+	for _, snap := range s.tasks {
+		if snap.Execution.Unbilled {
+			continue
+		}
+		out.Total++
+		switch snap.Execution.Status {
+		case "queued":
+			out.Queued++
+		case "running":
+			out.Running++
+		case "succeeded":
+			out.Succeeded++
+		case "failed":
+			out.Failed++
+		case "canceled":
+			out.Canceled++
+		}
+	}
+	return out, nil
+}
+
+// ListQueuedTasks returns the fake non-terminal rows, global scope, oldest
+// first, paged the same way the SQL store lists them. Unbilled control leases
+// are excluded like the real store.
+func (s *memoryStore) ListQueuedTasks(_ context.Context, query api.AdminQueueQuery) (api.TaskListPage, error) {
+	if query.Page < 1 || query.PageSize < 1 || query.PageSize > api.MaxTaskPageSize {
+		return api.TaskListPage{}, api.ErrInvalid
+	}
+	rows := make([]api.TaskListItem, 0, len(s.summaries))
+	for id, row := range s.summaries {
+		snap := s.tasks[id]
+		if snap.Execution.Unbilled {
+			continue
+		}
+		if snap.Execution.Status != "queued" && snap.Execution.Status != "running" {
+			continue
+		}
+		item := row.item
+		if item.Resources == nil {
+			item.Resources = []api.TaskResource{}
+		}
+		rows = append(rows, item)
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if !rows[i].CreatedAt.Equal(rows[j].CreatedAt) {
+			return rows[i].CreatedAt.Before(rows[j].CreatedAt)
+		}
+		return rows[i].ID < rows[j].ID
 	})
 	total := int64(len(rows))
 	start := (query.Page - 1) * query.PageSize
@@ -426,6 +511,68 @@ func (s *memoryStore) MarkDelivered(context.Context, string, string, time.Time) 
 
 func (s *memoryStore) RecordDeliveryFailure(context.Context, string, string, string, string, time.Time, time.Time) (bool, error) {
 	return false, nil
+}
+
+func (s *memoryStore) LoadRecoveryRequest(context.Context, string) (api.RecoveryRecord, bool, error) {
+	return api.RecoveryRecord{}, false, nil
+}
+
+func (s *memoryStore) InsertRecoveryPending(context.Context, api.RecoveryRecord) (bool, error) {
+	return false, nil
+}
+
+func (s *memoryStore) MarkRecoveryRecovered(context.Context, string, string, time.Time) error {
+	return nil
+}
+
+func (s *memoryStore) MarkRecoveryFailed(context.Context, string, string, time.Time) error {
+	return nil
+}
+
+func (s *memoryStore) RequeueForRecovery(context.Context, string, string, time.Time, func(tx.Tx) error) (bool, error) {
+	return true, nil
+}
+
+func (s *memoryStore) CompleteRecovered(_ context.Context, taskID, _ string, resource api.TaskResource, _ time.Time, then func(tx.Tx) error) (bool, error) {
+	if then != nil {
+		if err := then(memoryTx{}); err != nil {
+			return false, err
+		}
+	}
+	snap, ok := s.tasks[taskID]
+	if !ok {
+		return false, nil
+	}
+	snap.Execution.Status = "succeeded"
+	snap.Execution.Stage = "completed"
+	snap.Resources = []api.TaskResource{resource}
+	s.tasks[taskID] = snap
+	return true, nil
+}
+
+func (s *memoryStore) LoadRescueFacts(_ context.Context, userID, taskID string) (api.RescueFacts, bool, error) {
+	snap, ok := s.tasks[taskID]
+	if !ok || snap.UserID != userID {
+		return api.RescueFacts{}, false, nil
+	}
+	return api.RescueFacts{
+		Status: snap.Execution.Status, OrderID: snap.Billing.OrderID,
+		TargetKind: snap.TargetKind, TargetID: snap.TargetID, ConsumerKind: snap.ConsumerKind,
+		Resources: snap.Resources,
+	}, true, nil
+}
+
+func (s *memoryStore) SaveRescueCheckpoint(_ context.Context, _, _, checkpointJSON string, _ time.Time) error {
+	_ = checkpointJSON
+	return nil
+}
+
+func (s *memoryStore) ClaimRecovery(context.Context, string, string, time.Time, time.Duration) (bool, error) {
+	return true, nil
+}
+
+func (s *memoryStore) ReleaseRecoveryLease(context.Context, string, string) error {
+	return nil
 }
 
 type memorySink struct{ calls int }
@@ -523,24 +670,24 @@ type memoryAuthorizer struct {
 	now                  time.Time
 	deny                 bool
 	err                  error
-	grant                *api.Grant
+	grant                *api.TaskControlGrant
 }
 
-func (a *memoryAuthorizer) Authorize(_ context.Context, principal api.Principal, _ string, _ api.Target, _, _, _ string) (api.Grant, error) {
+func (a *memoryAuthorizer) Authorize(_ context.Context, principal api.Principal, _ string, _ api.Target, _, _, _ string) (api.TaskControlGrant, error) {
 	a.log.add("authorize")
 	a.calls++
 	if a.err != nil {
-		return api.Grant{}, a.err
+		return api.TaskControlGrant{}, a.err
 	}
 	if a.deny {
-		return api.Grant{}, fmt.Errorf("%w: target is not owned by principal", api.ErrDenied)
+		return api.TaskControlGrant{}, fmt.Errorf("%w: target is not owned by principal", api.ErrDenied)
 	}
 	if a.grant != nil {
 		return *a.grant, nil
 	}
-	return api.Grant{
+	return api.TaskControlGrant{
 		ID: "grant-1", ExpiresAt: a.now.Add(time.Hour), Subject: principal.UserID,
-		OwnerUserID: principal.UserID, Capabilities: []string{"write"},
+		OwnerUserID: principal.UserID, Capabilities: []identity.Capability{"write"},
 	}, nil
 }
 
@@ -576,11 +723,12 @@ func defaultPrepared() api.Prepared {
 		TaskType: "canvas_image", Capability: "image", Operation: "text_to_image",
 		LogicalModelID: "model-1", LogicalModelRevisionID: "rev-1", RouteID: "route-1",
 		ChannelModelID: "cm-1", ChannelID: "channel-1", Model: "mock-image", Protocol: "image.openai",
-		InputJSON:          `{"prompt":"safe token=sk-secret-token-123","api_key":"hidden"}`,
-		PlanJSON:           `{"authorization":"Bearer supersecret"}`,
+		InputJSON:          json.RawMessage(`{"prompt":"safe token=sk-secret-token-123","api_key":"hidden"}`),
+		PlanJSON:           json.RawMessage(`{"authorization":"Bearer supersecret"}`),
 		ChargeMicrocredits: 1000, MultiplierBPS: 10000,
 		Reserve: api.ReserveSnapshot{
 			Capability: "image", BillingMode: "fixed", Microcredits: 1000,
+			Model: "mock-image", LogicalModelID: "model-1", ChannelID: "channel-1", ChannelModelID: "cm-1",
 			ChargeLimitSet: true, ChargeLimitMicrocredits: 1000, MultiplierBPS: 10000,
 			PriceTierID: "tier-1", PriceTierVersion: 3, UserGroup: "default", PriceCurrency: "CNY",
 			CurrencyRateMicrocredits: 10000, VideoFormulaTokens: 7, ReferenceVideoDurationMillis: 5000,
@@ -619,21 +767,21 @@ func (memoryTx) Query(context.Context, string, ...any) (tx.Rows, error) {
 
 type memoryBilling struct {
 	log               *callLog
-	orders            map[string]api.Order
+	orders            map[string]billingapi.Order
 	reserveCalls      int
 	thenCalls         int
 	orderCalls        int
 	runningCalls      int
 	settleCalls       int
-	lastRequest       api.ReserveRequest
+	lastRequest       api.OrderReserveRequest
 	lastUsage         api.Usage
 	lastSettleOrderID string
 	reserveErr        error
 	settleErr         error
-	reserveOverride   func(ctx context.Context, request api.ReserveRequest, then func(tx.Tx) error) (string, bool, error)
+	reserveOverride   func(ctx context.Context, request api.OrderReserveRequest, then func(tx.Tx) error) (string, bool, error)
 }
 
-func (b *memoryBilling) Reserve(ctx context.Context, request api.ReserveRequest, then func(tx.Tx) error) (string, bool, error) {
+func (b *memoryBilling) Reserve(ctx context.Context, request api.OrderReserveRequest, then func(tx.Tx) error) (string, bool, error) {
 	b.log.add("reserve")
 	b.reserveCalls++
 	b.lastRequest = request
@@ -649,7 +797,7 @@ func (b *memoryBilling) Reserve(ctx context.Context, request api.ReserveRequest,
 		// order/hold and the callback rows roll back together.
 		return "", true, err
 	}
-	b.orders[request.OrderID] = api.Order{
+	b.orders[request.OrderID] = billingapi.Order{
 		ID: request.OrderID, UserID: request.UserID, Capability: request.Capability, Status: "reserved",
 		ReservedMicrocredits: request.Microcredits, ChargeLimitSet: request.ChargeLimitSet,
 		ChargeLimitMicrocredits: request.ChargeLimitMicrocredits,
@@ -657,12 +805,12 @@ func (b *memoryBilling) Reserve(ctx context.Context, request api.ReserveRequest,
 	return request.OrderID, true, nil
 }
 
-func (b *memoryBilling) Order(_ context.Context, orderID string) (api.Order, error) {
+func (b *memoryBilling) Order(_ context.Context, orderID string) (billingapi.Order, error) {
 	b.log.add("order")
 	b.orderCalls++
 	order, ok := b.orders[orderID]
 	if !ok {
-		return api.Order{}, errors.New("missing order")
+		return billingapi.Order{}, errors.New("missing order")
 	}
 	return order, nil
 }
@@ -710,7 +858,7 @@ func newFixture() *fixture {
 	store := newMemoryStore(log)
 	auth := &memoryAuthorizer{log: log, now: now}
 	prep := &memoryPreparer{log: log}
-	billing := &memoryBilling{log: log, orders: map[string]api.Order{}}
+	billing := &memoryBilling{log: log, orders: map[string]billingapi.Order{}}
 	wake := &memoryWake{log: log}
 	f := &fixture{now: now, log: log, store: store, auth: auth, preparer: prep, billing: billing, wake: wake}
 	seq := 0
@@ -734,7 +882,7 @@ func newFixture() *fixture {
 }
 
 func principal() api.Principal {
-	return api.Principal{UserID: "user-1", OwnerKind: "user", Actor: "user", Capabilities: []string{"write"}}
+	return api.Principal{UserID: "user-1", OwnerKind: "user", Actor: "user", Capabilities: []identity.Capability{"write"}}
 }
 
 func submission() api.Submission {
@@ -742,7 +890,7 @@ func submission() api.Submission {
 		IdempotencyKey: "key-1", Intent: api.Intent{Capability: "image", Model: "image-logical", Prompt: "a cat"}}
 }
 
-func mustModule[T controlPlane](t *testing.T, f *fixture, newModule func(api.Deps) (T, error)) T {
+func mustModule[T any](t *testing.T, f *fixture, newModule func(api.Deps) (T, error)) T {
 	t.Helper()
 	svc, err := newModule(f.deps)
 	if err != nil {
@@ -795,10 +943,10 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 			len(draft.Grant.Capabilities) != 1 || draft.Grant.Capabilities[0] != "write" {
 			t.Fatalf("draft = %+v", draft)
 		}
-		if strings.Contains(draft.Prepared.InputJSON, "sk-secret") ||
-			strings.Contains(draft.Prepared.InputJSON, "hidden") ||
-			strings.Contains(draft.Prepared.PlanJSON, "supersecret") {
-			t.Fatalf("secret survived redaction: input=%s plan=%s", draft.Prepared.InputJSON, draft.Prepared.PlanJSON)
+		if strings.Contains(string(draft.Prepared.InputJSON), "sk-secret") ||
+			strings.Contains(string(draft.Prepared.InputJSON), "hidden") ||
+			strings.Contains(string(draft.Prepared.PlanJSON), "supersecret") {
+			t.Fatalf("secret survived redaction: input=%s plan=%s", string(draft.Prepared.InputJSON), string(draft.Prepared.PlanJSON))
 		}
 		request := f.billing.lastRequest
 		if request.UserID != "user-1" || request.OrderID != handle.OrderID ||
@@ -807,6 +955,9 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 		}
 		snapshot := api.ReserveSnapshot{
 			Capability: request.Capability, BillingMode: request.BillingMode, Microcredits: request.Microcredits,
+			Model: request.Model, LogicalModelID: request.LogicalModelID, ChannelID: request.ChannelID,
+			ChannelModelID: request.ChannelModelID, Quantity: request.Quantity,
+			Resolution: request.Resolution, VideoSeconds: request.VideoSeconds,
 			ChargeLimitSet: request.ChargeLimitSet, ChargeLimitMicrocredits: request.ChargeLimitMicrocredits,
 			MultiplierBPS: request.MultiplierBPS, PriceTierID: request.PriceTierID, PriceTierVersion: request.PriceTierVersion,
 			UserGroup: request.UserGroup, PriceCurrency: request.PriceCurrency,
@@ -861,7 +1012,7 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 	t.Run("reserve_replay_before_commit_returns_original_handle", func(t *testing.T) {
 		f := newFixture()
 		f.preparer.afterPrepare = func() { f.store.seedWinner("winner-task", "winner-order", "queued", f.store.lastFprint) }
-		f.billing.reserveOverride = func(context.Context, api.ReserveRequest, func(tx.Tx) error) (string, bool, error) {
+		f.billing.reserveOverride = func(context.Context, api.OrderReserveRequest, func(tx.Tx) error) (string, bool, error) {
 			return "winner-order", false, nil
 		}
 		svc := mustModule(t, f, newModule)
@@ -940,7 +1091,7 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 		wantEvents(t, f2.log, "authorize", "check_idempotency", "prepare", "reserve", "insert_submitted", "check_idempotency")
 
 		f3 := newFixture()
-		f3.billing.reserveOverride = func(context.Context, api.ReserveRequest, func(tx.Tx) error) (string, bool, error) {
+		f3.billing.reserveOverride = func(context.Context, api.OrderReserveRequest, func(tx.Tx) error) (string, bool, error) {
 			return "", false, nil
 		}
 		svc3 := mustModule(t, f3, newModule)
@@ -952,7 +1103,7 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 		}
 
 		f4 := newFixture()
-		f4.billing.reserveOverride = func(_ context.Context, request api.ReserveRequest, then func(tx.Tx) error) (string, bool, error) {
+		f4.billing.reserveOverride = func(_ context.Context, request api.OrderReserveRequest, then func(tx.Tx) error) (string, bool, error) {
 			f4.billing.thenCalls++
 			if err := then(memoryTx{}); err != nil {
 				return "", true, err
@@ -971,12 +1122,12 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 	t.Run("grant_must_be_complete_and_live", func(t *testing.T) {
 		cases := []struct {
 			name  string
-			grant api.Grant
+			grant api.TaskControlGrant
 		}{
-			{"missing_id", api.Grant{ExpiresAt: time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC), Subject: "user-1", Capabilities: []string{"write"}}},
-			{"missing_subject", api.Grant{ID: "grant-1", ExpiresAt: time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC), Capabilities: []string{"write"}}},
-			{"missing_capabilities", api.Grant{ID: "grant-1", ExpiresAt: time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC), Subject: "user-1"}},
-			{"expired", api.Grant{ID: "grant-1", ExpiresAt: time.Date(2026, 12, 14, 11, 0, 0, 0, time.UTC), Subject: "user-1", Capabilities: []string{"write"}}},
+			{"missing_id", api.TaskControlGrant{ExpiresAt: time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC), Subject: "user-1", Capabilities: []identity.Capability{"write"}}},
+			{"missing_subject", api.TaskControlGrant{ID: "grant-1", ExpiresAt: time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC), Capabilities: []identity.Capability{"write"}}},
+			{"missing_capabilities", api.TaskControlGrant{ID: "grant-1", ExpiresAt: time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC), Subject: "user-1"}},
+			{"expired", api.TaskControlGrant{ID: "grant-1", ExpiresAt: time.Date(2026, 12, 14, 11, 0, 0, 0, time.UTC), Subject: "user-1", Capabilities: []identity.Capability{"write"}}},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -1026,7 +1177,7 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f.billing.orders[handle.OrderID] = api.Order{ID: handle.OrderID, UserID: "user-1", Status: "settled",
+		f.billing.orders[handle.OrderID] = billingapi.Order{ID: handle.OrderID, UserID: "user-1", Status: "settled",
 			ReservedMicrocredits: 1000, ActualMicrocredits: 900, RefundedMicrocredits: 50}
 		snap, err := svc.Snapshot(ctx, principal(), handle.TaskID)
 		if err != nil {
@@ -1036,6 +1187,13 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 			snap.Billing.Refunded != 50 || snap.Resources == nil || snap.Actions == nil ||
 			snap.Execution.Status != "queued" {
 			t.Fatalf("snapshot incomplete: %+v", snap)
+		}
+		// The read-only provider projection fields pass through the snapshot
+		// join untouched. The seeded fake records no upstream status and no poll
+		// observation count, so both stay at their zero values; the real
+		// attempts->poll_count derivation is covered by the store sqlite test.
+		if snap.Execution.PollCount != 0 || snap.Execution.ProviderStatus != "" {
+			t.Fatalf("unexpected provider projection: %+v", snap.Execution)
 		}
 		other := principal()
 		other.UserID = "user-2"
@@ -1052,7 +1210,7 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 		f := newFixture()
 		svc := mustModule(t, f, newModule)
 		userPrincipal := func(userID string) api.Principal {
-			return api.Principal{UserID: userID, OwnerKind: "user", Actor: "user", Capabilities: []string{"write"}}
+			return api.Principal{UserID: userID, OwnerKind: "user", Actor: "user", Capabilities: []identity.Capability{"write"}}
 		}
 		seq := 0
 		submit := func(userID string) api.Handle {
@@ -1172,7 +1330,7 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 		f := newFixture()
 		svc := mustModule(t, f, newModule)
 		userPrincipal := func(userID string) api.Principal {
-			return api.Principal{UserID: userID, OwnerKind: "user", Actor: "user", Capabilities: []string{"write"}}
+			return api.Principal{UserID: userID, OwnerKind: "user", Actor: "user", Capabilities: []identity.Capability{"write"}}
 		}
 		seq := 0
 		submit := func(userID string, mutate func(*api.Submission), prepare func(*api.Prepared)) api.Handle {
@@ -1380,7 +1538,7 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 		f := newFixture()
 		svc := mustModule(t, f, newModule)
 		userPrincipal := func(userID string) api.Principal {
-			return api.Principal{UserID: userID, OwnerKind: "user", Actor: "user", Capabilities: []string{"write"}}
+			return api.Principal{UserID: userID, OwnerKind: "user", Actor: "user", Capabilities: []identity.Capability{"write"}}
 		}
 		seq := 0
 		submit := func(userID string) api.Handle {
@@ -1549,5 +1707,96 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 		if svc.TypeForCapability("custom") != "" {
 			t.Fatal("unknown capability received a fabricated task type")
 		}
+	})
+}
+
+// RunOverview executes the admin overview read-axis suite separately from the
+// user-face ControlPlane seam. It drives the platform-wide task counts and the
+// non-terminal snapshot reads; the two submit methods are used only to build
+// the in-memory fixture rows. The public read contract stays api.TaskAdminOverviewReader.
+func RunOverview[T overviewSeam](t *testing.T, newModule func(api.Deps) (T, error)) {
+	t.Helper()
+	ctx := context.Background()
+
+	t.Run("overview_counts_and_queue_snapshot", func(t *testing.T) {
+		f := newFixture()
+		svc := mustModule(t, f, newModule)
+		userPrincipal := func(userID string) api.Principal {
+			return api.Principal{UserID: userID, OwnerKind: "user", Actor: "user", Capabilities: []identity.Capability{"write"}}
+		}
+		seq := 0
+		submit := func(userID, status string) api.Handle {
+			t.Helper()
+			seq++
+			f.now = f.now.Add(time.Second)
+			sub := submission()
+			sub.IdempotencyKey = fmt.Sprintf("overview-key-%d", seq)
+			f.preparer.hasPrepared = true
+			f.preparer.prepared = defaultPrepared()
+			handle, err := svc.SubmitForPrincipal(ctx, userPrincipal(userID), sub)
+			if err != nil {
+				t.Fatalf("submit %d: %v", seq, err)
+			}
+			if status != "" {
+				f.store.setStatus(handle.TaskID, status, status)
+			}
+			return handle
+		}
+		hQueued := submit("user-1", "")
+		hRunning := submit("user-1", "running")
+		hFailed := submit("user-1", "failed")
+		hSucceeded := submit("user-1", "succeeded")
+		hCanceled := submit("user-1", "canceled")
+
+		// A control lease is internal control work and must stay out of the
+		// overview counts and the non-terminal snapshot.
+		controlPrepared := defaultPrepared()
+		controlPrepared.Unbilled = true
+		controlPrepared.ChargeMicrocredits = 0
+		controlPrepared.MultiplierBPS = 0
+		controlPrepared.Reserve = api.ReserveSnapshot{}
+		f.preparer.hasPrepared = true
+		f.preparer.prepared = controlPrepared
+		controlSub := submission()
+		controlSub.IdempotencyKey = "overview-control"
+		if _, err := svc.SubmitControlLease(ctx, principal(), controlSub); err != nil {
+			t.Fatalf("control lease: %v", err)
+		}
+
+		counts, err := svc.TaskCounts(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if counts.Total != 5 || counts.Queued != 1 || counts.Running != 1 || counts.Succeeded != 1 ||
+			counts.Failed != 1 || counts.Canceled != 1 {
+			t.Fatalf("counts = %+v", counts)
+		}
+
+		// The snapshot holds only the two non-terminal paid tasks, oldest first.
+		page, err := svc.QueuedTasks(ctx, api.AdminQueueQuery{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page.Total != 2 || len(page.Items) != 2 || page.Page != 1 || page.PageSize != api.DefaultTaskPageSize {
+			t.Fatalf("queue snapshot total=%d page=%d size=%d items=%d", page.Total, page.Page, page.PageSize, len(page.Items))
+		}
+		if page.Items[0].ID != hQueued.TaskID || page.Items[1].ID != hRunning.TaskID {
+			t.Fatalf("queue order = %+v", page.Items)
+		}
+
+		page, err = svc.QueuedTasks(ctx, api.AdminQueueQuery{Page: 1, PageSize: 1})
+		if err != nil || page.Total != 2 || len(page.Items) != 1 || page.Items[0].ID != hQueued.TaskID {
+			t.Fatalf("queue page size 1 = %+v err=%v", page, err)
+		}
+		page, err = svc.QueuedTasks(ctx, api.AdminQueueQuery{Page: 2, PageSize: 1})
+		if err != nil || len(page.Items) != 1 || page.Items[0].ID != hRunning.TaskID {
+			t.Fatalf("queue page 2 = %+v err=%v", page, err)
+		}
+		if _, err := svc.QueuedTasks(ctx, api.AdminQueueQuery{PageSize: api.MaxTaskPageSize + 1}); !errors.Is(err, api.ErrInvalid) {
+			t.Fatalf("invalid queue query err=%v", err)
+		}
+		_ = hFailed
+		_ = hSucceeded
+		_ = hCanceled
 	})
 }

@@ -5,6 +5,8 @@ package api
 import (
 	"context"
 	"time"
+
+	storagequotaapi "bashart/backend/capability/storagequota/api"
 )
 
 // ResourceManager owns the lifecycle of stored objects: reserve, ingest, delete
@@ -84,6 +86,7 @@ type ResourceManager interface {
 
 // UploadRequest is the identity of one upload. Mode selects direct, store or
 // chunk ingest; the same UploadKey always maps to one resource.
+// seam: assets/resource-manager / 上传准入端口入参（handler 由本地 wire 构造），不出 wire
 type UploadRequest struct {
 	UserID    string
 	UploadKey string
@@ -95,6 +98,7 @@ type UploadRequest struct {
 }
 
 // ChunkRequest carries one chunk. Data is nil on the completing call.
+// seam: assets/resource-manager / 分块端口入参（Data []byte），不出 wire
 type ChunkRequest struct {
 	UserID    string
 	UploadKey string
@@ -107,6 +111,10 @@ type ChunkRequest struct {
 // PartSizes is the byte length of each received part (keyed by index), so a
 // re-upload of one index replaces its previous length: ReceivedBytes always
 // equals the sum of the lengths currently stored.
+// ChunkState keeps the session part sizes as an index-keyed map; the generator
+// only emits string-keyed maps, so this session state stays a hand-mirrored
+// seam projection rather than a generated artifact DTO.
+// seam: assets/resource-manager / 分块会话状态，不出 wire
 type ChunkState struct {
 	SessionID     string
 	UserID        string
@@ -123,18 +131,15 @@ type ChunkState struct {
 // Reservation is one upload admission reservation handed back by the injected
 // storagequota port. UploadKey binds it to the upload it was made for; the
 // registration path consumes the reservation when the bytes are committed.
-type Reservation struct {
-	ID        string
-	UserID    string
-	UploadKey string
-	Size      int64
-	Day       string
-	ExpiresAt time.Time
-	CreatedAt time.Time
-}
+// The shape is declared once on the storagequota public contract and aliased
+// here so the assets port keeps its own export name.
+type Reservation = storagequotaapi.Reservation
 
-// ResolvedURL is one signed read URL and the instant it stops working.
+// ResolvedURL is one read URL and the instant it stops working. ExpiresAt is
+// nil for the legacy direct-link fallback (a stored permanent address with no
+// signing token and no expiry); a signed URL carries the non-nil instant it
+// stops working.
 type ResolvedURL struct {
-	URL       string
-	ExpiresAt time.Time
+	URL       string     `json:"url"`
+	ExpiresAt *time.Time `json:"expires_at"`
 }

@@ -66,20 +66,26 @@ func (s *S) Create(ctx context.Context, ann api.Announcement, then func(tx.Tx) e
 	return ann, nil
 }
 
-// Update overwrites the mutable announcement fields only while the stored
-// revision still equals expectedRevision, then runs the audit callback. A
-// missing row is ErrNotFound; a stale revision is ErrRevisionConflict.
+// Update overwrites the mutable announcement fields and re-publishes the row:
+// status returns to active, the close marker and every prior read mark clear,
+// and the publish timestamp refreshes, all inside the write transaction. The
+// conditional UPDATE only matches while the stored revision still equals
+// expectedRevision; a missing row is ErrNotFound and a stale revision is
+// ErrRevisionConflict.
 func (s *S) Update(ctx context.Context, ann api.Announcement, expectedRevision int64, then func(tx.Tx) error) (api.Announcement, error) {
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
 		affected, err := txn.Exec(ctx, updateAnnouncementSQL,
 			ann.Title, ann.Content, ann.ImageResourceID, ann.Level, boolInt(ann.Pinned),
-			ann.Revision, sqldb.TimeText(ann.UpdatedAt), ann.ID, expectedRevision,
+			sqldb.TimeText(ann.PublishedAt), ann.Revision, sqldb.TimeText(ann.UpdatedAt), ann.ID, expectedRevision,
 		)
 		if err != nil {
 			return err
 		}
 		if affected == 0 {
 			return classifyZeroRowWrite(ctx, txn, `SELECT revision FROM announcements WHERE id = ?`, ann.ID, expectedRevision)
+		}
+		if _, err := txn.Exec(ctx, deleteReadMarksSQL, ann.ID); err != nil {
+			return err
 		}
 		if then != nil {
 			return then(txn)
@@ -535,7 +541,9 @@ func scanBanner(rows tx.Rows) (api.BannerAnnouncement, error) {
 	if strings.TrimSpace(runsRaw) == "" {
 		banner.TitleRuns = nil
 	} else if err := json.Unmarshal([]byte(runsRaw), &banner.TitleRuns); err != nil {
-		return api.BannerAnnouncement{}, err
+		// Corrupt stored runs degrade to nil: the plain title still renders, the
+		// read axis never fails closed over a stale style payload.
+		banner.TitleRuns = nil
 	}
 	var err error
 	if banner.CreatedAt, err = parseTime(createdAt); err != nil {
@@ -605,8 +613,11 @@ const (
 	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 	updateAnnouncementSQL = `UPDATE announcements
-	SET title = ?, content = ?, image_resource_id = ?, level = ?, pinned = ?, revision = ?, updated_at = ?
+	SET title = ?, content = ?, image_resource_id = ?, level = ?, pinned = ?,
+	    status = 'active', closed_at = NULL, published_at = ?, revision = ?, updated_at = ?
 	WHERE id = ? AND revision = ?`
+
+	deleteReadMarksSQL = `DELETE FROM user_announcement_reads WHERE announcement_id = ?`
 
 	closeAnnouncementSQL = `UPDATE announcements SET status = 'closed', closed_at = ?, revision = revision + 1 WHERE id = ? AND status = 'active' AND revision = ?`
 

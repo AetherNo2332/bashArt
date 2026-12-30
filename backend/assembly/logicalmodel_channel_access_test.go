@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -42,9 +43,9 @@ func TestNewLogicalModelChannelAccess_TranslatesPortAndFailsClosed(t *testing.T)
 	}
 	const caps = `{"ratios":{"control":"select","kind":"ratio","values":["16:9","1:1"]}}`
 	access, err := assembly.NewLogicalModelChannelAccess(stubAccessReader{access: channeladminapi.ChannelModelAccess{
-		ChannelID: "ch-1", ChannelModelEnabled: true, ChannelEnabled: true, CapabilityConfigJSON: caps,
+		ChannelID: "ch-1", ChannelModelEnabled: true, ChannelEnabled: true, CapabilityConfig: json.RawMessage(caps),
 	}}).ChannelAccess(ctx, "cm-1")
-	if err != nil || access.ChannelID != "ch-1" || !access.ChannelModelEnabled || !access.ChannelEnabled || access.CapabilityConfigJSON != caps {
+	if err != nil || access.ChannelID != "ch-1" || !access.ChannelModelEnabled || !access.ChannelEnabled || string(access.CapabilityConfig) != caps {
 		t.Fatalf("translated access = %+v err=%v", access, err)
 	}
 }
@@ -78,7 +79,7 @@ func TestLogicalModelChannelAccess_WiringPreservesRouting(t *testing.T) {
 			DB: db, SQLDialect: "sqlite", KV: newMemKV(), Now: func() time.Time { return fixedNow }, NewID: slice2ASeqIDs(),
 			Assets: assembly.AssetsDeps{Objects: objects, Local: objects, SealKey: bytes.Repeat([]byte("s"), 32)},
 			Identity: assembly.IdentityDeps{
-				Providers: []identityapi.Provider{{
+				Providers: []identityapi.OAuthProvider{{
 					Name: "test-oidc", AuthorizeURL: "https://id.example.com/authorize",
 					TokenURL: "https://id.example.com/token", UserInfoURL: "https://id.example.com/userinfo",
 					RedirectURL: "https://app.example.com/callback", ClientID: "cid", ClientSecret: "csecret", Scopes: "openid",
@@ -103,12 +104,12 @@ func TestLogicalModelChannelAccess_WiringPreservesRouting(t *testing.T) {
 
 	channel, err := graph.ChannelAdmin.CreateChannel(ctx, actor, channeladminapi.ChannelWrite{
 		Name: "Primary", BaseURL: "https://api.example.com", APIKey: "k",
-		ModelsJSON: "[]", RetiredModelsJSON: "[]", Enabled: true,
+		Models: []string{}, RetiredModels: []string{}, Enabled: true,
 	})
 	if err != nil {
 		t.Fatalf("create channel: %v", err)
 	}
-	channelModel, err := graph.ChannelAdmin.SaveChannelModel(ctx, actor, channeladminapi.ChannelModel{
+	channelModel, err := graph.ChannelAdmin.SaveChannelModel(ctx, actor, channeladminapi.ChannelModelWrite{
 		ChannelID: channel.ID, ModelKey: "video-1", Capability: "video", Protocol: "video.ark",
 		Enabled: true, PriceConfigured: true,
 	})
@@ -117,7 +118,7 @@ func TestLogicalModelChannelAccess_WiringPreservesRouting(t *testing.T) {
 	}
 	if _, err := graph.LogicalModel.Create(ctx, actor, logicalmodelapi.UserGroup{
 		Code: "default", Name: "Default", RatioBasisPoints: 10000,
-		PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]",
+		PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []logicalmodelapi.GroupOverride{},
 	}); err != nil {
 		t.Fatalf("create default group: %v", err)
 	}
@@ -127,7 +128,7 @@ func TestLogicalModelChannelAccess_WiringPreservesRouting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create logical model: %v", err)
 	}
-	revision, err := graph.LogicalModel.PublishRevision(ctx, actor, model.ID, `{"capability":"video"}`, `{}`)
+	revision, err := graph.LogicalModel.PublishRevision(ctx, actor, model.ID, json.RawMessage(`{"capability":"video"}`), json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatalf("publish revision: %v", err)
 	}
@@ -158,15 +159,19 @@ func TestLogicalModelChannelAccess_WiringPreservesRouting(t *testing.T) {
 		t.Fatalf("re-enable channel: %v", err)
 	}
 
-	channelModel.Enabled = false
-	if _, err := graph.ChannelAdmin.SaveChannelModel(ctx, actor, channelModel); err != nil {
+	if _, err := graph.ChannelAdmin.SaveChannelModel(ctx, actor, channeladminapi.ChannelModelWrite{
+		ChannelID: channelModel.ChannelID, ModelKey: channelModel.ModelKey, Capability: channelModel.Capability,
+		Protocol: channelModel.Protocol, Enabled: false,
+	}); err != nil {
 		t.Fatalf("disable channel model: %v", err)
 	}
 	if _, err := graph.LogicalModel.Resolve(ctx, model.ID, "default", 7); !errors.Is(err, logicalmodelapi.ErrNoRoute) {
 		t.Fatalf("resolve with disabled channel model = %v, want ErrNoRoute", err)
 	}
-	channelModel.Enabled = true
-	if _, err := graph.ChannelAdmin.SaveChannelModel(ctx, actor, channelModel); err != nil {
+	if _, err := graph.ChannelAdmin.SaveChannelModel(ctx, actor, channeladminapi.ChannelModelWrite{
+		ChannelID: channelModel.ChannelID, ModelKey: channelModel.ModelKey, Capability: channelModel.Capability,
+		Protocol: channelModel.Protocol, Enabled: true,
+	}); err != nil {
 		t.Fatalf("re-enable channel model: %v", err)
 	}
 

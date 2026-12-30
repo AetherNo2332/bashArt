@@ -58,7 +58,7 @@ func New(deps Deps) (*T, error) { return &T{}, nil }
 // Quote is the single pricing entry: it dispatches on the request capability
 // and billing mode to the token (text/video), fixed or per_second formula. The
 // returned BillingMode is canonical ("token", "fixed" or "per_second").
-func (t *T) Quote(req api.QuoteRequest) (api.Quote, error) {
+func (t *T) Quote(req api.QuoteRequest) (api.BillingQuote, error) {
 	return internal.Quote(req)
 }
 
@@ -80,4 +80,30 @@ func CanonicalBillingMode(raw string) (string, bool) {
 // per_second quantity and order.PlanSettle's per_second charge.
 func CeilSeconds(millis int64) int64 {
 	return internal.CeilSeconds(millis)
+}
+
+// CheckedMul multiplies two int64 microcredit values and fails closed on
+// overflow with a classified error; it never silently truncates.
+func CheckedMul(a, b int64) (int64, error) { return internal.CheckedMul(a, b) }
+
+// CheckedAdd adds two int64 microcredit values and fails closed on overflow.
+func CheckedAdd(a, b int64) (int64, error) { return internal.CheckedAdd(a, b) }
+
+// CheckedSub subtracts b from a and fails closed on overflow.
+func CheckedSub(a, b int64) (int64, error) { return internal.CheckedSub(a, b) }
+
+// CheckNonNegativeMicrocredits validates a non-negative int64 microcredit amount
+// (reserve, settlement, refund, top-up): negative values and values above the
+// api.MaxMicrocredits ceiling are rejected with a classified error.
+func CheckNonNegativeMicrocredits(amount int64) error { return internal.CheckNonNegativeMicrocredits(amount) }
+
+// CheckSignedMicrocredits validates a signed int64 microcredit amount (wallet
+// grant / dock): values outside the symmetric [-MaxMicrocredits, MaxMicrocredits]
+// range are rejected with a classified error.
+func CheckSignedMicrocredits(amount int64) error { return internal.CheckSignedMicrocredits(amount) }
+
+// ApplyMultiplier applies a basis-point multiplier to an amount: amount*bps /
+// 10000 with floor division, checked for overflow. bps == 0 means 1.0x.
+func ApplyMultiplier(amount, bps int64) (int64, error) {
+	return internal.ApplyMultiplier(amount, bps)
 }

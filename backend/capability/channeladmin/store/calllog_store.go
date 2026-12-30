@@ -18,7 +18,7 @@ const (
 // touches request or response bodies: those are not persisted.
 const callLogSelect = `SELECT id, user_id, trace_id, request_id, channel_id, task_id,
 	provider_request_id, capability, protocol, model, operation, method, endpoint_path,
-	status, http_status, latency_ms, error_summary, created_at
+	status, http_status, latency_ms, error_summary, billing_order_id, created_at
 	FROM api_call_logs`
 
 // callLogFilter accumulates the WHERE predicates and bound args shared by the
@@ -33,9 +33,9 @@ func (f *callLogFilter) add(cond string, arg any) {
 	f.args = append(f.args, arg)
 }
 
-// buildCallLogFilter translates the public filter into portable WHERE clauses.
+// buildCallLogQuery translates the public query into portable WHERE clauses.
 // Keyword matches the identity / routing / error text columns, never secrets.
-func buildCallLogFilter(in api.CallLogFilter) callLogFilter {
+func buildCallLogQuery(in api.CallLogQuery) callLogFilter {
 	f := callLogFilter{}
 	if strings.TrimSpace(in.UserID) != "" {
 		f.add("user_id = ?", strings.TrimSpace(in.UserID))
@@ -51,6 +51,9 @@ func buildCallLogFilter(in api.CallLogFilter) callLogFilter {
 	}
 	if strings.TrimSpace(in.Status) != "" {
 		f.add("status = ?", strings.TrimSpace(in.Status))
+	}
+	if strings.TrimSpace(string(in.Operation)) != "" {
+		f.add("operation = ?", in.Operation)
 	}
 	if !in.From.IsZero() {
 		f.add("created_at >= ?", ts(in.From))
@@ -75,8 +78,8 @@ func (f callLogFilter) clause() string {
 
 // CallLogs returns one filtered page of call logs, newest-first, with the
 // total filtered row count.
-func (s *S) CallLogs(ctx context.Context, filter api.CallLogFilter) ([]api.ApiCallLog, int64, error) {
-	f := buildCallLogFilter(filter)
+func (s *S) CallLogs(ctx context.Context, filter api.CallLogQuery) ([]api.ApiCallLog, int64, error) {
+	f := buildCallLogQuery(filter)
 	page, pageSize := normalizePage(filter.Page, filter.PageSize)
 
 	countRow, err := s.query(ctx, `SELECT COUNT(*)`+callLogFrom()+f.clause(), f.args...)
@@ -122,8 +125,8 @@ func (s *S) CallLogByID(ctx context.Context, id string) (api.ApiCallLog, error) 
 
 // CallLogStats aggregates the filtered call log: total, succeeded, failed and
 // average latency. Empty groups read back as zero.
-func (s *S) CallLogStats(ctx context.Context, filter api.CallLogFilter) (api.CallLogStats, error) {
-	f := buildCallLogFilter(filter)
+func (s *S) CallLogStats(ctx context.Context, filter api.CallLogQuery) (api.CallLogStats, error) {
+	f := buildCallLogQuery(filter)
 	statement := `SELECT COUNT(*),
 		COALESCE(SUM(CASE WHEN status='succeeded' THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END), 0),
@@ -174,20 +177,22 @@ func scanCount(rows tx.Rows) (int64, error) {
 
 func scanCallLogs(rows tx.Rows) ([]api.ApiCallLog, error) {
 	defer rows.Close()
-	var out []api.ApiCallLog
+	out := make([]api.ApiCallLog, 0)
 	for rows.Next() {
 		var (
 			log       api.ApiCallLog
 			createdAt string
+			operation string
 		)
 		if err := rows.Scan(
 			&log.ID, &log.UserID, &log.TraceID, &log.RequestID, &log.ChannelID, &log.TaskID,
-			&log.ProviderRequestID, &log.Capability, &log.Protocol, &log.Model, &log.Operation,
+			&log.ProviderRequestID, &log.Capability, &log.Protocol, &log.Model, &operation,
 			&log.Method, &log.EndpointPath, &log.Status, &log.HTTPStatus, &log.LatencyMS,
-			&log.ErrorSummary, &createdAt,
+			&log.ErrorSummary, &log.BillingOrderID, &createdAt,
 		); err != nil {
 			return nil, err
 		}
+		log.Operation = api.CallLogOperation(operation)
 		log.CreatedAt = parseTS(createdAt)
 		out = append(out, log)
 	}

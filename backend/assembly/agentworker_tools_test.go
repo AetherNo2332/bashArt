@@ -188,6 +188,48 @@ func (p *agentWorkerTestToolProvider) lastCall() toolapi.Call {
 	return p.calls[len(p.calls)-1]
 }
 
+type pricedTestProvider struct {
+	*agentWorkerTestToolProvider
+	amount int64
+}
+
+func (p *pricedTestProvider) PreviewApproval(context.Context, toolapi.Call) (toolapi.ApprovalPreview, error) {
+	return toolapi.ApprovalPreview{Summary: "one item", MaxChargeMicrocredits: p.amount}, nil
+}
+
+func TestAgentWorkerApprovalBindsFreshPrice(t *testing.T) {
+	provider := &pricedTestProvider{agentWorkerTestToolProvider: &agentWorkerTestToolProvider{specs: agentWorkerTestDefaultSpecs()}, amount: 100}
+	catalog, err := route.New(route.Deps{Providers: []toolapi.Provider{provider}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newAgentWorkerTestEnv(t, agentWorkerTestConfig{catalog: catalog})
+	body := agentWorkerInvokeBody(agentWorkerTestOwner, "op_quote", "test.tool.write")
+	body["preview_only"] = true
+	rec := e.invoke(body)
+	var preview workerApprovalPreview
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &preview) != nil || preview.Summary != "one item" || preview.CallDigest == "" || provider.callCount() != 0 {
+		t.Fatalf("invalid preview: %d %s", rec.Code, rec.Body.String())
+	}
+	delete(body, "preview_only")
+	claims := e.approvalClaimsFor(body)
+	claims.CallDigest = preview.CallDigest
+	body["approval"] = map[string]any{"credential": e.signApproval(claims)}
+	provider.amount = 200
+	requireAgentWorkerError(t, e.invoke(body), http.StatusForbidden, "approval_invalid")
+	if provider.callCount() != 0 {
+		t.Fatal("price drift reached the provider")
+	}
+	provider.amount = 100
+	if r := e.invoke(body); r.Code != http.StatusOK || provider.lastCall().MaxChargeMicrocredits != 100 {
+		t.Fatalf("approved quote: %d %s", r.Code, r.Body.String())
+	}
+	provider.amount = 300
+	if r := e.invoke(body); r.Code != http.StatusOK || provider.callCount() != 1 {
+		t.Fatal("completed operation must replay without another charge")
+	}
+}
+
 type agentWorkerTestConfig struct {
 	catalog          *route.T
 	toolSpecs        []toolapi.Spec
@@ -268,7 +310,7 @@ func newAgentWorkerTestEnv(t *testing.T, cfg agentWorkerTestConfig) *agentWorker
 		contextProviders: cfg.contextProviders,
 	}
 	if env.verifyControl == nil {
-		env.verifyControl = func(context.Context, string, string, AgentWorkerControlRef) error { return nil }
+		env.verifyControl = func(context.Context, string, string, agentWorkerScopeRef, AgentWorkerControlRef) error { return nil }
 	}
 	handler, err := NewAgentWorkerPlatform(AgentWorkerPlatformDeps{
 		ServiceToken: agentWorkerTestServiceToken, DelegationKey: agentWorkerTestDelegationKey, ApprovalKey: agentWorkerTestApprovalKey,
@@ -276,8 +318,8 @@ func newAgentWorkerTestEnv(t *testing.T, cfg agentWorkerTestConfig) *agentWorker
 		Catalog: catalog, Models: models, Owners: owners, ContextProviders: cfg.contextProviders,
 		Skills:  cfg.skills,
 		Journal: journal,
-		VerifyControl: func(ctx context.Context, owner, runID string, control AgentWorkerControlRef) error {
-			return env.verifyControl(ctx, owner, runID, control)
+		VerifyControl: func(ctx context.Context, owner, runID string, scope agentWorkerScopeRef, control AgentWorkerControlRef) error {
+			return env.verifyControl(ctx, owner, runID, scope, control)
 		},
 		Limits: cfg.limits, DefinitionID: cfg.definitionID, DefinitionVersion: cfg.definitionVer,
 	})
@@ -757,7 +799,7 @@ func TestAgentWorkerTools_WriteAndByPolicyRequireValidApproval(t *testing.T) {
 func TestAgentWorkerTools_ControlOwnerScopeAndArgGates(t *testing.T) {
 	t.Run("control_verifier_failure_blocks_provider", func(t *testing.T) {
 		env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{
-			verifyControl: func(context.Context, string, string, AgentWorkerControlRef) error {
+			verifyControl: func(context.Context, string, string, agentWorkerScopeRef, AgentWorkerControlRef) error {
 				return errors.New("task says lease is stale")
 			},
 		})
@@ -771,7 +813,7 @@ func TestAgentWorkerTools_ControlOwnerScopeAndArgGates(t *testing.T) {
 	})
 	t.Run("control_verifier_classified_error_preserved", func(t *testing.T) {
 		env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{
-			verifyControl: func(context.Context, string, string, AgentWorkerControlRef) error {
+			verifyControl: func(context.Context, string, string, agentWorkerScopeRef, AgentWorkerControlRef) error {
 				return agentgatewayhttp.NewPlatformError(http.StatusForbidden, "owner_inactive", "owner is not active", false)
 			},
 		})
@@ -785,7 +827,7 @@ func TestAgentWorkerTools_ControlOwnerScopeAndArgGates(t *testing.T) {
 		var gotOwner, gotRun string
 		var gotControl AgentWorkerControlRef
 		env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{
-			verifyControl: func(_ context.Context, owner, runID string, control AgentWorkerControlRef) error {
+			verifyControl: func(_ context.Context, owner, runID string, scope agentWorkerScopeRef, control AgentWorkerControlRef) error {
 				gotOwner, gotRun, gotControl = owner, runID, control
 				return nil
 			},

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/big"
 	"net"
 	"net/http"
 	"net/url"
@@ -32,10 +31,19 @@ type Deps struct {
 	Orders api.OrderManager
 	// Admin is the administrator read contract (cross-user ledger, redeem
 	// batches, single codes). It is required: a nil port fails closed in New.
-	Admin api.AdminRead
+	Admin api.BillingAdminRead
 	// AdminAccounts projects billing-owned account snapshots for a bounded
 	// set of user IDs. It is required: a nil port fails closed in New.
 	AdminAccounts api.AdminAccountsReader
+	// MetricsReader aggregates the administrator cost/profit overview from
+	// the frozen order and cost snapshots. It is an optional port: a nil
+	// value means the overview is not yet wired. Only the metrics route
+	// fails closed (503) when the port is missing; New still constructs.
+	MetricsReader api.AdminOrderMetricsReader
+	// OverviewReader aggregates the cross-user available balance behind the
+	// administrator overview balance card. It is required: a nil port fails
+	// closed in New.
+	OverviewReader api.BillingAdminOverviewReader
 	// CreditPolicy is the optional administrator read/write port for
 	// /billing/admin/credit-policy and /billing/admin/credit-policy/reset.
 	// Nil keeps existing callers mountable and serves 503 billing.unavailable
@@ -54,8 +62,10 @@ type Deps struct {
 type Handler struct {
 	wallet              api.Wallet
 	orders              api.OrderManager
-	admin               api.AdminRead
+	admin               api.BillingAdminRead
 	adminAccountsReader api.AdminAccountsReader
+	metricsReader       api.AdminOrderMetricsReader
+	overviewReader      api.BillingAdminOverviewReader
 	creditPolicy        api.CreditPolicyManager
 	userID              func(*http.Request) (string, bool)
 	adminActor          func(*http.Request) (string, error)
@@ -72,6 +82,9 @@ func New(deps Deps) (*Handler, error) {
 	if deps.AdminAccounts == nil {
 		return nil, errors.New("billing/http: Deps.AdminAccounts is required")
 	}
+	if deps.OverviewReader == nil {
+		return nil, errors.New("billing/http: Deps.OverviewReader is required")
+	}
 	if deps.UserID == nil {
 		return nil, errors.New("billing/http: Deps.UserID is required")
 	}
@@ -83,6 +96,8 @@ func New(deps Deps) (*Handler, error) {
 		orders:              deps.Orders,
 		admin:               deps.Admin,
 		adminAccountsReader: deps.AdminAccounts,
+		metricsReader:       deps.MetricsReader,
+		overviewReader:      deps.OverviewReader,
 		creditPolicy:        deps.CreditPolicy,
 		userID:              deps.UserID,
 		adminActor:          deps.AdminActor,
@@ -106,8 +121,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.adminRedeemBatches(w, r)
 	case "/billing/admin/accounts":
 		h.adminAccounts(w, r)
+	case "/billing/admin/overview":
+		h.adminOverview(w, r)
 	case "/billing/admin/orders":
 		h.adminOrders(w, r)
+	case "/billing/admin/orders/metrics":
+		h.adminOrderMetrics(w, r)
 	case "/billing/admin/orders/resolve-batch":
 		h.adminResolveBatch(w, r)
 	case "/billing/admin/credit-policy":
@@ -141,87 +160,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// adminCreditPolicy serves GET and PUT /billing/admin/credit-policy behind the
-// administrator authorization gate.
-func (h *Handler) adminCreditPolicy(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.requireAdmin(w, r)
-	if !ok {
-		return
-	}
-	switch r.Method {
-	case http.MethodGet:
-		if h.creditPolicy == nil {
-			writeError(w, http.StatusServiceUnavailable, "billing.unavailable", "credit policy service unavailable")
-			return
-		}
-		p, rev, err := h.creditPolicy.CreditPolicy(r.Context())
-		if err != nil {
-			writeClassified(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"policy": &p, "revision": rev})
-	case http.MethodPut:
-		if h.creditPolicy == nil {
-			writeError(w, http.StatusServiceUnavailable, "billing.unavailable", "credit policy service unavailable")
-			return
-		}
-		var body struct {
-			Policy           api.CreditPolicy `json:"policy"`
-			ExpectedRevision int64            `json:"expected_revision"`
-		}
-		if !decode(w, r, &body) {
-			return
-		}
-		rev, err := h.creditPolicy.SaveCreditPolicy(r.Context(), actor, body.Policy, body.ExpectedRevision)
-		if err != nil {
-			writeClassified(w, err)
-			return
-		}
-		p, _, err := h.creditPolicy.CreditPolicy(r.Context())
-		if err != nil {
-			writeClassified(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"policy": &p, "revision": rev})
-	default:
-		methodNotAllowed(w, "GET, PUT")
-	}
-}
-
-// adminResetCreditPolicy serves POST /billing/admin/credit-policy/reset behind
-// the administrator authorization gate.
-func (h *Handler) adminResetCreditPolicy(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.requireAdmin(w, r)
-	if !ok {
-		return
-	}
-	if r.Method != http.MethodPost {
-		methodNotAllowed(w, "POST")
-		return
-	}
-	if h.creditPolicy == nil {
-		writeError(w, http.StatusServiceUnavailable, "billing.unavailable", "credit policy service unavailable")
-		return
-	}
-	var body struct {
-		ExpectedRevision int64 `json:"expected_revision"`
-	}
-	if !decodeOptional(w, r, &body) {
-		return
-	}
-	rev, err := h.creditPolicy.ResetCreditPolicy(r.Context(), actor, body.ExpectedRevision)
-	if err != nil {
-		writeClassified(w, err)
-		return
-	}
-	p, _, err := h.creditPolicy.CreditPolicy(r.Context())
-	if err != nil {
-		writeClassified(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"policy": &p, "revision": rev})
-}
-
 // adminOrders pages the administrator billing order list.
 func (h *Handler) adminOrders(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.requireAdmin(w, r); !ok {
@@ -237,7 +175,7 @@ func (h *Handler) adminOrders(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	result, err := h.admin.ListBillingOrders(r.Context(), api.OrderQuery{
+	result, err := h.admin.ListBillingOrders(r.Context(), api.BillingOrderQuery{
 		UserID:     params.Get("user_id"),
 		Capability: params.Get("capability"),
 		Status:     params.Get("status"),
@@ -251,7 +189,237 @@ func (h *Handler) adminOrders(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, &result)
+	wire := orderWirePage{
+		Total:    result.Total,
+		Page:     result.Page,
+		PageSize: result.PageSize,
+	}
+	for _, order := range result.Orders {
+		wire.Orders = append(wire.Orders, orderWireFrom(order))
+	}
+	writeJSON(w, http.StatusOK, &wire)
+}
+
+// orderWireOrder is the administrator order-list HTTP projection. Every legacy
+// field keeps its historical PascalCase wire key (the admin adapter already
+// consumes those names); only the model facts are projected to snake_case
+// (model_key / model_code / model_name). The internal routing ids (logical
+// model id, channel id, channel model id) are persisted but are not exposed on
+// this wire.
+type orderWireOrder struct {
+	ID                                   string    `json:"ID"`
+	UserID                               string    `json:"UserID"`
+	Capability                           string    `json:"Capability"`
+	Status                               string    `json:"Status"`
+	BillingMode                          string    `json:"BillingMode"`
+	UsageAvailable                       bool      `json:"UsageAvailable"`
+	ReservedMicrocredits                 int64     `json:"ReservedMicrocredits"`
+	ActualMicrocredits                   int64     `json:"ActualMicrocredits"`
+	RefundedMicrocredits                 int64     `json:"RefundedMicrocredits"`
+	ChargeLimitSet                       bool      `json:"ChargeLimitSet"`
+	ChargeLimitMicrocredits              int64     `json:"ChargeLimitMicrocredits"`
+	MultiplierBPS                        int64     `json:"MultiplierBPS"`
+	ProviderReqID                        string    `json:"ProviderReqID"`
+	IdempotencyKey                       string    `json:"IdempotencyKey"`
+	UncertainReason                      string    `json:"UncertainReason"`
+	RefundIdempotencyKey                 string    `json:"RefundIdempotencyKey"`
+	PriceTierID                          string    `json:"PriceTierID"`
+	PriceTierVersion                     int64     `json:"PriceTierVersion"`
+	UserGroup                            string    `json:"UserGroup"`
+	PriceCurrency                        string    `json:"PriceCurrency"`
+	CurrencyRateMicrocredits             int64     `json:"CurrencyRateMicrocredits"`
+	VideoFormulaTokens                   int64     `json:"VideoFormulaTokens"`
+	ReferenceVideoDurationMillis         int64     `json:"ReferenceVideoDurationMillis"`
+	ReferenceVideoPixels                 int64     `json:"ReferenceVideoPixels"`
+	InputTokenPriceMicrocredits          int64     `json:"InputTokenPriceMicrocredits"`
+	OutputTokenPriceMicrocredits         int64     `json:"OutputTokenPriceMicrocredits"`
+	CachedTokenPriceMicrocredits         int64     `json:"CachedTokenPriceMicrocredits"`
+	CacheWriteTokenPriceMicrocredits     int64     `json:"CacheWriteTokenPriceMicrocredits"`
+	UnitPriceMicrocredits                int64     `json:"UnitPriceMicrocredits"`
+	CostInputTokenPriceMicrocredits      *int64    `json:"CostInputTokenPriceMicrocredits"`
+	CostOutputTokenPriceMicrocredits     *int64    `json:"CostOutputTokenPriceMicrocredits"`
+	CostCachedTokenPriceMicrocredits     *int64    `json:"CostCachedTokenPriceMicrocredits"`
+	CostCacheWriteTokenPriceMicrocredits *int64    `json:"CostCacheWriteTokenPriceMicrocredits"`
+	CostUnitPriceMicrocredits            *int64    `json:"CostUnitPriceMicrocredits"`
+	CostCurrency                         string    `json:"CostCurrency"`
+	CostCurrencyRateMicrocredits         *int64    `json:"CostCurrencyRateMicrocredits"`
+	InputTokens                          int64     `json:"InputTokens"`
+	OutputTokens                         int64     `json:"OutputTokens"`
+	CachedTokens                         int64     `json:"CachedTokens"`
+	CacheWriteTokens                     int64     `json:"CacheWriteTokens"`
+	ActualDurationMillis                 int64     `json:"ActualDurationMillis"`
+	StartedAt                            time.Time `json:"StartedAt"`
+	SettledAt                            time.Time `json:"SettledAt"`
+	RefundedAt                           time.Time `json:"RefundedAt"`
+	CreatedAt                            time.Time `json:"CreatedAt"`
+	UpdatedAt                            time.Time `json:"UpdatedAt"`
+	ModelKey                             string    `json:"model_key"`
+	ModelCode                            string    `json:"model_code"`
+	ModelName                            string    `json:"model_name"`
+	// CostMicrocredits is the read-time per-order cost projection; nil encodes
+	// explicit null (unknown), not zero.
+	CostMicrocredits *int64 `json:"cost_microcredits"`
+}
+
+type orderWirePage struct {
+	Orders   []orderWireOrder `json:"Orders"`
+	Total    int64            `json:"Total"`
+	Page     int              `json:"Page"`
+	PageSize int              `json:"PageSize"`
+}
+
+func orderWireFrom(order api.Order) orderWireOrder {
+	return orderWireOrder{
+		ID:                                   order.ID,
+		UserID:                               order.UserID,
+		Capability:                           order.Capability,
+		Status:                               order.Status,
+		BillingMode:                          order.BillingMode,
+		UsageAvailable:                       order.UsageAvailable,
+		ReservedMicrocredits:                 order.ReservedMicrocredits,
+		ActualMicrocredits:                   order.ActualMicrocredits,
+		RefundedMicrocredits:                 order.RefundedMicrocredits,
+		ChargeLimitSet:                       order.ChargeLimitSet,
+		ChargeLimitMicrocredits:              order.ChargeLimitMicrocredits,
+		MultiplierBPS:                        order.MultiplierBPS,
+		ProviderReqID:                        order.ProviderReqID,
+		IdempotencyKey:                       order.IdempotencyKey,
+		UncertainReason:                      order.UncertainReason,
+		RefundIdempotencyKey:                 order.RefundIdempotencyKey,
+		PriceTierID:                          order.PriceTierID,
+		PriceTierVersion:                     order.PriceTierVersion,
+		UserGroup:                            order.UserGroup,
+		PriceCurrency:                        order.PriceCurrency,
+		CurrencyRateMicrocredits:             order.CurrencyRateMicrocredits,
+		VideoFormulaTokens:                   order.VideoFormulaTokens,
+		ReferenceVideoDurationMillis:         order.ReferenceVideoDurationMillis,
+		ReferenceVideoPixels:                 order.ReferenceVideoPixels,
+		InputTokenPriceMicrocredits:          order.InputTokenPriceMicrocredits,
+		OutputTokenPriceMicrocredits:         order.OutputTokenPriceMicrocredits,
+		CachedTokenPriceMicrocredits:         order.CachedTokenPriceMicrocredits,
+		CacheWriteTokenPriceMicrocredits:     order.CacheWriteTokenPriceMicrocredits,
+		UnitPriceMicrocredits:                order.UnitPriceMicrocredits,
+		CostInputTokenPriceMicrocredits:      order.CostInputTokenPriceMicrocredits,
+		CostOutputTokenPriceMicrocredits:     order.CostOutputTokenPriceMicrocredits,
+		CostCachedTokenPriceMicrocredits:     order.CostCachedTokenPriceMicrocredits,
+		CostCacheWriteTokenPriceMicrocredits: order.CostCacheWriteTokenPriceMicrocredits,
+		CostUnitPriceMicrocredits:            order.CostUnitPriceMicrocredits,
+		CostCurrency:                         order.CostCurrency,
+		CostCurrencyRateMicrocredits:         order.CostCurrencyRateMicrocredits,
+		InputTokens:                          order.InputTokens,
+		OutputTokens:                         order.OutputTokens,
+		CachedTokens:                         order.CachedTokens,
+		CacheWriteTokens:                     order.CacheWriteTokens,
+		ActualDurationMillis:                 order.ActualDurationMillis,
+		StartedAt:                            order.StartedAt,
+		SettledAt:                            order.SettledAt,
+		RefundedAt:                           order.RefundedAt,
+		CreatedAt:                            order.CreatedAt,
+		UpdatedAt:                            order.UpdatedAt,
+		ModelKey:                             order.ModelKey,
+		ModelCode:                            order.ModelCode,
+		ModelName:                            order.ModelName,
+		CostMicrocredits:                     order.CostMicrocredits,
+	}
+}
+
+// metricsWireBucket is the read-only HTTP projection of one metrics bucket.
+// The capability layer and the wire share the single int64 microcredit unit;
+// BPS figures are already whole int64 values.
+type metricsWireBucket struct {
+	Orders              int64    `json:"orders"`
+	SettledOrders       int64    `json:"settled_orders"`
+	RevenueMicrocredits int64    `json:"revenue_microcredits"`
+	KnownCostOrders     int64    `json:"known_cost_orders"`
+	UnknownCostOrders   int64    `json:"unknown_cost_orders"`
+	CostMicrocredits    int64    `json:"cost_microcredits"`
+	ProfitMicrocredits  int64    `json:"profit_microcredits"`
+	ProfitMarginBPS     int64    `json:"profit_margin_bps"`
+	CostCoverageBPS     int64    `json:"cost_coverage_bps"`
+	CostCurrencies      []string `json:"cost_currencies"`
+	MixedCurrencies     bool     `json:"mixed_currencies"`
+}
+
+type metricsWireGroup struct {
+	Capability string `json:"capability"`
+	metricsWireBucket
+}
+
+type metricsWireModelGroup struct {
+	ModelKey  string `json:"model_key"`
+	ModelCode string `json:"model_code"`
+	ModelName string `json:"model_name"`
+	metricsWireBucket
+}
+
+type metricsWireResult struct {
+	Total       metricsWireBucket       `json:"total"`
+	Groups      []metricsWireGroup      `json:"groups"`
+	ModelGroups []metricsWireModelGroup `json:"model_groups"`
+}
+
+// metricsWireBucket projects one capability-layer bucket onto the wire shape.
+func metricsWireBucketFrom(b api.OrderMetricsBucket) metricsWireBucket {
+	return metricsWireBucket{
+		Orders:              b.Orders,
+		SettledOrders:       b.SettledOrders,
+		RevenueMicrocredits: b.RevenueMicrocredits,
+		KnownCostOrders:     b.KnownCostOrders,
+		UnknownCostOrders:   b.UnknownCostOrders,
+		CostMicrocredits:    b.CostMicrocredits,
+		ProfitMicrocredits:  b.ProfitMicrocredits,
+		ProfitMarginBPS:     b.ProfitMarginBPS,
+		CostCoverageBPS:     b.CostCoverageBPS,
+		CostCurrencies:      b.CostCurrencies,
+		MixedCurrencies:     b.MixedCurrencies,
+	}
+}
+
+// adminOrderMetrics aggregates the read-only administrator cost/profit overview
+// over the frozen order and cost snapshots. It is administrator-gated and
+// read-only: no catalog, current price or persisted totals table is consulted.
+// The from/to dates and the capability filter are validated by the reader; an
+// invalid range maps to ErrInvalidRequest (400).
+func (h *Handler) adminOrderMetrics(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireAdmin(w, r); !ok {
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, "GET")
+		return
+	}
+	if h.metricsReader == nil {
+		// Optional port not yet wired: fail closed on this route only, never
+		// touching a store or another port.
+		writeClassified(w, api.ErrStoreUnavailable)
+		return
+	}
+	params := r.URL.Query()
+	result, err := h.metricsReader.OrderMetrics(r.Context(), api.OrderMetricsQuery{
+		Capability: params.Get("capability"),
+		From:       params.Get("from"),
+		To:         params.Get("to"),
+	})
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	wire := metricsWireResult{Total: metricsWireBucketFrom(result.Total)}
+	for _, group := range result.Groups {
+		wire.Groups = append(wire.Groups, metricsWireGroup{
+			Capability:        group.Capability,
+			metricsWireBucket: metricsWireBucketFrom(group.OrderMetricsBucket),
+		})
+	}
+	for _, group := range result.ModelGroups {
+		wire.ModelGroups = append(wire.ModelGroups, metricsWireModelGroup{
+			ModelKey:          group.ModelKey,
+			ModelCode:         group.ModelCode,
+			ModelName:         group.ModelName,
+			metricsWireBucket: metricsWireBucketFrom(group.OrderMetricsBucket),
+		})
+	}
+	writeJSON(w, http.StatusOK, &wire)
 }
 
 // adminAccounts projects balance snapshots for a comma-separated set of user
@@ -281,14 +449,39 @@ func (h *Handler) adminAccounts(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	// Encode through pointers so the pointer-receiver big.Int MarshalText
-	// methods are used (a map-held value encodes those fields as {}).
+	// Project accounts as pointers for the map-held response envelope.
 	projected := make(map[string]*api.Account, len(accounts))
 	for id, account := range accounts {
 		value := account
 		projected[id] = &value
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"accounts": projected})
+}
+
+// overviewWire is the read-only administrator overview balance projection. The
+// aggregate available balance is an integer number of microcredits; reserved
+// credits are excluded by the reader, and an empty account table yields zero.
+type overviewWire struct {
+	AvailableMicrocredits int64 `json:"available_microcredits"`
+}
+
+// adminOverview aggregates the cross-user available balance behind the
+// administrator overview balance card. It is administrator-gated, read-only, and
+// reads only billing-owned account rows through the injected OverviewReader.
+func (h *Handler) adminOverview(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireAdmin(w, r); !ok {
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, "GET")
+		return
+	}
+	total, err := h.overviewReader.TotalAvailableMicrocredits(r.Context())
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, overviewWire{AvailableMicrocredits: total})
 }
 
 // resolveBatchItem is one wire item of a batch resolve request.
@@ -574,6 +767,7 @@ func (h *Handler) adminRedeemBatches(w http.ResponseWriter, r *http.Request) {
 		}
 		result, err := h.admin.ListRedeemBatches(r.Context(), api.RedeemBatchQuery{
 			Status:   params.Get("status"),
+			Keyword:  params.Get("keyword"),
 			Page:     page,
 			PageSize: pageSize,
 		})
@@ -581,8 +775,6 @@ func (h *Handler) adminRedeemBatches(w http.ResponseWriter, r *http.Request) {
 			writeClassified(w, err)
 			return
 		}
-		// Encode through a pointer so the value-receiver big.Int fields use
-		// their pointer MarshalText implementation.
 		writeJSON(w, http.StatusOK, &result)
 	case http.MethodPost:
 		var body redeemBatchRequest
@@ -655,6 +847,7 @@ func (h *Handler) adminRedeemBatchCodes(w http.ResponseWriter, r *http.Request, 
 	}
 	result, err := h.admin.ListRedeemCodes(r.Context(), batchID, api.RedeemCodeQuery{
 		Status:   params.Get("status"),
+		Keyword:  params.Get("keyword"),
 		Page:     page,
 		PageSize: pageSize,
 	})
@@ -907,6 +1100,23 @@ func (h *Handler) order(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		order, err = h.orders.AdminResolve(r.Context(), actor, body.OrderID, body.AdminAction, amount, body.Note)
+	case "restore-charge":
+		// Restore-charge is the administrator recovery decision to charge the
+		// declared amount after a refund. The actor comes from the live admin
+		// session; the declared amount and reason are the operator inputs.
+		actor, ok := h.requireAdmin(w, r)
+		if !ok {
+			return
+		}
+		order, err = h.orders.AdminRestoreCharge(r.Context(), actor, body.OrderID, amount, body.Reason)
+	case "waive":
+		// Waive is the administrator recovery decision to forgive the order: the
+		// refund stands, no ledger movement is written, and the order is waived.
+		actor, ok := h.requireAdmin(w, r)
+		if !ok {
+			return
+		}
+		order, err = h.orders.AdminWaive(r.Context(), actor, body.OrderID, body.Reason)
 	default:
 		writeError(w, http.StatusBadRequest, "billing.action", "unknown order action")
 		return
@@ -915,9 +1125,6 @@ func (h *Handler) order(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	// Encode through a pointer so the value-receiver big.Int fields use their
-	// pointer MarshalText implementation (a bare interface-held struct encodes
-	// them as {}).
 	writeJSON(w, http.StatusOK, &order)
 }
 
@@ -955,23 +1162,6 @@ func (h *Handler) orderByID(w http.ResponseWriter, r *http.Request) {
 // decode reads one bounded JSON body and rejects trailing content.
 func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 	if err := httpx.DecodeJSON(w, r, target, maxRequestBody); err != nil {
-		if errors.Is(err, httpx.ErrTrailingData) {
-			writeError(w, http.StatusBadRequest, "billing.body", "trailing content after JSON body")
-		} else {
-			writeError(w, http.StatusBadRequest, "billing.body", "invalid JSON body")
-		}
-		return false
-	}
-	return true
-}
-
-// decodeOptional decodes an optional JSON body: an empty body (io.EOF) leaves
-// target at its zero value and counts as success.
-func decodeOptional(w http.ResponseWriter, r *http.Request, target any) bool {
-	if err := httpx.DecodeJSON(w, r, target, maxRequestBody); err != nil {
-		if errors.Is(err, io.EOF) {
-			return true
-		}
 		if errors.Is(err, httpx.ErrTrailingData) {
 			writeError(w, http.StatusBadRequest, "billing.body", "trailing content after JSON body")
 		} else {
@@ -1061,7 +1251,7 @@ func writeClassified(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, errclass.Code(err), "billing request rejected")
 	case errors.Is(err, api.ErrInsufficientCredits):
 		writeError(w, http.StatusPaymentRequired, errclass.Code(err), "insufficient credits")
-	case errors.Is(err, api.ErrRefundExceeds), errors.Is(err, api.ErrIllegalTransition), errors.Is(err, api.ErrRetryNotAllowed), errors.Is(err, api.ErrRedeemCodeExpired):
+	case errors.Is(err, api.ErrRefundExceeds), errors.Is(err, api.ErrIllegalTransition), errors.Is(err, api.ErrRedeemCodeExpired):
 		writeError(w, http.StatusConflict, errclass.Code(err), "billing state conflict")
 	case errors.Is(err, api.ErrNotFound):
 		writeError(w, http.StatusNotFound, errclass.Code(err), "billing object not found")
@@ -1074,11 +1264,9 @@ func writeClassified(w http.ResponseWriter, err error) {
 	}
 }
 
-// amountOf converts a wire integer into the capability money type.
-func amountOf(value int64) big.Int {
-	var amount big.Int
-	amount.SetInt64(value)
-	return amount
+// amountOf passes a wire integer through to the capability int64 money value.
+func amountOf(value int64) int64 {
+	return value
 }
 
 // clientIP extracts the remote host of a request for the redeem audit column.
@@ -1095,9 +1283,9 @@ func clientIP(r *http.Request) string {
 // request that did not carry idempotency_key. It is deterministic for the
 // same operator request, so a timeout retry of the same body replays the same
 // refund rather than refunding twice.
-func syntheticRefundKey(actorUserID, orderID string, amount big.Int, reason string) string {
+func syntheticRefundKey(actorUserID, orderID string, amount int64, reason string) string {
 	digest := sha256.Sum256([]byte(reason))
-	return "http:" + actorUserID + ":" + orderID + ":" + amount.String() + ":" + hex.EncodeToString(digest[:8])
+	return "http:" + actorUserID + ":" + orderID + ":" + strconv.FormatInt(amount, 10) + ":" + hex.EncodeToString(digest[:8])
 }
 
 func methodNotAllowed(w http.ResponseWriter, allow string) {
@@ -1111,4 +1299,102 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
 	httpx.WriteJSON(w, status, body)
+}
+
+// adminCreditPolicy serves GET and PUT /billing/admin/credit-policy behind the
+// administrator authorization gate.
+func (h *Handler) adminCreditPolicy(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		if h.creditPolicy == nil {
+			writeError(w, http.StatusServiceUnavailable, "billing.unavailable", "credit policy service unavailable")
+			return
+		}
+		p, rev, err := h.creditPolicy.CreditPolicy(r.Context())
+		if err != nil {
+			writeClassified(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"policy": &p, "revision": rev})
+	case http.MethodPut:
+		if h.creditPolicy == nil {
+			writeError(w, http.StatusServiceUnavailable, "billing.unavailable", "credit policy service unavailable")
+			return
+		}
+		var body struct {
+			Policy           api.CreditPolicy `json:"policy"`
+			ExpectedRevision int64            `json:"expected_revision"`
+		}
+		if !decode(w, r, &body) {
+			return
+		}
+		rev, err := h.creditPolicy.SaveCreditPolicy(r.Context(), actor, body.Policy, body.ExpectedRevision)
+		if err != nil {
+			writeClassified(w, err)
+			return
+		}
+		p, _, err := h.creditPolicy.CreditPolicy(r.Context())
+		if err != nil {
+			writeClassified(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"policy": &p, "revision": rev})
+	default:
+		methodNotAllowed(w, "GET, PUT")
+	}
+}
+
+// adminResetCreditPolicy serves POST /billing/admin/credit-policy/reset behind
+// the administrator authorization gate.
+func (h *Handler) adminResetCreditPolicy(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, "POST")
+		return
+	}
+	if h.creditPolicy == nil {
+		writeError(w, http.StatusServiceUnavailable, "billing.unavailable", "credit policy service unavailable")
+		return
+	}
+	var body struct {
+		ExpectedRevision int64 `json:"expected_revision"`
+	}
+	if !decodeOptional(w, r, &body) {
+		return
+	}
+	rev, err := h.creditPolicy.ResetCreditPolicy(r.Context(), actor, body.ExpectedRevision)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	p, _, err := h.creditPolicy.CreditPolicy(r.Context())
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"policy": &p, "revision": rev})
+}
+
+// decodeOptional decodes an optional JSON body: an empty body (io.EOF) leaves
+// target at its zero value and counts as success.
+func decodeOptional(w http.ResponseWriter, r *http.Request, target any) bool {
+	if err := httpx.DecodeJSON(w, r, target, maxRequestBody); err != nil {
+		if errors.Is(err, io.EOF) {
+			return true
+		}
+		if errors.Is(err, httpx.ErrTrailingData) {
+			writeError(w, http.StatusBadRequest, "billing.body", "trailing content after JSON body")
+		} else {
+			writeError(w, http.StatusBadRequest, "billing.body", "invalid JSON body")
+		}
+		return false
+	}
+	return true
 }

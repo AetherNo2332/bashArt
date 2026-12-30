@@ -100,7 +100,7 @@ func NormalizeResolveScope(scope string) (string, error) {
 		return api.DefaultScopeGlobal, nil
 	}
 	switch s {
-	case api.DefaultScopeCanvas, api.DefaultScopeDrama, api.DefaultScopePlatform:
+	case api.DefaultScopeCanvas, api.DefaultScopeDrama, api.DefaultScopePlatform, api.DefaultScopeHome:
 		return s, nil
 	default:
 		return "", Invalid("unsupported resolve scope %q", scope)
@@ -609,11 +609,16 @@ func BlankMarkdown(name, summary string) string {
 	return b.String()
 }
 
-// PickEntryFile selects SKILL.md (case-insensitive), else the first Markdown
+// PickEntryFile prefers the root SKILL.md, then a nested entry, then a Markdown
 // file, else the first file alphabetically.
 func PickEntryFile(files []api.SkillPackageFile) (entryPath, instructions string) {
 	if len(files) == 0 {
 		return "", ""
+	}
+	for _, file := range files {
+		if strings.EqualFold(file.Path, PrimaryEntryFile) {
+			return file.Path, file.Content
+		}
 	}
 	var firstMD *api.SkillPackageFile
 	for i := range files {

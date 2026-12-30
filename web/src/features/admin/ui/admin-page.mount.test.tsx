@@ -533,7 +533,8 @@ describe('admin 页面外壳（未接入回退）', () => {
         expectedRevision?: number | Record<string, number>,
       ) => {
         saves.push({ scope, draft: { ...draft }, expectedRevision })
-        return { ok: true as const, key: scope, revision: 12 }
+        Object.assign(legacyRow, draft, { revision: legacyRow.revision + 1 })
+        return { ok: true as const, key: scope, revision: legacyRow.revision }
       },
     }
 
@@ -602,13 +603,15 @@ describe('admin 页面外壳（未接入回退）', () => {
       expect(text).not.toContain(zh['admin.error.invalid'])
       expect(text).not.toContain(zh['admin.error.range'])
 
-      // 直接保存旧 7 字段行：max_read_calls_per_run 不下发（不写 0），由后端回落默认 20。
+      // 修改旧 7 字段行已有字段后保存：max_read_calls_per_run 不下发（不写 0），由后端回落默认 20。
+      expect(saveButton()?.disabled).toBe(true)
+      await setInput(numberInputs()[0]!, '13')
       await clickSave()
       expect(saves).toHaveLength(1)
       expect(saves[0]?.scope).toBe('agent.policy')
       expect(saves[0]?.expectedRevision).toBe(11)
       expect(saves[0]?.draft).toEqual({
-        max_steps_per_turn: 12,
+        max_steps_per_turn: 13,
         max_tool_calls_per_step: 8,
         max_queue_per_session: 10,
         max_queue_per_user: 20,
@@ -631,9 +634,9 @@ describe('admin 页面外壳（未接入回退）', () => {
       await clickSave()
       expect(saves).toHaveLength(2)
       expect(saves[1]?.scope).toBe('agent.policy')
-      expect(saves[1]?.expectedRevision).toBe(11)
+      expect(saves[1]?.expectedRevision).toBe(12)
       expect(saves[1]?.draft).toEqual({
-        max_steps_per_turn: 12,
+        max_steps_per_turn: 13,
         max_tool_calls_per_step: 8,
         max_queue_per_session: 10,
         max_queue_per_user: 20,
@@ -667,7 +670,25 @@ describe('admin 页面外壳（未接入回退）', () => {
     let healthCalls = 0
     const channelsPorts = {
       ...createUnavailableAdminPorts(),
-      listChannels: async () => ({ rows: [], total: 0, page: 1 }),
+      listChannels: async () => ({
+        rows: [
+          {
+            id: 'c1',
+            name: 'Primary',
+            baseUrl: 'https://example.test',
+            apiFormat: 'openai',
+            concurrencyLimit: 8,
+            proxyUrl: '',
+            catalogProviderId: '',
+            enabled: true,
+            sortOrder: 1,
+            revision: 1,
+            time: '2026-12-20T10:00:00Z',
+          },
+        ],
+        total: 1,
+        page: 1,
+      }),
       listChannelHealth: async () => {
         healthCalls += 1
         return [
@@ -709,9 +730,9 @@ describe('admin 页面外壳（未接入回退）', () => {
     })
     const channelsText = win.document.body.textContent ?? ''
     expect(channelsText).toContain(zh['admin.config.channels.title'])
-    expect(channelsText).toContain(zh['admin.channelHealth.title'])
+    expect(channelsText).toContain(zh['admin.channelWorkspace.addChannel'])
     expect(channelsText).toContain('Primary')
-    expect(channelsText).toContain('2026-12-20T10:00:00Z')
+    expect(channelsText).toContain(zh['admin.channelWorkspace.modelManageTitle'])
     expect(healthCalls).toBe(1)
     root.unmount()
     host.remove()
@@ -754,7 +775,7 @@ describe('admin 页面外壳（未接入回退）', () => {
     host2.remove()
   })
 
-  test('支付渠道配置 / 商品配置 / 货币汇率三页挂载冒烟', async () => {
+  test('支付渠道配置 / 商品配置 / 货币汇率 / 逻辑模型目录挂载冒烟', async () => {
     const { act, createElement } = await import('react')
     const { createRoot } = await import('react-dom/client')
     const { MemoryRouter } = await import('react-router-dom')
@@ -772,6 +793,7 @@ describe('admin 页面外壳（未接入回退）', () => {
       ['/admin/payment-channels', zh['admin.config.payment-channels.title'], null],
       ['/admin/payment-products', zh['admin.config.payment-products.title'], null],
       ['/admin/payment-settings', zh['admin.config.payment-settings.title'], null],
+      ['/admin/logical-models', zh['admin.config.logical-models.title'], null],
     ]
     const ports = createUnavailableAdminPorts()
     for (const [path, title, gapText] of cases) {

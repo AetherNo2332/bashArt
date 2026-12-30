@@ -18,7 +18,7 @@ func seedDisableBatch(t *testing.T, s *S, batchID string, codes []string) api.Re
 		Microcredits: bigOf(50), Note: "promo", CreatedAt: fixedAt, Codes: codes,
 	}
 	if err := s.PublishBatch(context.Background(), batch); err != nil {
-		t.Fatalf("publish batch %s: %v", batchID, err)
+		t.Fatalf("publish batch %v: %v", batchID, err)
 	}
 	return batch
 }
@@ -45,7 +45,7 @@ func TestSQLite_DisableBatchFlagsUnredeemedCodesAndIsIdempotent(t *testing.T) {
 		t.Fatalf("batch Disabled = false, want true")
 	}
 
-	stored, _, err := s.ListRedeemCodes(ctx, "b1", "", 10, 0)
+	stored, _, err := s.ListRedeemCodes(ctx, "b1", api.RedeemCodeQuery{}, 10, 0)
 	if err != nil {
 		t.Fatalf("list codes: %v", err)
 	}
@@ -102,13 +102,13 @@ func TestSQLite_DisableAuditRollsBack(t *testing.T) {
 	if code.Disabled {
 		t.Fatalf("c4 disabled after rolled-back batch disable")
 	}
-	stored, _, err := s.ListRedeemCodes(ctx, "b3", "", 10, 0)
+	stored, _, err := s.ListRedeemCodes(ctx, "b3", api.RedeemCodeQuery{}, 10, 0)
 	if err != nil {
 		t.Fatalf("list codes: %v", err)
 	}
 	for _, code := range stored {
 		if code.Disabled {
-			t.Fatalf("%s disabled after rollback", code.CodeSuffix)
+			t.Fatalf("%v disabled after rollback", code.CodeSuffix)
 		}
 	}
 }
@@ -127,7 +127,7 @@ func TestSQLite_ListBillingOrdersFilters(t *testing.T) {
 			IdempotencyKey: key, CreatedAt: at, UpdatedAt: at,
 		}
 		if _, _, err := s.Insert(ctx, order); err != nil {
-			t.Fatalf("insert order %s: %v", id, err)
+			t.Fatalf("insert order %v: %v", id, err)
 		}
 	}
 	day1 := fixedAt.Add(time.Hour)
@@ -168,7 +168,7 @@ func TestSQLite_ListBillingOrdersFilters(t *testing.T) {
 // codeID resolves the store's internal row id for a public redeem code.
 func codeID(t *testing.T, s *S, batchID, code string) string {
 	t.Helper()
-	stored, _, err := s.ListRedeemCodes(context.Background(), batchID, "", 100, 0)
+	stored, _, err := s.ListRedeemCodes(context.Background(), batchID, api.RedeemCodeQuery{}, 100, 0)
 	if err != nil {
 		t.Fatalf("list codes: %v", err)
 	}

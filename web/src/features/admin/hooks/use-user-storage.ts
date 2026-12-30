@@ -11,10 +11,11 @@ import type {
 /**
  * 后台「用户存储」面板的取数 / 动作 hook。
  *
- * - 读轴：按管理员输入的用户 ID 拉取用量概览与账本；未接通 / 失败落 `loadFailed`，不造假空账本；
+ * - 读轴：按用户 ID 拉取用量概览与账本；未接通 / 失败落 `loadFailed`，不造假空账本；
  * - 写轴：发放 / 撤销额度经注入的 `AdminPorts` 调用，分类化回执归一为成功 / 失败 Notice；
  *   不在这里重算单价、权限或账本规则；
- * - 撤销二次确认状态收敛在本 hook；理由必填由前端先拦截，后端分类原因如实附带。
+ * - 撤销二次确认状态收敛在本 hook；理由必填由前端先拦截，后端分类原因如实附带；
+ * - `initialUserId` 用于抽屉固定用户场景：进入即按该用户自动取数，不另开目标用户输入。
  */
 
 export interface UserStorageNotice {
@@ -31,9 +32,9 @@ export interface PendingRevoke {
   submitting: boolean
 }
 
-export function useUserStorage(ports: AdminPorts, initialUserId?: string) {
-  const initial = initialUserId?.trim() ?? ''
-  const [userId, setUserId] = useState(initial)
+export function useUserStorage(ports: AdminPorts, options?: { initialUserId?: string }) {
+  const fixedUserId = options?.initialUserId
+  const [userId, setUserId] = useState(fixedUserId ?? '')
   const [overview, setOverview] = useState<AdminStorageOverviewView | null>(null)
   const [loading, setLoading] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
@@ -75,10 +76,13 @@ export function useUserStorage(ports: AdminPorts, initialUserId?: string) {
     [refresh],
   )
 
+  /** 固定用户场景：进入即按注入的用户 ID 自动取数。 */
   useEffect(() => {
-    if (initial.length === 0) return
-    void refresh(initial)
-  }, [initial, refresh])
+    if (fixedUserId === undefined) return
+    const target = fixedUserId.trim()
+    if (target.length === 0) return
+    void load(target)
+  }, [fixedUserId, load])
 
   const issue = useCallback(
     async (draft: AdminStorageGrantDraft) => {

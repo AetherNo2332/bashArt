@@ -11,6 +11,7 @@ package assembly_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"sync"
@@ -19,6 +20,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	identityapi "bashart/backend/capability/identity/api"
 	taskapi "bashart/backend/capability/task/api"
 	taskstore "bashart/backend/capability/task/store"
 	"bashart/backend/foundation/sqldb"
@@ -38,18 +40,18 @@ func pgTaskControlCount(t *testing.T, db *sql.DB, query string, args ...any) int
 func pgTaskControlDraft(taskID, consumer, capability, taskType string, now, grantExpiry time.Time) taskapi.Draft {
 	return taskapi.Draft{
 		TaskID: taskID, OrderID: "order-" + taskID,
-		Principal: taskapi.Principal{UserID: "pg-user", OwnerKind: "user", Actor: "user", Capabilities: []string{"write"}},
+		Principal: taskapi.Principal{UserID: "pg-user", OwnerKind: "user", Actor: "user", Capabilities: []identityapi.Capability{"write"}},
 		Submission: taskapi.Submission{
 			Target: taskapi.Target{Kind: "workbench", ID: "pg-user"}, ConsumerKind: consumer,
 			IdempotencyKey: "key-" + taskID, Intent: taskapi.Intent{Capability: capability, Model: "pg-model", Prompt: taskID},
 		},
 		Prepared: taskapi.Prepared{
 			TaskType: taskType, Capability: capability, Model: "pg-model", Protocol: "image.openai",
-			InputJSON: `{"prompt":"pg"}`, PlanJSON: `{}`, ChargeMicrocredits: 1000,
+			InputJSON: json.RawMessage(`{"prompt":"pg"}`), PlanJSON: json.RawMessage(`{}`), ChargeMicrocredits: 1000,
 			Reserve: taskapi.ReserveSnapshot{Capability: capability, BillingMode: "fixed", Microcredits: 1000},
 		},
-		Grant: taskapi.Grant{ID: "grant-" + taskID, Subject: "pg-user", OwnerUserID: "pg-user",
-			Capabilities: []string{"write"}, ExpiresAt: grantExpiry},
+		Grant: taskapi.TaskControlGrant{ID: "grant-" + taskID, Subject: "pg-user", OwnerUserID: "pg-user",
+			Capabilities: []identityapi.Capability{"write"}, ExpiresAt: grantExpiry},
 		KeyHash: "kh-" + taskID, Fingerprint: "fp-" + taskID, Now: now,
 	}
 }

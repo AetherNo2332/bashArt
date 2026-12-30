@@ -103,6 +103,446 @@ func documents() [][]byte {
 `),
 		[]byte(`{
   "apiVersion": "bashart.protocol/v1",
+  "id": "gemini-generate-content",
+  "version": "2.0.0",
+  "name": "Google Gemini Generate Content",
+  "vendor": "Google",
+  "description": "Gemini generateContent 独立请求协议插件。",
+  "categories": ["text"],
+  "scopes": ["admin.system-channel", "user.custom-channel", "canvas", "creation", "agent"],
+  "enabled": true,
+  "capabilities": {
+    "text": {
+      "references": {
+        "promptMaxChars": {"control": "number", "kind": "reference", "min": 0, "max": 32000, "step": 1, "default": 32000},
+        "maxImages": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxImageBytes": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxVideos": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxVideoBytes": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0}
+      },
+      "parameters": {
+        "temperature": {"control": "number", "kind": "parameter"},
+        "top_p": {"control": "number", "kind": "parameter"},
+        "maxOutputTokens": {"control": "number", "kind": "parameter", "min": 1, "step": 1, "default": 16384},
+        "stream": {"control": "switch", "kind": "parameter", "default": false}
+      }
+    }
+  },
+  "create": {
+    "method": "POST",
+    "path": "/v1beta/models/{{model}}:generateContent",
+    "body": {
+      "contents": [
+        {
+          "role": "user",
+          "parts": [{"text": {"$ref": "request.prompt"}}]
+        }
+      ],
+      "systemInstruction": {
+        "parts": [{"text": {"$ref": "request.instructions"}}]
+      }
+    }
+  },
+  "poll": {"method": "POST", "path": "/v1beta/models/{{model}}:generateContent"},
+  "response": {
+    "textPaths": ["candidates.0.content.parts.0.text", "candidates.0.content.text"],
+    "usagePath": "usageMetadata",
+    "messagePaths": ["error.message", "message"]
+  }
+}
+`),
+		[]byte(`{
+  "apiVersion": "bashart.protocol/v1",
+  "id": "gemini-image",
+  "version": "2.0.0",
+  "name": "Google Gemini Image",
+  "vendor": "Google",
+  "description": "Gemini 图像生成 / 编辑 generateContent 协议插件。",
+  "categories": ["image"],
+  "scopes": ["admin.system-channel", "user.custom-channel", "canvas", "creation", "agent"],
+  "enabled": true,
+  "capabilities": {
+    "image": {
+      "ratios": {
+        "control": "select",
+        "kind": "ratio",
+        "values": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3"],
+        "default": "1:1"
+      },
+      "resolutions": {
+        "control": "select",
+        "kind": "resolution",
+        "values": ["1k", "2k", "4k"],
+        "default": "1k"
+      },
+      "maxOutputs": {
+        "control": "number",
+        "kind": "count",
+        "min": 1,
+        "max": 15,
+        "step": 1,
+        "default": 1
+      },
+      "references": {
+        "promptMaxChars": {"control": "number", "kind": "reference", "min": 0, "max": 32000, "step": 1, "default": 32000},
+        "maxImages": {"control": "number", "kind": "reference", "min": 0, "max": 16, "default": 16},
+        "maxImageBytes": {"control": "number", "kind": "reference", "min": 0, "max": 31457280, "default": 31457280}
+      },
+      "parameters": {
+        "aspectRatio": {"control": "text", "kind": "parameter", "default": "1:1"}
+      }
+    }
+  },
+  "create": {
+    "method": "POST",
+    "path": "/v1beta/models/{{model}}:generateContent",
+    "body": {
+      "contents": [
+        {
+          "role": "user",
+          "parts": {"$concatArrays": [
+            [{"text": {"$ref": "request.prompt"}}],
+            {"$map": {
+              "from": {"$sortByOrder": {"$ref": "request.images"}},
+              "as": "media",
+              "in": {"$if": {
+                "condition": {"$ref": "media.dataUrl"},
+                "then": {"inlineData": {
+                  "mimeType": {"$dataMime": {"$ref": "media.dataUrl"}},
+                  "data": {"$dataPayload": {"$ref": "media.dataUrl"}}
+                }},
+                "else": {"fileData": {
+                  "mimeType": {"$omitEmpty": {"$ref": "media.mimeType"}},
+                  "fileUri": {"$ref": "media.url"}
+                }}
+              }}
+            }}
+          ]}
+        }
+      ],
+      "generationConfig": {
+        "imageConfig": {
+          "aspectRatio": {"$omitEmpty": {"$ref": "request.aspectRatio"}},
+          "imageSize": {"$omitEmpty": {"$if": {
+            "condition": {"$in": [{"$coalesce": [{"$ref": "request.resolution"}, {"$ref": "request.quality"}]}, ["low", "1k"]]},
+            "then": "1K",
+            "else": {"$if": {
+              "condition": {"$in": [{"$coalesce": [{"$ref": "request.resolution"}, {"$ref": "request.quality"}]}, ["medium", "2k"]]},
+              "then": "2K",
+              "else": {"$if": {
+                "condition": {"$in": [{"$coalesce": [{"$ref": "request.resolution"}, {"$ref": "request.quality"}]}, ["high", "4k"]]},
+                "then": "4K",
+                "else": ""
+              }}
+            }}
+          }}}
+        }
+      }
+    }
+  },
+  "poll": {"method": "POST", "path": "/v1beta/models/{{model}}:generateContent"},
+  "response": {
+    "imagesPath": "candidates.0.content.parts",
+    "textPath": "candidates.0.content.parts.0.text",
+    "usagePath": "usageMetadata",
+    "messagePaths": ["error.message", "message"]
+  }
+}
+`),
+		[]byte(`{
+  "apiVersion": "bashart.protocol/v1",
+  "id": "gemini-veo",
+  "version": "2.0.0",
+  "name": "Google Gemini Veo",
+  "vendor": "Google",
+  "description": "Gemini Veo 长运行视频生成 predictLongRunning 协议插件。",
+  "categories": ["video"],
+  "scopes": ["admin.system-channel", "user.custom-channel", "canvas", "creation", "agent"],
+  "enabled": true,
+  "capabilities": {
+    "video": {
+      "ratios": {
+        "control": "select",
+        "kind": "ratio",
+        "values": ["16:9", "9:16", "1:1", "4:3", "3:4"],
+        "default": "16:9"
+      },
+      "resolutions": {
+        "control": "select",
+        "kind": "resolution",
+        "values": ["720p", "1080p"],
+        "default": "720p"
+      },
+      "durations": {
+        "control": "number",
+        "kind": "duration",
+        "min": 1,
+        "max": 15,
+        "step": 1,
+        "default": 8
+      },
+      "references": {
+        "promptMaxChars": {"control": "number", "kind": "reference", "min": 0, "max": 8000, "step": 1, "default": 8000},
+        "maxImages": {"control": "number", "kind": "reference", "min": 0, "max": 1, "default": 1},
+        "maxImageBytes": {"control": "number", "kind": "reference", "min": 0, "max": 31457280, "default": 31457280},
+        "maxVideos": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxAudios": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0}
+      }
+    }
+  },
+  "create": {
+    "method": "POST",
+    "path": "/v1beta/models/{{model}}:predictLongRunning",
+    "body": {
+      "instances": [
+        {
+          "prompt": {"$ref": "request.prompt"},
+          "image": {"$omitEmpty": {"$map": {
+            "from": {"$sortByOrder": {"$ref": "request.images"}},
+            "as": "media",
+            "in": {"$if": {
+              "condition": {"$ref": "media.dataUrl"},
+              "then": {"inlineData": {
+                "mimeType": {"$dataMime": {"$ref": "media.dataUrl"}},
+                "data": {"$dataPayload": {"$ref": "media.dataUrl"}}
+              }},
+              "else": {"fileData": {
+                "mimeType": {"$omitEmpty": {"$ref": "media.mimeType"}},
+                "fileUri": {"$ref": "media.url"}
+              }}
+            }}
+          }}}
+        }
+      ]
+    }
+  },
+  "poll": {"method": "GET", "path": "/v1beta/{{task_id}}"},
+  "response": {
+    "taskIdPaths": ["name", "taskId", "id"],
+    "statusPaths": ["done"],
+    "statusMap": {"true": "succeeded", "false": "processing"},
+    "videosPaths": ["response.generateVideoResponse.generatedSamples", "response.generatedVideos", "response.videos", "response.video.url"],
+    "messagePaths": ["error.message", "message"]
+  }
+}
+`),
+		[]byte(`{
+  "apiVersion": "bashart.protocol/v1",
+  "id": "minimax-image",
+  "version": "2.0.0",
+  "name": "MiniMax Image",
+  "vendor": "MiniMax",
+  "description": "MiniMax image_generation 图像生成 / 编辑协议插件。",
+  "categories": ["image"],
+  "scopes": ["admin.system-channel", "user.custom-channel", "canvas", "creation", "agent"],
+  "enabled": true,
+  "capabilities": {
+    "image": {
+      "ratios": {
+        "control": "select",
+        "kind": "ratio",
+        "values": ["1:1", "16:9", "9:16", "4:3", "3:4"],
+        "default": "1:1"
+      },
+      "maxOutputs": {
+        "control": "number",
+        "kind": "count",
+        "min": 1,
+        "max": 15,
+        "step": 1,
+        "default": 1
+      },
+      "references": {
+        "promptMaxChars": {"control": "number", "kind": "reference", "min": 0, "max": 32000, "step": 1, "default": 32000},
+        "maxImages": {"control": "number", "kind": "reference", "min": 0, "max": 16, "default": 16},
+        "maxImageBytes": {"control": "number", "kind": "reference", "min": 0, "max": 31457280, "default": 31457280}
+      },
+      "parameters": {
+        "aspectRatio": {"control": "text", "kind": "parameter", "default": "1:1"}
+      }
+    }
+  },
+  "create": {
+    "method": "POST",
+    "path": "/v1/image_generation",
+    "body": {
+      "model": {"$ref": "request.model"},
+      "prompt": {"$ref": "request.prompt"},
+      "images": {"$omitEmpty": {"$map": {
+        "from": {"$sortByOrder": {"$ref": "request.images"}},
+        "as": "media",
+        "in": {"$ref": "media.value"}
+      }}}
+    }
+  },
+  "poll": {"method": "POST", "path": "/v1/image_generation"},
+  "response": {
+    "imagesPaths": ["data", "output", "url"],
+    "messagePaths": ["error.message", "message"]
+  }
+}
+`),
+		[]byte(`{
+  "apiVersion": "bashart.protocol/v1",
+  "id": "minimax-text-native",
+  "version": "2.0.0",
+  "name": "MiniMax Text Native",
+  "vendor": "MiniMax",
+  "description": "MiniMax chatcompletion_v2 原生文本协议插件。",
+  "categories": ["text"],
+  "scopes": ["admin.system-channel", "user.custom-channel", "canvas", "creation", "agent"],
+  "enabled": true,
+  "capabilities": {
+    "text": {
+      "references": {
+        "promptMaxChars": {"control": "number", "kind": "reference", "min": 0, "max": 32000, "step": 1, "default": 32000},
+        "maxImages": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxImageBytes": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxVideos": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxVideoBytes": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0}
+      },
+      "parameters": {
+        "temperature": {"control": "number", "kind": "parameter"},
+        "top_p": {"control": "number", "kind": "parameter"},
+        "maxOutputTokens": {"control": "number", "kind": "parameter", "min": 1, "step": 1, "default": 16384},
+        "stream": {"control": "switch", "kind": "parameter", "default": false}
+      }
+    }
+  },
+  "create": {
+    "method": "POST",
+    "path": "/v1/text/chatcompletion_v2",
+    "body": {
+      "model": {"$ref": "request.model"},
+      "messages": [
+        {"role": "system", "content": {"$ref": "request.instructions"}},
+        {"role": "user", "content": {"$ref": "request.prompt"}}
+      ],
+      "max_tokens": {"$omitEmpty": {"$coalesce": [{"$ref": "request.extra.max_tokens"}, {"$ref": "request.providerOptions.minimax-text-native.max_tokens"}]}}
+    }
+  },
+  "poll": {"method": "POST", "path": "/v1/text/chatcompletion_v2"},
+  "response": {
+    "textPaths": ["choices.0.message.content", "reply"],
+    "usagePath": "usage",
+    "messagePaths": ["base_resp.status_msg", "error.message", "message"]
+  }
+}
+`),
+		[]byte(`{
+  "apiVersion": "bashart.protocol/v1",
+  "id": "minimax-video",
+  "version": "2.0.0",
+  "name": "MiniMax Hailuo Video",
+  "vendor": "MiniMax",
+  "description": "MiniMax Hailuo 视频生成 v2 异步任务协议插件。",
+  "categories": ["video"],
+  "scopes": ["admin.system-channel", "user.custom-channel", "canvas", "creation", "agent"],
+  "enabled": true,
+  "capabilities": {
+    "video": {
+      "ratios": {
+        "control": "select",
+        "kind": "ratio",
+        "values": ["16:9", "9:16", "1:1", "4:3", "3:4", "adaptive"],
+        "default": "16:9"
+      },
+      "resolutions": {
+        "control": "select",
+        "kind": "resolution",
+        "values": ["768P", "1080P"],
+        "default": "768P"
+      },
+      "durations": {
+        "control": "number",
+        "kind": "duration",
+        "min": 1,
+        "max": 15,
+        "step": 1,
+        "default": 6
+      },
+      "references": {
+        "promptMaxChars": {"control": "number", "kind": "reference", "min": 0, "max": 8000, "step": 1, "default": 8000},
+        "minImages": {"control": "number", "kind": "reference", "min": 0, "max": 9, "default": 0},
+        "maxImages": {"control": "number", "kind": "reference", "min": 0, "max": 9, "default": 9},
+        "maxVideos": {"control": "number", "kind": "reference", "min": 0, "max": 3, "default": 3},
+        "maxAudios": {"control": "number", "kind": "reference", "min": 0, "max": 3, "default": 3},
+        "maxImageBytes": {"control": "number", "kind": "reference", "min": 0, "max": 31457280, "default": 31457280}
+      },
+      "parameters": {
+        "watermark": {"control": "switch", "kind": "parameter", "default": false},
+        "generateAudio": {"control": "switch", "kind": "parameter", "default": false}
+      }
+    }
+  },
+  "create": {
+    "method": "POST",
+    "path": "/v2/video_generation",
+    "body": {
+      "model": {"$ref": "request.model"},
+      "content": {"$concatArrays": [
+        [{"type": "text", "text": {"$ref": "request.prompt"}}],
+        {"$map": {
+          "from": {"$sortByOrder": {"$ref": "request.images"}},
+          "as": "media",
+          "in": {"type": "image_url", "image_url": {"url": {"$ref": "media.value"}}, "role": {"$coalesce": [{"$ref": "media.role"}, "reference_image"]}}
+        }},
+        {"$map": {
+          "from": {"$sortByOrder": {"$ref": "request.videos"}},
+          "as": "media",
+          "in": {"type": "video_url", "video_url": {"url": {"$ref": "media.value"}}, "role": {"$coalesce": [{"$ref": "media.role"}, "reference_video"]}}
+        }},
+        {"$map": {
+          "from": {"$sortByOrder": {"$ref": "request.audios"}},
+          "as": "media",
+          "in": {"type": "audio_url", "audio_url": {"url": {"$ref": "media.value"}}, "role": {"$coalesce": [{"$ref": "media.role"}, "reference_audio"]}}
+        }}
+      ]},
+      "duration": {"$if": {"condition": {"$gt": [{"$ref": "request.duration"}, 0]}, "then": {"$ref": "request.duration"}, "else": 6}},
+      "resolution": {"$coalesce": [{"$ref": "request.resolution"}, "768P"]},
+      "ratio": {"$if": {
+        "condition": {"$and": [
+          {"$gt": [{"$len": {"$filter": {
+            "from": {"$sortByOrder": {"$ref": "request.images"}},
+            "as": "media",
+            "where": {"$in": [{"$ref": "media.role"}, ["first_frame", "last_frame"]]}
+          }}}, 0]},
+          {"$eq": [
+            {"$len": {"$ref": "request.images"}},
+            {"$len": {"$filter": {
+              "from": {"$sortByOrder": {"$ref": "request.images"}},
+              "as": "media",
+              "where": {"$in": [{"$ref": "media.role"}, ["first_frame", "last_frame"]]}
+            }}}
+          ]}
+        ]},
+        "then": "adaptive",
+        "else": {"$coalesce": [{"$ref": "request.aspectRatio"}, {"$if": {
+          "condition": {"$gt": [{"$len": {"$filter": {
+            "from": {"$sortByOrder": {"$ref": "request.images"}},
+            "as": "media",
+            "where": {"$in": [{"$ref": "media.role"}, ["first_frame", "last_frame"]]}
+          }}}, 0]},
+          "then": "adaptive",
+          "else": "16:9"
+        }}]}
+      }},
+      "aigc_watermark": {"$ref": "request.watermark"},
+      "generate_audio": {"$ref": "request.generateAudio"}
+    }
+  },
+  "poll": {"method": "GET", "path": "/v2/query/video_generation/{{taskId}}"},
+  "response": {
+    "statusMap": {"queueing": "pending", "queued": "pending", "processing": "processing", "running": "processing", "success": "succeeded", "succeeded": "succeeded", "completed": "succeeded", "fail": "failed", "failed": "failed", "cancel": "cancelled", "cancelled": "cancelled"},
+    "taskIdPaths": ["task.id", "task.task_id", "task_id", "id"],
+    "statusPaths": ["task.status", "status"],
+    "videosPaths": ["task.content.url", "content.url", "video_url", "file.url"],
+    "messagePaths": ["task.error.message", "task.message", "base_resp.status_msg", "message", "error.message"]
+  }
+}
+`),
+		[]byte(`{
+  "apiVersion": "bashart.protocol/v1",
   "id": "newapi-chat",
   "version": "2.0.0",
   "name": "NewAPI Chat Completions",
@@ -473,6 +913,56 @@ func documents() [][]byte {
 `),
 		[]byte(`{
   "apiVersion": "bashart.protocol/v1",
+  "id": "openai-response",
+  "version": "2.0.0",
+  "name": "OpenAI Responses",
+  "vendor": "OpenAI",
+  "description": "OpenAI Responses 独立请求协议插件。",
+  "categories": ["text"],
+  "scopes": ["admin.system-channel", "user.custom-channel", "canvas", "creation", "agent"],
+  "enabled": true,
+  "capabilities": {
+    "text": {
+      "references": {
+        "promptMaxChars": {"control": "number", "kind": "reference", "min": 0, "max": 32000, "step": 1, "default": 32000},
+        "maxImages": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxImageBytes": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxVideos": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxVideoBytes": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0}
+      },
+      "parameters": {
+        "temperature": {"control": "number", "kind": "parameter"},
+        "top_p": {"control": "number", "kind": "parameter"},
+        "maxOutputTokens": {"control": "number", "kind": "parameter", "min": 1, "step": 1, "default": 16384},
+        "stream": {"control": "switch", "kind": "parameter", "default": false},
+        "tools": {"control": "switch", "kind": "parameter", "default": false}
+      }
+    }
+  },
+  "create": {
+    "method": "POST",
+    "path": "/responses",
+    "body": {
+      "model": {"$ref": "request.model"},
+      "instructions": {"$omitEmpty": {"$ref": "request.instructions"}},
+      "input": [
+        {"role": "system", "content": {"$ref": "request.instructions"}},
+        {"role": "user", "content": {"$ref": "request.prompt"}}
+      ],
+      "max_output_tokens": {"$omitEmpty": {"$coalesce": [{"$ref": "request.extra.max_output_tokens"}, {"$ref": "request.providerOptions.openai-response.max_output_tokens"}]}},
+      "stream": false
+    }
+  },
+  "poll": {"method": "POST", "path": "/responses"},
+  "response": {
+    "textPaths": ["output_text", "output.0.content.0.text"],
+    "usagePath": "usage",
+    "messagePaths": ["error.message", "message"]
+  }
+}
+`),
+		[]byte(`{
+  "apiVersion": "bashart.protocol/v1",
   "id": "seedance-videos-compatible",
   "version": "2.0.0",
   "name": "Seedance Compatible /videos",
@@ -533,6 +1023,94 @@ func documents() [][]byte {
     "taskIdPath": "id",
     "statusPath": "status",
     "videosPath": "video_url",
+    "usagePath": "usage"
+  }
+}
+`),
+		[]byte(`{
+  "apiVersion": "bashart.protocol/v1",
+  "id": "volcengine-ark-video",
+  "version": "2.0.0",
+  "name": "Volcengine Ark Video",
+  "vendor": "Volcengine Ark",
+  "description": "火山引擎 Ark contents/generations 视频任务协议插件。",
+  "categories": ["video"],
+  "scopes": ["admin.system-channel", "user.custom-channel", "canvas", "creation", "agent"],
+  "enabled": true,
+  "capabilities": {
+    "video": {
+      "ratios": {
+        "control": "select",
+        "kind": "ratio",
+        "values": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "default": "16:9"
+      },
+      "resolutions": {
+        "control": "select",
+        "kind": "resolution",
+        "values": ["480p", "720p", "1080p"],
+        "default": "720p"
+      },
+      "durations": {
+        "control": "number",
+        "kind": "duration",
+        "min": 1,
+        "max": 15,
+        "step": 1,
+        "default": 5
+      },
+      "references": {
+        "promptMaxChars": {"control": "number", "kind": "reference", "min": 0, "max": 8000, "step": 1, "default": 8000},
+        "minImages": {"control": "number", "kind": "reference", "min": 0, "max": 9, "default": 0},
+        "maxImages": {"control": "number", "kind": "reference", "min": 0, "max": 9, "default": 9},
+        "maxVideos": {"control": "number", "kind": "reference", "min": 0, "max": 3, "default": 3},
+        "maxAudios": {"control": "number", "kind": "reference", "min": 0, "max": 3, "default": 3},
+        "maxImageBytes": {"control": "number", "kind": "reference", "min": 0, "max": 31457280, "default": 31457280}
+      },
+      "parameters": {
+        "generateAudio": {"control": "switch", "kind": "parameter", "default": false},
+        "watermark": {"control": "switch", "kind": "parameter", "default": false}
+      }
+    }
+  },
+  "create": {
+    "method": "POST",
+    "path": "/api/v3/contents/generations/tasks",
+    "body": {
+      "model": {"$ref": "request.model"},
+      "content": {"$concatArrays": [
+        [{"type": "text", "text": {"$ref": "request.prompt"}}],
+        {"$map": {
+          "from": {"$sortByOrder": {"$ref": "request.images"}},
+          "as": "media",
+          "in": {"type": "image_url", "image_url": {"url": {"$ref": "media.value"}}, "role": {"$coalesce": [{"$ref": "media.role"}, "reference_image"]}}
+        }},
+        {"$map": {
+          "from": {"$sortByOrder": {"$ref": "request.videos"}},
+          "as": "media",
+          "in": {"type": "video_url", "video_url": {"url": {"$ref": "media.value"}}, "role": {"$coalesce": [{"$ref": "media.role"}, "reference_video"]}}
+        }},
+        {"$map": {
+          "from": {"$sortByOrder": {"$ref": "request.audios"}},
+          "as": "media",
+          "in": {"type": "audio_url", "audio_url": {"url": {"$ref": "media.value"}}, "role": {"$coalesce": [{"$ref": "media.role"}, "reference_audio"]}}
+        }}
+      ]},
+      "ratio": {"$coalesce": [{"$ref": "request.aspectRatio"}, "16:9"]},
+      "resolution": {"$coalesce": [{"$ref": "request.resolution"}, "720p"]},
+      "duration": {"$if": {"condition": {"$gt": [{"$ref": "request.duration"}, 0]}, "then": {"$ref": "request.duration"}, "else": 5}},
+      "generate_audio": {"$ref": "request.generateAudio"},
+      "watermark": {"$ref": "request.watermark"}
+    }
+  },
+  "poll": {"method": "GET", "path": "/api/v3/contents/generations/tasks/{{task_id}}"},
+  "cancel": {"method": "DELETE", "path": "/api/v3/contents/generations/tasks/{{task_id}}"},
+  "response": {
+    "statusMap": {"queued": "pending", "running": "processing", "processing": "processing", "succeeded": "succeeded", "completed": "succeeded", "failed": "failed", "cancelled": "cancelled"},
+    "taskIdPaths": ["id", "task_id", "data.id", "data.task_id"],
+    "statusPaths": ["status", "data.status"],
+    "videosPaths": ["content.video_url", "video_url", "output.video_url", "data.video_url", "data.video", "video_url"],
+    "messagePaths": ["error.message", "message", "fail_reason", "data.fail_reason", "data.error.message"],
     "usagePath": "usage"
   }
 }

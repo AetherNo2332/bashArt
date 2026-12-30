@@ -122,7 +122,7 @@ func (s *S) insertTaskRows(ctx context.Context, txn tx.Tx, draft api.Draft, bill
 	// closed before a single row is attempted.
 	capabilityCount := 0
 	for _, capability := range draft.Grant.Capabilities {
-		if strings.TrimSpace(capability) != "" {
+		if strings.TrimSpace(string(capability)) != "" {
 			capabilityCount++
 		}
 	}
@@ -164,7 +164,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 'queued', 0
 		draft.Prepared.Model, draft.Prepared.Protocol, draft.Prepared.Operation,
 		draft.Prepared.LogicalModelID, draft.Prepared.LogicalModelRevisionID, draft.Prepared.RouteID,
 		draft.Prepared.ChannelModelID, draft.Prepared.ChannelID, orderID, billingKind,
-		draft.Prepared.InputJSON, draft.Prepared.PlanJSON, sqldb.TimeText(now), sqldb.TimeText(now)); err != nil {
+		string(draft.Prepared.InputJSON), string(draft.Prepared.PlanJSON), sqldb.TimeText(now), sqldb.TimeText(now)); err != nil {
 		return fmt.Errorf("task/store: insert task: %w", err)
 	}
 	if _, err := txn.Exec(ctx, `INSERT INTO task_control_bindings
@@ -194,7 +194,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 // ReadTask returns the durable task projection; the view facade joins billing.
 func (s *S) ReadTask(ctx context.Context, taskID string) (api.TaskSnapshot, error) {
 	rows, err := s.db.Query(ctx, `SELECT id, user_id, type, consumer_kind, target_kind, target_id,
- workbench_kind, application, business_ref, status, stage, progress, attempts, provider_request_id,
+ workbench_kind, application, business_ref, input_json, status, stage, progress, attempts, provider_request_id,
  error_text, result_json, billing_order_id, billing_kind, created_at, updated_at, COALESCE(completed_at, ''),
  COALESCE(cancel_requested_at, ''), cancel_reason, provider_cancel_status, delivery_state,
  delivery_attempts, delivery_last_error
@@ -212,12 +212,12 @@ FROM tasks WHERE id = ?`, taskID)
 	var (
 		snap                                                api.TaskSnapshot
 		progress, attempts, deliveryAttempts                int
-		providerRequestID, errText, resultJSON, billingKind string
+		providerRequestID, errText, inputJSON, resultJSON, billingKind string
 		createdRaw, updatedRaw, completedRaw, cancelRaw     string
 		deliveryState, deliveryLastError                    string
 	)
 	if err := rows.Scan(&snap.ID, &snap.UserID, &snap.Type, &snap.ConsumerKind, &snap.TargetKind,
-		&snap.TargetID, &snap.WorkbenchKind, &snap.Application, &snap.BusinessRef,
+		&snap.TargetID, &snap.WorkbenchKind, &snap.Application, &snap.BusinessRef, &inputJSON,
 		&snap.Execution.Status, &snap.Execution.Stage, &progress, &attempts, &providerRequestID,
 		&errText, &resultJSON, &snap.Billing.OrderID, &billingKind, &createdRaw, &updatedRaw, &completedRaw,
 		&cancelRaw, &snap.Execution.CancelReason, &snap.Execution.ProviderCancelStatus,
@@ -229,6 +229,11 @@ FROM tasks WHERE id = ?`, taskID)
 	}
 	snap.Execution.Progress = progress
 	snap.Execution.Attempts = attempts
+	// PollCount projects the only attempt counter persisted on the task row;
+	// ProviderStatus has no persisted upstream status fact on this row and
+	// stays "" (unknown) rather than being derived from provider_succeeded or
+	// the task stage.
+	snap.Execution.PollCount = attempts
 	snap.Execution.ProviderRequestID = providerRequestID
 	snap.Execution.Error = errText
 	snap.Execution.Unbilled = billingKind == "none"
@@ -239,17 +244,20 @@ FROM tasks WHERE id = ?`, taskID)
 		return api.TaskSnapshot{}, err
 	}
 	snap.Execution.CancelRequested = !snap.Execution.CancelRequestedAt.IsZero()
+	if strings.TrimSpace(inputJSON) != "" {
+		snap.Input = json.RawMessage(inputJSON)
+	}
 	if strings.TrimSpace(resultJSON) != "" {
 		snap.Result = json.RawMessage(resultJSON)
 		var envelope struct {
-			Resources []api.Resource `json:"resources"`
+			Resources []api.TaskResource `json:"resources"`
 		}
 		if err := json.Unmarshal([]byte(resultJSON), &envelope); err == nil && len(envelope.Resources) > 0 {
 			snap.Resources = envelope.Resources
 		}
 	}
 	if snap.Resources == nil {
-		snap.Resources = []api.Resource{}
+		snap.Resources = []api.TaskResource{}
 	}
 	if snap.CreatedAt, err = sqldb.ParseTimeText(createdRaw); err != nil {
 		return api.TaskSnapshot{}, err
@@ -274,15 +282,24 @@ func scanExecution(scanner interface{ Scan(...any) error }) (api.ExecutionTask, 
 		task                                  api.ExecutionTask
 		grantExpires, leaseExpires, cancelRaw string
 		billingKind                           string
+		capsRaw                               string
+		inputRaw, planRaw                     string
 	)
 	if err := scanner.Scan(&task.TaskID, &task.UserID, &task.OwnerKind, &task.Capability,
-		&task.Operation, &task.Model, &task.Protocol, &task.ChannelID, &task.InputJSON, &task.PlanJSON,
+		&task.Operation, &task.Model, &task.Protocol, &task.ChannelID, &inputRaw, &planRaw,
 		&task.BillingOrderID, &billingKind, &task.ProviderRequestID, &task.ConsumerKind, &task.TargetKind,
-		&task.TargetID, &task.TaskType, &task.BusinessRef, &task.GrantID, &task.GrantSubject, &task.CapabilitiesJSON, &grantExpires,
+		&task.TargetID, &task.TaskType, &task.BusinessRef, &task.GrantID, &task.GrantSubject, &capsRaw, &grantExpires,
 		&task.BindingEpoch, &task.TaskEpoch, &task.LeaseOwner, &leaseExpires, &task.Status,
 		&task.Stage, &task.Attempts, &task.AuthorizedMicrocredits, &cancelRaw, &task.CancelReason,
 		&task.ProviderCancelStatus); err != nil {
 		return api.ExecutionTask{}, err
+	}
+	task.InputJSON = json.RawMessage(inputRaw)
+	task.PlanJSON = json.RawMessage(planRaw)
+	if capsRaw != "" && capsRaw != "null" {
+		if err := json.Unmarshal([]byte(capsRaw), &task.Capabilities); err != nil {
+			return api.ExecutionTask{}, fmt.Errorf("task/store: scan capabilities: %w", err)
+		}
 	}
 	var err error
 	if task.GrantExpiresAt, err = sqldb.ParseTimeText(grantExpires); err != nil {
@@ -613,14 +630,14 @@ func (s *S) FinishTask(ctx context.Context, taskID, workerID string, epoch int64
 		return fmt.Errorf("%w: terminal status %q is not allowed", api.ErrInvalid, completion.Status)
 	}
 	resultJSON := completion.ResultJSON
-	if strings.TrimSpace(resultJSON) == "" && len(completion.Resources) > 0 {
+	if strings.TrimSpace(string(resultJSON)) == "" && len(completion.Resources) > 0 {
 		encoded, err := json.Marshal(struct {
-			Resources []api.Resource `json:"resources"`
+			Resources []api.TaskResource `json:"resources"`
 		}{Resources: completion.Resources})
 		if err != nil {
 			return err
 		}
-		resultJSON = string(encoded)
+		resultJSON = json.RawMessage(encoded)
 	}
 	stage, progressExpr := "failed", "progress"
 	errorText := completion.Error
@@ -642,7 +659,7 @@ func (s *S) FinishTask(ctx context.Context, taskID, workerID string, epoch int64
  WHERE id = ? AND lease_owner = ? AND control_epoch = ? AND status = 'running'`
 	nowStamp := sqldb.TimeText(now)
 	return s.db.Atomic(ctx, func(txn tx.Tx) error {
-		affected, err := txn.Exec(ctx, query, status, stage, resultJSON, errorText,
+		affected, err := txn.Exec(ctx, query, status, stage, string(resultJSON), errorText,
 			nowStamp, nowStamp, providerSucceeded, resultPersistenceFailed, nowStamp, taskID, workerID, epoch)
 		if err != nil {
 			return fmt.Errorf("task/store: finish task: %w", err)
@@ -863,6 +880,63 @@ func (s *S) TaskFactForOrder(ctx context.Context, orderID string) (status string
 	return statusRaw, strings.TrimSpace(media) != "", providerSucceeded, resultPersistenceFailed, true, nil
 }
 
+// LoadRescueFacts reads the owner-scoped rescue eligibility projection. The row
+// must belong to userID; a missing or foreign row answers found=false. The
+// produced resources are read back from the persisted result envelope, the
+// same shape the snapshot read projects.
+func (s *S) LoadRescueFacts(ctx context.Context, userID, taskID string) (api.RescueFacts, bool, error) {
+	rows, err := s.db.Query(ctx, `SELECT status, billing_order_id, target_kind, target_id, consumer_kind,
+ provider_succeeded, result_persist_failed, media_recovery_json, result_json
+ FROM tasks WHERE id = ? AND user_id = ?`, taskID, userID)
+	if err != nil {
+		return api.RescueFacts{}, false, fmt.Errorf("task/store: load rescue facts: %w", err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return api.RescueFacts{}, false, fmt.Errorf("task/store: load rescue facts: %w", err)
+		}
+		return api.RescueFacts{}, false, nil
+	}
+	var facts api.RescueFacts
+	var mediaJSON, resultJSON string
+	if err := rows.Scan(&facts.Status, &facts.OrderID, &facts.TargetKind, &facts.TargetID, &facts.ConsumerKind,
+		&facts.ProviderSucceeded, &facts.ResultPersistFailed, &mediaJSON, &resultJSON); err != nil {
+		return api.RescueFacts{}, false, fmt.Errorf("task/store: scan rescue facts: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return api.RescueFacts{}, false, fmt.Errorf("task/store: load rescue facts: %w", err)
+	}
+	facts.CheckpointJSON = strings.TrimSpace(mediaJSON)
+	if strings.TrimSpace(resultJSON) != "" {
+		var envelope struct {
+			Resources []api.TaskResource `json:"resources"`
+		}
+		if err := json.Unmarshal([]byte(resultJSON), &envelope); err == nil && len(envelope.Resources) > 0 {
+			facts.Resources = envelope.Resources
+		}
+	}
+	if facts.Resources == nil {
+		facts.Resources = []api.TaskResource{}
+	}
+	return facts, true, nil
+}
+
+// SaveRescueCheckpoint persists the manual-attempt gate checkpoint on the
+// owner's own row. The guarded update leaves another owner's row untouched;
+// a zero matched rows answers ErrNotFound.
+func (s *S) SaveRescueCheckpoint(ctx context.Context, userID, taskID, checkpointJSON string, now time.Time) error {
+	affected, err := s.db.Exec(ctx, `UPDATE tasks SET media_recovery_json = ?, updated_at = ?
+ WHERE id = ? AND user_id = ?`, checkpointJSON, sqldb.TimeText(now), taskID, userID)
+	if err != nil {
+		return fmt.Errorf("task/store: save rescue checkpoint: %w", err)
+	}
+	if affected == 0 {
+		return api.ErrNotFound
+	}
+	return nil
+}
+
 // ListInFlightByTarget returns every non-terminal (queued/running) task of
 // one owner for one target, oldest first. It is deliberately not paged: a
 // delete gate must see the complete occupancy set, not a list's first page.
@@ -931,6 +1005,95 @@ func (s *S) ActiveCount(ctx context.Context, userID string) (int, error) {
 	return total, nil
 }
 
+// AdminTaskCounts returns the platform-wide status buckets of generation
+// tasks for the admin overview. Unbilled control-lease tasks (billing_kind
+// 'none', the agent.run control path) are excluded the same way ActiveCount
+// excludes them: they are internal control work, not generation tasks. The
+// five per-status buckets are computed on one row over the same exclusion, so
+// their sum equals Total by construction. The read joins no other capability's
+// table and writes nothing.
+func (s *S) AdminTaskCounts(ctx context.Context) (api.AdminTaskCounts, error) {
+	rows, err := s.db.Query(ctx, `SELECT COUNT(*),
+	 COUNT(CASE WHEN status = 'queued' THEN 1 END),
+	 COUNT(CASE WHEN status = 'running' THEN 1 END),
+	 COUNT(CASE WHEN status = 'succeeded' THEN 1 END),
+	 COUNT(CASE WHEN status = 'failed' THEN 1 END),
+	 COUNT(CASE WHEN status = 'canceled' THEN 1 END)
+	FROM tasks WHERE billing_kind <> 'none'`)
+	if err != nil {
+		return api.AdminTaskCounts{}, fmt.Errorf("task/store: admin counts: %w", err)
+	}
+	defer rows.Close()
+	var out api.AdminTaskCounts
+	if rows.Next() {
+		if err := rows.Scan(&out.Total, &out.Queued, &out.Running, &out.Succeeded, &out.Failed, &out.Canceled); err != nil {
+			return api.AdminTaskCounts{}, fmt.Errorf("task/store: scan admin counts: %w", err)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return api.AdminTaskCounts{}, fmt.Errorf("task/store: admin counts: %w", err)
+	}
+	return out, nil
+}
+
+// ListQueuedTasks returns one page of the current non-terminal (queued/running)
+// tasks, global scope, oldest first with the stable id tie-breaker, plus the
+// total non-terminal count. It excludes unbilled control-lease tasks the same
+// way ActiveCount does. The summary row projection reuses the same
+// TaskListItem the owner-scoped list derives; there is no owner predicate and
+// no other-capability join here.
+func (s *S) ListQueuedTasks(ctx context.Context, query api.AdminQueueQuery) (api.TaskListPage, error) {
+	if query.Page < 1 || query.PageSize < 1 || query.PageSize > api.MaxTaskPageSize {
+		return api.TaskListPage{}, fmt.Errorf("%w: page must be >= 1 and page_size must be between 1 and %d", api.ErrInvalid, api.MaxTaskPageSize)
+	}
+	if query.Page-1 > math.MaxInt/query.PageSize {
+		return api.TaskListPage{}, fmt.Errorf("%w: page is out of range", api.ErrInvalid)
+	}
+	where := ` WHERE billing_kind <> 'none' AND status IN ('queued', 'running')`
+
+	countRows, err := s.db.Query(ctx, `SELECT COUNT(*) FROM tasks`+where)
+	if err != nil {
+		return api.TaskListPage{}, fmt.Errorf("task/store: queued tasks count: %w", err)
+	}
+	var total int64
+	if countRows.Next() {
+		if err := countRows.Scan(&total); err != nil {
+			_ = countRows.Close()
+			return api.TaskListPage{}, fmt.Errorf("task/store: scan queued tasks total: %w", err)
+		}
+	}
+	if err := countRows.Err(); err != nil {
+		_ = countRows.Close()
+		return api.TaskListPage{}, fmt.Errorf("task/store: queued tasks count: %w", err)
+	}
+	if err := countRows.Close(); err != nil {
+		return api.TaskListPage{}, fmt.Errorf("task/store: queued tasks count close: %w", err)
+	}
+
+	rows, err := s.db.Query(ctx, `SELECT id, type, capability, operation, consumer_kind, target_kind, target_id,
+	 workbench_kind, application, business_ref, logical_model_id, model, status, stage, progress, attempts,
+	 error_text, COALESCE(cancel_requested_at, ''), provider_cancel_status, authorized_charge_microcredits,
+	 result_json, created_at, updated_at, COALESCE(completed_at, '')
+	FROM tasks`+where+` ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?`,
+		query.PageSize, (query.Page-1)*query.PageSize)
+	if err != nil {
+		return api.TaskListPage{}, fmt.Errorf("task/store: queued tasks: %w", err)
+	}
+	defer rows.Close()
+	items := make([]api.TaskListItem, 0, query.PageSize)
+	for rows.Next() {
+		item, err := scanTaskListItem(rows)
+		if err != nil {
+			return api.TaskListPage{}, fmt.Errorf("task/store: scan queued task item: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return api.TaskListPage{}, fmt.Errorf("task/store: queued tasks: %w", err)
+	}
+	return api.TaskListPage{Items: items, Total: total, Page: query.Page, PageSize: query.PageSize}, nil
+}
+
 // ListTasks returns one owner-scoped page of task summaries matching the
 // normalized query, newest first with the stable id tie-breaker, plus the
 // total matching count for that owner. Canvas scope must already be resolved
@@ -969,6 +1132,13 @@ func (s *S) ListTasks(ctx context.Context, userID string, query api.TaskListQuer
 	addFilter("capability", query.Capability)
 	addFilter("logical_model_id", query.LogicalModelID)
 	addFilter("model", query.Model)
+	if keyword := strings.TrimSpace(query.Keyword); keyword != "" {
+		like := "%" + sqldb.EscapeLike(keyword) + "%"
+		where += ` AND (input_json LIKE ? ESCAPE '\' OR model LIKE ? ESCAPE '\' OR logical_model_id LIKE ? ESCAPE '\' OR type LIKE ? ESCAPE '\' OR capability LIKE ? ESCAPE '\' OR operation LIKE ? ESCAPE '\' OR target_id LIKE ? ESCAPE '\' OR business_ref LIKE ? ESCAPE '\')`
+		for range 8 {
+			args = append(args, like)
+		}
+	}
 
 	countRows, err := s.db.Query(ctx, `SELECT COUNT(*) FROM tasks`+where, args...)
 	if err != nil {
@@ -1038,10 +1208,10 @@ func scanTaskListItem(scanner interface{ Scan(...any) error }) (api.TaskListItem
 		return api.TaskListItem{}, err
 	}
 	item.CancelRequested = !cancelAt.IsZero()
-	item.Resources = []api.Resource{}
+	item.Resources = []api.TaskResource{}
 	if strings.TrimSpace(resultJSON) != "" {
 		var envelope struct {
-			Resources []api.Resource `json:"resources"`
+			Resources []api.TaskResource `json:"resources"`
 		}
 		if err := json.Unmarshal([]byte(resultJSON), &envelope); err == nil && len(envelope.Resources) > 0 {
 			item.Resources = envelope.Resources
@@ -1217,4 +1387,224 @@ WHERE id = ? AND delivery_lease_owner = ? AND delivery_state = 'pending'`,
 		return false, fmt.Errorf("task/store: record delivery failure: %w", err)
 	}
 	return affected > 0, nil
+}
+
+// LoadRecoveryRequest returns one persisted recovery request by its key hash.
+// found is false when no row exists; an empty result is never a not-found error.
+func (s *S) LoadRecoveryRequest(ctx context.Context, keyHash string) (api.RecoveryRecord, bool, error) {
+	rows, err := s.db.Query(ctx, `SELECT id, idempotency_key, key_hash, fingerprint, task_id, actor,
+ decision, amount_microcredits, reason, status, result_json, created_at, updated_at
+FROM task_recovery_requests WHERE key_hash = ?`, keyHash)
+	if err != nil {
+		return api.RecoveryRecord{}, false, fmt.Errorf("task/store: load recovery request: %w", err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return api.RecoveryRecord{}, false, fmt.Errorf("task/store: load recovery request: %w", err)
+		}
+		return api.RecoveryRecord{}, false, nil
+	}
+	var rec api.RecoveryRecord
+	var createdRaw, updatedRaw, resultRaw string
+	if err := rows.Scan(&rec.ID, &rec.IdempotencyKey, &rec.KeyHash, &rec.Fingerprint, &rec.TaskID, &rec.Actor,
+		&rec.Decision, &rec.AmountMicrocredits, &rec.Reason, &rec.Status, &resultRaw, &createdRaw, &updatedRaw); err != nil {
+		return api.RecoveryRecord{}, false, fmt.Errorf("task/store: scan recovery request: %w", err)
+	}
+	rec.ResultJSON = json.RawMessage(resultRaw)
+	if err := rows.Err(); err != nil {
+		return api.RecoveryRecord{}, false, fmt.Errorf("task/store: load recovery request: %w", err)
+	}
+	if rec.CreatedAt, err = sqldb.ParseTimeText(createdRaw); err != nil {
+		return api.RecoveryRecord{}, false, err
+	}
+	if rec.UpdatedAt, err = sqldb.ParseTimeText(updatedRaw); err != nil {
+		return api.RecoveryRecord{}, false, err
+	}
+	return rec, true, nil
+}
+
+// InsertRecoveryPending persists a fresh recovery request as pending. A unique
+// key-hash conflict answers conflict=true (the caller replays or reports a
+// fingerprint conflict); every other write error is classified unavailable.
+func (s *S) InsertRecoveryPending(ctx context.Context, rec api.RecoveryRecord) (bool, error) {
+	if strings.TrimSpace(rec.ID) == "" || strings.TrimSpace(rec.KeyHash) == "" ||
+		strings.TrimSpace(rec.Fingerprint) == "" || strings.TrimSpace(rec.TaskID) == "" {
+		return false, fmt.Errorf("%w: recovery request id, key hash, fingerprint and task id are required", api.ErrInvalid)
+	}
+	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
+		_, err := txn.Exec(ctx, `INSERT INTO task_recovery_requests
+(id, idempotency_key, key_hash, fingerprint, task_id, actor, decision, amount_microcredits, reason,
+ status, result_json, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			rec.ID, rec.IdempotencyKey, rec.KeyHash, rec.Fingerprint, rec.TaskID, rec.Actor,
+			rec.Decision, rec.AmountMicrocredits, rec.Reason, rec.Status, string(rec.ResultJSON),
+			sqldb.TimeText(rec.CreatedAt), sqldb.TimeText(rec.UpdatedAt))
+		return err
+	})
+	if err != nil {
+		if sqldb.IsUniqueViolation(err) {
+			return true, nil
+		}
+		return false, fmt.Errorf("task/store: insert recovery request: %w", err)
+	}
+	return false, nil
+}
+
+// MarkRecoveryRecovered records the durable recovered outcome and its result JSON.
+func (s *S) MarkRecoveryRecovered(ctx context.Context, keyHash, resultJSON string, now time.Time) error {
+	_, err := s.db.Exec(ctx, `UPDATE task_recovery_requests
+SET status = 'recovered', result_json = ?, updated_at = ? WHERE key_hash = ?`,
+		resultJSON, sqldb.TimeText(now), keyHash)
+	if err != nil {
+		return fmt.Errorf("task/store: mark recovery recovered: %w", err)
+	}
+	return nil
+}
+
+// MarkRecoveryFailed records the recovery failure so a later retry under the
+// same idempotency key does not repeat the billing decision or salvage.
+func (s *S) MarkRecoveryFailed(ctx context.Context, keyHash, errText string, now time.Time) error {
+	_, err := s.db.Exec(ctx, `UPDATE task_recovery_requests
+SET status = 'failed', reason = reason, result_json = ?, updated_at = ? WHERE key_hash = ?`,
+		errText, sqldb.TimeText(now), keyHash)
+	if err != nil {
+		return fmt.Errorf("task/store: mark recovery failed: %w", err)
+	}
+	return nil
+}
+
+// CompleteRecovered seals a failed task as succeeded with the salvaged resource
+// registered by the assets seam. The guarded UPDATE migrates only failed rows; a
+// canceled, running or otherwise moved task leaves moved=false and skips then.
+// The previous error text is cleared and the delivery state is reset for the
+// consumer sinks.
+func (s *S) CompleteRecovered(ctx context.Context, taskID, actor string, resource api.TaskResource, now time.Time, then func(tx.Tx) error) (bool, error) {
+	resultJSON, err := json.Marshal(struct {
+		Resources []api.TaskResource `json:"resources"`
+	}{Resources: []api.TaskResource{resource}})
+	if err != nil {
+		return false, err
+	}
+	moved := false
+	err = s.db.Atomic(ctx, func(txn tx.Tx) error {
+		affected, err := txn.Exec(ctx, `UPDATE tasks SET
+ status = 'succeeded', stage = 'completed', progress = 100, result_json = ?,
+ error_text = '', completed_at = ?, lease_owner = '', lease_expires_at = NULL,
+ provider_succeeded = 1, result_persist_failed = 0,
+ delivery_state = 'pending', delivery_attempts = 0, delivery_next_attempt_at = ?,
+ delivery_lease_owner = '', delivery_lease_expires_at = NULL, delivery_last_error = '', delivered_at = '',
+ updated_at = ?
+ WHERE id = ? AND status = 'failed'`,
+			string(resultJSON), sqldb.TimeText(now), sqldb.TimeText(now), sqldb.TimeText(now), taskID)
+		if err != nil {
+			return fmt.Errorf("task/store: complete recovered: %w", err)
+		}
+		if affected == 0 {
+			return nil
+		}
+		if then != nil {
+			if err := then(txn); err != nil {
+				return err
+			}
+		}
+		moved = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return moved, nil
+}
+
+// ClaimRecovery takes the administrator query-upstream recovery lease on a
+// failed task. The guarded UPDATE migrates only failed rows whose previous
+// recovery lease is free or expired; claimed is false when a concurrent
+// recovery holds the lease or the task moved out of failed. It reuses the
+// existing worker lease columns; the worker claim only touches queued/running
+// rows, so the two leases never collide.
+func (s *S) ClaimRecovery(ctx context.Context, taskID, owner string, now time.Time, lease time.Duration) (bool, error) {
+	if strings.TrimSpace(taskID) == "" || strings.TrimSpace(owner) == "" {
+		return false, fmt.Errorf("%w: recovery claim requires task id and owner", api.ErrInvalid)
+	}
+	dialect := sqldb.DialectOf(s.db)
+	nowStamp := sqldb.TimeText(now)
+	affected, err := s.db.Exec(ctx, `UPDATE tasks SET lease_owner = ?, lease_expires_at = ?, updated_at = ?
+WHERE id = ? AND status = 'failed'
+  AND (lease_owner = '' OR lease_expires_at IS NULL OR lease_expires_at = '' OR `+sqldb.TimeBefore("lease_expires_at", dialect)+`)`,
+		owner, sqldb.TimeText(now.Add(lease)), nowStamp, taskID, nowStamp)
+	if err != nil {
+		return false, fmt.Errorf("task/store: claim recovery: %w", err)
+	}
+	return affected > 0, nil
+}
+
+// ReleaseRecoveryLease clears the recovery lease only while owner still holds
+// it; a stale or foreign owner leaves the lease untouched.
+func (s *S) ReleaseRecoveryLease(ctx context.Context, taskID, owner string) error {
+	_, err := s.db.Exec(ctx, `UPDATE tasks SET lease_owner = '', lease_expires_at = NULL, updated_at = ?
+WHERE id = ? AND lease_owner = ?`, sqldb.TimeText(s.now().UTC()), taskID, owner)
+	if err != nil {
+		return fmt.Errorf("task/store: release recovery lease: %w", err)
+	}
+	return nil
+}
+
+// RequeueForRecovery moves a terminal failed/canceled task back to queued under a
+// fresh epoch, resets lease and delivery state, and runs then(txn) inside the
+// same transaction (the audit write). moved is false when the task state was
+// not recoverable; then is skipped in that case. The previous result and
+// media facts are left intact for inspection.
+func (s *S) RequeueForRecovery(ctx context.Context, taskID, actor string, now time.Time, then func(tx.Tx) error) (bool, error) {
+	moved := false
+	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
+		affected, err := txn.Exec(ctx, `UPDATE tasks SET
+ status = 'queued', stage = 'recovery', progress = 0, error_text = '', completed_at = NULL,
+ lease_owner = '', lease_expires_at = NULL, control_epoch = control_epoch + 1,
+ cancel_requested_at = '', cancel_reason = '', cancel_requested_by = '', provider_cancel_status = '',
+ delivery_state = 'pending', delivery_attempts = 0, delivery_next_attempt_at = '',
+ delivery_lease_owner = '', delivery_lease_expires_at = NULL, delivery_last_error = '', delivered_at = '',
+ updated_at = ?
+ WHERE id = ? AND status IN ('failed', 'canceled')`,
+			sqldb.TimeText(now), taskID)
+		if err != nil {
+			return fmt.Errorf("task/store: requeue for recovery: %w", err)
+		}
+		if affected == 0 {
+			return nil
+		}
+		rows, err := txn.Query(ctx, `SELECT control_epoch FROM tasks WHERE id = ?`, taskID)
+		if err != nil {
+			return err
+		}
+		var newEpoch int64
+		if rows.Next() {
+			if err := rows.Scan(&newEpoch); err != nil {
+				_ = rows.Close()
+				return err
+			}
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if _, err := txn.Exec(ctx, `UPDATE task_control_bindings SET epoch = ?, updated_at = ? WHERE task_id = ?`,
+			newEpoch, sqldb.TimeText(now), taskID); err != nil {
+			return err
+		}
+		if then != nil {
+			if err := then(txn); err != nil {
+				return err
+			}
+		}
+		moved = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return moved, nil
 }

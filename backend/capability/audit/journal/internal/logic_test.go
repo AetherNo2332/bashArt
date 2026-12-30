@@ -245,3 +245,63 @@ func TestStoreError_IsClassified(t *testing.T) {
 		t.Fatalf("already-classified error re-wrapped: %v", got)
 	}
 }
+
+// TestPrepare_KeepsEmptyRequestTraceIDWhenUnset pins the retired journal
+// fallback (ruling X4/DEBT-ADMIN-REQID-01): the journal no longer copies the
+// freshly minted entry id into RequestID/TraceID. An unset correlation id
+// stays empty; only a caller-supplied value is kept.
+func TestPrepare_KeepsEmptyRequestTraceIDWhenUnset(t *testing.T) {
+	now := time.Date(2026, 12, 14, 8, 0, 0, 0, time.UTC)
+	got, err := Prepare(api.Entry{
+		ActorUserID: "admin-1", Action: "x", TargetType: "user",
+	}, now, "entry-id-9", nil)
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	if got.RequestID != "" {
+		t.Fatalf("RequestID = %q, want empty (entry id must not leak in)", got.RequestID)
+	}
+	if got.TraceID != "" {
+		t.Fatalf("TraceID = %q, want empty", got.TraceID)
+	}
+
+	// A caller-supplied trace id is kept; the empty request id still stays empty.
+	got, err = Prepare(api.Entry{
+		ActorUserID: "admin-1", Action: "x", TargetType: "user", TraceID: "trace-keep",
+	}, now, "entry-id-10", nil)
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	if got.RequestID != "" || got.TraceID != "trace-keep" {
+		t.Fatalf("RequestID=%q TraceID=%q, want empty / trace-keep", got.RequestID, got.TraceID)
+	}
+}
+
+// TestPrepare_DoesNotRejectUnknownResultValue keeps the current vocabulary
+// boundary: result is closed to ResultSuccess / ResultFailure at the write-site
+// constant level, but Prepare does not add a second value-domain check. A
+// value outside the vocabulary in metadata is preserved as-is (no new value
+// is introduced here).
+func TestPrepare_DoesNotRejectUnknownResultValue(t *testing.T) {
+	now := time.Date(2026, 12, 14, 8, 0, 0, 0, time.UTC)
+	got, err := Prepare(api.Entry{
+		ActorUserID: "admin-1", Action: "x", TargetType: "user",
+		Metadata: map[string]string{api.MetadataResult: "weird"},
+	}, now, "entry-id-11", nil)
+	if err != nil {
+		t.Fatalf("prepare must not add a result vocabulary rejection: %v", err)
+	}
+	if got.Metadata[api.MetadataResult] != "weird" {
+		t.Fatalf("metadata result = %v, want preserved", got.Metadata)
+	}
+}
+
+func TestNormalizeFilter_TrimsMethodAndKeyword(t *testing.T) {
+	got, err := NormalizeFilter(api.Filter{Method: "  POST  ", Keyword: "  alice  ", Limit: 10})
+	if err != nil {
+		t.Fatalf("normalize: %v", err)
+	}
+	if got.Method != "POST" || got.Keyword != "alice" {
+		t.Fatalf("Method=%q Keyword=%q, want trimmed", got.Method, got.Keyword)
+	}
+}

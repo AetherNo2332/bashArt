@@ -4,6 +4,7 @@ import {
   EDGE_BEAM_LAYERS,
   EDGE_BEAM_PATH_LENGTH,
   EDGE_GEOMETRY,
+  toneFor,
 } from './theme'
 import { GRID_BASE, GRID_BLEED, GRID_OPACITY, gridStep } from './viewport'
 
@@ -59,5 +60,11 @@ describe('网格（老 canvas-viewport.tsx:567-593 / canvas-live-viewport.ts:38-
       expect(step).toBeGreaterThanOrEqual((32 * 2) / 3)
       expect(step).toBeLessThan((32 * 4) / 3)
     }
+  })
+})
+
+describe('节点类型色带回退', () => {
+  test('未知类型不猜色，回退文本色带 FALLBACK_TONE（rawType 另行标观测）', () => {
+    expect(toneFor('unknown')).toBe('var(--node-tone-text)')
   })
 })

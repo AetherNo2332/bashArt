@@ -25,17 +25,20 @@ const messages = {
   'tasks.status.running': 'Running',
   'tasks.status.cancelled': 'Cancelled',
 
+  'tasks.stats.total': 'Total',
+  'tasks.stats.today': 'Today',
+
   'tasks.view.list': 'List',
   'tasks.view.grid': 'Grid',
   'tasks.view.groupByCanvas': 'Group by canvas',
 
-  'tasks.search.placeholder': 'Filter this page by task id, model, canvas or type',
+  'tasks.search.placeholder': 'Search by task id, title, model, canvas or type',
 
   'tasks.filter.canvas.all': 'All canvases',
   'tasks.filter.kind.all': 'All types',
   'tasks.filter.model.all': 'All models',
   'tasks.filter.activeHint': 'Active = queued + running: the backend accepts one exact status per request, so this page merges two precise queries.',
-  'tasks.filter.keywordHint': 'The backend has no keyword search: the keyword only filters the currently loaded page; the total remains the server-filtered total.',
+  'tasks.filter.keywordHint': 'Keyword search runs on the server; pagination and totals follow the server response.',
 
   'tasks.kind.image': 'Image',
   'tasks.kind.video': 'Video',
@@ -82,12 +85,13 @@ const messages = {
   'tasks.detail.queryProvider': 'Query provider',
   'tasks.detail.queryProviderHint': 'Read provider facts saved on the local task snapshot (no upstream request)',
   'tasks.detail.providerFacts': 'Provider facts (local snapshot)',
-  'tasks.detail.recoverMedia': 'Recover media',
+  'tasks.detail.recoverMedia': 'Resave result',
   'tasks.detail.copyId': 'Copy ID',
   'tasks.detail.gapAction': 'This action has no backend task endpoint',
   'tasks.detail.promptUnavailable': 'The task snapshot does not contain the prompt text',
   'tasks.detail.noLogs': 'No run logs yet',
   'tasks.detail.logsUnavailable': 'The backend exposes no task log endpoint',
+  'tasks.detail.loadMoreLogs': 'Load more',
   'tasks.detail.noRawResult': 'No raw result yet',
   'tasks.detail.noGallery': 'No result resources yet',
 
@@ -117,6 +121,14 @@ const messages = {
   'tasks.action.cancelAccepted': 'Cancellation request accepted',
   'tasks.action.reload': 'Reload',
 
+  'tasks.action.recoverMediaHint': 'Re-register a produced result that failed to save into the asset library',
+  'tasks.action.recoverMediaBlocked': 'This task cannot be resaved',
+  'tasks.action.rescueRecovered': 'The result has been saved again',
+  'tasks.action.rescueReplayed': 'The result already exists; nothing to resave',
+  'tasks.action.preview': 'Preview',
+  'tasks.action.download': 'Download',
+  'tasks.media.resolveError': 'Cannot resolve the result URL; please try again later',
+
   'tasks.error.unauthenticated': 'Your session has expired; please sign in again',
   'tasks.error.forbidden': 'You are not allowed to perform this task action',
   'tasks.error.not_found': 'The task does not exist or is not accessible',
@@ -127,6 +139,10 @@ const messages = {
   'tasks.error.network': 'Network error: cannot reach the task service',
   'tasks.error.aborted': 'Request cancelled',
   'tasks.error.unknown': 'Task request failed',
+  'tasks.error.insufficient_credits': 'Not enough credits to resave the result',
+  'tasks.error.recovery_refunded': 'This task has been refunded; the result cannot be resaved',
+  'tasks.error.recovery_conflict': 'The current state does not allow resaving; refresh and retry',
+  'tasks.error.recovery_unavailable': 'The resave service is temporarily unavailable',
 }
 
 export default messages

@@ -8,7 +8,7 @@ import { createBillingAdminPorts } from '../adapters/billing-admin-ports'
 import { createCreationCapabilityPorts } from '../adapters/creation-capability-ports'
 import { createPaymentAdminPorts } from '../adapters/payment-admin-ports'
 import { createWorkbenchCapabilityPorts } from '../adapters/workbench-capability-ports'
-import { useIdentitySession } from '../providers/identity-session'
+import { useIdentitySession, useRefreshIdentitySession } from '../providers/identity-session'
 import type {
   AgentPageHostProps,
   AgentPanelBindings,
@@ -179,18 +179,25 @@ export const AssetsPage = componentFrom<'assets', Record<string, never>>('assets
 
 // tasks
 export const TasksPage = componentFrom<'tasks', TasksPageProps>('tasks', async (module) => {
-  const [runtimeModule, taskCapability, portsModule] = await Promise.all([
+  const [runtimeModule, taskCapability, portsModule, assetsRuntime] = await Promise.all([
     import('../adapters/capability-runtime'),
     import('@/capabilities/task'),
     import('../adapters/tasks-capability-ports'),
+    import('../adapters/assets-runtime'),
   ])
   const runtime = runtimeModule.createCapabilityRuntime()
   const taskAdapter = taskCapability.createTaskAdapter(runtime)
+  const assetResolve = assetsRuntime.appAssetsAdapter.resolve
   return function TasksPageWithPorts(props) {
     const { profile } = useIdentitySession()
     const accountScope = profile?.user_id ?? ''
     const ports = useMemo(
-      () => portsModule.createTasksCapabilityPorts(taskAdapter, { ...runtime, accountScope }),
+      () =>
+        portsModule.createTasksCapabilityPorts(taskAdapter, {
+          ...runtime,
+          accountScope,
+          assets: { resolve: assetResolve },
+        }),
       [accountScope],
     )
     return createElement(module.TasksPage, { ...props, ports: props.ports ?? ports })
@@ -287,18 +294,21 @@ export const SettingsPage = componentFrom<'account', Record<string, never>>('acc
     import('../adapters/assets-runtime'),
     import('../adapters/feedback-runtime'),
   ])
-  const ports = createAccountCapabilityPorts(
-    identityRuntime.appIdentityAdapter,
-    billingRuntime.appBillingAdapter,
-    policyRuntime.appPolicySettingsAdapter,
-    logicalModelRuntime.appLogicalModelAdapter,
-    storageQuotaRuntime.appStorageQuotaAdapter,
-    assetsRuntime.appAssetsAdapter,
-    module.createUnavailableAccountPorts(),
-    undefined,
-    feedbackRuntime.appFeedbackAdapter,
-  )
-  return () => createElement(module.SettingsPage, { ports })
+  return function SettingsPageWithPorts() {
+    const refreshIdentity = useRefreshIdentitySession()
+    const ports = useMemo(() => createAccountCapabilityPorts(
+      identityRuntime.appIdentityAdapter,
+      billingRuntime.appBillingAdapter,
+      policyRuntime.appPolicySettingsAdapter,
+      logicalModelRuntime.appLogicalModelAdapter,
+      storageQuotaRuntime.appStorageQuotaAdapter,
+      assetsRuntime.appAssetsAdapter,
+      module.createUnavailableAccountPorts(),
+      { refreshIdentity },
+      feedbackRuntime.appFeedbackAdapter,
+    ), [refreshIdentity])
+    return createElement(module.SettingsPage, { ports })
+  }
 })
 export const ReferralPage = componentFrom<'affiliate', Record<string, never>>('affiliate', async (module) => {
   const [runtime, { createAffiliateFeaturePorts }] = await Promise.all([
@@ -337,6 +347,7 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     taskCapability,
     observabilityRuntime,
     feedbackRuntime,
+    providerCatalogRuntime,
     skillsRuntime,
   ] = await Promise.all([
     import('../adapters/policysettings-runtime'),
@@ -357,6 +368,7 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     import('@/capabilities/task'),
     import('../adapters/observability-runtime'),
     import('../adapters/feedback-runtime'),
+    import('../adapters/provider-catalog-runtime'),
     import('../adapters/skills-runtime'),
   ])
   const taskAdapter = taskCapability.createTaskAdapter(capabilityRuntime.createCapabilityRuntime())
@@ -384,13 +396,19 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     billingRuntime.appBillingAdapter,
     taskAdapter,
     billingPorts,
+    billingPorts,
     billingRuntime.appBillingAdapter,
     logicalModelRuntime.appLogicalModelAdapter,
     observabilityRuntime.appObservabilityAdapter,
     feedbackRuntime.appFeedbackAdapter,
+    providerCatalogRuntime.appProviderCatalogAdapter,
     skillsRuntime.appSkillsAdapter,
   )
-  return (props) => createElement(module.AdminPage, { ports, ...props })
+  return (props) => {
+    const { profile, role } = useIdentitySession()
+    const currentActor = { userId: profile?.user_id ?? '', role: role ?? '' }
+    return createElement(module.AdminPage, { ports, currentActor, ...props })
+  }
 })
 
 // agent（全局面板宿主 + 首页整页对话，首屏后挂载/按需懒加载）
@@ -414,17 +432,54 @@ async function loadAgentProductionDeps() {
   return { runtime, skillsRuntime, capabilityPorts }
 }
 
+async function loadHomeMediaDeps() {
+  const [taskCapability, taskPorts, assetsRuntime, capabilityRuntimeModule] = await Promise.all([
+    import('@/capabilities/task'),
+    import('../adapters/tasks-capability-ports'),
+    import('../adapters/assets-runtime'),
+    import('../adapters/capability-runtime'),
+  ])
+  return { taskCapability, taskPorts, assetsRuntime, capabilityRuntimeModule }
+}
+
 type AgentProductionDeps = Awaited<ReturnType<typeof loadAgentProductionDeps>>
 
-function useAgentProductionPorts(deps: AgentProductionDeps, accountScope: string): AgentPorts {
+function useAgentProductionPorts(deps: AgentProductionDeps, accountScope: string, media?: Awaited<ReturnType<typeof loadHomeMediaDeps>>): AgentPorts {
   const { runtime, skillsRuntime, capabilityPorts } = deps
   return useMemo(
-    () =>
-      capabilityPorts.createAgentCapabilityPorts(runtime.appAgentAdapter, {
-        accountScope,
-        skills: skillsRuntime.appSkillsAdapter,
-      }),
-    [accountScope, capabilityPorts, runtime.appAgentAdapter, skillsRuntime.appSkillsAdapter],
+    () => {
+      const options = { accountScope, skills: skillsRuntime.appSkillsAdapter }
+      if (!media) return capabilityPorts.createAgentCapabilityPorts(runtime.appAgentAdapter, options)
+      const { taskCapability, taskPorts, assetsRuntime, capabilityRuntimeModule } = media
+      const capabilityRuntime = capabilityRuntimeModule.createCapabilityRuntime()
+      const taskAdapter = taskCapability.createTaskAdapter(capabilityRuntime)
+      const tasks = taskPorts.createTasksCapabilityPorts(taskAdapter, { ...capabilityRuntime, accountScope })
+      const mediaTasks = {
+        async get(taskId: string, signal?: AbortSignal) {
+          const task = await tasks.catalog.get(taskId, signal)
+          return {
+            status: task.status,
+            media: task.media.filter((item) => item.kind === 'image' || item.kind === 'video').map((item) => ({
+              resourceId: item.mediaId,
+              kind: item.kind === 'video' ? 'video' as const : 'image' as const,
+              label: item.label,
+            })),
+          }
+        },
+        async cancel(taskId: string, signal?: AbortSignal) {
+          await tasks.actions.cancel(taskId, {}, signal)
+        },
+        async resolve(resourceId: string, signal?: AbortSignal) {
+          const resolved = await assetsRuntime.appAssetsAdapter.resolve(resourceId, 'file', signal)
+          return resolved.url
+        },
+      }
+      return capabilityPorts.createAgentCapabilityPorts(runtime.appAgentAdapter, {
+        ...options,
+        mediaTasks,
+      })
+    },
+    [accountScope, capabilityPorts, runtime.appAgentAdapter, skillsRuntime.appSkillsAdapter, media],
   )
 }
 
@@ -450,11 +505,11 @@ export const AgentPanelHost = componentFrom<'agent', AgentPanelHostProps>('agent
 export const AgentPageHost = componentFrom<'agent', AgentPageHostRouteProps>(
   'agent',
   async (module) => {
-    const deps = await loadAgentProductionDeps()
+    const [deps, media] = await Promise.all([loadAgentProductionDeps(), loadHomeMediaDeps()])
     return function AgentPageHostWithPorts(props) {
       const { profile } = useIdentitySession()
       const accountScope = profile?.user_id ?? ''
-      const productionPorts = useAgentProductionPorts(deps, accountScope)
+      const productionPorts = useAgentProductionPorts(deps, accountScope, media)
       return createElement(module.AgentPageHost, {
         ...props,
         ports: props.ports ?? productionPorts,

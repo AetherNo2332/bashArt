@@ -31,11 +31,11 @@ export function FullScreenLoader({ phase }: FullScreenLoaderProps) {
       role="status"
       aria-live="polite"
       aria-label={detail ? t('app.loading.aria', { label: t(copy.label), detail }) : t(copy.label)}
-      className="full-screen-loader"
+      className="loading-strip"
       style={style}
     >
       <LoadingSignal />
-      <div className="full-screen-loader-copy">
+      <div className="sr-only">
         <strong>{t(copy.label)}</strong>
         {detail ? <span>{detail}</span> : null}
       </div>

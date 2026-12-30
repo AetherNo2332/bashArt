@@ -4,7 +4,9 @@
 package contracttest
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -23,6 +25,7 @@ type Bundle struct {
 	Admin     api.Admin
 	Router    api.Router
 	Groups    api.Groups
+	Rules     api.GroupRules
 	Attempts  api.Attempts
 	Defaults  api.Defaults
 }
@@ -31,23 +34,25 @@ type channelModel struct {
 	channelID, id        string
 	modelEnabled         bool
 	channelEnabled       bool
-	capabilityConfigJSON string
+	capabilityConfig     json.RawMessage
 }
 
 // Memory is an in-memory Store + Audit double.
 type Memory struct {
-	mu            sync.Mutex
-	models        map[string]api.LogicalModel
-	revisions     map[string]api.Revision
-	routes        map[string]api.Route
-	skus          map[string]api.PriceSKU
-	groups        map[string]api.UserGroup
-	grants        map[string][]string
-	attempts      map[string]api.RouteAttempt
-	channelModels map[string]channelModel
-	defaults      map[string]api.ModelDefault
-	audits        int
-	seq           int
+	mu              sync.Mutex
+	models          map[string]api.LogicalModel
+	revisions       map[string]api.Revision
+	routes          map[string]api.Route
+	skus            map[string]api.PriceSKU
+	groups          map[string]api.UserGroup
+	grants          map[string][]string
+	attempts        map[string]api.RouteAttempt
+	channelModels   map[string]channelModel
+	defaults        map[string]api.ModelDefault
+	groupUserCounts map[string]int
+	groupUsersErr   error
+	audits          int
+	seq             int
 }
 
 // NewMemory builds an empty double.
@@ -55,10 +60,11 @@ func NewMemory() *Memory {
 	return &Memory{models: map[string]api.LogicalModel{}, revisions: map[string]api.Revision{}, routes: map[string]api.Route{},
 		skus: map[string]api.PriceSKU{}, groups: map[string]api.UserGroup{}, grants: map[string][]string{},
 		attempts: map[string]api.RouteAttempt{}, channelModels: map[string]channelModel{},
-		defaults: map[string]api.ModelDefault{}}
+		defaults: map[string]api.ModelDefault{}, groupUserCounts: map[string]int{}}
 }
 
 var _ api.DefaultStore = (*Memory)(nil)
+var _ api.GroupUserCounter = (*Memory)(nil)
 
 // defaultKey encodes the model-default storage key used by the fake store.
 func defaultKey(scope, scopeID, capability string) string {
@@ -66,15 +72,15 @@ func defaultKey(scope, scopeID, capability string) string {
 }
 
 // BindChannelModel registers channel-side facts used by the candidate join.
-// capabilityConfigJSON is optional; when supplied it is projected verbatim
+// capabilityConfig is optional; when supplied it is projected verbatim
 // into ChannelAccess as the read-only capability fact snapshot. Existing
 // callers that omit it keep the zero value.
-func (m *Memory) BindChannelModel(channelModelID, channelID string, modelEnabled, channelEnabled bool, capabilityConfigJSON ...string) {
+func (m *Memory) BindChannelModel(channelModelID, channelID string, modelEnabled, channelEnabled bool, capabilityConfig ...json.RawMessage) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cm := channelModel{channelID: channelID, id: channelModelID, modelEnabled: modelEnabled, channelEnabled: channelEnabled}
-	if len(capabilityConfigJSON) > 0 {
-		cm.capabilityConfigJSON = capabilityConfigJSON[0]
+	if len(capabilityConfig) > 0 {
+		cm.capabilityConfig = capabilityConfig[0]
 	}
 	m.channelModels[channelModelID] = cm
 }
@@ -82,7 +88,7 @@ func (m *Memory) BindChannelModel(channelModelID, channelID string, modelEnabled
 // Deps returns the fake dependency bundle.
 func (m *Memory) Deps() api.Deps {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	return api.Deps{Store: m, Audit: m, Channels: m, Now: func() time.Time { return now },
+	return api.Deps{Store: m, Audit: m, Channels: m, GroupUsers: m, Now: func() time.Time { return now },
 		DefaultStore: m, ValidateModel: m.ValidateModel,
 		NewID: func() (string, error) {
 			m.mu.Lock()
@@ -103,7 +109,7 @@ func (m *Memory) ChannelAccess(_ context.Context, channelModelID string) (api.Ch
 	}
 	return api.ChannelAccess{
 		ChannelID: cm.channelID, ChannelEnabled: cm.channelEnabled, ChannelModelEnabled: cm.modelEnabled,
-		CapabilityConfigJSON: cm.capabilityConfigJSON,
+		CapabilityConfig: cm.capabilityConfig,
 	}, nil
 }
 
@@ -116,6 +122,11 @@ func (m *Memory) Audits() int {
 
 // Record implements api.Audit.
 func (m *Memory) Record(_ context.Context, actor, action, targetType, targetID, summary string, metadata map[string]string) error {
+	return m.RecordTx(context.Background(), nil, actor, action, targetType, targetID, summary, metadata)
+}
+
+// RecordTx implements api.Audit for transactional writes.
+func (m *Memory) RecordTx(_ context.Context, _ tx.Tx, actor, action, targetType, targetID, summary string, metadata map[string]string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if actor == "" || action == "" || targetType == "" {
@@ -225,8 +236,12 @@ func (m *Memory) ModelByLegacyID(_ context.Context, legacyID string) (api.Logica
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, model := range m.models {
-		if model.ArchivedAt.IsZero() && strings.Contains(model.LegacyModelIDsJSON, `"`+legacyID+`"`) {
-			return model, nil
+		if model.ArchivedAt.IsZero() {
+			for _, id := range model.LegacyModelIDs {
+				if id == legacyID {
+					return model, nil
+				}
+			}
 		}
 	}
 	return api.LogicalModel{}, api.ErrNotFound
@@ -242,6 +257,26 @@ func (m *Memory) Models(_ context.Context, includeArchived bool) ([]api.LogicalM
 			out = append(out, model)
 		}
 	}
+	return out, nil
+}
+
+// ModelsByIDs implements api.Store. Archived rows are included, matching the
+// SQL batch read; missing ids are absent from the result.
+func (m *Memory) ModelsByIDs(_ context.Context, ids []string) ([]api.LogicalModel, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]api.LogicalModel, 0, len(ids))
+	for _, id := range ids {
+		if model, ok := m.models[id]; ok {
+			out = append(out, model)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Code != out[j].Code {
+			return out[i].Code < out[j].Code
+		}
+		return out[i].ID < out[j].ID
+	})
 	return out, nil
 }
 
@@ -276,6 +311,20 @@ func (m *Memory) Revision(_ context.Context, id string) (api.Revision, error) {
 	return api.Revision{}, api.ErrNotFound
 }
 
+// RevisionsByIDs implements api.Store. Missing ids are absent from the map,
+// matching the SQL store's batch-read semantics.
+func (m *Memory) RevisionsByIDs(_ context.Context, ids []string) (map[string]api.Revision, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[string]api.Revision, len(ids))
+	for _, id := range ids {
+		if revision, ok := m.revisions[id]; ok {
+			out[id] = revision
+		}
+	}
+	return out, nil
+}
+
 // Routes implements api.Store.
 func (m *Memory) Routes(_ context.Context, revisionID string) ([]api.Route, error) {
 	m.mu.Lock()
@@ -304,7 +353,7 @@ func (m *Memory) PriceSKUs(_ context.Context, revisionID string) ([]api.PriceSKU
 }
 
 // PublishRevision implements api.Store.
-func (m *Memory) PublishRevision(_ context.Context, modelID, specJSON, defaultsJSON, actor string, now time.Time) (api.Revision, error) {
+func (m *Memory) PublishRevision(_ context.Context, modelID string, spec, defaults json.RawMessage, actor string, now time.Time) (api.Revision, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	model, ok := m.models[modelID]
@@ -313,7 +362,7 @@ func (m *Memory) PublishRevision(_ context.Context, modelID, specJSON, defaultsJ
 	}
 	version := model.RevisionSequence + 1
 	revision := api.Revision{ID: fmt.Sprintf("%s-r%d", modelID, version), LogicalModelID: modelID, Version: version,
-		CapabilitySpecJSON: specJSON, DefaultOptionsJSON: defaultsJSON, CreatedBy: actor, CreatedAt: now}
+		CapabilitySpec: spec, DefaultOptions: defaults, CreatedBy: actor, CreatedAt: now}
 	m.revisions[revision.ID] = revision
 	model.RevisionSequence, model.ActiveRevisionID, model.UpdatedAt = version, revision.ID, now
 	m.models[modelID] = model
@@ -432,6 +481,32 @@ func (m *Memory) ReplaceGroupChannels(_ context.Context, groupID string, channel
 	return nil
 }
 
+// CountUsersByGroupCode implements api.GroupUserCounter. A code with no
+// registered count reads back as zero users; BindGroupUsersErr injects a read
+// failure for the failure-propagation case.
+func (m *Memory) CountUsersByGroupCode(_ context.Context, code string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.groupUsersErr != nil {
+		return 0, m.groupUsersErr
+	}
+	return m.groupUserCounts[code], nil
+}
+
+// BindGroupUserCount registers the account count recorded for one group code.
+func (m *Memory) BindGroupUserCount(code string, count int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.groupUserCounts[code] = count
+}
+
+// BindGroupUsersErr injects a failure returned by CountUsersByGroupCode.
+func (m *Memory) BindGroupUsersErr(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.groupUsersErr = err
+}
+
 // InsertAttempt implements api.Store.
 func (m *Memory) InsertAttempt(_ context.Context, attempt api.RouteAttempt) (api.RouteAttempt, error) {
 	m.mu.Lock()
@@ -506,7 +581,7 @@ func (m *Memory) Candidates(_ context.Context, modelID string) ([]api.RouteCandi
 			continue
 		}
 		out = append(out, api.RouteCandidate{Route: route, LogicalModel: model, Revision: revision,
-			ChannelModelID: route.ChannelModelID, CapabilitySpecJSON: revision.CapabilitySpecJSON})
+			ChannelModelID: route.ChannelModelID, CapabilitySpec: revision.CapabilitySpec})
 	}
 	return out, nil
 }
@@ -528,14 +603,14 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 	t.Run("revision_is_immutable_and_old_route_snapshot_survives_republish", func(t *testing.T) {
 		b, _ := build()
 		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
-			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []api.GroupOverride{}}); err != nil {
 			t.Fatal(err)
 		}
 		model, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "video-x", Name: "Video X", Capability: "video", Enabled: true})
 		if err != nil {
 			t.Fatalf("create: %v", err)
 		}
-		r1, err := b.Admin.PublishRevision(ctx, "admin", model.ID, `{"capability":"video","operations":["text_to_video"]}`, `{}`)
+		r1, err := b.Admin.PublishRevision(ctx, "admin", model.ID, json.RawMessage(`{"capability":"video","operations":["text_to_video"]}`), json.RawMessage(`{}`))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -547,12 +622,12 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		if err != nil || old.Revision.ID != r1.ID || old.Route.ID != route.ID || old.ChannelID != "ch-1" {
 			t.Fatalf("first resolve = %+v err=%v", old, err)
 		}
-		r2, err := b.Admin.PublishRevision(ctx, "admin", model.ID, `{"capability":"video","operations":["reference_to_video"]}`, `{}`)
+		r2, err := b.Admin.PublishRevision(ctx, "admin", model.ID, json.RawMessage(`{"capability":"video","operations":["reference_to_video"]}`), json.RawMessage(`{}`))
 		if err != nil || r2.Version != 2 || r2.ID == r1.ID {
 			t.Fatalf("second publish = %+v err=%v", r2, err)
 		}
 		pinned, err := b.Directory.Revision(ctx, r1.ID)
-		if err != nil || pinned.CapabilitySpecJSON != r1.CapabilitySpecJSON {
+		if err != nil || !bytes.Equal(pinned.CapabilitySpec, r1.CapabilitySpec) {
 			t.Fatalf("old revision changed after republish: %+v err=%v", pinned, err)
 		}
 		if _, err := b.Router.Resolve(ctx, model.ID, "default", 7); !errors.Is(err, api.ErrNoRoute) {
@@ -560,7 +635,7 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		}
 		// Legacy model ids resolve after the public code.
 		updated, _ := b.Directory.Model(ctx, model.ID)
-		updated.LegacyModelIDsJSON = `["legacy-video"]`
+		updated.LegacyModelIDs = []string{"legacy-video"}
 		if _, err := b.Admin.UpdateModel(ctx, "admin", updated); err != nil {
 			t.Fatal(err)
 		}
@@ -573,24 +648,24 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 	t.Run("group_multiplier_currency_and_default_delete_protection", func(t *testing.T) {
 		b, _ := build()
 		def, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
-			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"})
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []api.GroupOverride{}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
 			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true,
-			ModelOverridesJSON: `[{"modelKey":"video-x","ratioBasisPoints":20000}]`}); err != nil {
+			ModelOverrides: []api.GroupOverride{{ModelKey: "video-x", RatioBasisPoints: 20000}}}); err != nil {
 			t.Fatal(err)
 		}
-		got, err := b.Groups.EffectiveMultiplier(ctx, "vip", "video-x")
+		got, err := b.Rules.EffectiveMultiplier(ctx, "vip", "video-x")
 		if err != nil || got != 30000 {
 			t.Fatalf("multiplier = %d err=%v", got, err)
 		}
-		usd, err := b.Groups.ConvertPrice(ctx, "vip", 1_000_000, "USD", "video-x")
+		usd, err := b.Rules.ConvertPrice(ctx, "vip", 1_000_000, "USD", "video-x")
 		if err != nil || usd != 21_000_000 {
 			t.Fatalf("usd conversion = %d err=%v", usd, err)
 		}
-		if _, err := b.Groups.EffectiveMultiplier(ctx, "vip", "none"); err != nil {
+		if _, err := b.Rules.EffectiveMultiplier(ctx, "vip", "none"); err != nil {
 			t.Fatal(err)
 		}
 		if err := b.Groups.Delete(ctx, "admin", def.ID); !errors.Is(err, api.ErrDefaultGroupProtected) {
@@ -598,15 +673,224 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		}
 	})
 
+	t.Run("group_delete_refused_when_holding_accounts", func(t *testing.T) {
+		b, memory := build()
+		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []api.GroupOverride{}}); err != nil {
+			t.Fatal(err)
+		}
+		vip, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []api.GroupOverride{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		memory.BindGroupUserCount("vip", 2)
+		err = b.Groups.Delete(ctx, "admin", vip.ID)
+		if !errors.Is(err, api.ErrGroupInUse) {
+			t.Fatalf("delete occupied group = %v, want ErrGroupInUse", err)
+		}
+		if !errors.Is(err, api.ErrConflict) {
+			t.Fatalf("occupied-group error = %v, want ErrConflict classification", err)
+		}
+		got, err := b.Groups.Group(ctx, "vip")
+		if err != nil || got.ID != vip.ID {
+			t.Fatalf("occupied group was deleted: %+v err=%v", got, err)
+		}
+	})
+
+	t.Run("group_delete_succeeds_when_no_accounts", func(t *testing.T) {
+		b, memory := build()
+		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []api.GroupOverride{}}); err != nil {
+			t.Fatal(err)
+		}
+		vip, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []api.GroupOverride{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		memory.BindGroupUserCount("vip", 0)
+		if err := b.Groups.Delete(ctx, "admin", vip.ID); err != nil {
+			t.Fatalf("delete group with zero accounts = %v", err)
+		}
+		if _, err := b.Groups.Group(ctx, "vip"); !errors.Is(err, api.ErrGroupNotFound) {
+			t.Fatalf("group after delete = %v, want ErrGroupNotFound", err)
+		}
+	})
+
+	t.Run("group_delete_propagates_count_read_failure", func(t *testing.T) {
+		b, memory := build()
+		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []api.GroupOverride{}}); err != nil {
+			t.Fatal(err)
+		}
+		vip, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []api.GroupOverride{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		readErr := errors.New("identity count read failed")
+		memory.BindGroupUsersErr(readErr)
+		if err := b.Groups.Delete(ctx, "admin", vip.ID); !errors.Is(err, readErr) {
+			t.Fatalf("count read failure = %v, want propagated error", err)
+		}
+		// The public Group endpoint now fails closed through the same count port;
+		// verify the store row itself was not released through the memory double.
+		got, err := memory.Group(ctx, "vip")
+		if err != nil || got.ID != vip.ID {
+			t.Fatalf("group deleted after count read failure: %+v err=%v", got, err)
+		}
+	})
+
+	t.Run("group_projection_exposes_channel_default_override_and_user_facts", func(t *testing.T) {
+		b, memory := build()
+		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []api.GroupOverride{}}); err != nil {
+			t.Fatal(err)
+		}
+		vip, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: false,
+			ModelOverrides: []api.GroupOverride{{ModelKey: "video-x", RatioBasisPoints: 20000}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		memory.BindGroupUserCount("vip", 3)
+		updated, err := b.Groups.UpdateChannels(ctx, "admin", vip.ID, []string{"ch-1", "ch-2"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if updated.UserCount != 3 || len(updated.ChannelIDs) != 2 || updated.ChannelIDs[0] != "ch-1" ||
+			updated.ChannelIDs[1] != "ch-2" {
+			t.Fatalf("update channels return = %+v", updated)
+		}
+
+		got, err := b.Groups.Group(ctx, "vip")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.IsDefault {
+			t.Fatalf("vip IsDefault = true, want false")
+		}
+		if got.OverrideCount != 1 {
+			t.Fatalf("vip override count = %d, want 1", got.OverrideCount)
+		}
+		if got.UserCount != 3 {
+			t.Fatalf("vip user count = %d, want 3", got.UserCount)
+		}
+		if len(got.ChannelIDs) != 2 || got.ChannelIDs[0] != "ch-1" || got.ChannelIDs[1] != "ch-2" {
+			t.Fatalf("vip channel ids = %v", got.ChannelIDs)
+		}
+		// Currency rates ride side by side; there is no either/or derivation.
+		if got.PointsPerUSD != 7_000_000 || got.PointsPerCNY != 1_000_000 {
+			t.Fatalf("currency rates = %d/%d, want 7000000/1000000", got.PointsPerUSD, got.PointsPerCNY)
+		}
+
+		def, err := b.Groups.Group(ctx, "default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !def.IsDefault {
+			t.Fatalf("default IsDefault = false, want true")
+		}
+		if def.UserCount != 0 || def.OverrideCount != 0 || len(def.ChannelIDs) != 0 {
+			t.Fatalf("default projection = %+v", def)
+		}
+
+		list, err := b.Groups.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(list) != 2 {
+			t.Fatalf("list = %+v", list)
+		}
+		for _, item := range list {
+			switch item.Code {
+			case "vip":
+				if item.IsDefault || item.UserCount != 3 || item.OverrideCount != 1 || len(item.ChannelIDs) != 2 {
+					t.Fatalf("list vip projection = %+v", item)
+				}
+			case "default":
+				if !item.IsDefault || item.UserCount != 0 || item.OverrideCount != 0 {
+					t.Fatalf("list default projection = %+v", item)
+				}
+			}
+		}
+	})
+
+	t.Run("group_badge_style_vocabulary_rejects_unknown_and_normalizes_empty", func(t *testing.T) {
+		b, memory := build()
+		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []api.GroupOverride{}}); err != nil {
+			t.Fatal(err)
+		}
+		// An unknown badge style fails closed and is not persisted.
+		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, BadgeStyle: "solid",
+			ModelOverrides: []api.GroupOverride{}}); !errors.Is(err, api.ErrInvalid) {
+			t.Fatalf("create with unknown badge_style = %v, want ErrInvalid", err)
+		}
+		if _, err := memory.Group(ctx, "vip"); !errors.Is(err, api.ErrGroupNotFound) {
+			t.Fatalf("rejected group was persisted: %v", err)
+		}
+		// Empty badge style normalizes to none on create and reads back unchanged.
+		created, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "plain", Name: "Plain", RatioBasisPoints: 10000,
+			PointsPerUSD: 1, PointsPerCNY: 1, AllChannels: true, ModelOverrides: []api.GroupOverride{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if created.BadgeStyle != api.BadgeStyleNone {
+			t.Fatalf("empty badge_style = %q, want %q", created.BadgeStyle, api.BadgeStyleNone)
+		}
+		got, err := b.Groups.Group(ctx, "plain")
+		if err != nil || got.BadgeStyle != api.BadgeStyleNone {
+			t.Fatalf("read back = %+v err=%v", got, err)
+		}
+		// Unknown badge style on update is rejected; empty normalizes to none.
+		stored, err := b.Groups.Group(ctx, "plain")
+		if err != nil {
+			t.Fatal(err)
+		}
+		bad := stored
+		bad.BadgeStyle = "solid"
+		if _, err := b.Groups.Update(ctx, "admin", bad); !errors.Is(err, api.ErrInvalid) {
+			t.Fatalf("update with unknown badge_style = %v, want ErrInvalid", err)
+		}
+		cleared := stored
+		cleared.BadgeStyle = ""
+		updated, err := b.Groups.Update(ctx, "admin", cleared)
+		if err != nil {
+			t.Fatalf("update with empty badge_style: %v", err)
+		}
+		if updated.BadgeStyle != api.BadgeStyleNone {
+			t.Fatalf("updated empty badge_style = %q, want %q", updated.BadgeStyle, api.BadgeStyleNone)
+		}
+	})
+
+	t.Run("group_projection_propagates_count_read_failure", func(t *testing.T) {
+		b, memory := build()
+		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
+			PointsPerUSD: 1, PointsPerCNY: 1, AllChannels: true, ModelOverrides: []api.GroupOverride{}}); err != nil {
+			t.Fatal(err)
+		}
+		readErr := errors.New("identity count read failed")
+		memory.BindGroupUsersErr(readErr)
+		if _, err := b.Groups.Group(ctx, "default"); !errors.Is(err, readErr) {
+			t.Fatalf("group count read failure = %v, want propagated error", err)
+		}
+		if _, err := b.Groups.List(ctx); !errors.Is(err, readErr) {
+			t.Fatalf("list count read failure = %v, want propagated error", err)
+		}
+	})
+
 	t.Run("group_channel_visibility_filters_routes", func(t *testing.T) {
 		b, memory := build()
 		memory.BindChannelModel("cm-2", "ch-2", true, true)
 		model, _ := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "vis", Name: "Vis", Capability: "image", Enabled: true})
-		rev, _ := b.Admin.PublishRevision(ctx, "admin", model.ID, `{"capability":"image"}`, `{}`)
+		rev, _ := b.Admin.PublishRevision(ctx, "admin", model.ID, json.RawMessage(`{"capability":"image"}`), json.RawMessage(`{}`))
 		_, _ = b.Admin.SaveRoute(ctx, "admin", api.Route{LogicalModelRevisionID: rev.ID, ChannelModelID: "cm-1", Enabled: true, Priority: 10, Weight: 1})
 		_, _ = b.Admin.SaveRoute(ctx, "admin", api.Route{LogicalModelRevisionID: rev.ID, ChannelModelID: "cm-2", Enabled: true, Priority: 20, Weight: 1})
 		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "restricted", Name: "Restricted", RatioBasisPoints: 10000,
-			PointsPerUSD: 1, PointsPerCNY: 1, AllChannels: false, ModelOverridesJSON: "[]"}); err != nil {
+			PointsPerUSD: 1, PointsPerCNY: 1, AllChannels: false, ModelOverrides: []api.GroupOverride{}}); err != nil {
 			t.Fatal(err)
 		}
 		group, _ := b.Groups.Group(ctx, "restricted")
@@ -628,14 +912,14 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		memory.BindChannelModel("cm-model-off", "ch-model-off", false, true)
 		memory.BindChannelModel("cm-channel-off", "ch-channel-off", true, false)
 		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
-			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []api.GroupOverride{}}); err != nil {
 			t.Fatal(err)
 		}
 		model, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "access", Name: "Access", Capability: "video", Enabled: true})
 		if err != nil {
 			t.Fatal(err)
 		}
-		rev, err := b.Admin.PublishRevision(ctx, "admin", model.ID, `{"capability":"video"}`, `{}`)
+		rev, err := b.Admin.PublishRevision(ctx, "admin", model.ID, json.RawMessage(`{"capability":"video"}`), json.RawMessage(`{}`))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -680,6 +964,206 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		got, skip, err := b.Attempts.Recover(ctx, "t1", 0, 2)
 		if err != nil || !skip || got.ProviderRequestID != "provider-1" {
 			t.Fatalf("recovered = %+v skip=%v err=%v", got, skip, err)
+		}
+	})
+
+	t.Run("admin_detail_projection_shares_list_facts", func(t *testing.T) {
+		b, _ := build()
+		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []api.GroupOverride{}}); err != nil {
+			t.Fatal(err)
+		}
+		model, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{
+			Code: "video-x", Name: "Video X", Icon: "🎬", Description: "Short drama clip",
+			Capability: "video", Enabled: true, SortOrder: 3, UnitPriceMicrocredits: 42_000,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rev, err := b.Admin.PublishRevision(ctx, "admin", model.ID, json.RawMessage(`{"capability":"video"}`), json.RawMessage(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Admin.SaveRoute(ctx, "admin", api.Route{
+			LogicalModelRevisionID: rev.ID, ChannelModelID: "cm-1", Enabled: true, Priority: 10, Weight: 100,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Admin.SavePriceSKU(ctx, "admin", api.PriceSKU{
+			LogicalModelRevisionID: rev.ID, Code: "basic", Enabled: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		detail, err := b.Directory.AdminModelDetail(ctx, model.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		views, err := b.Directory.AdminModels(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var view api.AdminModelView
+		for _, candidate := range views {
+			if candidate.ID == model.ID {
+				view = candidate
+			}
+		}
+		if view.ID == "" {
+			t.Fatalf("list view missing for %s: %+v", model.ID, views)
+		}
+		if view.Icon != model.Icon || view.Description != model.Description ||
+			view.SortOrder != model.SortOrder || view.UnitPriceMicrocredits != model.UnitPriceMicrocredits {
+			t.Fatalf("list projection lost model fields: %+v", view)
+		}
+		if !bytes.Equal(view.CapabilitySpec, rev.CapabilitySpec) {
+			t.Fatalf("list spec = %q, want %q", view.CapabilitySpec, rev.CapabilitySpec)
+		}
+		if detail.RouteAvailable != view.RouteAvailable || detail.RouteError != view.RouteError ||
+			detail.CapabilitySourceError != view.CapabilitySourceError || len(detail.Routes) != len(view.Routes) {
+			t.Fatalf("detail = %+v, list view = %+v", detail, view)
+		}
+		if detail.Revision == nil || detail.Revision.ID != rev.ID ||
+			len(detail.PriceSKUs) != 1 || detail.PriceSKUs[0].Code != "basic" {
+			t.Fatalf("prefill facts = %+v", detail)
+		}
+		if len(detail.Routes) != 1 || detail.Routes[0] != view.Routes[0] {
+			t.Fatalf("routes detail=%+v list=%+v", detail.Routes, view.Routes)
+		}
+
+		bare, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "bare", Name: "Bare", Capability: "video", Enabled: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		empty, err := b.Directory.AdminModelDetail(ctx, bare.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if empty.Revision != nil || empty.Routes == nil || len(empty.Routes) != 0 ||
+			empty.PriceSKUs == nil || len(empty.PriceSKUs) != 0 {
+			t.Fatalf("empty detail = %+v", empty)
+		}
+		if empty.RouteAvailable || empty.RouteError != api.AvailabilityNoRevision ||
+			empty.CapabilitySourceError != api.AvailabilityNoRevision {
+			t.Fatalf("empty projection = %+v", empty)
+		}
+		bareViews, err := b.Directory.AdminModels(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var bareView api.AdminModelView
+		for _, candidate := range bareViews {
+			if candidate.ID == bare.ID {
+				bareView = candidate
+			}
+		}
+		if bareView.ID == "" || len(bareView.CapabilitySpec) != 0 {
+			t.Fatalf("bare list view = %+v, want empty spec", bareView)
+		}
+	})
+
+	t.Run("model_name_projection_resolves_batch_and_keeps_archived_names", func(t *testing.T) {
+		b, memory := build()
+		first, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "video-x", Name: "Video X", Capability: "video", Enabled: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		second, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "image-y", Name: "Image Y", Capability: "image", Enabled: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The archived model still resolves its name at read time (P8 read-time
+		// projection): archived rows are included, names are not snapshotted
+		// into the order/log row.
+		if err := b.Admin.ArchiveModel(ctx, "admin", second.ID); err != nil {
+			t.Fatal(err)
+		}
+
+		projections, err := b.Directory.ModelNamesByIDs(ctx, []string{first.ID, second.ID, "ghost"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(projections) != 2 {
+			t.Fatalf("name projections = %d, want 2: %+v", len(projections), projections)
+		}
+		byID := map[string]api.ModelNameProjection{}
+		for _, p := range projections {
+			byID[p.ID] = p
+		}
+		if byID[first.ID].Code != "video-x" || byID[first.ID].Name != "Video X" {
+			t.Fatalf("first projection = %+v", byID[first.ID])
+		}
+		if byID[second.ID].Code != "image-y" || byID[second.ID].Name != "Image Y" {
+			t.Fatalf("archived projection = %+v", byID[second.ID])
+		}
+		if _, ok := byID["ghost"]; ok {
+			t.Fatal("missing id must stay absent; no fabricated name")
+		}
+		empty, err := b.Directory.ModelNamesByIDs(ctx, nil)
+		if err != nil || len(empty) != 0 {
+			t.Fatalf("empty batch = %+v err=%v", empty, err)
+		}
+		// The store-level batch read still sees the archived row through Memory.
+		rows, err := memory.ModelsByIDs(ctx, []string{second.ID})
+		if err != nil || len(rows) != 1 || rows[0].ID != second.ID {
+			t.Fatalf("store batch read = %+v err=%v", rows, err)
+		}
+	})
+
+	t.Run("frontend_models_filter_enabled_active_revision_and_fails_closed", func(t *testing.T) {
+		b, memory := build()
+		live, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "live", Name: "Live", Capability: "video", Enabled: true, SortOrder: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Admin.PublishRevision(ctx, "admin", live.ID, json.RawMessage(`{"capability":"video"}`), json.RawMessage(`{}`)); err != nil {
+			t.Fatal(err)
+		}
+		disabled, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "disabled", Name: "Disabled", Capability: "video", Enabled: false})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Admin.PublishRevision(ctx, "admin", disabled.ID, json.RawMessage(`{"capability":"video"}`), json.RawMessage(`{}`)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "bare", Name: "Bare", Capability: "image", Enabled: true}); err != nil {
+			t.Fatal(err)
+		}
+		archived, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "archived", Name: "Archived", Capability: "image", Enabled: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Admin.PublishRevision(ctx, "admin", archived.ID, json.RawMessage(`{"capability":"image"}`), json.RawMessage(`{}`)); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.Admin.ArchiveModel(ctx, "admin", archived.ID); err != nil {
+			t.Fatal(err)
+		}
+
+		frontend, err := b.Directory.FrontendModels(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(frontend) != 1 || frontend[0].ID != live.ID {
+			t.Fatalf("frontend models = %+v, want only live", frontend)
+		}
+		if frontend[0].Code != "live" || frontend[0].Name != "Live" ||
+			frontend[0].Capability != "video" || frontend[0].SortOrder != 2 {
+			t.Fatalf("frontend summary = %+v", frontend[0])
+		}
+
+		// A pinned active revision whose row is missing fails closed instead of
+		// being projected as a usable frontend model.
+		stored, err := memory.Model(ctx, live.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored.ActiveRevisionID = "missing-revision"
+		if _, err := memory.SaveModel(ctx, stored); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Directory.FrontendModels(ctx); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("missing active revision = %v, want ErrNotFound", err)
 		}
 	})
 }

@@ -11,7 +11,7 @@ import "context"
 const KeyIdentityPolicy = "identity.policy"
 
 // Identity rate-limit bounds and defaults. They mirror the legacy
-// runtime_policy request group so an unpinned deployment behaves as before.
+// request-group policy defaults so an unpinned deployment behaves as before.
 const (
 	MinIdentityRateLimit int64 = 1
 	MaxIdentityRateLimit int64 = 999999
@@ -32,11 +32,11 @@ type IdentityPolicy struct {
 	LoginAccountPerTenMinutes int64 `json:"login_account_per_ten_minutes"`
 }
 
-// PolicyAdmin owns the administrator read/write path for the identity
+// IdentityPolicyAdmin owns the administrator read/write path for the identity
 // rate-limit policy document. Reads return the policy plus its revision;
 // writes are CAS: a stale expected revision is ErrConflict, an out-of-range
 // document is ErrInvalid.
-type PolicyAdmin interface {
+type IdentityPolicyAdmin interface {
 	// GetPolicy reads the current policy document and its revision.
 	GetPolicy(ctx context.Context) (IdentityPolicy, int64, error)
 	// SavePolicy validates, normalizes and persists one policy document under

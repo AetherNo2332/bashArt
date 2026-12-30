@@ -160,6 +160,25 @@ func (m *Memory) Set(_ context.Context, setting api.Setting, expectedRevision in
 	return setting, nil
 }
 
+// Delete implements api.RowRemover: the missing row reports ErrMissingKey, and
+// a failed audit callback restores the tentative deletion.
+func (m *Memory) Delete(_ context.Context, key string, then func(tx.Tx) error) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	previous, existed := m.rows[key]
+	if !existed {
+		return api.ErrMissingKey
+	}
+	delete(m.rows, key)
+	if then != nil {
+		if err := then(memoryTx{}); err != nil {
+			m.rows[key] = previous
+			return err
+		}
+	}
+	return nil
+}
+
 // Seed implements api.Values: insert only when absent.
 func (m *Memory) Seed(_ context.Context, setting api.Setting) (bool, error) {
 	m.mu.Lock()

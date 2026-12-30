@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import type { LogicalModelCatalogPort, LogicalModelDTO } from '@/capabilities/logicalmodel'
+import type {
+  LogicalModelCatalogPort,
+  FrontendModelSummaryDTO,
+} from '@/capabilities/logicalmodel'
 import {
   createUnavailableCreationPorts,
   type CreationPorts,
@@ -8,23 +11,10 @@ import {
 import { createCreationCapabilityPorts } from './creation-capability-ports'
 
 function publicModel(
-  overrides: Pick<LogicalModelDTO, 'id' | 'code' | 'name' | 'capability'> &
-    Partial<LogicalModelDTO>,
-): LogicalModelDTO {
-  return {
-    enabled: true,
-    sort_order: 0,
-    revision_sequence: 1,
-    active_revision_id: 'rev-1',
-    unit_price_microcredits: 0,
-    input_price_microcredits: 0,
-    output_price_microcredits: 0,
-    cached_price_microcredits: 0,
-    cache_write_price_microcredits: 0,
-    created_at: '2026-12-19T00:00:00Z',
-    updated_at: '2026-12-19T00:00:00Z',
-    ...overrides,
-  }
+  overrides: Pick<FrontendModelSummaryDTO, 'id' | 'code' | 'name' | 'capability'> &
+    Partial<FrontendModelSummaryDTO>,
+): FrontendModelSummaryDTO {
+  return { sort_order: 0, ...overrides }
 }
 
 const SUBMISSION: SubmissionRequest = {
@@ -37,18 +27,11 @@ const SUBMISSION: SubmissionRequest = {
 }
 
 describe('app/adapters creation capability ports', () => {
-  test('listModels 把公共模型目录按 enabled + capability 映射为真实候选，不伪造能力', async () => {
-    const models: LogicalModelDTO[] = [
+  test('listModels 把公共模型目录按 capability 映射为真实候选，不伪造能力', async () => {
+    const models: FrontendModelSummaryDTO[] = [
       publicModel({ id: 'lm-image-1', code: 'flux-image', name: 'Flux Image', capability: 'image' }),
       publicModel({ id: 'lm-video-1', code: 'veo-video', name: 'Veo Video', capability: 'video' }),
       publicModel({ id: 'lm-text-1', code: 'writer-text', name: 'Writer', capability: 'text' }),
-      publicModel({
-        id: 'lm-disabled',
-        code: 'off-image',
-        name: 'Disabled Image',
-        capability: 'image',
-        enabled: false,
-      }),
       publicModel({ id: 'lm-audio', code: 'audio-x', name: 'Audio X', capability: 'audio' }),
       publicModel({ id: 'lm-image-2', code: 'blank-image', name: '', capability: 'image' }),
     ]

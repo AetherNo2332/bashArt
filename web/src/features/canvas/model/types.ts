@@ -7,19 +7,12 @@
  * - 读面的 `edges[]` 是派生投影，没有 ID 稳定性承诺。
  */
 
+import { DECLARED_NODE_TYPES } from './node-type-vocabulary'
+
 export type Surface = 'user' | 'program' | 'agent'
 
-/** 合同列出的节点类型。 */
-// D-CANVAS-09 类型联合仍手写，字段表已收敛；见 docs/build/canvas-node-types-batch-2026-12-15.md §10
-export type KnownNodeType =
-  | 'text'
-  | 'draw'
-  | 'image'
-  | 'video'
-  | 'audio'
-  | 'convert'
-  | 'frame'
-  | 'submap'
+/** 合同列出的节点类型（字面量联合，派生自生成物元组；见 node-type-vocabulary）。 */
+export type KnownNodeType = (typeof DECLARED_NODE_TYPES)[number]
 
 /** 服务端返回未知类型时保留可观测性，不猜测。 */
 export type NodeType = KnownNodeType | 'unknown'

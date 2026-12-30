@@ -1,6 +1,8 @@
 # channels-models lane · 施工报告（2026-12-19）
 
 > 基线 `742cee216`，分支 `feat/admin-channels-models`。范围对齐侦察报告 `03-channels-models.md` P0 收敛。
+>
+> **2026-12-26 后置注记**：providercatalog 四端点 + 三步向导已落地并挂载 `channels-workspace`（`3453fc265` 等）；本文 2026-12-19 的「未接 / 缺失」为当时记录。
 
 ## 1. 状态与结论
 

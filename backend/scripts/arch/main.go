@@ -71,6 +71,10 @@ func main() {
 		runPathTraversalAdvisory(p, *scope)
 		runSubpackageObserveAdvisory(p, *scope)
 		runAxisDeclarationAdvisory(p, *scope)
+		runRouteAuthAdvisory(p, *scope)
+		runBigFileAdvisory(p, *scope)
+		runContractShapeAdvisory(p, *scope)
+		runProjectionWireAdvisory(p, *scope)
 	}
 
 	if *isolated {

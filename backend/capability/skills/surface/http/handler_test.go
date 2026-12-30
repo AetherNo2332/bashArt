@@ -365,7 +365,7 @@ type stubZipExtractor struct {
 	pkg api.RemoteSkillPackage
 }
 
-func (s stubZipExtractor) ExtractZIP(_ []byte, _, _ string) (api.RemoteSkillPackage, error) {
+func (s stubZipExtractor) ExtractZIP(_ []byte, _ api.ZIPExtractOptions) (api.RemoteSkillPackage, error) {
 	return s.pkg, nil
 }
 
@@ -406,6 +406,18 @@ func TestHTTP_InstallZipMultipart(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	for _, fields := range [][][2]string{
+		{{"collection", "1"}}, {{"collection", "yes"}}, {{"collection", "false"}, {"collection", "true"}},
+	} {
+		req := multipartZipRequest(t, "/skills/install/zip", []byte("PK"), "archive.zip", fields)
+		req.Header.Set("X-User-ID", "user-1")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("invalid collection %v returned %d", fields, rec.Code)
+		}
 	}
 
 	// Unauthenticated -> 401
@@ -891,7 +903,7 @@ type bundleHTTPExtractor struct {
 	gotSubdir   string
 }
 
-func (e *bundleHTTPExtractor) ExtractZIP(_ []byte, _, _ string) (api.RemoteSkillPackage, error) {
+func (e *bundleHTTPExtractor) ExtractZIP(_ []byte, _ api.ZIPExtractOptions) (api.RemoteSkillPackage, error) {
 	return api.RemoteSkillPackage{}, errors.New("unused in bundle HTTP tests")
 }
 

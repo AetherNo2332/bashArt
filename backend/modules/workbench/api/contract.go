@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	"bashart/backend/foundation/identity"
 )
 
 // Service is the workbench module contract consumed by its HTTP surface and
@@ -25,18 +27,30 @@ type Service interface {
 	ListTasks(ctx context.Context, principal Principal, limit, offset int) ([]TaskItem, int, error)
 }
 
-// Principal mirrors the resolved identity subject at the domain boundary.
-type Principal struct {
-	UserID       string    `json:"user_id"`
-	SessionID    string    `json:"session_id,omitempty"`
-	OwnerKind    string    `json:"owner_kind"`
-	Actor        string    `json:"actor"`
-	Role         string    `json:"role,omitempty"`
-	Status       string    `json:"status,omitempty"`
-	Capabilities []string  `json:"capabilities,omitempty"`
-	IssuedAt     time.Time `json:"issued_at"`
-	ExpiresAt    time.Time `json:"expires_at"`
+// AgentModel is the safe model-directory projection exposed to Home Agent.
+type AgentModel struct {
+	Code        string        `json:"-"`
+	Name        string        `json:"name,omitempty"`
+	Resolutions []string      `json:"resolutions"`
+	Seconds     *AgentSeconds `json:"seconds,omitempty"`
 }
+
+// AgentSeconds preserves discrete choices or the published duration range in whole seconds.
+type AgentSeconds struct {
+	Values []int64 `json:"values,omitempty"`
+	Min    *int64  `json:"min,omitempty"`
+	Max    *int64  `json:"max,omitempty"`
+	Step   *int64  `json:"step,omitempty"`
+}
+
+// AgentQuote exposes only the payable total.
+type AgentQuote struct {
+	AmountMicrocredits int64 `json:"amount_microcredits"`
+}
+
+// Principal is the resolved authorization subject. Its shape is declared once
+// in foundation/identity so consumer domains share one definition (X13).
+type Principal = identity.Principal
 
 // Batch groups sibling tasks from one user action. ID is 8..64 characters of
 // [A-Za-z0-9_-]; count is 1..20 and index is 0..count-1.
@@ -154,6 +168,8 @@ type TaskHandle struct {
 // assembly adapter.
 type TaskView struct {
 	TaskID        string          `json:"task_id"`
+	UserID        string          `json:"user_id,omitempty"`
+	Application   string          `json:"application,omitempty"`
 	Status        string          `json:"status"`
 	Stage         string          `json:"stage"`
 	Progress      int             `json:"progress"`
@@ -180,4 +196,5 @@ type TaskSubmission struct {
 	OperationID           string
 	MaxChargeMicrocredits int64
 	Metadata              map[string]string
+	Application           string
 }

@@ -46,9 +46,9 @@ func newFixture(t *testing.T) *fixture {
 	return &fixture{t: t, db: db, store: st, now: now}
 }
 
-func (fx *fixture) grant(userID string, bytes int64, startsAt, expiresAt time.Time, refKey string) api.Grant {
+func (fx *fixture) grant(userID string, bytes int64, startsAt, expiresAt time.Time, refKey string) api.StorageGrant {
 	fx.t.Helper()
-	g := api.Grant{
+	g := api.StorageGrant{
 		ID:           "g-" + userID + "-" + refKey,
 		UserID:       userID,
 		Source:       api.GrantSourceAdmin,
@@ -181,7 +181,7 @@ func TestRevokeGrantByReference(t *testing.T) {
 	if len(grants) != 2 {
 		t.Fatalf("grants = %d, want 2 retained rows", len(grants))
 	}
-	var revoked api.Grant
+	var revoked api.StorageGrant
 	for _, g := range grants {
 		if g.ReferenceKey == "payment:order-1" {
 			revoked = g

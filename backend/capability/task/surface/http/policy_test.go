@@ -78,7 +78,7 @@ func defaultTaskPolicy() api.TaskPolicy {
 	}
 }
 
-func newPolicyHandler(t *testing.T, tasks *fakeTasks, policy api.PolicyAdmin, caller, actor string, actorErr error) *Handler {
+func newPolicyHandler(t *testing.T, tasks *fakeTasks, policy api.TaskPolicyAdmin, caller, actor string, actorErr error) *Handler {
 	t.Helper()
 	handler, err := New(Deps{
 		Tasks: tasks,

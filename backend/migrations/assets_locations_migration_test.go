@@ -86,7 +86,7 @@ func TestAssetsLocations_ChecksAndIndexes(t *testing.T) {
 
 	locCols := billingRedeemColumns(t, ctx, db, "storage_locations")
 	for _, want := range []string{
-		"id", "scope", "owner_id", "provider", "location_digest", "value_json",
+		"id", "scope", "owner_id", "provider", "bucket", "location_digest", "value_json",
 		"tested_digest", "tested_at", "active", "created_at", "updated_at",
 	} {
 		if !locCols[want] {
@@ -173,5 +173,62 @@ func TestAssetsLocations_ChecksAndIndexes(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = '00076'`).
 		Scan(&ledgerRows); err != nil || ledgerRows != 1 {
 		t.Fatalf("00076 ledger rows = %d err %v, want 1", ledgerRows, err)
+	}
+}
+
+// TestAssetsLocations_BucketColumn pins migration 00096: the typed bucket
+// column exists on storage_locations, legacy rows keep the empty default ''
+// (the value_json snapshot remains the read fallback), a rewritten row
+// round-trips its bucket, and the ledger records 00096 exactly once.
+// This locks the data fact (column presence and default), not a behaviour.
+func TestAssetsLocations_BucketColumn(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLite(t)
+	for run := 1; run <= 2; run++ {
+		if err := ApplyDialect(ctx, db, "sqlite"); err != nil {
+			t.Fatalf("ApplyDialect run %d: %v", run, err)
+		}
+	}
+
+	locCols := billingRedeemColumns(t, ctx, db, "storage_locations")
+	if !locCols["bucket"] {
+		t.Fatalf("storage_locations columns = %v, want bucket", locCols)
+	}
+
+	// Legacy row written before the typed column: the bucket fact still lives only
+	// in value_json, so the column keeps its empty default, never a fabricated name.
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO storage_locations (id, scope, owner_id, provider, location_digest, value_json, active, created_at, updated_at)
+		 VALUES ('loc-legacy-bucket', 'platform', '', 'oss-cn', 'dig-legacy', '{"bucket":"legacy-doc-bucket"}', 1, 'now', 'now')`); err != nil {
+		t.Fatalf("insert legacy location: %v", err)
+	}
+	var legacyBucket string
+	if err := db.QueryRowContext(ctx,
+		`SELECT bucket FROM storage_locations WHERE id = 'loc-legacy-bucket'`).Scan(&legacyBucket); err != nil {
+		t.Fatalf("read legacy bucket: %v", err)
+	}
+	if legacyBucket != "" {
+		t.Fatalf("legacy row bucket = %q, want '' (column default, JSON fallback on read)", legacyBucket)
+	}
+
+	// Rewritten snapshot: the typed column round-trips the recorded bucket.
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO storage_locations (id, scope, owner_id, provider, bucket, location_digest, active, created_at, updated_at)
+		 VALUES ('loc-typed-bucket', 'platform', '', 'oss-cn', 'typed-bucket', 'dig-typed', 1, 'now', 'now')`); err != nil {
+		t.Fatalf("insert typed location: %v", err)
+	}
+	var typedBucket string
+	if err := db.QueryRowContext(ctx,
+		`SELECT bucket FROM storage_locations WHERE id = 'loc-typed-bucket'`).Scan(&typedBucket); err != nil {
+		t.Fatalf("read typed bucket: %v", err)
+	}
+	if typedBucket != "typed-bucket" {
+		t.Fatalf("typed bucket = %q, want %q", typedBucket, "typed-bucket")
+	}
+
+	var ledgerRows int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = '00096'`).
+		Scan(&ledgerRows); err != nil || ledgerRows != 1 {
+		t.Fatalf("00096 ledger rows = %d err %v, want 1", ledgerRows, err)
 	}
 }

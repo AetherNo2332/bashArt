@@ -61,7 +61,7 @@ func (s callLogMediaSource) LocateLogMedia(ctx context.Context, log api.ApiCallL
 	if snap.UserID != log.UserID {
 		return api.LogMediaRef{}, api.ErrNotFound
 	}
-	var chosen *taskapi.Resource
+	var chosen *taskapi.TaskResource
 	for i := range snap.Resources {
 		res := snap.Resources[i]
 		if !isMediaResourceKind(res.Kind) {

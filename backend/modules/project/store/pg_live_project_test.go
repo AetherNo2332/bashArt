@@ -119,7 +119,7 @@ func TestPG_Live_ProjectStore(t *testing.T) {
 			t.Fatalf("migration %s applied = %d, want 1", version, got)
 		}
 	}
-	tables := []string{"project_projects", "project_folders", "project_asset_links", "project_events",
+	tables := []string{"project_projects", "project_folders", "project_asset_links", "project_canvas_links", "project_events",
 		"project_write_claims", "project_delete_claims", "project_reference_releases"}
 	for _, table := range tables {
 		if got := pgLiveCountProject(t, db, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = $1`, table); got != 1 {
@@ -227,6 +227,44 @@ VALUES ($1,$2,$3,$4,1,0,'','', $5, $5, '')`, "raw-pg-2", "user-raw", "R2", api.S
 		AssetID: "asset-pg", AssetVersionID: "ver-pg-1", Version: 1, ResourceID: "res-pg"},
 		f.evt("asset.link", api.EventKindMutation, "pg-link-dup")); !errors.Is(err, api.ErrConflict) {
 		t.Fatalf("duplicate asset link err=%v", err)
+	}
+
+	// Canvas link round-trip on PostgreSQL: one binding per canvas, the
+	// (project_id, canvas_id) and UNIQUE(canvas_id) constraints, and a failed
+	// conflict insert rolls back without a row or an extra event.
+	cl := api.CanvasLink{ID: "pg-canvas-1", ProjectID: a.ID, OwnerUserID: f.owner, CanvasID: "canvas-pg-1"}
+	if err := f.st.InsertCanvasLink(ctx, cl, f.evt("canvas.link", api.EventKindMutation, cl.ID)); err != nil {
+		t.Fatalf("insert canvas link: %v", err)
+	}
+	if err := f.st.InsertCanvasLink(ctx, api.CanvasLink{ID: "pg-canvas-dup", ProjectID: a.ID, OwnerUserID: f.owner, CanvasID: "canvas-pg-1"},
+		f.evt("canvas.link", api.EventKindMutation, "pg-canvas-dup")); !errors.Is(err, api.ErrConflict) {
+		t.Fatalf("duplicate canvas link err=%v", err)
+	}
+	otherPg := f.createProject("CanvasOtherPG")
+	if err := f.st.InsertCanvasLink(ctx, api.CanvasLink{ID: "pg-canvas-other", ProjectID: otherPg.ID, OwnerUserID: f.owner, CanvasID: "canvas-pg-1"},
+		f.evt("canvas.link", api.EventKindMutation, "pg-canvas-other")); !errors.Is(err, api.ErrConflict) {
+		t.Fatalf("cross-project canvas err=%v", err)
+	}
+	pgCounts, err := f.st.ContentCounts(ctx, f.owner, a.ID)
+	if err != nil || pgCounts.CanvasLinks != 1 {
+		t.Fatalf("pg counts=%+v err=%v", pgCounts, err)
+	}
+	eventsBeforeRollback := pgLiveCountProject(t, db, `SELECT COUNT(*) FROM project_events WHERE project_id = $1`, a.ID)
+	if err := f.st.InsertCanvasLink(ctx, api.CanvasLink{ID: "pg-canvas-rollback", ProjectID: a.ID, OwnerUserID: f.owner, CanvasID: "canvas-pg-1"},
+		f.evt("canvas.link", api.EventKindMutation, "pg-canvas-rollback")); !errors.Is(err, api.ErrConflict) {
+		t.Fatalf("rollback insert err=%v", err)
+	}
+	if got := pgLiveCountProject(t, db, `SELECT COUNT(*) FROM project_canvas_links WHERE project_id = $1 AND canvas_id = $2`, a.ID, "canvas-pg-1"); got != 1 {
+		t.Fatalf("conflict left duplicate row: %d", got)
+	}
+	if got := pgLiveCountProject(t, db, `SELECT COUNT(*) FROM project_events WHERE project_id = $1`, a.ID); got != eventsBeforeRollback {
+		t.Fatalf("conflict wrote events: before=%d after=%d", eventsBeforeRollback, got)
+	}
+	if _, err := f.st.DeleteCanvasLink(ctx, f.owner, a.ID, "canvas-pg-1", f.evt("canvas.unlink", api.EventKindMutation, "canvas-pg-1")); err != nil {
+		t.Fatalf("unbind pg canvas: %v", err)
+	}
+	if pgCounts, err = f.st.ContentCounts(ctx, f.owner, a.ID); err != nil || pgCounts.CanvasLinks != 0 {
+		t.Fatalf("pg counts after unbind=%+v err=%v", pgCounts, err)
 	}
 	// Unlink outbox: pending release blocks delete, mark released allows it.
 	_, release, err := f.st.DeleteAssetLink(ctx, f.owner, a.ID, link.ID, f.evt("asset.unlink", api.EventKindMutation, link.ID))

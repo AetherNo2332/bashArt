@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -47,10 +48,10 @@ func TestStore_ChannelModelHealthAggregate(t *testing.T) {
 	db := openSQLite(t)
 	s := newStore(t, db)
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Primary", BaseURL: "https://a.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Primary", BaseURL: "https://a.example.com", APIKey: "k", Models: []string{}, RetiredModels: []string{}, Headers: map[string]string{}, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c2", Scope: api.ScopeSystem, Enabled: true, Name: "Backup", BaseURL: "https://b.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c2", Scope: api.ScopeSystem, Enabled: true, Name: "Backup", BaseURL: "https://b.example.com", APIKey: "k", Models: []string{}, RetiredModels: []string{}, Headers: map[string]string{}, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	logs := []api.ApiCallLog{
@@ -128,8 +129,8 @@ func TestStore_ChannelCRUDAndSecretIsolation(t *testing.T) {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	created, err := s.CreateChannel(ctx, api.ChannelWrite{
 		ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Primary", BaseURL: "https://api.example.com",
-		APIKey: "sk-live", SecretKey: "sign-secret", HeadersJSON: `{"Authorization":"Bearer x"}`,
-		ModelsJSON: "[]", RetiredModelsJSON: "[]", CreatedAt: now, UpdatedAt: now,
+		APIKey: "sk-live", SecretKey: "sign-secret", Headers: map[string]string{"Authorization": "Bearer x"},
+		Models: []string{}, RetiredModels: []string{}, CreatedAt: now, UpdatedAt: now,
 	})
 	if err != nil {
 		t.Fatalf("create: %v", err)
@@ -147,7 +148,7 @@ func TestStore_ChannelCRUDAndSecretIsolation(t *testing.T) {
 	// An admin update without secrets keeps the old protected values.
 	updated, err := s.UpdateChannel(ctx, api.ChannelWrite{
 		ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Renamed", BaseURL: "https://api.example.com",
-		ModelsJSON: "[]", RetiredModelsJSON: "[]", UpdatedAt: now.Add(time.Hour),
+		Models: []string{}, RetiredModels: []string{}, UpdatedAt: now.Add(time.Hour),
 	})
 	if err != nil || updated.Name != "Renamed" {
 		t.Fatalf("update = %+v err=%v", updated, err)
@@ -179,7 +180,7 @@ func TestStore_ActivePartialUniqueIndexesAllowRecreateAfterSoftDelete(t *testing
 	db := openSQLite(t)
 	s := newStore(t, db)
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "P", BaseURL: "https://api.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "P", BaseURL: "https://api.example.com", APIKey: "k", Models: []string{}, RetiredModels: []string{}, Headers: map[string]string{}, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	model := api.ChannelModel{ID: "m1", ChannelID: "c1", ModelKey: "video-1", Capability: "video", Protocol: "acme", Enabled: true, CreatedAt: now, UpdatedAt: now}
@@ -214,7 +215,7 @@ func TestStore_ActivePartialUniqueIndexesAllowRecreateAfterSoftDelete(t *testing
 	if _, err := s.SaveChannelModel(ctx, model); err != nil {
 		t.Fatalf("recreate after soft-delete: %v", err)
 	}
-	tier := api.PriceTier{ID: "t1", ChannelModelID: saved.ID, SelectorKey: `{"resolution":"1080p"}`, SelectorJSON: `{}`, Enabled: true, PriceVersion: 1, CreatedAt: now, UpdatedAt: now}
+	tier := api.PriceTier{ID: "t1", ChannelModelID: saved.ID, SelectorKey: `{"resolution":"1080p"}`, Selector: api.PriceTierSelector{}, Enabled: true, PriceVersion: 1, CreatedAt: now, UpdatedAt: now}
 	savedTier, err := s.SavePriceTier(ctx, tier)
 	if err != nil {
 		t.Fatal(err)
@@ -230,15 +231,73 @@ func TestStore_ActivePartialUniqueIndexesAllowRecreateAfterSoftDelete(t *testing
 	}
 }
 
+// TestStore_PriceTierCostColumnsRoundTrip pins the five upstream-cost legs and
+// cost_configured flag persisted by SavePriceTier. This locks the data fact that
+// the cost columns are real persisted columns (not a projection): a tier saved
+// with known cost reads the legs back, and a tier saved without cost defaults to
+// unknown (false / zero) rather than free.
+func TestStore_PriceTierCostColumnsRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLite(t)
+	s := newStore(t, db)
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "P", BaseURL: "https://api.example.com", APIKey: "k", Models: []string{}, RetiredModels: []string{}, Headers: map[string]string{}, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	model, err := s.SaveChannelModel(ctx, api.ChannelModel{ID: "m1", ChannelID: "c1", ModelKey: "video-1", Capability: "video", Protocol: "acme", Enabled: true, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	known, err := s.SavePriceTier(ctx, api.PriceTier{
+		ID: "t-cost", ChannelModelID: model.ID, SelectorKey: `{"resolution":"1080p"}`,
+		Selector: api.PriceTierSelector{Resolution: "1080p"}, Enabled: true, PriceVersion: 1,
+		CostConfigured:            true,
+		CostUnitPriceMicrocredits: 500, CostInputTokenPriceMicrocredits: 11,
+		CostOutputTokenPriceMicrocredits: 22, CostCachedTokenPriceMicrocredits: 33,
+		CostCacheWriteTokenPriceMicrocredits: 44, CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("save known-cost tier: %v", err)
+	}
+	got, err := s.PriceTier(ctx, known.ID)
+	if err != nil {
+		t.Fatalf("read known-cost tier: %v", err)
+	}
+	if !got.CostConfigured || got.CostUnitPriceMicrocredits != 500 || got.CostInputTokenPriceMicrocredits != 11 ||
+		got.CostOutputTokenPriceMicrocredits != 22 || got.CostCachedTokenPriceMicrocredits != 33 ||
+		got.CostCacheWriteTokenPriceMicrocredits != 44 {
+		t.Fatalf("known cost roundtrip = %+v", got)
+	}
+
+	unknown, err := s.SavePriceTier(ctx, api.PriceTier{
+		ID: "t-zero", ChannelModelID: model.ID, SelectorKey: `{"resolution":"720p"}`,
+		Selector: api.PriceTierSelector{Resolution: "720p"}, Enabled: true, PriceVersion: 1,
+		CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("save unknown-cost tier: %v", err)
+	}
+	got, err = s.PriceTier(ctx, unknown.ID)
+	if err != nil {
+		t.Fatalf("read unknown-cost tier: %v", err)
+	}
+	if got.CostConfigured || got.CostUnitPriceMicrocredits != 0 || got.CostInputTokenPriceMicrocredits != 0 ||
+		got.CostOutputTokenPriceMicrocredits != 0 || got.CostCachedTokenPriceMicrocredits != 0 ||
+		got.CostCacheWriteTokenPriceMicrocredits != 0 {
+		t.Fatalf("unknown cost defaults = %+v", got)
+	}
+}
+
 func TestStore_SnapshotHealthToggleAndReorder(t *testing.T) {
 	ctx := context.Background()
 	db := openSQLite(t)
 	s := newStore(t, db)
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Primary", BaseURL: "https://api.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Primary", BaseURL: "https://api.example.com", APIKey: "k", Models: []string{}, RetiredModels: []string{}, Headers: map[string]string{}, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c2", Scope: api.ScopeSystem, Enabled: false, Name: "Backup", BaseURL: "https://backup.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c2", Scope: api.ScopeSystem, Enabled: false, Name: "Backup", BaseURL: "https://backup.example.com", APIKey: "k", Models: []string{}, RetiredModels: []string{}, Headers: map[string]string{}, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	m1, err := s.SaveChannelModel(ctx, api.ChannelModel{ID: "m1", ChannelID: "c1", ModelKey: "video-1", Capability: "video", Protocol: "acme.video.v1", Enabled: true, CreatedAt: now, UpdatedAt: now})
@@ -326,7 +385,7 @@ func TestStore_ChannelAndModelRevisionProgression(t *testing.T) {
 	// 渠道：创建 revision=1，更新 / 启停 / 改并发各递增一次。
 	created, err := s.CreateChannel(ctx, api.ChannelWrite{
 		ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Primary", BaseURL: "https://api.example.com",
-		APIKey: "sk-live", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now,
+		APIKey: "sk-live", Models: []string{}, RetiredModels: []string{}, Headers: map[string]string{}, CreatedAt: now, UpdatedAt: now,
 	})
 	if err != nil {
 		t.Fatalf("create: %v", err)
@@ -336,7 +395,7 @@ func TestStore_ChannelAndModelRevisionProgression(t *testing.T) {
 	}
 	updated, err := s.UpdateChannel(ctx, api.ChannelWrite{
 		ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Renamed", BaseURL: "https://api.example.com",
-		ModelsJSON: "[]", RetiredModelsJSON: "[]", UpdatedAt: now.Add(time.Hour),
+		Models: []string{}, RetiredModels: []string{}, UpdatedAt: now.Add(time.Hour),
 	})
 	if err != nil || updated.Revision != 2 {
 		t.Fatalf("update = %+v err=%v", updated, err)
@@ -438,7 +497,7 @@ func TestStore_CallLogReadAxis(t *testing.T) {
 	}
 
 	// Default list: newest-first, total counts all rows.
-	items, total, err := s.CallLogs(ctx, api.CallLogFilter{Page: 1, PageSize: 20})
+	items, total, err := s.CallLogs(ctx, api.CallLogQuery{Page: 1, PageSize: 20})
 	if err != nil || total != 3 || len(items) != 3 {
 		t.Fatalf("list = %d items total=%d err=%v", len(items), total, err)
 	}
@@ -447,15 +506,15 @@ func TestStore_CallLogReadAxis(t *testing.T) {
 	}
 
 	// Equality filters narrow the set.
-	items, total, err = s.CallLogs(ctx, api.CallLogFilter{Status: "succeeded", Page: 1, PageSize: 20})
+	items, total, err = s.CallLogs(ctx, api.CallLogQuery{Status: "succeeded", Page: 1, PageSize: 20})
 	if err != nil || total != 2 || len(items) != 2 {
 		t.Fatalf("status filter = %d total=%d err=%v", len(items), total, err)
 	}
-	items, total, err = s.CallLogs(ctx, api.CallLogFilter{Model: "model-a", Page: 1, PageSize: 20})
+	items, total, err = s.CallLogs(ctx, api.CallLogQuery{Model: "model-a", Page: 1, PageSize: 20})
 	if err != nil || total != 2 {
 		t.Fatalf("model filter total=%d err=%v", total, err)
 	}
-	items, total, err = s.CallLogs(ctx, api.CallLogFilter{Keyword: "500", Page: 1, PageSize: 20})
+	items, total, err = s.CallLogs(ctx, api.CallLogQuery{Keyword: "500", Page: 1, PageSize: 20})
 	if err != nil || total != 1 || items[0].ID != "cl2" {
 		t.Fatalf("keyword filter = %+v total=%d err=%v", items, total, err)
 	}
@@ -470,7 +529,7 @@ func TestStore_CallLogReadAxis(t *testing.T) {
 	}
 
 	// Stats aggregate the filtered set.
-	stats, err := s.CallLogStats(ctx, api.CallLogFilter{})
+	stats, err := s.CallLogStats(ctx, api.CallLogQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -480,7 +539,7 @@ func TestStore_CallLogReadAxis(t *testing.T) {
 	if stats.AvgLatencyMS == 0 {
 		t.Fatalf("avg latency not aggregated: %+v", stats)
 	}
-	statsSucceeded, err := s.CallLogStats(ctx, api.CallLogFilter{Status: "succeeded"})
+	statsSucceeded, err := s.CallLogStats(ctx, api.CallLogQuery{Status: "succeeded"})
 	if err != nil || statsSucceeded.Total != 2 || statsSucceeded.Failed != 0 {
 		t.Fatalf("filtered stats = %+v err=%v", statsSucceeded, err)
 	}
@@ -492,8 +551,152 @@ func TestStore_CallLogReadAxis(t *testing.T) {
 		CreatedAt: base.Add(3 * time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	items, total, err = s.CallLogs(ctx, api.CallLogFilter{Keyword: "model_x%", Page: 1, PageSize: 20})
+	items, total, err = s.CallLogs(ctx, api.CallLogQuery{Keyword: "model_x%", Page: 1, PageSize: 20})
 	if err != nil || total != 1 || items[0].ID != "cl4" {
 		t.Fatalf("escaped wildcard keyword = %+v total=%d err=%v", items, total, err)
+	}
+}
+
+func TestStore_CallLogBillingOrderIDPersisted(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, openSQLite(t))
+	base := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	if err := s.InsertCallLog(ctx, api.ApiCallLog{
+		ID: "bo1", ChannelID: "c1", Model: "model-a", Status: "succeeded",
+		BillingOrderID: "order-1", CreatedAt: base,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertCallLog(ctx, api.ApiCallLog{
+		ID: "bo2", ChannelID: "c1", Model: "model-a", Status: "succeeded", CreatedAt: base.Add(time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	detail, err := s.CallLogByID(ctx, "bo1")
+	if err != nil || detail.BillingOrderID != "order-1" {
+		t.Fatalf("detail = %+v err=%v", detail, err)
+	}
+	listed, total, err := s.CallLogs(ctx, api.CallLogQuery{Page: 1, PageSize: 20})
+	if err != nil || total != 2 {
+		t.Fatalf("list total=%d err=%v", total, err)
+	}
+	byID := map[string]string{}
+	for _, entry := range listed {
+		byID[entry.ID] = entry.BillingOrderID
+	}
+	if byID["bo1"] != "order-1" || byID["bo2"] != "" {
+		t.Fatalf("billing order ids = %+v", byID)
+	}
+}
+
+func TestStore_CallLogOperationFilter(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, openSQLite(t))
+	base := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	seed := []api.ApiCallLog{
+		{ID: "op1", ChannelID: "c1", Model: "model-a", Operation: "create", Status: "succeeded", CreatedAt: base},
+		{ID: "op2", ChannelID: "c1", Model: "model-b", Operation: "poll", Status: "failed", CreatedAt: base.Add(time.Hour)},
+		{ID: "op3", ChannelID: "c1", Model: "model-a", Operation: "agent", Status: "succeeded", CreatedAt: base.Add(2 * time.Hour)},
+	}
+	for _, entry := range seed {
+		if err := s.InsertCallLog(ctx, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	items, total, err := s.CallLogs(ctx, api.CallLogQuery{Operation: "create", Page: 1, PageSize: 20})
+	if err != nil || total != 1 || len(items) != 1 || items[0].ID != "op1" {
+		t.Fatalf("operation=create = %+v total=%d err=%v", items, total, err)
+	}
+	items, total, err = s.CallLogs(ctx, api.CallLogQuery{Operation: "poll", Page: 1, PageSize: 20})
+	if err != nil || total != 1 || items[0].ID != "op2" {
+		t.Fatalf("operation=poll = %+v total=%d err=%v", items, total, err)
+	}
+	items, total, err = s.CallLogs(ctx, api.CallLogQuery{Operation: "missing", Page: 1, PageSize: 20})
+	if err != nil || total != 0 {
+		t.Fatalf("operation=missing total=%d err=%v", total, err)
+	}
+
+	stats, err := s.CallLogStats(ctx, api.CallLogQuery{Operation: "agent"})
+	if err != nil || stats.Total != 1 || stats.Succeeded != 1 {
+		t.Fatalf("operation stats = %+v err=%v", stats, err)
+	}
+}
+
+func TestStore_ChannelNamesByIDsBatch(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, openSQLite(t))
+	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Primary", BaseURL: "https://a.example.com", APIKey: "k", Models: []string{}, RetiredModels: []string{}, Headers: map[string]string{}, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c2", Scope: api.ScopeSystem, Enabled: true, Name: "Backup", BaseURL: "https://b.example.com", APIKey: "k", Models: []string{}, RetiredModels: []string{}, Headers: map[string]string{}, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c3", Scope: api.ScopeSystem, Enabled: true, Name: "Deleted", BaseURL: "https://d.example.com", APIKey: "k", Models: []string{}, RetiredModels: []string{}, Headers: map[string]string{}, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteChannel(ctx, "c3", now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	names, err := s.ChannelNamesByIDs(ctx, []string{"c1", "c2", "missing", "c1", "  "})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names["c1"] != "Primary" || names["c2"] != "Backup" {
+		t.Fatalf("names = %+v", names)
+	}
+	if _, ok := names["c3"]; ok {
+		t.Fatalf("soft-deleted channel must be omitted: %+v", names)
+	}
+	if _, ok := names["missing"]; ok {
+		t.Fatalf("unknown channel must be omitted: %+v", names)
+	}
+
+	empty, err := s.ChannelNamesByIDs(ctx, nil)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty ids = %+v err=%v", empty, err)
+	}
+}
+
+// Empty list endpoints must serialize as JSON [] rather than null: the admin
+// adapter maps the response directly and a null array crashes the channel
+// workspace with "Cannot read properties of null (reading 'map')".
+func TestStore_EmptyListsSerializeAsJSONArrays(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, openSQLite(t))
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+
+	lists := []struct {
+		name string
+		load func() (any, error)
+	}{
+		{"channels", func() (any, error) { return s.Channels(ctx, api.ScopeSystem, true) }},
+		{"channel models", func() (any, error) { return s.ChannelModels(ctx, "missing", true) }},
+		{"price tiers", func() (any, error) { return s.PriceTiers(ctx, "missing", true) }},
+		{"model snapshot", func() (any, error) { return s.ChannelModelSnapshot(ctx, true) }},
+		{"channel health", func() (any, error) { return s.ChannelHealth(ctx, now.Add(-24*time.Hour), now.Add(-7*24*time.Hour)) }},
+		{"model health", func() (any, error) { return s.ChannelModelHealth(ctx, now.Add(-24*time.Hour), now.Add(-7*24*time.Hour), "") }},
+		{"call logs", func() (any, error) {
+			logs, _, err := s.CallLogs(ctx, api.CallLogQuery{})
+			return logs, err
+		}},
+	}
+	for _, item := range lists {
+		t.Run(item.name, func(t *testing.T) {
+			value, err := item.load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(raw) != "[]" {
+				t.Fatalf("empty list serialized as %s, want []", raw)
+			}
+		})
 	}
 }

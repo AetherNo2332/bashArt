@@ -111,6 +111,7 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 	projectModule, err := project.New(projectapi.Deps{
 		Store: projectSQL, Assets: &platformProjectAssets{assets: slice1.Assets},
 		References: &platformProjectReferences{assets: slice1.Assets},
+		Canvases:   &platformProjectCanvases{identity: slice1.Identity, canvas: slice1.Canvas},
 		Occupancy:  occupancy,
 		Access:     &platformProjectAccess{identity: slice1.Identity},
 		Audit:      auditSink{recorder: slice1.Audit}, Now: now, NewID: newID,
@@ -270,4 +271,53 @@ func (p *Platform) RunAdditionalWorkers(ctx context.Context, idle time.Duration)
 		}()
 	}
 	wg.Wait()
+}
+
+// WorkerHandle is the process-lifetime handle for the workers started by
+// Platform.StartWorkers. Callers keep it in the assembly root and bound the
+// final wait with Wait; a zero value never completes and only returns when ctx
+// expires.
+type WorkerHandle struct {
+	done chan struct{}
+}
+
+// StartWorkers runs the primary Workbench worker and the additional consumer
+// workers on ctx as one tracked group and returns its lifecycle handle. The
+// group closes its done channel only after both loops have returned, so a
+// bounded Wait in the shutdown path proves workers drained before the deferred
+// DB/Redis closes run.
+func (p *Platform) StartWorkers(ctx context.Context, idle time.Duration) *WorkerHandle {
+	h := &WorkerHandle{done: make(chan struct{})}
+	go func() {
+		defer close(h.done)
+		var wg sync.WaitGroup
+		if p.Workbench != nil && p.Worker != nil {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				p.Worker.Run(ctx, idle)
+			}()
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p.RunAdditionalWorkers(ctx, idle)
+		}()
+		wg.Wait()
+	}()
+	return h
+}
+
+// Wait blocks until every worker started by StartWorkers has returned, or
+// until ctx is done (bounded wait). It returns nil once the group has drained.
+func (h *WorkerHandle) Wait(ctx context.Context) error {
+	if h == nil {
+		return nil
+	}
+	select {
+	case <-h.done:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("assembly: workers did not stop: %w", ctx.Err())
+	}
 }

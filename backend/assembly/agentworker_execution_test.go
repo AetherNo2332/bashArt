@@ -100,7 +100,7 @@ func execTestActivePrincipal(userID string, now time.Time) identityapi.Principal
 func execTestTaskPrincipal(userID string, now time.Time) taskapi.Principal {
 	return taskapi.Principal{
 		UserID: userID, SessionID: "session-" + userID, OwnerKind: "user", Actor: "user",
-		Role: "user", Status: "active", Capabilities: []string{"read", "write"},
+		Role: "user", Status: "active", Capabilities: []identityapi.Capability{"read", "write"},
 		IssuedAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Hour),
 	}
 }
@@ -702,7 +702,7 @@ func execTestExecutionTask(owner string) taskapi.ExecutionTask {
 		TaskID: execTestLeaseID, UserID: owner, OwnerKind: "user",
 		Capability: "agent.run", Operation: "run", TaskType: "agent_run",
 		ConsumerKind: "agent", TargetKind: "agent", TargetID: owner,
-		BusinessRef: execTestRunID, Unbilled: true,
+		BusinessRef: execTestRunID, InputJSON: json.RawMessage(`{"run_id":"run_1","options":{"scope":{"type":"home","id":"self"}}}`), Unbilled: true,
 		TaskEpoch: execTestFence, BindingEpoch: execTestFence, Status: "running",
 	}
 }
@@ -715,8 +715,8 @@ func execTestSnapshot(owner, runID string) taskapi.TaskSnapshot {
 	return taskapi.TaskSnapshot{
 		ID: execTestLeaseID, UserID: owner, Type: "agent_run",
 		ConsumerKind: "agent", TargetKind: "agent", TargetID: owner,
-		BusinessRef: runID,
-		Execution:   taskapi.Execution{Status: "running", Unbilled: true},
+		BusinessRef: runID, Input: json.RawMessage(`{"run_id":"run_1","options":{"scope":{"type":"home","id":"self"}}}`),
+		Execution: taskapi.Execution{Status: "running", Unbilled: true},
 	}
 }
 
@@ -725,6 +725,7 @@ func execTestClaimResponse(owner string, expires time.Time, cancelRequested bool
 		"claim": map[string]any{
 			"task_id": execTestLeaseID, "lease_id": execTestLeaseID, "fence": execTestFence,
 			"run_id": execTestRunID, "owner_user_id": owner,
+			"scope":      map[string]any{"type": "home", "id": "self"},
 			"expires_at": expires.UTC().Format(time.RFC3339Nano), "cancel_requested": cancelRequested,
 		},
 		"retry_after_ms": 0,
@@ -737,6 +738,7 @@ func execSubmitBody() map[string]any {
 	return map[string]any{
 		"owner_user_id":   execTestOwner,
 		"run_id":          execTestRunID,
+		"scope":           map[string]any{"type": "home", "id": "self"},
 		"idempotency_key": "agent.run:" + execTestRunID,
 	}
 }
@@ -748,6 +750,7 @@ func execClaimBody() map[string]any {
 func execRenewBody() map[string]any {
 	return map[string]any{
 		"worker_id": execTestWorkerID, "run_id": execTestRunID,
+		"scope":    map[string]any{"type": "home", "id": "self"},
 		"lease_id": execTestLeaseID, "fence": execTestFence,
 	}
 }
@@ -755,6 +758,7 @@ func execRenewBody() map[string]any {
 func execReleaseBody(status, reason string) map[string]any {
 	return map[string]any{
 		"worker_id": execTestWorkerID, "run_id": execTestRunID,
+		"scope":    map[string]any{"type": "home", "id": "self"},
 		"lease_id": execTestLeaseID, "fence": execTestFence,
 		"status": status, "reason": reason,
 	}
@@ -1162,6 +1166,7 @@ func TestAgentWorkerExecutionSubmit(t *testing.T) {
 		rec := env.post(agentWorkerExecutionPathSubmit, env.signedHeaders(execTestOwner), execSubmitBody())
 		execRequireJSON(t, rec, map[string]any{
 			"task_id": "task-1", "run_id": execTestRunID, "owner_user_id": execTestOwner,
+			"scope": map[string]any{"type": "home", "id": "self"},
 		})
 
 		submits := env.tasks.submits()
@@ -1178,7 +1183,7 @@ func TestAgentWorkerExecutionSubmit(t *testing.T) {
 			BusinessRef:    execTestRunID,
 			IdempotencyKey: "agent.run:" + execTestRunID,
 			OperationID:    "run",
-			Intent:         taskapi.Intent{Capability: "agent.run", Operation: "run"},
+			Intent:         taskapi.Intent{Capability: "agent.run", Operation: "run", Options: map[string]any{"scope": map[string]any{"type": "home", "id": "self"}}},
 		}
 		if !reflect.DeepEqual(submits[0].submission, wantSubmission) {
 			t.Fatalf("submission = %+v, want %+v", submits[0].submission, wantSubmission)
@@ -1705,6 +1710,7 @@ func TestAgentWorkerExecutionRenew(t *testing.T) {
 				execRequireJSON(t, rec, map[string]any{
 					"task_id": execTestLeaseID, "lease_id": execTestLeaseID, "fence": execTestFence,
 					"run_id": execTestRunID, "owner_user_id": execTestOwner,
+					"scope":            map[string]any{"type": "home", "id": "self"},
 					"expires_at":       renewed.ExpiresAt.UTC().Format(time.RFC3339Nano),
 					"cancel_requested": cancel,
 				})
@@ -2060,6 +2066,18 @@ func TestAgentWorkerExecutionRenew(t *testing.T) {
 				}
 				execRequireTaskCalls(t, env, "fence", "snapshot", "renew")
 			})
+		}
+	})
+
+	t.Run("request_scope_must_match_frozen_task_input", func(t *testing.T) {
+		env := newExecTestEnv(t)
+		primeRenew(t, env, false)
+		body := execRenewBody()
+		body["scope"] = map[string]any{"type": "asset", "id": "asset-1"}
+		rec := env.post(agentWorkerExecutionPathRenew, env.serviceHeaders(), body)
+		execRequireError(t, rec, http.StatusForbidden, "forbidden", false)
+		if len(env.tasks.renews()) != 0 {
+			t.Fatal("renewed a lease with a caller-supplied scope that differs from the frozen task scope")
 		}
 	})
 
@@ -2507,7 +2525,7 @@ func TestAgentWorkerExecutionModelStep(t *testing.T) {
 					"call_id": "call_1", "name": "tool.name", "args": map[string]any{"value": "x"},
 				}},
 				Usage: agentWorkerModelUsage{
-					InputTokens: 12, OutputTokens: 5, CachedTokens: 2, CacheWriteTokens: 1,
+					InputTokens: 12, OutputTokens: 5, CachedTokens: int64Ptr(2), CacheWriteTokens: int64Ptr(1),
 				},
 				StopReason: "tool_use", CostMicrocredits: 17,
 			}, nil
@@ -2550,6 +2568,50 @@ func TestAgentWorkerExecutionModelStep(t *testing.T) {
 		}
 	})
 
+	t.Run("usage_cache_field_presence_survives_response_json", func(t *testing.T) {
+		cases := []struct {
+			name      string
+			usage     agentWorkerModelUsage
+			wantUsage map[string]any
+		}{
+			{"both_missing_is_omitted", agentWorkerModelUsage{InputTokens: 12, OutputTokens: 5},
+				map[string]any{"input_tokens": 12, "output_tokens": 5}},
+			{"explicit_zero_cached_tokens", agentWorkerModelUsage{InputTokens: 12, OutputTokens: 5, CachedTokens: int64Ptr(0)},
+				map[string]any{"input_tokens": 12, "output_tokens": 5, "cached_tokens": 0}},
+			{"explicit_zero_cache_write_tokens", agentWorkerModelUsage{InputTokens: 12, OutputTokens: 5, CacheWriteTokens: int64Ptr(0)},
+				map[string]any{"input_tokens": 12, "output_tokens": 5, "cache_write_tokens": 0}},
+			{"both_explicit_zero", agentWorkerModelUsage{InputTokens: 12, OutputTokens: 5, CachedTokens: int64Ptr(0), CacheWriteTokens: int64Ptr(0)},
+				map[string]any{"input_tokens": 12, "output_tokens": 5, "cached_tokens": 0, "cache_write_tokens": 0}},
+			{"positive_cache_tokens", agentWorkerModelUsage{InputTokens: 12, OutputTokens: 5, CachedTokens: int64Ptr(4), CacheWriteTokens: int64Ptr(3)},
+				map[string]any{"input_tokens": 12, "output_tokens": 5, "cached_tokens": 4, "cache_write_tokens": 3}},
+			{"positive_cached_missing_cache_write", agentWorkerModelUsage{InputTokens: 12, OutputTokens: 5, CachedTokens: int64Ptr(4)},
+				map[string]any{"input_tokens": 12, "output_tokens": 5, "cached_tokens": 4}},
+		}
+		for _, tc := range cases {
+			tc := tc
+			t.Run(tc.name, func(t *testing.T) {
+				env := newExecTestEnv(t)
+				primeModelStep(t, env)
+				env.steps.setFn(func(context.Context, agentWorkerModelStepInput) (agentWorkerModelStepOutput, error) {
+					return agentWorkerModelStepOutput{StepID: "ms_1", Text: "ok", Usage: tc.usage}, nil
+				})
+				rec := env.post(agentWorkerExecutionPathModelStep, env.signedHeaders(execTestOwner), execModelStepBody())
+				execRequireJSON(t, rec, map[string]any{
+					"step_id": "ms_1", "status": "completed",
+					"message":           map[string]any{"text": "ok", "tool_calls": []any{}},
+					"usage":             tc.wantUsage,
+					"stop_reason":       "stop",
+					"cost_microcredits": 0,
+				})
+				if len(env.steps.inputs()) != 1 {
+					t.Fatalf("model-step backend calls = %d, want 1", len(env.steps.inputs()))
+				}
+				execRequireTaskOrder(t, env, "fence", "snapshot")
+				execRequireIdentitySuccess(t, env, execTestOwner)
+			})
+		}
+	})
+
 	t.Run("canonical_request_sorts_keys_preserves_explicit_limit_and_forwards_step_index", func(t *testing.T) {
 		env := newExecTestEnv(t)
 		primeModelStep(t, env)
@@ -2567,7 +2629,7 @@ func TestAgentWorkerExecutionModelStep(t *testing.T) {
 		execRequireJSON(t, rec, map[string]any{
 			"step_id": "ms_1", "status": "completed",
 			"message":           map[string]any{"text": "ok", "tool_calls": []any{}},
-			"usage":             map[string]any{"input_tokens": 0, "output_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0},
+			"usage":             map[string]any{"input_tokens": 0, "output_tokens": 0},
 			"stop_reason":       "stop",
 			"cost_microcredits": 0,
 		})
@@ -2616,7 +2678,7 @@ func TestAgentWorkerExecutionModelStep(t *testing.T) {
 				execRequireJSON(t, rec, map[string]any{
 					"step_id": "ms_1", "status": "completed",
 					"message":           map[string]any{"text": "text", "tool_calls": tc.wantToolCalls},
-					"usage":             map[string]any{"input_tokens": 0, "output_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0},
+					"usage":             map[string]any{"input_tokens": 0, "output_tokens": 0},
 					"stop_reason":       tc.wantStop,
 					"cost_microcredits": 0,
 				})

@@ -24,7 +24,9 @@ export type {
   AgentSessionContextDTO,
   AgentSessionContextModelDTO,
   AgentSessionDTO,
+  AgentSessionEventDTO,
   AgentSessionHistoryQuery,
+  AgentSessionMessageCompactionDTO,
   AgentSessionMessageDTO,
   AgentSessionMessagePageDTO,
   AgentSessionMessageToolCallDTO,
@@ -34,5 +36,7 @@ export type {
   AgentSessionTraceRowDTO,
   AgentSessionTraceStatsDTO,
   AgentSessionUsageDTO,
+  AgentSessionUsageBreakdownDTO,
+  AgentSessionUsageBucketDTO,
 } from './contracts'
 export type { AgentManagementPort, AgentPublicModelsPort } from './ports'

@@ -303,13 +303,36 @@ export interface TerminalUsage {
   cacheWriteTokens?: number;
 }
 
+export interface TerminalUsageBucket {
+  steps: number;
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens?: number;
+  cacheWriteTokens?: number;
+  /** Input of steps that reported `cached_tokens`; zero means no valid cache denominator. */
+  cacheCountableInputTokens: number;
+}
+
+export interface TerminalUsageBreakdown {
+  chat: TerminalUsageBucket;
+  compaction: TerminalUsageBucket;
+}
+
 export interface TerminalInput {
+  /** Apply only while the original automatic title is still present. */
+  suggestedTitle?: { title: string; firstText: string };
   status: TerminalRunStatus;
   finalText?: string;
   errorCode?: string;
   errorMessage?: string;
   errorRetryable?: boolean;
   usage?: TerminalUsage;
+  /** Last completed model step's provider usage (not a run sum); drives context occupancy. */
+  lastUsage?: TerminalUsage;
+  /** Last completed conversation (non-compaction) model call's usage. */
+  lastChatUsage?: TerminalUsage;
+  /** Completed model calls and usage split by purpose (chat / compaction). */
+  usageBreakdown?: TerminalUsageBreakdown;
   /** Optional reason recorded for the control-Task release (defaults to errorMessage/status). */
   reason?: string;
 }
@@ -457,6 +480,7 @@ export interface ControlReleasePort {
   release(input: {
     ownerUserId: string;
     runId: string;
+    scope: { type: string; id: string };
     taskId: string;
     leaseId: string;
     workerId: string;

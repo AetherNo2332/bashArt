@@ -2,8 +2,8 @@ import { ArrowUp, FolderOpen, ImagePlus, Plus } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { Dropdown, DropdownItem } from '@/shared/ui/dropdown'
+import { ModelReasoningPicker } from '@/shared/ui/model-reasoning-picker'
 import { InputBezel, PromptInput, PromptInputActions, PromptInputTextarea } from '@/shared/ui/prompt-input'
-import { Select } from '@/shared/ui/select'
 import { SpotlightSurface } from '@/shared/ui/spotlight-surface'
 import type { HomeAgentEntry } from '../../hooks/use-home-agent-entry'
 
@@ -55,7 +55,7 @@ function greetingKeyForNow(now: Date) {
 }
 
 /**
- * 着陆主输入区：极简双层倒角质感框（外层柔和发丝槽 + 内层微高光雾面）。
+ * 首页创作区：问候语和输入框一起留出顶部空间。
  * 视图只收 hooks 投影与入口回调；提交与登录门禁规则不在本文件。
  */
 export function LandingHero({
@@ -72,7 +72,7 @@ export function LandingHero({
   const trimmedName = greetingName?.trim() ?? ''
 
   return (
-    <section className="mx-auto flex w-full max-w-[720px] flex-col items-center px-4 pb-6 pt-12 sm:pt-16">
+    <section className="mx-auto flex w-full max-w-[720px] flex-col items-center px-4 pb-8 sm:pb-10">
       <div className="mb-7 flex w-full flex-col items-center gap-2 text-center sm:mb-8">
         <h1 className="v0-home-greeting w-full break-words text-display font-semibold leading-tight tracking-[-0.025em] text-fg">
           <span>{t(greetingKey, { weekday: t(weekdayKey) })}</span>
@@ -83,7 +83,7 @@ export function LandingHero({
         <p className="text-body text-muted">{t('creation.home.subtitle')}</p>
       </div>
 
-      <SpotlightSurface className="w-full rounded-shell">
+      <SpotlightSurface className="bc-vt-composer w-full rounded-shell">
         <InputBezel>
           <PromptInput
             value={entry.draft}
@@ -132,30 +132,16 @@ export function LandingHero({
                   </DropdownItem>
                 </Dropdown>
 
-                <Select
-                  value={entry.modelId}
-                  options={entry.models.map((model) => ({ value: model.id, label: model.label }))}
-                  disabled={entry.models.length === 0}
-                  placeholder={
-                    entry.models.length === 0
-                      ? t('creation.home.modelUnavailable')
-                      : t('creation.home.modelPlaceholder')
-                  }
-                  onValueChange={entry.setModelId}
-                  aria-label={t('creation.home.model')}
-                  className="h-7! w-auto! min-w-0! max-w-56! gap-1! rounded-full! border-0! bg-transparent! px-2! text-caption! font-medium! shadow-none! hover:bg-control-surface-hover! [&>svg]:size-3.5!"
-                />
-
-                <Select
-                  value={entry.reasoningLevel}
-                  options={entry.reasoningOptions.map((option) => ({
-                    value: option.value,
-                    label: t(option.labelKey),
-                  }))}
-                  disabled={entry.models.length === 0}
-                  onValueChange={entry.setReasoningLevel}
-                  aria-label={t('creation.home.reasoning')}
-                  className="h-7! w-auto! min-w-0! shrink-0! gap-1! whitespace-nowrap rounded-full! border-0! bg-control-surface! px-2.5! text-label! text-muted! shadow-none! hover:bg-control-surface-hover! hover:text-fg! [&>svg]:size-3!"
+                <ModelReasoningPicker
+                  models={entry.models}
+                  modelId={entry.modelId}
+                  reasoningLevel={entry.reasoningLevel}
+                  onModelChange={entry.setModelId}
+                  onReasoningChange={entry.setReasoningLevel}
+                  modelPlaceholder={t('creation.home.modelPlaceholder')}
+                  modelUnavailableLabel={t('creation.home.modelUnavailable')}
+                  modelAriaLabel={t('creation.home.model')}
+                  reasoningAriaLabel={t('creation.home.reasoning')}
                 />
               </div>
 
@@ -166,7 +152,7 @@ export function LandingHero({
                   disabled={!entry.canSend}
                   aria-label={t('creation.home.send')}
                   title={t('creation.home.send')}
-                  className="size-8 shrink-0 rounded-full"
+                  className="size-8! min-h-0 min-w-0 shrink-0 rounded-full p-0 transition-transform duration-[var(--motion-dur-fast)] ease-out active:scale-90"
                   onClick={() => {
                     void entry.submit()
                   }}

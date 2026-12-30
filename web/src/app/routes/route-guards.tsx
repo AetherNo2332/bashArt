@@ -1,12 +1,12 @@
 import { useEffect, type ReactNode } from 'react'
-import { Navigate, useLocation } from 'react-router-dom'
+import { Navigate, useLocation, useMatches } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import type { PublicAuthSettings } from '@/capabilities/identity'
 import type { PublicFeatures } from '@/capabilities/policysettings'
 import { useAuthDialogStore } from '@/app/auth-scene'
 import { useIdentitySession } from '../providers/identity-session'
 import { usePublicFeatureState } from '../providers/public-settings-provider'
-import { isGuestWorkspacePath } from './route-paths'
+import { isGuestWorkspacePath, type RouteHandle } from './route-paths'
 
 /**
  * 公开登录配置快照缓存键：与 profile 查询同属 React Query 单一真源；
@@ -28,8 +28,10 @@ async function defaultPublicSettingsLoader(): Promise<PublicAuthSettings> {
  * while the profile is pending, and never open the login dialog. Every other path is
  * fail-closed: pending renders nothing; no profile either opens the global login dialog
  * (`modal`, the default) or redirects to the standalone `/login` page (`page`), per the
- * server-published `loginMode`. A missing / failed / unavailable settings snapshot falls
- * back to `modal`; no second navigation mechanism or local storage source is introduced.
+ * server-published `loginMode` or the route handle's explicit `requirePageLogin` declaration
+ * (currently `admin/*`). A missing / failed / unavailable settings snapshot falls back to
+ * `modal` unless a matched route declares `requirePageLogin`; no second navigation mechanism
+ * or local storage source is introduced.
  * `RequireFeature` is a fail-closed feature-flag gate mounted only on the opt-in routes;
  * `RequireRole` keeps the admin gate at the route layer.
  */
@@ -48,8 +50,15 @@ export function RequireAuth({ children }: { children: ReactNode }) {
     retry: false,
     staleTime: Infinity,
   })
-  // Fail-closed：仅明确 `page` 跳独立登录页；默认 / 失败 / 不可用 / 配置缺失一律 modal。
-  const loginMode = settingsQuery.data?.loginMode === 'page' ? 'page' : 'modal'
+  // 路由表 handle 是「哪些页面强制独立登录页」的唯一声明，由 useMatches 从当前匹配链派生；
+  // 命中即无视站点 loginMode 跳 /login?next=<当前路径+查询>；其余路径仍按服务端配置，
+  // 缺省 / 失败 / 不可用 fail-closed 回落 modal。
+  const requirePageLogin = useMatches().some(
+    (match) => (match.handle as RouteHandle | undefined)?.requirePageLogin === true,
+  )
+  const loginMode =
+    requirePageLogin || settingsQuery.data?.loginMode === 'page' ? 'page' : 'modal'
+
   const dismissed =
     !guest && !isLoading && !isAuthenticated && loginMode === 'modal' && dismissedNext === next
 

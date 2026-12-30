@@ -1,11 +1,15 @@
 import type {
   AdminModelDTO,
+  AdminLogicalModelDetailDTO,
   LogicalModelDTO,
   LogicalModelDetailDTO,
   LogicalModelPriceSKUDTO,
   LogicalModelRevisionDTO,
   LogicalModelRouteDTO,
   LogicalModelWriteInput,
+  FrontendModelSummaryDTO,
+  LogicalModelSimulationIntentDTO,
+  LogicalModelSimulationResultDTO,
   ModelDefaultSettingView,
   ModelDefaultView,
   LogicalPriceSKUWriteInput,
@@ -52,10 +56,19 @@ export interface LogicalModelAdminWritePort {
   deletePriceSKU(id: string, signal?: AbortSignal): Promise<void>
 }
 
-/** 逻辑模型后台详情读轴：一次取回模型 + 可选 active revision + 路由 + 价格 SKU。 */
+/** 线路匹配模拟读轴：只读诊断，不派发生成请求。 */
+export interface LogicalModelSimulationPort {
+  simulateModel(
+    modelId: string,
+    intent: LogicalModelSimulationIntentDTO,
+    signal?: AbortSignal,
+  ): Promise<LogicalModelSimulationResultDTO>
+}
+
+/** 逻辑模型后台详情读轴：一次取回模型 + 可选 active revision + 路由 + 价格 SKU + 可用性投影。 */
 export interface LogicalModelAdminDetailPort {
   /** 按 id 读取后台详情；routes / price_skus 缺字段或 null 归一化为 `[]`。 */
-  getAdminModelDetail(id: string, signal?: AbortSignal): Promise<LogicalModelDetailDTO>
+  getAdminModelDetail(id: string, signal?: AbortSignal): Promise<AdminLogicalModelDetailDTO>
 }
 
 /**
@@ -65,8 +78,8 @@ export interface LogicalModelAdminDetailPort {
  * 供 workbench / creation 等消费方读取真实模型候选；不承载后台写路径。
  */
 export interface LogicalModelCatalogPort {
-  /** 列出公共模型目录；后端仅排除归档行，`enabled` / `capability` 由消费方按需过滤。 */
-  listCatalog(signal?: AbortSignal): Promise<LogicalModelDTO[]>
+  /** 列出公共模型目录摘要；合格集隐含启用，消费方按 `capability` 过滤，不再读启停态。 */
+  listCatalog(signal?: AbortSignal): Promise<FrontendModelSummaryDTO[]>
   /**
    * 按 code 读取公共模型详情（含 active revision 与 routes，若可读）。
    * 失败抛分类化 `LogicalModelError`，不返回 null / 假详情。

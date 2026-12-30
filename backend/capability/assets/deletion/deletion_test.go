@@ -34,6 +34,10 @@ type fakeRows struct {
 	reclaimCutoff     time.Time
 	reclaimLimit      int
 	reclaimErr        error
+	// unreferencedCandidates is the explicit candidate list the unreferenced-upload
+	// sweep sees; a test states the list it wants instead of re-implementing the
+	// cutoff/reference filter the store owns.
+	unreferencedCandidates []api.Resource
 }
 
 func (f *fakeRows) Resource(_ context.Context, userID, resourceID string) (api.Resource, error) {
@@ -120,6 +124,17 @@ func (f *fakeRows) ListReclaimCandidates(_ context.Context, cutoff time.Time, li
 		return f.reclaimCandidates, nil
 	}
 	return f.reclaimCandidates[:limit], nil
+}
+
+// ListUnreferencedCandidates returns the explicit unreferenced-upload candidate
+// list the test stated; the cutoff/reference filter is the store's concern.
+func (f *fakeRows) ListUnreferencedCandidates(_ context.Context, _ time.Time, limit int) ([]api.Resource, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if limit <= 0 || len(f.unreferencedCandidates) <= limit {
+		return f.unreferencedCandidates, nil
+	}
+	return f.unreferencedCandidates[:limit], nil
 }
 
 // ReclaimUsed is the injected storagequota reclaim port: it records the bytes

@@ -268,6 +268,25 @@ describe('capabilities/task adapter：真实路由', () => {
     expect(calls[0]?.init.signal).toBe(signal)
   })
 
+  test('rescueMedia 只 POST /tasks/{id}/recover-media 且无 body，原样返回重存回执（不是重排队回执）', async () => {
+    const signal = new AbortController().signal
+    const rescueResult = {
+      task_id: 'task-1',
+      status: 'recovered' as const,
+      replayed: false,
+      resource: { id: 'res-1', kind: 'image', role: 'output', name: 'out.png' },
+    }
+    const { fetchImpl, calls } = makeFetch(() => jsonResponse(rescueResult))
+    const adapter = createTaskAdapter({ baseUrl: '/api', fetchImpl })
+    const result = await adapter.rescueMedia('task-1', signal)
+    expect(result).toEqual(rescueResult)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.url).toBe('/api/tasks/task-1/recover-media')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.body).toBeUndefined()
+    expect(calls[0]?.init.signal).toBe(signal)
+  })
+
   test('空任务 id 不发请求并分类为 invalid', async () => {
     const { fetchImpl, calls } = makeFetch(() => jsonResponse(sampleSnapshot))
     const adapter = createTaskAdapter({ baseUrl: '/api', fetchImpl })
@@ -277,6 +296,7 @@ describe('capabilities/task adapter：真实路由', () => {
       () => adapter.queryProvider(''),
       () => adapter.cancel(''),
       () => adapter.retry(' '),
+      () => adapter.rescueMedia(' '),
     ]) {
       await expect(call()).rejects.toMatchObject({
         kind: 'invalid',
@@ -334,6 +354,10 @@ describe('capabilities/task adapter：错误分类', () => {
     [409, 'task.charge_limit_exceeded', 'conflict'],
     [409, 'task.retry_cap_unavailable', 'conflict'],
     [409, 'task.media_recovery_refunded', 'conflict'],
+    [409, 'task.recovery_state_conflict', 'conflict'],
+    [409, 'task.recovery_idempotency_conflict', 'conflict'],
+    [403, 'task.insufficient_credits', 'forbidden'],
+    [503, 'task.recovery_unavailable', 'unavailable'],
     [400, 'task.invalid', 'invalid'],
     [400, 'task.page', 'invalid'],
     [400, 'task.page_size', 'invalid'],

@@ -32,6 +32,14 @@ func (d failingCountDirectory) UserCount(context.Context) (int, error) {
 	return 0, errors.New("directory read failed")
 }
 
+func (d failingCountDirectory) CountActiveAdminsExcluding(_ context.Context, excludeID string) (int, error) {
+	return d.inner.CountActiveAdminsExcluding(context.Background(), excludeID)
+}
+
+func (d failingCountDirectory) CountUsersByGroupCode(_ context.Context, code string) (int, error) {
+	return d.inner.CountUsersByGroupCode(context.Background(), code)
+}
+
 func newSettingsModule(t *testing.T, mutate func(*contracttest.Deps)) (*Module, *memoryBackend) {
 	t.Helper()
 	backend := newBackend()
@@ -134,7 +142,7 @@ func TestPublicSettings_DerivesFederatedChoicesFromProviders(t *testing.T) {
 	linuxdo.Name = "linuxdo"
 
 	module, _ := newSettingsModule(t, func(deps *contracttest.Deps) {
-		deps.Providers = []api.Provider{oidc, linuxdo}
+		deps.Providers = []api.OAuthProvider{oidc, linuxdo}
 		deps.Policy = staticPolicy{policy: api.RegistrationPolicy{LinuxDOEnabled: true}}
 	})
 	settings, err := module.PublicSettings(context.Background())
@@ -153,7 +161,7 @@ func TestPublicSettings_DerivesFederatedChoicesFromProviders(t *testing.T) {
 
 	// An OIDC-only table with a zero policy must not advertise Linux.do.
 	oidcOnly, _ := newSettingsModule(t, func(deps *contracttest.Deps) {
-		deps.Providers = []api.Provider{oidc}
+		deps.Providers = []api.OAuthProvider{oidc}
 	})
 	oidcSettings, err := oidcOnly.PublicSettings(context.Background())
 	if err != nil {

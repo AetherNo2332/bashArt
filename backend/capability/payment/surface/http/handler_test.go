@@ -14,14 +14,12 @@ import (
 )
 
 // fakePay is the narrow Pay seam the handler projects onto HTTP. It records
-// the callback it received and returns the scripted order/report/CSV.
+// the callback it received and returns the scripted order/report.
 type fakePay struct {
 	order     api.PaymentOrder
 	report    api.ReconcileReport
-	csv       []byte
 	notify    api.Notification
 	notifyErr error
-	exportErr error
 }
 
 func (f *fakePay) CreateOrder(_ context.Context, _, _, _ string) (api.PaymentOrder, error) {
@@ -37,18 +35,14 @@ func (f *fakePay) Reconcile(_ context.Context, _ string) (api.ReconcileReport, e
 	return f.report, nil
 }
 
-func (f *fakePay) ExportCSV(_ context.Context, _ string) ([]byte, error) {
-	return f.csv, f.exportErr
-}
-
-// fakeAdmin is the narrow AdminRead seam the admin list routes project onto.
+// fakeAdmin is the narrow PaymentAdminRead seam the admin list routes project onto.
 type fakeAdmin struct {
-	orderPage   api.OrderPage
+	orderPage   api.PaymentOrderPage
 	reconPage   api.ReconciliationPage
 	itemPage    api.ReconciliationItemPage
 	productPage api.ProductPage
 
-	orderQuery   api.OrderQuery
+	orderQuery   api.PaymentOrderQuery
 	reconQuery   api.ReconciliationQuery
 	itemQuery    api.ReconciliationItemQuery
 	productQuery api.ProductQuery
@@ -60,7 +54,7 @@ type fakeAdmin struct {
 	err          error
 }
 
-func (f *fakeAdmin) ListOrders(_ context.Context, query api.OrderQuery) (api.OrderPage, error) {
+func (f *fakeAdmin) ListOrders(_ context.Context, query api.PaymentOrderQuery) (api.PaymentOrderPage, error) {
 	f.orderCalls++
 	f.orderQuery = query
 	return f.orderPage, f.err
@@ -88,19 +82,22 @@ func (f *fakeAdmin) ListProducts(_ context.Context, query api.ProductQuery) (api
 // It records the actor it was handed so a test can prove the actor comes from
 // the session and never from the request.
 type fakeAdminWrite struct {
-	report   api.ReconcileReport
-	order    api.PaymentOrder
-	err      error
-	reconDay string
-	actor    string
-	orderID  string
-	calls    int
+	report        api.ReconcileReport
+	order         api.PaymentOrder
+	err           error
+	reconDay      string
+	reconProvider string
+	actor         string
+	orderID       string
+	refundReq     api.RefundOrderRequest
+	calls         int
 }
 
-func (f *fakeAdminWrite) RunReconciliation(_ context.Context, actorUserID, day string) (api.ReconcileReport, error) {
+func (f *fakeAdminWrite) RunReconciliation(_ context.Context, actorUserID, day, provider string) (api.ReconcileReport, error) {
 	f.calls++
 	f.actor = actorUserID
 	f.reconDay = day
+	f.reconProvider = provider
 	return f.report, f.err
 }
 
@@ -118,17 +115,25 @@ func (f *fakeAdminWrite) CloseOrder(_ context.Context, actorUserID, orderID stri
 	return f.order, f.err
 }
 
+func (f *fakeAdminWrite) RefundOrder(_ context.Context, actorUserID, orderID string, req api.RefundOrderRequest) (api.PaymentOrder, error) {
+	f.calls++
+	f.actor = actorUserID
+	f.orderID = orderID
+	f.refundReq = req
+	return f.order, f.err
+}
+
 // fakeAdminExport is the zero-IO export axis stub for the handler tests.
 type fakeAdminExport struct {
 	err   error
 	body  []byte
-	order api.OrderQuery
+	order api.PaymentOrderQuery
 	recon api.ReconciliationQuery
 	item  api.ReconciliationItemQuery
 	calls int
 }
 
-func (f *fakeAdminExport) ExportOrdersCSV(_ context.Context, query api.OrderQuery) ([]byte, error) {
+func (f *fakeAdminExport) ExportOrdersCSV(_ context.Context, query api.PaymentOrderQuery) ([]byte, error) {
 	f.calls++
 	f.order = query
 	return f.body, f.err
@@ -146,17 +151,17 @@ func (f *fakeAdminExport) ExportReconciliationItemsCSV(_ context.Context, query 
 	return f.body, f.err
 }
 
-func newHandler(t *testing.T, pay api.Pay, admin api.AdminRead, adminActor func(*http.Request) (string, error)) *Handler {
+func newHandler(t *testing.T, pay api.Pay, admin api.PaymentAdminRead, adminActor func(*http.Request) (string, error)) *Handler {
 	t.Helper()
 	return newHandlerWithWrite(t, pay, admin, &fakeAdminWrite{}, adminActor)
 }
 
-func newHandlerWithWrite(t *testing.T, pay api.Pay, admin api.AdminRead, write api.AdminWrite, adminActor func(*http.Request) (string, error)) *Handler {
+func newHandlerWithWrite(t *testing.T, pay api.Pay, admin api.PaymentAdminRead, write api.AdminWrite, adminActor func(*http.Request) (string, error)) *Handler {
 	t.Helper()
 	return newHandlerWithPorts(t, pay, admin, write, &fakeAdminExport{}, adminActor)
 }
 
-func newHandlerWithPorts(t *testing.T, pay api.Pay, admin api.AdminRead, write api.AdminWrite, export api.AdminExport, adminActor func(*http.Request) (string, error)) *Handler {
+func newHandlerWithPorts(t *testing.T, pay api.Pay, admin api.PaymentAdminRead, write api.AdminWrite, export api.AdminExport, adminActor func(*http.Request) (string, error)) *Handler {
 	t.Helper()
 	handler, err := New(Deps{
 		Pay:         pay,
@@ -180,7 +185,7 @@ func serve(handler *Handler, req *http.Request) *httptest.ResponseRecorder {
 	return rec
 }
 
-func TestNew_RequiresAdminRead(t *testing.T) {
+func TestNew_RequiresPaymentAdminRead(t *testing.T) {
 	if _, err := New(Deps{Pay: &fakePay{}, AdminActor: adminAllowed}); err == nil {
 		t.Fatal("New accepted a nil Admin port")
 	}
@@ -207,7 +212,7 @@ func TestHTTP_NotifyAcceptsTheRawCallback(t *testing.T) {
 	if pay.notify.ProviderOrderID != "prov-1" || pay.notify.EventID != "evt-1" || pay.notify.Signature != "sig-1" {
 		t.Fatalf("notify = %+v", pay.notify)
 	}
-	if !strings.Contains(rec.Body.String(), `"ID":"order-1"`) {
+	if !strings.Contains(rec.Body.String(), `"id":"order-1"`) {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
 }
@@ -253,44 +258,8 @@ func TestHTTP_NotifyMapsClassifiedErrors(t *testing.T) {
 	}
 }
 
-func TestHTTP_ExportRequiresAdminAndStreamsCSV(t *testing.T) {
-	pay := &fakePay{csv: []byte("day,kind,payment_order_id,detail\n2026-12-17,matched,order-1,100 cents\n")}
-	anonymous := newHandler(t, pay, &fakeAdmin{}, func(*http.Request) (string, error) { return "", errors.New("forbidden") })
-	if rec := serve(anonymous, httptest.NewRequest(http.MethodGet, "/payment/admin/reconciliations/export?day=2026-12-17", nil)); rec.Code != http.StatusForbidden {
-		t.Fatalf("anonymous status = %d, want 403", rec.Code)
-	}
-
-	admin := newHandler(t, pay, &fakeAdmin{}, adminAllowed)
-	if rec := serve(admin, httptest.NewRequest(http.MethodPost, "/payment/admin/reconciliations/export?day=2026-12-17", nil)); rec.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("POST status = %d, want 405", rec.Code)
-	}
-	if rec := serve(admin, httptest.NewRequest(http.MethodGet, "/payment/admin/reconciliations/export", nil)); rec.Code != http.StatusBadRequest {
-		t.Fatalf("missing day status = %d, want 400", rec.Code)
-	}
-
-	rec := serve(admin, httptest.NewRequest(http.MethodGet, "/payment/admin/reconciliations/export?day=2026-12-17", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("admin status = %d, body=%s", rec.Code, rec.Body.String())
-	}
-	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/csv") {
-		t.Fatalf("content type = %q", ct)
-	}
-	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
-		t.Fatalf("Cache-Control = %q, want no-store", got)
-	}
-	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
-		t.Fatalf("X-Content-Type-Options = %q, want nosniff", got)
-	}
-	if got := rec.Header().Get("Content-Disposition"); got != `attachment; filename="reconciliation-2026-12-17.csv"` {
-		t.Fatalf("Content-Disposition = %q", got)
-	}
-	if !strings.Contains(rec.Body.String(), "matched,order-1") {
-		t.Fatalf("body = %s", rec.Body.String())
-	}
-}
-
 func TestHTTP_AdminOrdersListPassesFiltersAndPaging(t *testing.T) {
-	admin := &fakeAdmin{orderPage: api.OrderPage{
+	admin := &fakeAdmin{orderPage: api.PaymentOrderPage{
 		Orders:   []api.PaymentOrder{{ID: "order-1", Status: "paid"}},
 		Total:    1,
 		Page:     2,
@@ -320,7 +289,7 @@ func TestHTTP_AdminOrdersListPassesFiltersAndPaging(t *testing.T) {
 		got.From != "2026-12-01" || got.To != "2026-12-18" || got.Page != 2 || got.PageSize != 10 {
 		t.Fatalf("order query = %+v", got)
 	}
-	if !strings.Contains(rec.Body.String(), `"Total":1`) || !strings.Contains(rec.Body.String(), `"ID":"order-1"`) {
+	if !strings.Contains(rec.Body.String(), `"total":1`) || !strings.Contains(rec.Body.String(), `"id":"order-1"`) {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
 
@@ -351,7 +320,7 @@ func TestHTTP_AdminReconciliationsListAndItems(t *testing.T) {
 		gotRecon.Page != 1 || gotRecon.PageSize != 5 {
 		t.Fatalf("reconciliation query = %+v", gotRecon)
 	}
-	if !strings.Contains(rec.Body.String(), `"ID":"run-1"`) || !strings.Contains(rec.Body.String(), `"Total":1`) {
+	if !strings.Contains(rec.Body.String(), `"id":"run-1"`) || !strings.Contains(rec.Body.String(), `"total":1`) {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
 
@@ -364,7 +333,7 @@ func TestHTTP_AdminReconciliationsListAndItems(t *testing.T) {
 	if gotItem.RunID != "run-1" || gotItem.Result != "matched" || gotItem.Page != 1 || gotItem.PageSize != 5 {
 		t.Fatalf("item query = %+v", gotItem)
 	}
-	if !strings.Contains(rec.Body.String(), `"ID":"item-1"`) {
+	if !strings.Contains(rec.Body.String(), `"id":"item-1"`) {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
 
@@ -437,16 +406,17 @@ func TestHTTP_AdminReconciliationWriteRequiresAdminAndValidatesBody(t *testing.T
 
 	// The actor in the body is not a field: only the session actor is passed on.
 	req := httptest.NewRequest(http.MethodPost, "/payment/admin/reconciliations",
-		strings.NewReader(`{"day":" 2026-12-17 "}`))
+		strings.NewReader(`{"day":" 2026-12-17 ","provider":" testpay "}`))
 	req.Header.Set("X-Admin-Actor", "attacker")
 	rec := serve(handler, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
 	}
-	if write.actor != "admin-1" || write.reconDay != "2026-12-17" {
-		t.Fatalf("write got actor=%q day=%q, want admin-1 / 2026-12-17", write.actor, write.reconDay)
+	if write.actor != "admin-1" || write.reconDay != "2026-12-17" || write.reconProvider != "testpay" {
+		t.Fatalf("write got actor=%q day=%q provider=%q, want admin-1 / 2026-12-17 / testpay",
+			write.actor, write.reconDay, write.reconProvider)
 	}
-	if !strings.Contains(rec.Body.String(), `"RunID":"run-1"`) {
+	if !strings.Contains(rec.Body.String(), `"run_id":"run-1"`) {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
 
@@ -454,7 +424,7 @@ func TestHTTP_AdminReconciliationWriteRequiresAdminAndValidatesBody(t *testing.T
 	admin := &fakeAdmin{reconPage: api.ReconciliationPage{Runs: []api.ReconciliationRun{{ID: "run-9"}}, Total: 1}}
 	listing := newHandlerWithWrite(t, &fakePay{}, admin, write, adminAllowed)
 	rec = serve(listing, httptest.NewRequest(http.MethodGet, "/payment/admin/reconciliations", nil))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ID":"run-9"`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"id":"run-9"`) {
 		t.Fatalf("list status = %d, body=%s", rec.Code, rec.Body.String())
 	}
 	if write.calls != 1 {
@@ -483,7 +453,7 @@ func TestHTTP_AdminOrderActionsMapErrors(t *testing.T) {
 			t.Fatalf("%s GET status = %d, want 405", path, rec.Code)
 		}
 		rec := serve(handler, httptest.NewRequest(http.MethodPost, path, nil))
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ID":"order-1"`) {
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"id":"order-1"`) {
 			t.Fatalf("%s status = %d, body=%s", path, rec.Code, rec.Body.String())
 		}
 		if write.actor != "admin-1" || write.orderID != "order-1" {
@@ -510,6 +480,51 @@ func TestHTTP_AdminOrderActionsMapErrors(t *testing.T) {
 				t.Fatalf("status = %d, want %d (body=%s)", rec.Code, tc.wantStatus, rec.Body.String())
 			}
 		})
+	}
+}
+
+// TestHTTP_AdminOrderRefundRoute proves the refund action is admin-only,
+// POST-only, decodes the optional reason body, and passes the session actor and
+// path order id to the write port without trusting any body field.
+func TestHTTP_AdminOrderRefundRoute(t *testing.T) {
+	write := &fakeAdminWrite{order: api.PaymentOrder{ID: "order-1", Status: "refunded"}}
+	anonymous := newHandlerWithWrite(t, &fakePay{}, &fakeAdmin{}, write,
+		func(*http.Request) (string, error) { return "", errors.New("forbidden") })
+	if rec := serve(anonymous, httptest.NewRequest(http.MethodPost, "/payment/admin/orders/order-1/refund", nil)); rec.Code != http.StatusForbidden {
+		t.Fatalf("anonymous status = %d, want 403", rec.Code)
+	}
+	if write.calls != 0 {
+		t.Fatalf("anonymous request reached the write port (%d calls)", write.calls)
+	}
+
+	handler := newHandlerWithWrite(t, &fakePay{}, &fakeAdmin{}, write, adminAllowed)
+	if rec := serve(handler, httptest.NewRequest(http.MethodGet, "/payment/admin/orders/order-1/refund", nil)); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET status = %d, want 405", rec.Code)
+	}
+
+	// An empty body is acceptable: the reason is optional.
+	rec := serve(handler, httptest.NewRequest(http.MethodPost, "/payment/admin/orders/order-1/refund", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"id":"order-1"`) {
+		t.Fatalf("empty body status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	if write.actor != "admin-1" || write.orderID != "order-1" || write.refundReq.Reason != "" {
+		t.Fatalf("write got actor=%q order=%q req=%+v", write.actor, write.orderID, write.refundReq)
+	}
+
+	// A reason body is forwarded; an unknown field or trailing value is refused.
+	rec = serve(handler, httptest.NewRequest(http.MethodPost, "/payment/admin/orders/order-1/refund",
+		strings.NewReader(`{"reason":"operator reversal"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reason body status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	if write.refundReq.Reason != "operator reversal" {
+		t.Fatalf("refund reason = %q, want %q", write.refundReq.Reason, "operator reversal")
+	}
+	for _, body := range []string{`{"reason":"x","actor":"admin-2"}`, `{"reason":"x"}{"reason":"y"}`} {
+		rec := serve(handler, httptest.NewRequest(http.MethodPost, "/payment/admin/orders/order-1/refund", strings.NewReader(body)))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("body %q status = %d, want 400", body, rec.Code)
+		}
 	}
 }
 
@@ -588,10 +603,10 @@ func TestHTTP_AdminExportsRequireAdminAndStreamCSVHeaders(t *testing.T) {
 		t.Fatalf("item export query = %+v", gotItem)
 	}
 
-	// The stored-run export path and the legacy day export path stay distinct.
-	rec = serve(handler, httptest.NewRequest(http.MethodGet, "/payment/admin/reconciliations/export?day=2026-12-17", nil))
-	if rec.Code != http.StatusOK || export.recon.Status != "done" {
-		t.Fatalf("legacy day export status = %d query=%+v", rec.Code, export.recon)
+	// The removed legacy day-recompute export route is no longer mounted: it is
+	// 404, not a stored-run export.
+	if rec := serve(handler, httptest.NewRequest(http.MethodGet, "/payment/admin/reconciliations/export?day=2026-12-17", nil)); rec.Code != http.StatusNotFound {
+		t.Fatalf("legacy day export status = %d, want 404", rec.Code)
 	}
 }
 
@@ -692,7 +707,7 @@ func (f *fakeProductWrite) ActivateProduct(_ context.Context, actorUserID, id st
 
 // newProductHandler builds a handler whose product read comes from admin and
 // whose product write comes from write.
-func newProductHandler(t *testing.T, admin api.AdminRead, write api.AdminProductWrite) *Handler {
+func newProductHandler(t *testing.T, admin api.PaymentAdminRead, write api.AdminProductWrite) *Handler {
 	t.Helper()
 	handler, err := New(Deps{
 		Pay:               &fakePay{},
@@ -756,7 +771,7 @@ func TestHTTP_AdminProductsListEmptyIsAnArray(t *testing.T) {
 		t.Fatalf("status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, `"Products":[]`) || !strings.Contains(body, `"Total":0`) {
+	if !strings.Contains(body, `"products":[]`) || !strings.Contains(body, `"total":0`) {
 		t.Fatalf("empty body = %s", body)
 	}
 	if admin.productQuery.Page != 0 || admin.productQuery.PageSize != 0 || admin.productQuery.Active != nil {
@@ -772,7 +787,7 @@ func TestHTTP_AdminProductsListMatchesTheWriteDTO(t *testing.T) {
 	handler := newProductHandler(t, admin, write)
 
 	created := serve(handler, httptest.NewRequest(http.MethodPost, "/payment/admin/products",
-		strings.NewReader(`{"Name":"credits 100","Kind":"credits","PriceCents":100,"Currency":"CNY","Stock":5,"Active":true}`)))
+		strings.NewReader(`{"name":"credits 100","kind":"credits","price_cents":100,"currency":"CNY","stock":5,"active":true}`)))
 	if created.Code != http.StatusOK {
 		t.Fatalf("create status = %d, want 200 (body=%s)", created.Code, created.Body.String())
 	}
@@ -874,3 +889,146 @@ func TestHTTP_AdminProductsListMapsStoreErrors(t *testing.T) {
 	}
 }
 
+// fakeChannelRead is the narrow AdminChannelRead seam the channel list routes
+// project onto. Its catalogue and config slices are left nil unless a test
+// fills them; the surface must still serialize them as arrays.
+type fakeChannelRead struct {
+	catalog []api.ChannelCatalogView
+	configs []api.ChannelConfigView
+	err     error
+}
+
+func (f *fakeChannelRead) ListChannelCatalog(_ context.Context) ([]api.ChannelCatalogView, error) {
+	return f.catalog, f.err
+}
+
+func (f *fakeChannelRead) ListChannelConfigs(_ context.Context) ([]api.ChannelConfigView, error) {
+	return f.configs, f.err
+}
+
+func (f *fakeChannelRead) GetChannelConfig(_ context.Context, _ string) (api.ChannelConfigView, error) {
+	return api.ChannelConfigView{}, f.err
+}
+
+func (f *fakeChannelRead) GetPaymentSettings(_ context.Context) (api.PaymentSettings, error) {
+	return api.PaymentSettings{}, f.err
+}
+
+func newChannelHandler(t *testing.T, read api.AdminChannelRead) *Handler {
+	t.Helper()
+	handler, err := New(Deps{
+		Pay:               &fakePay{},
+		Admin:             &fakeAdmin{},
+		AdminWrite:        &fakeAdminWrite{},
+		AdminExport:       &fakeAdminExport{},
+		AdminChannelRead:  read,
+		AdminProductWrite: &fakeProductWrite{},
+		UserID:            func(*http.Request) (string, bool) { return "u1", true },
+		AdminActor:        adminAllowed,
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	return handler
+}
+
+// assertWireListIsArray pins the boundary invariant: the named list field
+// decodes to an array (possibly empty) and the raw body never renders it as
+// null.
+func assertWireListIsArray(t *testing.T, body, field string) {
+	t.Helper()
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(body), &decoded); err != nil {
+		t.Fatalf("decode body %q: %v", body, err)
+	}
+	value, ok := decoded[field]
+	if !ok {
+		t.Fatalf("body missing %q: %s", field, body)
+	}
+	if _, ok := value.([]any); !ok {
+		t.Fatalf("%s = %#v, want an array", field, value)
+	}
+	if strings.Contains(body, `"`+field+`":null`) {
+		t.Fatalf("%s serialized as null: %s", field, body)
+	}
+}
+
+// TestHTTP_ListResponsesMarshalEmptySlicesAsArrays pins the surface-boundary
+// invariant: every wire list is modeled as T[], never T[] | null. A port
+// returning a nil slice (zero-value page, empty catalogue, empty report items)
+// reaches the HTTP body as []; this normalization lives at the surface only, the
+// capability and contracttest Memory keep their own nil-slice convention.
+func TestHTTP_ListResponsesMarshalEmptySlicesAsArrays(t *testing.T) {
+	t.Run("orders", func(t *testing.T) {
+		admin := &fakeAdmin{}
+		handler := newHandler(t, &fakePay{}, admin, adminAllowed)
+		rec := serve(handler, httptest.NewRequest(http.MethodGet, "/payment/admin/orders", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+		}
+		assertWireListIsArray(t, rec.Body.String(), "orders")
+	})
+
+	t.Run("reconciliation runs", func(t *testing.T) {
+		admin := &fakeAdmin{}
+		handler := newHandler(t, &fakePay{}, admin, adminAllowed)
+		rec := serve(handler, httptest.NewRequest(http.MethodGet, "/payment/admin/reconciliations", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+		}
+		assertWireListIsArray(t, rec.Body.String(), "runs")
+	})
+
+	t.Run("reconciliation items", func(t *testing.T) {
+		admin := &fakeAdmin{}
+		handler := newHandler(t, &fakePay{}, admin, adminAllowed)
+		rec := serve(handler, httptest.NewRequest(http.MethodGet, "/payment/admin/reconciliations/run-1/items", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+		}
+		assertWireListIsArray(t, rec.Body.String(), "items")
+	})
+
+	t.Run("products", func(t *testing.T) {
+		admin := &fakeAdmin{}
+		handler := newProductHandler(t, admin, &fakeProductWrite{})
+		rec := serve(handler, httptest.NewRequest(http.MethodGet, "/payment/admin/products", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+		}
+		assertWireListIsArray(t, rec.Body.String(), "products")
+	})
+
+	t.Run("reconciliation report items", func(t *testing.T) {
+		write := &fakeAdminWrite{}
+		handler := newHandlerWithWrite(t, &fakePay{}, &fakeAdmin{}, write, adminAllowed)
+		rec := serve(handler, httptest.NewRequest(http.MethodPost,
+			"/payment/admin/reconciliations", strings.NewReader(`{"day":"2026-12-17"}`)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+		}
+		assertWireListIsArray(t, rec.Body.String(), "items")
+	})
+
+	t.Run("channel catalogue", func(t *testing.T) {
+		handler := newChannelHandler(t, &fakeChannelRead{})
+		rec := serve(handler, httptest.NewRequest(http.MethodGet, "/payment/admin/channels/catalog", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+		}
+		if strings.TrimSpace(rec.Body.String()) != "[]" {
+			t.Fatalf("catalogue = %s, want []", rec.Body.String())
+		}
+	})
+
+	t.Run("channel configs", func(t *testing.T) {
+		handler := newChannelHandler(t, &fakeChannelRead{})
+		rec := serve(handler, httptest.NewRequest(http.MethodGet, "/payment/admin/channels", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+		}
+		if strings.TrimSpace(rec.Body.String()) != "[]" {
+			t.Fatalf("configs = %s, want []", rec.Body.String())
+		}
+	})
+}

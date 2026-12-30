@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -23,7 +22,7 @@ import (
 	channeladminapi "bashart/backend/capability/channeladmin/api"
 	channeladmincontract "bashart/backend/capability/channeladmin/api/contracttest"
 	channeladminstore "bashart/backend/capability/channeladmin/store"
-	"bashart/backend/foundation/sqldb"
+	"bashart/backend/foundation/tx"
 	"bashart/backend/capability/generation"
 	generationapi "bashart/backend/capability/generation/api"
 	generationcontract "bashart/backend/capability/generation/api/contracttest"
@@ -38,6 +37,7 @@ import (
 	providerapi "bashart/backend/capability/provider/api"
 	providercontract "bashart/backend/capability/provider/api/contracttest"
 	"bashart/backend/foundation/outbound"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 
 	_ "modernc.org/sqlite"
@@ -70,6 +70,13 @@ type slice2AAuditSink struct {
 
 func (s slice2AAuditSink) Record(ctx context.Context, actor, action, targetType, targetID, summary string, metadata map[string]string) error {
 	return s.recorder.Append(ctx, api.Entry{
+		ActorUserID: actor, Action: action, TargetType: targetType, TargetID: targetID,
+		Summary: summary, Metadata: metadata,
+	})
+}
+
+func (s slice2AAuditSink) RecordTx(ctx context.Context, txn tx.Tx, actor, action, targetType, targetID, summary string, metadata map[string]string) error {
+	return s.recorder.AppendTx(ctx, txn, api.Entry{
 		ActorUserID: actor, Action: action, TargetType: targetType, TargetID: targetID,
 		Summary: summary, Metadata: metadata,
 	})
@@ -112,7 +119,7 @@ func TestSlice2A_ContractSuites(t *testing.T) {
 	})
 	t.Run("logicalmodel", func(t *testing.T) {
 		logicalmodelcontract.Run(t, logicalmodel.New, func(m *logicalmodel.Module) logicalmodelcontract.Bundle {
-			return logicalmodelcontract.Bundle{Directory: m, Admin: m, Router: m, Groups: m, Attempts: m}
+			return logicalmodelcontract.Bundle{Directory: m, Admin: m, Router: m, Groups: m, Rules: m, Attempts: m}
 		})
 	})
 	t.Run("protocol", func(t *testing.T) {
@@ -152,9 +159,9 @@ func TestSlice2A_EndToEndWiringWithSlice1(t *testing.T) {
 		t.Fatalf("slice1 graph incomplete: %+v", slice1)
 	}
 	// Billing pure quote adapter remains the single pricing implementation.
-	one := big.NewInt(1)
+	one := int64(1)
 	quote, err := slice1.Billing.Quote(ctx, billingQuoteRequest(one))
-	if err != nil || quote.Microcredits.Sign() <= 0 {
+	if err != nil || quote.Microcredits <= 0 {
 		t.Fatalf("billing quote through Slice1: %+v err=%v", quote, err)
 	}
 	// Identity adapter on the real schema: register creates a principal/session.
@@ -234,6 +241,7 @@ func TestSlice2A_EndToEndWiringWithSlice1(t *testing.T) {
 	logicalMod, err := logicalmodel.New(logicalmodelapi.Deps{
 		Store: logicalStore, Audit: auditSink, Channels: assembly.NewLogicalModelChannelAccess(channelMod),
 		Now: func() time.Time { return fixedNow }, NewID: newID,
+		GroupUsers:    slice2AGroupUserCounter{},
 		DefaultStore:  logicalStore,
 		ValidateModel: func(context.Context, string, string) (bool, error) { return true, nil },
 	})
@@ -256,12 +264,12 @@ func TestSlice2A_EndToEndWiringWithSlice1(t *testing.T) {
 	// channeladmin -> logicalmodel: one system channel with an explicit model.
 	channel, err := channelMod.CreateChannel(ctx, session.UserID, channeladminapi.ChannelWrite{
 		Name: "Mock Ark", BaseURL: strings.Replace(server.URL, "127.0.0.1", "localhost", 1), APIKey: "test-secret", Enabled: true,
-		ModelsJSON: "[]", RetiredModelsJSON: "[]",
+		Models: []string{}, RetiredModels: []string{},
 	})
 	if err != nil {
 		t.Fatalf("create channel: %v", err)
 	}
-	channelModel, err := channelMod.SaveChannelModel(ctx, session.UserID, channeladminapi.ChannelModel{
+	channelModel, err := channelMod.SaveChannelModel(ctx, session.UserID, channeladminapi.ChannelModelWrite{
 		ChannelID: channel.ID, ModelKey: "video-ark-1", ProviderModelKey: "video-ark-1",
 		Capability: "video", Protocol: "video.ark", Enabled: true, PriceConfigured: true,
 	})
@@ -296,19 +304,19 @@ func TestSlice2A_EndToEndWiringWithSlice1(t *testing.T) {
 		Resolutions: []generationapi.ResolutionPreset{{Name: "1080p", Width: 1920, Height: 1080}, {Name: "720p", Width: 1280, Height: 720}},
 	}
 	specJSON, _ := json.Marshal(spec)
-	revision, err := logicalMod.PublishRevision(ctx, session.UserID, model.ID, string(specJSON), "{}")
+	revision, err := logicalMod.PublishRevision(ctx, session.UserID, model.ID, json.RawMessage(specJSON), json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatalf("publish revision: %v", err)
 	}
 	if _, err := logicalMod.SavePriceSKU(ctx, session.UserID, logicalmodelapi.PriceSKU{
 		LogicalModelRevisionID: revision.ID, Code: "video-1080p", Name: "1080p", SelectorKey: `{"resolution":"1080p"}`,
-		SelectorJSON: `{"resolution":"1080p"}`, BillingMode: "unit", UnitPriceMicrocredits: 1000, Enabled: true,
+		Selector: json.RawMessage(`{"resolution":"1080p"}`), BillingMode: "unit", UnitPriceMicrocredits: 1000, Enabled: true,
 	}); err != nil {
 		t.Fatalf("save price sku: %v", err)
 	}
 	if _, err := logicalMod.Create(ctx, session.UserID, logicalmodelapi.UserGroup{
 		Code: "default", Name: "Default", RatioBasisPoints: 10000, PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000,
-		AllChannels: true, ModelOverridesJSON: "[]",
+		AllChannels: true, ModelOverrides: []logicalmodelapi.GroupOverride{},
 	}); err != nil {
 		t.Fatalf("create default group: %v", err)
 	}
@@ -473,11 +481,19 @@ func TestSlice2A_EndToEndWiringWithSlice1(t *testing.T) {
 	}
 }
 
-func billingQuoteRequest(tokenMicrocredits *big.Int) billingapi.QuoteRequest {
+func billingQuoteRequest(tokenMicrocredits int64) billingapi.QuoteRequest {
 	return billingapi.QuoteRequest{
 		Capability: "text", Text: "hello", MaxOutputTokens: 64, MultiplierBPS: 10000, BaseMultiplierBPS: 10000,
-		TokenMicrocredits: *tokenMicrocredits,
+		TokenMicrocredits: tokenMicrocredits,
 	}
 }
 
 func float64Pointer(value float64) *float64 { return &value }
+
+// slice2AGroupUserCounter reports no accounts in any user group so the wiring
+// test can exercise the manual default group without an identity store.
+type slice2AGroupUserCounter struct{}
+
+func (slice2AGroupUserCounter) CountUsersByGroupCode(context.Context, string) (int, error) {
+	return 0, nil
+}

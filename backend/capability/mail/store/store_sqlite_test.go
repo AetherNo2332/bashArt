@@ -104,12 +104,12 @@ func TestSQLite_EmailLogsAreWrittenAndPurgedByTheRetentionCutoff(t *testing.T) {
 	s, db := openMailStore(t)
 	ctx := context.Background()
 	entries := []api.EmailLog{
-		{ID: "log-old", UserID: "u1", ToAddress: "alice@example.com", Template: "login_code",
-			Subject: "your code", Status: "sent", CreatedAt: sqliteNow.Add(-100 * 24 * time.Hour)},
-		{ID: "log-edge", UserID: "u1", ToAddress: "alice@example.com", Template: "login_code",
-			Subject: "your code", Status: "failed", Error: "smtp: 451", CreatedAt: sqliteNow.Add(-90 * 24 * time.Hour)},
-		{ID: "log-new", ToAddress: "bob@example.com", Template: "reset_code",
-			Subject: "reset", Status: "sent", CreatedAt: sqliteNow.Add(-24 * time.Hour)},
+		{ID: "log-old", UserID: "u1", ToAddress: "alice@example.com", Template: api.PurposeLogin,
+			Subject: "your code", Status: api.StatusSent, CreatedAt: sqliteNow.Add(-100 * 24 * time.Hour)},
+		{ID: "log-edge", UserID: "u1", ToAddress: "alice@example.com", Template: api.PurposeLogin,
+			Subject: "your code", Status: api.StatusFailed, Error: "smtp: 451", CreatedAt: sqliteNow.Add(-90 * 24 * time.Hour)},
+		{ID: "log-new", ToAddress: "bob@example.com", Template: api.PurposeResetPassword,
+			Subject: "reset", Status: api.StatusSent, CreatedAt: sqliteNow.Add(-24 * time.Hour)},
 	}
 	for _, entry := range entries {
 		if err := s.LogDelivery(ctx, entry); err != nil {
@@ -121,7 +121,7 @@ func TestSQLite_EmailLogsAreWrittenAndPurgedByTheRetentionCutoff(t *testing.T) {
 	}
 	if count := countRows(t, db,
 		"SELECT COUNT(*) FROM email_logs WHERE id = ? AND status = ? AND error = ? AND created_at = ?",
-		"log-edge", "failed", "smtp: 451", "2026-09-15T09:30:00.000Z"); count != 1 {
+		"log-edge", api.StatusFailed, "smtp: 451", "2026-09-15T09:30:00.000Z"); count != 1 {
 		t.Fatalf("delivery log fields did not round-trip (%d rows)", count)
 	}
 
@@ -299,13 +299,13 @@ func TestSQLite_LogsListFiltersPaginatesAndStatsCounts(t *testing.T) {
 	s, _ := openMailStore(t)
 	ctx := context.Background()
 	entries := []api.EmailLog{
-		{ID: "log-1", ToAddress: "alice@example.com", Template: "login_code", Purpose: "login_code",
-			Subject: "code one", Status: "sent", CreatedAt: sqliteNow.Add(-1 * time.Hour)},
-		{ID: "log-2", ToAddress: "bob@example.com", Template: "reset_code", Purpose: "reset_code",
-			Subject: "reset two", Status: "failed", Error: "smtp: 451", Reason: "smtp: 451",
+		{ID: "log-1", ToAddress: "alice@example.com", Template: api.PurposeLogin, Purpose: api.PurposeLogin,
+			Subject: "code one", Status: api.StatusSent, CreatedAt: sqliteNow.Add(-1 * time.Hour)},
+		{ID: "log-2", ToAddress: "bob@example.com", Template: api.PurposeResetPassword, Purpose: api.PurposeResetPassword,
+			Subject: "reset two", Status: api.StatusFailed, Error: "smtp: 451", Reason: "smtp: 451",
 			CreatedAt: sqliteNow.Add(-2 * time.Hour)},
-		{ID: "log-3", ToAddress: "carol@example.com", Template: "login_code", Purpose: "login_code",
-			Subject: "code three", Status: "sent", CreatedAt: sqliteNow.Add(-3 * time.Hour)},
+		{ID: "log-3", ToAddress: "carol@example.com", Template: api.PurposeLogin, Purpose: api.PurposeLogin,
+			Subject: "code three", Status: api.StatusSent, CreatedAt: sqliteNow.Add(-3 * time.Hour)},
 	}
 	for _, entry := range entries {
 		if err := s.LogDelivery(ctx, entry); err != nil {
@@ -324,7 +324,7 @@ func TestSQLite_LogsListFiltersPaginatesAndStatsCounts(t *testing.T) {
 		t.Fatalf("first row = %s, want newest first", page[0].ID)
 	}
 
-	filtered, total, err := s.ListLogs(ctx, api.EmailLogQuery{Purpose: "login_code", Page: 1, PageSize: 10})
+	filtered, total, err := s.ListLogs(ctx, api.EmailLogQuery{Purpose: api.PurposeLogin, Page: 1, PageSize: 10})
 	if err != nil {
 		t.Fatalf("filter logs: %v", err)
 	}
@@ -336,14 +336,14 @@ func TestSQLite_LogsListFiltersPaginatesAndStatsCounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("log stats: %v", err)
 	}
-	if stats["sent"] != 2 || stats["failed"] != 1 {
+	if stats[api.StatusSent] != 2 || stats[api.StatusFailed] != 1 {
 		t.Fatalf("stats = %v", stats)
 	}
 
 	// The trailing `%` in the keyword is escaped and matches literally; an
 	// unescaped wildcard would match every "code" subject.
 	if err := s.LogDelivery(ctx, api.EmailLog{ID: "log-4", ToAddress: "dave@example.com",
-		Subject: "code% special", Status: "sent", CreatedAt: sqliteNow.Add(-4 * time.Hour)}); err != nil {
+		Subject: "code% special", Status: api.StatusSent, CreatedAt: sqliteNow.Add(-4 * time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	escaped, total, err := s.ListLogs(ctx, api.EmailLogQuery{Keyword: "code%", Page: 1, PageSize: 10})

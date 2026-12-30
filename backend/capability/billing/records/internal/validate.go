@@ -15,6 +15,9 @@ import (
 
 const dateLayout = "2006-01-02"
 
+// maxOrderIDs is the hard cap on normalized order IDs in one batch read.
+const maxOrderIDs = 100
+
 // NormalizeLedgerQuery trims the filters, validates the inclusive from/to day
 // range and fills the pagination defaults. Every invalid combination is
 // api.ErrInvalidRequest.
@@ -34,15 +37,17 @@ func NormalizeLedgerQuery(query api.LedgerQuery) (api.LedgerQuery, error) {
 	return query, nil
 }
 
-// NormalizeRedeemBatchQuery validates the derived status filter ("active" or
-// "redeemed", empty means all) and fills the pagination defaults.
+// NormalizeRedeemBatchQuery validates the derived status filter ("active",
+// "redeemed", "disabled" or "expired", empty means all) and trims the keyword
+// substring, then fills the pagination defaults.
 func NormalizeRedeemBatchQuery(query api.RedeemBatchQuery) (api.RedeemBatchQuery, error) {
 	query.Status = strings.TrimSpace(query.Status)
 	switch query.Status {
-	case "", api.RedeemBatchActive, api.RedeemBatchRedeemed:
+	case "", api.RedeemBatchActive, api.RedeemBatchRedeemed, api.RedeemBatchDisabled, api.RedeemBatchExpired:
 	default:
-		return api.RedeemBatchQuery{}, Invalid("billing: status must be active or redeemed")
+		return api.RedeemBatchQuery{}, Invalid("billing: status must be active, redeemed, disabled or expired")
 	}
+	query.Keyword = strings.TrimSpace(query.Keyword)
 	page, pageSize, err := normalizePage(query.Page, query.PageSize)
 	if err != nil {
 		return api.RedeemBatchQuery{}, err
@@ -52,7 +57,8 @@ func NormalizeRedeemBatchQuery(query api.RedeemBatchQuery) (api.RedeemBatchQuery
 }
 
 // NormalizeRedeemCodeQuery validates the code status filter ("redeemed" or
-// "unredeemed", empty means all) and fills the pagination defaults.
+// "unredeemed", empty means all), trims the keyword substring and fills the
+// pagination defaults.
 func NormalizeRedeemCodeQuery(query api.RedeemCodeQuery) (api.RedeemCodeQuery, error) {
 	query.Status = strings.TrimSpace(query.Status)
 	switch query.Status {
@@ -60,6 +66,7 @@ func NormalizeRedeemCodeQuery(query api.RedeemCodeQuery) (api.RedeemCodeQuery, e
 	default:
 		return api.RedeemCodeQuery{}, Invalid("billing: status must be redeemed or unredeemed")
 	}
+	query.Keyword = strings.TrimSpace(query.Keyword)
 	page, pageSize, err := normalizePage(query.Page, query.PageSize)
 	if err != nil {
 		return api.RedeemCodeQuery{}, err
@@ -79,22 +86,57 @@ func NormalizeBatchID(batchID string) (string, error) {
 
 // NormalizeOrderQuery trims the order list filters, validates the inclusive
 // from/to day range and fills the pagination defaults.
-func NormalizeOrderQuery(query api.OrderQuery) (api.OrderQuery, error) {
+func NormalizeOrderQuery(query api.BillingOrderQuery) (api.BillingOrderQuery, error) {
 	query.UserID = strings.TrimSpace(query.UserID)
 	query.Capability = strings.TrimSpace(query.Capability)
 	query.Status = strings.TrimSpace(query.Status)
 	query.Keyword = strings.TrimSpace(query.Keyword)
 	from, to, err := normalizeRange(query.From, query.To)
 	if err != nil {
-		return api.OrderQuery{}, err
+		return api.BillingOrderQuery{}, err
 	}
 	query.From, query.To = from, to
 	page, pageSize, err := normalizePage(query.Page, query.PageSize)
 	if err != nil {
-		return api.OrderQuery{}, err
+		return api.BillingOrderQuery{}, err
 	}
 	query.Page, query.PageSize = page, pageSize
 	return query, nil
+}
+
+// NormalizeMetricsQuery trims the capability filter and validates the inclusive
+// from/to day range. The metrics overview has no pagination: it aggregates the
+// matched rows on read.
+func NormalizeMetricsQuery(query api.OrderMetricsQuery) (api.OrderMetricsQuery, error) {
+	query.Capability = strings.TrimSpace(query.Capability)
+	from, to, err := normalizeRange(query.From, query.To)
+	if err != nil {
+		return api.OrderMetricsQuery{}, err
+	}
+	query.From, query.To = from, to
+	return query, nil
+}
+
+// NormalizeOrderIDs trims the order IDs, drops blanks, deduplicates and caps
+// them before the batch read. An oversized list is an ErrInvalidRequest.
+func NormalizeOrderIDs(ids []string) ([]string, error) {
+	out := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	if len(out) > maxOrderIDs {
+		return nil, Invalid("billing: too many order IDs (max %d)", maxOrderIDs)
+	}
+	return out, nil
 }
 
 func normalizePage(page, pageSize int) (int, int, error) {

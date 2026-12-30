@@ -36,7 +36,7 @@ type Result struct {
 
 // normalize 把快照里目标节点的 references 槽位与提示词折算成 ref1..N + 展开文本。
 // 目标节点不存在或已软删返回 reason=entity_deleted。
-func normalize(snap api.Snapshot, nodeID string) (Result, error) {
+func normalize(snap api.CanvasSnapshot, nodeID string) (Result, error) {
 	index := newSnapshotIndex(snap)
 	target, ok := index.node(nodeID)
 	if !ok || target.Deleted {
@@ -136,7 +136,7 @@ type snapshotIndex struct {
 	fields map[string]map[string]api.FieldRecord // nodeID -> path -> field
 }
 
-func newSnapshotIndex(snap api.Snapshot) *snapshotIndex {
+func newSnapshotIndex(snap api.CanvasSnapshot) *snapshotIndex {
 	idx := &snapshotIndex{
 		nodes:  make(map[string]api.NodeRecord, len(snap.Nodes)),
 		fields: make(map[string]map[string]api.FieldRecord, len(snap.Nodes)),

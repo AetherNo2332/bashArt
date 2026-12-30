@@ -127,6 +127,9 @@
  *      硬编码形状映射做冻结：存量 legacy 清单已清空（5 个存量 key 的形状元数据已下沉到
  *      `capabilities/<pkg>/policy.ts`），出现任何 key→形状映射即判红。静态判定的边界：只认
  *      `mapperFor` 函数体里的 `case '<key>':` 与 `scope === '<key>'` 两种显式分支。
+ *  G47 公告 / 富文本禁 HTML 裸渲染：生产文件（测试 / 生成物除外）不得直接写 `.innerHTML =`
+ *      赋值或裸用 `dangerouslySetInnerHTML`；公告 / 反馈 / 协议正文的 Markdown 渲染统一走
+ *      `shared/ui/Markdown`。「纯文本长正文未走 Markdown」属语义判定，不在本规则静态覆盖面。
  *
  *  端口类规则的扫描范围（G20 / G21 / G22a / G22b / G24 / G24b）：= feature 域的端口声明区——
  *      位置形态由 `PORT_AREA_NAMES` 一处登记派生（单文件形态 `model/ports.ts`、`api/ports.ts`，
@@ -152,6 +155,13 @@
  *  G42  生成镜像 eol 覆盖：核对 web/src 下实际存在的 generated 目录是否都被根
  *      `.gitattributes` 的 eol 规则覆盖（漏配 → Windows 上逐字节陈旧检查误红）。只报告，不改
  *      `.gitattributes`（那是集成者的写域）。
+ *  G45  管理员列表注册表：条目声明的 `filters` 与 `defaultPageSize`（档位 20/50/100）必须由
+ *      config-list 消费渲染。框架面落地中：registry 条目尚未声明这两个字段时规则跳过（不算红）；
+ *      声明一旦出现即按性质观测（档位越界 / 声明未被消费）。声明驱动、不绑定具体实现形状。
+ *  G46  管理员配置表单：clean 时保存按钮禁用、凭证 / password 字段不计入 dirty、dirty 离开拦截。
+ *      行为态：未出现 dirty 声明时规则跳过；出现声明后做宽松文本级观测。离开拦截（路由装配层）
+ *      不可纯静态判定，由 config-form / use-admin-data 单测覆盖，本规则只要求表单导出 dirty 判定
+ *      或提供离开拦截 hook 调用证据。
  *
  * 用法：
  *   node scripts/guard.mjs                 # 扫 src
@@ -160,7 +170,7 @@
  *   node scripts/guard.mjs --list-rules    # 打印硬判 / advisory 规则注册表（JSON；守卫自测由此派生规则清单）
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { auditStyles, undeclaredTokenRefs, undeclaredRuntimeVars, RUNTIME_STYLE_VARS } from './design-tokens.mjs'
 import { buildVisibilityPalette, checkBaseCascade, checkVisibility } from './visibility-guard.mjs'
@@ -218,6 +228,7 @@ const HARD_RULES = new Map([
   ['G41', '顶层目录必须属于已登记的分层清单'],
   ['G43', '管理员配置注册表完整性：registry.ts 的 id 与 route 模板唯一'],
   ['G44', '管理员策略入口冻结：runtime_policy（已退场）/ 单 json 文本域 / mapperFor 任意 key 形状分支'],
+  ['G47', '公告 / 富文本禁 HTML 裸渲染：禁 innerHTML 赋值 / dangerouslySetInnerHTML，正文走 shared/ui/Markdown'],
   ['declaration-mirror', '字段清单唯一真源（后端声明生成物）'],
   ['handwritten-limit-mirror', '手写跨端数值清单（真源在后端生成物）'],
   ['no-hardcoded-type', '硬编码排版（字号 / 行高）'],
@@ -236,7 +247,17 @@ const ADVISORY_RULES = new Map([
   ['G40a', 'shared 内疑似端口轴 interface（命名未按端口约定）'],
   ['G41a', '待裁定分层：显式登记的待裁定层（归属未裁决）'],
   ['G42', '生成镜像 eol 覆盖：根 .gitattributes 是否漏配生成镜像'],
+  ['G45', '管理员列表注册表：filters / defaultPageSize(20/50/100) 声明须由 config-list 消费（框架面落地中，声明驱动、不绑定实现）'],
+  ['G46', '管理员配置表单：clean 时保存禁用、凭证字段不计 dirty、dirty 离开拦截（行为态；gated 宽松观测，单测覆盖）'],
+  ['G48', '生产文件超 800 行观测：web/src 手写生产文件 + 仓库脚本（生成物 / 测试 / spec 文件除外），只报告不判红'],
+  ['G49', 'AGENTS.md 体积 / 历史标记观测：超 20KB 字节、40 位提交哈希、「旧·病灶」残留只报告不判红'],
+  ['G50', '契约形状观测：adapter 本地重复错误分类（classify/readErrorBody）；wire 契约须来自生成物 generated/contracts.ts（生成物缺 Code generated 标记、手写 contracts.ts 同名重复类型 / 未转发生成物）；装配层手写 Admin*View 字段清单（应从端口签名/生成物派生，X13 暂 observe），只观测不判红'],
 ])
+// A3-03 裁定（2026-12-26，见 docs/design/gen2/pending-dispatch-2026-12-26.md §5 A3-03）：
+// - G45 / G46 维持 advisory，不升硬判：二者的行为态纪律由 config-list / config-form 窄测覆盖，
+//   文本级静态判定只适合宽松观测（误报代价高，守卫水位已偏高）。
+// - G26b「未消费能力包字段」不立：全仓实测命中 0，字段消费由各能力包窄测与 G50 /
+//   contract-shape-advisory 覆盖；不新增规则 id，删除该待办口径。
 
 if (process.argv.includes('--list-rules')) {
   console.log(
@@ -254,6 +275,21 @@ const warnings = []
 const observations = []
 /** G16 规模统计（纯报告项：始终打印 top-10，>400 行点名解释）。 */
 const fileSizes = []
+
+/** G48 行数观测线：手写生产文件超过即观测（advisory，不判红）；生成物 / 测试文件除外。阈值只在这一处声明。 */
+const SIZE_OBSERVE_LINES = 800
+/** G49 AGENTS.md 体积观测线：20KB（20*1024 字节）。阈值只在这一处声明。 */
+const AGENTS_MD_SIZE_LIMIT = 20 * 1024
+/** 40 位十六进制提交哈希（G49 历史标记观测）。 */
+const AGENTS_MD_HASH_RE = /[0-9a-fA-F]{40}/
+/** AGENTS.md 里禁止残留的历史病灶标记字样（G49）。 */
+const AGENTS_MD_LEGACY_MARK = '旧·病灶'
+/** 仓库脚本扩展名（G48 脚本桶）。 */
+const SCRIPT_EXTENSIONS = new Set(['.mjs', '.js', '.ts', '.sh', '.py'])
+
+/** G48 体积扫描排除：测试 / spec 夹具与生成物镜像（generated/**）。 */
+const sizeScanExcluded = (rel) =>
+  /\.(test|spec)\.(ts|tsx|mjs|js)$/.test(rel) || /(?:^|\/)generated\//.test(rel)
 /** 未在规则注册表登记的规则 id：收尾时报出来，避免规则清单与实现漂移。 */
 const unregisteredRuleIds = new Set()
 const report = (file, line, rule, message) => {
@@ -911,6 +947,7 @@ const IO_PATTERNS = [
  */
 const POLLING_TIMER_ROSTER = new Map([
   ['app/auth-scene/hooks/use-verification-countdown.ts', '验证码倒计时：纯本地 UI 时钟，无任何 IO 与状态拉取'],
+  ['features/agent/hooks/use-elapsed-ms.ts', 'Agent 进行态已工作时长显示：纯本地 UI 秒表，仅 live 期间启停，无任何 IO 与状态拉取'],
 ])
 const SET_INTERVAL_RE = /\b(?:window\.|globalThis\.)?setInterval\s*\(/
 const REFETCH_INTERVAL_RE = /\brefetchInterval(?:InBackground)?\s*:/
@@ -1297,6 +1334,10 @@ const isPromiseNullUnion = (ret) => /^Promise<[\s\S]*\|\s*null\s*>$/.test(ret) |
 
 /** G43：管理员配置注册表位置（声明单一真源）。 */
 const ADMIN_REGISTRY_REL = 'features/admin/model/configs/registry.ts'
+/** G45：列表分页档位白名单（声明驱动；config-list 从 registry 条目声明消费）。 */
+const ADMIN_LIST_PAGE_SIZES = new Set([20, 50, 100])
+/** G45：列表渲染消费方位置。 */
+const ADMIN_CONFIG_LIST_REL = 'features/admin/ui/config-list.tsx'
 /** G44：策略 key→形状硬编码适配器位置。 */
 const ADMIN_PORTS_REL = 'app/adapters/admin-capability-ports.ts'
 
@@ -1473,6 +1514,8 @@ function parseAdminConfigs(code) {
     const routeProp = parsed.props.get('route')
     const policyKeyProp = parsed.props.get('policyKey')
     const fieldsProp = parsed.props.get('fields')
+    const filtersProp = parsed.props.get('filters')
+    const pageSizeProp = parsed.props.get('defaultPageSize')
     entries.push({
       line: lineOf(code, braceIndex),
       id: idProp ? literalStringValue(idProp.text) : null,
@@ -1483,9 +1526,44 @@ function parseAdminConfigs(code) {
       policyKeyLine: policyKeyProp ? lineOf(code, policyKeyProp.start) : lineOf(code, braceIndex),
       fields: fieldsProp ? resolveFieldsProp(code, fieldsProp, arrayConsts) : null,
       fieldsLine: fieldsProp ? lineOf(code, fieldsProp.start) : lineOf(code, braceIndex),
+      filters: filtersProp !== undefined,
+      filtersLine: filtersProp ? lineOf(code, filtersProp.start) : lineOf(code, braceIndex),
+      defaultPageSize: pageSizeProp ? literalNumberValue(pageSizeProp.text) : null,
+      defaultPageSizeLine: pageSizeProp ? lineOf(code, pageSizeProp.start) : lineOf(code, braceIndex),
     })
   }
   return entries
+}
+
+/** 只接受整数字面量（可靠静态判定；解析不到返回 null）。 */
+function literalNumberValue(text) {
+  const trimmed = text.trim()
+  const match = /^-?\d+$/.exec(trimmed)
+  return match ? Number.parseInt(match[0], 10) : null
+}
+
+/** G50：抽生成物顶层导出的 `interface` / `type` 名（`export type { A as B }` 转发不算声明）。 */
+function exportedDeclaredTypeNames(source) {
+  const names = new Set()
+  const reInterface = /\bexport\s+interface\s+([A-Za-z_$][A-Za-z0-9_$]*)\b/g
+  const reType = /\bexport\s+type\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=/g
+  for (const re of [reInterface, reType]) {
+    let m
+    while ((m = re.exec(source))) names.add(m[1])
+  }
+  return names
+}
+
+/** G50：抽手写 contracts.ts 本地声明的 `interface` / `type` 名（兼容 `type X = ...`，排除 `import type` / 转发别名）。 */
+function localDeclaredTypeNames(source) {
+  const names = new Set()
+  const reInterface = /\b(?:export\s+)?interface\s+([A-Za-z_$][A-Za-z0-9_$]*)\b/g
+  const reType = /\b(?:export\s+)?type\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=/g
+  for (const re of [reInterface, reType]) {
+    let m
+    while ((m = re.exec(source))) names.add(m[1])
+  }
+  return names
 }
 
 for (const file of files) {
@@ -1559,6 +1637,19 @@ for (const file of files) {
         }
       }
     }
+    // G45 registry 侧：defaultPageSize 档位必须 ∈ {20,50,100}（声明一旦出现才观测；框架面落地中）。
+    if (entries !== null) {
+      for (const entry of entries) {
+        if (entry.defaultPageSize !== null && !ADMIN_LIST_PAGE_SIZES.has(entry.defaultPageSize)) {
+          observe(
+            file,
+            entry.defaultPageSizeLine,
+            'G45',
+            `列表分页档位 defaultPageSize=${entry.defaultPageSize} 不在允许档位 ${[...ADMIN_LIST_PAGE_SIZES].join('/')}（档位由 config-list 从声明消费）`,
+          )
+        }
+      }
+    }
   }
 
   // G44 adapter 侧：mapperFor 的 key 分支冻结——legacy 清单已清空，出现任何 key→形状分支即红。
@@ -1582,6 +1673,151 @@ for (const file of files) {
             `mapperFor 新增策略 key→形状分支：${key}（legacy 清单已清空；策略形状归能力包 policy.ts，不得在适配器写硬编码映射）`,
           )
         }
+      }
+    }
+  }
+
+  // G50（X13 裁定，advisory，只 observe）：装配层不得手抄 Admin*View 字段清单——视图形状
+  // 应从端口签名 / 生成物类型派生（Parameters<...> / ReturnType<...> / Pick<...> / Omit<...>）。
+  if (rel === ADMIN_PORTS_REL) {
+    const viewRe = /\b(?:export\s+)?interface\s+(Admin[A-Za-z0-9_$]*View)\b/g
+    const viewNames = []
+    let firstLine = 0
+    let viewMatch
+    while ((viewMatch = viewRe.exec(code))) {
+      if (viewNames.length === 0) firstLine = lineOf(code, viewMatch.index)
+      viewNames.push(viewMatch[1])
+    }
+    if (viewNames.length > 0) {
+      observe(
+        file,
+        firstLine,
+        'G50',
+        `装配层手写 Admin*View 字段清单：${viewNames.join(', ')}（应从端口签名/生成物派生，X13 暂 observe）`,
+      )
+    }
+  }
+
+  // G47 公告 / 富文本禁 HTML 裸渲染（hard）：生产文件（测试 / 生成物除外）不得直接写
+  // innerHTML 赋值或裸用 dangerouslySetInnerHTML；正文 Markdown 渲染走 shared/ui/Markdown。
+  const g47Excluded = /\.(test|spec)\.(ts|tsx)$/.test(rel) || /(?:^|\/)generated\//.test(rel)
+  if (!g47Excluded) {
+    for (const m of code.matchAll(/\.innerHTML\s*=/g)) {
+      report(file, lineOf(code, m.index), 'G47', '公告/富文本不得直接写 innerHTML，必须经 shared/ui/Markdown 渲染')
+    }
+    for (const m of code.matchAll(/dangerouslySetInnerHTML/g)) {
+      report(file, lineOf(code, m.index), 'G47', '公告/富文本不得裸用 dangerouslySetInnerHTML，必须经 shared/ui/Markdown 渲染')
+    }
+  }
+
+  // G50 契约形状观测（advisory，不判红）：能力包 adapter 不得各自重复错误分类实现；
+  // 跨端 wire 契约必须来自生成物 `generated/contracts.ts`，手写 contracts.ts 只转发生成物
+  // 并保留前端投影 / 错误分类（手写镜像即第二份清单，见 AGENTS §2.1 / §3.4）。
+  const capAdapterMatch = /^capabilities\/([^/]+)\/adapter\.ts$/.exec(rel)
+  if (capAdapterMatch) {
+    const localErrorHelper = /\bfunction\s+(?:classify|readErrorBody)\b|\bconst\s+(?:classify|readErrorBody)\s*=/.test(code)
+    if (localErrorHelper) {
+      observe(
+        file,
+        0,
+        'G50',
+        `能力包 ${capAdapterMatch[1]} 的 adapter.ts 本地定义了 classify/readErrorBody：错误分类应收敛到共享层，adapter 只做能力语义与错误映射`,
+      )
+    }
+  }
+
+  // G50a：生成物 `capabilities/<pkg>/generated/contracts.ts` 必须带 Code generated / @generated 标记。
+  const capGeneratedMatch = /^capabilities\/([^/]+)\/generated\/contracts\.ts$/.exec(rel)
+  if (capGeneratedMatch) {
+    if (!/Code generated|@generated/.test(source.slice(0, 400))) {
+      observe(
+        file,
+        0,
+        'G50',
+        `能力包 ${capGeneratedMatch[1]} 的 generated/contracts.ts 缺 Code generated 标记：生成物须由后端声明生成，不得手改`,
+      )
+    }
+  }
+
+  const capContractsMatch = /^capabilities\/([^/]+)\/contracts\.ts$/.exec(rel)
+  if (capContractsMatch) {
+    const pkg = capContractsMatch[1]
+    const generatedPath = join(dirname(file), 'generated', 'contracts.ts')
+    const hasGeneratedMark = /Code generated|@generated/.test(source.slice(0, 400))
+    const reexportsGenerated = /from\s+['"]\.\/generated\/contracts['"]/.test(code)
+    if (!hasGeneratedMark && !reexportsGenerated) {
+      if (!existsSync(generatedPath)) {
+        // 既有口径：同级无生成物目录，手写 contracts.ts 缺 Code generated 标记 → 观测。
+        observe(
+          file,
+          0,
+          'G50',
+          `能力包 ${pkg} 的 contracts.ts 不是生成物（缺 Code generated 标记）：跨端 wire 契约须由后端声明生成，禁手写镜像`,
+        )
+      } else {
+        // 同级存在生成物：wire 类型须转发 ./generated/contracts；重名声明 = 手写镜像。
+        const generatedSource = readFileSync(generatedPath, 'utf8')
+        const generatedNames = exportedDeclaredTypeNames(stripComments(generatedSource))
+        const localNames = localDeclaredTypeNames(code)
+        const duplicates = [...localNames].filter((name) => generatedNames.has(name))
+        if (duplicates.length > 0) {
+          observe(
+            file,
+            0,
+            'G50',
+            `能力包 ${pkg} 的 contracts.ts 手写了与生成物同名的类型：${duplicates.join(', ')}（wire 类型须转发 ./generated/contracts，不得手写镜像）`,
+          )
+        } else {
+          observe(
+            file,
+            0,
+            'G50',
+            `能力包 ${pkg} 的 contracts.ts 未从生成物 ./generated/contracts 转发 wire 类型：跨端契约须由后端声明生成（Code generated 标记），禁手写镜像`,
+          )
+        }
+      }
+    }
+  }
+
+  // G46 管理员配置表单 dirty 纪律（advisory，行为态；框架面落地中）：
+  // 仅当 config-form.tsx 出现 dirty 声明（isDirty/hasUnsavedChanges/dirty/离开拦截 hook）后做
+  // 宽松文本级观测；未出现声明即跳过（行为由 config-form / use-admin-data 单测覆盖）。
+  if (rel === 'features/admin/ui/config-form.tsx') {
+    const dirtyDeclared =
+      /\b(?:isDirty|hasUnsavedChanges|dirty)\b/.test(code) ||
+      /\b(?:useBlocker|useLeaveGuard)\b/.test(code)
+    if (dirtyDeclared) {
+      // 离开拦截：表单须导出 dirty 判定（isDirty / hasUnsavedChanges）或提供离开拦截 hook
+      // 调用证据（useBlocker / useLeaveGuard；hook 名由框架面决定，规则不绑定具体实现）。
+      const exposesDirty = /export\s+(?:function|const)\s+(?:isDirty|hasUnsavedChanges)\b/.test(code) ||
+        /\b(?:useBlocker|useLeaveGuard)\s*\(/.test(code)
+      if (!exposesDirty) {
+        observe(
+          file,
+          1,
+          'G46',
+          'dirty 离开拦截须由表单导出 isDirty/hasUnsavedChanges 或提供离开拦截 hook 调用证据（路由装配层不可纯静态判定）',
+        )
+      }
+      // 凭证 / password 字段不计入 dirty：比较草稿与基线的纯比较函数须排除 password 字段。
+      const excludesPassword = /['"]password['"]/.test(code)
+      if (!excludesPassword) {
+        observe(
+          file,
+          1,
+          'G46',
+          'dirty 比较须排除凭证 / password 字段（纯比较函数引用 kind 为 password 的字段）',
+        )
+      }
+      // clean 时保存禁用：保存按钮 disabled 须绑定 dirty 判定（!dirty / !isDirty / !hasUnsavedChanges）。
+      const saveGatedOnClean = /!\s*(?:dirty|isDirty|hasUnsavedChanges)\b/.test(code)
+      if (!saveGatedOnClean) {
+        observe(
+          file,
+          1,
+          'G46',
+          'clean 时保存按钮须禁用：保存动作的 disabled 须绑定 dirty 判定（如 !dirty）',
+        )
       }
     }
   }
@@ -2209,6 +2445,16 @@ for (const file of files) {
 
   // G16 规模：只记账，循环结束后统一出报告（不判红）
   fileSizes.push({ file, rel, lines: rawLines.length, bytes: Buffer.byteLength(source, 'utf8') })
+
+  // G48 生产文件行数观测（advisory，不判红）：生成物 / 测试 / spec 夹具除外。
+  if (!sizeScanExcluded(rel) && rawLines.length > SIZE_OBSERVE_LINES) {
+    observe(
+      file,
+      0,
+      'G48',
+      `手写生产文件 ${rawLines.length} 行，超过 ${SIZE_OBSERVE_LINES} 行观测线（advisory，不判红）：评审解释承担了几条不变量 / 能力轴，必要时按轴拆分`,
+    )
+  }
 }
 
 /**
@@ -2488,6 +2734,109 @@ function collectGeneratedDirs(srcRoot) {
           `生成镜像未被根 .gitattributes 的 eol=lf 规则覆盖：${uncovered.join('、')}` +
             '（Windows 上逐字节陈旧检查会误红；请在根 .gitattributes 补一条对应规则）',
         )
+      }
+    }
+  }
+}
+
+/** 收集一个脚本目录下的仓库脚本（递归）；测试 / spec 夹具与生成物除外。 */
+function collectScriptFiles(dir) {
+  const out = []
+  if (!existsSync(dir)) return out
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name)
+    const stat = statSync(full)
+    if (stat.isDirectory()) {
+      out.push(...collectScriptFiles(full))
+      continue
+    }
+    if (sizeScanExcluded(name) || !SCRIPT_EXTENSIONS.has(extname(name))) continue
+    out.push(full)
+  }
+  return out
+}
+
+{
+  // G48 仓库脚本行数观测（advisory，不判红）：web/scripts/ 与仓库根 scripts/ 下的脚本，
+  // 生成物 / 测试 / spec 夹具除外。Go 脚本由后端 arch 守卫的同一观测线覆盖。
+  const scriptDirs = [join(webRoot, 'scripts')]
+  const sizeRepoRoot = findRepoRoot(webRoot)
+  if (sizeRepoRoot) scriptDirs.push(join(sizeRepoRoot, 'scripts'))
+  for (const dir of scriptDirs) {
+    for (const full of collectScriptFiles(dir)) {
+      const body = readFileSync(full, 'utf8')
+      const lines = body.split(/\r?\n/).length
+      if (lines > SIZE_OBSERVE_LINES) {
+        observe(
+          full,
+          0,
+          'G48',
+          `仓库脚本 ${lines} 行，超过 ${SIZE_OBSERVE_LINES} 行观测线（advisory，不判红）：评审解释承担了几条职责，必要时按轴拆分`,
+        )
+      }
+    }
+  }
+}
+
+{
+  // G49 AGENTS.md 体积 / 历史标记观测（advisory，不判红）。路径默认取仓库根 AGENTS.md；
+  // GUARD_AGENTS_MD 仅守卫自测注入夹具路径用。
+  const docRepoRoot = findRepoRoot(webRoot)
+  const agentsMdPath = process.env.GUARD_AGENTS_MD ?? (docRepoRoot ? join(docRepoRoot, 'AGENTS.md') : null)
+  if (agentsMdPath && existsSync(agentsMdPath)) {
+    const body = readFileSync(agentsMdPath, 'utf8')
+    const bytes = Buffer.byteLength(body, 'utf8')
+    if (bytes > AGENTS_MD_SIZE_LIMIT) {
+      observe(
+        agentsMdPath,
+        0,
+        'G49',
+        `AGENTS.md 体积 ${bytes} 字节，超过 ${AGENTS_MD_SIZE_LIMIT} 字节（20KB）观测线（advisory，不判红）：施工摘要应收敛到设计定稿，历史快照留在归档`,
+      )
+    }
+    body.split(/\r?\n/).forEach((line, index) => {
+      const hash = AGENTS_MD_HASH_RE.exec(line)
+      if (hash) {
+        observe(
+          agentsMdPath,
+          index + 1,
+          'G49',
+          `第 ${index + 1} 行残留 40 位提交哈希 ${hash[0]}：施工摘要只留设计定稿，不带历史病灶快照`,
+        )
+      }
+      if (line.includes(AGENTS_MD_LEGACY_MARK)) {
+        observe(
+          agentsMdPath,
+          index + 1,
+          'G49',
+          `第 ${index + 1} 行残留「旧·病灶」历史标记：历史病灶事实应留在归档，不写进施工摘要`,
+        )
+      }
+    })
+  }
+}
+
+{
+  // G45 跨文件消费核对（advisory，框架面落地中）：registry 条目声明 filters 后，
+  // config-list 必须消费该声明渲染；registry 未声明 filters 时本块跳过（不算红）。
+  const registryPath = join(scanRoot, ADMIN_REGISTRY_REL)
+  const listPath = join(scanRoot, ADMIN_CONFIG_LIST_REL)
+  if (existsSync(registryPath)) {
+    const registryEntries = parseAdminConfigs(stripComments(readFileSync(registryPath, 'utf8')))
+    const declaresFilters = (registryEntries ?? []).some((entry) => entry.filters)
+    if (declaresFilters) {
+      if (!existsSync(listPath)) {
+        observe(registryPath, 1, 'G45', 'registry 声明了 filters，但 config-list 渲染消费方不存在（筛选声明须由 config-list 消费）')
+      } else {
+        const listCode = stripComments(readFileSync(listPath, 'utf8'))
+        if (!/\b\w*filters?\w*\b/i.test(listCode)) {
+          observe(
+            registryPath,
+            1,
+            'G45',
+            'registry 声明了 filters，但 config-list 未消费该声明（筛选词表 / 列须从注册表派生渲染）',
+          )
+        }
       }
     }
   }

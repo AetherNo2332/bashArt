@@ -15,6 +15,10 @@ type (
 	Project              = api.Project
 	Folder               = api.Folder
 	AssetLink            = api.AssetLink
+	CanvasLink           = api.CanvasLink
+	LinkCanvasRequest    = api.LinkCanvasRequest
+	CanvasSummary        = api.CanvasSummary
+	CanvasCatalog        = api.CanvasCatalog
 	HistoryEntry         = api.HistoryEntry
 	HistoryNote          = api.HistoryNote
 	CreateProjectRequest = api.CreateProjectRequest
@@ -27,7 +31,6 @@ type (
 	WriteIntent          = api.WriteIntent
 	WriteLease           = api.WriteLease
 	WriteReceipt         = api.WriteReceipt
-	AssetVersion         = api.AssetVersion
 	AssetReference       = api.AssetReference
 	SourceOccupancy      = api.SourceOccupancy
 	OccupancyReport      = api.OccupancyReport

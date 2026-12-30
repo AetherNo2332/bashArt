@@ -26,6 +26,12 @@ type Store interface {
 type Tasks interface {
 	Submit(ctx context.Context, principal Principal, request TaskSubmission) (TaskHandle, error)
 	Snapshot(ctx context.Context, principal Principal, taskID string) (TaskView, error)
+	Quote(ctx context.Context, principal Principal, request TaskRequest) (AgentQuote, error)
+}
+
+// AgentModelDirectory supplies enabled logical model facts for Home Agent.
+type AgentModelDirectory interface {
+	Models(ctx context.Context, kind string) ([]AgentModel, error)
 }
 
 // AccessGate is the administrator decision seam. Assembly implements it with
@@ -53,12 +59,13 @@ type AuditSink interface {
 
 // Deps is the complete dependency statement of modules/workbench.
 type Deps struct {
-	Store     Store
-	Tasks     Tasks
-	Access    AccessGate
-	Resources ResourceGate
-	Features  FeatureGate
-	Audit     AuditSink
-	Now       func() time.Time
-	NewID     func() (string, error)
+	Store       Store
+	Tasks       Tasks
+	AgentModels AgentModelDirectory
+	Access      AccessGate
+	Resources   ResourceGate
+	Features    FeatureGate
+	Audit       AuditSink
+	Now         func() time.Time
+	NewID       func() (string, error)
 }

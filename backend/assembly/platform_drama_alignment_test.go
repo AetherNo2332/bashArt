@@ -403,8 +403,8 @@ func (s *snapshotTestTasks) SubmitForPrincipal(context.Context, taskapi.Principa
 	return taskapi.Handle{}, errors.New("unexpected SubmitForPrincipal")
 }
 
-func (s *snapshotTestTasks) QuoteTask(context.Context, taskapi.Principal, taskapi.Target, taskapi.Intent) (taskapi.Quote, error) {
-	return taskapi.Quote{}, errors.New("unexpected QuoteTask")
+func (s *snapshotTestTasks) QuoteTask(context.Context, taskapi.Principal, taskapi.Target, taskapi.Intent) (taskapi.TaskQuote, error) {
+	return taskapi.TaskQuote{}, errors.New("unexpected QuoteTask")
 }
 
 func (s *snapshotTestTasks) Snapshot(_ context.Context, _ taskapi.Principal, taskID string) (taskapi.TaskSnapshot, error) {
@@ -424,7 +424,7 @@ func newSnapshotDramaTasks(fx *dramaAssetsFixture, resourceID, kind string, link
 			Status: "succeeded",
 		},
 		Billing: taskapi.Billing{OrderID: "order-1", Status: "settled"},
-		Resources: []taskapi.Resource{
+		Resources: []taskapi.TaskResource{
 			{ID: resourceID, Kind: kind, Role: "output", Name: "Generated clip"},
 			{ID: "text-doc-1", Kind: "text", Role: "document"},
 		},

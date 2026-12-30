@@ -1,21 +1,15 @@
 import type { ComponentProps } from 'react'
 import { cn } from './cn'
 
-/** Cult UI Texture Card's four nested hairline frames, mapped to theme tokens. */
+/** Texture Card keeps the surface gradient and a single themed outline. */
 export function TextureCard({ className, children, ...props }: ComponentProps<'div'>) {
   return (
     <div
       data-slot="texture-card"
-      className={cn('bc-texture-card rounded-[24px] border border-line bg-surface p-px', className)}
+      className={cn('bc-texture-card rounded-2xl border border-line bg-surface p-2', className)}
       {...props}
     >
-      <div className="bc-texture-card-layer rounded-[23px] border border-line-strong p-px">
-        <div className="bc-texture-card-layer rounded-[22px] border border-line p-px">
-          <div className="bc-texture-card-layer rounded-[21px] border border-line-subtle p-px">
-            <div className="bc-texture-card-core w-full rounded-[20px] border border-line-subtle">{children}</div>
-          </div>
-        </div>
-      </div>
+      {children}
     </div>
   )
 }

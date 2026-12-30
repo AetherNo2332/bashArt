@@ -50,7 +50,6 @@ export function AdminSidebar(props: {
   }
   const homeRoute = adminHomeRoute()
   const brandName = String(t('app.brand.name'))
-  const brandInitial = Array.from(brandName)[0]?.toUpperCase() ?? ''
 
   const toggleGroup = (id: GroupId) => {
     setCollapsed((prev) => {
@@ -88,9 +87,7 @@ export function AdminSidebar(props: {
               onClick={() => navigate(homeRoute)}
               className="inline-flex min-w-0 items-center gap-2 rounded-md py-1 text-left text-fg"
             >
-              <span className="grid size-6 shrink-0 place-items-center rounded-md border border-line-subtle bg-raised text-caption font-semibold text-fg">
-                {brandInitial}
-              </span>
+              <span className="studio-navigation-logo-glyph shrink-0" aria-hidden="true" />
               <span className="text-ui font-semibold tracking-[-0.01em]">{brandName}</span>
               <span className="rounded-md border border-line-subtle px-1.5 py-0.5 text-label text-muted">
                 {t('admin.shell.area')}

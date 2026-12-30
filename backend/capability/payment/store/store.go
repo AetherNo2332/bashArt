@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/payment/api"
-	"bashart/backend/capability/payment/store/internal/query"
+	"bashart/backend/capability/payment/store/internal/money"
 	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 )
@@ -118,17 +118,17 @@ func (s *S) Product(ctx context.Context, productID string) (api.Product, error) 
 	)
 	if err := rows.Scan(&product.ID, &product.Name, &credited, &product.PriceCents,
 		&product.Currency, &product.Stock, &active,
-		&product.Kind, &product.StorageBytes, &product.StorageDays, &product.PerUserLimit); err != nil {
+		&product.Kind, &product.DurationMode, &product.StorageBytes, &product.StorageDays, &product.PerUserLimit); err != nil {
 		return api.Product{}, err
 	}
-	product.Microcredits = query.FromInt64(credited)
+	product.Microcredits = credited
 	product.Active = active
 	return product, rows.Err()
 }
 
 // Create stores one checkout, reserving a stock unit in the same transaction.
 func (s *S) Create(ctx context.Context, order api.PaymentOrder) (api.PaymentOrder, bool, error) {
-	credited, err := query.Money(order.CreditedMicrocredits)
+	credited, err := money.Encode(order.CreditedMicrocredits)
 	if err != nil {
 		return api.PaymentOrder{}, false, err
 	}
@@ -146,7 +146,7 @@ func (s *S) Create(ctx context.Context, order api.PaymentOrder) (api.PaymentOrde
 			return err
 		}
 		affected, err := tx.Exec(ctx, s.sql(insertPaymentOrderSQL),
-			order.ID, order.UserID, order.ProductID, order.Provider, order.AmountCents,
+			order.ID, order.UserID, order.ProductID, order.ProductName, order.Provider, order.AmountCents,
 			order.Currency, order.Status, credited, sqldb.BoolArg(true, sqldb.DialectOf(s.db)),
 			order.IdempotencyKey, sqldb.TimeText(order.CreatedAt), sqldb.TimeText(order.UpdatedAt),
 			order.TradeNo, order.PaidCents, order.PayURL,
@@ -254,7 +254,7 @@ func (s *S) AdvanceThen(ctx context.Context, order api.PaymentOrder, expectedSta
 // conditional update, release the stock unit when it stops being reserved and
 // then run the caller's callback on the same transaction.
 func (s *S) advanceTx(ctx context.Context, tx tx.Tx, order api.PaymentOrder, expectedStatus string, then func(tx.Tx) error) (api.PaymentOrder, error) {
-	credited, err := query.Money(order.CreditedMicrocredits)
+	credited, err := money.Encode(order.CreditedMicrocredits)
 	if err != nil {
 		return api.PaymentOrder{}, err
 	}
@@ -301,6 +301,71 @@ func (s *S) advanceTx(ctx context.Context, tx tx.Tx, order api.PaymentOrder, exp
 		if _, err := tx.Exec(ctx, s.sql(releaseStockSQL), sqldb.TimeText(order.UpdatedAt), previous.ProductID); err != nil {
 			return api.PaymentOrder{}, err
 		}
+	}
+	if then != nil {
+		if err := then(tx); err != nil {
+			return api.PaymentOrder{}, err
+		}
+	}
+	return order, nil
+}
+
+// AdvanceRefunded writes the refunded terminal state: status refunded plus the
+// refunded_at/by/reason facts, conditional on the row still being
+// expectedStatus. The then callback (the completion governance entry) runs last
+// inside the same transaction; its error rolls the terminal write back. A
+// conditional update that matched no row returns ErrIllegalTransition and runs
+// no callback.
+func (s *S) AdvanceRefunded(ctx context.Context, order api.PaymentOrder, expectedStatus string, then func(tx.Tx) error) (api.PaymentOrder, error) {
+	var stored api.PaymentOrder
+	err := s.db.Atomic(ctx, func(tx tx.Tx) error {
+		advanced, err := s.advanceRefundedTx(ctx, tx, order, expectedStatus, then)
+		if err != nil {
+			return err
+		}
+		stored = advanced
+		return nil
+	})
+	if err != nil {
+		return api.PaymentOrder{}, err
+	}
+	return stored, nil
+}
+
+// advanceRefundedTx is the terminal-write body: lock the row, verify it is still
+// expectedStatus, write the refunded facts, then run the completion callback.
+func (s *S) advanceRefundedTx(ctx context.Context, tx tx.Tx, order api.PaymentOrder, expectedStatus string, then func(tx.Tx) error) (api.PaymentOrder, error) {
+	stmt := selectPaymentOrderSQL + " WHERE id = ?"
+	rows, err := tx.Query(ctx, stmt+sqldb.LockRow(stmt, sqldb.DialectOf(tx)), order.ID)
+	if err != nil {
+		return api.PaymentOrder{}, err
+	}
+	previous, err := scanPaymentOrder(rows)
+	if err != nil {
+		return api.PaymentOrder{}, err
+	}
+	if previous.ID == "" {
+		return api.PaymentOrder{}, api.ErrNotFound
+	}
+	// A paid/credited timestamp and the already-stamped refund facts are never
+	// overwritten by a terminal write: the earlier facts win on a replay.
+	if !previous.PaidAt.IsZero() {
+		order.PaidAt = previous.PaidAt
+	}
+	if !previous.CreditedAt.IsZero() {
+		order.CreditedAt = previous.CreditedAt
+	}
+	if !previous.RefundedAt.IsZero() {
+		order.RefundedAt = previous.RefundedAt
+	}
+	affected, err := tx.Exec(ctx, s.sql(updateRefundedOrderSQL),
+		order.Status, sqldb.TimeText(order.RefundedAt), order.RefundedBy, order.RefundReason,
+		sqldb.TimeText(order.UpdatedAt), order.ID, expectedStatus)
+	if err != nil {
+		return api.PaymentOrder{}, err
+	}
+	if affected == 0 {
+		return api.PaymentOrder{}, api.ErrIllegalTransition
 	}
 	if then != nil {
 		if err := then(tx); err != nil {
@@ -394,59 +459,181 @@ func (s *S) ActivePayments(ctx context.Context, userID string) (int64, error) {
 	return s.count(ctx, s.sql("SELECT COUNT(*) FROM payment_orders WHERE user_id = ? AND status = ?"), []any{userID, "pending"})
 }
 
-// RecordReconciliation stores one run and its item rows. The day is the run
-// key: a repeated reconciliation of the same day deletes that day's old item
-// rows and upserts the run header in one transaction, so the unique day index
-// is never a collision and the stored report is always the latest one.
-func (s *S) RecordReconciliation(ctx context.Context, report api.ReconcileReport) error {
-	return s.RecordReconciliationThen(ctx, report, nil)
+// reconciliationLease is how long a running claim holds the day's single slot
+// before a later claimant may take it over. A crashed worker therefore cannot
+// keep a day locked forever; a takeover starts a fresh attempt on the same row
+// and fences the earlier claim's terminal writes.
+const reconciliationLease = 5 * time.Minute
+
+// ClaimReconciliation atomically takes the day's single run slot and returns the
+// claim the terminal writes must match. A fresh day inserts a running attempt;
+// a done/failed day starts a new attempt on the same row; a running row whose
+// lease expired is taken over. A live running lease refuses with
+// ErrReconciliationRunning instead of computing a second batch.
+func (s *S) ClaimReconciliation(ctx context.Context, day, provider, runID string) (api.ReconciliationClaim, error) {
+	var claim api.ReconciliationClaim
+	err := s.db.Atomic(ctx, func(tx tx.Tx) error {
+		c, err := s.claimReconciliationTx(ctx, tx, day, provider, runID)
+		if err != nil {
+			return err
+		}
+		claim = c
+		return nil
+	})
+	return claim, err
 }
 
-// RecordReconciliationThen is RecordReconciliation with a callback run last
-// inside the same transaction, after the run header and its item rows. A
-// callback error rolls the header, the items and the callback's own rows back
-// together, so a failed audit append never leaves a stored run behind.
-func (s *S) RecordReconciliationThen(ctx context.Context, report api.ReconcileReport, then func(tx.Tx) error) error {
+// FinishReconciliation closes a held claim as a successful run in one
+// transaction: it re-verifies the claim still owns the running lease, writes the
+// done header and counts, stores the item rows, then runs the optional callback
+// (the administrator audit append) on the same transaction. A callback failure
+// rolls the header, the items and the callback rows back together. A claim that
+// no longer matches the row returns ErrReconciliationFenced and must not
+// overwrite a newer attempt.
+func (s *S) FinishReconciliation(ctx context.Context, claim api.ReconciliationClaim, report api.ReconcileReport, then func(tx.Tx) error) error {
 	at := s.stamp()
 	return s.db.Atomic(ctx, func(tx tx.Tx) error {
-		return s.recordReconciliationTx(ctx, tx, report, at, then)
+		if err := s.lockReconciliationDay(ctx, tx, claim.Day); err != nil {
+			return err
+		}
+		res, err := tx.Exec(ctx, s.sql(finishReconciliationRunSQL),
+			report.Checked, report.Mismatched, at, claim.Day, claim.RunID, claim.AttemptCount)
+		if err != nil {
+			return err
+		}
+		if res != 1 {
+			return api.ErrReconciliationFenced
+		}
+		if _, err := tx.Exec(ctx, s.sql(deleteReconciliationItemsSQL), claim.Day); err != nil {
+			return err
+		}
+		for i, item := range report.Items {
+			parts := strings.SplitN(item, "|", 3)
+			for len(parts) < 3 {
+				parts = append(parts, "")
+			}
+			// The row id is the run id plus its position: two mismatches of the
+			// same kind and the same (empty) order id must not collide.
+			rowID := fmt.Sprintf("%s-%d", report.RunID, i)
+			if _, err := tx.Exec(ctx, s.sql(insertReconciliationItemSQL),
+				rowID, report.RunID, parts[1], parts[0], parts[2], at); err != nil {
+				return err
+			}
+		}
+		if then != nil {
+			return then(tx)
+		}
+		return nil
 	})
 }
 
-// recordReconciliationTx is the one run-writing body: the day lock, the old
-// item rows of the day, the upserted header and the new item rows, then the
-// caller's callback on the same transaction.
-func (s *S) recordReconciliationTx(ctx context.Context, tx tx.Tx, report api.ReconcileReport, at string, then func(tx.Tx) error) error {
-	if err := s.lockReconciliationDay(ctx, tx, report.Day); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, s.sql(deleteReconciliationItemsSQL), report.Day); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, s.sql(upsertReconciliationRunSQL),
-		report.RunID, report.Day, "done", report.Checked, report.Mismatched, at); err != nil {
-		return err
-	}
-	for i, item := range report.Items {
-		parts := strings.SplitN(item, "|", 3)
-		for len(parts) < 3 {
-			parts = append(parts, "")
-		}
-		// The row id is the run id plus its position: two mismatches of the
-		// same kind and the same (empty) order id must not collide.
-		rowID := fmt.Sprintf("%s-%d", report.RunID, i)
-		if _, err := tx.Exec(ctx, s.sql(insertReconciliationItemSQL),
-			rowID, report.RunID, parts[1], parts[0], parts[2], at); err != nil {
+// FailReconciliation records a held claim as failed after the same claim
+// verification as FinishReconciliation: status failed, finished_at, lease
+// cleared, the closed-vocabulary failure code and a truncated safe summary;
+// attempt_count is kept. A mismatched claim returns ErrReconciliationFenced.
+func (s *S) FailReconciliation(ctx context.Context, claim api.ReconciliationClaim, failureCode, failureSummary string) error {
+	at := s.stamp()
+	return s.db.Atomic(ctx, func(tx tx.Tx) error {
+		if err := s.lockReconciliationDay(ctx, tx, claim.Day); err != nil {
 			return err
 		}
-	}
-	if then != nil {
-		return then(tx)
-	}
-	return nil
+		res, err := tx.Exec(ctx, s.sql(failReconciliationRunSQL),
+			at, failureCode, failureSummary, claim.Day, claim.RunID, claim.AttemptCount)
+		if err != nil {
+			return err
+		}
+		if res != 1 {
+			return api.ErrReconciliationFenced
+		}
+		return nil
+	})
 }
 
-// lockReconciliationDay serializes concurrent same-day RecordReconciliation
+// claimReconciliationTx is the claim body inside one transaction: the day lock,
+// the existing row read, then either the fresh insert or the takeover/rerun
+// update plus the day's old detail rows.
+func (s *S) claimReconciliationTx(ctx context.Context, tx tx.Tx, day, provider, runID string) (api.ReconciliationClaim, error) {
+	if err := s.lockReconciliationDay(ctx, tx, day); err != nil {
+		return api.ReconciliationClaim{}, err
+	}
+	existing, err := s.scanClaimRun(ctx, tx, day)
+	if err != nil {
+		return api.ReconciliationClaim{}, err
+	}
+	now := s.now().UTC()
+	startedAt := sqldb.TimeText(now)
+	leaseExpiresAt := sqldb.TimeText(now.Add(reconciliationLease))
+
+	if existing.ID == "" {
+		if _, err := tx.Exec(ctx, s.sql(insertReconciliationRunSQL),
+			runID, day, provider, startedAt, leaseExpiresAt, sqldb.TimeText(now)); err != nil {
+			return api.ReconciliationClaim{}, err
+		}
+		return api.ReconciliationClaim{RunID: runID, Day: day, Provider: provider, AttemptCount: 1}, nil
+	}
+
+	// A live lease still holds the day: refuse rather than overwrite the
+	// in-flight run or compute a competing batch.
+	if existing.Status == api.ReconciliationStatusRunning && !leaseExpired(existing.LeaseExpiresAt, now) {
+		return api.ReconciliationClaim{}, api.ErrReconciliationRunning
+	}
+
+	attempt := existing.AttemptCount + 1
+	if _, err := tx.Exec(ctx, s.sql(takeoverReconciliationRunSQL),
+		runID, provider, startedAt, leaseExpiresAt, day); err != nil {
+		return api.ReconciliationClaim{}, err
+	}
+	// A takeover or a rerun replaces the day's old detail: the stored report is
+	// always the latest attempt (latest-attempt-per-day).
+	if _, err := tx.Exec(ctx, s.sql(deleteReconciliationItemsSQL), day); err != nil {
+		return api.ReconciliationClaim{}, err
+	}
+	return api.ReconciliationClaim{RunID: runID, Day: day, Provider: provider, AttemptCount: attempt}, nil
+}
+
+// claimRun is the existing-row projection the claim read needs.
+type claimRun struct {
+	ID             string
+	Status         string
+	AttemptCount   int64
+	LeaseExpiresAt string
+}
+
+// scanClaimRun reads the existing run row for one day, returning the zero value
+// when no row exists yet.
+func (s *S) scanClaimRun(ctx context.Context, tx tx.Tx, day string) (claimRun, error) {
+	rows, err := tx.Query(ctx, s.sql(selectReconciliationClaimRunSQL), day)
+	if err != nil {
+		return claimRun{}, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return claimRun{}, rows.Err()
+	}
+	var out claimRun
+	var lease string
+	if err := rows.Scan(&out.ID, &out.Status, &out.AttemptCount, &lease); err != nil {
+		return claimRun{}, err
+	}
+	out.LeaseExpiresAt = lease
+	return out, rows.Err()
+}
+
+// leaseExpired reports whether the lease held at now has lapsed. An empty or
+// unparseable lease is treated as expired: a corrupt lease row must not be
+// able to block the day forever.
+func leaseExpired(leaseText string, now time.Time) bool {
+	if strings.TrimSpace(leaseText) == "" {
+		return true
+	}
+	lease, err := sqldb.ParseTimeText(leaseText)
+	if err != nil {
+		return true
+	}
+	return !now.Before(lease)
+}
+
+// lockReconciliationDay serializes concurrent same-day claim/finish/fail
 // transactions on PostgreSQL with a transaction-scoped advisory lock. SQLite
 // has a single writer per database, which already serializes these
 // transactions.
@@ -476,26 +663,35 @@ func (s *S) lockReconciliationDay(ctx context.Context, tx tx.Tx, day string) err
 // partial for empty keys, so the ON CONFLICT target repeats that predicate.
 const (
 	productColumns = `id, name, amount_microcredits, price_cents, currency, stock, active,
-	kind, storage_bytes, storage_days, per_user_limit`
+	kind, duration_mode, storage_bytes, storage_days, per_user_limit`
 
 	selectProductSQL = `SELECT ` + productColumns + ` FROM topup_products WHERE id = ?`
 
 	selectProductListSQL = `SELECT ` + productColumns + ` FROM topup_products`
 
 	insertPaymentOrderSQL = `INSERT INTO payment_orders
-	(id, user_id, product_id, provider, amount_cents, currency, status, credited_microcredits,
+	(id, user_id, product_id, product_name, provider, amount_cents, currency, status, credited_microcredits,
 	 stock_reserved, idempotency_key, created_at, updated_at, trade_no, paid_cents, pay_url, paid_at, credited_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT (user_id, idempotency_key) WHERE idempotency_key <> '' DO NOTHING`
 
-	selectPaymentOrderSQL = `SELECT id, user_id, product_id, provider, provider_order_id, amount_cents,
+	selectPaymentOrderSQL = `SELECT id, user_id, product_id, product_name, provider, provider_order_id, amount_cents,
 	currency, status, credited_microcredits, stock_reserved, idempotency_key, created_at, updated_at,
-	trade_no, paid_cents, pay_url, paid_at, credited_at
+	trade_no, paid_cents, pay_url, paid_at, credited_at,
+	refunded_at, refunded_by, refund_reason
 	FROM payment_orders`
 
 	updatePaymentOrderSQL = `UPDATE payment_orders SET status = ?, provider_order_id = ?, credited_microcredits = ?,
 	stock_reserved = ?, updated_at = ?, trade_no = ?, paid_cents = ?, pay_url = ?,
 	paid_at = ?, credited_at = ? WHERE id = ? AND status = ?`
+
+	// updateRefundedOrderSQL closes a refunding order into the refunded terminal
+	// state: it writes only the refunded facts, conditional on the row still being
+	// expectedStatus. The ordinary advance statement never touches these columns,
+	// so a replay or a close cannot wipe a refunded row's terminal facts.
+	updateRefundedOrderSQL = `UPDATE payment_orders SET status = ?,
+	refunded_at = ?, refunded_by = ?, refund_reason = ?, updated_at = ?
+	WHERE id = ? AND status = ?`
 
 	reserveStockSQL = `UPDATE topup_products SET stock = stock - 1, updated_at = ?
 	WHERE id = ? AND active = TRUE AND stock > 0
@@ -509,10 +705,28 @@ const (
 	deleteReconciliationItemsSQL = `DELETE FROM payment_reconciliation_items
 	WHERE run_id IN (SELECT id FROM payment_reconciliation_runs WHERE day = ?)`
 
-	upsertReconciliationRunSQL = `INSERT INTO payment_reconciliation_runs (id, day, status, checked, mismatched, created_at)
-	VALUES (?, ?, ?, ?, ?, ?)
-	ON CONFLICT (day) DO UPDATE SET id = excluded.id, status = excluded.status,
-	checked = excluded.checked, mismatched = excluded.mismatched, created_at = excluded.created_at`
+	selectReconciliationClaimRunSQL = `SELECT id, status, attempt_count, lease_expires_at
+	FROM payment_reconciliation_runs WHERE day = ?`
+
+	insertReconciliationRunSQL = `INSERT INTO payment_reconciliation_runs
+	(id, day, provider, status, checked, mismatched, attempt_count, started_at, lease_expires_at, finished_at, failure_code, failure_summary, created_at)
+	VALUES (?, ?, ?, 'running', 0, 0, 1, ?, ?, '', '', '', ?)`
+
+	takeoverReconciliationRunSQL = `UPDATE payment_reconciliation_runs
+	SET id = ?, provider = ?, status = 'running', checked = 0, mismatched = 0,
+	    attempt_count = attempt_count + 1, started_at = ?, lease_expires_at = ?,
+	    finished_at = '', failure_code = '', failure_summary = ''
+	WHERE day = ?`
+
+	finishReconciliationRunSQL = `UPDATE payment_reconciliation_runs
+	SET status = 'done', checked = ?, mismatched = ?, finished_at = ?,
+	    lease_expires_at = '', failure_code = '', failure_summary = ''
+	WHERE day = ? AND id = ? AND attempt_count = ? AND status = 'running'`
+
+	failReconciliationRunSQL = `UPDATE payment_reconciliation_runs
+	SET status = 'failed', finished_at = ?, lease_expires_at = '',
+	    failure_code = ?, failure_summary = ?
+	WHERE day = ? AND id = ? AND attempt_count = ? AND status = 'running'`
 
 	insertReconciliationItemSQL = `INSERT INTO payment_reconciliation_items (id, run_id, payment_order_id, kind, detail, created_at)
 	VALUES (?, ?, ?, ?, ?, ?)`
@@ -535,20 +749,22 @@ func scanPaymentOrder(rows Rows) (api.PaymentOrder, error) {
 // handle, so list queries (PaidOn, Expired) can reuse the same scan.
 func scanPaymentOrderRow(rows Rows) (api.PaymentOrder, error) {
 	var (
-		order         api.PaymentOrder
-		credited      int64
-		stockReserved bool
-		created, up   string
-		paidAt        string
-		creditedAt    string
+		order          api.PaymentOrder
+		credited       int64
+		stockReserved  bool
+		created, up    string
+		paidAt         string
+		creditedAt     string
+		refundedAt     string
 	)
-	if err := rows.Scan(&order.ID, &order.UserID, &order.ProductID, &order.Provider,
+	if err := rows.Scan(&order.ID, &order.UserID, &order.ProductID, &order.ProductName, &order.Provider,
 		&order.ProviderOrderID, &order.AmountCents, &order.Currency, &order.Status,
 		&credited, &stockReserved, &order.IdempotencyKey, &created, &up,
-		&order.TradeNo, &order.PaidCents, &order.PayURL, &paidAt, &creditedAt); err != nil {
+		&order.TradeNo, &order.PaidCents, &order.PayURL, &paidAt, &creditedAt,
+		&refundedAt, &order.RefundedBy, &order.RefundReason); err != nil {
 		return api.PaymentOrder{}, err
 	}
-	order.CreditedMicrocredits = query.FromInt64(credited)
+	order.CreditedMicrocredits = credited
 	order.StockReserved = stockReserved
 	var err error
 	if order.CreatedAt, err = sqldb.ParseTimeText(created); err != nil {
@@ -561,6 +777,9 @@ func scanPaymentOrderRow(rows Rows) (api.PaymentOrder, error) {
 		return api.PaymentOrder{}, err
 	}
 	if order.CreditedAt, err = sqldb.ParseTimeText(creditedAt); err != nil {
+		return api.PaymentOrder{}, err
+	}
+	if order.RefundedAt, err = sqldb.ParseTimeText(refundedAt); err != nil {
 		return api.PaymentOrder{}, err
 	}
 	return order, nil

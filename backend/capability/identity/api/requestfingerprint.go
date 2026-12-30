@@ -8,6 +8,7 @@ package api
 // request's User-Agent header; SessionRef names the session the event concerns
 // when one exists. In-process callers without a transport request pass the zero
 // value.
+// seam: identity/request-fingerprint / 审计事件传输证据端口形状，不出 wire
 type RequestFingerprint struct {
 	IP         string
 	UserAgent  string

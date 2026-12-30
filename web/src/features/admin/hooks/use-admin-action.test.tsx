@@ -1,21 +1,17 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
 import type { FakeDevicePorts } from '@/foundation/device'
-import type { ProtocolMetadataDTO } from '@/capabilities/protocol'
 import type { AdminPorts } from '../model/ports'
 import type {
   AdminPaymentOrderView,
   AdminRow,
   ConfigAction,
-  LogicalModelDetailView,
-  LogicalModelDraft,
-  LogicalRouteDraft,
 } from '../model/types'
 import type { useAdminAction } from './use-admin-action'
 
 /**
  * `use-admin-action` 窄测：intent 策略分发、日期校验、端口调用 + 下载、
- * 分类化错误透传、手动对账 / 查单 / 关单写轴、null / 异常回退、重复确认与卸载 abort。
+ * 分类化错误透传、手动对账 / 查单 / 关单写轴、null / 异常回退、重复触发与卸载 abort。
  */
 
 const win = new Window({ url: 'http://localhost:5274/admin/payments' })
@@ -44,7 +40,6 @@ let DeviceProvider: typeof import('@/shared/device/device-context')['DeviceProvi
 let createFakeDevicePorts: typeof import('@/foundation/device')['createFakeDevicePorts']
 let createUnavailableAdminPorts: typeof import('../api/unavailable-ports')['createUnavailableAdminPorts']
 let useAdminActionHook: typeof useAdminAction
-let capabilityOfFn: typeof import('./use-admin-action')['capabilityOf']
 
 beforeAll(async () => {
   const react = await import('react')
@@ -54,15 +49,8 @@ beforeAll(async () => {
   ;({ DeviceProvider } = await import('@/shared/device/device-context'))
   ;({ createFakeDevicePorts } = await import('@/foundation/device'))
   ;({ createUnavailableAdminPorts } = await import('../api/unavailable-ports'))
-  ;({ useAdminAction: useAdminActionHook, capabilityOf: capabilityOfFn } = await import('./use-admin-action'))
+  ;({ useAdminAction: useAdminActionHook } = await import('./use-admin-action'))
 })
-
-const EXPORT_ACTION: ConfigAction = {
-  key: 'exportReconciliation',
-  labelKey: 'admin.action.exportReconciliation',
-  variant: 'outline',
-  intent: 'exportPaymentReconciliation',
-}
 
 const RECONCILE_ACTION: ConfigAction = {
   key: 'runReconciliation',
@@ -83,6 +71,13 @@ const CLOSE_ACTION: ConfigAction = {
   labelKey: 'admin.action.closeOrder',
   variant: 'danger',
   intent: 'closePaymentOrder',
+}
+
+const REFUND_ACTION: ConfigAction = {
+  key: 'refundOrder',
+  labelKey: 'admin.action.refund',
+  variant: 'danger',
+  intent: 'refundPaymentOrder',
 }
 
 const ORDER_EXPORT_ACTION: ConfigAction = {
@@ -106,27 +101,6 @@ const IMPORT_CHANNELS_CONFIG_ACTION: ConfigAction = {
   intent: 'importChannelsConfig',
 }
 
-const CREATE_LOGICAL_MODEL_ACTION: ConfigAction = {
-  key: 'new',
-  labelKey: 'admin.common.new',
-  variant: 'default',
-  intent: 'createLogicalModel',
-}
-
-const PUBLISH_LOGICAL_REVISION_ACTION: ConfigAction = {
-  key: 'publish',
-  labelKey: 'admin.logicalModel.action.publish',
-  variant: 'outline',
-  intent: 'publishLogicalRevision',
-}
-
-const MANAGE_LOGICAL_ROUTES_ACTION: ConfigAction = {
-  key: 'routes',
-  labelKey: 'admin.logicalModel.action.routes',
-  variant: 'ghost',
-  intent: 'manageLogicalRoutes',
-}
-
 const ARCHIVE_LOGICAL_MODEL_ACTION: ConfigAction = {
   key: 'archive',
   labelKey: 'admin.common.delete',
@@ -143,38 +117,6 @@ const MODEL_ROW: AdminRow = {
   time: '2026-12-21T00:00:00Z',
 }
 
-const MODEL_DETAIL: LogicalModelDetailView = {
-  model: {
-    id: 'lm-1',
-    code: 'gpt-x',
-    name: 'GPT X',
-    capability: 'chat',
-    enabled: true,
-    revisionSequence: 2,
-    updatedAt: '2026-12-21T00:00:00Z',
-  },
-  revision: {
-    id: 'rev-1',
-    version: 2,
-    capabilitySpecJson: '{}',
-    defaultOptionsJson: '{}',
-  },
-  routes: [],
-  priceSkus: [],
-}
-
-const MODEL_DRAFT: LogicalModelDraft = {
-  code: 'gpt-x',
-  name: 'GPT X',
-  icon: '',
-  description: '',
-  capability: 'chat',
-  enabled: true,
-  sortOrder: 0,
-  pricePolicy: 'per_token',
-  billingMode: 'usage',
-}
-
 const ORDER_ROW: AdminRow = {
   order: 'order-1',
   user: 'u1',
@@ -187,6 +129,7 @@ const ORDER_VIEW: AdminPaymentOrderView = {
   id: 'order-1',
   userId: 'u1',
   productId: 'credits-100',
+  productName: '100 积分',
   provider: 'testpay',
   providerOrderId: 'po-1',
   tradeNo: 'trade-1',
@@ -202,6 +145,9 @@ const ORDER_VIEW: AdminPaymentOrderView = {
   updatedAt: '2026-12-18T00:01:00Z',
   paidAt: '2026-12-18T00:01:00Z',
   creditedAt: '2026-12-18T00:02:00Z',
+  refundedAt: '',
+  refundedBy: '',
+  refundReason: '',
 }
 
 function deferred<T>() {
@@ -271,166 +217,8 @@ describe('useAdminAction', () => {
       expect(h.api.dialog).toBeNull()
       expect(h.api.reconcileDialog).toBeNull()
       expect(h.api.orderDialog).toBeNull()
-      act(() => h.api.triggerAction(EXPORT_ACTION))
-      expect(h.api.dialog?.intent).toBe('exportPaymentReconciliation')
     } finally {
       h.dispose()
-    }
-  })
-
-  test('触发导出动作打开日期对话框，默认昨天（T+1）', () => {
-    const h = mount({}, { now: FIXED_NOW })
-    try {
-      act(() => h.api.triggerAction(EXPORT_ACTION))
-      expect(h.api.dialog).toEqual({
-        intent: 'exportPaymentReconciliation',
-        day: '2026-12-17',
-        dayError: null,
-        recipient: '',
-        recipientError: null,
-        submitting: false,
-      })
-    } finally {
-      h.dispose()
-    }
-  })
-
-  test('空 / 非法日期在本地校验拦截，不调用端口', async () => {
-    const calls: string[] = []
-    const h = mount(
-      {
-        exportPaymentReconciliationCsv: async (day) => {
-          calls.push(day)
-          return new Blob()
-        },
-      },
-      { now: FIXED_NOW },
-    )
-    try {
-      act(() => h.api.triggerAction(EXPORT_ACTION))
-      act(() => h.api.setDialogDay(''))
-      act(() => h.api.confirmDialog())
-      expect(h.api.dialog?.dayError).toBe('empty')
-      expect(calls).toEqual([])
-
-      act(() => h.api.setDialogDay('2026-02-30'))
-      act(() => h.api.confirmDialog())
-      expect(h.api.dialog?.dayError).toBe('invalid')
-      expect(calls).toEqual([])
-      expect(h.device.downloads).toEqual([])
-    } finally {
-      h.dispose()
-    }
-  })
-
-  test('确认调用端口并触发下载，对象 URL 用后即 revoke', async () => {
-    const calls: Array<{ day: string; aborted: boolean; hasSignal: boolean }> = []
-    const blob = new Blob(['day,order\n'], { type: 'text/csv' })
-    const h = mount(
-      {
-        exportPaymentReconciliationCsv: async (day, signal) => {
-          calls.push({ day, aborted: signal?.aborted ?? false, hasSignal: signal !== undefined })
-          return blob
-        },
-      },
-      { now: FIXED_NOW },
-    )
-    try {
-      act(() => h.api.triggerAction(EXPORT_ACTION))
-      act(() => h.api.setDialogDay('2026-12-16'))
-      await runAction(() => h.api.confirmDialog())
-      expect(calls).toEqual([{ day: '2026-12-16', aborted: false, hasSignal: true }])
-      expect(h.api.dialog).toBeNull()
-      expect(h.device.downloads).toEqual([
-        { url: 'blob:fake-device/1', filename: 'reconciliation-2026-12-16.csv' },
-      ])
-      expect(h.device.activeObjectUrls.size).toBe(0)
-      expect(h.device.revokedObjectUrls).toEqual(['blob:fake-device/1'])
-      expect(h.api.notice).toEqual({
-        tone: 'info',
-        messageKey: 'admin.exportReconciliation.notice.done',
-      })
-    } finally {
-      h.dispose()
-    }
-  })
-
-  test('端口未返回真实 Blob（null）：Notice 提示不可用，不触发下载', async () => {
-    const h = mount(
-      { exportPaymentReconciliationCsv: async () => null as unknown as Blob },
-      { now: FIXED_NOW },
-    )
-    try {
-      act(() => h.api.triggerAction(EXPORT_ACTION))
-      await runAction(() => h.api.confirmDialog())
-      expect(h.api.dialog).toBeNull()
-      expect(h.device.downloads).toEqual([])
-      expect(h.device.activeObjectUrls.size).toBe(0)
-      expect(h.api.notice).toEqual({
-        tone: 'warning',
-        messageKey: 'admin.exportReconciliation.notice.unavailable',
-      })
-    } finally {
-      h.dispose()
-    }
-  })
-
-  test('端口抛 unavailable：Notice 提示不可用，不触发下载', async () => {
-    const h = mount(
-      {
-        exportPaymentReconciliationCsv: async () => {
-          throw { kind: 'unavailable', status: 503, code: 'payment.unavailable', message: '' }
-        },
-      },
-      { now: FIXED_NOW },
-    )
-    try {
-      act(() => h.api.triggerAction(EXPORT_ACTION))
-      await runAction(() => h.api.confirmDialog())
-      expect(h.api.dialog).toBeNull()
-      expect(h.device.downloads).toEqual([])
-      expect(h.api.notice).toEqual({
-        tone: 'warning',
-        messageKey: 'admin.exportReconciliation.notice.unavailable',
-      })
-    } finally {
-      h.dispose()
-    }
-  })
-
-  test('端口抛 forbidden / 网络错误：Notice 保留真实分类明细，不触发下载', async () => {
-    const cases = [
-      {
-        failure: { kind: 'forbidden', status: 403, code: 'payment.forbidden', message: 'denied' },
-        detail: 'forbidden: denied',
-      },
-      {
-        failure: { kind: 'network', status: 0, code: '', message: 'network down' },
-        detail: 'network: network down',
-      },
-    ]
-    for (const entry of cases) {
-      const h = mount(
-        {
-          exportPaymentReconciliationCsv: async () => {
-            throw entry.failure
-          },
-        },
-        { now: FIXED_NOW },
-      )
-      try {
-        act(() => h.api.triggerAction(EXPORT_ACTION))
-        await runAction(() => h.api.confirmDialog())
-        expect(h.api.dialog).toBeNull()
-        expect(h.device.downloads).toEqual([])
-        expect(h.api.notice).toEqual({
-          tone: 'danger',
-          messageKey: 'admin.exportReconciliation.notice.failed',
-          detail: entry.detail,
-        })
-      } finally {
-        h.dispose()
-      }
     }
   })
 
@@ -448,7 +236,7 @@ describe('useAdminAction', () => {
       expect(h.device.downloads).toEqual([])
       expect(h.api.notice).toEqual({
         tone: 'danger',
-        messageKey: 'admin.exportReconciliation.notice.failed',
+        messageKey: 'admin.export.notice.failed',
         detail: 'forbidden: denied',
       })
     } finally {
@@ -456,14 +244,14 @@ describe('useAdminAction', () => {
     }
   })
 
-  test('重复确认会 abort 上一次在途请求，只保留最后一次结果', async () => {
+  test('重复触发直接导出会 abort 上一次在途请求，只保留最后一次结果', async () => {
     const first = deferred<Blob>()
     const second = deferred<Blob>()
     const signals: AbortSignal[] = []
     let call = 0
     const h = mount(
       {
-        exportPaymentReconciliationCsv: async (_day, signal) => {
+        exportPaymentOrdersCsv: async (signal) => {
           if (signal) signals.push(signal)
           call += 1
           return call === 1 ? first.promise : second.promise
@@ -472,10 +260,8 @@ describe('useAdminAction', () => {
       { now: FIXED_NOW },
     )
     try {
-      act(() => h.api.triggerAction(EXPORT_ACTION))
-      act(() => h.api.confirmDialog())
-      expect(h.api.dialog?.submitting).toBe(true)
-      act(() => h.api.confirmDialog())
+      act(() => h.api.triggerAction(ORDER_EXPORT_ACTION))
+      act(() => h.api.triggerAction(ORDER_EXPORT_ACTION))
       expect(signals).toHaveLength(2)
       expect(signals[0]?.aborted).toBe(true)
       expect(signals[1]?.aborted).toBe(false)
@@ -485,26 +271,24 @@ describe('useAdminAction', () => {
         await first.promise
       })
       expect(h.device.downloads).toEqual([])
-      expect(h.api.dialog?.submitting).toBe(true)
 
       await act(async () => {
         second.resolve(new Blob(['fresh']))
         await second.promise
       })
-      expect(h.api.dialog).toBeNull()
       expect(h.device.downloads).toHaveLength(1)
-      expect(h.device.downloads[0]?.filename).toBe('reconciliation-2026-12-17.csv')
+      expect(h.device.downloads[0]?.filename).toBe('payment-orders.csv')
     } finally {
       h.dispose()
     }
   })
 
-  test('取消与卸载都会 abort 在途请求且不落下载', async () => {
+  test('卸载时 abort 在途直接导出请求，不触发下载', async () => {
     const pending = deferred<Blob>()
     const signals: AbortSignal[] = []
     const h = mount(
       {
-        exportPaymentReconciliationCsv: async (_day, signal) => {
+        exportPaymentOrdersCsv: async (signal) => {
           if (signal) signals.push(signal)
           return pending.promise
         },
@@ -512,35 +296,7 @@ describe('useAdminAction', () => {
       { now: FIXED_NOW },
     )
 
-    act(() => h.api.triggerAction(EXPORT_ACTION))
-    act(() => h.api.confirmDialog())
-    act(() => h.api.cancelDialog())
-    expect(h.api.dialog).toBeNull()
-    expect(signals[0]?.aborted).toBe(true)
-
-    await act(async () => {
-      pending.resolve(new Blob(['late']))
-      await pending.promise
-    })
-    expect(h.device.downloads).toEqual([])
-    h.dispose()
-  })
-
-  test('卸载时 abort 在途请求，不触发下载', async () => {
-    const pending = deferred<Blob>()
-    const signals: AbortSignal[] = []
-    const h = mount(
-      {
-        exportPaymentReconciliationCsv: async (_day, signal) => {
-          if (signal) signals.push(signal)
-          return pending.promise
-        },
-      },
-      { now: FIXED_NOW },
-    )
-
-    act(() => h.api.triggerAction(EXPORT_ACTION))
-    act(() => h.api.confirmDialog())
+    act(() => h.api.triggerAction(ORDER_EXPORT_ACTION))
     h.dispose()
     expect(signals[0]?.aborted).toBe(true)
 
@@ -558,6 +314,7 @@ describe('useAdminAction', () => {
       expect(h.api.dialog).toBeNull()
       expect(h.api.reconcileDialog).toEqual({
         day: '2026-12-17',
+        provider: '',
         dayError: null,
         submitting: false,
         error: null,
@@ -575,7 +332,7 @@ describe('useAdminAction', () => {
           calls.push(day)
           return {
             ok: true,
-            report: { day, runId: 'run-1', checked: 0, mismatched: 0, items: [] },
+            report: { day, runId: 'run-1', checked: 0, mismatched: 0, provider: '', items: [] },
           }
         },
       },
@@ -602,7 +359,7 @@ describe('useAdminAction', () => {
     let reloads = 0
     const h = mount(
       {
-        runPaymentReconciliation: async (day, signal) => {
+        runPaymentReconciliation: async (day, _provider, signal) => {
           calls.push({ day, hasSignal: signal !== undefined })
           return {
             ok: true,
@@ -611,6 +368,7 @@ describe('useAdminAction', () => {
               runId: 'run-9',
               checked: 7,
               mismatched: 2,
+              provider: '',
               items: ['mismatched|o1|amount', 'mismatched|o2|missing'],
             },
           }
@@ -630,6 +388,31 @@ describe('useAdminAction', () => {
         params: { day: '2026-12-16', checked: 7, mismatched: 2, items: 2 },
       })
       expect(reloads).toBe(1)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('手动对账携带 provider 透传写端口', async () => {
+    const calls: Array<{ day: string; provider?: string }> = []
+    const h = mount(
+      {
+        runPaymentReconciliation: async (day, provider) => {
+          calls.push({ day, provider })
+          return {
+            ok: true,
+            report: { day, runId: 'r', checked: 0, mismatched: 0, provider: provider ?? '', items: [] },
+          }
+        },
+      },
+      { now: FIXED_NOW },
+    )
+    try {
+      act(() => h.api.triggerAction(RECONCILE_ACTION))
+      act(() => h.api.setReconcileDay('2026-12-16'))
+      act(() => h.api.setReconcileProvider('stripe'))
+      await runAction(() => h.api.confirmReconcile())
+      expect(calls).toEqual([{ day: '2026-12-16', provider: 'stripe' }])
     } finally {
       h.dispose()
     }
@@ -686,6 +469,7 @@ describe('useAdminAction', () => {
         row: ORDER_ROW,
         submitting: false,
         error: null,
+        reason: '',
       })
       await runAction(() => h.api.confirmOrderAction())
       expect(calls).toEqual(['order-1'])
@@ -733,6 +517,83 @@ describe('useAdminAction', () => {
         params: { order: 'order-1', status: 'closed' },
       })
       expect(reloads).toBe(1)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('退款动作：填写备注后二次确认，调用真实退款端口并刷新列表', async () => {
+    const calls: Array<{ orderId: string; reason?: string }> = []
+    let reloads = 0
+    const h = mount(
+      {
+        refundPaymentOrder: async (orderId, reason) => {
+          calls.push({ orderId, reason })
+          return {
+            ok: true,
+            order: { ...ORDER_VIEW, id: orderId, status: 'refunded' },
+          }
+        },
+      },
+      { onReload: () => (reloads += 1) },
+    )
+    try {
+      act(() => h.api.triggerAction(REFUND_ACTION, ORDER_ROW))
+      expect(h.api.orderDialog).toMatchObject({
+        intent: 'refundPaymentOrder',
+        row: ORDER_ROW,
+        submitting: false,
+        reason: '',
+      })
+      act(() => h.api.setOrderReason('重复支付'))
+      expect(h.api.orderDialog?.reason).toBe('重复支付')
+      await runAction(() => h.api.confirmOrderAction())
+      expect(calls).toEqual([{ orderId: 'order-1', reason: '重复支付' }])
+      expect(h.api.orderDialog).toBeNull()
+      expect(h.api.notice).toEqual({
+        tone: 'info',
+        messageKey: 'admin.payment.notice.refundDone',
+        params: { order: 'order-1', status: 'refunded' },
+      })
+      expect(reloads).toBe(1)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('退款分类化失败：保留对话框错误与分类明细，不伪造成功、不刷新列表', async () => {
+    const calls: Array<{ orderId: string; reason?: string }> = []
+    let reloads = 0
+    const h = mount(
+      {
+        refundPaymentOrder: async (orderId, reason) => {
+          calls.push({ orderId, reason })
+          return {
+            ok: false,
+            kind: 'conflict',
+            message: 'illegal order transition',
+            status: 409,
+            code: 'payment.illegal_transition',
+          }
+        },
+      },
+      { onReload: () => (reloads += 1) },
+    )
+    try {
+      act(() => h.api.triggerAction(REFUND_ACTION, ORDER_ROW))
+      await runAction(() => h.api.confirmOrderAction())
+      expect(calls).toEqual([{ orderId: 'order-1', reason: '' }])
+      expect(h.api.orderDialog).toMatchObject({
+        intent: 'refundPaymentOrder',
+        submitting: false,
+        error: 'conflict: illegal order transition',
+      })
+      expect(h.api.notice).toEqual({
+        tone: 'danger',
+        messageKey: 'admin.payment.notice.failed',
+        detail: 'conflict: illegal order transition',
+      })
+      expect(reloads).toBe(0)
     } finally {
       h.dispose()
     }
@@ -1100,71 +961,6 @@ describe('useAdminAction', () => {
     }
   })
 
-  test('逻辑模型新建：intent 打开编辑器，提交走 create 端口并在成功后关闭刷新', async () => {
-    const calls: LogicalModelDraft[] = []
-    let reloads = 0
-    const h = mount(
-      {
-        createLogicalModel: async (input) => {
-          calls.push(input)
-          return { ok: true, key: 'lm-1', revision: null }
-        },
-      },
-      { onReload: () => (reloads += 1) },
-    )
-    try {
-      act(() => h.api.triggerAction(CREATE_LOGICAL_MODEL_ACTION))
-      expect(h.api.logicalModelDialog).toEqual({
-        intent: 'createLogicalModel',
-        row: null,
-        submitting: false,
-      })
-      await runAction(() => h.api.submitLogicalModel(MODEL_DRAFT))
-      expect(calls).toEqual([MODEL_DRAFT])
-      expect(h.api.logicalModelDialog).toBeNull()
-      expect(h.api.notice).toEqual({
-        tone: 'info',
-        messageKey: 'admin.logicalModel.notice.created',
-      })
-      expect(reloads).toBe(1)
-    } finally {
-      h.dispose()
-    }
-  })
-
-  test('发布修订：行内动作打开发布弹窗并按行 id 提交 JSON', async () => {
-    const calls: Array<{ modelId: string; input: { capabilitySpecJson: string; defaultOptionsJson: string } }> = []
-    let reloads = 0
-    const h = mount(
-      {
-        publishLogicalRevision: async (modelId, input) => {
-          calls.push({ modelId, input })
-          return { ok: true, key: 'rev-1', revision: 2 }
-        },
-      },
-      { onReload: () => (reloads += 1) },
-    )
-    try {
-      act(() => h.api.triggerAction(PUBLISH_LOGICAL_REVISION_ACTION, MODEL_ROW))
-      expect(h.api.publishDialog).toEqual({
-        modelId: 'lm-1',
-        code: 'gpt-x',
-        submitting: false,
-      })
-      const input = { capabilitySpecJson: '{"chat":true}', defaultOptionsJson: '{"temp":0.7}' }
-      await runAction(() => h.api.submitLogicalRevision(input))
-      expect(calls).toEqual([{ modelId: 'lm-1', input }])
-      expect(h.api.publishDialog).toBeNull()
-      expect(h.api.notice).toEqual({
-        tone: 'info',
-        messageKey: 'admin.logicalModel.notice.published',
-      })
-      expect(reloads).toBe(1)
-    } finally {
-      h.dispose()
-    }
-  })
-
   test('归档逻辑模型：确认后调 archive 端口，成功落 archived 提示并刷新', async () => {
     const calls: string[] = []
     let reloads = 0
@@ -1188,163 +984,6 @@ describe('useAdminAction', () => {
         messageKey: 'admin.logicalModel.notice.archived',
       })
       expect(reloads).toBe(1)
-    } finally {
-      h.dispose()
-    }
-  })
-
-  test('路由动作拉取详情并冻结 revisionId：保存时覆盖过期入参并刷新 detail', async () => {
-    const calls: LogicalRouteDraft[] = []
-    let detailReads = 0
-    const refreshed: LogicalModelDetailView = {
-      ...MODEL_DETAIL,
-      routes: [
-        { id: 'r1', revisionId: 'rev-1', channelModelId: 'cm-1', enabled: true, priority: 1, weight: 1 },
-      ],
-    }
-    const h = mount({
-      getLogicalModelDetail: async () => {
-        detailReads += 1
-        return detailReads === 1 ? MODEL_DETAIL : refreshed
-      },
-      saveLogicalRoute: async (input) => {
-        calls.push(input)
-        return { ok: true, key: 'r1', revision: null }
-      },
-    })
-    try {
-      await runAction(() =>
-        h.api.triggerRowAction(MANAGE_LOGICAL_ROUTES_ACTION, MODEL_ROW, [MODEL_ROW], 'model'),
-      )
-      expect(h.api.logicDetailDialog).toMatchObject({
-        mode: 'routes',
-        modelId: 'lm-1',
-        code: 'gpt-x',
-        revisionId: 'rev-1',
-        loading: false,
-        submitting: false,
-      })
-      expect(h.api.logicDetailDialog?.detail).toEqual(MODEL_DETAIL)
-
-      await runAction(() =>
-        h.api.saveLogicRoute({
-          id: 'r1',
-          logicalModelRevisionId: 'stale-revision',
-          channelModelId: 'cm-1',
-          enabled: true,
-          priority: 1,
-          weight: 1,
-        }),
-      )
-      expect(calls).toEqual([
-        {
-          id: 'r1',
-          logicalModelRevisionId: 'rev-1',
-          channelModelId: 'cm-1',
-          enabled: true,
-          priority: 1,
-          weight: 1,
-        },
-      ])
-      expect(h.api.logicDetailDialog?.detail).toEqual(refreshed)
-      expect(h.api.notice).toEqual({ tone: 'info', messageKey: 'admin.logicalModel.notice.saved' })
-      expect(detailReads).toBe(2)
-
-      act(() => h.api.cancelLogicDialog())
-      expect(h.api.logicDetailDialog).toBeNull()
-    } finally {
-      h.dispose()
-    }
-  })
-
-  test('模型未发布修订时禁止写路由 / SKU：落 noRevision 且不发请求', async () => {
-    let writes = 0
-    const h = mount({
-      getLogicalModelDetail: async () => ({ ...MODEL_DETAIL, revision: undefined }),
-      saveLogicalRoute: async () => {
-        writes += 1
-        return { ok: true, key: 'r1', revision: null }
-      },
-      saveLogicalPriceSKU: async () => {
-        writes += 1
-        return { ok: true, key: 'sku-1', revision: null }
-      },
-    })
-    try {
-      await runAction(() =>
-        h.api.triggerRowAction(MANAGE_LOGICAL_ROUTES_ACTION, MODEL_ROW, [MODEL_ROW], 'model'),
-      )
-      expect(h.api.logicDetailDialog?.revisionId).toBeNull()
-      await runAction(() =>
-        h.api.saveLogicRoute({
-          logicalModelRevisionId: 'rev-9',
-          channelModelId: 'cm-1',
-          enabled: true,
-          priority: 0,
-          weight: 1,
-        }),
-      )
-      expect(writes).toBe(0)
-      expect(h.api.notice).toEqual({
-        tone: 'warning',
-        messageKey: 'admin.logicalModel.notice.noRevision',
-      })
-      expect(h.api.logicDetailDialog).not.toBeNull()
-    } finally {
-      h.dispose()
-    }
-  })
-})
-
-describe('use-admin-action：协议目录按需加载与能力规格查表', () => {
-  const CREATE_CHANNEL_MODEL: ConfigAction = {
-    key: 'createChannelModel',
-    labelKey: 'admin.action.createChannelModel',
-    intent: 'createChannelModel',
-  }
-  const PUBLISH_ACTION: ConfigAction = {
-    key: 'publishLogicalRevision',
-    labelKey: 'admin.action.publishLogicalRevision',
-    intent: 'publishLogicalRevision',
-  }
-  const PROTOCOL_ROW: ProtocolMetadataDTO = {
-    id: 'acme.video.v1',
-    version: '1',
-    name: 'Acme Video',
-    vendor: 'acme',
-    categories: ['video'],
-    scopes: ['admin.system-channel'],
-    enabled: true,
-    capabilities: { quality: { control: 'select', kind: 'quality', values: ['high'] } },
-  }
-
-  test('打开渠道模型弹窗读一次目录并缓存；按协议 id 查能力规格', async () => {
-    let calls = 0
-    const h = mount({
-      listProtocols: async () => {
-        calls += 1
-        return [PROTOCOL_ROW]
-      },
-    })
-    try {
-      await runAction(() => h.api.triggerAction(CREATE_CHANNEL_MODEL))
-      expect(calls).toBe(1)
-      expect(h.api.protocols).toEqual([PROTOCOL_ROW])
-
-      await runAction(() => h.api.triggerAction(CREATE_CHANNEL_MODEL))
-      expect(calls).toBe(1)
-
-      expect(capabilityOfFn(h.api.protocols, 'acme.video.v1')).toEqual(PROTOCOL_ROW.capabilities)
-      expect(capabilityOfFn(h.api.protocols, 'missing')).toBeUndefined()
-      expect(capabilityOfFn(h.api.protocols, undefined)).toBeUndefined()
-
-      // 行携带协议 id（装配层按 source_channel_model_id 解析）时发布弹窗拿到能力规格；
-      // 缺省行降级为 undefined（Textarea）。
-      await runAction(() => h.api.triggerAction(PUBLISH_ACTION, { ...MODEL_ROW, protocolId: PROTOCOL_ROW.id }))
-      expect(h.api.publishDialog?.protocolId).toBe(PROTOCOL_ROW.id)
-      expect(h.api.publishCapabilitySpec).toEqual(PROTOCOL_ROW.capabilities)
-      await runAction(() => h.api.triggerAction(PUBLISH_ACTION, MODEL_ROW))
-      expect(h.api.publishCapabilitySpec).toBeUndefined()
     } finally {
       h.dispose()
     }

@@ -23,11 +23,13 @@ func TestAdminGrant_NonAdminForbiddenWritesNoAudit(t *testing.T) {
 		t.Fatalf("new billing module: %v", err)
 	}
 	handler, err := New(Deps{
-		Wallet:        module,
-		Orders:        module,
-		Admin:         module,
-		AdminAccounts: module,
-		UserID:        func(*http.Request) (string, bool) { return "user-1", true },
+		Wallet:         module,
+		Orders:         module,
+		Admin:          module,
+		AdminAccounts:  module,
+		MetricsReader:  module,
+		OverviewReader: module,
+		UserID:         func(*http.Request) (string, bool) { return "user-1", true },
 		AdminActor: func(*http.Request) (string, error) {
 			return "", errors.New("not an administrator")
 		},
@@ -88,11 +90,13 @@ func TestAdminOrderActions_WriteAuditThroughHTTP(t *testing.T) {
 		t.Fatalf("new billing module: %v", err)
 	}
 	handler, err := New(Deps{
-		Wallet:        module,
-		Orders:        module,
-		Admin:         module,
-		AdminAccounts: module,
-		UserID:        func(*http.Request) (string, bool) { return "user-1", true },
+		Wallet:         module,
+		Orders:         module,
+		Admin:          module,
+		AdminAccounts:  module,
+		MetricsReader:  module,
+		OverviewReader: module,
+		UserID:         func(*http.Request) (string, bool) { return "user-1", true },
 		AdminActor: func(*http.Request) (string, error) {
 			return "admin-1", nil
 		},
@@ -176,11 +180,11 @@ func TestAdminOrderActions_WriteAuditThroughHTTP(t *testing.T) {
 	}
 
 	settled, err := module.Order(ctx, settledID)
-	if err != nil || settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 200 {
+	if err != nil || settled.Status != "settled" || settled.ActualMicrocredits != 200 {
 		t.Fatalf("settled order = %+v err=%v, want settled at 200", settled, err)
 	}
 	restored, err := module.Order(ctx, restoredID)
-	if err != nil || restored.Status != "settled" || restored.ActualMicrocredits.Int64() != 100 {
+	if err != nil || restored.Status != "settled" || restored.ActualMicrocredits != 100 {
 		t.Fatalf("restored order = %+v err=%v, want settled at 100", restored, err)
 	}
 	uncertain, err := module.Order(ctx, uncertainID)

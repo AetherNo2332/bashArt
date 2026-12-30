@@ -33,6 +33,10 @@ export interface AccountProfile {
   email: string
   emailVerified: boolean
   avatarUrl: string | null
+  /** 头像模式：`preset` 预设 / `upload` 上传图；空串表示后端未声明。 */
+  avatarMode: string
+  /** 当前预设标识（`avatarMode=preset` 时有效）；空串表示未选预设。 */
+  avatarPreset: string
   /** 第三方登录提供方标识（如 oauth provider），未绑定为 null。 */
   oauthProvider: string | null
 }
@@ -78,25 +82,31 @@ export interface MemoryItem {
   updatedAt: number
 }
 
-export type FeedbackCategory = 'bug' | 'feature' | 'improvement' | 'other'
+/** 反馈生命周期：pending 待处理 / processing 处理中 / resolved 已解决 / closed 已关闭。 */
 export type FeedbackStatus = 'pending' | 'processing' | 'resolved' | 'closed'
 
-export interface FeedbackDraft {
-  category: FeedbackCategory
-  title: string
-  content: string
-}
-
+/** 一条本人反馈投影（附件只存资源 id，不拉取素材元数据）。 */
 export interface FeedbackItem {
   id: string
-  category: string
-  title: string
-  content: string
+  kind: string
   status: FeedbackStatus
+  title: string
+  contact: string
+  content: string
+  /** 管理员可见回复；未回复为空串。 */
   reply: string
-  repliedAt: number | null
+  repliedAt: number
+  attachmentIds: string[]
   createdAt: number
-  updatedAt: number
+}
+
+/** 反馈提交草稿；contact 留空由后端回落快照邮箱 / 用户名。 */
+export interface AccountFeedbackDraft {
+  title: string
+  kind: string
+  content: string
+  contact: string
+  attachmentIds: string[]
 }
 
 /** 钱包余额（积分单位；由后端微积分换算，前端不做金额换算）。 */
@@ -150,6 +160,10 @@ export interface AccountUserOSSConfig {
   locationID: string
   version: number
   createdAt: string
+  /** 最近一次自检通过时间（RFC3339）；未测过为空串。 */
+  testedAt: string
+  /** 最近一次自检通过摘要；未测过为空串。 */
+  testedDigest: string
 }
 
 /** 一条 OSS 历史修订记录（非密历史）。 */
@@ -165,6 +179,8 @@ export interface AccountUserOSSVersionMeta {
 export interface AccountUserOSSSettings {
   config: AccountUserOSSConfig | null
   history: AccountUserOSSVersionMeta[]
+  /** 后台是否开放用户自有 S3 兼容存储；关闭时 S3 选项禁用、保存拦截。 */
+  allowUserS3: boolean
 }
 
 /** 保存用户 OSS 草稿；凭证成对留空保留既有密封凭证。 */
@@ -190,6 +206,8 @@ export interface AccountUserOSSProbe {
   message: string
   reason: string
   testedAt: string
+  /** 本次自检结论摘要。 */
+  digest: string
 }
 
 /** 一条本人额度账本行（展示投影；null 时间表示未设置）。 */

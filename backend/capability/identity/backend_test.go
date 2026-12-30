@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -63,6 +65,21 @@ type memoryBackend struct {
 	policy    api.RegistrationPolicy
 	policyErr error
 	auditEntries    []auditmodel.Entry
+
+	// activity models the login-activity daily ledger. activityErr fails the
+	// next ledger port call so error propagation can be exercised without a
+	// swapped backend.
+	activity    map[string]activityRow
+	activityErr error
+}
+
+// activityRow is one in-memory (user, day) login fact.
+type activityRow struct {
+	userID string
+	day    string
+	logins int
+	first  time.Time
+	last   time.Time
 }
 
 func newBackend() *memoryBackend {
@@ -77,6 +94,7 @@ func newBackend() *memoryBackend {
 		counterExpiry: map[string]time.Time{},
 		rememberTTLs: map[string]time.Duration{},
 		now:          time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC),
+		activity:     map[string]activityRow{},
 	}
 }
 
@@ -93,13 +111,14 @@ func (m *memoryBackend) deps() contracttest.Deps {
 		Policy:     m,
 		Audit:      m,
 		Admin:      m,
+		Activity:   m,
 		Now:        func() time.Time { return m.now },
 		NewID:      m.id,
 		Fetch: func(context.Context, api.OutboundRequest) (*outbound.Response, error) {
 			return nil, errors.New("no egress in package tests")
 		},
 		Rand:      &sequenceReader{},
-		Providers: []api.Provider{testProvider()},
+		Providers: []api.OAuthProvider{testProvider()},
 		Scopes:    []string{"run", "asset"},
 		GrantKeys: [][]byte{testSecret()},
 	}
@@ -239,6 +258,87 @@ func (m *memoryBackend) UserCount(_ context.Context) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.users), nil
+}
+
+func (m *memoryBackend) CountActiveAdminsExcluding(_ context.Context, excludeID string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	count := 0
+	for _, user := range m.users {
+		if user.Role == "admin" && user.Status == "active" && user.ID != excludeID {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (m *memoryBackend) CountUsersByGroupCode(_ context.Context, code string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	count := 0
+	for _, user := range m.users {
+		if user.UserGroup == code {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (m *memoryBackend) BatchByIDs(_ context.Context, ids []string) ([]api.AdminUserSummary, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []api.AdminUserSummary{}
+	for _, id := range ids {
+		if user, ok := m.users[id]; ok {
+			out = append(out, api.AdminUserSummary{
+				UserID: user.ID, Username: user.Username, Email: user.Email,
+				DisplayName: user.DisplayName, Role: user.Role, Status: user.Status,
+				UserGroup: user.UserGroup, IsPromoter: user.IsPromoter,
+				EmailVerified: !user.EmailVerifiedAt.IsZero(),
+				CreatedAt:     user.CreatedAt, LastLoginAt: user.LastLoginAt,
+			})
+		}
+	}
+	return out, nil
+}
+
+func (m *memoryBackend) SearchIDs(_ context.Context, query string, limit int) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if query == "" || limit <= 0 {
+		return []string{}, nil
+	}
+	out := []string{}
+	for _, user := range m.users {
+		if strings.Contains(user.Username, query) || strings.Contains(user.Email, query) ||
+			strings.Contains(user.Phone, query) || strings.Contains(user.DisplayName, query) {
+			out = append(out, user.ID)
+		}
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+// OverviewTotals aggregates the in-memory account facts for the overview strip.
+func (m *memoryBackend) OverviewTotals(_ context.Context) (api.UserOverviewTotals, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := api.UserOverviewTotals{}
+	for _, user := range m.users {
+		out.TotalUsers++
+		switch user.Status {
+		case "active":
+			out.ActiveUsers++
+		case "disabled":
+			out.DisabledUsers++
+		}
+		if user.Role == "admin" && user.Status == "active" {
+			out.Admins++
+		}
+	}
+	return out, nil
 }
 
 func (m *memoryBackend) Create(_ context.Context, user api.User) error {
@@ -513,6 +613,78 @@ func (m *memoryBackend) Deliver(_ context.Context, delivery api.Delivery) error 
 
 func (m *memoryBackend) EmailAllowed(_ context.Context, _ string) (bool, error) { return true, nil }
 
+// RecordLogin models the idempotent (user, day) upsert of the ledger port.
+func (m *memoryBackend) RecordLogin(_ context.Context, userID, day string, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.activityErr != nil {
+		return m.activityErr
+	}
+	key := userID + "|" + day
+	row, ok := m.activity[key]
+	if !ok {
+		m.activity[key] = activityRow{userID: userID, day: day, logins: 1, first: now, last: now}
+		return nil
+	}
+	row.logins++
+	row.last = now
+	m.activity[key] = row
+	return nil
+}
+
+// CountActiveUsersInWindow models the distinct-user count over the inclusive day range.
+func (m *memoryBackend) CountActiveUsersInWindow(_ context.Context, start, end string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.activityErr != nil {
+		return 0, m.activityErr
+	}
+	seen := map[string]bool{}
+	for _, r := range m.activity {
+		if r.day >= start && r.day <= end {
+			seen[r.userID] = true
+		}
+	}
+	return len(seen), nil
+}
+
+// DailyActivity models the per-day distinct users and summed login count.
+func (m *memoryBackend) DailyActivity(_ context.Context, start, end string) ([]api.ActivityTrendDay, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.activityErr != nil {
+		return nil, m.activityErr
+	}
+	type agg struct {
+		users  map[string]bool
+		logins int
+	}
+	byDay := map[string]*agg{}
+	for _, r := range m.activity {
+		if r.day < start || r.day > end {
+			continue
+		}
+		a, ok := byDay[r.day]
+		if !ok {
+			a = &agg{users: map[string]bool{}}
+			byDay[r.day] = a
+		}
+		a.users[r.userID] = true
+		a.logins += r.logins
+	}
+	days := make([]string, 0, len(byDay))
+	for d := range byDay {
+		days = append(days, d)
+	}
+	sort.Strings(days)
+	out := make([]api.ActivityTrendDay, 0, len(days))
+	for _, d := range days {
+		a := byDay[d]
+		out = append(out, api.ActivityTrendDay{Day: d, ActiveUsers: len(a.users), Logins: a.logins})
+	}
+	return out, nil
+}
+
 // sequenceReader yields different bytes on every read so consecutive tokens and
 // codes never collide.
 type sequenceReader struct{ next byte }
@@ -535,8 +707,8 @@ func newModuleForTest(t *testing.T) (*Module, *memoryBackend) {
 	return module, backend
 }
 
-func testProvider() api.Provider {
-	return api.Provider{
+func testProvider() api.OAuthProvider {
+	return api.OAuthProvider{
 		Name:         "oidc",
 		AuthorizeURL: "https://idp.example.com/authorize",
 		TokenURL:     "https://idp.example.com/token",

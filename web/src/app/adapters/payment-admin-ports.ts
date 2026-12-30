@@ -12,7 +12,6 @@ import type {
   PaymentOrder,
   PaymentProductAdminPort,
   PaymentProductWritePort,
-  PaymentReconciliationPort,
   PaymentSettings,
   PaymentSettingsPort,
   PaymentSettingsWrite,
@@ -64,12 +63,12 @@ type AdminPaymentChannelCapabilities = AdminPaymentChannelCatalog['capabilities'
  *   `GET /payment/admin/reconciliations/{run_id}/items`、`GET /payment/admin/products`；
  *   域 query 映射为后端真实筛选项（含 `page` / `page_size`），空值不下发，
  *   不伪造后端没有的筛选；
- * - 导出轴：按日对账 CSV（legacy `export?day=`）与三条 `export.csv`；
+ * - 导出轴：订单 / 已存对账批次 / 对账明细三条 `export.csv`；
  * - 写轴：`POST /payment/admin/reconciliations`（手动对账）、
- *   `POST /payment/admin/orders/{id}/query|close`（查单 / 关单）。
+ *   `POST /payment/admin/orders/{id}/query|close|refund`（查单 / 关单 / 退款）。
  *
  * 适配器只做字段改名 / 展示拼接，不重算支付规则：不算金额、不判权限、不造 URL；
- * 金额不做币种换算，`amount` 仅拼展示串（`AmountCents` + `Currency`）。
+ * 金额不做币种换算，`amount` 仅拼展示串（`amount_cents` + `currency`）。
  *
  * 错误约定：
  * - 读轴：能力包分类化 `PaymentError` 原样上抛（调用方据此落不可用态，不伪造空页）；
@@ -78,7 +77,7 @@ type AdminPaymentChannelCapabilities = AdminPaymentChannelCatalog['capabilities'
  * - 写轴：分类化失败转为可判别回执 `{ok:false, kind, message, status, code}`；
  *   成功回执只携带后端真实返回的对账报告 / 订单视图。
  */
-export type PaymentAdminCapability = Pick<PaymentReconciliationPort, 'exportCsv'> &
+export type PaymentAdminCapability =
   Pick<PaymentAdminReadPort, 'listOrders' | 'listReconciliations' | 'listReconciliationItems'> &
   PaymentAdminExportPort &
   PaymentAdminWritePort &
@@ -109,6 +108,7 @@ function toOrderQuery(query: AdminPaymentOrderQuery = {}): OrderQuery {
 function toReconciliationQuery(query: AdminPaymentReconciliationQuery = {}): ReconciliationQuery {
   const mapped: ReconciliationQuery = {}
   if (query.status !== undefined) mapped.status = query.status
+  if (query.provider !== undefined) mapped.provider = query.provider
   if (query.from !== undefined) mapped.from = query.from
   if (query.to !== undefined) mapped.to = query.to
   if (query.page !== undefined) mapped.page = query.page
@@ -163,35 +163,40 @@ function toFailure(error: unknown): AdminFailure {
 /** 后端 `PaymentOrder` → 域订单视图（字段逐项搬运，不推导状态）。 */
 function orderToView(order: PaymentOrder): AdminPaymentOrderView {
   return {
-    id: order.ID,
-    userId: order.UserID,
-    productId: order.ProductID,
-    provider: order.Provider,
-    providerOrderId: order.ProviderOrderID,
-    tradeNo: order.TradeNo,
-    amountCents: order.AmountCents,
-    paidCents: order.PaidCents,
-    currency: order.Currency,
-    status: order.Status,
-    creditedMicrocredits: order.CreditedMicrocredits,
-    stockReserved: order.StockReserved,
-    idempotencyKey: order.IdempotencyKey,
-    payUrl: order.PayURL,
-    createdAt: order.CreatedAt,
-    updatedAt: order.UpdatedAt,
-    paidAt: order.PaidAt,
-    creditedAt: order.CreditedAt,
+    id: order.id,
+    userId: order.user_id,
+    productId: order.product_id,
+    productName: order.product_name ?? '',
+    provider: order.provider,
+    providerOrderId: order.provider_order_id,
+    tradeNo: order.trade_no,
+    amountCents: order.amount_cents,
+    paidCents: order.paid_cents,
+    currency: order.currency,
+    status: order.status,
+    creditedMicrocredits: order.credited_microcredits,
+    stockReserved: order.stock_reserved,
+    idempotencyKey: order.idempotency_key,
+    payUrl: order.pay_url,
+    createdAt: order.created_at,
+    updatedAt: order.updated_at,
+    paidAt: order.paid_at,
+    creditedAt: order.credited_at,
+    refundedAt: order.refunded_at,
+    refundedBy: order.refunded_by,
+    refundReason: order.refund_reason,
   }
 }
 
 /** 后端 `ReconcileReport` → 域对账摘要投影；空明细归一为空数组。 */
 function reportToView(report: ReconcileReport): AdminPaymentReconcileReport {
   return {
-    day: report.Day,
-    runId: report.RunID,
-    checked: report.Checked,
-    mismatched: report.Mismatched,
-    items: report.Items ?? [],
+    day: report.day,
+    runId: report.run_id,
+    checked: report.checked,
+    mismatched: report.mismatched,
+    provider: report.provider ?? '',
+    items: report.items ?? [],
   }
 }
 
@@ -279,19 +284,25 @@ function settingsToWire(write: AdminPaymentSettingsWrite): PaymentSettingsWrite 
   }
 }
 
+/** 后端 `duration_mode` 缺省空串 = days；仅 'permanent' 显式归一，其余回落 days。 */
+function normalizeDurationMode(raw: string | undefined): 'days' | 'permanent' {
+  return raw === 'permanent' ? 'permanent' : 'days'
+}
+
 function productToView(product: Product): AdminPaymentProduct {
   return {
-    id: product.ID,
-    name: product.Name,
-    kind: product.Kind,
-    microcredits: product.Microcredits,
-    priceCents: product.PriceCents,
-    currency: product.Currency,
-    stock: product.Stock,
-    active: product.Active,
-    storageBytes: product.StorageBytes,
-    storageDays: product.StorageDays,
-    perUserLimit: product.PerUserLimit,
+    id: product.id,
+    name: product.name,
+    kind: product.kind,
+    microcredits: product.microcredits,
+    priceCents: product.price_cents,
+    currency: product.currency,
+    stock: product.stock,
+    active: product.active,
+    storageBytes: product.storage_bytes,
+    storageDays: product.storage_days,
+    durationMode: normalizeDurationMode(product.duration_mode),
+    perUserLimit: product.per_user_limit,
   }
 }
 
@@ -302,35 +313,37 @@ function productToView(product: Product): AdminPaymentProduct {
  */
 function productToRow(product: Product): AdminRow {
   return {
-    id: product.ID,
-    name: product.Name,
-    kind: product.Kind,
-    price: `${product.PriceCents} ${product.Currency}`.trim(),
-    priceCents: product.PriceCents,
-    currency: product.Currency,
-    stock: product.Stock,
-    microcredits: product.Microcredits,
-    storageBytes: product.StorageBytes,
-    storageDays: product.StorageDays,
-    perUserLimit: product.PerUserLimit,
-    active: product.Active,
-    status: product.Active ? 'active' : 'disabled',
+    id: product.id,
+    name: product.name,
+    kind: product.kind,
+    price: `${product.price_cents} ${product.currency}`.trim(),
+    priceCents: product.price_cents,
+    currency: product.currency,
+    stock: product.stock,
+    microcredits: product.microcredits,
+    storageBytes: product.storage_bytes,
+    storageDays: product.storage_days,
+    durationMode: product.duration_mode ?? '',
+    perUserLimit: product.per_user_limit,
+    active: product.active,
+    status: product.active ? 'active' : 'disabled',
   }
 }
 
 function productToWire(product: AdminPaymentProduct): Product {
   return {
-    ID: product.id,
-    Name: product.name,
-    Kind: product.kind,
-    Microcredits: product.microcredits,
-    PriceCents: product.priceCents,
-    Currency: product.currency,
-    Stock: product.stock,
-    Active: product.active,
-    StorageBytes: product.storageBytes,
-    StorageDays: product.storageDays,
-    PerUserLimit: product.perUserLimit,
+    id: product.id,
+    name: product.name,
+    kind: product.kind,
+    microcredits: product.microcredits,
+    price_cents: product.priceCents,
+    currency: product.currency,
+    stock: product.stock,
+    active: product.active,
+    storage_bytes: product.storageBytes,
+    storage_days: product.storageDays,
+    duration_mode: product.durationMode,
+    per_user_limit: product.perUserLimit,
   }
 }
 
@@ -345,31 +358,37 @@ export function createPaymentAdminPorts(
       query?: AdminPaymentOrderQuery,
     ): Promise<AdminListPage<AdminRow>> {
       const page = await payment.listOrders(toOrderQuery(query))
-      const orders = page.Orders ?? []
+      const orders = page.orders ?? []
       const rows: AdminRow[] = orders.map((order) => ({
-        order: order.ID,
-        user: order.UserID,
-        amount: `${order.AmountCents} ${order.Currency}`.trim(),
-        status: order.Status,
-        time: order.CreatedAt,
+        order: order.id,
+        user: order.user_id,
+        productName: order.product_name ?? '',
+        provider: order.provider,
+        amount: `${order.amount_cents} ${order.currency}`.trim(),
+        status: order.status,
+        time: order.created_at,
+        refundedAt: order.refunded_at,
+        refundedBy: order.refunded_by,
+        refundReason: order.refund_reason,
       }))
-      return { rows, total: page.Total, page: page.Page }
+      return { rows, total: page.total, page: page.page }
     },
 
     async listPaymentReconciliations(
       query?: AdminPaymentReconciliationQuery,
     ): Promise<AdminListPage<AdminRow>> {
       const page = await payment.listReconciliations(toReconciliationQuery(query))
-      const runs = page.Runs ?? []
+      const runs = page.runs ?? []
       const rows: AdminRow[] = runs.map((run) => ({
-        id: run.ID,
-        day: run.Day,
-        checked: run.Checked,
-        mismatched: run.Mismatched,
-        status: run.Status,
-        time: run.CreatedAt,
+        id: run.id,
+        day: run.day,
+        checked: run.checked,
+        mismatched: run.mismatched,
+        provider: run.provider ?? '',
+        status: run.status,
+        time: run.created_at,
       }))
-      return { rows, total: page.Total, page: page.Page }
+      return { rows, total: page.total, page: page.page }
     },
 
     async listPaymentReconciliationItems(
@@ -377,22 +396,18 @@ export function createPaymentAdminPorts(
       query?: AdminPaymentReconciliationItemQuery,
     ): Promise<AdminListPage<AdminRow>> {
       const page = await payment.listReconciliationItems(runId, toItemQuery(query))
-      const items = page.Items ?? []
+      const items = page.items ?? []
       const rows: AdminRow[] = items.map((item) => ({
-        order: item.PaymentOrderID,
-        kind: item.Kind,
-        reference: item.ID,
-        time: item.CreatedAt,
-        memo: item.Detail,
+        order: item.payment_order_id,
+        kind: item.kind,
+        reference: item.id,
+        time: item.created_at,
+        memo: item.detail,
       }))
-      return { rows, total: page.Total, page: page.Page }
+      return { rows, total: page.total, page: page.page }
     },
 
     // 导出轴：分类化失败原样上抛（保留 kind / status / code / message），不吞成 null。
-    async exportPaymentReconciliationCsv(day: string, signal?: AbortSignal): Promise<Blob> {
-      return payment.exportCsv(day, signal)
-    },
-
     async exportPaymentOrdersCsv(signal?: AbortSignal): Promise<Blob> {
       return payment.exportOrdersCsv({}, signal)
     },
@@ -407,10 +422,11 @@ export function createPaymentAdminPorts(
 
     async runPaymentReconciliation(
       day: string,
+      provider?: string,
       signal?: AbortSignal,
     ): Promise<AdminPaymentReconcileResult> {
       try {
-        const report = await payment.runReconciliation(day, signal)
+        const report = await payment.runReconciliation(day, provider, signal)
         return { ok: true, report: reportToView(report) }
       } catch (err) {
         return { ok: false, ...toFailure(err) }
@@ -435,6 +451,24 @@ export function createPaymentAdminPorts(
     ): Promise<AdminPaymentOrderResult> {
       try {
         const order = await payment.closeOrder(orderId, signal)
+        return { ok: true, order: orderToView(order) }
+      } catch (err) {
+        return { ok: false, ...toFailure(err) }
+      }
+    },
+
+    async refundPaymentOrder(
+      orderId: string,
+      reason?: string,
+      signal?: AbortSignal,
+    ): Promise<AdminPaymentOrderResult> {
+      try {
+        const trimmedReason = (reason ?? '').trim()
+        const order = await payment.refundOrder(
+          orderId,
+          trimmedReason.length > 0 ? { reason: trimmedReason } : {},
+          signal,
+        )
         return { ok: true, order: orderToView(order) }
       } catch (err) {
         return { ok: false, ...toFailure(err) }
@@ -520,15 +554,15 @@ export function createPaymentAdminPorts(
     ): Promise<AdminListPage<AdminRow> | PaymentChannelUnavailable> {
       if (payment.listProducts === undefined) return null
       const page = await payment.listProducts(toProductQuery(query))
-      const products = page.Products ?? []
-      return { rows: products.map(productToRow), total: page.Total, page: page.Page }
+      const products = page.products ?? []
+      return { rows: products.map(productToRow), total: page.total, page: page.page }
     },
 
     async createPaymentProduct(product: AdminPaymentProduct): Promise<AdminWriteResult> {
       if (payment.createProduct === undefined) return UNAVAILABLE_WRITE_RESULT
       try {
         const created = await payment.createProduct(productToWire(product))
-        return { ok: true, key: created.ID, revision: null }
+        return { ok: true, key: created.id, revision: null }
       } catch (err) {
         return { ok: false, ...toFailure(err) }
       }
@@ -541,7 +575,7 @@ export function createPaymentAdminPorts(
       if (payment.updateProduct === undefined) return UNAVAILABLE_WRITE_RESULT
       try {
         const updated = await payment.updateProduct(id, productToWire(product))
-        return { ok: true, key: updated.ID, revision: null }
+        return { ok: true, key: updated.id, revision: null }
       } catch (err) {
         return { ok: false, ...toFailure(err) }
       }
@@ -551,7 +585,7 @@ export function createPaymentAdminPorts(
       if (payment.activateProduct === undefined) return UNAVAILABLE_WRITE_RESULT
       try {
         const updated = await payment.activateProduct(id, active)
-        return { ok: true, key: updated.ID, revision: null }
+        return { ok: true, key: updated.id, revision: null }
       } catch (err) {
         return { ok: false, ...toFailure(err) }
       }

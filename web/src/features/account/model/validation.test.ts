@@ -1,8 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
-  FEEDBACK_CONTENT_MAX_LENGTH,
-  FEEDBACK_TITLE_MAX_LENGTH,
   clampInt,
+  feedbackAttachmentKind,
   validateChannelDraft,
   validateEmail,
   validateFeedbackDraft,
@@ -64,26 +63,40 @@ describe('资料与渠道校验', () => {
     expect(clampInt(Number.NaN, 1, 9)).toBe(1)
   })
 
-  test('反馈草稿校验：必填与按码点长度上限', () => {
-    expect(validateFeedbackDraft({ category: 'bug', title: '   ', content: '' })).toEqual({
-      title: 'empty',
-      content: 'empty',
-    })
+  test('反馈附件类型：仅图片 / 视频放行，其余拒绝', () => {
+    expect(feedbackAttachmentKind(new File(['x'], 'a.png', { type: 'image/png' }))).toBe('image')
+    expect(feedbackAttachmentKind(new File(['x'], 'a.jpg', { type: 'image/jpeg' }))).toBe('image')
+    expect(feedbackAttachmentKind(new File(['x'], 'a.mp4', { type: 'video/mp4' }))).toBe('video')
+    expect(feedbackAttachmentKind(new File(['x'], 'a.webm', { type: 'video/webm' }))).toBe('video')
+    // 缺 MIME 时按扩展名兜底。
+    expect(feedbackAttachmentKind(new File(['x'], 'clip.mov', { type: '' }))).toBe('video')
+    expect(feedbackAttachmentKind(new File(['x'], 'note.txt', { type: 'text/plain' }))).toBeNull()
+    expect(feedbackAttachmentKind(new File(['x'], 'model.bin', { type: 'application/octet-stream' }))).toBeNull()
+  })
+
+  test('反馈草稿：标题必填、类型须在词表、长度上限', () => {
+    expect(
+      validateFeedbackDraft({ title: '', kind: 'bug', content: '', contact: '', attachmentIds: [] }),
+    ).toEqual({ title: 'empty' })
+    expect(
+      validateFeedbackDraft({ title: '标题', kind: 'weird', content: '', contact: '', attachmentIds: [] }),
+    ).toEqual({ kind: 'invalid' })
     expect(
       validateFeedbackDraft({
-        category: 'feature',
-        title: 'a'.repeat(FEEDBACK_TITLE_MAX_LENGTH + 1),
-        content: 'b'.repeat(FEEDBACK_CONTENT_MAX_LENGTH + 1),
+        title: 't'.repeat(201),
+        kind: 'feature',
+        content: 'x'.repeat(20_001),
+        contact: 'c'.repeat(201),
+        attachmentIds: [],
       }),
-    ).toEqual({
-      title: 'tooLong',
-      content: 'tooLong',
-    })
+    ).toEqual({ title: 'tooLong', content: 'tooLong', contact: 'tooLong' })
     expect(
       validateFeedbackDraft({
-        category: 'improvement',
-        title: '😀'.repeat(FEEDBACK_TITLE_MAX_LENGTH),
-        content: 'ok',
+        title: '标题',
+        kind: 'other',
+        content: '描述',
+        contact: 'alice@example.com',
+        attachmentIds: ['res-1'],
       }),
     ).toEqual({})
   })

@@ -4,8 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
-	"net/http"
+		"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -26,6 +25,9 @@ const (
 	userTwoID   = "u2"
 	adminUserID = "admin-1"
 )
+
+// pi returns a non-nil *int64 for the nullable cost snapshot fields.
+func pi(v int64) *int64 { return &v }
 
 // asUser marks the request with the caller the UserID port resolved.
 func asUser(r *http.Request, userID string) *http.Request {
@@ -64,7 +66,7 @@ type walletCall struct {
 	ip     string
 	memo   string
 	count  int
-	amount big.Int
+	amount int64
 	expiry time.Time
 }
 
@@ -88,12 +90,12 @@ func (f *fakeWallet) Redeem(_ context.Context, userID, code, clientIP string) (a
 	return f.account, f.err
 }
 
-func (f *fakeWallet) CreateRedeemBatch(_ context.Context, actorUserID string, amount big.Int, count int, note string, expiresAt time.Time) (api.RedeemBatch, error) {
+func (f *fakeWallet) CreateRedeemBatch(_ context.Context, actorUserID string, amount int64, count int, note string, expiresAt time.Time) (api.RedeemBatch, error) {
 	f.calls = append(f.calls, walletCall{kind: "batch", actor: actorUserID, amount: amount, count: count, memo: note, expiry: expiresAt})
 	return f.batch, f.err
 }
 
-func (f *fakeWallet) AdminGrant(_ context.Context, actorUserID, userID string, amount big.Int, memo string) (api.Account, error) {
+func (f *fakeWallet) AdminGrant(_ context.Context, actorUserID, userID string, amount int64, memo string) (api.Account, error) {
 	f.calls = append(f.calls, walletCall{kind: "grant", actor: actorUserID, userID: userID, amount: amount, memo: memo})
 	return f.account, f.err
 }
@@ -104,7 +106,7 @@ type orderCall struct {
 	action         string
 	orderID        string
 	providerReq    string
-	amount         big.Int
+	amount         int64
 	actor          string
 	reason         string
 	idempotencyKey string
@@ -155,7 +157,7 @@ func (f *fakeOrders) AdminSettle(_ context.Context, actorUserID string, req api.
 	return f.order, f.err
 }
 
-func (f *fakeOrders) Refund(_ context.Context, orderID string, amount big.Int, actorUserID, reason, idempotencyKey string) (api.Order, error) {
+func (f *fakeOrders) Refund(_ context.Context, orderID string, amount int64, actorUserID, reason, idempotencyKey string) (api.Order, error) {
 	f.calls = append(f.calls, orderCall{action: "refund", orderID: orderID, amount: amount, actor: actorUserID, reason: reason, idempotencyKey: idempotencyKey})
 	return f.order, f.err
 }
@@ -175,7 +177,7 @@ func (f *fakeOrders) Restore(_ context.Context, actorUserID string, req api.Sett
 	return f.order, f.err
 }
 
-func (f *fakeOrders) AdminResolve(_ context.Context, actorUserID, orderID, action string, amount big.Int, note string) (api.Order, error) {
+func (f *fakeOrders) AdminResolve(_ context.Context, actorUserID, orderID, action string, amount int64, note string) (api.Order, error) {
 	f.calls = append(f.calls, orderCall{action: "resolve", actor: actorUserID, orderID: orderID, adminAction: action, amount: amount, note: note})
 	return f.order, f.err
 }
@@ -195,6 +197,16 @@ func (f *fakeOrders) DisableRedeemCode(_ context.Context, actorUserID, codeID, n
 	return api.RedeemCode{}, f.err
 }
 
+func (f *fakeOrders) AdminRestoreCharge(_ context.Context, actorUserID, orderID string, amount int64, reason string) (api.Order, error) {
+	f.calls = append(f.calls, orderCall{action: "restore_charge", actor: actorUserID, orderID: orderID, amount: amount, reason: reason})
+	return f.order, f.err
+}
+
+func (f *fakeOrders) AdminWaive(_ context.Context, actorUserID, orderID, reason string) (api.Order, error) {
+	f.calls = append(f.calls, orderCall{action: "waive", actor: actorUserID, orderID: orderID, reason: reason})
+	return f.order, f.err
+}
+
 // fakeAdmin is the administrator read port spy: it records the exact query
 // the handler projected and returns a canned page.
 type fakeAdmin struct {
@@ -205,6 +217,7 @@ type fakeAdmin struct {
 	ledgerPage  api.LedgerPage
 	batchPage   api.RedeemBatchPage
 	codePage    api.RedeemCodePage
+	ordersPage  api.BillingOrderPage
 	err         error
 	calls       int
 }
@@ -234,19 +247,57 @@ func (f *fakeAdmin) GetRedeemCode(_ context.Context, codeID string) (api.RedeemC
 	return api.RedeemCode{}, f.err
 }
 
-func (f *fakeAdmin) ListBillingOrders(_ context.Context, query api.OrderQuery) (api.OrderPage, error) {
+func (f *fakeAdmin) ListBillingOrders(_ context.Context, query api.BillingOrderQuery) (api.BillingOrderPage, error) {
 	f.calls++
 	_ = query
-	return api.OrderPage{}, f.err
+	return f.ordersPage, f.err
+}
+
+func (f *fakeAdmin) OrdersByIDs(_ context.Context, _ []string) ([]api.Order, error) {
+	f.calls++
+	return nil, f.err
+}
+
+// fakeMetrics is the administrator metrics read port spy: it records the query
+// and returns a canned result or classified error.
+type fakeMetrics struct {
+	result    api.OrderMetricsResult
+	err       error
+	lastQuery api.OrderMetricsQuery
+	calls     int
+}
+
+func (f *fakeMetrics) OrderMetrics(_ context.Context, query api.OrderMetricsQuery) (api.OrderMetricsResult, error) {
+	f.calls++
+	f.lastQuery = query
+	return f.result, f.err
+}
+
+// fakeAdminOverview is the administrator overview read port spy: it records the
+// call and returns a canned total or classified error.
+type fakeAdminOverview struct {
+	total int64
+	err   error
+	calls int
+}
+
+func (f *fakeAdminOverview) TotalAvailableMicrocredits(_ context.Context) (int64, error) {
+	f.calls++
+	if f.err != nil {
+		return 0, f.err
+	}
+	return f.total, nil
 }
 
 func newHandler(t *testing.T, wallet api.Wallet, orders api.OrderManager) *Handler {
 	t.Helper()
 	handler, err := New(Deps{
-		Wallet:        wallet,
-		Orders:        orders,
-		Admin:         &fakeAdmin{},
-		AdminAccounts: &fakeAdminAccounts{},
+		Wallet:         wallet,
+		Orders:         orders,
+		Admin:          &fakeAdmin{},
+		AdminAccounts:  &fakeAdminAccounts{},
+		MetricsReader:  &fakeMetrics{},
+		OverviewReader: &fakeAdminOverview{},
 		UserID: func(r *http.Request) (string, bool) {
 			id, _ := r.Context().Value(callerKey{}).(string)
 			return id, id != ""
@@ -270,7 +321,7 @@ func newHandler(t *testing.T, wallet api.Wallet, orders api.OrderManager) *Handl
 func newHandlerWithPorts(t *testing.T, wallet api.Wallet, orders api.OrderManager,
 	userID func(*http.Request) (string, bool), adminActor func(*http.Request) (string, error)) *Handler {
 	t.Helper()
-	handler, err := New(Deps{Wallet: wallet, Orders: orders, Admin: &fakeAdmin{}, AdminAccounts: &fakeAdminAccounts{}, UserID: userID, AdminActor: adminActor})
+	handler, err := New(Deps{Wallet: wallet, Orders: orders, Admin: &fakeAdmin{}, AdminAccounts: &fakeAdminAccounts{}, MetricsReader: &fakeMetrics{}, OverviewReader: &fakeAdminOverview{}, UserID: userID, AdminActor: adminActor})
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
@@ -296,7 +347,7 @@ func TestBillingHTTP_NewRequiresAuthPorts(t *testing.T) {
 	allowUser := func(*http.Request) (string, bool) { return userOneID, true }
 	allowAdmin := func(*http.Request) (string, error) { return adminUserID, nil }
 	valid := func() Deps {
-		return Deps{Wallet: &fakeWallet{}, Orders: &fakeOrders{}, Admin: &fakeAdmin{}, AdminAccounts: &fakeAdminAccounts{}, UserID: allowUser, AdminActor: allowAdmin}
+		return Deps{Wallet: &fakeWallet{}, Orders: &fakeOrders{}, Admin: &fakeAdmin{}, AdminAccounts: &fakeAdminAccounts{}, MetricsReader: &fakeMetrics{}, OverviewReader: &fakeAdminOverview{}, UserID: allowUser, AdminActor: allowAdmin}
 	}
 	cases := []struct {
 		name    string
@@ -307,6 +358,7 @@ func TestBillingHTTP_NewRequiresAuthPorts(t *testing.T) {
 		{"orders", func(d *Deps) { d.Orders = nil }, "Deps.Orders"},
 		{"admin read", func(d *Deps) { d.Admin = nil }, "Deps.Admin is required"},
 		{"admin accounts", func(d *Deps) { d.AdminAccounts = nil }, "Deps.AdminAccounts is required"},
+		{"overview reader", func(d *Deps) { d.OverviewReader = nil }, "Deps.OverviewReader is required"},
 		{"user id resolver", func(d *Deps) { d.UserID = nil }, "Deps.UserID is required"},
 		{"admin actor resolver", func(d *Deps) { d.AdminActor = nil }, "Deps.AdminActor is required"},
 	}
@@ -512,8 +564,8 @@ func TestServeHTTP_OrderCommands(t *testing.T) {
 	if reserve.UserID != userOneID || reserve.Capability != "text" || reserve.IdempotencyKey != "k1" {
 		t.Fatalf("reserve request = %+v", reserve)
 	}
-	if reserve.Microcredits.Cmp(big.NewInt(300)) != 0 {
-		t.Fatalf("reserve microcredits = %s, want 300", reserve.Microcredits.String())
+	if reserve.Microcredits != 300 {
+		t.Fatalf("reserve microcredits = %d, want 300", reserve.Microcredits)
 	}
 
 	bad := serve(handler, asUser(httptest.NewRequest(http.MethodPost, "/billing/orders", strings.NewReader(`{"action":"explode"}`)), userOneID))
@@ -692,7 +744,7 @@ func TestBillingHTTP_OrderAdminOnlyActions(t *testing.T) {
 			}
 			if tc.name == "settle" {
 				call := orders.calls[0]
-				if call.orderID != "o1" || call.actor != adminUserID || call.amount.Cmp(big.NewInt(100)) != 0 {
+				if call.orderID != "o1" || call.actor != adminUserID || call.amount!= 100 {
 					t.Fatalf("admin settle call = %+v, want declared amount 100 for o1 by admin %q", call, adminUserID)
 				}
 			}
@@ -719,7 +771,7 @@ func TestBillingHTTP_OrderActionsForwardAdminActor(t *testing.T) {
 			body:       `{"action":"reserve","user_id":"u1","capability":"text","idempotency_key":"k-actor","microcredits":300,"actor_user_id":"forged-evil"}`,
 			wantAction: "admin_reserve",
 			check: func(t *testing.T, call orderCall) {
-				if call.reserve.UserID != userOneID || call.reserve.IdempotencyKey != "k-actor" || call.reserve.Microcredits.Int64() != 300 {
+				if call.reserve.UserID != userOneID || call.reserve.IdempotencyKey != "k-actor" || call.reserve.Microcredits != 300 {
 					t.Fatalf("reserve request = %+v", call.reserve)
 				}
 			},
@@ -770,7 +822,7 @@ func TestBillingHTTP_OrderActionsForwardAdminActor(t *testing.T) {
 			body:       `{"action":"refund","order_id":"o1","microcredits":100,"reason":"manual","actor_user_id":"forged-evil"}`,
 			wantAction: "refund",
 			check: func(t *testing.T, call orderCall) {
-				if call.orderID != "o1" || call.reason != "manual" || call.amount.Cmp(big.NewInt(100)) != 0 {
+				if call.orderID != "o1" || call.reason != "manual" || call.amount!= 100 {
 					t.Fatalf("refund call = %+v", call)
 				}
 			},
@@ -832,7 +884,7 @@ func TestBillingHTTP_AdminResolveSettleKeepsDeclaredAmount(t *testing.T) {
 	if call.actor != adminUserID || call.actor == "forged-evil" {
 		t.Fatalf("resolve settle actor = %q, want admin %q", call.actor, adminUserID)
 	}
-	if call.orderID != "o1" || call.amount.Cmp(big.NewInt(1234)) != 0 || call.note != "operator settle" {
+	if call.orderID != "o1" || call.amount!= 1234 || call.note != "operator settle" {
 		t.Fatalf("resolve settle call = %+v, want declared amount 1234 and the note", call)
 	}
 }
@@ -859,13 +911,13 @@ func TestBillingHTTP_OrderActorsComeFromAdminSession(t *testing.T) {
 	if refund.actor == "forged-evil" {
 		t.Fatal("refund actor came from the request body")
 	}
-	if refund.orderID != "o1" || refund.reason != "manual refund" || refund.amount.Cmp(big.NewInt(100)) != 0 {
+	if refund.orderID != "o1" || refund.reason != "manual refund" || refund.amount!= 100 {
 		t.Fatalf("refund call = %+v", refund)
 	}
 	// The legacy request body has no idempotency_key: a stable key is synthesized from the
 	// operator request (actor, order, amount, reason) instead of leaving the
 	// whole refund unkeyed.
-	wantKey := syntheticRefundKey(adminUserID, "o1", *big.NewInt(100), "manual refund")
+	wantKey := syntheticRefundKey(adminUserID, "o1", 100, "manual refund")
 	if refund.idempotencyKey != wantKey {
 		t.Fatalf("refund idempotency key = %q, want the synthesized %q", refund.idempotencyKey, wantKey)
 	}
@@ -1182,7 +1234,7 @@ func TestBillingHTTP_AdminGrantRequiresAdminAndUsesSessionActor(t *testing.T) {
 		t.Fatalf("wallet calls = %+v, want one grant", wallet.calls)
 	}
 	call := wallet.calls[0]
-	if call.kind != "grant" || call.actor != adminUserID || call.userID != userTwoID || call.amount.Cmp(big.NewInt(500)) != 0 || call.memo != "goodwill" {
+	if call.kind != "grant" || call.actor != adminUserID || call.userID != userTwoID || call.amount!= 500 || call.memo != "goodwill" {
 		t.Fatalf("grant call = %+v", call)
 	}
 }
@@ -1208,7 +1260,7 @@ func TestBillingHTTP_AdminRedeemBatchesRequiresAdmin(t *testing.T) {
 		t.Fatalf("admin batch status = %d body=%s", rec.Code, rec.Body.String())
 	}
 	if len(wallet.calls) != 1 || wallet.calls[0].kind != "batch" || wallet.calls[0].actor != adminUserID ||
-		wallet.calls[0].count != 3 || wallet.calls[0].amount.Cmp(big.NewInt(250)) != 0 || wallet.calls[0].memo != "campaign" {
+		wallet.calls[0].count != 3 || wallet.calls[0].amount!= 250 || wallet.calls[0].memo != "campaign" {
 		t.Fatalf("batch call = %+v", wallet.calls)
 	}
 }
@@ -1329,13 +1381,96 @@ func TestBillingHTTP_ReserveForwardsPriceSnapshot(t *testing.T) {
 	if reserve.UserID != userOneID {
 		t.Fatalf("reserve target = %q, want %q", reserve.UserID, userOneID)
 	}
-	if reserve.BillingMode != "token" || !reserve.ChargeLimitSet || reserve.ChargeLimitMicrocredits.Int64() != 900 ||
+	if reserve.BillingMode != "token" || !reserve.ChargeLimitSet || reserve.ChargeLimitMicrocredits != 900 ||
 		reserve.MultiplierBPS != 12000 || reserve.PriceTierID != "tier-1" || reserve.PriceTierVersion != 7 ||
-		reserve.UserGroup != "pro" || reserve.PriceCurrency != "CNY" || reserve.CurrencyRateMicrocredits.Int64() != 1000000 ||
+		reserve.UserGroup != "pro" || reserve.PriceCurrency != "CNY" || reserve.CurrencyRateMicrocredits != 1000000 ||
 		reserve.VideoFormulaTokens != 11 || reserve.ReferenceVideoDurationMillis != 15000 || reserve.ReferenceVideoPixels != 1048576 ||
-		reserve.InputTokenPriceMicrocredits.Int64() != 2 || reserve.OutputTokenPriceMicrocredits.Int64() != 8 ||
-		reserve.CachedTokenPriceMicrocredits.Int64() != 1 || reserve.CacheWriteTokenPriceMicrocredits.Int64() != 3 ||
-		reserve.UnitPriceMicrocredits.Int64() != 5 {
+		reserve.InputTokenPriceMicrocredits != 2 || reserve.OutputTokenPriceMicrocredits != 8 ||
+		reserve.CachedTokenPriceMicrocredits != 1 || reserve.CacheWriteTokenPriceMicrocredits != 3 ||
+		reserve.UnitPriceMicrocredits != 5 {
 		t.Fatalf("reserve snapshot was not forwarded: %+v", reserve)
+	}
+}
+
+// TestBillingHTTP_AdminOrdersWiresModelProjection pins the administrator order
+// list wire: legacy PascalCase keys are unchanged, the model facts are emitted
+// as snake_case model_key/model_code/model_name, an order without a projection
+// sends explicit empty code/name, and the internal routing ids never leak.
+func TestBillingHTTP_AdminOrdersWiresModelProjectionSnakeCase(t *testing.T) {
+	admin := &fakeAdmin{ordersPage: api.BillingOrderPage{
+		Total: 2, Page: 1, PageSize: 20,
+		Orders: []api.Order{
+			{ID: "o1", UserID: "u1", Capability: "text", Status: "reserved",
+				ModelKey: "mk-1", ModelCode: "gpt-4o", ModelName: "GPT-4o",
+				ReservedMicrocredits: 300, CostMicrocredits: pi(300)},
+			{ID: "o2", UserID: "u2", Capability: "text", Status: "running", ModelKey: "mk-2"},
+		},
+	}}
+	allowUser := func(*http.Request) (string, bool) { return userOneID, true }
+	allowAdmin := func(*http.Request) (string, error) { return adminUserID, nil }
+	handler, err := New(Deps{
+		Wallet:         &fakeWallet{},
+		Orders:         &fakeOrders{},
+		Admin:          admin,
+		AdminAccounts:  &fakeAdminAccounts{},
+		MetricsReader:  &fakeMetrics{},
+		OverviewReader: &fakeAdminOverview{},
+		UserID:         allowUser,
+		AdminActor:     allowAdmin,
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+
+	rec := serve(handler, adminRequest(http.MethodGet, "/billing/admin/orders", ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+
+	// Legacy PascalCase wire keys the admin adapter already consumes.
+	for _, key := range []string{`"Orders"`, `"ID"`, `"UserID"`, `"Capability"`, `"Status"`, `"ReservedMicrocredits"`} {
+		if !strings.Contains(body, key) {
+			t.Fatalf("body missing legacy key %s: %s", key, body)
+		}
+	}
+
+	// Snake_case model projection for the projected order.
+	if !strings.Contains(body, `"model_key":"mk-1"`) {
+		t.Fatalf("body missing model_key: %s", body)
+	}
+	if !strings.Contains(body, `"model_code":"gpt-4o"`) {
+		t.Fatalf("body missing model_code: %s", body)
+	}
+	if !strings.Contains(body, `"model_name":"GPT-4o"`) {
+		t.Fatalf("body missing model_name: %s", body)
+	}
+
+	// The unprojected order keeps its persisted model_key but sends explicit
+	// empty code/name.
+	if !strings.Contains(body, `"model_key":"mk-2"`) {
+		t.Fatalf("body missing second model_key: %s", body)
+	}
+	if !strings.Contains(body, `"model_code":""`) {
+		t.Fatalf("body missing empty model_code: %s", body)
+	}
+	if !strings.Contains(body, `"model_name":""`) {
+		t.Fatalf("body missing empty model_name: %s", body)
+	}
+
+	// Per-order cost projection: a known cost encodes the number, unknown
+	// encodes explicit null (not a zero).
+	if !strings.Contains(body, `"cost_microcredits":300`) {
+		t.Fatalf("body missing cost_microcredits: %s", body)
+	}
+	if !strings.Contains(body, `"cost_microcredits":null`) {
+		t.Fatalf("body missing null cost_microcredits: %s", body)
+	}
+
+	// Internal routing ids are persisted but not exposed on this wire.
+	for _, leak := range []string{`"logical_model_id"`, `"channel_id"`, `"channel_model_id"`} {
+		if strings.Contains(body, leak) {
+			t.Fatalf("internal routing id leaked on wire: %s in %s", leak, body)
+		}
 	}
 }

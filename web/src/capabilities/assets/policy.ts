@@ -9,21 +9,19 @@
  *   越界在持久化前被拒（400 `assets.invalid_policy`），revision 过期是 409
  *   `assets.revision_conflict`，策略端口未注入是 503 `assets.unavailable`；
  * - `recycle_bin_retention_days` 是**可空**叶子（后端 `*int` + `omitempty`）：缺失 / `null`
- *   表示沿用内置默认 30 天，显式 `0` 表示「永不清理」，显式值域 `[0, 365]`；
+ *   表示沿用内置默认 30 天，显式 `0` 表示「永不清理」，显式值域 `[0, 365]`；生成物表为
+ *   可选 `?: number`（`null` 与缺省同义，适配器在端口边界归一为投影的 `null`）；
  * - 字段元数据（wire 名 / 区间 / 默认值 / 是否可空）以 `ASSETS_POLICY_FIELDS` 为唯一真源：
  *   适配器映射、域表单校验与面板控件都从它派生，不再在框架层另写一份字段清单。
  */
 
-/** 策略文档 wire（后端 `api.AssetsPolicy` 的 json tag 逐字对齐）。 */
-export interface AssetsPolicyWire {
-  transfer_timeout_seconds: number
-  access_url_ttl_seconds: number
-  provider_access_url_ttl_seconds: number
-  non_seekable_buffer_mb: number
-  error_body_kb: number
-  /** 可空叶子：后端 `*int` + `omitempty`，nil 时响应里不出现该键。 */
-  recycle_bin_retention_days?: number | null
-}
+import type { AssetsPolicy as PolicyWireGen } from './generated/contracts'
+
+/**
+ * 策略文档 wire（生成物 `AssetsPolicy`；后端 `api.AssetsPolicy`，json tag 逐字对齐）。
+ * 字段形状以生成物为唯一真源，本类型只做转发别名，不再手写 wire 字段清单。
+ */
+export type AssetsPolicyWire = PolicyWireGen
 
 /** 策略读 / 写 / 重置响应 wire：`{ policy, revision }`（revision 为乐观并发版本）。 */
 export interface AssetsPolicyEnvelopeWire {

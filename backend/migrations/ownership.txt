@@ -12,6 +12,7 @@ auth_sessions identity
 user_identities identity
 oauth_states identity
 verification_codes identity
+user_activity_days identity
 
 email_logs mail
 mail_config mail
@@ -41,6 +42,7 @@ redeem_codes billing
 affiliate_profiles affiliate
 affiliate_bindings affiliate
 affiliate_commissions affiliate
+affiliate_bonus_grants affiliate
 
 topup_products payment
 payment_orders payment
@@ -74,6 +76,7 @@ task_control_bindings task
 task_idempotency task
 task_text_deltas task
 task_logs task
+task_recovery_requests task
 task_attempts task
 task_retry_requests task
 
@@ -84,6 +87,7 @@ workbench_submissions workbench
 project_projects project
 project_folders project
 project_asset_links project
+project_canvas_links project
 project_events project
 project_write_claims project
 project_delete_claims project
@@ -124,5 +128,5 @@ skill_curation_roots skills
 skill_curation_categories skills
 skill_curation_assignments skills
 skill_agent_defaults skills
-# Transient rebuild table created and renamed to skill_agent_defaults in 00084_skills.sql.
+# Transient rebuild table created and renamed to skill_agent_defaults in 00101_skills.sql.
 skill_agent_defaults_new skills

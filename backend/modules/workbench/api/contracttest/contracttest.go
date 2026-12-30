@@ -157,6 +157,9 @@ func (t *memoryTasks) Snapshot(_ context.Context, _ api.Principal, taskID string
 	}
 	return view, nil
 }
+func (t *memoryTasks) Quote(_ context.Context, _ api.Principal, _ api.TaskRequest) (api.AgentQuote, error) {
+	return api.AgentQuote{}, nil
+}
 
 type memoryAccess struct{ allow bool }
 

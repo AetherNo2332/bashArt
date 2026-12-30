@@ -7,6 +7,7 @@ import {
 
 const EMPTY: StorageResourceFilterDraft = {
   keyword: '',
+  userQuery: '',
   kind: '',
   location: '',
   state: '',
@@ -25,8 +26,9 @@ const EMPTY: StorageResourceFilterDraft = {
 
 describe('存储资源筛选 → AdminStorageResourceQuery', () => {
   test('空表单只带分页；空串 / 纯空白不下发任何筛选', () => {
-    expect(buildStorageResourceQuery({ ...EMPTY, keyword: '   ', userId: ' ', scopeType: ' ' })).toEqual({
+    expect(buildStorageResourceQuery({ ...EMPTY, keyword: '   ', userQuery: ' ', userId: ' ', scopeType: ' ' })).toEqual({
       keyword: undefined,
+      userQuery: undefined,
       kind: undefined,
       location: undefined,
       state: undefined,
@@ -48,6 +50,7 @@ describe('存储资源筛选 → AdminStorageResourceQuery', () => {
     const query = buildStorageResourceQuery({
       ...EMPTY,
       keyword: ' cat ',
+      userQuery: ' alice ',
       kind: 'image',
       location: 'object_storage',
       state: 'trashed',
@@ -65,6 +68,7 @@ describe('存储资源筛选 → AdminStorageResourceQuery', () => {
     })
     expect(query).toEqual({
       keyword: 'cat',
+      userQuery: 'alice',
       kind: 'image',
       location: 'object_storage',
       state: 'trashed',

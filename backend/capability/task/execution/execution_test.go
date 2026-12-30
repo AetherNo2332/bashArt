@@ -2,11 +2,13 @@ package execution
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/task/api"
 )
 
@@ -50,7 +52,7 @@ type fakeBilling struct {
 	settleErr        error
 	lastOrderID      string
 	lastUsage        api.Usage
-	order            api.Order
+	order            billingapi.Order
 	orderErr         error
 }
 
@@ -62,7 +64,7 @@ func (b *fakeBilling) Settle(_ context.Context, orderID string, usage api.Usage)
 	return b.settleErr
 }
 
-func (b *fakeBilling) Order(context.Context, string) (api.Order, error) {
+func (b *fakeBilling) Order(context.Context, string) (billingapi.Order, error) {
 	return b.order, b.orderErr
 }
 
@@ -71,7 +73,7 @@ func execFixture() (*T, *fakeStore, *fakeBilling, time.Time) {
 	store := &fakeStore{task: api.ExecutionTask{
 		TaskID: "task-1", UserID: "user-1", OwnerKind: "user", ConsumerKind: "workbench",
 		TargetKind: "workbench", TargetID: "user-1", BillingOrderID: "order-1",
-		GrantID: "grant-1", GrantSubject: "user-1", CapabilitiesJSON: `["write"]`,
+		GrantID: "grant-1", GrantSubject: "user-1", Capabilities: []string{"write"},
 		GrantExpiresAt: now.Add(time.Hour), BindingEpoch: 2, TaskEpoch: 2,
 		LeaseOwner: "worker-1", LeaseExpiresAt: now.Add(time.Minute), Status: "running",
 		AuthorizedMicrocredits: 1000,
@@ -144,7 +146,7 @@ func TestApply_CompleteSendsMeasuredUsageWithoutInjectingAmount(t *testing.T) {
 	usage := api.Usage{InputTokens: 120, OutputTokens: 30, CachedTokens: 10, CacheWriteTokens: 4, ActualDurationMillis: 4321}
 	err := svc.Apply(context.Background(), Command{
 		Kind: "complete", TaskID: "task-1", WorkerID: "worker-1",
-		Completion: api.Completion{Status: "succeeded", Usage: usage, ResultJSON: `{"ok":true}`},
+		Completion: api.Completion{Status: "succeeded", Usage: usage, ResultJSON: json.RawMessage(`{"ok":true}`)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -153,6 +155,26 @@ func TestApply_CompleteSendsMeasuredUsageWithoutInjectingAmount(t *testing.T) {
 		t.Fatalf("settle order=%q usage=%+v calls=%d", billing.lastOrderID, billing.lastUsage, billing.settled)
 	}
 	if store.finishCalls != 1 || store.lastFinish.Usage != usage || store.lastFinish.Status != "succeeded" {
+		t.Fatalf("finish completion = %+v calls=%d", store.lastFinish, store.finishCalls)
+	}
+}
+
+// The reported billable count (Quantity) reaches the billing settle port and the
+// persisted completion unchanged; a non-negative count is accepted.
+func TestApply_CompleteSendsQuantityToSettle(t *testing.T) {
+	svc, store, billing, _ := execFixture()
+	usage := api.Usage{InputTokens: 120, OutputTokens: 30, Quantity: 3}
+	err := svc.Apply(context.Background(), Command{
+		Kind: "complete", TaskID: "task-1", WorkerID: "worker-1",
+		Completion: api.Completion{Status: "succeeded", Usage: usage, ResultJSON: json.RawMessage(`{"ok":true}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if billing.settled != 1 || billing.lastUsage.Quantity != 3 {
+		t.Fatalf("settle usage=%+v calls=%d", billing.lastUsage, billing.settled)
+	}
+	if store.finishCalls != 1 || store.lastFinish.Usage.Quantity != 3 {
 		t.Fatalf("finish completion = %+v calls=%d", store.lastFinish, store.finishCalls)
 	}
 }
@@ -180,6 +202,7 @@ func TestApply_CompleteRejectsNegativeUsageBeforeSettle(t *testing.T) {
 		"cached":   {CachedTokens: -1},
 		"cache_wr": {CacheWriteTokens: -1},
 		"duration": {ActualDurationMillis: -1},
+		"quantity": {Quantity: -1},
 	}
 	for name, usage := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -249,7 +272,7 @@ func TestClaimScoped_RequiresScopeConsumer(t *testing.T) {
 func TestApply_CompleteConvergesWhenOrderAlreadySettled(t *testing.T) {
 	svc, store, billing, _ := execFixture()
 	billing.settleErr = errors.New("order: already settled at 900; refusing a different actual 1000")
-	billing.order = api.Order{ID: "order-1", Status: "settled"}
+	billing.order = billingapi.Order{ID: "order-1", Status: "settled"}
 	err := svc.Apply(context.Background(), Command{
 		Kind: "complete", TaskID: "task-1", WorkerID: "worker-1",
 		Completion: api.Completion{Status: "succeeded", Usage: api.Usage{OutputTokens: 7}},
@@ -269,7 +292,7 @@ func TestApply_CompleteKeepsSettleErrorWhenOrderIsNotSettled(t *testing.T) {
 	svc, store, billing, _ := execFixture()
 	boom := errors.New("billing store unavailable")
 	billing.settleErr = boom
-	billing.order = api.Order{ID: "order-1", Status: "running"}
+	billing.order = billingapi.Order{ID: "order-1", Status: "running"}
 	err := svc.Apply(context.Background(), Command{
 		Kind: "complete", TaskID: "task-1", WorkerID: "worker-1",
 		Completion: api.Completion{Status: "succeeded"},

@@ -1,13 +1,27 @@
 import type {
-  BillingAdminCreditPolicyPort,
+  BillingAdminMetricsPort,
   BillingAdminOrderReadPort,
   BillingAdminReadPort,
+  BillingAdminCreditPolicyPort,
   BillingAdminWritePort,
+  LedgerQuery,
+  OrderMetricsBucket,
+  OrderMetricsQuery,
+  OrderQuery,
+  RedeemBatchQuery,
+  RedeemCodeQuery,
 } from '@/capabilities/billing'
 import { toFiniteNumber } from '@/foundation/normalize'
 import type {
+  AdminBillingOrderQuery,
+  AdminLedgerQuery,
   AdminListPage,
+  AdminOrderMetrics,
+  AdminOrderMetricsBucket,
+  AdminOrderMetricsQuery,
   AdminPorts,
+  AdminRedeemBatchQuery,
+  AdminRedeemCodeQuery,
   AdminRow,
   AdminWriteResult,
   BillingBulkResolveResult,
@@ -36,6 +50,7 @@ export type BillingAdminCapability = Pick<
   'adminLedger' | 'redeemBatches' | 'redeemCodes'
 > &
   Pick<BillingAdminOrderReadPort, 'listOrders'> &
+  BillingAdminMetricsPort &
   BillingAdminWritePort &
   Partial<BillingAdminCreditPolicyPort>
 
@@ -46,6 +61,76 @@ function classifyError(err: unknown): { kind: string; message: string } {
     kind: typeof classified.kind === 'string' ? classified.kind : 'unknown',
     message: typeof classified.message === 'string' ? classified.message : '',
   }
+}
+
+/** 域账本筛选 → 能力包 LedgerQuery（只搬运已声明字段，空值不下发）。 */
+function toLedgerQuery(query: AdminLedgerQuery = {}): LedgerQuery {
+  const mapped: LedgerQuery = {}
+  if (query.user !== undefined) mapped.user_id = query.user
+  if (query.entryType !== undefined) mapped.entry_type = query.entryType
+  if (query.from !== undefined) mapped.from = query.from
+  if (query.to !== undefined) mapped.to = query.to
+  if (query.page !== undefined) mapped.page = query.page
+  if (query.pageSize !== undefined) mapped.page_size = query.pageSize
+  return mapped
+}
+
+/** 域批次筛选 → 能力包 RedeemBatchQuery。 */
+function toBatchQuery(query: AdminRedeemBatchQuery = {}): RedeemBatchQuery {
+  const mapped: RedeemBatchQuery = {}
+  if (query.status !== undefined) mapped.status = query.status
+  if (query.keyword !== undefined) mapped.keyword = query.keyword
+  if (query.page !== undefined) mapped.page = query.page
+  if (query.pageSize !== undefined) mapped.page_size = query.pageSize
+  return mapped
+}
+
+/** 域单码筛选 → 能力包 RedeemCodeQuery。 */
+function toCodeQuery(query: AdminRedeemCodeQuery = {}): RedeemCodeQuery {
+  const mapped: RedeemCodeQuery = {}
+  if (query.status !== undefined) mapped.status = query.status
+  if (query.keyword !== undefined) mapped.keyword = query.keyword
+  if (query.page !== undefined) mapped.page = query.page
+  if (query.pageSize !== undefined) mapped.page_size = query.pageSize
+  return mapped
+}
+
+/** 成本/利润聚合桶 wire → 域视图；金额单位微积分，BPS 原样透传，不换算。 */
+function metricsBucketFromWire(bucket: OrderMetricsBucket): AdminOrderMetricsBucket {
+  return {
+    orders: bucket.orders,
+    settledOrders: bucket.settled_orders,
+    revenueMicrocredits: bucket.revenue_microcredits,
+    knownCostOrders: bucket.known_cost_orders,
+    unknownCostOrders: bucket.unknown_cost_orders,
+    costMicrocredits: bucket.cost_microcredits,
+    profitMicrocredits: bucket.profit_microcredits,
+    profitMarginBps: bucket.profit_margin_bps,
+    costCoverageBps: bucket.cost_coverage_bps,
+  }
+}
+
+/** 域成本/利润筛选 → 能力包 OrderMetricsQuery；空值不下发。 */
+function toMetricsQuery(query?: AdminOrderMetricsQuery): OrderMetricsQuery {
+  const mapped: OrderMetricsQuery = {}
+  if (query?.capability !== undefined) mapped.capability = query.capability
+  if (query?.from !== undefined) mapped.from = query.from
+  if (query?.to !== undefined) mapped.to = query.to
+  return mapped
+}
+
+/** 域账单订单筛选 → 能力包 OrderQuery。 */
+function toOrderQuery(query: AdminBillingOrderQuery = {}): OrderQuery {
+  const mapped: OrderQuery = {}
+  if (query.user !== undefined) mapped.user_id = query.user
+  if (query.capability !== undefined) mapped.capability = query.capability
+  if (query.status !== undefined) mapped.status = query.status
+  if (query.keyword !== undefined) mapped.keyword = query.keyword
+  if (query.from !== undefined) mapped.from = query.from
+  if (query.to !== undefined) mapped.to = query.to
+  if (query.page !== undefined) mapped.page = query.page
+  if (query.pageSize !== undefined) mapped.page_size = query.pageSize
+  return mapped
 }
 
 /**
@@ -77,80 +162,112 @@ export function createBillingAdminPorts(
   return {
     ...fallback,
 
-    async listCreditOperations(): Promise<AdminListPage<AdminRow>> {
-      const page = await billing.adminLedger()
-      const entries = page.Entries ?? []
+    async listCreditOperations(
+      query?: AdminLedgerQuery,
+    ): Promise<AdminListPage<AdminRow>> {
+      const page = await billing.adminLedger(toLedgerQuery(query))
+      const entries = page.entries ?? []
       const rows: AdminRow[] = entries.map((entry) => ({
-        user: entry.UserID,
-        kind: entry.EntryType,
-        amount: toFiniteNumber(entry.AmountMicrocredits),
+        user: entry.user_id,
+        kind: entry.entry_type,
+        amount: toFiniteNumber(entry.amount_microcredits),
         status: '',
-        time: entry.CreatedAt,
-        reference: entry.ReferenceKey,
-        memo: entry.Memo,
-        orderId: entry.OrderID,
-        actor: entry.ActorUserID,
+        time: entry.created_at,
+        reference: entry.reference_key,
+        memo: entry.memo,
+        orderId: entry.order_id,
+        actor: entry.actor_user_id,
       }))
-      return { rows, total: page.Total, page: page.Page }
+      return { rows, total: page.total, page: page.page }
     },
 
-    async listRedemptionCodes(): Promise<AdminListPage<AdminRow>> {
-      const page = await billing.redeemBatches()
-      const batches = page.Batches ?? []
+    async listRedemptionCodes(
+      query?: AdminRedeemBatchQuery,
+    ): Promise<AdminListPage<AdminRow>> {
+      const page = await billing.redeemBatches(toBatchQuery(query))
+      const batches = page.batches ?? []
       const rows: AdminRow[] = batches.map((batch) => ({
-        code: batch.ID,
-        note: batch.Note,
-        amount: toFiniteNumber(batch.Microcredits),
-        status: batch.Status,
-        time: batch.CreatedAt,
-        count: batch.Count,
-        redeemedCount: batch.RedeemedCount,
-        disabled: batch.Disabled,
-        expiresAt: displayExpiresAt(batch.ExpiresAt),
+        code: batch.id,
+        note: batch.note,
+        amount: toFiniteNumber(batch.microcredits),
+        status: batch.status,
+        time: batch.created_at,
+        count: batch.count,
+        redeemedCount: batch.redeemed_count,
+        availableCount: batch.available_count ?? 0,
+        expiredCount: batch.expired_count ?? 0,
+        disabled: batch.disabled,
+        expiresAt: displayExpiresAt(batch.expires_at),
       }))
-      return { rows, total: page.Total, page: page.Page }
+      return { rows, total: page.total, page: page.page }
     },
 
-    async listRedeemCodes(batchId: string): Promise<AdminListPage<AdminRow>> {
-      const page = await billing.redeemCodes(batchId)
-      const codes = page.Codes ?? []
+    async listRedeemCodes(
+      batchId: string,
+      query?: AdminRedeemCodeQuery,
+    ): Promise<AdminListPage<AdminRow>> {
+      const page = await billing.redeemCodes(batchId, toCodeQuery(query))
+      const codes = page.codes ?? []
       const rows: AdminRow[] = codes.map((code) => ({
-        id: code.ID,
-        batchId: code.BatchID,
-        codeSuffix: code.CodeSuffix,
-        amount: toFiniteNumber(code.AmountMicrocredits),
-        status: code.Status,
-        disabled: code.Disabled,
-        redeemedBy: code.RedeemedBy,
-        redeemedAt: code.RedeemedAt,
-        createdAt: code.CreatedAt,
-        expiresAt: displayExpiresAt(code.ExpiresAt),
+        id: code.id,
+        batchId: code.batch_id,
+        codeSuffix: code.code_suffix,
+        amount: toFiniteNumber(code.amount_microcredits),
+        status: code.status,
+        disabled: code.disabled,
+        redeemedBy: code.redeemed_by,
+        redeemedAt: code.redeemed_at,
+        createdAt: code.created_at,
+        expiresAt: displayExpiresAt(code.expires_at),
       }))
-      return { rows, total: page.Total, page: page.Page }
+      return { rows, total: page.total, page: page.page }
     },
 
-    async listBillingOrders(): Promise<AdminListPage<AdminRow>> {
-      const page = await billing.listOrders()
-      const orders = page.Orders ?? []
+    async listBillingOrders(
+      query?: AdminBillingOrderQuery,
+    ): Promise<AdminListPage<AdminRow>> {
+      const page = await billing.listOrders(toOrderQuery(query))
+      const orders = page.orders ?? []
       const rows: AdminRow[] = orders.map((order) => ({
-        order: order.ID,
-        user: order.UserID,
-        kind: order.Capability,
-        amount: toFiniteNumber(order.ActualMicrocredits),
-        reserved: toFiniteNumber(order.ReservedMicrocredits),
-        refunded: toFiniteNumber(order.RefundedMicrocredits),
-        status: order.Status,
-        time: order.CreatedAt,
-        reference: order.IdempotencyKey,
+        order: order.id,
+        user: order.user_id,
+        kind: order.capability,
+        amount: toFiniteNumber(order.actual_microcredits),
+        reserved: toFiniteNumber(order.reserved_microcredits),
+        refunded: toFiniteNumber(order.refunded_microcredits),
+        status: order.status,
+        time: order.created_at,
+        reference: order.idempotency_key,
+        modelKey: order.model_key ?? '',
+        modelCode: order.model_code ?? '',
+        modelName: order.model_name ?? '',
+        // 模型列回退：展示名 → 编码 → 标识键；三者皆缺显式短横，不隐藏列、不造值。
+        model: order.model_name || order.model_code || order.model_key || '—',
       }))
-      return { rows, total: page.Total, page: page.Page }
+      return { rows, total: page.total, page: page.page }
+    },
+
+    async getOrderMetrics(query?: AdminOrderMetricsQuery): Promise<AdminOrderMetrics | null> {
+      try {
+        const wire = await billing.getOrderMetrics(toMetricsQuery(query))
+        return {
+          total: metricsBucketFromWire(wire.total),
+          groups: (wire.groups ?? []).map((group) => ({
+            capability: group.capability,
+            bucket: metricsBucketFromWire(group),
+          })),
+        }
+      } catch {
+        // 概览聚合未接通 / 失败：归一为 null，不造假零值指标。
+        return null
+      }
     },
 
     async disableRedemptionBatch(id: string, note?: string): Promise<AdminWriteResult> {
       try {
         const batch = await billing.disableBatch(id, note)
         // 批次实体无 CAS 版本列：revision 显式 null。
-        return writeSuccess(batch.ID, null)
+        return writeSuccess(batch.id, null)
       } catch (err) {
         const { kind, message } = classifyError(err)
         return writeFailure(kind, message)
@@ -161,7 +278,7 @@ export function createBillingAdminPorts(
       try {
         const code = await billing.disableCode(id, note)
         // 单码实体无 CAS 版本列：revision 显式 null。
-        return writeSuccess(code.ID, null)
+        return writeSuccess(code.id, null)
       } catch (err) {
         const { kind, message } = classifyError(err)
         return writeFailure(kind, message)
@@ -176,13 +293,13 @@ export function createBillingAdminPorts(
           note: draft.note,
           expiresAt: draft.expiresAt,
         })
-        // 明文码仅在创建响应一次性返回；列表回显不再携带 Codes。
+        // 明文码仅在创建响应一次性返回；列表回显不再携带 codes。
         return {
           ok: true,
-          key: batch.ID,
+          key: batch.id,
           revision: null,
-          codes: batch.Codes ?? [],
-          expiresAt: displayExpiresAt(batch.ExpiresAt),
+          codes: batch.codes ?? [],
+          expiresAt: displayExpiresAt(batch.expires_at),
         }
       } catch (err) {
         const { kind, message } = classifyError(err)
@@ -199,7 +316,7 @@ export function createBillingAdminPorts(
           note: draft.note,
         })
         // 订单实体无 CAS 版本列：revision 显式 null。
-        return writeSuccess(order.ID, null)
+        return writeSuccess(order.id, null)
       } catch (err) {
         const { kind, message } = classifyError(err)
         return writeFailure(kind, message)
@@ -218,15 +335,15 @@ export function createBillingAdminPorts(
             note: item.note,
           })),
         )
-        const failed = result.Outcomes.filter((outcome) => outcome.Status === 'failed').map(
-          (outcome) => ({ orderId: outcome.OrderID, message: outcome.Message }),
+        const failed = result.outcomes.filter((outcome) => outcome.status === 'failed').map(
+          (outcome) => ({ orderId: outcome.order_id, message: outcome.message }),
         )
         return {
-          resolved: result.Settled + result.Refunded,
-          settled: result.Settled,
-          refunded: result.Refunded,
-          failedCount: result.Failed,
-          skipped: result.Skipped,
+          resolved: result.settled + result.refunded,
+          settled: result.settled,
+          refunded: result.refunded,
+          failedCount: result.failed,
+          skipped: result.skipped,
           failed,
         }
       } catch {
@@ -250,7 +367,7 @@ export function createBillingAdminPorts(
       try {
         const account = await billing.grantCredits({ userId, amountMicrocredits, memo })
         // Account 是 billing 域唯一携带真实 CAS 版本的实体：回执版本取自后端快照。
-        return writeSuccess(account.UserID, account.Version)
+        return writeSuccess(account.user_id, account.version)
       } catch (err) {
         const { kind, message } = classifyError(err)
         return writeFailure(kind, message)

@@ -15,7 +15,7 @@ func redeemTableColumns(t *testing.T, s *S, table string) map[string]bool {
 	t.Helper()
 	rows, err := s.db.Query(context.Background(), s.sql("PRAGMA table_info("+table+")"))
 	if err != nil {
-		t.Fatalf("table_info %s: %v", table, err)
+		t.Fatalf("table_info %v: %v", table, err)
 	}
 	defer rows.Close()
 	columns := map[string]bool{}
@@ -29,12 +29,12 @@ func redeemTableColumns(t *testing.T, s *S, table string) map[string]bool {
 			primaryKey int
 		)
 		if err := rows.Scan(&cid, &name, &ctype, &notNull, &defaultV, &primaryKey); err != nil {
-			t.Fatalf("scan table_info %s: %v", table, err)
+			t.Fatalf("scan table_info %v: %v", table, err)
 		}
 		columns[name] = true
 	}
 	if err := rows.Err(); err != nil {
-		t.Fatalf("table_info %s rows: %v", table, err)
+		t.Fatalf("table_info %v rows: %v", table, err)
 	}
 	return columns
 }
@@ -128,7 +128,7 @@ func TestSQLite_RedeemCodesStoreOnlyHashAndSuffix(t *testing.T) {
 	}
 
 	// Admin projections expose only the suffix and the derived row id.
-	codes, total, err := s.ListRedeemCodes(ctx, "b1", "", 10, 0)
+	codes, total, err := s.ListRedeemCodes(ctx, "b1", api.RedeemCodeQuery{}, 10, 0)
 	if err != nil || total != 2 || len(codes) != 2 {
 		t.Fatalf("list codes = %d/%d err %v", len(codes), total, err)
 	}
@@ -155,7 +155,7 @@ func TestSQLite_RedeemCodesStoreOnlyHashAndSuffix(t *testing.T) {
 	if err != nil {
 		t.Fatalf("claim by hash: %v", err)
 	}
-	if claim.AmountMicrocredits.Int64() != 50 || claim.CodeHash != redeemCodeHash(c1) || claim.CodeSuffix != redeemCodeSuffix(c1) {
+	if claim.AmountMicrocredits != 50 || claim.CodeHash != redeemCodeHash(c1) || claim.CodeSuffix != redeemCodeSuffix(c1) {
 		t.Fatalf("claim = %+v", claim)
 	}
 	if strings.Contains(claim.CodeHash, c1) || strings.Contains(claim.CodeSuffix, c1) {
@@ -199,14 +199,14 @@ func TestSQLite_RedeemCodeExpiryEnforcedAtClaim(t *testing.T) {
 			ID: batchID, CreatedBy: "admin", Count: len(codes), Microcredits: bigOf(25),
 			Note: batchID, CreatedAt: base, ExpiresAt: expiresAt, Codes: codes,
 		}); err != nil {
-			t.Fatalf("publish %s: %v", batchID, err)
+			t.Fatalf("publish %v: %v", batchID, err)
 		}
 	}
 	publish("b-expired", expiry, cExpired, cExpiredOk)
 	publish("b-future", base.Add(2*time.Hour), cFuture)
 	publish("b-forever", time.Time{}, cForever)
 
-	batches, total, err := s.ListRedeemBatches(ctx, "", 10, 0)
+	batches, total, err := s.ListRedeemBatches(ctx, api.RedeemBatchQuery{}, 10, 0)
 	if err != nil || total != 3 || len(batches) != 3 {
 		t.Fatalf("list batches = %d/%d err %v", len(batches), total, err)
 	}
@@ -219,13 +219,13 @@ func TestSQLite_RedeemCodeExpiryEnforcedAtClaim(t *testing.T) {
 	}
 	// Every code projection carries the owning batch's effective expiry.
 	for batchID, want := range map[string]time.Time{"b-expired": expiry, "b-future": base.Add(2 * time.Hour), "b-forever": time.Time{}} {
-		codes, _, err := s.ListRedeemCodes(ctx, batchID, "", 10, 0)
+		codes, _, err := s.ListRedeemCodes(ctx, batchID, api.RedeemCodeQuery{}, 10, 0)
 		if err != nil || len(codes) == 0 {
-			t.Fatalf("codes of %s = %v err %v", batchID, codes, err)
+			t.Fatalf("codes of %v = %v err %v", batchID, codes, err)
 		}
 		for _, item := range codes {
 			if !item.ExpiresAt.Equal(want) {
-				t.Fatalf("%s code ExpiresAt = %v, want %v", batchID, item.ExpiresAt, want)
+				t.Fatalf("%v code ExpiresAt = %v, want %v", batchID, item.ExpiresAt, want)
 			}
 		}
 	}
@@ -237,28 +237,28 @@ func TestSQLite_RedeemCodeExpiryEnforcedAtClaim(t *testing.T) {
 	// At the expiry instant and after it the conditional claim matches nothing.
 	for name, at := range map[string]time.Time{"at expiry": expiry, "after expiry": expiry.Add(time.Second)} {
 		if _, err := s.ClaimCode(ctx, cExpired, "u1", at); !errors.Is(err, api.ErrRedeemCodeExpired) {
-			t.Fatalf("%s: claim = %v, want ErrRedeemCodeExpired", name, err)
+			t.Fatalf("%v: claim = %v, want ErrRedeemCodeExpired", name, err)
 		}
 		if redeemedBy := textValue(t, db, `SELECT redeemed_by FROM redeem_codes WHERE code_hash = ?`, redeemCodeHash(cExpired)); redeemedBy != "" {
-			t.Fatalf("%s: expired claim wrote redeemed_by=%q", name, redeemedBy)
+			t.Fatalf("%v: expired claim wrote redeemed_by=%q", name, redeemedBy)
 		}
 	}
 	// A code from the same batch claimed before the expiry still succeeds.
-	if claim, err := s.ClaimCode(ctx, cExpiredOk, "u1", expiry.Add(-time.Second)); err != nil || claim.AmountMicrocredits.Int64() != 25 {
+	if claim, err := s.ClaimCode(ctx, cExpiredOk, "u1", expiry.Add(-time.Second)); err != nil || claim.AmountMicrocredits != 25 {
 		t.Fatalf("pre-expiry claim = %+v err %v", claim, err)
 	}
 	// A future-expiry batch claims normally before its expiry.
-	if claim, err := s.ClaimCode(ctx, cFuture, "u1", base.Add(time.Hour+30*time.Minute)); err != nil || claim.AmountMicrocredits.Int64() != 25 {
+	if claim, err := s.ClaimCode(ctx, cFuture, "u1", base.Add(time.Hour+30*time.Minute)); err != nil || claim.AmountMicrocredits != 25 {
 		t.Fatalf("future batch claim = %+v err %v", claim, err)
 	}
 	// A batch with NULL expires_at stays claimable far into the future.
-	if claim, err := s.ClaimCode(ctx, cForever, "u1", base.Add(1000*time.Hour)); err != nil || claim.AmountMicrocredits.Int64() != 25 {
+	if claim, err := s.ClaimCode(ctx, cForever, "u1", base.Add(1000*time.Hour)); err != nil || claim.AmountMicrocredits != 25 {
 		t.Fatalf("no-expiry claim = %+v err %v", claim, err)
 	}
 
 	// The expired batch's claimed count reflects only the valid claim, and its
 	// expired code can still be disabled by an administrator.
-	batches, _, err = s.ListRedeemBatches(ctx, "", 10, 0)
+	batches, _, err = s.ListRedeemBatches(ctx, api.RedeemBatchQuery{}, 10, 0)
 	if err != nil {
 		t.Fatalf("list batches after claims: %v", err)
 	}

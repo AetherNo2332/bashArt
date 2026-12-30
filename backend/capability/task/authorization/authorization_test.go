@@ -9,6 +9,7 @@ import (
 
 	identityapi "bashart/backend/capability/identity/api"
 	taskapi "bashart/backend/capability/task/api"
+	"bashart/backend/foundation/identity"
 )
 
 type fakeTargets struct {
@@ -81,7 +82,7 @@ func (r *fakeResolver) ResolveTarget(context.Context, taskapi.Principal, taskapi
 func testPrincipal(now time.Time) taskapi.Principal {
 	return taskapi.Principal{
 		UserID: "user-1", OwnerKind: "user", Actor: "user", Role: "user", Status: "active",
-		Capabilities: []string{"read", "write"}, IssuedAt: now.Add(-time.Second), ExpiresAt: now.Add(time.Minute),
+		Capabilities: []identity.Capability{"read", "write"}, IssuedAt: now.Add(-time.Second), ExpiresAt: now.Add(time.Minute),
 	}
 }
 

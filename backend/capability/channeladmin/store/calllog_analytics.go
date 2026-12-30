@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"sort"
+	"strings"
 
 	"bashart/backend/capability/channeladmin/api"
 	"bashart/backend/foundation/sqldb"
@@ -22,8 +24,8 @@ func successRate(succeeded, total int64) *float64 {
 
 // CallLogAnalytics aggregates the filtered call log into the admin analytics
 // projection. It reads only api_call_logs; every slice is non-nil.
-func (s *S) CallLogAnalytics(ctx context.Context, filter api.CallLogFilter) (api.CallLogAnalytics, error) {
-	f := buildCallLogFilter(filter)
+func (s *S) CallLogAnalytics(ctx context.Context, filter api.CallLogQuery) (api.CallLogAnalytics, error) {
+	f := buildCallLogQuery(filter)
 	out := api.CallLogAnalytics{
 		From:     filter.From,
 		To:       filter.To,
@@ -135,6 +137,12 @@ func (s *S) analyticsTrend(ctx context.Context, f callLogFilter) ([]api.CallLogT
 	return out, rows.Err()
 }
 
+// modelBucketKey identifies one (model, capability) percentile bucket.
+type modelBucketKey struct {
+	model      string
+	capability string
+}
+
 func (s *S) analyticsModels(ctx context.Context, f callLogFilter) ([]api.CallLogModelStat, error) {
 	statement := `SELECT model, capability, COUNT(*),
 		COALESCE(SUM(CASE WHEN status='succeeded' THEN 1 ELSE 0 END), 0),
@@ -148,20 +156,73 @@ func (s *S) analyticsModels(ctx context.Context, f callLogFilter) ([]api.CallLog
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []api.CallLogModelStat{}
 	for rows.Next() {
 		var stat api.CallLogModelStat
 		var avg sqldb.NullFloat64
 		if err := rows.Scan(&stat.Model, &stat.Capability, &stat.Requests, &stat.Succeeded,
 			&stat.Failed, &stat.UniqueUsers, &avg); err != nil {
+			rows.Close()
 			return nil, err
 		}
 		stat.AvgLatencyMS = int64(avg.Float64)
 		stat.SuccessRate = successRate(stat.Succeeded, stat.Requests)
 		out = append(out, stat)
 	}
-	return out, rows.Err()
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	// One sample query covers every bucket's latencies; percentiles are
+	// computed in Go so there is no one-query-per-bucket N+1. The aggregate
+	// rows above are already closed before this second query opens.
+	sample, err := s.analyticsModelLatencies(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		key := modelBucketKey{out[i].Model, out[i].Capability}
+		out[i].P50LatencyMS = percentileLatency(sample[key], 50)
+		out[i].P95LatencyMS = percentileLatency(sample[key], 95)
+	}
+	return out, nil
+}
+
+// analyticsModelLatencies collects every (model, capability) latency sample in
+// the filtered window in one query.
+func (s *S) analyticsModelLatencies(ctx context.Context, f callLogFilter) (map[modelBucketKey][]int64, error) {
+	rows, err := s.query(ctx, `SELECT model, capability, latency_ms`+callLogFrom()+f.clause(), f.args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	sample := map[modelBucketKey][]int64{}
+	for rows.Next() {
+		var key modelBucketKey
+		var latency int64
+		if err := rows.Scan(&key.model, &key.capability, &latency); err != nil {
+			return nil, err
+		}
+		sample[key] = append(sample[key], latency)
+	}
+	return sample, rows.Err()
+}
+
+// percentileLatency returns the p-th percentile of latencies using the same
+// nearest-rank rule as the KPI P95: offset = (n-1)*p/100 with integer division;
+// an empty sample yields zero. The sample is copied before sorting so the
+// caller's slice stays untouched.
+func percentileLatency(latencies []int64, p int) int64 {
+	if len(latencies) == 0 {
+		return 0
+	}
+	sorted := append([]int64(nil), latencies...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	offset := (len(sorted) - 1) * p / 100
+	return sorted[offset]
 }
 
 func (s *S) analyticsUsers(ctx context.Context, f callLogFilter) ([]api.CallLogUserStat, error) {
@@ -176,19 +237,86 @@ func (s *S) analyticsUsers(ctx context.Context, f callLogFilter) ([]api.CallLogU
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []api.CallLogUserStat{}
 	for rows.Next() {
 		var stat api.CallLogUserStat
 		var lastSeen string
 		if err := rows.Scan(&stat.UserID, &stat.Requests, &stat.Succeeded, &stat.Failed, &lastSeen); err != nil {
+			rows.Close()
 			return nil, err
 		}
 		stat.LastSeenAt = parseTS(lastSeen)
 		stat.SuccessRate = successRate(stat.Succeeded, stat.Requests)
 		out = append(out, stat)
 	}
-	return out, rows.Err()
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	// One query covers every user's (model, count) pairs; top models are picked
+	// in Go so there is no one-query-per-user N+1.
+	modelCounts, err := s.analyticsUserModelCounts(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].TopModels = topModels(modelCounts[out[i].UserID], api.AnalyticsUserTopModelLimit)
+	}
+	return out, nil
+}
+
+// userModelCount is one (user, model) request count in the filtered window.
+type userModelCount struct {
+	model string
+	count int64
+}
+
+// analyticsUserModelCounts collects every (user, model) count in one query.
+// Blank model rows are dropped: they carry no model to rank.
+func (s *S) analyticsUserModelCounts(ctx context.Context, f callLogFilter) (map[string][]userModelCount, error) {
+	rows, err := s.query(ctx, `SELECT user_id, model, COUNT(*)`+callLogFrom()+f.clause()+
+		` GROUP BY user_id, model`, f.args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	counts := map[string][]userModelCount{}
+	for rows.Next() {
+		var userID, model string
+		var count int64
+		if err := rows.Scan(&userID, &model, &count); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(model) == "" {
+			continue
+		}
+		counts[userID] = append(counts[userID], userModelCount{model: model, count: count})
+	}
+	return counts, rows.Err()
+}
+
+// topModels ranks the user's model counts descending and breaks ties by model
+// name ascending, returning at most limit entries. The result is a non-nil
+// empty slice when there are no counts.
+func topModels(counts []userModelCount, limit int) []string {
+	out := make([]string, 0, len(counts))
+	sorted := append([]userModelCount(nil), counts...)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].count != sorted[j].count {
+			return sorted[i].count > sorted[j].count
+		}
+		return sorted[i].model < sorted[j].model
+	})
+	for i := range sorted {
+		if len(out) >= limit {
+			break
+		}
+		out = append(out, sorted[i].model)
+	}
+	return out
 }
 
 func (s *S) analyticsFailures(ctx context.Context, f callLogFilter) ([]api.CallLogFailureStat, error) {
@@ -212,7 +340,30 @@ func (s *S) analyticsFailures(ctx context.Context, f callLogFilter) ([]api.CallL
 			return nil, err
 		}
 		stat.LastSeenAt = parseTS(lastSeen)
+		// ErrorType is a deterministic Go-side derivation of ErrorSummary; the
+		// stored summary is never rewritten and SQL holds no second rule.
+		stat.ErrorType = deriveErrorType(stat.ErrorSummary)
 		out = append(out, stat)
 	}
 	return out, rows.Err()
+}
+
+// deriveErrorType classifies one stored error summary into the closed api
+// error-type vocabulary. It is the single declaration of the classification
+// rule; SQL must not repeat it. Matching is case-insensitive and substring
+// based; an empty or blank summary falls back to api.ErrorTypeOther.
+func deriveErrorType(summary string) string {
+	lower := strings.ToLower(strings.TrimSpace(summary))
+	if lower == "" {
+		return api.ErrorTypeOther
+	}
+	switch {
+	case strings.Contains(lower, "timeout"),
+		strings.Contains(lower, "timed out"),
+		strings.Contains(lower, "deadline exceeded"),
+		strings.Contains(lower, "504"):
+		return api.ErrorTypeTimeout
+	default:
+		return api.ErrorTypeOther
+	}
 }

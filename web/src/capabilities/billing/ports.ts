@@ -6,8 +6,9 @@
  *   其它能力包类型；
  * - 端口只声明形状，不含 IO 实现；真实 HTTP 适配在 `adapter.ts`。
  *
- * 本包只暴露管理员读轴：跨用户账本流水、批量账户余额、兑换码批次、单批次兑换码明细；
- * 账本写入 / 兑换 / 人工调账属后端写轴，不在前端能力包内复刻。
+ * 轴覆盖：管理员读轴（跨用户账本流水 / 批量账户余额 / 兑换码批次与明细 / 订单 / 概览）、
+ * 管理员写轴（批次与单码禁用 / 订单核对 / 人工调额）、本人读轴（余额 / 流水）、
+ * 本人写轴（自助兑换码核销）。
  */
 
 import type {
@@ -18,6 +19,8 @@ import type {
   LedgerPage,
   LedgerQuery,
   Order,
+  OrderMetrics,
+  OrderMetricsQuery,
   OrderPage,
   OrderQuery,
   RedeemBatch,
@@ -60,6 +63,14 @@ export interface BillingAdminOrderReadPort {
 }
 
 /**
+ * 管理员成本/利润概览读轴：`GET /billing/admin/orders/metrics` 只读聚合。
+ * 一条能力轴一个接口；未接线 / 失败由调用方按其不可用语义归一，本端口不造零值。
+ */
+export interface BillingAdminMetricsPort {
+  getOrderMetrics(query?: OrderMetricsQuery, signal?: AbortSignal): Promise<OrderMetrics>
+}
+
+/**
  * 管理员写轴：批次新建 / 禁用、单码禁用、单订单与批量核对、手工调额。
  * 操作者身份由后端会话解析，前端只透传备注与订单条目，不携带 actor 字段。
  */
@@ -91,4 +102,12 @@ export interface BillingAdminCreditPolicyPort {
 export interface BillingSelfReadPort {
   account(signal?: AbortSignal): Promise<WalletAccount>
   ledger(query?: SelfLedgerQuery, signal?: AbortSignal): Promise<SelfLedgerPage>
+}
+
+/**
+ * 本人写轴：自助兑换码核销（`POST /billing/redeem`）。
+ * 操作者身份由后端会话解析，前端只透传明文码；回执为核销后的账户快照。
+ */
+export interface BillingSelfWritePort {
+  redeem(code: string, signal?: AbortSignal): Promise<WalletAccount>
 }

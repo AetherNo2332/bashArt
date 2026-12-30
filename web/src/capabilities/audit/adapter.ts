@@ -120,6 +120,8 @@ function toQuery(query?: AuditLogQuery): string {
   if (query.ip) params.set('ip', query.ip)
   if (query.userAgent) params.set('user_agent', query.userAgent)
   if (query.sessionRef) params.set('session_ref', query.sessionRef)
+  if (query.method) params.set('method', query.method)
+  if (query.keyword) params.set('keyword', query.keyword)
   if (query.from) params.set('from', query.from)
   if (query.to) params.set('to', query.to)
   if (typeof query.limit === 'number') params.set('limit', String(query.limit))
@@ -137,11 +139,19 @@ function fromWire(entry: AuditEntryWire): AuditEntry {
     targetType: entry.target_type,
     targetId: entry.target_id,
     summary: entry.summary,
-    reason: entry.reason,
+    reason: entry.reason ?? '',
+    requestId: entry.request_id ?? '',
+    traceId: entry.trace_id ?? '',
+    snapshotUsername: entry.snapshot_username ?? '',
+    snapshotDisplayName: entry.snapshot_display_name ?? '',
+    snapshotAccount: entry.snapshot_account ?? '',
     metadata,
     createdAt: entry.created_at,
     method: typeof metadata.method === 'string' ? metadata.method : '',
     result: typeof metadata.result === 'string' ? metadata.result : '',
+    ip: typeof metadata.ip === 'string' ? metadata.ip : '',
+    userAgent: typeof metadata.user_agent === 'string' ? metadata.user_agent : '',
+    sessionRef: typeof metadata.session_ref === 'string' ? metadata.session_ref : '',
   }
 }
 

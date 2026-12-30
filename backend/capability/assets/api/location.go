@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
@@ -17,12 +18,17 @@ const (
 // StorageLocation is one immutable placement snapshot bound to resources. The
 // sealed credential copy lives in the row's value_json and is never surfaced on
 // this DTO: a listing or a read model must not expose the secret.
+// seam: assets/location / 持久化位置快照行（store 行形状），不出 wire
 type StorageLocation struct {
 	ID             string
 	Scope          string
 	OwnerID        string
 	Provider       string
 	LocationDigest string
+	// Bucket is the typed placement fact promoted out of value_json (migration
+	// 00096). An empty value degrades to the value_json snapshot on read; a
+	// missing bucket is never fabricated.
+	Bucket         string
 	TestedDigest   string
 	TestedAt       time.Time
 	Active         bool
@@ -33,6 +39,7 @@ type StorageLocation struct {
 // LocationPublicInfo is the admin read model of one snapshot: the resources
 // still bound to it and the history of snapshots sharing its
 // (scope, owner_id, provider).
+// seam: assets/location / location 管理面读模型（当前无可观察 HTTP 引用），不出 wire
 type LocationPublicInfo struct {
 	StorageLocation
 	ReferencedResourceCount int64
@@ -47,12 +54,13 @@ type LocationPublicInfo struct {
 // Region/S3Preset/PathStyle/PathPrefix and the delivery policy
 // (CDNAuthMode/RequireCDN/AllowPrivateProxy) are non-secret placement facts
 // decoded back into the snapshot; they do not recompute any platform rule.
+// seam: assets/location / 持久化写入端口请求，不出 wire
 type UpsertLocationRequest struct {
 	Scope             string
 	OwnerID           string
 	Provider          string
 	LocationDigest    string
-	ValueJSON         string
+	ValueJSON         json.RawMessage
 	Bucket            string
 	Endpoint          string
 	PublicBaseURL     string
@@ -68,6 +76,7 @@ type UpsertLocationRequest struct {
 
 // RecordLocationTestRequest records the digest and instant of the last
 // successful connectivity test on an existing snapshot.
+// seam: assets/location / 连通性测试内部端口入参，不出 wire
 type RecordLocationTestRequest struct {
 	LocationID   string
 	TestedDigest string
@@ -76,6 +85,7 @@ type RecordLocationTestRequest struct {
 
 // LocationFilter narrows the admin location listing. Empty fields match
 // everything. Active is "" (any), "active" or "inactive".
+// seam: assets/location / 端口过滤参数，不出 wire
 type LocationFilter struct {
 	Scope    string
 	OwnerID  string
@@ -86,6 +96,7 @@ type LocationFilter struct {
 // LocationPlacement is the non-secret placement facts of the active snapshot a
 // new resource binds to. The sealed credential copy stays on the location row;
 // only the facts needed to record the resource row leave the snapshot.
+// seam: assets/location / store→ingest 放置事实端口，不出 wire
 type LocationPlacement struct {
 	LocationID    string
 	Provider      string
@@ -102,6 +113,7 @@ type LocationPlacement struct {
 // into reads, signed-URLs, deletes and offloads. The sealed credential copy
 // rides in Credentials as an enc:v1: token; the capability never opens it, the
 // assembly-side backend resolver does. A missing fact stays empty, never fabricated.
+// seam: assets/location / 含密封凭据的内部快照，严禁进 wire
 type LocationSnapshot struct {
 	LocationID    string
 	Provider      string

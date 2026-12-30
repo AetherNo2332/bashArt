@@ -75,9 +75,10 @@ beforeAll(async () => {
 })
 
 const ROWS: AdminRow[] = [
-  { id: 'res1', user: 'u1', kind: 'image', storageLocation: 'local', size: 1024, sizeBytes: 1024, status: 'ready', provider: 'local', bucket: '', mimeType: 'image/png', time: '2026-12-18T00:00:00Z' },
-  { id: 'res2', user: 'u2', kind: 'video', storageLocation: 'object_storage', size: 2048, sizeBytes: 2048, status: 'ready', provider: 'oss', bucket: 'bashart', mimeType: 'video/mp4', time: '2026-12-18T01:00:00Z' },
-  { id: 'res3', user: 'u3', kind: 'image', storageLocation: 'object_storage', size: 512, sizeBytes: 512, status: 'blocked', provider: 'oss', bucket: 'bashart', mimeType: 'image/jpeg', time: '2026-12-18T02:00:00Z' },
+  { id: 'res1', user: 'u1', userName: 'Alice', objectKey: 'uploads/a.png', width: 1280, height: 720, durationMillis: 0, kind: 'image', storageLocation: 'local', size: 1024, sizeBytes: 1024, status: 'ready', provider: 'local', bucket: '', mimeType: 'image/png', time: '2026-12-18T00:00:00Z' },
+  { id: 'res2', user: 'u2', userName: 'Bob', objectKey: 'uploads/b.mp4', width: 1920, height: 1080, durationMillis: 90_000, kind: 'video', storageLocation: 'object_storage', size: 2048, sizeBytes: 2048, status: 'ready', provider: 'oss', bucket: 'bashart', mimeType: 'video/mp4', time: '2026-12-18T01:00:00Z' },
+  { id: 'res3', user: 'u3', userName: 'Cara', objectKey: 'uploads/c.jpg', kind: 'image', storageLocation: 'object_storage', size: 512, sizeBytes: 512, status: 'blocked', provider: 'oss', bucket: 'bashart', mimeType: 'image/jpeg', time: '2026-12-18T02:00:00Z' },
+  { id: 'res4', user: 'u4', userName: 'Dora', objectKey: 'uploads/d.mp3', durationMillis: 24_000, kind: 'audio', storageLocation: 'object_storage', size: 128, sizeBytes: 128, status: 'ready', provider: 'oss', bucket: 'bashart', mimeType: 'audio/mpeg', time: '2026-12-18T03:00:00Z' },
 ]
 
 interface FakePorts {
@@ -86,6 +87,7 @@ interface FakePorts {
   deleteCalls: string[][]
   deleteSummary: AdminDeleteSummary
   deleteShouldReject: boolean
+  readFileBlob: Blob | null
   queries: AdminStorageResourceQuery[]
 }
 
@@ -97,6 +99,7 @@ async function mount(overrides: Partial<AdminPorts> = {}, fake: Partial<FakePort
     deleteCalls: [],
     deleteSummary: { deleted: [], failed: [], referenced: [], references: [], referenceTotal: 0 },
     deleteShouldReject: false,
+    readFileBlob: null,
     queries: [],
     ...fake,
   }
@@ -112,8 +115,14 @@ async function mount(overrides: Partial<AdminPorts> = {}, fake: Partial<FakePort
       return {
         totalResources: 2,
         totalStoredBytes: 3072,
-        byKind: [],
-        byLocation: [],
+        byKind: [
+          { key: 'image', resources: 2, storedBytes: 1536 },
+          { key: 'audio', resources: 1, storedBytes: 128 },
+        ],
+        byLocation: [
+          { key: 'local', resources: 1, storedBytes: 1024 },
+          { key: 'object_storage', resources: 2, storedBytes: 2048 },
+        ],
         byProvider: [
           { key: 'local', resources: 1, storedBytes: 1024 },
           { key: 'oss', resources: 2, storedBytes: 2560 },
@@ -121,9 +130,9 @@ async function mount(overrides: Partial<AdminPorts> = {}, fake: Partial<FakePort
         readyResources: 2,
         uploadingResources: 0,
         blockedResources: 0,
-        offload: { pending: 0, failed: 0, pendingBytes: 0, oldestPending: '', lastErrorCode: '' },
-        deletion: { pending: 0, failed: 0, pendingBytes: 0, oldestPending: '', lastErrorCode: '' },
-        pendingOffload: 0,
+        offload: { pending: 2, failed: 1, pendingBytes: 512, oldestPending: '2026-12-18T00:00:00Z', lastErrorCode: 'object_store_failed' },
+        deletion: { pending: 1, failed: 0, pendingBytes: 0, oldestPending: '2026-12-18T01:00:00Z', lastErrorCode: '' },
+        pendingOffload: 2,
         failedDeletion: 0,
         readyCount: 2,
         logicalBytes: 3072,
@@ -132,6 +141,7 @@ async function mount(overrides: Partial<AdminPorts> = {}, fake: Partial<FakePort
         remoteBytes: 2048,
       }
     },
+    readStorageResourceFile: async () => state.readFileBlob,
     deleteStorageResources: async (ids: string[]) => {
       state.deleteCalls.push(ids)
       if (state.deleteShouldReject) throw new Error('store unavailable')
@@ -174,6 +184,14 @@ async function mount(overrides: Partial<AdminPorts> = {}, fake: Partial<FakePort
     Array.from(win.document.querySelectorAll('button')).filter((button) =>
       button.textContent?.includes('删除该行'),
     )
+  const rowPreviewButtons = () =>
+    Array.from(win.document.querySelectorAll('button')).filter((button) =>
+      button.textContent?.includes('预览'),
+    )
+  const rowDownloadButtons = () =>
+    Array.from(win.document.querySelectorAll('button')).filter((button) =>
+      button.textContent?.includes('下载'),
+    )
 
   return {
     device,
@@ -185,6 +203,8 @@ async function mount(overrides: Partial<AdminPorts> = {}, fake: Partial<FakePort
     setInputValue,
     deleteButton,
     rowDeleteButtons,
+    rowPreviewButtons,
+    rowDownloadButtons,
     dialog: () => win.document.querySelector('[role="dialog"]') as HTMLElement | null,
     cleanup: async () => {
       await _act(async () => {
@@ -231,7 +251,7 @@ describe('StorageResourcesPanel 批量删除闭环', () => {
       expect(pageCheckbox?.indeterminate).toBe(false)
       expect(pageCheckbox?.checked).toBe(true)
       button = view.deleteButton()
-      expect(button?.textContent).toContain('3')
+      expect(button?.textContent).toContain('4')
       expect(win.document.body.textContent).toContain('清空选择')
     } finally {
       await view.cleanup()
@@ -442,7 +462,7 @@ describe('StorageResourcesPanel 行内删除 / 筛选芯片 / 页大小', () => 
     const view = await mount()
     try {
       const rowButtons = view.rowDeleteButtons()
-      expect(rowButtons.length).toBe(3)
+      expect(rowButtons.length).toBe(4)
       await view.click(rowButtons[0])
 
       const dialog = view.dialog()
@@ -611,6 +631,128 @@ describe('StorageResourcesPanel B18b 新读面对齐', () => {
       expect(win.document.body.textContent).toContain(zh['admin.resources.jobs.loadFailed'])
     } finally {
       await failed.cleanup()
+    }
+  })
+})
+
+describe('StorageResourcesPanel A2 资源面板完整化（投影 / 分组告警 / 引用明细 / 预览下载）', () => {
+  test('用户文字检索输入透传 userQuery 查询参数，回到第 1 页', async () => {
+    const view = await mount()
+    try {
+      const userQueryInput = view.inputByAria('用户名 / 昵称 / 邮箱 / 用户 ID')
+      expect(userQueryInput).not.toBeNull()
+      await view.setInputValue(userQueryInput!, ' alice ')
+      await _act(async () => undefined)
+
+      const last = view.state.queries[view.state.queries.length - 1]
+      expect(last).toMatchObject({ userQuery: 'alice', page: 1, pageSize: 20 })
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('统计分组 byKind / byLocation / byProvider 全量渲染，条目带资源数与容量', async () => {
+    const zh = await loadMessages()
+    const view = await mount()
+    try {
+      const body = win.document.body.textContent ?? ''
+      expect(body).toContain(zh['admin.resources.stats.byKind'])
+      expect(body).toContain(zh['admin.resources.stats.byLocation'])
+      expect(body).toContain(zh['admin.resources.stats.byProvider'])
+      expect(body).toContain('image')
+      expect(body).toContain('audio')
+      expect(body).toContain('object_storage')
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('卸载告警明细带出待处理字节 / 最早待处理 / 最近错误码；删除告警不造假待处理字节', async () => {
+    const view = await mount()
+    try {
+      const body = win.document.body.textContent ?? ''
+      expect(body).toContain('object_store_failed')
+      expect(body).toContain('2026-12-18T00:00:00Z')
+      expect(body).toContain('2026-12-18T01:00:00Z')
+      // 卸载 pendingBytes=512 进入明细；删除 pendingBytes 维持 0，不渲染容量段。
+      expect(body).toContain('512')
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('引用方明细弹窗逐条展开被拦资源与 kind/title；标题缺失回退引用方 ID', async () => {
+    const zh = await loadMessages()
+    const view = await mount({}, {
+      deleteSummary: {
+        deleted: ['res1'],
+        failed: [],
+        referenced: ['res2'],
+        references: [
+          { resourceId: 'res2', kind: 'canvas', id: 'cv1', title: '海报' },
+          { resourceId: 'res2', kind: 'task', id: 'tk1', title: '' },
+        ],
+        referenceTotal: 2,
+      },
+    })
+    try {
+      await view.click(view.checkboxByAria('选择资源 res1'))
+      await view.click(view.deleteButton())
+      const confirmDialog = view.dialog()
+      const confirm = Array.from(confirmDialog!.querySelectorAll('button')).pop() as HTMLButtonElement
+      await view.click(confirm)
+      await _act(async () => undefined)
+
+      const detail = view.dialog()
+      expect(detail).not.toBeNull()
+      const body = detail!.textContent ?? ''
+      expect(body).toContain('res2')
+      expect(body).toContain(zh['admin.resources.delete.referenceItem'].replace('{kind}', 'canvas').replace('{title}', '海报'))
+      expect(body).toContain(zh['admin.resources.delete.referenceItem'].replace('{kind}', 'task').replace('{title}', 'tk1'))
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('音频行预览弹窗渲染 <audio controls>；就绪行下载触发设备下载并取对象键文件名', async () => {
+    const view = await mount({}, { readFileBlob: new Blob(['audio'], { type: 'audio/mpeg' }) })
+    try {
+      const previewButtons = view.rowPreviewButtons()
+      expect(previewButtons.length).toBe(4)
+      await view.click(previewButtons[3])
+      await _act(async () => undefined)
+
+      const dialog = view.dialog()
+      expect(dialog).not.toBeNull()
+      const audio = dialog!.querySelector('audio')
+      expect(audio).not.toBeNull()
+      expect(audio?.getAttribute('controls')).not.toBeNull()
+      await view.click(Array.from(dialog!.querySelectorAll('button')).pop() as HTMLButtonElement)
+
+      const downloadButtons = view.rowDownloadButtons()
+      await view.click(downloadButtons[0])
+      await _act(async () => undefined)
+      expect(view.device.downloads).toHaveLength(1)
+      expect(view.device.downloads[0]?.filename).toBe('a.png')
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('非就绪行预览 / 下载按钮禁用并带未就绪提示，不触发读字节端口', async () => {
+    const view = await mount({}, { readFileBlob: new Blob(['x'], { type: 'image/png' }) })
+    try {
+      const previewButtons = view.rowPreviewButtons()
+      const downloadButtons = view.rowDownloadButtons()
+      // res3 为 blocked 行（第 3 行）。
+      expect(previewButtons[2]?.disabled).toBe(true)
+      expect(downloadButtons[2]?.disabled).toBe(true)
+      expect(downloadButtons[2]?.title).toBeTruthy()
+      await view.click(downloadButtons[2]!)
+      await _act(async () => undefined)
+      expect(view.device.downloads).toHaveLength(0)
+    } finally {
+      await view.cleanup()
     }
   })
 })

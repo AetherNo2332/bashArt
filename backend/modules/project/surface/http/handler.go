@@ -94,6 +94,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.listAssetLinks(w, r, id)
 		case sub == "assets" && r.Method == http.MethodPost:
 			h.linkAsset(w, r, id)
+		case sub == "canvases" && r.Method == http.MethodGet:
+			h.listCanvases(w, r, id)
+		case sub == "canvases" && r.Method == http.MethodPost:
+			h.linkCanvas(w, r, id)
 		case sub == "history" && r.Method == http.MethodGet:
 			h.history(w, r, id)
 		default:
@@ -106,6 +110,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.folderItem(w, r, id, item)
 		case "assets":
 			h.assetItem(w, r, id, item)
+		case "canvases":
+			h.canvasItem(w, r, id, item)
 		default:
 			writeError(w, http.StatusNotFound, "project.route", "not found")
 		}
@@ -372,6 +378,53 @@ func (h *Handler) assetItem(w http.ResponseWriter, r *http.Request, id, linkID s
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"asset_link": link, "unlinked": true})
+}
+
+func (h *Handler) listCanvases(w http.ResponseWriter, r *http.Request, id string) {
+	p, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	canvases, err := h.service.ListCanvasLinks(r.Context(), p, id)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"canvases": canvases})
+}
+
+func (h *Handler) linkCanvas(w http.ResponseWriter, r *http.Request, id string) {
+	p, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	var request api.LinkCanvasRequest
+	if !decode(w, r, &request, false) {
+		return
+	}
+	link, err := h.service.LinkCanvas(r.Context(), p, id, request)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"canvas_link": link})
+}
+
+func (h *Handler) canvasItem(w http.ResponseWriter, r *http.Request, id, canvasID string) {
+	if r.Method != http.MethodDelete {
+		writeError(w, http.StatusNotFound, "project.route", "not found")
+		return
+	}
+	p, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	link, err := h.service.UnlinkCanvas(r.Context(), p, id, canvasID)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"canvas_link": link, "unlinked": true})
 }
 
 type moveAssetRequest struct {

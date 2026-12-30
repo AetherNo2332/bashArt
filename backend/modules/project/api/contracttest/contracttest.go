@@ -171,6 +171,53 @@ func Run(t *testing.T, newService func(t *testing.T) Contract) {
 		}
 	})
 
+	t.Run("canvas_bind_unlink", func(t *testing.T) {
+		svc := newService(t)
+		created, err := svc.CreateProject(ctx, principal(), api.CreateProjectRequest{Name: "Canvas", IdempotencyKey: "contract-canvas-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := created.Project
+
+		if _, err := svc.LinkCanvas(ctx, principal(), p.ID, api.LinkCanvasRequest{CanvasID: "  "}); !errors.Is(err, api.ErrInvalid) {
+			t.Fatalf("blank canvas err=%v", err)
+		}
+		link, err := svc.LinkCanvas(ctx, principal(), p.ID, api.LinkCanvasRequest{CanvasID: "canvas-c1"})
+		if err != nil {
+			t.Fatalf("bind: %v", err)
+		}
+		if link.CanvasID != "canvas-c1" {
+			t.Fatalf("link=%+v", link)
+		}
+		summaries, err := svc.ListCanvasLinks(ctx, principal(), p.ID)
+		if err != nil || len(summaries) != 1 || summaries[0].ID != "canvas-c1" {
+			t.Fatalf("summaries=%+v err=%v", summaries, err)
+		}
+		detail, err := svc.GetProject(ctx, principal(), p.ID)
+		if err != nil || len(detail.Canvases) != 1 || detail.Canvases[0].ID != "canvas-c1" {
+			t.Fatalf("detail=%+v err=%v", detail, err)
+		}
+		if _, err := svc.LinkCanvas(ctx, principal(), p.ID, api.LinkCanvasRequest{CanvasID: "canvas-c1"}); !errors.Is(err, api.ErrConflict) {
+			t.Fatalf("rebind err=%v", err)
+		}
+		if _, err := svc.UnlinkCanvas(ctx, otherPrincipal(), p.ID, "canvas-c1"); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("foreign unbind err=%v", err)
+		}
+		if _, err := svc.UnlinkCanvas(ctx, principal(), p.ID, "canvas-c1"); err != nil {
+			t.Fatalf("unbind: %v", err)
+		}
+		summaries, err = svc.ListCanvasLinks(ctx, principal(), p.ID)
+		if err != nil || len(summaries) != 0 {
+			t.Fatalf("summaries after unbind=%+v err=%v", summaries, err)
+		}
+		if _, err := svc.ArchiveProject(ctx, principal(), p.ID, 0); err != nil {
+			t.Fatalf("archive: %v", err)
+		}
+		if _, err := svc.LinkCanvas(ctx, principal(), p.ID, api.LinkCanvasRequest{CanvasID: "canvas-c2"}); !errors.Is(err, api.ErrArchived) {
+			t.Fatalf("bind after archive err=%v", err)
+		}
+	})
+
 	t.Run("admin_summary_requires_gate", func(t *testing.T) {
 		svc := newService(t)
 		if _, err := svc.CreateProject(ctx, principal(), api.CreateProjectRequest{Name: "Summary", IdempotencyKey: "contract-summary-1"}); err != nil {

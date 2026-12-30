@@ -27,6 +27,7 @@ import {
 } from './routes/drama-route'
 import { EcommerceRoute } from './routes/ecommerce-route'
 import { RequireAuth, RequireFeature, RequireRole } from './routes/route-guards'
+import type { RouteHandle } from './routes/route-paths'
 import { ADMIN_ROLE } from './providers/identity-session'
 import { SkillIdeRoute, SkillsRoute } from './routes/skills-route'
 import { TasksRoute } from './routes/tasks-route'
@@ -132,7 +133,7 @@ export const router = createBrowserRouter([
             <AdminRoute />
           </RequireRole>
         ),
-        handle: { feature: 'admin' },
+        handle: { feature: 'admin', requirePageLogin: true } satisfies RouteHandle,
       },
       { path: '*', element: <NotFound /> },
     ],

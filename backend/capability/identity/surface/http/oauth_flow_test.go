@@ -32,7 +32,7 @@ const (
 	oidcIssuer           = "https://idp.example.com"
 )
 
-func oidcFlowProvider() api.Provider {
+func oidcFlowProvider() api.OAuthProvider {
 	provider := flowProvider()
 	provider.Issuer = oidcIssuer
 	provider.JWKSURL = oidcIssuer + "/.well-known/jwks.json"
@@ -42,7 +42,7 @@ func oidcFlowProvider() api.Provider {
 // linuxdoFlowProvider is the plain OAuth2 (non-OIDC) row: no issuer/JWKS, so
 // claims come from the unsigned userinfo profile, which carries no
 // email_verified field at all.
-func linuxdoFlowProvider() api.Provider {
+func linuxdoFlowProvider() api.OAuthProvider {
 	provider := flowProvider()
 	provider.Name = "linuxdo"
 	provider.AuthorizeURL = "https://connect.linux.do/oauth2/authorize"
@@ -552,5 +552,83 @@ func TestOIDC_ReauthFromSignedInSessionOpensPasswordlessReauth(t *testing.T) {
 	}
 	if !anonStored.ReauthenticatedAt.IsZero() {
 		t.Fatalf("an anonymous OAuth login set ReauthenticatedAt = %s", anonStored.ReauthenticatedAt)
+	}
+}
+
+// oidcClaimsWithSub is oidcTokenClaims with a caller-chosen subject, so a rebind
+// test can serve a provider identity that is not bound yet.
+func oidcClaimsWithSub(now time.Time, nonce, email string, verified bool, sub string) map[string]any {
+	claims := oidcTokenClaims(now, nonce, email, verified)
+	claims["sub"] = sub
+	return claims
+}
+
+// TestOAuthRebind_BindsAdditionalProviderToSignedInPasswordAccount completes the
+// rebind branch end to end: a signed-in password account attaches a fresh
+// provider identity after presenting the current password. The existing account
+// is reused; no second account is created and the existing credentials survive.
+func TestOAuthRebind_BindsAdditionalProviderToSignedInPasswordAccount(t *testing.T) {
+	key := newTestOIDCKey(t, "k1")
+	h := newFlowHarnessWith(t, oidcFlowProvider())
+	h.gateEnabled = true
+	adminCookie := h.bootstrapAdmin()
+	var servedToken string
+	installOIDCFetch(t, h, key, &servedToken)
+
+	// The begin call carries the admin session, so the state row binds this flow
+	// to that account and its session.
+	body, cookie, _ := beginOIDC(t, h, adminCookie)
+	nonce := nonceFromAuthURL(t, body.URL)
+	servedToken = key.sign(t, oidcClaimsWithSub(h.now, nonce, "rebind@example.com", true, "sub-rebind"))
+
+	rec := h.post("/identity/oauth/complete", map[string]any{
+		"provider": "oidc", "code": "auth-code-1", "state": body.State,
+		"current_password": "root-password-1",
+	}, cookie)
+	expectStatus(t, rec, http.StatusOK)
+	sessionCookie(t, rec)
+
+	ctx := context.Background()
+	admin, err := h.store.UserByLogin(ctx, "root@example.com")
+	if err != nil {
+		t.Fatalf("admin account: %v", err)
+	}
+	binding, found, err := h.store.FindByProvider(ctx, "oidc", oidcSubject("sub-rebind"))
+	if err != nil || !found || binding.UserID != admin.ID {
+		t.Fatalf("rebind binding = %+v found=%v err=%v, owner = %q", binding, found, err, admin.ID)
+	}
+	// The provider address is not a second account: the rebind never mints one.
+	if _, err := h.store.UserByLogin(ctx, "rebind@example.com"); !errors.Is(err, api.ErrUnauthenticated) {
+		t.Fatalf("rebind created an account for rebind@example.com: %v", err)
+	}
+	if admin.PasswordHash == "" {
+		t.Fatal("rebind dropped the account password hash")
+	}
+}
+
+// TestOAuthRebind_WrongPasswordRefused keeps the password gate closed: a wrong
+// current password fails closed, leaves the account untouched and writes no
+// provider binding.
+func TestOAuthRebind_WrongPasswordRefused(t *testing.T) {
+	key := newTestOIDCKey(t, "k1")
+	h := newFlowHarnessWith(t, oidcFlowProvider())
+	h.gateEnabled = true
+	adminCookie := h.bootstrapAdmin()
+	var servedToken string
+	installOIDCFetch(t, h, key, &servedToken)
+
+	body, cookie, _ := beginOIDC(t, h, adminCookie)
+	nonce := nonceFromAuthURL(t, body.URL)
+	servedToken = key.sign(t, oidcClaimsWithSub(h.now, nonce, "rebind@example.com", true, "sub-rebind"))
+
+	rec := h.post("/identity/oauth/complete", map[string]any{
+		"provider": "oidc", "code": "auth-code-1", "state": body.State,
+		"current_password": "wrong-password-1",
+	}, cookie)
+	expectErrorCode(t, rec, http.StatusUnauthorized, "identity.unauthenticated")
+
+	ctx := context.Background()
+	if _, found, err := h.store.FindByProvider(ctx, "oidc", oidcSubject("sub-rebind")); err != nil || found {
+		t.Fatalf("refused rebind wrote a binding: found=%v err=%v", found, err)
 	}
 }

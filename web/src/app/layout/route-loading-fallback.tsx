@@ -16,9 +16,9 @@ export interface RouteLoadingFallbackProps {
 
 /**
  * 路由级内容区 fallback（docs §10.1）：
- * - 挂载先渲染透明空占位（无文案、无 aria-label），140ms 后才显示「正在打开页面」+ 信号条；
+ * - 挂载先渲染透明空占位（无文案、无 aria-label），140ms 后显示顶部信号条，读屏器播报加载状态；
  * - `position:absolute; inset:0` 只覆盖内容区，不遮 AppShell 侧栏；
- * - 与 loaderClock 共用会话时钟：慢路由 fallback 出现时沿用同一扫光相位与入场延迟。
+ * - 与 loaderClock 共用会话时钟：慢路由 fallback 出现时沿用同一扫光相位。
  */
 export function RouteLoadingFallback({ variant = 'content', className }: RouteLoadingFallbackProps) {
   const t = useT()
@@ -52,10 +52,10 @@ export function RouteLoadingFallback({ variant = 'content', className }: RouteLo
       style={style}
     >
       {visible ? (
-        <div className="route-loading-fallback-content">
+        <>
           <LoadingSignal />
-          <span>{t(copy.label)}</span>
-        </div>
+          <span className="sr-only">{t(copy.label)}</span>
+        </>
       ) : null}
     </div>
   )

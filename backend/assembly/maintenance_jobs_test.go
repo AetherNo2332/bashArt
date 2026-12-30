@@ -1,6 +1,6 @@
 package assembly_test
 
-// Real-graph maintenance tests: the nine scheduled sweeps are driven through
+// Real-graph maintenance tests: the scheduled sweeps are driven through
 // NewMaintenance / RunOnce over a real Slice1 graph, a migrated SQLite file and
 // the production stores. Only the payment gateway and the task evidence source
 // are scripted where a top-up checkout or a failed-task incident is needed.
@@ -14,7 +14,6 @@ import (
 	"image"
 	"image/png"
 	"log"
-	"math/big"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -291,27 +290,56 @@ func maintenancePNG(t *testing.T, width, height int) []byte {
 	return buf.Bytes()
 }
 
-// TestMaintenance_JobTableIsTheElevenScheduledSweeps: the runtime exposes exactly
-// the eleven real sweeps, sorted, including the durable notification retry job,
-// the storage migration drain sweep and the recycle-bin retention sweep.
-func TestMaintenance_JobTableIsTheElevenScheduledSweeps(t *testing.T) {
+// TestMaintenance_JobTableMatchesRegisteredSweepNames locks the registered
+// sweep name set and the per-job wiring invariants the runtime exposes through
+// Jobs(): every job has a non-empty unique name, the names are sorted, and the
+// registered list matches the production schedule table on both sides. This
+// pins a data fact (the job list), not sweep behavior: what each sweep does,
+// and its per-job interval / timeout / lease key / TTL / backoff base, are
+// covered by the internal TestMaintenanceRuntime_JobSchedule.
+func TestMaintenance_JobTableMatchesRegisteredSweepNames(t *testing.T) {
 	g := newMaintenanceGraph(t)
 	runtime := g.newRuntime(t, time.UTC)
-	want := []string{
-		"assets_backfill_probe",
-		"assets_drain_migrations",
-		"assets_drain_offloads",
-		"assets_reclaim_trash",
-		"assets_retry_deletions",
-		"billing_auto_refund",
-		"billing_close_expired",
-		"billing_notify_retry",
-		"billing_patrol",
-		"billing_reconcile",
-		"mail_sweep",
+	// Registered sweep names are a data fact of the production schedule table;
+	// the set below is updated when the schedule table gains or loses a sweep.
+	want := map[string]bool{
+		"assets_backfill_probe":       true,
+		"assets_drain_migrations":     true,
+		"assets_drain_offloads":       true,
+		"assets_reclaim_trash":        true,
+		"assets_reclaim_unreferenced": true,
+		"assets_retry_deletions":      true,
+		"billing_auto_refund":         true,
+		"billing_close_expired":       true,
+		"billing_notify_retry":        true,
+		"billing_patrol":              true,
+		"billing_reconcile":           true,
+		"mail_sweep":                  true,
 	}
-	if got := runtime.Jobs(); !slices.Equal(got, want) {
-		t.Fatalf("Jobs() = %v, want %v", got, want)
+	got := runtime.Jobs()
+	if len(got) == 0 {
+		t.Fatal("runtime registered no maintenance jobs")
+	}
+	seen := make(map[string]bool, len(got))
+	for i, name := range got {
+		if strings.TrimSpace(name) == "" {
+			t.Fatalf("job %d has an empty name", i)
+		}
+		if seen[name] {
+			t.Fatalf("duplicate maintenance job name %q", name)
+		}
+		seen[name] = true
+		if !want[name] {
+			t.Fatalf("unregistered sweep %q in the runtime job table", name)
+		}
+	}
+	for name := range want {
+		if !seen[name] {
+			t.Fatalf("registered sweep %q missing from the runtime job table", name)
+		}
+	}
+	if !slices.IsSorted(got) {
+		t.Fatalf("Jobs() = %v, want names sorted ascending", got)
 	}
 }
 
@@ -525,11 +553,11 @@ func TestMaintenance_BillingAutoRefundScansAndApplies(t *testing.T) {
 		g := newMaintenanceGraph(t)
 		module := g.useBillingModule(t, opts)
 		ctx := context.Background()
-		if _, err := module.AdminGrant(ctx, "seed-admin", "u1", *big.NewInt(1_000_000), "seed"); err != nil {
+		if _, err := module.AdminGrant(ctx, "seed-admin", "u1", 1_000_000, "seed"); err != nil {
 			t.Fatalf("seed credits: %v", err)
 		}
 		order, err := module.Reserve(ctx, billingapi.ReserveRequest{
-			UserID: "u1", Capability: "text", IdempotencyKey: "auto-refund-1", Microcredits: *big.NewInt(300),
+			UserID: "u1", Capability: "text", IdempotencyKey: "auto-refund-1", Microcredits: 300,
 		})
 		if err != nil {
 			t.Fatalf("reserve order: %v", err)
@@ -553,16 +581,16 @@ func TestMaintenance_BillingAutoRefundScansAndApplies(t *testing.T) {
 		if got.Status != "refunded" {
 			t.Fatalf("order status = %q, want refunded", got.Status)
 		}
-		if got.RefundedMicrocredits.Int64() != 300 {
-			t.Fatalf("refunded microcredits = %s, want 300", got.RefundedMicrocredits.String())
+		if got.RefundedMicrocredits != 300 {
+			t.Fatalf("refunded microcredits = %d, want 300", got.RefundedMicrocredits)
 		}
 		account, err := module.Account(ctx, "u1")
 		if err != nil {
 			t.Fatalf("account after refund: %v", err)
 		}
-		if account.AvailableMicrocredits.Int64() != 1_000_000 || account.ReservedMicrocredits.Int64() != 0 {
-			t.Fatalf("account after refund = available %s reserved %s, want 1000000 / 0",
-				account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String())
+		if account.AvailableMicrocredits != 1_000_000 || account.ReservedMicrocredits != 0 {
+			t.Fatalf("account after refund = available %d reserved %d, want 1000000 / 0",
+				account.AvailableMicrocredits, account.ReservedMicrocredits)
 		}
 		var key string
 		if err := g.db.QueryRowContext(ctx, `SELECT refund_idempotency_key FROM billing_orders WHERE id = ?`, order.ID).Scan(&key); err != nil {
@@ -597,9 +625,9 @@ func TestMaintenance_BillingAutoRefundScansAndApplies(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read order: %v", err)
 		}
-		if got.Status != "reserved" || got.RefundedMicrocredits.Sign() != 0 {
-			t.Fatalf("order with the switch disabled = status %q refunded %s, want reserved / 0",
-				got.Status, got.RefundedMicrocredits.String())
+		if got.Status != "reserved" || got.RefundedMicrocredits != 0 {
+			t.Fatalf("order with the switch disabled = status %q refunded %d, want reserved / 0",
+				got.Status, got.RefundedMicrocredits)
 		}
 		if n := g.count(`SELECT COUNT(*) FROM credit_ledger_entries WHERE order_id = ? AND entry_type = 'order_refund'`, order.ID); n != 0 {
 			t.Fatalf("refund ledger rows with the switch disabled = %d, want 0", n)
@@ -614,11 +642,11 @@ func TestMaintenance_PatrolIsReadOnly(t *testing.T) {
 	g := newMaintenanceGraph(t)
 	ctx := context.Background()
 	module := g.useBillingModule(t, maintenanceBillingOptions{})
-	if _, err := module.AdminGrant(ctx, "seed-admin", "u1", *big.NewInt(1_000_000), "seed"); err != nil {
+	if _, err := module.AdminGrant(ctx, "seed-admin", "u1", 1_000_000, "seed"); err != nil {
 		t.Fatalf("seed credits: %v", err)
 	}
 	order, err := module.Reserve(ctx, billingapi.ReserveRequest{
-		UserID: "u1", Capability: "text", IdempotencyKey: "patrol-readonly", Microcredits: *big.NewInt(300),
+		UserID: "u1", Capability: "text", IdempotencyKey: "patrol-readonly", Microcredits: 300,
 	})
 	if err != nil {
 		t.Fatalf("reserve order: %v", err)

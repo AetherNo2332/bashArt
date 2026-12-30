@@ -1,5 +1,11 @@
 /**
- * Persistent Run SSE stream over the Node store (B02 §2, B01 §2).
+ * Persistent SSE streams over the Node store (B02 §2, B01 §2).
+ *
+ * Run SSE (`GET /agent/runs/{id}/events`) is the stored-event replay stream.
+ * Session SSE (`GET /agent/sessions/{sid}/events`) is the full-state stream:
+ * a `snapshot` frame on connect, then a `state` frame only when the queue /
+ * active-Run fingerprint changes, plus idle `: ping` heartbeats. Run SSE keeps
+ * strict `seq` replay; Session SSE never carries delta event payloads.
  *
  * Wire semantics preserved from the retired Go `streamRunEvents`:
  *  - `GET /agent/runs/{id}/events` starts with a `snapshot` frame (no `id:`
@@ -19,7 +25,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isPublicRunEventKind, type Run, type RunEvent } from '../store/index.js';
 import { isTerminalRunStatus } from '../store/types.js';
-import { eventDTO, rfc3339Nano, runDTO, type EventDTO } from './dto.js';
+import { eventDTO, rfc3339Nano, runDTO, type EventDTO, type QueueDTO, type RunDTO } from './dto.js';
 
 export interface RunStreamPort {
   getRun(ownerUserId: string, runId: string): Promise<Run>;
@@ -218,4 +224,189 @@ export function parseAfterCursor(
   const value = Number(raw);
   if (!Number.isSafeInteger(value) || value < 0) return { ok: false };
   return { ok: true, afterSeq: value };
+}
+
+// ---------------------------------------------------------------------------
+// Session SSE: full-state snapshots of one session's queue + active run.
+// ---------------------------------------------------------------------------
+
+/** Idle heartbeat cadence for Session SSE (below the Go gateway 30s write timeout). */
+export const DEFAULT_SESSION_EVENTS_HEARTBEAT_MS = 15_000;
+/** Fallback truth re-read cadence when no wake hint arrives for a session. */
+export const DEFAULT_SESSION_EVENTS_FALLBACK_POLL_MS = 5_000;
+
+/** Full state carried by a session `snapshot` / `state` frame (existing DTOs only). */
+export interface SessionEventsState {
+  queue: QueueDTO;
+  /** Active Run view; a running run with a pending approval reports status `pending_approval`. */
+  activeRun: RunDTO | null;
+}
+
+/** Wire payload of one session SSE frame. */
+export interface SessionEventDTO {
+  kind: 'snapshot' | 'state';
+  session_id: string;
+  revision: number;
+  at: string;
+  queue: QueueDTO;
+  active_run: RunDTO | null;
+}
+
+/** Truth source re-read on every wake/timeout after headers are committed. */
+export interface SessionEventsPort {
+  readState(ownerUserId: string, sessionId: string): Promise<SessionEventsState>;
+}
+
+/** Wake-hint source for session streams (`RunEvents` satisfies this shape). */
+export interface SessionEventsWakeSource {
+  wait(key: string, milliseconds: number, signal?: AbortSignal): Promise<void>;
+}
+
+/** Notification side of the wake hub (`RunEvents.wake`). */
+export interface SessionEventsWakeHub {
+  wake(key: string): void;
+}
+
+/** Combined wait + wake hub used by the handler (`RunEvents` satisfies it). */
+export interface SessionEventsHub extends SessionEventsWakeHub, SessionEventsWakeSource {}
+
+export interface StreamSessionEventsOptions {
+  port: SessionEventsPort;
+  ownerUserId: string;
+  sessionId: string;
+  /** State read before headers were committed (first snapshot and fingerprint baseline). */
+  initialState: SessionEventsState;
+  req: IncomingMessage;
+  res: ServerResponse;
+  /** Clock for the `at` field (RFC3339Nano UTC). */
+  now: () => Date;
+  /** Optional wake hub; without it the fallback poll still re-reads the truth periodically. */
+  events?: SessionEventsWakeSource;
+  /** Idle heartbeat interval; default 15000ms. */
+  heartbeatMs?: number;
+  /** Fallback truth re-read interval without a wake hint; default 5000ms. */
+  fallbackPollMs?: number;
+}
+
+/**
+ * Fingerprint that decides whether a `state` frame is due:
+ * `(revision, paused, active_run_id, active_run.status, items[id:revision])`.
+ * Items are compared in server (queue) order; anything else in the payload is
+ * carried with the frame but never triggers one by itself.
+ */
+export function sessionEventsFingerprint(state: SessionEventsState): string {
+  return JSON.stringify([
+    state.queue.revision,
+    state.queue.paused,
+    state.queue.active_run_id ?? '',
+    state.activeRun?.status ?? '',
+    state.queue.items.map((item) => [item.id, item.revision]),
+  ]);
+}
+
+function positiveIntervalMs(value: number | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+function sessionEventPayload(
+  kind: 'snapshot' | 'state',
+  sessionId: string,
+  state: SessionEventsState,
+  at: Date,
+): SessionEventDTO {
+  return {
+    kind,
+    session_id: sessionId,
+    revision: state.queue.revision,
+    at: rfc3339Nano(at.toISOString()),
+    queue: state.queue,
+    active_run: state.activeRun,
+  };
+}
+
+function sessionEventFrame(kind: 'snapshot' | 'state', sessionId: string, state: SessionEventsState, at: Date): string {
+  const data = JSON.stringify(sessionEventPayload(kind, sessionId, state, at));
+  return `id: ${state.queue.revision}\nevent: ${kind}\ndata: ${data}\n\n`;
+}
+
+/**
+ * Open the session event stream: a `snapshot` frame immediately, then a
+ * `state` frame only when the fingerprint changes, an idle `: ping` heartbeat
+ * every `heartbeatMs`, and clean closure when the session is deleted/gone.
+ * Every wake/timeout re-reads the store (wakeups are only hints). Client
+ * disconnect aborts the wait and releases every listener/timer.
+ */
+export async function streamSessionEvents(options: StreamSessionEventsOptions): Promise<void> {
+  const { port, ownerUserId, sessionId, initialState, req, res, now, events } = options;
+  const heartbeatMs = positiveIntervalMs(options.heartbeatMs, DEFAULT_SESSION_EVENTS_HEARTBEAT_MS);
+  const fallbackPollMs = positiveIntervalMs(options.fallbackPollMs, DEFAULT_SESSION_EVENTS_FALLBACK_POLL_MS);
+  const controller = new AbortController();
+  const signal = controller.signal;
+  const onDisconnect = (): void => controller.abort();
+  res.on('close', onDisconnect);
+  req.on('aborted', onDisconnect);
+
+  try {
+    if (res.destroyed || res.writableEnded) return;
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    if (res.socket && typeof res.socket.setNoDelay === 'function') res.socket.setNoDelay(true);
+    res.flushHeaders();
+
+    let fingerprint = sessionEventsFingerprint(initialState);
+    let lastFrameAt = Date.now();
+    let lastPollAt = lastFrameAt;
+
+    if (!(await writeFrame(res, sessionEventFrame('snapshot', sessionId, initialState, now()), signal))) return;
+
+    // Arm the wake listener before each truth read so a write committed while
+    // this iteration reads/writes resolves the wait immediately instead of
+    // being slept through until the fallback poll.
+    const armWait = (): Promise<void> => {
+      const dueAt = Math.min(lastFrameAt + heartbeatMs, lastPollAt + fallbackPollMs);
+      const waitMs = Math.max(1, dueAt - Date.now());
+      return events ? events.wait(sessionId, waitMs, signal) : sleep(waitMs, signal);
+    };
+
+    let wake = armWait();
+    for (;;) {
+      let next: SessionEventsState;
+      try {
+        next = await port.readState(ownerUserId, sessionId);
+      } catch {
+        // Headers are committed; a deleted/gone session (or unreadable truth)
+        // closes the stream without fabricating an event.
+        return;
+      }
+      lastPollAt = Date.now();
+      const nextFingerprint = sessionEventsFingerprint(next);
+      if (nextFingerprint !== fingerprint) {
+        if (!(await writeFrame(res, sessionEventFrame('state', sessionId, next, now()), signal))) return;
+        fingerprint = nextFingerprint;
+        lastFrameAt = Date.now();
+      } else if (Date.now() - lastFrameAt >= heartbeatMs) {
+        if (!(await writeFrame(res, ': ping\n\n', signal))) return;
+        lastFrameAt = Date.now();
+      }
+
+      await wake;
+      if (signal.aborted || res.destroyed || res.writableEnded) return;
+      wake = armWait();
+    }
+  } finally {
+    res.removeListener('close', onDisconnect);
+    req.removeListener('aborted', onDisconnect);
+    controller.abort();
+    if (!res.writableEnded && !res.destroyed) {
+      try {
+        res.end();
+      } catch {
+        // The peer is already gone; nothing left to close.
+      }
+    }
+  }
 }

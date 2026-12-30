@@ -75,7 +75,7 @@ func queryOne(ctx context.Context, q querier, statement string, args []any, scan
 	return scan(rows)
 }
 
-const projectColumns = `id, owner_user_id, name, status, revision, created_at, updated_at, archived_at`
+const projectColumns = `id, owner_user_id, name, description, cover_resource_id, status, revision, created_at, updated_at, archived_at`
 
 func scanProject(row interface{ Scan(...any) error }) (api.Project, error) {
 	var (
@@ -83,8 +83,8 @@ func scanProject(row interface{ Scan(...any) error }) (api.Project, error) {
 		createdRaw, updRaw string
 		archivedRaw        string
 	)
-	if err := row.Scan(&p.ID, &p.OwnerUserID, &p.Name, &p.Status, &p.Revision,
-		&createdRaw, &updRaw, &archivedRaw); err != nil {
+	if err := row.Scan(&p.ID, &p.OwnerUserID, &p.Name, &p.Description, &p.CoverResourceID,
+		&p.Status, &p.Revision, &createdRaw, &updRaw, &archivedRaw); err != nil {
 		return api.Project{}, err
 	}
 	var err error
@@ -112,9 +112,10 @@ func (s *S) CreateProject(ctx context.Context, project api.Project, createKey, f
 	replayed := false
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
 		affected, err := txn.Exec(ctx, `INSERT INTO project_projects
-(id, owner_user_id, name, status, revision, write_claims, create_key, create_fingerprint, created_at, updated_at, archived_at)
-VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-			project.ID, project.OwnerUserID, project.Name, project.Status, project.Revision,
+(id, owner_user_id, name, description, cover_resource_id, status, revision, write_claims, create_key, create_fingerprint, created_at, updated_at, archived_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+			project.ID, project.OwnerUserID, project.Name, project.Description, project.CoverResourceID,
+			project.Status, project.Revision,
 			createKey, fingerprint, stamp(project.CreatedAt), stamp(project.UpdatedAt), stamp(project.ArchivedAt))
 		if err != nil {
 			return fmt.Errorf("project/store: insert project: %w", err)
@@ -157,8 +158,8 @@ func scanProjectRow(ctx context.Context, q querier, statement string, args ...an
 			fingerprint                     string
 		)
 		p := &out.Project
-		if err := rows.Scan(&p.ID, &p.OwnerUserID, &p.Name, &p.Status, &p.Revision,
-			&createdRaw, &updRaw, &archivedRaw, &fingerprint); err != nil {
+		if err := rows.Scan(&p.ID, &p.OwnerUserID, &p.Name, &p.Description, &p.CoverResourceID,
+			&p.Status, &p.Revision, &createdRaw, &updRaw, &archivedRaw, &fingerprint); err != nil {
 			return err
 		}
 		var err error
@@ -674,10 +675,11 @@ func (s *S) ContentCounts(ctx context.Context, ownerUserID, projectID string) (a
 	err := queryOne(ctx, s.db, `SELECT
  (SELECT COUNT(*) FROM project_folders WHERE project_id = ?),
  (SELECT COUNT(*) FROM project_asset_links WHERE project_id = ?),
+ (SELECT COUNT(*) FROM project_canvas_links WHERE project_id = ?),
  (SELECT COUNT(*) FROM project_reference_releases WHERE project_id = ? AND state = 'pending'),
  (SELECT COUNT(*) FROM project_events WHERE project_id = ?)`,
-		[]any{projectID, projectID, projectID, projectID}, func(rows tx.Rows) error {
-			return rows.Scan(&counts.Folders, &counts.AssetLinks, &counts.PendingReleases, &counts.HistoryEntries)
+		[]any{projectID, projectID, projectID, projectID, projectID}, func(rows tx.Rows) error {
+			return rows.Scan(&counts.Folders, &counts.AssetLinks, &counts.CanvasLinks, &counts.PendingReleases, &counts.HistoryEntries)
 		})
 	if err != nil {
 		return api.ContentCounts{}, fmt.Errorf("project/store: content counts: %w", err)
@@ -715,14 +717,15 @@ func (s *S) FinalizeDelete(ctx context.Context, ownerUserID, projectID, claimID 
 		if open > 0 {
 			return api.ErrWriteBusy
 		}
-		var links, pending, folders, events int
+		var links, canvasLinks, pending, folders, events int
 		err = queryOne(ctx, txn, `SELECT
  (SELECT COUNT(*) FROM project_asset_links WHERE project_id = ?),
+ (SELECT COUNT(*) FROM project_canvas_links WHERE project_id = ?),
  (SELECT COUNT(*) FROM project_reference_releases WHERE project_id = ? AND state = 'pending'),
  (SELECT COUNT(*) FROM project_folders WHERE project_id = ?),
  (SELECT COUNT(*) FROM project_events WHERE project_id = ?)`,
-			[]any{projectID, projectID, projectID, projectID}, func(rows tx.Rows) error {
-				return rows.Scan(&links, &pending, &folders, &events)
+			[]any{projectID, projectID, projectID, projectID, projectID}, func(rows tx.Rows) error {
+				return rows.Scan(&links, &canvasLinks, &pending, &folders, &events)
 			})
 		if err != nil {
 			return fmt.Errorf("project/store: delete content counts: %w", err)
@@ -732,12 +735,16 @@ func (s *S) FinalizeDelete(ctx context.Context, ownerUserID, projectID, claimID 
 		if links > 0 {
 			return fmt.Errorf("%w: project has asset associations; unlink them first", api.ErrInUse)
 		}
+		if canvasLinks > 0 {
+			return fmt.Errorf("%w: project has canvas associations; unbind them first", api.ErrInUse)
+		}
 		if pending > 0 {
 			return fmt.Errorf("%w: project has pending asset reference releases", api.ErrInUse)
 		}
 		for _, statement := range []string{
 			`DELETE FROM project_folders WHERE project_id = ?`,
 			`DELETE FROM project_asset_links WHERE project_id = ?`,
+			`DELETE FROM project_canvas_links WHERE project_id = ?`,
 			`DELETE FROM project_write_claims WHERE project_id = ?`,
 			`DELETE FROM project_reference_releases WHERE project_id = ?`,
 			`DELETE FROM project_events WHERE project_id = ?`,

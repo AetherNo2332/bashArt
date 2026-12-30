@@ -81,17 +81,18 @@ test("snapshot: valid frozen snapshot with canonical keys, defaults and no extra
     built.snapshot.tools.map((tool) => tool.name),
     ["critique.report.read", "critique.review.start"],
   );
-  // Go toolDoc frozen keys only (no description/cost/surfaces/scopes).
-  assert.deepEqual(Object.keys(built.snapshot.tools[0]!), ["name", "version", "input_schema", "write", "approval"]);
+  // Preserve provider instructions, without exposing catalog-only metadata.
+  assert.deepEqual(Object.keys(built.snapshot.tools[0]!), ["name", "version", "description", "input_schema", "write", "approval"]);
   assert.deepEqual(Object.keys(built.snapshot.tools[1]!), [
     "name",
     "version",
+    "description",
     "input_schema",
     "output_schema",
     "write",
     "approval",
   ]);
-  assert.equal("description" in (built.snapshot.tools[0] as unknown as Record<string, unknown>), false);
+  assert.equal(built.snapshot.tools[0]!.description, "read a critique report");
 
   const recovery = built.snapshot.recovery!;
   assert.deepEqual(Object.keys(recovery), [
@@ -125,7 +126,7 @@ test("snapshot: valid frozen snapshot with canonical keys, defaults and no extra
   // No omitted optional keys leaked as null/undefined in the exact JSON.
   assert.equal(built.snapshotJson.includes("checkpoint"), false);
   assert.equal(built.snapshotJson.includes("selections"), false);
-  assert.equal(built.snapshotJson.includes("description"), false);
+  assert.equal(built.snapshotJson.includes("read a critique report"), true);
 });
 
 test("snapshot: profile is called with the trusted owner/scope and session delegation", async () => {

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math"
-	"math/big"
 	"strings"
 	"time"
 
@@ -125,7 +124,7 @@ func (p *taskPreparer) Prepare(ctx context.Context, request taskapi.PrepareReque
 		return taskapi.Prepared{}, fmt.Errorf("%w: routed channel model is disabled or incomplete", taskapi.ErrInvalid)
 	}
 	var spec generationapi.CapabilitySpec
-	if err := json.Unmarshal([]byte(resolved.CapabilitySpecJSON), &spec); err != nil {
+	if err := json.Unmarshal(resolved.CapabilitySpec, &spec); err != nil {
 		return taskapi.Prepared{}, fmt.Errorf("%w: capability profile is malformed", taskapi.ErrInvalid)
 	}
 	if !strings.EqualFold(spec.Capability, capability) {
@@ -156,12 +155,19 @@ func (p *taskPreparer) Prepare(ctx context.Context, request taskapi.PrepareReque
 		return taskapi.Prepared{}, fmt.Errorf("%w: %w", taskapi.ErrInvalid, err)
 	}
 	imageCount := 1
+	explicitImageCount := int64(0)
 	if raw, ok := options["count"]; ok {
 		n, valid := numericInt64(raw)
 		if !valid || n < 1 || n > 20 {
 			return taskapi.Prepared{}, fmt.Errorf("%w: count must be 1..20", taskapi.ErrInvalid)
 		}
 		imageCount = int(n)
+		// Only an explicit image count is a persisted billing quantity fact.
+		// The default 1 above still drives the image quote/worker plan, but a
+		// missing count must not be fabricated into the order snapshot.
+		if capability == "image" {
+			explicitImageCount = n
+		}
 	}
 	seconds := 0.0
 	if raw, ok := options["videoSeconds"]; ok {
@@ -194,15 +200,17 @@ func (p *taskPreparer) Prepare(ctx context.Context, request taskapi.PrepareReque
 	if currency == "" {
 		currency = "CNY"
 	}
-	var unitBig big.Int
-	unitBig.SetInt64(unit)
 	quoteRequest := billingapi.QuoteRequest{
 		Capability: capability, BillingMode: mode, Text: request.Prompt,
 		MultiplierBPS: multiplier, PriceCurrency: currency,
 	}
 	durationMillis := int64(0)
+	videoSeconds := int64(0)
 	if capability == "video" && seconds > 0 {
 		durationMillis = int64(math.Round(seconds * 1000))
+	}
+	if seconds > 0 {
+		videoSeconds = int64(math.Round(seconds))
 	}
 	pixels := int64(0)
 	if frozen.Width > 0 && frozen.Height > 0 {
@@ -210,16 +218,16 @@ func (p *taskPreparer) Prepare(ctx context.Context, request taskapi.PrepareReque
 	}
 	switch mode {
 	case "token":
-		quoteRequest.TokenMicrocredits = unitBig
+		quoteRequest.TokenMicrocredits = unit
 		if capability == "video" {
 			quoteRequest.VideoMillis = durationMillis
 			quoteRequest.VideoPixels = pixels
 		}
 	case "per_second":
-		quoteRequest.UnitPriceMicrocredits = unitBig
+		quoteRequest.UnitPriceMicrocredits = unit
 		quoteRequest.DurationMillis = durationMillis
 	case "fixed":
-		quoteRequest.UnitPriceMicrocredits = unitBig
+		quoteRequest.UnitPriceMicrocredits = unit
 		if capability == "image" {
 			quoteRequest.ImageCount = imageCount
 		}
@@ -228,27 +236,36 @@ func (p *taskPreparer) Prepare(ctx context.Context, request taskapi.PrepareReque
 	if err != nil {
 		return taskapi.Prepared{}, fmt.Errorf("%w: billing quote failed: %v", taskapi.ErrInvalid, err)
 	}
-	amount, err := bigToInt64(quote.Microcredits)
-	if err != nil || amount <= 0 {
+	amount := quote.Microcredits
+	if amount <= 0 {
 		return taskapi.Prepared{}, fmt.Errorf("%w: quoted amount is not a positive int64", taskapi.ErrInvalid)
 	}
 	usage := usageForQuote(capability, quote)
 	snapshot := taskapi.ReserveSnapshot{
 		Capability: capability, BillingMode: quote.BillingMode,
-		Microcredits: amount, ChargeLimitSet: true, ChargeLimitMicrocredits: amount,
-		MultiplierBPS: quote.MultiplierBPS, UserGroup: "default", PriceCurrency: currency,
+		Model:                   providerModelKey,
+		LogicalModelID:          resolved.LogicalModel.ID,
+		ChannelID:               resolved.ChannelID,
+		ChannelModelID:          resolved.ChannelModelID,
+		Resolution:              frozen.Resolution,
+		VideoSeconds:            videoSeconds,
+		Quantity:                explicitImageCount,
+		Microcredits:            amount,
+		ChargeLimitSet:          true,
+		ChargeLimitMicrocredits: amount,
+		MultiplierBPS:           quote.MultiplierBPS, UserGroup: "default", PriceCurrency: currency,
 		ReferenceVideoDurationMillis: durationMillis, ReferenceVideoPixels: pixels,
 	}
 	if sku != nil {
 		snapshot.PriceTierID = sku.ID
 		snapshot.PriceTierVersion = sku.Version
 	}
-	quotedUnit, err := bigToInt64(quote.UnitPriceMicrocredits)
-	if err != nil || quotedUnit < 0 {
+	quotedUnit := quote.UnitPriceMicrocredits
+	if quotedUnit < 0 {
 		return taskapi.Prepared{}, fmt.Errorf("%w: quoted unit price is not a non-negative int64", taskapi.ErrInvalid)
 	}
-	rate, err := bigToInt64(quote.CurrencyRateMicrocredits)
-	if err != nil || rate < 0 {
+	rate := quote.CurrencyRateMicrocredits
+	if rate < 0 {
 		return taskapi.Prepared{}, fmt.Errorf("%w: quoted currency rate is not a non-negative int64", taskapi.ErrInvalid)
 	}
 	snapshot.CurrencyRateMicrocredits = rate
@@ -298,7 +315,7 @@ func (p *taskPreparer) Prepare(ctx context.Context, request taskapi.PrepareReque
 		LogicalModelID: resolved.LogicalModel.ID, LogicalModelRevisionID: resolved.Revision.ID,
 		RouteID: resolved.Route.ID, ChannelModelID: resolved.ChannelModelID, ChannelID: resolved.ChannelID,
 		Model: providerModelKey, Protocol: plan.Protocol,
-		InputJSON: string(inputJSON), PlanJSON: string(planJSON),
+		InputJSON: inputJSON, PlanJSON: planJSON,
 		ChargeMicrocredits: amount, MultiplierBPS: quote.MultiplierBPS,
 		Reserve: snapshot,
 	}, nil
@@ -340,8 +357,8 @@ func selectPriceSKU(skus []logicalmodelapi.PriceSKU, resolution string, seconds 
 			continue
 		}
 		var selector map[string]any
-		if strings.TrimSpace(sku.SelectorJSON) != "" {
-			if err := json.Unmarshal([]byte(sku.SelectorJSON), &selector); err != nil {
+		if raw := strings.TrimSpace(string(sku.Selector)); raw != "" && raw != "null" {
+			if err := json.Unmarshal(sku.Selector, &selector); err != nil {
 				continue
 			}
 		}
@@ -397,7 +414,7 @@ func unitPrice(capability string, model *logicalmodelapi.LogicalModel, sku *logi
 				return price
 			}
 		}
-		return firstPositive(model.UnitPriceMicrocredits, model.OutputPriceMicrocredits, model.InputPriceMicrocredits)
+		return firstPositive(model.UnitPriceMicrocredits, model.OutputTokenPriceMicrocredits, model.InputTokenPriceMicrocredits)
 	}
 	if capability == "video" {
 		if sku != nil {
@@ -405,7 +422,7 @@ func unitPrice(capability string, model *logicalmodelapi.LogicalModel, sku *logi
 				return price
 			}
 		}
-		return firstPositive(model.OutputPriceMicrocredits, model.UnitPriceMicrocredits, model.InputPriceMicrocredits)
+		return firstPositive(model.OutputTokenPriceMicrocredits, model.UnitPriceMicrocredits, model.InputTokenPriceMicrocredits)
 	}
 	if capability == "text" {
 		if sku != nil {
@@ -413,12 +430,12 @@ func unitPrice(capability string, model *logicalmodelapi.LogicalModel, sku *logi
 				return price
 			}
 		}
-		return firstPositive(model.InputPriceMicrocredits, model.UnitPriceMicrocredits)
+		return firstPositive(model.InputTokenPriceMicrocredits, model.UnitPriceMicrocredits)
 	}
 	if sku != nil {
 		return firstPositive(sku.UnitPriceMicrocredits, sku.OutputTokenPriceMicrocredits)
 	}
-	return firstPositive(model.UnitPriceMicrocredits, model.OutputPriceMicrocredits)
+	return firstPositive(model.UnitPriceMicrocredits, model.OutputTokenPriceMicrocredits)
 }
 
 // effectiveBillingMode picks the declarative mode the admin configured for the
@@ -497,14 +514,14 @@ func priceForMode(mode, capability string, model *logicalmodelapi.LogicalModel, 
 	}
 	switch mode {
 	case "fixed":
-		return firstPositivePrice(model.UnitPriceMicrocredits, model.OutputPriceMicrocredits, model.InputPriceMicrocredits)
+		return firstPositivePrice(model.UnitPriceMicrocredits, model.OutputTokenPriceMicrocredits, model.InputTokenPriceMicrocredits)
 	case "per_second":
 		return firstPositivePrice(model.UnitPriceMicrocredits)
 	case "token":
 		if capability == "video" {
-			return firstPositivePrice(model.OutputPriceMicrocredits, model.UnitPriceMicrocredits, model.InputPriceMicrocredits)
+			return firstPositivePrice(model.OutputTokenPriceMicrocredits, model.UnitPriceMicrocredits, model.InputTokenPriceMicrocredits)
 		}
-		return firstPositivePrice(model.InputPriceMicrocredits, model.UnitPriceMicrocredits, model.OutputPriceMicrocredits)
+		return firstPositivePrice(model.InputTokenPriceMicrocredits, model.UnitPriceMicrocredits, model.OutputTokenPriceMicrocredits)
 	}
 	return 0
 }
@@ -512,7 +529,7 @@ func priceForMode(mode, capability string, model *logicalmodelapi.LogicalModel, 
 // usageForQuote derives the measured-usage hint from the deterministic quote:
 // fixed settles the hold itself, per_second settles the billed seconds, and
 // token settles exactly the tokens the quote priced. No client amount is read.
-func usageForQuote(capability string, quote billingapi.Quote) taskapi.Usage {
+func usageForQuote(capability string, quote billingapi.BillingQuote) taskapi.Usage {
 	switch strings.ToLower(quote.BillingMode) {
 	case "token":
 		if capability == "video" {

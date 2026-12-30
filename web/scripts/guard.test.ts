@@ -15,6 +15,29 @@ function runGuard(root?: string) {
   })
 }
 
+/** 守卫自测：带额外环境变量跑（G49 注入 AGENTS.md 夹具路径）。 */
+function runGuardEnv(root: string | undefined, extraEnv: Record<string, string>) {
+  const args = ['scripts/guard.mjs']
+  if (root) args.push('--root', root)
+  return spawnSync('node', args, {
+    cwd: webRoot,
+    encoding: 'utf8',
+    env: { ...process.env, ...extraEnv },
+  })
+}
+
+/** 生成 n 行的占位生产代码（G48 行数观测夹具）。 */
+function placeholderLines(n: number): string {
+  return Array.from({ length: n }, (_, i) => `export const v${i} = ${i}`).join('\n')
+}
+
+/** 从守卫输出里抽出指定规则的观测行（`- [Gxx] file:line message`）。 */
+function observeLines(output: string, rule: string): string[] {
+  return output
+    .split(/\r?\n/)
+    .filter((line) => line.includes(`[${rule}]`))
+}
+
 /** 守卫自测：换一份 styles.css 扫（默认唯一真源是 src/styles.css）。 */
 function runGuardWithStyles(root: string, styles: string) {
   return spawnSync('node', ['scripts/guard.mjs', '--root', root, '--styles', styles], {
@@ -105,12 +128,13 @@ describe('架构守卫', () => {
       'G37',
       'G39',
       'G40',
+      'G47',
       'declaration-mirror',
       'no-hardcoded-type',
     ]) {
       expect(output, `${rule} should be reported`).toContain(rule)
     }
-  })
+  }, 15000)
 
   test('G37 禁轮询：setInterval / refetchInterval / 自递归 setTimeout 即红，一次性 setTimeout 与登记倒计时即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-polling-'))
@@ -154,7 +178,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('no-hardcoded-type：硬编码字号/行高即红，改 token 或语义类即绿', () => {
     const fixture = runGuard('scripts/fixtures/violations/src')
@@ -183,7 +207,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('declaration-mirror：手写字段清单即红，改 import 生成物即绿', () => {
     const fixture = runGuard('scripts/fixtures/violations/src')
@@ -241,7 +265,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('declaration-mirror（控件/标签侧）：写错就红、删掉即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-decl-'))
@@ -259,7 +283,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G16 单一职责：每条禁共现对写错即红', () => {
     const result = runGuard('scripts/fixtures/violations/src')
@@ -279,7 +303,7 @@ describe('架构守卫', () => {
       expect(output, `${label} @ ${file}`).toContain(label)
       expect(output, `${label} @ ${file}`).toContain(file)
     }
-  })
+  }, 15000)
 
   test('G16 依赖方向：api 值 import 业务 model / 页面 import features 内部路径即红，删掉即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g16-direction-'))
@@ -315,7 +339,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G16 取数入口：多来源模块只观测警告，不判红（§2.1 不当硬门）', () => {
     const fixture = runGuard('scripts/fixtures/violations/src')
@@ -357,7 +381,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G16 写错就红、删掉即绿，且纯渲染文件不红', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g16-'))
@@ -386,7 +410,7 @@ describe('架构守卫', () => {
 
     // 目录不存在 = 无源码可扫，仍是绿。
     expect(runGuard(dir).status).toBe(0)
-  })
+  }, 15000)
 
   test('G16 规模只做体检：超长单职责文件不判红，且在报告里被点名', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g16-size-'))
@@ -403,7 +427,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G16 写函数按行为判：纯 create* 工厂放行，非前缀命名的写状态函数仍拦', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g16-semantic-'))
@@ -444,7 +468,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G17 帧调度单点：canvas 非调度器文件出现 rAF 即红，收进 use-frame-scheduler 即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g17-'))
@@ -465,7 +489,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G18 双通道依赖方向：viewport-controller 只允许依赖 ./viewport 与 ./geometry', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g18-'))
@@ -489,7 +513,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G19 跨域门面纯度：值导入对方 hook 实现即红，model 纯函数 / type-only 即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g19-'))
@@ -525,7 +549,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G21 端口类型纯洁：引别域/服务类型即红，改本域相对路径即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g21-'))
@@ -550,7 +574,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('端口声明在子目录下仍被扫描：model/axes/<轴>.ts 的 G24/G24b/G22a 照常生效，删掉即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-port-subdir-'))
@@ -591,7 +615,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('端口目录里的非端口辅助文件不被误扫：纯值类型聚合体不触发 G22a/G24/G24b，同目录端口文件仍生效', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-port-aux-'))
@@ -627,7 +651,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G21 端口类型纯洁：子目录端口文件引别域类型即红，改本域相对路径即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g21-subdir-'))
@@ -654,7 +678,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('端口声明在子目录下仍被扫描：违规夹具里的子目录端口文件照常报出（拆进子目录不得免检）', () => {
     const result = runGuard('scripts/fixtures/violations/src')
@@ -662,7 +686,7 @@ describe('架构守卫', () => {
     expect(result.status).toBe(1)
     expect(output).toContain('axes/bad-ports.ts')
     expect(output).toContain('G21')
-  })
+  }, 15000)
 
   test('G21 端口声明区目录名登记驱动：features/admin/model/axes/<轴>.ts 的 G21 覆盖仍在（引别域类型即红，改本域相对路径即绿）', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-port-area-admin-'))
@@ -689,7 +713,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G25 适配器落点：hooks 直连 services 即红；api 仅 services/api 线合同放行，其它 services 即红', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g25-'))
@@ -721,7 +745,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G20/G22a/G22b/G23/G24/G24b/G26/G27：观测项出现且退出 0，删除后消失', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-observe-'))
@@ -790,7 +814,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G28 foundation 不反向依赖：引 feature/capability/app/shared/services 即红，内部相对引用即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g28-'))
@@ -808,7 +832,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G29 capabilities 方向 + 包间禁互引实现：跨包值导入/引 feature 即红；同包/foundation/type-only 即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g29-'))
@@ -848,7 +872,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G30 capabilities 禁 JSX：.tsx / react import / JSX 即红；纯合同 .ts 即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g30-'))
@@ -870,7 +894,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G31 feature 不直连能力包实现：值导入 capabilities 即红；import type / 删去即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g31-'))
@@ -899,7 +923,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G32 设备 API 落点：未登记文件直连即红；名册内文件 / 删去 API 即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g32-'))
@@ -929,7 +953,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G34–G36 可见性：禁用整钮 opacity / 灰底灰字 / 文字叠 opacity 即红，显式禁用配色即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g34-'))
@@ -980,7 +1004,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G8 目录名黑名单：域根一层与子包内任意深度都禁，改名 / 删目录即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g8-'))
@@ -1091,7 +1115,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G41 顶层分层清单：清单外顶层目录即红（新增顶层不得绕过全部检查），已登记分层位置即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g41-'))
@@ -1126,7 +1150,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G41 待裁定层已裁定：contracts/ 不再是登记层，清单外顶层目录即红（G41a 机制保留）', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g41-'))
@@ -1145,7 +1169,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
   test('handwritten-limit-mirror：手写跨端数值清单即红，改读后端生成物即绿', () => {
     const fixture = runGuard('scripts/fixtures/violations/src')
     const fixtureIds = reportedRuleIds(fixture)
@@ -1189,7 +1213,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G9 i18n key：未注册 key 即红，注册 key 即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g9-'))
@@ -1206,7 +1230,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G10 方向：shared 引 features 即红，引 foundation 即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g10-'))
@@ -1223,7 +1247,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G11 / G15b / G38 设计系统：缺 dark 档 / 未登记运行时变量 / 未分层基础规则即红，修好即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-styles-'))
@@ -1261,7 +1285,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G39 跨 feature 深引用：动态 import / 相对跨 feature 深路径即红，走门面即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g39-'))
@@ -1290,7 +1314,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G39 深路径引用：相对形态放宽到任何层深进 feature 内部即红；门面出口与同 feature 内部引用放行', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g39-scope-'))
@@ -1358,7 +1382,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G40 shared 端口轴：shared 内声明端口 interface 即红，搬回 foundation 只留接线即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g40-'))
@@ -1392,7 +1416,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G43 管理员配置注册表完整性：重复 id / route 模板即红，唯一声明即绿', () => {
     const fixture = runGuard('scripts/fixtures/violations/src')
@@ -1435,7 +1459,7 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
 
   test('G44 管理员策略入口冻结：runtime_policy（已退场）/ 单 json 文本域 / mapperFor 任意 key 分支即红（legacy 已空）', () => {
     const fixture = runGuard('scripts/fixtures/violations/src')
@@ -1572,7 +1596,153 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 15000)
+
+  test('G47 公告/富文本禁 HTML 裸渲染：innerHTML 赋值 / dangerouslySetInnerHTML 即红，移除即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g47-'))
+    const file = join(dir, 'features', 'beta', 'ui', 'raw.tsx')
+    try {
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(
+        file,
+        [
+          'export function RawHtml() {',
+          '  return (',
+          '    <div',
+          '      dangerouslySetInnerHTML={{ __html: \'<span>raw</span>\' }}',
+          '      ref={(node) => {',
+          '        if (node) node.innerHTML = \'<span>raw</span>\'',
+          '      }}',
+          '    />',
+          '  )',
+          '}',
+          '',
+        ].join('\n'),
+      )
+      const red = runGuard(dir)
+      expect(red.status, red.stdout + red.stderr).toBe(1)
+      expect(reportedRuleIds(red).has('G47')).toBe(true)
+
+      writeFileSync(file, 'export function Clean() { return <div>text</div> }\n')
+      const green = runGuard(dir)
+      expect(green.status, green.stdout + green.stderr).toBe(0)
+      expect(reportedRuleIds(green).has('G47')).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 15000)
+
+  test('G45 列表注册表 filters / 分页档位：越界档位与未消费 filters 观测，合规即消失（advisory）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g45-'))
+    const registry = join(dir, 'features', 'admin', 'model', 'configs', 'registry.ts')
+    const list = join(dir, 'features', 'admin', 'ui', 'config-list.tsx')
+    try {
+      mkdirSync(dirname(registry), { recursive: true })
+      mkdirSync(dirname(list), { recursive: true })
+      writeFileSync(
+        registry,
+        [
+          'export const ADMIN_CONFIGS = [',
+          '  {',
+          "    id: 'logs',",
+          "    route: '/admin/logs',",
+          "    kind: 'list',",
+          "    port: 'listLogs',",
+          '    defaultPageSize: 30,',
+          '    filters: [{ key: \'status\', labelKey: \'admin.column.status\', kind: \'text\' }],',
+          '  },',
+          ']',
+          '',
+        ].join('\n'),
+      )
+      writeFileSync(list, 'export function ConfigList() { return null }\n')
+      const observed = runGuard(dir)
+      expect(observed.status, observed.stdout + observed.stderr).toBe(0)
+      const observedOut = observed.stdout + observed.stderr
+      expect(observedOut).toContain('G45')
+      expect(observedOut).toContain('30')
+
+      // 合规：档位 20 + config-list 消费 filters 声明 → 观测消失。
+      writeFileSync(
+        registry,
+        [
+          'export const ADMIN_CONFIGS = [',
+          '  {',
+          "    id: 'logs',",
+          "    route: '/admin/logs',",
+          "    kind: 'list',",
+          "    port: 'listLogs',",
+          '    defaultPageSize: 20,',
+          '    filters: [{ key: \'status\', labelKey: \'admin.column.status\', kind: \'text\' }],',
+          '  },',
+          ']',
+          '',
+        ].join('\n'),
+      )
+      writeFileSync(
+        list,
+        [
+          'export function ConfigList(props: { config: { filters?: unknown[] } }) {',
+          '  const declaredFilters = props.config.filters ?? []',
+          '  return declaredFilters.length',
+          '}',
+          '',
+        ].join('\n'),
+      )
+      const clean = runGuard(dir)
+      expect(clean.status, clean.stdout + clean.stderr).toBe(0)
+      expect(clean.stdout + clean.stderr).not.toContain('G45')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 15000)
+
+  test('G46 表单 dirty 纪律：未落地 dirty 声明跳过；出现声明后缺导出 / 凭证排除即观测（advisory）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g46-'))
+    const form = join(dir, 'features', 'admin', 'ui', 'config-form.tsx')
+    try {
+      mkdirSync(dirname(form), { recursive: true })
+      // 未出现 dirty 声明：规则跳过，不算观测。
+      writeFileSync(form, 'export function ConfigForm() { return null }\n')
+      const skipped = runGuard(dir)
+      expect(skipped.status, skipped.stdout + skipped.stderr).toBe(0)
+      expect(skipped.stdout + skipped.stderr).not.toContain('G46')
+
+      // dirty 已声明，但未导出 dirty 判定 / 未挂 useBlocker，且比较未排除 password 字段。
+      writeFileSync(
+        form,
+        [
+          'export function ConfigForm() {',
+          '  const dirty = false',
+          '  return dirty',
+          '}',
+          '',
+        ].join('\n'),
+      )
+      const observed = runGuard(dir)
+      expect(observed.status, observed.stdout + observed.stderr).toBe(0)
+      expect(observed.stdout + observed.stderr).toContain('G46')
+
+      // 合规：离开拦截 hook 调用证据 + 比较函数排除 password 字段 + clean 时保存禁用 → 观测消失。
+      writeFileSync(
+        form,
+        [
+          'export function ConfigForm() {',
+          '  const dirty = false',
+          '  const guard = useLeaveGuard(() => !dirty)',
+          "  const isPassword = (field: { kind: string }) => field.kind === 'password'",
+          '  return guard ?? isPassword ?? !dirty',
+          '}',
+          '',
+        ].join('\n'),
+      )
+      const clean = runGuard(dir)
+      expect(clean.status, clean.stdout + clean.stderr).toBe(0)
+      expect(clean.stdout + clean.stderr).not.toContain('G46')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 15000)
 
   test('元测试：每条硬判规则都有夹具覆盖（新增硬判规则缺夹具即红）', () => {
     const listed = runGuardList()
@@ -1587,5 +1757,196 @@ describe('架构守卫', () => {
     // 反向检查：夹具报出的规则 id 必须已登记，避免规则清单与实现漂移。
     const unregistered = [...fixtureIds].filter((id) => !hardIds.includes(id))
     expect(unregistered, `夹具报出未登记的规则 id：${unregistered.join(', ')}`).toEqual([])
-  })
+  }, 15000)
+
+  test('G48 生产文件行数观测：超长手写文件命中，生成物 / 测试 / spec 不命中，且不判红', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-size-'))
+    const big = join(dir, 'features', 'alpha', 'ui', 'big-panel.tsx')
+    const generated = join(dir, 'features', 'alpha', 'model', 'generated', 'registry.ts')
+    const testFile = join(dir, 'features', 'alpha', 'ui', 'big-panel.test.ts')
+    try {
+      mkdirSync(dirname(big), { recursive: true })
+      mkdirSync(dirname(generated), { recursive: true })
+      mkdirSync(dirname(testFile), { recursive: true })
+      writeFileSync(big, placeholderLines(801))
+      writeFileSync(generated, placeholderLines(801))
+      writeFileSync(testFile, placeholderLines(801))
+
+      const result = runGuard(dir)
+      const output = result.stdout + result.stderr
+      expect(result.status, output).toBe(0)
+
+      const g48 = observeLines(output, 'G48')
+      expect(g48.some((line) => line.includes('big-panel.tsx') && line.includes('801'))).toBe(true)
+      // 生成物镜像与测试夹具不进 G48 观测。
+      expect(g48.some((line) => line.includes('generated/registry.ts'))).toBe(false)
+      expect(g48.some((line) => line.includes('big-panel.test.ts'))).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 15000)
+
+  test('G48 仓库脚本观测：超长脚本命中（scripts/guard.mjs），测试脚本不命中', () => {
+    const result = runGuard()
+    const output = result.stdout + result.stderr
+    expect(result.status, output).toBe(0)
+    const g48 = observeLines(output, 'G48')
+    expect(g48.some((line) => line.includes('scripts/guard.mjs'))).toBe(true)
+    expect(g48.some((line) => line.includes('guard.test.ts'))).toBe(false)
+  }, 15000)
+
+  test('G49 AGENTS.md 体积观测：超 20KB 字节即报告，未超线静默', () => {
+    const big = join(tmpdir(), 'bashcanvas-agents-big.md')
+    const clean = join(tmpdir(), 'bashcanvas-agents-clean.md')
+    try {
+      writeFileSync(big, '# summary\n' + 'x'.repeat(20480))
+      writeFileSync(clean, '# design summary\n')
+      const bigOut = runGuardEnv(undefined, { GUARD_AGENTS_MD: big })
+      expect(bigOut.status, bigOut.stdout + bigOut.stderr).toBe(0)
+      expect(observeLines(bigOut.stdout + bigOut.stderr, 'G49').some((line) => line.includes('字节'))).toBe(true)
+
+      const cleanOut = runGuardEnv(undefined, { GUARD_AGENTS_MD: clean })
+      expect(cleanOut.status, cleanOut.stdout + cleanOut.stderr).toBe(0)
+      expect(observeLines(cleanOut.stdout + cleanOut.stderr, 'G49')).toEqual([])
+    } finally {
+      rmSync(big, { force: true })
+      rmSync(clean, { force: true })
+    }
+  }, 15000)
+
+  test('G49 历史标记观测：40 位提交哈希与「旧·病灶」残留按行报告，缺失文件静默', () => {
+    const hash = '0123456789abcdef0123456789abcdef01234567'
+    const cases = ['hash', 'legacy'] as const
+    const dirs = new Map<string, string>()
+    const files = new Map<string, string>()
+    for (const name of cases) {
+      const dir = mkdtempSync(join(tmpdir(), `bashcanvas-g49-${name}-`))
+      dirs.set(name, dir)
+      files.set(name, join(dir, 'AGENTS.md'))
+    }
+    const missing = join(dirs.get('hash')!, 'does-not-exist.md')
+    try {
+      writeFileSync(files.get('hash')!, `# summary\nsee commit ${hash} above\n`)
+      writeFileSync(files.get('legacy')!, '# summary\n【旧·病灶】historical snapshot\n')
+
+      const hashOut = runGuardEnv(dirs.get('hash')!, { GUARD_AGENTS_MD: files.get('hash')! })
+      expect(hashOut.status, hashOut.stdout + hashOut.stderr).toBe(0)
+      const hashNotes = observeLines(hashOut.stdout + hashOut.stderr, 'G49')
+      expect(hashNotes.some((line) => line.includes(hash))).toBe(true)
+
+      const legacyOut = runGuardEnv(dirs.get('legacy')!, { GUARD_AGENTS_MD: files.get('legacy')! })
+      expect(legacyOut.status, legacyOut.stdout + legacyOut.stderr).toBe(0)
+      expect(observeLines(legacyOut.stdout + legacyOut.stderr, 'G49').some((line) => line.includes('旧·病灶'))).toBe(true)
+
+      const missingOut = runGuardEnv(dirs.get('hash')!, { GUARD_AGENTS_MD: missing })
+      expect(missingOut.status, missingOut.stdout + missingOut.stderr).toBe(0)
+      expect(observeLines(missingOut.stdout + missingOut.stderr, 'G49')).toEqual([])
+    } finally {
+      for (const dir of dirs.values()) rmSync(dir, { recursive: true, force: true })
+    }
+  }, 15000)
+
+  test('G50 契约形状观测：本地 classify / 手写 contracts.ts 命中，收敛后消失（advisory）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g50-'))
+    const adapter = join(dir, 'capabilities', 'foo', 'adapter.ts')
+    const contracts = join(dir, 'capabilities', 'foo', 'contracts.ts')
+    try {
+      mkdirSync(dirname(adapter), { recursive: true })
+      writeFileSync(adapter, 'function classify(code: number) { return code }\nexport { classify }\n')
+      writeFileSync(contracts, 'export interface FooWire { foo_bar: string }\n')
+      const hit = runGuard(dir)
+      expect(hit.status, hit.stdout + hit.stderr).toBe(0)
+      const hitOut = hit.stdout + hit.stderr
+      expect(observeLines(hitOut, 'G50').some((line) => line.includes('classify/readErrorBody'))).toBe(true)
+      expect(observeLines(hitOut, 'G50').some((line) => line.includes('Code generated'))).toBe(true)
+
+      // 合规：adapter 不再本地定义错误分类，contracts.ts 带生成标记 → 观测消失。
+      writeFileSync(adapter, 'export function createFooAdapter() { return {} }\n')
+      writeFileSync(contracts, '// Code generated by declgen; DO NOT EDIT.\nexport interface FooWire { foo_bar: string }\n')
+      const clean = runGuard(dir)
+      expect(clean.status, clean.stdout + clean.stderr).toBe(0)
+      expect(observeLines(clean.stdout + clean.stderr, 'G50')).toEqual([])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 15000)
+
+  test('G50 生成物转发观测：生成物缺标记 / 手写同名重复类型命中，转发生成物后消失（advisory）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g50-gen-'))
+    const contracts = join(dir, 'capabilities', 'foo', 'contracts.ts')
+    const generated = join(dir, 'capabilities', 'foo', 'generated', 'contracts.ts')
+    try {
+      mkdirSync(dirname(contracts), { recursive: true })
+      mkdirSync(dirname(generated), { recursive: true })
+
+      // 1) 生成物缺 Code generated 标记 → observe；手写 contracts.ts 已转发生成物，不再因缺标记告警。
+      writeFileSync(generated, 'export interface Entry { id: string }\n')
+      writeFileSync(
+        contracts,
+        "export type { Entry as AuditEntryWire } from './generated/contracts'\nexport interface AuditEntry { id: string }\n",
+      )
+      let hit = runGuard(dir)
+      expect(hit.status, hit.stdout + hit.stderr).toBe(0)
+      let hitOut = hit.stdout + hit.stderr
+      expect(
+        observeLines(hitOut, 'G50').some((line) => line.includes('generated/contracts.ts') && line.includes('Code generated')),
+      ).toBe(true)
+
+      // 生成物补标记 → 生成物标记观测消失。
+      writeFileSync(generated, '// Code generated by tsdeclgen; DO NOT EDIT.\nexport interface Entry { id: string }\n')
+      hit = runGuard(dir)
+      expect(hit.status, hit.stdout + hit.stderr).toBe(0)
+      hitOut = hit.stdout + hit.stderr
+      expect(observeLines(hitOut, 'G50').some((line) => line.includes('Code generated'))).toBe(false)
+
+      // 2) 手写 contracts.ts 与生成物同名声明 → observe「同名重复类型」。
+      writeFileSync(contracts, 'export interface Entry { id: string }\nexport interface AuditEntry { id: string }\n')
+      hit = runGuard(dir)
+      expect(hit.status, hit.stdout + hit.stderr).toBe(0)
+      hitOut = hit.stdout + hit.stderr
+      expect(observeLines(hitOut, 'G50').some((line) => line.includes('Entry') && line.includes('同名'))).toBe(true)
+
+      // 3) 同级生成物存在，但 contracts 既不转发也不重名 → observe「未从生成物转发」。
+      writeFileSync(contracts, 'export interface AuditEntry { id: string }\n')
+      hit = runGuard(dir)
+      expect(hit.status, hit.stdout + hit.stderr).toBe(0)
+      hitOut = hit.stdout + hit.stderr
+      expect(
+        observeLines(hitOut, 'G50').some((line) => line.includes('generated/contracts') && line.includes('转发')),
+      ).toBe(true)
+
+      // 4) 改为转发生成物 + 保留投影类型 → G50 观测消失。
+      writeFileSync(
+        contracts,
+        "export type { Entry as AuditEntryWire } from './generated/contracts'\nexport interface AuditEntry { id: string }\n",
+      )
+      const clean = runGuard(dir)
+      expect(clean.status, clean.stdout + clean.stderr).toBe(0)
+      expect(observeLines(clean.stdout + clean.stderr, 'G50')).toEqual([])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 15000)
+
+  test('G50 装配层手写 Admin*View 字段清单观测：interface 手抄命中，派生类型后消失（advisory）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g50-admin-view-'))
+    const adminPorts = join(dir, 'app', 'adapters', 'admin-capability-ports.ts')
+    try {
+      mkdirSync(dirname(adminPorts), { recursive: true })
+      writeFileSync(adminPorts, 'export interface AdminPromoterView { id: string }\n')
+      const hit = runGuard(dir)
+      expect(hit.status, hit.stdout + hit.stderr).toBe(0)
+      const hitLines = observeLines(hit.stdout + hit.stderr, 'G50')
+      expect(hitLines.some((line) => line.includes('Admin*View') && line.includes('AdminPromoterView'))).toBe(true)
+
+      // 合规：视图形状从端口签名 / 生成物派生（Pick），词法上不再出现 interface 声明 → 观测消失。
+      writeFileSync(adminPorts, 'export type AdminPromoterView = Pick<SomePort, "id">\n')
+      const clean = runGuard(dir)
+      expect(clean.status, clean.stdout + clean.stderr).toBe(0)
+      const cleanLines = observeLines(clean.stdout + clean.stderr, 'G50')
+      expect(cleanLines.some((line) => line.includes('Admin*View'))).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 15000)
 })

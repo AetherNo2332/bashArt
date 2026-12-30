@@ -20,18 +20,19 @@ import (
 	"bashart/backend/capability/identity/session"
 	"bashart/backend/capability/identity/verification"
 	"bashart/backend/capability/identity/workergrant"
+	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/errclass"
 )
 
 // Account constants. They are values, not configuration: a role is one of two
 // strings, a status is "active" or it is not.
 const (
-	roleAdmin    = "admin"
-	roleUser     = "user"
-	statusActive = "active"
-	avatarPreset = "preset"
-	avatarUpload = "upload"
-	userGroup    = "default"
+	roleAdmin      = "admin"
+	roleMember     = "member"
+	roleUser       = "user"
+	statusActive   = "active"
+	statusDisabled = "disabled"
+	userGroup      = "default"
 )
 
 // purposeVerifyEmail mirrors verification/internal.PurposeVerifyEmail. The
@@ -50,8 +51,8 @@ const profileReauthenticationTTL = 5 * time.Minute
 // enforces the same budget and the limit itself cannot enumerate accounts.
 // A counter is bumped on entry; a count above the limit is api.ErrRateLimited.
 // The register, email-code and login budgets read their limit from the identity
-// rate-limit policy (its defaults mirror the legacy runtime_policy request
-// group); the password and reset budgets stay local to this capability.
+// rate-limit policy (its defaults mirror the legacy request-group policy);
+// the password and reset budgets stay local to this capability.
 // The email-code and login budgets are additionally keyed by the requesting
 // peer address (policy email_code_per_hour / login_ip_per_ten_minutes), which is
 // the dimension the legacy surface enforced per client IP.
@@ -86,11 +87,14 @@ type Module struct {
 }
 
 var (
-	_ api.Authenticator      = (*Module)(nil)
-	_ api.PrincipalIssuer    = (*Module)(nil)
-	_ api.TargetAuthorizer   = (*Module)(nil)
-	_ api.WorkerGrantManager = (*Module)(nil)
-	_ api.PolicyAdmin        = (*Module)(nil)
+	_ api.Authenticator         = (*Module)(nil)
+	_ api.PrincipalIssuer       = (*Module)(nil)
+	_ api.TargetAuthorizer      = (*Module)(nil)
+	_ api.WorkerGrantManager    = (*Module)(nil)
+	_ api.IdentityPolicyAdmin   = (*Module)(nil)
+	_ api.DirectoryReader       = (*Module)(nil)
+	_ api.ActivityMetricsReader = (*Module)(nil)
+	_ api.UserOverviewReader    = (*Module)(nil)
 )
 
 // New is the only constructor of the identity capability. Every port and every
@@ -265,7 +269,7 @@ func (m *Module) Register(ctx context.Context, username, email, password, displa
 		Username:     username,
 		Email:        email,
 		DisplayName:  displayNameOf(displayName, username),
-		AvatarMode:   avatarPreset,
+		AvatarMode:   api.AvatarModePreset,
 		Role:         roleAdmin,
 		Status:       statusActive,
 		UserGroup:    userGroup,
@@ -283,7 +287,13 @@ func (m *Module) Register(ctx context.Context, username, email, password, displa
 			return api.Session{}, writeError(err)
 		}
 	}
-	return m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
+	m.signupHookBestEffort(ctx, user)
+	account, err := m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
+	if err != nil {
+		return api.Session{}, err
+	}
+	m.recordLoginActivity(ctx, user.ID)
+	return account, nil
 }
 
 // RegisterVerified is self-service registration: the terms agreement is always
@@ -359,7 +369,7 @@ func (m *Module) registerVerified(ctx context.Context, username, email, password
 		Username:     username,
 		Email:        email,
 		DisplayName:  displayNameOf(displayName, username),
-		AvatarMode:   avatarPreset,
+		AvatarMode:   api.AvatarModePreset,
 		Role:         roleAdmin,
 		Status:       statusActive,
 		UserGroup:    userGroup,
@@ -389,12 +399,15 @@ func (m *Module) registerVerified(ctx context.Context, username, email, password
 		}
 		if created {
 			m.bindPromoterBestEffort(ctx, user.ID, referralCode)
+			m.signupHookBestEffort(ctx, user)
 			account, err := m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
 			if err != nil {
 				return api.Session{}, err
 			}
-			m.recordEvent(ctx, user.ID, "identity.register", "identity_user", user.ID, "account registered",
-				map[string]string{"method": "password", "result": "success"}, withSessionRef(fingerprint, account.ID))
+			m.recordEvent(ctx, user.ID, api.ActionRegister, auditmodel.TargetTypeIdentityUser, user.ID, "account registered",
+				accountSnapshot(user), &user, withSessionRef(fingerprint, account.ID), "",
+				map[string]string{auditmodel.MetadataMethod: "password", auditmodel.MetadataResult: auditmodel.ResultSuccess})
+			m.recordLoginActivity(ctx, user.ID)
 			return account, nil
 		}
 		// Another instance created the first account between the count and the
@@ -421,12 +434,15 @@ func (m *Module) registerVerified(ctx context.Context, username, email, password
 		return api.Session{}, writeError(err)
 	}
 	m.bindPromoterBestEffort(ctx, user.ID, referralCode)
+	m.signupHookBestEffort(ctx, user)
 	account, err := m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
 	if err != nil {
 		return api.Session{}, err
 	}
-	m.recordEvent(ctx, user.ID, "identity.register", "identity_user", user.ID, "account registered",
-		map[string]string{"method": "password", "result": "success"}, withSessionRef(fingerprint, account.ID))
+	m.recordEvent(ctx, user.ID, api.ActionRegister, auditmodel.TargetTypeIdentityUser, user.ID, "account registered",
+		accountSnapshot(user), &user, withSessionRef(fingerprint, account.ID), "",
+		map[string]string{auditmodel.MetadataMethod: "password", auditmodel.MetadataResult: auditmodel.ResultSuccess})
+	m.recordLoginActivity(ctx, user.ID)
 	return account, nil
 }
 
@@ -509,26 +525,30 @@ func (m *Module) Login(ctx context.Context, login, password string, fingerprint 
 	if err != nil {
 		if errors.Is(err, api.ErrUnauthenticated) {
 			_ = m.passwords.Verify(dummyPasswordHash, password)
-			m.recordEvent(ctx, anonymousActor, "identity.login_failure", "identity_session", "", "login failed: unknown account",
-				map[string]string{"method": "password", "result": "failure", "reason": "unknown_account"}, fingerprint)
+			m.recordEvent(ctx, anonymousActor, api.ActionLoginFailure, auditmodel.TargetTypeIdentitySession, "", "login failed: unknown account",
+				login, nil, fingerprint, "unknown_account",
+				map[string]string{auditmodel.MetadataMethod: "password", auditmodel.MetadataResult: auditmodel.ResultFailure})
 			return api.Session{}, fmt.Errorf("%w: invalid credentials", api.ErrUnauthenticated)
 		}
 		return api.Session{}, fmt.Errorf("%w: account lookup failed", api.ErrUnavailable)
 	}
 	if user.PasswordHash == "" {
 		_ = m.passwords.Verify(dummyPasswordHash, password)
-		m.recordEvent(ctx, user.ID, "identity.login_failure", "identity_session", "", "login failed: passwordless account",
-			map[string]string{"method": "password", "result": "failure", "reason": "passwordless"}, fingerprint)
+		m.recordEvent(ctx, user.ID, api.ActionLoginFailure, auditmodel.TargetTypeIdentitySession, "", "login failed: passwordless account",
+			accountSnapshot(user), &user, fingerprint, "passwordless",
+			map[string]string{auditmodel.MetadataMethod: "password", auditmodel.MetadataResult: auditmodel.ResultFailure})
 		return api.Session{}, fmt.Errorf("%w: invalid credentials", api.ErrUnauthenticated)
 	}
 	if err := m.passwords.Verify(user.PasswordHash, password); err != nil {
-		m.recordEvent(ctx, user.ID, "identity.login_failure", "identity_session", "", "login failed: bad credentials",
-			map[string]string{"method": "password", "result": "failure", "reason": "bad_credentials"}, fingerprint)
+		m.recordEvent(ctx, user.ID, api.ActionLoginFailure, auditmodel.TargetTypeIdentitySession, "", "login failed: bad credentials",
+			accountSnapshot(user), &user, fingerprint, "bad_credentials",
+			map[string]string{auditmodel.MetadataMethod: "password", auditmodel.MetadataResult: auditmodel.ResultFailure})
 		return api.Session{}, fmt.Errorf("%w: invalid credentials", api.ErrUnauthenticated)
 	}
 	if user.Status != statusActive {
-		m.recordEvent(ctx, user.ID, "identity.login_failure", "identity_session", "", "login failed: account suspended",
-			map[string]string{"method": "password", "result": "failure", "reason": "suspended"}, fingerprint)
+		m.recordEvent(ctx, user.ID, api.ActionLoginFailure, auditmodel.TargetTypeIdentitySession, "", "login failed: account suspended",
+			accountSnapshot(user), &user, fingerprint, "suspended",
+			map[string]string{auditmodel.MetadataMethod: "password", auditmodel.MetadataResult: auditmodel.ResultFailure})
 		return api.Session{}, fmt.Errorf("%w: account status %q", api.ErrDenied, user.Status)
 	}
 	// The account row read above is the credential snapshot this login proved.
@@ -551,8 +571,10 @@ func (m *Module) Login(ctx context.Context, login, password string, fingerprint 
 		}
 		return api.Session{}, err
 	}
-	m.recordEvent(ctx, user.ID, "identity.login_success", "identity_session", account.ID, "login success",
-		map[string]string{"method": "password", "result": "success"}, withSessionRef(fingerprint, account.ID))
+	m.recordEvent(ctx, user.ID, api.ActionLoginSuccess, auditmodel.TargetTypeIdentitySession, account.ID, "login success",
+		accountSnapshot(user), &user, withSessionRef(fingerprint, account.ID), "",
+		map[string]string{auditmodel.MetadataMethod: "password", auditmodel.MetadataResult: auditmodel.ResultSuccess})
+	m.recordLoginActivity(ctx, user.ID)
 	return account, nil
 }
 
@@ -710,8 +732,10 @@ func (m *Module) LoginWithCode(ctx context.Context, target, channel, code string
 	if err != nil {
 		return api.Session{}, err
 	}
-	m.recordEvent(ctx, user.ID, "identity.login_success", "identity_session", account.ID, "login success",
-		map[string]string{"method": channel, "result": "success"}, withSessionRef(fingerprint, account.ID))
+	m.recordEvent(ctx, user.ID, api.ActionLoginSuccess, auditmodel.TargetTypeIdentitySession, account.ID, "login success",
+		accountSnapshot(user), &user, withSessionRef(fingerprint, account.ID), "",
+		map[string]string{auditmodel.MetadataMethod: channel, auditmodel.MetadataResult: auditmodel.ResultSuccess})
+	m.recordLoginActivity(ctx, user.ID)
 	return account, nil
 }
 
@@ -920,8 +944,10 @@ func (m *Module) BeginOAuth(ctx context.Context, request api.OAuthBegin) (api.Au
 }
 
 // CompleteOAuth finishes the flow. A binding is only ever reused, never merged by
-// email: an unlinked provider identity either creates a fresh account or is
-// refused with ErrConflict when the email already belongs to somebody.
+// email: an unlinked provider identity either creates a fresh account (anonymous
+// flow) or, when the flow began from a signed-in session, attaches to that
+// existing account after re-authentication. A subject already bound to another
+// account is refused with ErrConflict: there is no merge, takeover or relink.
 func (m *Module) CompleteOAuth(ctx context.Context, request api.OAuthComplete) (api.Session, error) {
 	result, err := m.federation.Exchange(ctx, oauth.ExchangeRequest{
 		Provider: request.Provider,
@@ -953,20 +979,37 @@ func (m *Module) CompleteOAuth(ctx context.Context, request api.OAuthComplete) (
 		if err != nil {
 			return api.Session{}, err
 		}
-		m.recordEvent(ctx, user.ID, "identity.oauth_login", "identity_session", account.ID, "OAuth login success",
-			map[string]string{"method": result.Provider, "result": "success"}, withSessionRef(request.Fingerprint, account.ID))
+		m.recordEvent(ctx, user.ID, api.ActionOAuthLogin, auditmodel.TargetTypeIdentitySession, account.ID, "OAuth login success",
+			accountSnapshot(user), &user, withSessionRef(request.Fingerprint, account.ID), "",
+			map[string]string{auditmodel.MetadataMethod: result.Provider, auditmodel.MetadataResult: auditmodel.ResultSuccess})
+		m.recordLoginActivity(ctx, user.ID)
 		return account, nil
 	}
-	created, err := m.createFederatedAccount(ctx, result)
+	if result.ReauthUserID == "" || result.ReauthSessionID == "" {
+		created, err := m.createFederatedAccount(ctx, result)
+		if err != nil {
+			return api.Session{}, err
+		}
+		account, err := m.sessions.Issue(ctx, session.IssueRequest{UserID: created.ID, Snapshot: created})
+		if err != nil {
+			return api.Session{}, err
+		}
+		m.recordEvent(ctx, created.ID, api.ActionOAuthLogin, auditmodel.TargetTypeIdentityUser, created.ID, "OAuth account registered",
+			accountSnapshot(created), &created, withSessionRef(request.Fingerprint, account.ID), "",
+			map[string]string{auditmodel.MetadataMethod: result.Provider, auditmodel.MetadataResult: auditmodel.ResultSuccess})
+		m.recordLoginActivity(ctx, created.ID)
+		return account, nil
+	}
+	bound, err := m.attachFederatedIdentity(ctx, result, request.CurrentPassword, request.Fingerprint)
 	if err != nil {
 		return api.Session{}, err
 	}
-	account, err := m.sessions.Issue(ctx, session.IssueRequest{UserID: created.ID, Snapshot: created})
+	account, err := m.sessions.Issue(ctx, session.IssueRequest{
+		UserID: bound.ID, Snapshot: bound, ReauthenticatedAt: m.deps.Now().UTC(),
+	})
 	if err != nil {
 		return api.Session{}, err
 	}
-	m.recordEvent(ctx, created.ID, "identity.oauth_login", "identity_user", created.ID, "OAuth account registered",
-		map[string]string{"method": result.Provider, "result": "success"}, withSessionRef(request.Fingerprint, account.ID))
 	return account, nil
 }
 
@@ -1041,8 +1084,8 @@ func (m *Module) createFederatedAccount(ctx context.Context, result oauth.Result
 		ID:          userID,
 		Username:    federatedUsername(result.Provider, result.Subject, result.Username),
 		Email:       email,
-		DisplayName: displayNameOf(result.Username, result.Provider),
-		AvatarMode:  avatarPreset,
+		DisplayName: displayNameOf(result.DisplayName, result.Username),
+		AvatarMode:  api.AvatarModePreset,
 		Role:        roleUser,
 		Status:      statusActive,
 		UserGroup:   userGroup,
@@ -1055,6 +1098,7 @@ func (m *Module) createFederatedAccount(ctx context.Context, result oauth.Result
 	if err := m.deps.Registrar.Create(ctx, user); err != nil {
 		return api.User{}, writeError(err)
 	}
+	m.signupHookBestEffort(ctx, user)
 	identityID, err := m.deps.NewID()
 	if err != nil {
 		return api.User{}, fmt.Errorf("%w: identity id: %v", api.ErrUnavailable, err)
@@ -1091,6 +1135,70 @@ func (m *Module) createFederatedAccount(ctx context.Context, result oauth.Result
 		return api.User{}, fmt.Errorf("%w: identity binding could not be stored", api.ErrUnavailable)
 	}
 	return user, nil
+}
+
+// attachFederatedIdentity is the rebind completion branch: a flow that began
+// from a signed-in session attaches the still-unbound provider identity to
+// that existing account. It never creates a second account, never merges two
+// accounts and never moves a binding off another account.
+//
+// Re-authentication gate (the same rule as the profile credential changes): a
+// password account must present the current password; a passwordless account
+// must hold a session re-authenticated within the profile step-up window.
+//
+// Recoverable-path invariant: attaching a provider identity never removes the
+// account's existing password, email or other provider bindings and never
+// revokes its sessions; this branch only adds, so it cannot orphan an account.
+// A future detach/replace operation must refuse to drop the last login
+// credential (password, email or another provider) until another recoverable
+// credential exists; this branch has no detach path to enforce that on.
+func (m *Module) attachFederatedIdentity(ctx context.Context, result oauth.Result, currentPassword string, fingerprint api.RequestFingerprint) (api.User, error) {
+	account, current, err := m.accountSession(ctx, result.ReauthUserID, result.ReauthSessionID)
+	if err != nil {
+		return api.User{}, err
+	}
+	if err := m.authorizeProfileChange(account, current, currentPassword); err != nil {
+		return api.User{}, err
+	}
+	now := m.deps.Now().UTC()
+	identityID, err := m.deps.NewID()
+	if err != nil {
+		return api.User{}, fmt.Errorf("%w: identity id: %v", api.ErrUnavailable, err)
+	}
+	binding := api.Identity{
+		ID:               identityID,
+		UserID:           account.ID,
+		Provider:         result.Provider,
+		Subject:          result.Subject,
+		ProviderUsername: result.Username,
+		AvatarURL:        result.AvatarURL,
+		CreatedAt:        now,
+		UpdatedAt:        now,
+	}
+	if err := m.deps.Identities.Upsert(ctx, binding); err != nil {
+		// A concurrent winner already bound the subject. Re-read: a binding that
+		// won for another account is an explicit conflict, never a takeover; one
+		// already on this account is idempotent success.
+		existing, found, lookupErr := m.deps.Identities.FindByProvider(ctx, result.Provider, result.Subject)
+		if lookupErr != nil {
+			return api.User{}, fmt.Errorf("%w: identity binding lookup failed", api.ErrUnavailable)
+		}
+		if found {
+			if existing.UserID != account.ID {
+				return api.User{}, fmt.Errorf("%w: provider identity already bound to another account", api.ErrConflict)
+			}
+			return account, nil
+		}
+		if errors.Is(err, api.ErrConflict) {
+			return api.User{}, fmt.Errorf("%w: identity binding changed concurrently", api.ErrConflict)
+		}
+		return api.User{}, fmt.Errorf("%w: identity binding could not be stored", api.ErrUnavailable)
+	}
+	m.recordEvent(ctx, account.ID, api.ActionOAuthBind, auditmodel.TargetTypeIdentityUser, account.ID,
+		"bound "+result.Provider+" identity", accountSnapshot(account), &account,
+		withSessionRef(fingerprint, current.ID), "",
+		map[string]string{auditmodel.MetadataMethod: result.Provider, auditmodel.MetadataResult: auditmodel.ResultSuccess})
+	return account, nil
 }
 
 // PublicAuthUser projects the account's real bound identity. With no binding the
@@ -1200,7 +1308,8 @@ func (m *Module) UpdateAvatar(ctx context.Context, userID string, data []byte) (
 		return api.Profile{}, err
 	}
 	snapshot := user
-	user.AvatarMode = avatarUpload
+	user.AvatarMode = api.AvatarModeUpload
+	user.AvatarPreset = ""
 	user.AvatarVersion++
 	user.UpdatedAt = m.deps.Now().UTC()
 	if _, err := m.deps.Registrar.Update(ctx, user, snapshot, false); err != nil {
@@ -1211,10 +1320,43 @@ func (m *Module) UpdateAvatar(ctx context.Context, userID string, data []byte) (
 	return projection, nil
 }
 
+// SelectAvatarPreset switches the account avatar to a built-in preset. The
+// uploaded image leaves the projection; the surface adapter removes the
+// versioned avatar object after the write commits.
+func (m *Module) SelectAvatarPreset(ctx context.Context, userID, preset string) (api.Profile, error) {
+	user, err := m.deps.Directory.UserByID(ctx, strings.TrimSpace(userID))
+	if err != nil {
+		return api.Profile{}, accountReadFailure(err)
+	}
+	preset = strings.TrimSpace(preset)
+	if !api.AvatarPreset(preset).IsKnown() {
+		return api.Profile{}, fmt.Errorf("%w: unknown avatar preset %q", api.ErrInvalid, preset)
+	}
+	snapshot := user
+	user.AvatarMode = api.AvatarModePreset
+	user.AvatarPreset = preset
+	user.AvatarVersion++
+	user.UpdatedAt = m.deps.Now().UTC()
+	if _, err := m.deps.Registrar.Update(ctx, user, snapshot, false); err != nil {
+		return api.Profile{}, classify(api.ErrUnavailable, err)
+	}
+	m.recordEvent(ctx, user.ID, api.ActionAvatarPreset, auditmodel.TargetTypeIdentityUser, user.ID,
+		"avatar preset selected", accountSnapshot(user), &user, api.RequestFingerprint{}, "",
+		map[string]string{auditmodel.MetadataMethod: preset, auditmodel.MetadataResult: auditmodel.ResultSuccess})
+	return m.project(user), nil
+}
+
+// ResetAvatar restores the default preset avatar; it is the default preset
+// selection and clears the uploaded image the same way.
+func (m *Module) ResetAvatar(ctx context.Context, userID string) (api.Profile, error) {
+	return m.SelectAvatarPreset(ctx, userID, string(api.DefaultAvatarPreset))
+}
+
 // Logout revokes every session of the account.
 func (m *Module) Logout(ctx context.Context, userID string, fingerprint api.RequestFingerprint) error {
-	m.recordEvent(ctx, userID, "identity.logout", "identity_session", "", "logout",
-		map[string]string{"method": "session", "result": "success"}, fingerprint)
+	m.recordEvent(ctx, userID, api.ActionLogout, auditmodel.TargetTypeIdentitySession, "", "logout",
+		userID, nil, fingerprint, "",
+		map[string]string{auditmodel.MetadataMethod: "session", auditmodel.MetadataResult: auditmodel.ResultSuccess})
 	return m.sessions.RevokeAll(ctx, userID, "logout")
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"bashart/backend/foundation/identity"
 )
@@ -44,7 +45,7 @@ var (
 //   - 实现方不得把 ORM 类型、DB 句柄或 DDL 暴露给 canvas。
 type Store interface {
 	// Snapshot 一次读出 (ownerScope, canvasID) 的一致快照（含已软删的节点行，由调用方决定如何用）。
-	Snapshot(ctx context.Context, ownerScope, canvasID string) (Snapshot, error)
+	Snapshot(ctx context.Context, ownerScope, canvasID string) (CanvasSnapshot, error)
 	// Commit 在一个事务内应用 tx：校验画布 revision 与 tx.BaseRevision 一致（否则 ErrStaleRevision）、
 	// 校验 op_id 未被占用（否则 ErrOpIDTaken）、写节点与字段行、推进画布 revision、记录命令日志与回执。
 	// 全部写只在 ownerScope 边界内定位；越界或空 scope 必须拒绝。
@@ -82,6 +83,9 @@ type Directory interface {
 	Create(ctx context.Context, ownerScope, canvasID, title, now string) (CanvasSummary, error)
 	Rename(ctx context.Context, ownerScope, canvasID, title, now string) (CanvasSummary, error)
 	Delete(ctx context.Context, ownerScope, canvasID, now string) error
+	// SummariesByIDs 按 ID 批量取未软删画布摘要；归属范围锁定 ownerScope，
+	// 失配 / 已软删 / 不属于本账号的 ID 不出现在结果中（不泄露存在性）。
+	SummariesByIDs(ctx context.Context, ownerScope string, canvasIDs []string) ([]CanvasSummary, error)
 }
 
 // TargetCanvas 是 canvas 传给身份授权器的目标种类。identity 的授权是 kind 白名单制，
@@ -178,6 +182,10 @@ type Deps struct {
 	Authorizer   Authorizer
 	ChangeSink   ChangeSink
 	ChangeSource ChangeSource
+	// Now 是业务时钟注入：目录行 CreatedAt / UpdatedAt 由域内经本端口生成，
+	// 存储层不自造时间；测试注入固定时钟以复现时间戳。装配层必须注入，
+	// nil 按 fail-closed 拒绝（wiring 错误，不保留 nil 回退）。
+	Now func() time.Time
 	// Catalog 是模型能力目录端口。装配层应始终注入；缺省时写核在遇到
 	// settings.model 变更时通过恒失败兜底返回 capability_unavailable（fail-closed）。
 	// 构造期不硬拒，是为兼容尚未接入生成能力的纯画布部署与其它构造点。
@@ -204,6 +212,9 @@ func (d Deps) Validate() error {
 	}
 	if d.ChangeSource == nil {
 		return errors.New("canvas: Deps.ChangeSource 未注入")
+	}
+	if d.Now == nil {
+		return errors.New("canvas: Deps.Now 未注入（业务时钟必须 fail-closed）")
 	}
 	// Catalog 不在构造期硬拒：缺它只影响"切模型归一"这一条能力轴，
 	// 写核在该轴被触发时 fail-closed（reason=capability_unavailable），

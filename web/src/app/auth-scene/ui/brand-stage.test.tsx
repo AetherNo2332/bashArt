@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
-import type { FeaturesProjection, PublicAppearance } from '@/capabilities/policysettings'
+import {
+  EMPTY_APPEARANCE_UPDATES,
+  type FeaturesProjection,
+  type PublicAppearance,
+} from '@/capabilities/policysettings'
 
 /**
  * BrandStage 公开外观消费：登录影片自动播放属性由 `loginAutoplay` 显式驱动，
@@ -57,6 +61,7 @@ function appearance(overrides: Partial<PublicAppearance> = {}): PublicAppearance
     icpEnabled: false,
     icpNumber: '',
     purchaseLink: '',
+    updates: EMPTY_APPEARANCE_UPDATES,
     ...overrides,
   }
 }

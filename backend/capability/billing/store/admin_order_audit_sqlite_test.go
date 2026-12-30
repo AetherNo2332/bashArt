@@ -136,12 +136,12 @@ func TestAdminReserve_WritesAuditInSameTx(t *testing.T) {
 	if err != nil {
 		t.Fatalf("admin reserve: %v", err)
 	}
-	if order.ID == "" || order.Status != "reserved" || order.ReservedMicrocredits.Int64() != 400 {
+	if order.ID == "" || order.Status != "reserved" || order.ReservedMicrocredits != 400 {
 		t.Fatalf("order after admin reserve = %+v, want a reserved order holding 400", order)
 	}
 	entry := onlyAuditEntry(t, f.audit)
 	requireAdminOrderAudit(t, entry, adminReserveAction, "admin-1", order.ID)
-	if got, want := entry.Summary, fmt.Sprintf("admin reserve order %s for user user-1 amount=400", order.ID); got != want {
+	if got, want := entry.Summary, fmt.Sprintf("admin reserve order %v for user user-1 amount=400", order.ID); got != want {
 		t.Fatalf("audit summary = %q, want %q", got, want)
 	}
 	if entry.Reason != "" {
@@ -174,7 +174,7 @@ func TestAdminReserve_WritesAuditInSameTx(t *testing.T) {
 	if err != nil {
 		t.Fatalf("replay admin reserve: %v", err)
 	}
-	if replay.ID != order.ID || replay.ReservedMicrocredits.Int64() != 400 {
+	if replay.ID != order.ID || replay.ReservedMicrocredits != 400 {
 		t.Fatalf("replay order = %+v, want the stored %q holding 400", replay, order.ID)
 	}
 	if got := len(f.audit.Entries()); got != 1 {
@@ -488,7 +488,7 @@ func TestAdminReserve_ComposesS2ThenWithAudit(t *testing.T) {
 		if replayCalls != 0 {
 			t.Fatalf("replay caller callback calls = %d, want 0", replayCalls)
 		}
-		if second.ID != first.ID || second.ReservedMicrocredits.Int64() != 400 {
+		if second.ID != first.ID || second.ReservedMicrocredits != 400 {
 			t.Fatalf("replay order = %+v, want the stored %q holding 400", second, first.ID)
 		}
 		if got := len(f.audit.Entries()); got != 1 {
@@ -530,7 +530,7 @@ func TestAdminMarkRunning_WritesAuditInSameTx(t *testing.T) {
 	}
 	entry := onlyAuditEntry(t, f.audit)
 	requireAdminOrderAudit(t, entry, adminRunningAction, "admin-1", order.ID)
-	if got, want := entry.Summary, fmt.Sprintf("admin mark order %s running provider_req_id=provider-req-1", order.ID); got != want {
+	if got, want := entry.Summary, fmt.Sprintf("admin mark order %v running provider_req_id=provider-req-1", order.ID); got != want {
 		t.Fatalf("audit summary = %q, want %q", got, want)
 	}
 	if entry.Reason != "" {
@@ -654,13 +654,13 @@ func TestAdminSettle_WritesAuditInSameTx(t *testing.T) {
 	if err != nil {
 		t.Fatalf("admin usage settle: %v", err)
 	}
-	if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 210 ||
-		settled.RefundedMicrocredits.Int64() != 290 || !settled.UsageAvailable {
+	if settled.Status != "settled" || settled.ActualMicrocredits != 210 ||
+		settled.RefundedMicrocredits != 290 || !settled.UsageAvailable {
 		t.Fatalf("order after admin usage settle = %+v, want settled at 210 with 290 refunded", settled)
 	}
 	entry := onlyAuditEntry(t, f.audit)
 	requireAdminOrderAudit(t, entry, adminUsageSettleAction, "admin-1", order.ID)
-	wantSummary := fmt.Sprintf("admin usage settle order %s input_tokens=10 output_tokens=200 cached_tokens=2 cache_write_tokens=3 actual_duration_ms=1500", order.ID)
+	wantSummary := fmt.Sprintf("admin usage settle order %v input_tokens=10 output_tokens=200 cached_tokens=2 cache_write_tokens=3 actual_duration_ms=1500", order.ID)
 	if entry.Summary != wantSummary {
 		t.Fatalf("audit summary = %q, want %q", entry.Summary, wantSummary)
 	}
@@ -685,7 +685,7 @@ func TestAdminSettle_WritesAuditInSameTx(t *testing.T) {
 
 	// Same-actual replay of a settled order is a no-op: no second audit row.
 	replay, err := f.module.AdminSettle(ctx, "admin-1", usage)
-	if err != nil || replay.Status != "settled" || replay.ActualMicrocredits.Int64() != 210 {
+	if err != nil || replay.Status != "settled" || replay.ActualMicrocredits != 210 {
 		t.Fatalf("admin usage settle replay = %+v err=%v, want the stored settled order", replay, err)
 	}
 	if got := len(f.audit.Entries()); got != 1 {
@@ -729,7 +729,7 @@ func TestAdminSettle_AuditFailureRollsBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("order after rollback: %v", err)
 	}
-	if after.Status != "running" || after.ActualMicrocredits.Sign() != 0 || after.RefundedMicrocredits.Sign() != 0 {
+	if after.Status != "running" || after.ActualMicrocredits != 0 || after.RefundedMicrocredits != 0 {
 		t.Fatalf("order after failed audit = %+v, want still running with no settled/refunded amount", after)
 	}
 	if got := countRows(t, f.db, `SELECT COUNT(*) FROM credit_ledger_entries WHERE order_id = ? AND entry_type IN ('order_settle', 'order_refund')`, order.ID); got != 0 {
@@ -751,7 +751,7 @@ func TestAdminSettle_AuditFailureRollsBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("admin usage settle after the trigger dropped: %v", err)
 	}
-	if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 200 || settled.RefundedMicrocredits.Int64() != 300 {
+	if settled.Status != "settled" || settled.ActualMicrocredits != 200 || settled.RefundedMicrocredits != 300 {
 		t.Fatalf("order after retry = %+v, want settled at 200 with 300 refunded", settled)
 	}
 	entry := onlyAuditEntry(t, f.audit)
@@ -780,7 +780,7 @@ func TestAdminMarkUncertain_WritesAuditInSameTx(t *testing.T) {
 	}
 	entry := onlyAuditEntry(t, f.audit)
 	requireAdminOrderAudit(t, entry, adminUncertainAction, "admin-1", order.ID)
-	if got, want := entry.Summary, fmt.Sprintf("admin mark order %s uncertain", order.ID); got != want {
+	if got, want := entry.Summary, fmt.Sprintf("admin mark order %v uncertain", order.ID); got != want {
 		t.Fatalf("audit summary = %q, want %q", got, want)
 	}
 	if entry.Reason != "provider timeout" {
@@ -889,12 +889,12 @@ func TestAdminRefund_WritesAuditInSameTx(t *testing.T) {
 	if err != nil {
 		t.Fatalf("admin refund: %v", err)
 	}
-	if refunded.Status != "refunded" || refunded.RefundedMicrocredits.Int64() != 500 || refunded.RefundIdempotencyKey != "refund-key-1" {
+	if refunded.Status != "refunded" || refunded.RefundedMicrocredits != 500 || refunded.RefundIdempotencyKey != "refund-key-1" {
 		t.Fatalf("order after admin refund = %+v, want refunded 500 under refund-key-1", refunded)
 	}
 	entry := onlyAuditEntry(t, f.audit)
 	requireAdminOrderAudit(t, entry, adminRefundAction, "admin-1", order.ID)
-	if got, want := entry.Summary, fmt.Sprintf("admin refund order %s amount=500", order.ID); got != want {
+	if got, want := entry.Summary, fmt.Sprintf("admin refund order %v amount=500", order.ID); got != want {
 		t.Fatalf("audit summary = %q, want %q", got, want)
 	}
 	if entry.Reason != "manual refund" {
@@ -917,7 +917,7 @@ func TestAdminRefund_WritesAuditInSameTx(t *testing.T) {
 	// Replaying the same key and amount is a no-op: no second ledger movement
 	// and no second audit row, even under a new actor and reason.
 	replay, err := f.module.Refund(ctx, order.ID, bigOf(500), "admin-2", "retry", "refund-key-1")
-	if err != nil || replay.Status != "refunded" || replay.RefundedMicrocredits.Int64() != 500 {
+	if err != nil || replay.Status != "refunded" || replay.RefundedMicrocredits != 500 {
 		t.Fatalf("admin refund replay = %+v err=%v, want the stored refunded order", replay, err)
 	}
 	if got := len(f.audit.Entries()); got != 1 {
@@ -941,7 +941,7 @@ func TestAdminRefund_WritesAuditInSameTx(t *testing.T) {
 	if _, err := f.module.Refund(ctx, second.ID, bigOf(300), "admin-1", "partial", "refund-partial"); !errors.Is(err, billingapi.ErrInvalidRequest) {
 		t.Fatalf("admin refund of a partial amount: err = %v, want ErrInvalidRequest", err)
 	}
-	if still, err := f.module.Order(ctx, second.ID); err != nil || still.Status != "reserved" || still.RefundedMicrocredits.Sign() != 0 {
+	if still, err := f.module.Order(ctx, second.ID); err != nil || still.Status != "reserved" || still.RefundedMicrocredits != 0 {
 		t.Fatalf("second order after refused refunds = %+v err=%v, want still reserved", still, err)
 	}
 	if got := len(f.audit.Entries()); got != 1 {
@@ -970,7 +970,7 @@ func TestAdminRefund_AuditFailureRollsBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("order after rollback: %v", err)
 	}
-	if after.Status != "reserved" || after.RefundedMicrocredits.Sign() != 0 || after.RefundIdempotencyKey != "" {
+	if after.Status != "reserved" || after.RefundedMicrocredits != 0 || after.RefundIdempotencyKey != "" {
 		t.Fatalf("order after failed audit = %+v, want still reserved with no refund fields", after)
 	}
 	if got := countRows(t, f.db, `SELECT COUNT(*) FROM credit_ledger_entries WHERE order_id = ? AND entry_type = 'order_refund'`, order.ID); got != 0 {
@@ -992,7 +992,7 @@ func TestAdminRefund_AuditFailureRollsBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("admin refund after the trigger dropped: %v", err)
 	}
-	if refunded.Status != "refunded" || refunded.RefundedMicrocredits.Int64() != 500 {
+	if refunded.Status != "refunded" || refunded.RefundedMicrocredits != 500 {
 		t.Fatalf("order after retry = %+v, want refunded 500", refunded)
 	}
 	entry := onlyAuditEntry(t, f.audit)
@@ -1034,8 +1034,8 @@ func TestAdminRestore_WritesAuditInSameTx(t *testing.T) {
 	}
 	// 300 output tokens at 1 = 300, truncated to the 200 charge limit; the
 	// restored order records 300 refunded as max(R-A, 0).
-	if restored.Status != "settled" || restored.ActualMicrocredits.Int64() != 200 ||
-		restored.RefundedMicrocredits.Int64() != 300 || !restored.UsageAvailable ||
+	if restored.Status != "settled" || restored.ActualMicrocredits != 200 ||
+		restored.RefundedMicrocredits != 300 || !restored.UsageAvailable ||
 		restored.RefundIdempotencyKey != "" || !restored.RefundedAt.IsZero() {
 		t.Fatalf("order after admin restore = %+v, want settled at 200 with 300 refunded and cleared refund fields", restored)
 	}
@@ -1045,7 +1045,7 @@ func TestAdminRestore_WritesAuditInSameTx(t *testing.T) {
 	}
 	entry := entries[1]
 	requireAdminOrderAudit(t, entry, adminRestoreAction, "admin-1", order.ID)
-	wantSummary := fmt.Sprintf("admin restore order %s input_tokens=0 output_tokens=300 cached_tokens=0 cache_write_tokens=0 actual_duration_ms=0", order.ID)
+	wantSummary := fmt.Sprintf("admin restore order %v input_tokens=0 output_tokens=300 cached_tokens=0 cache_write_tokens=0 actual_duration_ms=0", order.ID)
 	if entry.Summary != wantSummary {
 		t.Fatalf("audit summary = %q, want %q", entry.Summary, wantSummary)
 	}
@@ -1071,7 +1071,7 @@ func TestAdminRestore_WritesAuditInSameTx(t *testing.T) {
 	// A settled order is the idempotent replay of a successful restore: no
 	// ledger movement and no audit row.
 	replay, err := f.module.Restore(ctx, "admin-1", billingapi.SettleRequest{OrderID: order.ID, OutputTokens: 999})
-	if err != nil || replay.Status != "settled" || replay.ActualMicrocredits.Int64() != 200 || replay.OutputTokens != 300 {
+	if err != nil || replay.Status != "settled" || replay.ActualMicrocredits != 200 || replay.OutputTokens != 300 {
 		t.Fatalf("admin restore replay = %+v err=%v, want the stored settled order", replay, err)
 	}
 	if got := len(f.audit.Entries()); got != 2 {
@@ -1124,7 +1124,7 @@ func TestAdminRestore_AuditFailureRollsBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("order after rollback: %v", err)
 	}
-	if after.Status != "refunded" || after.ActualMicrocredits.Sign() != 0 || after.RefundedMicrocredits.Int64() != 500 ||
+	if after.Status != "refunded" || after.ActualMicrocredits != 0 || after.RefundedMicrocredits != 500 ||
 		after.RefundIdempotencyKey != "restore-setup-key" || after.RefundedAt.IsZero() {
 		t.Fatalf("order after failed audit = %+v, want still the refunded order", after)
 	}
@@ -1147,7 +1147,7 @@ func TestAdminRestore_AuditFailureRollsBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("admin restore after the trigger dropped: %v", err)
 	}
-	if restored.Status != "settled" || restored.ActualMicrocredits.Int64() != 200 || restored.RefundedMicrocredits.Int64() != 300 {
+	if restored.Status != "settled" || restored.ActualMicrocredits != 200 || restored.RefundedMicrocredits != 300 {
 		t.Fatalf("order after retry = %+v, want settled at 200 with 300 refunded", restored)
 	}
 	entries := f.audit.Entries()
@@ -1178,7 +1178,7 @@ func TestOrderEntries_TrustedAndSystemRefundStayUnaudited(t *testing.T) {
 	if err != nil {
 		t.Fatalf("trusted settle: %v", err)
 	}
-	if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 200 {
+	if settled.Status != "settled" || settled.ActualMicrocredits != 200 {
 		t.Fatalf("trusted settle = %+v, want settled at 200", settled)
 	}
 
@@ -1194,7 +1194,7 @@ func TestOrderEntries_TrustedAndSystemRefundStayUnaudited(t *testing.T) {
 		t.Fatalf("system auto refund: %v", err)
 	}
 	refunded, err := f.module.Order(ctx, second.ID)
-	if err != nil || refunded.Status != "refunded" || refunded.RefundedMicrocredits.Int64() != 400 {
+	if err != nil || refunded.Status != "refunded" || refunded.RefundedMicrocredits != 400 {
 		t.Fatalf("order after system refund = %+v err=%v, want refunded 400", refunded, err)
 	}
 	if entries := f.audit.Entries(); len(entries) != 0 {

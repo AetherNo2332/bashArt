@@ -19,7 +19,7 @@ import (
 	"bashart/backend/foundation/errclass"
 )
 
-type fakePolicyAdmin struct {
+type fakeProviderPolicyAdmin struct {
 	policy   api.ProviderPolicy
 	revision int64
 
@@ -38,7 +38,7 @@ type fakePolicyAdmin struct {
 	lastResetExpected int64
 }
 
-func (f *fakePolicyAdmin) GetPolicy(context.Context) (api.ProviderPolicy, int64, error) {
+func (f *fakeProviderPolicyAdmin) GetPolicy(context.Context) (api.ProviderPolicy, int64, error) {
 	f.getCalls++
 	if f.getErr != nil {
 		return api.ProviderPolicy{}, 0, f.getErr
@@ -46,7 +46,7 @@ func (f *fakePolicyAdmin) GetPolicy(context.Context) (api.ProviderPolicy, int64,
 	return f.policy, f.revision, nil
 }
 
-func (f *fakePolicyAdmin) SavePolicy(_ context.Context, actorID string, policy api.ProviderPolicy, expectedRevision int64) (int64, error) {
+func (f *fakeProviderPolicyAdmin) SavePolicy(_ context.Context, actorID string, policy api.ProviderPolicy, expectedRevision int64) (int64, error) {
 	f.saveCalls++
 	f.lastSaveActor, f.lastSavePolicy, f.lastSaveExpected = actorID, policy, expectedRevision
 	if f.saveErr != nil {
@@ -57,7 +57,7 @@ func (f *fakePolicyAdmin) SavePolicy(_ context.Context, actorID string, policy a
 	return f.revision, nil
 }
 
-func (f *fakePolicyAdmin) ResetPolicy(_ context.Context, actorID string, expectedRevision int64) (int64, error) {
+func (f *fakeProviderPolicyAdmin) ResetPolicy(_ context.Context, actorID string, expectedRevision int64) (int64, error) {
 	f.resetCalls++
 	f.lastResetActor, f.lastResetExpected = actorID, expectedRevision
 	if f.resetErr != nil {
@@ -68,7 +68,7 @@ func (f *fakePolicyAdmin) ResetPolicy(_ context.Context, actorID string, expecte
 	return f.revision, nil
 }
 
-func (f *fakePolicyAdmin) calls() int {
+func (f *fakeProviderPolicyAdmin) calls() int {
 	return f.getCalls + f.saveCalls + f.resetCalls
 }
 
@@ -77,7 +77,7 @@ func defaultProviderPolicy() api.ProviderPolicy {
 }
 
 // newTestHandler builds the surface with the given policy port and admin gate.
-func newTestHandler(t *testing.T, policy api.PolicyAdmin, actor string, actorErr error) *Handler {
+func newTestHandler(t *testing.T, policy api.ProviderPolicyAdmin, actor string, actorErr error) *Handler {
 	t.Helper()
 	handler, err := New(Deps{
 		Policy:     policy,
@@ -131,7 +131,7 @@ func conflictErr() error {
 }
 
 func TestNew_RequiresAdminActor(t *testing.T) {
-	if _, err := New(Deps{Policy: &fakePolicyAdmin{}}); err == nil {
+	if _, err := New(Deps{Policy: &fakeProviderPolicyAdmin{}}); err == nil {
 		t.Fatal("nil AdminActor accepted")
 	}
 	// A nil policy port is a wiring gap that answers 503, not a construction
@@ -143,7 +143,7 @@ func TestNew_RequiresAdminActor(t *testing.T) {
 
 func TestProviderPolicy_Get(t *testing.T) {
 	t.Run("missing row returns the built-in default at revision 0", func(t *testing.T) {
-		spy := &fakePolicyAdmin{policy: defaultProviderPolicy()}
+		spy := &fakeProviderPolicyAdmin{policy: defaultProviderPolicy()}
 		rec := serve(newTestHandler(t, spy, "admin-1", nil), http.MethodGet, AdminPolicyRoute, "")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status=%d want=200 body=%s", rec.Code, rec.Body.String())
@@ -161,7 +161,7 @@ func TestProviderPolicy_Get(t *testing.T) {
 	})
 
 	t.Run("stored row projects the value and revision, trailing slash tolerated", func(t *testing.T) {
-		spy := &fakePolicyAdmin{policy: api.ProviderPolicy{UpstreamRequestTimeoutSeconds: 45}, revision: 7}
+		spy := &fakeProviderPolicyAdmin{policy: api.ProviderPolicy{UpstreamRequestTimeoutSeconds: 45}, revision: 7}
 		rec := serve(newTestHandler(t, spy, "admin-1", nil), http.MethodGet, AdminPolicyRoute+"/", "")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status=%d want=200 body=%s", rec.Code, rec.Body.String())
@@ -173,7 +173,7 @@ func TestProviderPolicy_Get(t *testing.T) {
 	})
 
 	t.Run("store failure is classified, not leaked", func(t *testing.T) {
-		spy := &fakePolicyAdmin{getErr: errclass.Wrap(errclass.ClassUnavailable, "policysettings.unavailable", "store unavailable", nil)}
+		spy := &fakeProviderPolicyAdmin{getErr: errclass.Wrap(errclass.ClassUnavailable, "policysettings.unavailable", "store unavailable", nil)}
 		rec := serve(newTestHandler(t, spy, "admin-1", nil), http.MethodGet, AdminPolicyRoute, "")
 		if rec.Code != http.StatusServiceUnavailable {
 			t.Fatalf("status=%d want=503 body=%s", rec.Code, rec.Body.String())
@@ -188,7 +188,7 @@ func TestProviderPolicy_Put(t *testing.T) {
 	const body = `{"policy":{"upstream_request_timeout_seconds":120},"expected_revision":3}`
 
 	t.Run("success returns the stored policy and the new revision", func(t *testing.T) {
-		spy := &fakePolicyAdmin{policy: defaultProviderPolicy(), revision: 3}
+		spy := &fakeProviderPolicyAdmin{policy: defaultProviderPolicy(), revision: 3}
 		rec := serve(newTestHandler(t, spy, "admin-1", nil), http.MethodPut, AdminPolicyRoute, body)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status=%d want=200 body=%s", rec.Code, rec.Body.String())
@@ -206,7 +206,7 @@ func TestProviderPolicy_Put(t *testing.T) {
 	})
 
 	t.Run("invalid policy is 400", func(t *testing.T) {
-		spy := &fakePolicyAdmin{saveErr: errclass.Wrap(errclass.ClassInvalid, "provider.invalid_policy", "invalid policy", api.ErrInvalidPolicy)}
+		spy := &fakeProviderPolicyAdmin{saveErr: errclass.Wrap(errclass.ClassInvalid, "provider.invalid_policy", "invalid policy", api.ErrInvalidPolicy)}
 		rec := serve(newTestHandler(t, spy, "admin-1", nil), http.MethodPut, AdminPolicyRoute, body)
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("status=%d want=400 body=%s", rec.Code, rec.Body.String())
@@ -217,7 +217,7 @@ func TestProviderPolicy_Put(t *testing.T) {
 	})
 
 	t.Run("bare invalid-policy sentinel is 400", func(t *testing.T) {
-		spy := &fakePolicyAdmin{saveErr: api.ErrInvalidPolicy}
+		spy := &fakeProviderPolicyAdmin{saveErr: api.ErrInvalidPolicy}
 		rec := serve(newTestHandler(t, spy, "admin-1", nil), http.MethodPut, AdminPolicyRoute, body)
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("status=%d want=400 body=%s", rec.Code, rec.Body.String())
@@ -228,7 +228,7 @@ func TestProviderPolicy_Put(t *testing.T) {
 	})
 
 	t.Run("stale CAS is 409", func(t *testing.T) {
-		spy := &fakePolicyAdmin{saveErr: conflictErr()}
+		spy := &fakeProviderPolicyAdmin{saveErr: conflictErr()}
 		rec := serve(newTestHandler(t, spy, "admin-1", nil), http.MethodPut, AdminPolicyRoute, body)
 		if rec.Code != http.StatusConflict {
 			t.Fatalf("status=%d want=409 body=%s", rec.Code, rec.Body.String())
@@ -247,7 +247,7 @@ func TestProviderPolicy_Put(t *testing.T) {
 			`{"policy":{"upstream_request_timeout_seconds":"120"},"expected_revision":0}`,
 		}
 		for _, raw := range cases {
-			spy := &fakePolicyAdmin{}
+			spy := &fakeProviderPolicyAdmin{}
 			rec := serve(newTestHandler(t, spy, "admin-1", nil), http.MethodPut, AdminPolicyRoute, raw)
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("body %q status=%d want=400", raw, rec.Code)
@@ -264,7 +264,7 @@ func TestProviderPolicy_Put(t *testing.T) {
 
 func TestProviderPolicy_Reset(t *testing.T) {
 	t.Run("explicit expected revision restores the defaults", func(t *testing.T) {
-		spy := &fakePolicyAdmin{policy: api.ProviderPolicy{UpstreamRequestTimeoutSeconds: 20}, revision: 2}
+		spy := &fakeProviderPolicyAdmin{policy: api.ProviderPolicy{UpstreamRequestTimeoutSeconds: 20}, revision: 2}
 		rec := serve(newTestHandler(t, spy, "admin-1", nil), http.MethodPost, AdminPolicyResetRoute, `{"expected_revision":2}`)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status=%d want=200 body=%s", rec.Code, rec.Body.String())
@@ -279,7 +279,7 @@ func TestProviderPolicy_Reset(t *testing.T) {
 	})
 
 	t.Run("empty body defaults expected revision to 0", func(t *testing.T) {
-		spy := &fakePolicyAdmin{policy: defaultProviderPolicy()}
+		spy := &fakeProviderPolicyAdmin{policy: defaultProviderPolicy()}
 		rec := serve(newTestHandler(t, spy, "admin-1", nil), http.MethodPost, AdminPolicyResetRoute, "")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status=%d want=200 body=%s", rec.Code, rec.Body.String())
@@ -290,7 +290,7 @@ func TestProviderPolicy_Reset(t *testing.T) {
 	})
 
 	t.Run("stale CAS is 409", func(t *testing.T) {
-		spy := &fakePolicyAdmin{resetErr: conflictErr()}
+		spy := &fakeProviderPolicyAdmin{resetErr: conflictErr()}
 		rec := serve(newTestHandler(t, spy, "admin-1", nil), http.MethodPost, AdminPolicyResetRoute, `{"expected_revision":1}`)
 		if rec.Code != http.StatusConflict {
 			t.Fatalf("status=%d want=409 body=%s", rec.Code, rec.Body.String())
@@ -301,7 +301,7 @@ func TestProviderPolicy_Reset(t *testing.T) {
 	})
 
 	t.Run("malformed body is 400 before the port", func(t *testing.T) {
-		spy := &fakePolicyAdmin{}
+		spy := &fakeProviderPolicyAdmin{}
 		rec := serve(newTestHandler(t, spy, "admin-1", nil), http.MethodPost, AdminPolicyResetRoute, `{"expected_revision":`)
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("status=%d want=400 body=%s", rec.Code, rec.Body.String())
@@ -336,7 +336,7 @@ func TestProviderPolicy_Forbidden(t *testing.T) {
 	for _, gate := range gates {
 		t.Run(gate.name, func(t *testing.T) {
 			for _, ep := range endpoints {
-				spy := &fakePolicyAdmin{}
+				spy := &fakeProviderPolicyAdmin{}
 				rec := serve(newTestHandler(t, spy, gate.actor, gate.actorErr), ep.method, ep.target, ep.body)
 				if rec.Code != http.StatusForbidden {
 					t.Fatalf("%s %s status=%d want=403 body=%s", ep.method, ep.target, rec.Code, rec.Body.String())
@@ -364,7 +364,7 @@ func TestProviderPolicy_MethodNotAllowed(t *testing.T) {
 		{http.MethodPut, AdminPolicyResetRoute, "POST"},
 	}
 	for _, tc := range cases {
-		spy := &fakePolicyAdmin{}
+		spy := &fakeProviderPolicyAdmin{}
 		rec := serve(newTestHandler(t, spy, "admin-1", nil), tc.method, tc.target, "")
 		if rec.Code != http.StatusMethodNotAllowed {
 			t.Fatalf("%s %s status=%d want=405 body=%s", tc.method, tc.target, rec.Code, rec.Body.String())
@@ -390,7 +390,7 @@ func TestProviderPolicy_UnknownRoute(t *testing.T) {
 		"/",
 	}
 	for _, target := range targets {
-		rec := serve(newTestHandler(t, &fakePolicyAdmin{}, "admin-1", nil), http.MethodGet, target, "")
+		rec := serve(newTestHandler(t, &fakeProviderPolicyAdmin{}, "admin-1", nil), http.MethodGet, target, "")
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("%s status=%d want=404 body=%s", target, rec.Code, rec.Body.String())
 		}
@@ -401,7 +401,7 @@ func TestProviderPolicy_UnknownRoute(t *testing.T) {
 
 	// The route table is resolved before the admin gate: an unknown path is 404
 	// even for a caller the gate would reject.
-	rec := serve(newTestHandler(t, &fakePolicyAdmin{}, "", errors.New("not an administrator")), http.MethodGet, "/provider/other", "")
+	rec := serve(newTestHandler(t, &fakeProviderPolicyAdmin{}, "", errors.New("not an administrator")), http.MethodGet, "/provider/other", "")
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown path status=%d want=404", rec.Code)
 	}
@@ -451,7 +451,7 @@ func TestProviderPolicy_ClassifiesErrors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			spy := &fakePolicyAdmin{saveErr: tc.err}
+			spy := &fakeProviderPolicyAdmin{saveErr: tc.err}
 			rec := serve(newTestHandler(t, spy, "admin-1", nil), http.MethodPut, AdminPolicyRoute, body)
 			if rec.Code != tc.status {
 				t.Fatalf("status=%d want=%d body=%s", rec.Code, tc.status, rec.Body.String())
@@ -467,7 +467,7 @@ func TestProviderPolicy_ClassifiesErrors(t *testing.T) {
 	}
 
 	t.Run("read failure after save is classified", func(t *testing.T) {
-		spy := &fakePolicyAdmin{getErr: errors.New("driver exploded")}
+		spy := &fakeProviderPolicyAdmin{getErr: errors.New("driver exploded")}
 		rec := serve(newTestHandler(t, spy, "admin-1", nil), http.MethodPut, AdminPolicyRoute, body)
 		if rec.Code != http.StatusInternalServerError {
 			t.Fatalf("status=%d want=500 body=%s", rec.Code, rec.Body.String())

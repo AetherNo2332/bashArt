@@ -145,6 +145,100 @@
       }
     },
     {
+      "name": "skill.file.list",
+      "version": 1,
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "skill_id"
+        ],
+        "properties": {
+          "skill_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "prefix": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 100
+          }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "skill_id",
+          "version_id",
+          "total_files",
+          "offset",
+          "limit",
+          "has_more",
+          "files"
+        ],
+        "properties": {
+          "skill_id": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "total_files": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "next_offset": {
+            "type": "integer"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "path",
+                "runes"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "runes": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
+      },
+      "write": false,
+      "approval": "none",
+      "cost": {
+        "unit": "",
+        "per_call": 0
+      }
+    },
+    {
       "name": "skill.file.read",
       "version": 1,
       "input_schema": {
@@ -211,6 +305,9 @@
           "has_more": {
             "type": "boolean"
           },
+          "next_offset": {
+            "type": "integer"
+          },
           "content": {
             "type": "string"
           }
@@ -221,6 +318,186 @@
       "cost": {
         "unit": "",
         "per_call": 0
+      }
+    },
+    {
+      "description": "按类型选模型，已知分辨率或视频秒数就传入筛选。models 的键是 model 参数，seconds 是可选秒数或范围。复用已知结果。无匹配时说明限制，停止提交。",
+      "name": "workbench.generation.models",
+      "version": 1,
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ]
+          },
+          "resolution": {
+            "type": "string",
+            "minLength": 1
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "write": false,
+      "approval": "none",
+      "cost": {
+        "unit": "none",
+        "per_call": 0
+      }
+    },
+    {
+      "description": "仅用于用户询价。使用可用模型 code 和分辨率，视频必填 duration_seconds，图片不填。简短回答规格和 amount_microcredits 原值（微积分），无需换算。只询价时到此停止。",
+      "name": "workbench.generation.quote",
+      "version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "duration_seconds": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "image",
+              "video"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "prompt": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "resolution": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "prompt",
+          "resolution",
+          "kind"
+        ],
+        "additionalProperties": false
+      },
+      "write": false,
+      "approval": "none",
+      "cost": {
+        "unit": "none",
+        "per_call": 0
+      }
+    },
+    {
+      "description": "用户追问进度时，从本会话对应回执取 task_id 查询一次。仅任务不明确时追问。根据返回状态用一句话回答，例如成功时“做好了，可以在任务卡里预览或下载。”",
+      "name": "workbench.generation.status",
+      "version": 1,
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task_id"
+        ],
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "write": false,
+      "approval": "none",
+      "cost": {
+        "unit": "none",
+        "per_call": 0
+      }
+    },
+    {
+      "description": "用户明确要求创作时，提交一次文生图。沿用已选模型 code 和规格，缺少时先查模型。审批卡自动报价并确认，直接调用即可。用用户的语言只回答本次结果。用户跳过时结束，例如“已跳过，这次没有生成。”收到 queued 时结束，例如“已提交，进度和结果会显示在任务卡里。”",
+      "name": "workbench.image.generate",
+      "version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "prompt": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "resolution": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "prompt",
+          "resolution"
+        ],
+        "additionalProperties": false
+      },
+      "write": true,
+      "approval": "always",
+      "cost": {
+        "unit": "task",
+        "per_call": 0,
+        "note": "price shown in approval preview"
+      }
+    },
+    {
+      "description": "用户明确要求创作时，提交一次文生视频。沿用已选模型 code 和规格，缺少时先查模型。审批卡自动报价并确认，直接调用即可。用用户的语言只回答本次结果。用户跳过时结束，例如“已跳过，这次没有生成。”收到 queued 时结束，例如“已提交，进度和结果会显示在任务卡里。”",
+      "name": "workbench.video.generate",
+      "version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "duration_seconds": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "model": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "prompt": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "resolution": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "prompt",
+          "resolution",
+          "duration_seconds"
+        ],
+        "additionalProperties": false
+      },
+      "write": true,
+      "approval": "always",
+      "cost": {
+        "unit": "task",
+        "per_call": 0,
+        "note": "price shown in approval preview"
       }
     }
   ]

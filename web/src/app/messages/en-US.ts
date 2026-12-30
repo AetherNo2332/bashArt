@@ -37,9 +37,11 @@ const messages = {
   'app.account.register': 'Create account',
   'app.account.logout': 'Sign out',
   'app.account.loading': 'Loading account',
+  'app.account.noEmail': 'No email linked',
   'app.account.guest': 'Guest',
   'app.account.wallet': 'Wallet',
   'app.account.referral': 'Referral center',
+  'app.changelog.title': "What's new",
   'app.loading.boot': 'Opening your workspace',
   'app.loading.slow': 'Taking longer than usual — still loading…',
   'app.loading.offline': "You're offline. Check your connection.",
@@ -68,6 +70,10 @@ const messages = {
   'app.notFound.title': 'Page not found',
   'app.notFound.body': 'This address has no matching page.',
   'app.notFound.back': 'Back to home',
+  'app.storage.meterUsage': 'Used {used} of {granted}',
+  'app.storage.overLimit': 'Over capacity',
+  'app.storage.graceExpired': 'Grace period ended',
+  'app.storage.readOnly': 'Read-only',
   'app.reasoning.off': 'Off',
   'app.reasoning.minimal': 'Minimal',
   'app.reasoning.low': 'Low',
@@ -75,6 +81,10 @@ const messages = {
   'app.reasoning.high': 'High',
   'app.reasoning.xhigh': 'XHigh',
   'app.reasoning.max': 'Max',
+  'app.reasoning.higherUsageHint': 'Uses quota faster',
+  'app.reasoning.selectModel': 'Select model',
+  'app.reasoning.backToReasoning': 'Back to reasoning',
+  'app.reasoning.unsupported': 'This model only supports reasoning off',
 } as const;
 
 export default messages;

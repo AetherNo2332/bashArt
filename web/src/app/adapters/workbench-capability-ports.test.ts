@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   createLogicalModelAdapter,
-  type LogicalModelDTO,
+  type FrontendModelSummaryDTO,
 } from '@/capabilities/logicalmodel'
 import type { WorkbenchAdapter } from '@/capabilities/workbench'
 import type { FetchLike } from '@/foundation/http'
@@ -29,23 +29,10 @@ function jsonResponse(status: number, body: unknown): Response {
 }
 
 function publicModel(
-  overrides: Pick<LogicalModelDTO, 'id' | 'code' | 'name' | 'capability'> &
-    Partial<LogicalModelDTO>,
-): LogicalModelDTO {
-  return {
-    enabled: true,
-    sort_order: 0,
-    revision_sequence: 1,
-    active_revision_id: 'rev-1',
-    unit_price_microcredits: 0,
-    input_price_microcredits: 0,
-    output_price_microcredits: 0,
-    cached_price_microcredits: 0,
-    cache_write_price_microcredits: 0,
-    created_at: '2026-12-19T00:00:00Z',
-    updated_at: '2026-12-19T00:00:00Z',
-    ...overrides,
-  }
+  overrides: Pick<FrontendModelSummaryDTO, 'id' | 'code' | 'name' | 'capability'> &
+    Partial<FrontendModelSummaryDTO>,
+): FrontendModelSummaryDTO {
+  return { sort_order: 0, ...overrides }
 }
 
 const workbench: Pick<WorkbenchAdapter, 'listTools' | 'listPresets' | 'submitTask' | 'listTasks'> = {
@@ -56,17 +43,10 @@ const workbench: Pick<WorkbenchAdapter, 'listTools' | 'listPresets' | 'submitTas
 }
 
 describe('app/adapters workbench capability ports', () => {
-  test('非管理员经公共 /api/models 载入模型；过滤 disabled / 非当前 kind，不碰管理员端点', async () => {
+  test('非管理员经公共 /api/models 载入模型；过滤非当前 kind，不碰管理员端点', async () => {
     const publicModels = [
       publicModel({ id: 'lm-image', code: 'flux-image', name: 'Flux Image', capability: 'image' }),
       publicModel({ id: 'lm-video', code: 'veo-video', name: 'Veo Video', capability: 'video' }),
-      publicModel({
-        id: 'lm-disabled',
-        code: 'off-image',
-        name: 'Disabled Image',
-        capability: 'image',
-        enabled: false,
-      }),
       publicModel({ id: 'lm-audio', code: 'audio-x', name: 'Audio X', capability: 'audio' }),
       publicModel({ id: 'lm-blank', code: 'blank-image', name: '', capability: 'image' }),
     ]

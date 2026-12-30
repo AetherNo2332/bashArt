@@ -32,6 +32,7 @@ function run(overrides: Partial<AgentRunDTO> = {}): AgentRunDTO {
   return {
     id: 'r1',
     session_id: 's1',
+    message_id: 'm1',
     scope: { type: 'platform', id: 'self' },
     status: 'running',
     latest_seq: 3,
@@ -145,6 +146,32 @@ describe('createAgentCapabilityPorts', () => {
       },
     ])
     expect(ports.accountScope).toBe('u1')
+  })
+
+  test('Home 视频审批只接受正价、匹配类型和完整时长', async () => {
+    const valid = { kind: 'video', prompt: 'ocean', model: 'v1', resolution: '720p', duration_seconds: 5, amount_microcredits: 1000 }
+    const read = async (summary: object) => {
+      const management = makeManagement({
+        async getRun() {
+          return {
+            run: run({ scope: { type: 'home', id: 'self' } }),
+            approvals: [{
+              id: 'approval', run_id: 'r1', tool_name: 'workbench.video.generate',
+              call_id: 'call', status: 'pending', summary: JSON.stringify(summary),
+              requested_at: '2026-12-20T00:00:00Z',
+            }],
+          }
+        },
+      })
+      const { transport } = createAgentCapabilityPorts(management, { accountScope: 'u1' })
+      return (await transport.getRun!('r1')).approval
+    }
+    expect((await read(valid))?.generation).toMatchObject({ durationSeconds: 5, amountMicrocredits: 1000 })
+    for (const patch of [{ kind: 'image' }, { amount_microcredits: 0 }, { duration_seconds: undefined }, { prompt: ' ' }]) {
+      const approval = await read({ ...valid, ...patch })
+      expect(approval?.generationRequired).toBe(true)
+      expect(approval?.generation).toBeUndefined()
+    }
   })
 
   test('openSession 不造消息；恢复服务端会话 id 与真实的 pending 审批', async () => {
@@ -581,6 +608,7 @@ describe('createAgentCapabilityPorts', () => {
           id: 'run:r-done',
           modelId: 'model-b',
           used: 500,
+          outputTokens: 20,
           at: Date.parse('2026-12-20T00:00:05Z'),
           phase: 'after',
           cacheHitRatio: 0.1,
@@ -592,6 +620,7 @@ describe('createAgentCapabilityPorts', () => {
           modelId: 'model-a',
           used: 400,
           cached: 100,
+          outputTokens: 50,
           at: Date.parse('2026-12-20T00:00:02Z'),
           phase: 'after',
           cacheHitRatio: 0.25,
@@ -820,21 +849,19 @@ describe('createAgentCapabilityPorts', () => {
     expect(calls[1]?.idempotency_key).toBe('home-fixed')
   })
 
-  test('listModels 经公共目录映射文本候选：仅 enabled/text、按 code 去重；失败/空诚实处理', async () => {
+  test('listModels 经公共目录映射文本候选：仅 text、按 code 去重；失败/空诚实处理', async () => {
     const publicModels: AgentPublicModelDTO[] = [
       {
         id: 'lm1',
         code: 'text-a',
         name: 'Text A',
         capability: 'text',
-        enabled: true,
         sort_order: 1,
         reasoning: { supported: true, levels: ['low', 'high'], default: 'low' },
       },
-      { id: 'lm2', code: 'text-off', name: 'Off', capability: 'text', enabled: false, sort_order: 2 },
-      { id: 'lm3', code: 'image-a', name: 'Image', capability: 'image', enabled: true, sort_order: 3 },
-      { id: 'lm4', code: 'text-a', name: 'Text A duplicate', capability: 'text', enabled: true, sort_order: 4 },
-      { id: 'lm5', code: 'text-b', name: '', capability: 'TEXT', enabled: true, sort_order: 5 },
+      { id: 'lm3', code: 'image-a', name: 'Image', capability: 'image', sort_order: 3 },
+      { id: 'lm4', code: 'text-a', name: 'Text A duplicate', capability: 'text', sort_order: 4 },
+      { id: 'lm5', code: 'text-b', name: '', capability: 'TEXT', sort_order: 5 },
     ]
     const ports = createAgentCapabilityPorts(
       makeManagement({
@@ -1290,6 +1317,7 @@ describe('createAgentCapabilityPorts', () => {
                 input_tokens: 280,
                 output_tokens: 20,
                 cached_tokens: 70,
+                cache_write_tokens: 15,
                 cache_hit_ratio: 0.25,
                 at: '2026-12-20T00:02:00Z',
                 phase: 'after',
@@ -1322,6 +1350,8 @@ describe('createAgentCapabilityPorts', () => {
           modelId: 'text-a',
           used: 300,
           cached: 70,
+          outputTokens: 20,
+          cacheWriteTokens: 15,
           at: Date.parse('2026-12-20T00:02:00Z'),
           phase: 'after',
           cacheHitRatio: 0.25,
@@ -1468,5 +1498,295 @@ describe('createAgentCapabilityPorts', () => {
     )
     await ports.transport.listSessions({ kind: 'drama_episode', id: 'episode-1' })
     expect(queries).toEqual([{ scope_type: 'drama_episode', scope_id: 'episode-1', limit: 100 }])
+  })
+
+  test('getContext 映射 measured=true 与 measured=false', async () => {
+    let measured = true
+    const ports = createAgentCapabilityPorts(
+      makeManagement({
+        async getSessionContext(sessionId) {
+          expect(sessionId).toBe('s-ctx')
+          if (!measured) {
+            return {
+              session_id: sessionId,
+              measured: false,
+              used: 0,
+              budget: 0,
+              remaining: 0,
+              cache_hit_ratio: null,
+            }
+          }
+          return {
+            session_id: sessionId,
+            measured: true,
+            used: 455,
+            budget: 131072,
+            remaining: 130617,
+            cache_hit_ratio: 384 / 455,
+            source: 'provider',
+          }
+        },
+      }),
+      { accountScope: 'u1' },
+    )
+    expect(await ports.transport.getContext?.('s-ctx')).toEqual({
+      measured: true,
+      used: 455,
+      budget: 131072,
+      remaining: 130617,
+      cacheHitRatio: 384 / 455,
+      breakdown: [],
+      source: 'provider',
+    })
+    measured = false
+    expect(await ports.transport.getContext?.('s-ctx')).toEqual({
+      measured: false,
+      used: 0,
+      budget: 0,
+      remaining: 0,
+      cacheHitRatio: null,
+      breakdown: [],
+    })
+  })
+})
+
+describe('agent usage breakdown and compaction metadata mapping', () => {
+  test('trace maps the persisted per-purpose usage breakdown and keeps absent legacy fields absent', async () => {
+    const breakdown = {
+      chat: {
+        steps: 2,
+        input_tokens: 115698,
+        output_tokens: 500,
+        cached_tokens: 0,
+        cache_countable_input_tokens: 57348,
+      },
+      compaction: {
+        steps: 2,
+        input_tokens: 54569,
+        output_tokens: 400,
+        cache_write_tokens: 12,
+        cache_countable_input_tokens: 0,
+      },
+    }
+    const ports = createAgentCapabilityPorts(
+      makeManagement({
+        getSessionTrace: async () => ({
+          session_id: 's-trace-usage',
+          scope: 'run_total',
+          rows: [
+            {
+              id: 'run:r1',
+              run_id: 'r1',
+              model_id: 'text-a',
+              used: 170267,
+              input_tokens: 170267,
+              output_tokens: 900,
+              cache_hit_ratio: 0,
+              usage_breakdown: breakdown,
+              at: '2026-12-27T10:00:00Z',
+              phase: 'after',
+            },
+          ],
+          stats: {
+            requests: 1,
+            total_used: 170267,
+            cache_hit_ratio: 0,
+            usage_breakdown: breakdown,
+          },
+        }),
+      }),
+      { accountScope: 'u1' },
+    )
+    const trace = await ports.transport.getTrace?.('s-trace-usage')
+    expect(trace?.rows[0]?.usageBreakdown).toEqual({
+      chat: {
+        steps: 2,
+        inputTokens: 115698,
+        outputTokens: 500,
+        cached: 0,
+        cacheCountableInputTokens: 57348,
+      },
+      compaction: {
+        steps: 2,
+        inputTokens: 54569,
+        outputTokens: 400,
+        cacheWriteTokens: 12,
+        cacheCountableInputTokens: 0,
+      },
+    })
+    expect(trace?.stats.usageBreakdown?.compaction.steps).toBe(2)
+    expect(trace?.stats.cacheHitRatio).toBe(0)
+  })
+
+  test('a stored terminal assistant turn restores only the allowed compaction progress metadata', async () => {
+    const ports = createAgentCapabilityPorts(
+      makeManagement({
+        getSession: async () => session({ id: 's-compaction' }),
+        sessionMessages: async () => ({
+          messages: [
+            {
+              id: 'm1',
+              session_id: 's-compaction',
+              kind: 'user',
+              author: 'user',
+              text: 'hello',
+              created_at: '2026-12-27T10:00:00Z',
+              status: 'completed',
+            },
+            {
+              id: 'run:r1',
+              session_id: 's-compaction',
+              kind: 'assistant',
+              author: 'agent',
+              text: 'real answer',
+              created_at: '2026-12-27T10:00:01Z',
+              run_id: 'r1',
+              run_status: 'succeeded',
+              compaction: { status: 'done' },
+            },
+          ],
+        }),
+      }),
+      { accountScope: 'u1' },
+    )
+    const snapshot = await ports.transport.loadSession?.('s-compaction')
+    const assistant = snapshot?.messages.find((message) => message.id === 'run:r1')
+    expect(assistant?.text).toBe('real answer')
+    expect(assistant?.compaction).toEqual({ status: 'done', automatic: true, text: '' })
+    // Only the progress state is allowed; no summary or prompt field survives.
+    expect(Object.keys(assistant?.compaction ?? {}).sort()).toEqual(['automatic', 'status', 'text'])
+  })
+
+  test('subscribeSessionEvents：snapshot/state 映射为域 queue + activeRun，pending_approval → waiting_approval，null 透传；未实现时保持降级', async () => {
+    const calls: Array<{ sessionId: string; lastEventId: string | null; signal: AbortSignal }> = []
+    const queue: AgentQueueDTO = {
+      session_id: 's1',
+      paused: true,
+      revision: 7,
+      active_run_id: 'r-pending',
+      active_run_message_id: 'm1',
+      items: [
+        { id: 'm1', session_id: 's1', text: 'running', status: 'claimed', mode: 'queue', revision: 2, created_at: '2026-12-27T00:00:00Z' },
+        { id: 'm2', session_id: 's1', text: 'queued', status: 'queued', mode: 'queue', revision: 3, created_at: '2026-12-27T00:00:01Z' },
+        { id: 'm-done', session_id: 's1', text: 'done', status: 'completed', mode: 'queue', revision: 1, created_at: '2026-12-26T00:00:00Z' },
+      ],
+    }
+    const management = makeManagement({
+      subscribeSessionEvents(sessionId, lastEventId, signal) {
+        calls.push({ sessionId, lastEventId, signal })
+        return (async function* () {
+          yield {
+            kind: 'snapshot' as const,
+            session_id: 's1',
+            revision: 7,
+            at: '2026-12-27T00:00:02Z',
+            queue,
+            active_run: run({
+              id: 'r-pending',
+              message_id: 'm1',
+              status: 'pending_approval',
+              approval: {
+                id: 'ap-1',
+                run_id: 'r-pending',
+                tool_name: 'canvas.write',
+                call_id: 'call-1',
+                status: 'pending',
+                summary: 'write node',
+                requested_at: '2026-12-27T00:00:01Z',
+              },
+            }),
+          }
+          yield {
+            kind: 'state' as const,
+            session_id: 's1',
+            revision: 7,
+            at: '2026-12-27T00:00:03Z',
+            queue: { ...queue, paused: false, active_run_id: undefined, active_run_message_id: undefined, items: [] },
+            active_run: null,
+          }
+        })()
+      },
+    })
+    const ports = createAgentCapabilityPorts(management, { accountScope: 'u1' })
+    expect(typeof ports.transport.subscribeSessionEvents).toBe('function')
+
+    const controller = new AbortController()
+    const events = []
+    for await (const event of ports.transport.subscribeSessionEvents!('s1', controller.signal)) {
+      events.push(event)
+    }
+    expect(calls).toEqual([{ sessionId: 's1', lastEventId: null, signal: controller.signal }])
+    expect(events[0]).toMatchObject({
+      kind: 'snapshot',
+      sessionId: 's1',
+      revision: 7,
+      at: Date.parse('2026-12-27T00:00:02Z'),
+      queue: {
+        paused: true,
+        revision: 7,
+        activeRunId: 'r-pending',
+        activeRunMessageId: 'm1',
+        items: [
+          { id: 'm1', text: 'running', status: 'sending', dispatching: true },
+          { id: 'm2', text: 'queued', status: 'pending' },
+        ],
+      },
+      activeRun: {
+        runId: 'r-pending',
+        sessionId: 's1',
+        messageId: 'm1',
+        status: 'waiting_approval',
+        approval: { approvalId: 'ap-1', title: 'canvas.write' },
+      },
+    })
+    expect(events[1]).toMatchObject({
+      kind: 'state',
+      revision: 7,
+      queue: { paused: false, revision: 7, items: [] },
+      activeRun: null,
+    })
+    // 已完成消息不进入待发托盘；active_run 为 null 时原样透传，不伪造 Run。
+    expect(events[1]?.queue.activeRunId).toBeUndefined()
+    expect(events[1]?.activeRun).toBeNull()
+
+    // 能力端口未实现该轴（旧 fake / unavailable）时不暴露 transport 方法，供 hook 诚实降级。
+    const legacy = createAgentCapabilityPorts(makeManagement(), { accountScope: 'u1' })
+    expect('subscribeSessionEvents' in legacy.transport).toBe(false)
+
+    // 取消后管理端口抛 aborted 错误不向调用方泄漏；非 abort 错误原样抛出。
+    const aborted = new AbortController()
+    aborted.abort()
+    const aborting = createAgentCapabilityPorts(
+      makeManagement({
+        async *subscribeSessionEvents() {
+          throw { kind: 'aborted', status: 0, code: '', message: 'aborted' }
+        },
+      }),
+      { accountScope: 'u1' },
+    )
+    const seen = []
+    for await (const event of aborting.transport.subscribeSessionEvents!('s1', aborted.signal)) {
+      seen.push(event)
+    }
+    expect(seen).toEqual([])
+
+    const broken = createAgentCapabilityPorts(
+      makeManagement({
+        async *subscribeSessionEvents() {
+          throw { kind: 'network', status: 0, code: '', message: 'down' }
+        },
+      }),
+      { accountScope: 'u1' },
+    )
+    await expect(
+      (async () => {
+        for await (const _event of broken.transport.subscribeSessionEvents!(
+          's1',
+          new AbortController().signal,
+        )) {
+          // consume
+        }
+      })(),
+    ).rejects.toMatchObject({ kind: 'network' })
   })
 })

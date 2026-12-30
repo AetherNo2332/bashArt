@@ -21,7 +21,9 @@ import (
 	"bashart/backend/capability/assets/oss"
 	"bashart/backend/capability/assets/policy"
 	"bashart/backend/capability/assets/probe"
+	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/errclass"
+	"bashart/backend/foundation/outbound"
 )
 
 // Module is the assets aggregate. It holds the seven invariant subpackages and
@@ -53,6 +55,16 @@ type Module struct {
 	now       func() time.Time
 	newID     func() (string, error)
 
+	// identity is the optional read-only account directory used to project
+	// display names on the admin listing and to resolve a free-text user query.
+	// Nil degrades the listing to user_id-only projection.
+	identity api.UserDirectory
+	// fetcher is the optional outbound media fetch port for the admin salvage
+	// path. Nil fails closed when a salvage request carries a source URL.
+	fetcher api.RemoteFetcher
+	// audit is the governance audit seam for the admin salvage write.
+	audit api.AuditSink
+
 	// probeMu serializes the platform self-check: a concurrent second check must
 	// not race the probe write/read-back/delete cycle against the same backing
 	// store. The probe rate limit is a sliding window over the KV port.
@@ -60,7 +72,9 @@ type Module struct {
 }
 
 // Compile-time contract assertion for the assets runtime policy read/write face.
-var _ api.PolicyAdmin = (*Module)(nil)
+var _ api.AssetsPolicyAdmin = (*Module)(nil)
+// Compile-time contract assertion for the H-CHANNEL-18 overview read axis.
+var _ api.AdminStorageUsageReader = (*Module)(nil)
 
 // New is the only constructor of the assets capability. It validates every port
 // and builds the subpackages; a wiring mistake fails here, not at first use.
@@ -268,6 +282,9 @@ func New(deps api.Deps) (*Module, error) {
 		kv:        deps.KV,
 		now:       deps.Clock.Now,
 		newID:     deps.IDGen.NewID,
+		identity:  deps.Identity,
+		fetcher:   deps.Fetcher,
+		audit:     deps.Audit,
 	}, nil
 }
 
@@ -298,7 +315,7 @@ func (m *Module) ReserveUpload(ctx context.Context, req api.UploadRequest) (api.
 	} else if !errors.Is(err, api.ErrNotFound) {
 		return api.Reservation{}, storeError(err)
 	}
-	return m.quota.ReserveUpload(ctx, api.ReserveRequest{
+	return m.quota.ReserveUpload(ctx, api.UploadReserveRequest{
 		UserID:    req.UserID,
 		UploadKey: req.UploadKey,
 		SizeBytes: req.TotalSize,
@@ -435,18 +452,95 @@ func (m *Module) DeleteResources(ctx context.Context, userID string, resourceIDs
 }
 
 // ListResources applies the admin filter and returns one ordered page of
-// resources across users.
+// resources across users. A free-text user query is resolved through the
+// injected account directory into a bounded id list before the store filters on
+// user_id; the page's display names are resolved in one batch, never per row.
+// When the directory port is absent the listing degrades to user_id-only rows;
+// a directory read failure fails the listing instead of serving fabricated names.
 func (m *Module) ListResources(ctx context.Context, filter api.AdminResourceFilter) (api.AdminResourcePage, error) {
 	for _, scope := range filter.Scopes {
 		if _, err := normalizeResourceScope(scope); err != nil {
 			return api.AdminResourcePage{}, err
 		}
 	}
+	filter.UserQuery = strings.TrimSpace(filter.UserQuery)
+	if filter.UserQuery != "" {
+		if m.identity == nil {
+			return api.AdminResourcePage{Page: pageNo(filter.Page), PageSize: pageSizeNo(filter.PageSize)}, nil
+		}
+		ids, err := m.identity.SearchIDs(ctx, filter.UserQuery, api.SalvageSearchLimit)
+		if err != nil {
+			return api.AdminResourcePage{}, fmt.Errorf("%w: resolve user query", api.ErrStoreUnavailable)
+		}
+		if len(ids) == 0 {
+			return api.AdminResourcePage{Page: pageNo(filter.Page), PageSize: pageSizeNo(filter.PageSize)}, nil
+		}
+		filter.UserIDs = ids
+	}
 	page, err := m.store.ListResourcesAdmin(ctx, filter)
 	if err != nil {
 		return api.AdminResourcePage{}, storeError(err)
 	}
+	if m.identity == nil || len(page.Items) == 0 {
+		return page, nil
+	}
+	idSet := make(map[string]struct{}, len(page.Items))
+	for _, item := range page.Items {
+		idSet[item.UserID] = struct{}{}
+	}
+	ids := make([]string, 0, len(idSet))
+	for id := range idSet {
+		ids = append(ids, id)
+	}
+	summaries, err := m.identity.BatchByIDs(ctx, ids)
+	if err != nil {
+		return api.AdminResourcePage{}, fmt.Errorf("%w: resolve resource owners", api.ErrStoreUnavailable)
+	}
+	for i := range page.Items {
+		if summary, ok := summaries[page.Items[i].UserID]; ok {
+			page.Items[i].UserName = firstNonEmpty(summary.DisplayName, summary.UserName, summary.Email)
+		}
+	}
 	return page, nil
+}
+
+// pageNo / pageSizeNo mirror the store's pagination defaults so an early-empty
+// result still carries the requested page geometry.
+func pageNo(p int) int {
+	if p < 1 {
+		return 1
+	}
+	return p
+}
+
+func pageSizeNo(s int) int {
+	if s < 1 {
+		return 20
+	}
+	if s > 100 {
+		return 100
+	}
+	return s
+}
+
+// requireReady rejects an admin preview/download against a resource that is not
+// committed and materialised: an uploading or blocked row, or a row with no
+// object key yet. The failure is a classified conflict, not a generic store error.
+func requireReady(resource api.Resource) error {
+	if resource.Status != api.ResourceStatusReady || resource.ObjectKey == "" {
+		return fmt.Errorf("%w: resource %s is not ready", api.ErrResourceNotReady, resource.ID)
+	}
+	return nil
+}
+
+// firstNonEmpty returns the first non-empty trimmed value, or "".
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v = strings.TrimSpace(v); v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // ListFolders returns one page of the owner's catalog folders. The owner is
@@ -546,6 +640,17 @@ func (m *Module) StorageStats(ctx context.Context) (api.AdminStorageStats, error
 		return api.AdminStorageStats{}, storeError(err)
 	}
 	return stats, nil
+}
+
+// AdminStorageUsageByUserIDs returns the active resource count and persisted /
+// logical bytes per owner for the overview read model. The account identity
+// itself is resolved by the injected directory port, not here.
+func (m *Module) AdminStorageUsageByUserIDs(ctx context.Context, userIDs []string) (map[string]api.AdminUserStorageUsage, error) {
+	usage, err := m.store.AdminStorageUsageByUserIDs(ctx, userIDs)
+	if err != nil {
+		return nil, storeError(err)
+	}
+	return usage, nil
 }
 
 // ListOffloadJobs returns one ordered page of offload outbox jobs for the admin
@@ -707,6 +812,9 @@ func (m *Module) DeleteResourcesAsAdmin(ctx context.Context, resourceIDs []strin
 	if len(seen) == 0 {
 		return api.DeleteResult{}, fmt.Errorf("%w: at least one resource_id is required", api.ErrInvalidInput)
 	}
+	if len(ordered) > api.AdminMaxDeleteBatch {
+		return api.DeleteResult{}, fmt.Errorf("%w: delete batch exceeds the %d-resource limit", api.ErrInvalidInput, api.AdminMaxDeleteBatch)
+	}
 	var result api.DeleteResult
 	for _, id := range ordered {
 		resource, err := m.store.ResourceByID(ctx, id)
@@ -742,6 +850,127 @@ func (m *Module) DeleteResourcesAsAdmin(ctx context.Context, resourceIDs []strin
 	}
 	result.ReferenceTotal = len(result.References)
 	return result, nil
+}
+
+// AdminSalvage re-seals an upstream object into the asset store and registers it
+// for OwnerUserID under the idempotency ReferenceKey. The actor is the
+// administrator resolved by the admin gate; the request body cannot set it.
+// Validation fails closed on a non-http(s) scheme, an oversized object, an unknown
+// kind, an empty owner or a source that supplies no bytes. The write reuses the
+// existing ingest registration path (admission, object put, row commit); no
+// second storage or quota rule is built here.
+func (m *Module) AdminSalvage(ctx context.Context, actor string, req api.SalvageRequest) (api.SalvageResult, error) {
+	actor = strings.TrimSpace(actor)
+	if actor == "" {
+		return api.SalvageResult{}, fmt.Errorf("%w: actor is required", api.ErrInvalidInput)
+	}
+	req.OwnerUserID = strings.TrimSpace(req.OwnerUserID)
+	req.Kind = strings.TrimSpace(req.Kind)
+	req.ReferenceKey = strings.TrimSpace(req.ReferenceKey)
+	req.SourceURL = strings.TrimSpace(req.SourceURL)
+	if req.OwnerUserID == "" {
+		return api.SalvageResult{}, fmt.Errorf("%w: owner_user_id is required", api.ErrInvalidInput)
+	}
+	if req.ReferenceKey == "" {
+		return api.SalvageResult{}, fmt.Errorf("%w: reference_key is required", api.ErrInvalidInput)
+	}
+	if !salvageKindAllowed(req.Kind) {
+		return api.SalvageResult{}, fmt.Errorf("%w: unknown salvage kind %q", api.ErrInvalidInput, req.Kind)
+	}
+	if len(req.Bytes) == 0 && req.SourceURL == "" {
+		return api.SalvageResult{}, fmt.Errorf("%w: one of bytes or source_url is required", api.ErrInvalidInput)
+	}
+	if int64(len(req.Bytes)) > api.SalvageMaxBytes {
+		return api.SalvageResult{}, fmt.Errorf("%w: salvaged object exceeds the %d-byte limit", api.ErrInvalidInput, api.SalvageMaxBytes)
+	}
+
+	// Idempotent replay: the same (owner, reference_key) returns the existing row
+	// without a second object write or a second audit entry.
+	existing, err := m.store.ResourceByUploadKey(ctx, req.OwnerUserID, req.ReferenceKey)
+	if err != nil && !errors.Is(err, api.ErrNotFound) {
+		return api.SalvageResult{}, storeError(err)
+	}
+	if err == nil {
+		return api.SalvageResult{Resource: existing, Existing: true}, nil
+	}
+
+	var data []byte
+	switch {
+	case len(req.Bytes) > 0:
+		data = req.Bytes
+	default:
+		if !validSalvageSourceURL(req.SourceURL) {
+			return api.SalvageResult{}, fmt.Errorf("%w: source_url must be an http(s) URL with a host", api.ErrInvalidInput)
+		}
+		if m.fetcher == nil {
+			return api.SalvageResult{}, fmt.Errorf("%w: outbound media fetch is not wired", api.ErrStoreUnavailable)
+		}
+		data, err = m.fetcher.Fetch(ctx, req.SourceURL, api.SalvageMaxBytes)
+		if err != nil {
+			return api.SalvageResult{}, fmt.Errorf("%w: fetch upstream media: %w", api.ErrStoreUnavailable, err)
+		}
+		if len(data) == 0 {
+			return api.SalvageResult{}, fmt.Errorf("%w: upstream media is empty", api.ErrInvalidInput)
+		}
+		if int64(len(data)) > api.SalvageMaxBytes {
+			return api.SalvageResult{}, fmt.Errorf("%w: fetched object exceeds the %d-byte limit", api.ErrInvalidInput, api.SalvageMaxBytes)
+		}
+	}
+
+	resource, err := m.ingest.Register(ctx, api.UploadRequest{
+		UserID:    req.OwnerUserID,
+		UploadKey: req.ReferenceKey,
+		Kind:      req.Kind,
+		TotalSize: int64(len(data)),
+		Mode:      IngestStore,
+	}, data)
+	if err != nil {
+		return api.SalvageResult{}, err
+	}
+
+	requestID, err := m.newID()
+	if err != nil {
+		return api.SalvageResult{}, storeError(err)
+	}
+	if err := m.audit.Append(ctx, auditmodel.Entry{
+		ActorUserID: actor,
+		Action:      api.ActionAdminSalvage,
+		TargetType:  api.TargetTypeAssetResource,
+		TargetID:    resource.ID,
+		Summary:     "admin salvage resource " + resource.ID,
+		RequestID:   requestID,
+		TraceID:     requestID,
+		Metadata: map[string]string{
+			"resource_id":   resource.ID,
+			"owner_user_id": req.OwnerUserID,
+			"kind":         req.Kind,
+		},
+		CreatedAt: m.now(),
+	}); err != nil {
+		return api.SalvageResult{}, storeError(err)
+	}
+	return api.SalvageResult{Resource: resource, Existing: false}, nil
+}
+
+// salvageKindAllowed closes the media kinds the admin salvage may register.
+func salvageKindAllowed(kind string) bool {
+	switch kind {
+	case "image", "video", "audio", "file":
+		return true
+	}
+	return false
+}
+
+// validSalvageSourceURL fails closed on anything but an http(s) URL with a host
+// and no embedded credentials; literal private/loopback/link-local IP hosts are
+// still refused (AllowPrivate stays false). The scheme/host/userinfo check goes
+// through the shared foundation outbound guard; this package only performs that
+// shared pre-check. The injected fetcher (RemoteFetcher.Fetch) owns the deeper
+// SSRF dial-time check, DNS-rebinding revalidation, private ranges and redirect
+// policy via its own outbound client.
+func validSalvageSourceURL(raw string) bool {
+	_, err := outbound.CheckURL(raw, outbound.Policy{AllowInsecure: true})
+	return err == nil
 }
 
 // localBackendProbe is an optional marker the local backend driver exposes: its
@@ -843,6 +1072,9 @@ func (m *Module) ReadResourceAsAdmin(ctx context.Context, resourceID string) (ap
 	if err != nil {
 		return api.Resource{}, nil, storeError(err)
 	}
+	if err := requireReady(resource); err != nil {
+		return api.Resource{}, nil, err
+	}
 	switch resource.StorageLocation {
 	case "", StorageLocationLocal:
 		if m.local == nil {
@@ -889,6 +1121,9 @@ func (m *Module) ReadResourceStreamAsAdmin(ctx context.Context, resourceID, mode
 	}
 	if err != nil {
 		return api.Resource{}, nil, 0, storeError(err)
+	}
+	if err := requireReady(resource); err != nil {
+		return api.Resource{}, nil, 0, err
 	}
 	key := resource.ObjectKey
 	if strings.EqualFold(strings.TrimSpace(mode), "playback") && resource.PlaybackObjectKey != "" {
@@ -971,6 +1206,28 @@ func (m *Module) ReleaseAssetReference(ctx context.Context, ownerUserID, refID s
 		return fmt.Errorf("%w: owner_user_id and ref_id are required", api.ErrInvalidInput)
 	}
 	return m.store.ReleaseAssetReference(ctx, ownerUserID, refID)
+}
+
+// ResourceByID returns one resource by its own id, cross-user read for the
+// ledger/announcement consumers. A missing row is ErrNotFound. The store port
+// owns the row facts; this is a thin forwarding seam, no second read rule.
+func (m *Module) ResourceByID(ctx context.Context, resourceID string) (api.Resource, error) {
+	resourceID = strings.TrimSpace(resourceID)
+	if resourceID == "" {
+		return api.Resource{}, fmt.Errorf("%w: resource_id is required", api.ErrInvalidInput)
+	}
+	return m.store.ResourceByID(ctx, resourceID)
+}
+
+// ReferenceDetails returns the durable bindings of one resource: ledger rows
+// plus version/representation facts. An empty slice means no reference; the
+// store port owns the arbitration facts.
+func (m *Module) ReferenceDetails(ctx context.Context, resourceID string) ([]api.ResourceReference, error) {
+	resourceID = strings.TrimSpace(resourceID)
+	if resourceID == "" {
+		return nil, fmt.Errorf("%w: resource_id is required", api.ErrInvalidInput)
+	}
+	return m.store.ReferenceDetails(ctx, resourceID)
 }
 
 // ResolveURL signs one stable read URL for the browser. The lifetime is the
@@ -1242,6 +1499,17 @@ func (m *Module) ReclaimTrash(ctx context.Context, limit int) (int, error) {
 	}
 	cutoff := m.now().Add(-time.Duration(days) * 24 * time.Hour)
 	return m.deletion.ReclaimTrash(ctx, cutoff, limit)
+}
+
+// ReclaimUnreferenced runs one unreferenced-upload retention sweep: active rows
+// committed at or before the orphan-grace cutoff that still carry no durable
+// reference are purged through the deletion arbitration. The arbitration re-checks
+// references in its own transaction, so a row that became referenced after the
+// candidate snapshot survives. It is the worker sweep seam consumed by the
+// assembly maintenance schedule.
+func (m *Module) ReclaimUnreferenced(ctx context.Context, limit int) (int, error) {
+	cutoff := m.now().Add(-UnreferencedGrace)
+	return m.deletion.ReclaimUnreferenced(ctx, cutoff, limit)
 }
 
 // ListMigrationJobs returns one ordered page of storage migration jobs.

@@ -187,6 +187,8 @@ test('routing and auth contract: contract version, trusted user, delegation, old
   for (const [method, path] of [
     ['PUT', '/agent/sessions/sess-1/queue'],
     ['DELETE', '/agent/sessions/sess-1/queue'],
+    ['POST', '/agent/sessions/sess-1/events'],
+    ['PUT', '/agent/sessions/sess-1/events'],
     ['PUT', '/agent/sessions/sess-1/messages/msg-1'],
     ['POST', '/agent/sessions/sess-1/messages/msg-1'],
   ] as Array<[string, string]>) {
@@ -235,6 +237,9 @@ test('route matcher mirrors the legacy Go TrimSuffix(TrimPrefix(...)) id extract
   assert.deepEqual(matchPublicRoute('GET', '/agent/sessions/s1/runs'), { kind: 'listSessionRuns', sessionId: 's1' });
   assert.deepEqual(matchPublicRoute('GET', '/agent/sessions/runs'), { kind: 'listSessionRuns', sessionId: 'runs' });
   assert.deepEqual(matchPublicRoute('GET', '/agent/sessions/s1/queue'), { kind: 'getQueue', sessionId: 's1' });
+  assert.deepEqual(matchPublicRoute('GET', '/agent/sessions/s1/events'), { kind: 'sessionEvents', sessionId: 's1' });
+  assert.deepEqual(matchPublicRoute('POST', '/agent/sessions/s1/events'), { kind: 'methodNotAllowed' });
+  assert.deepEqual(matchPublicRoute('GET', '/agent/sessions/s1/events/extra'), { kind: 'notFound' });
   assert.deepEqual(matchPublicRoute('POST', '/agent/sessions/s1/queue'), { kind: 'updateQueue', sessionId: 's1' });
   assert.deepEqual(matchPublicRoute('PATCH', '/agent/sessions/s1/queue'), { kind: 'updateQueue', sessionId: 's1' });
   assert.deepEqual(matchPublicRoute('DELETE', '/agent/sessions/s1/queue'), { kind: 'methodNotAllowed' });
@@ -862,6 +867,7 @@ test('runs: GET run DTO has no events/lease state, list by session, approvals vi
   assert.deepEqual(Object.keys(got.json.run), [
     'id',
     'session_id',
+    'message_id',
     'scope',
     'status',
     'latest_seq',
@@ -1027,6 +1033,7 @@ test('runs: GET run DTO has no events/lease state, list by session, approvals vi
   assert.deepEqual(Object.keys(rich.json.run), [
     'id',
     'session_id',
+    'message_id',
     'scope',
     'status',
     'model',
@@ -1459,6 +1466,17 @@ test('createManagementHandler fails closed on missing configuration before servi
       () => createManagementHandler({ store: env.store, config: { delegationKey: 'k', sseBatchLimit: 0 } }),
       /sseBatchLimit/,
     );
+    for (const bad of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      assert.throws(
+        () => createManagementHandler({ store: env.store, config: { delegationKey: 'k', sessionEventsHeartbeatMs: bad } }),
+        /sessionEventsHeartbeatMs/,
+      );
+      assert.throws(
+        () =>
+          createManagementHandler({ store: env.store, config: { delegationKey: 'k', sessionEventsFallbackPollMs: bad } }),
+        /sessionEventsFallbackPollMs/,
+      );
+    }
     assert.throws(
       () => createManagementHandler({ store: env.store, config: { delegationKey: 'k', defaultDefinitionId: ' ' } }),
       /defaultDefinitionId/,
@@ -1723,8 +1741,9 @@ test('send freezes skill_versions from the resolved profile defaults and explici
             name: 'Skill A',
             version: '1.0',
             version_id: 'ver-a-1',
+            summary: 'Skill A summary',
+            entry_path: 'SKILL.md',
             source: 'default',
-            instructions: 'A',
             files: ['SKILL.md'],
           },
           {
@@ -1732,8 +1751,9 @@ test('send freezes skill_versions from the resolved profile defaults and explici
             name: 'Skill B',
             version: '2.0',
             version_id: 'ver-b-2',
+            summary: 'Skill B summary',
+            entry_path: 'SKILL.md',
             source: 'user',
-            instructions: 'B',
             files: ['SKILL.md', 'references/b.md'],
           },
         ],

@@ -1,37 +1,28 @@
-import type { FormEvent } from 'react'
-import type { MessageKey } from '@/i18n'
+import { useRef, useState, type ChangeEvent } from 'react'
 import { useT } from '@/i18n/react'
+import type { MessageKey } from '@/i18n/index'
 import { Button } from '@/shared/ui/button'
-import { EmptyState } from '@/shared/ui/empty-state'
 import { FieldRow } from '@/shared/ui/field-row'
 import { Input } from '@/shared/ui/input'
 import { Notice } from '@/shared/ui/notice'
-import { Segmented } from '@/shared/ui/segmented'
 import { Select } from '@/shared/ui/select'
 import { Tag, type TagTone } from '@/shared/ui/tag'
 import { Textarea } from '@/shared/ui/textarea'
-import {
-  resolveFeedbackErrorKey,
-  useFeedbacks,
-  type FeedbackFilter,
-} from '../../hooks/use-feedbacks'
+import { EmptyState } from '@/shared/ui/empty-state'
 import { formatRecordTime } from '../../model/format'
-import type { FeedbackCategory, FeedbackStatus } from '../../model/types'
 import {
-  FEEDBACK_CATEGORIES,
-  FEEDBACK_CONTENT_MAX_LENGTH,
-  FEEDBACK_TITLE_MAX_LENGTH,
+  FEEDBACK_ATTACHMENT_MAX,
+  FEEDBACK_KINDS,
+  feedbackAttachmentKind,
+  validateFeedbackDraft,
+  type FeedbackDraftErrors,
 } from '../../model/validation'
+import { useFeedbacks } from '../../hooks/use-feedbacks'
+import type { FeedbackStatus } from '../../model/types'
 import { SettingsCard } from '../controls/settings-card'
 import type { PaneProps } from './shared'
 
-const STATUS_LABEL_KEY: Record<FeedbackStatus, MessageKey> = {
-  pending: 'account.feedback.status.pending',
-  processing: 'account.feedback.status.processing',
-  resolved: 'account.feedback.status.resolved',
-  closed: 'account.feedback.status.closed',
-}
-
+/** 状态 → 标签语义色；closed 为终态「已关闭」，不做独立归档。 */
 const STATUS_TONE: Record<FeedbackStatus, TagTone> = {
   pending: 'info',
   processing: 'warning',
@@ -39,207 +30,296 @@ const STATUS_TONE: Record<FeedbackStatus, TagTone> = {
   closed: 'default',
 }
 
-const CATEGORY_LABEL_KEY: Record<FeedbackCategory, MessageKey> = {
-  bug: 'account.feedback.category.bug',
-  feature: 'account.feedback.category.feature',
-  improvement: 'account.feedback.category.improvement',
-  other: 'account.feedback.category.other',
+/** 状态文案键（显式字面量，动态键不经 MessageKey 联合）。 */
+const STATUS_KEY: Record<FeedbackStatus, MessageKey> = {
+  pending: 'account.feedback.status.pending',
+  processing: 'account.feedback.status.processing',
+  resolved: 'account.feedback.status.resolved',
+  closed: 'account.feedback.status.closed',
 }
 
-function categoryLabel(category: string, t: ReturnType<typeof useT>): string {
-  const key = CATEGORY_LABEL_KEY[category as FeedbackCategory]
-  return key ? t(key) : category
+/** 分类文案键（对齐后端 `api.Kind*`）。 */
+const KIND_KEY: Record<(typeof FEEDBACK_KINDS)[number], MessageKey> = {
+  bug: 'account.feedback.kind.bug',
+  feature: 'account.feedback.kind.feature',
+  improvement: 'account.feedback.kind.improvement',
+  other: 'account.feedback.kind.other',
 }
+
+/** 校验错误文案键。 */
+const ERROR_KEYS: Record<
+  keyof FeedbackDraftErrors,
+  Partial<Record<string, MessageKey>>
+> = {
+  title: {
+    empty: 'account.feedback.error.title.empty',
+    tooLong: 'account.feedback.error.title.tooLong',
+  },
+  content: { tooLong: 'account.feedback.error.content.tooLong' },
+  contact: { tooLong: 'account.feedback.error.contact.tooLong' },
+  kind: { invalid: 'account.feedback.error.kind.invalid' },
+}
+
+interface FeedbackForm {
+  title: string
+  kind: string
+  content: string
+  contact: string
+}
+
+const EMPTY_FORM: FeedbackForm = { title: '', kind: FEEDBACK_KINDS[0], content: '', contact: '' }
 
 /**
- * 反馈分组：提交表单（类型 / 标题 / 内容）与本人反馈列表（状态筛选 / 加载 / 空态 / 失败重试 / 管理员回复）。
- * 所有 IO 经注入端口完成，不造假数据、不吞错。
+ * 反馈面板：提交表单（标题 / 类型 / 描述 / 联系方式 / 附件上传）+ 本人反馈列表。
+ * 附件只存资源 id；上传经 assets 摄入链路，类型白名单与存在性 / 归属以后端门禁为准。
  */
 export function FeedbacksPane({ ports }: PaneProps) {
   const t = useT()
-  const ctrl = useFeedbacks(ports)
-  const { filter, status, items, loadError, draft, fieldErrors, submitting, notice } = ctrl
-
-  const categoryOptions = FEEDBACK_CATEGORIES.map((value) => ({
-    value,
-    label: t(CATEGORY_LABEL_KEY[value]),
+  const kindOptions = FEEDBACK_KINDS.map((kind) => ({
+    value: kind,
+    label: t(KIND_KEY[kind]),
   }))
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [form, setForm] = useState<FeedbackForm>(EMPTY_FORM)
+  const [attachmentIds, setAttachmentIds] = useState<string[]>([])
+  const [attachmentBusy, setAttachmentBusy] = useState(false)
+  const [errors, setErrors] = useState<FeedbackDraftErrors>({})
+  const [submitting, setSubmitting] = useState(false)
+  const [notice, setNotice] = useState<{ tone: 'info' | 'danger'; text: string } | null>(null)
+  const { items, filter, setFilter, loading, error, refresh } = useFeedbacks(ports)
 
-  const filterOptions: ReadonlyArray<{ value: FeedbackFilter; label: string }> = [
-    { value: 'all', label: t('account.feedback.status.all') },
-    { value: 'pending', label: t('account.feedback.status.pending') },
-    { value: 'processing', label: t('account.feedback.status.processing') },
-    { value: 'resolved', label: t('account.feedback.status.resolved') },
-    { value: 'closed', label: t('account.feedback.status.closed') },
-  ]
+  const patch = <K extends keyof FeedbackForm>(key: K, value: FeedbackForm[K]) => {
+    setForm((prev) => ({ ...prev, [key]: value }))
+    setErrors((prev) => ({ ...prev, [key]: undefined }))
+  }
 
-  function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    void ctrl.submit()
+  const addAttachment = async (file: File) => {
+    if (attachmentIds.length >= FEEDBACK_ATTACHMENT_MAX) {
+      setNotice({ tone: 'danger', text: t('account.feedback.error.attachments.tooMany', { max: FEEDBACK_ATTACHMENT_MAX }) })
+      return
+    }
+    if (!feedbackAttachmentKind(file)) {
+      setNotice({ tone: 'danger', text: t('account.feedback.form.attachmentTypeInvalid') })
+      return
+    }
+    setAttachmentBusy(true)
+    const result = await ports.uploadFeedbackAttachment(file)
+    setAttachmentBusy(false)
+    if (result.ok) {
+      setAttachmentIds((prev) => [...prev, result.resourceId])
+      setNotice(null)
+    } else {
+      setNotice({ tone: 'danger', text: result.message || t('account.feedback.form.attachmentUploadFailed') })
+    }
+  }
+
+  const onPickFiles = (event: ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(event.target.files ?? [])
+    event.target.value = ''
+    for (const file of picked) void addAttachment(file)
+  }
+
+  const removeAttachment = (id: string) => {
+    setAttachmentIds((prev) => prev.filter((item) => item !== id))
+  }
+
+  const submit = async () => {
+    const draft = {
+      title: form.title.trim(),
+      kind: form.kind,
+      content: form.content.trim(),
+      contact: form.contact.trim(),
+      attachmentIds,
+    }
+    const nextErrors = validateFeedbackDraft(draft)
+    setErrors(nextErrors)
+    if (Object.keys(nextErrors).length > 0) return
+
+    setSubmitting(true)
+    setNotice(null)
+    const result = await ports.submitFeedback(draft)
+    setSubmitting(false)
+    if (result.ok) {
+      setForm(EMPTY_FORM)
+      setAttachmentIds([])
+      setNotice({ tone: 'info', text: t('account.feedback.submitSuccess') })
+      setFilter('all')
+      refresh()
+    } else {
+      setNotice({ tone: 'danger', text: result.message || t('account.feedback.submitFailed') })
+    }
+  }
+
+  const errorText = (key: keyof FeedbackDraftErrors): string | undefined => {
+    const issue = errors[key]
+    if (!issue) return undefined
+    const keyMessage = ERROR_KEYS[key]?.[issue]
+    return keyMessage ? t(keyMessage) : undefined
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <SettingsCard
-        title={t('account.feedback.submitTitle')}
-        description={t('account.feedback.submitDescription')}
-      >
-        <form className="flex flex-col gap-4" noValidate onSubmit={onSubmit}>
-          <FieldRow label={t('account.feedback.category')} htmlFor="account-feedback-category">
-            <Select
-              aria-label={t('account.feedback.category')}
-              value={draft.category}
-              disabled={submitting}
-              options={categoryOptions}
-              onValueChange={(next) => ctrl.patchDraft('category', next as FeedbackCategory)}
-            />
-          </FieldRow>
-
-          <FieldRow label={t('account.feedback.titleLabel')} htmlFor="account-feedback-title">
-            <Input
-              id="account-feedback-title"
-              value={draft.title}
-              maxLength={FEEDBACK_TITLE_MAX_LENGTH}
-              disabled={submitting}
-              placeholder={t('account.feedback.titlePlaceholder')}
-              onChange={(event) => ctrl.patchDraft('title', event.target.value)}
-            />
-            {fieldErrors.title ? (
-              <p role="alert" className="text-caption text-danger">
-                {fieldErrors.title === 'empty'
-                  ? t('account.feedback.validation.titleEmpty')
-                  : t('account.feedback.validation.titleTooLong', {
-                      max: FEEDBACK_TITLE_MAX_LENGTH,
-                    })}
-              </p>
-            ) : null}
-          </FieldRow>
-
-          <FieldRow label={t('account.feedback.contentLabel')} htmlFor="account-feedback-content">
-            <Textarea
-              id="account-feedback-content"
-              rows={4}
-              value={draft.content}
-              maxLength={FEEDBACK_CONTENT_MAX_LENGTH}
-              disabled={submitting}
-              placeholder={t('account.feedback.contentPlaceholder')}
-              onChange={(event) => ctrl.patchDraft('content', event.target.value)}
-            />
-            {fieldErrors.content ? (
-              <p role="alert" className="text-caption text-danger">
-                {fieldErrors.content === 'empty'
-                  ? t('account.feedback.validation.contentEmpty')
-                  : t('account.feedback.validation.contentTooLong', {
-                      max: FEEDBACK_CONTENT_MAX_LENGTH,
-                    })}
-              </p>
-            ) : null}
-          </FieldRow>
-
-          {notice ? (
-            <Notice radius="lg" tone={notice.tone}>
-              {t(notice.messageKey)}
-              {notice.detail ? `: ${notice.detail}` : ''}
-            </Notice>
-          ) : null}
-
-          <div className="flex justify-end">
-            <Button type="submit" variant="default" size="sm" disabled={submitting}>
-              {submitting ? t('account.feedback.submitting') : t('account.feedback.submit')}
-            </Button>
-          </div>
-        </form>
-      </SettingsCard>
-
-      <SettingsCard
-        title={t('account.feedback.title')}
-        description={t('account.feedback.description')}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Segmented
-            value={filter}
-            options={filterOptions}
-            onValueChange={ctrl.setFilter}
-            aria-label={t('account.feedback.status')}
+    <SettingsCard title={t('account.feedback.title')} description={t('account.feedback.description')}>
+      <form className="flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); void submit() }}>
+        <FieldRow label={t('account.feedback.form.title')} htmlFor="feedback-title">
+          <Input
+            id="feedback-title"
+            value={form.title}
+            onChange={(event) => patch('title', event.target.value)}
+            aria-label={t('account.feedback.form.title')}
           />
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={status === 'loading'}
-            onClick={ctrl.reload}
-          >
-            {t('account.feedback.refresh')}
+        </FieldRow>
+        {errorText('title') ? <p className="text-caption text-danger">{errorText('title')}</p> : null}
+
+        <FieldRow label={t('account.feedback.form.kind')} htmlFor="feedback-kind">
+          <Select
+            value={form.kind}
+            options={kindOptions}
+            onValueChange={(value) => patch('kind', value)}
+            aria-label={t('account.feedback.form.kind')}
+          />
+        </FieldRow>
+        {errorText('kind') ? <p className="text-caption text-danger">{errorText('kind')}</p> : null}
+
+        <FieldRow label={t('account.feedback.form.content')} htmlFor="feedback-content">
+          <Textarea
+            id="feedback-content"
+            rows={4}
+            value={form.content}
+            onChange={(event) => patch('content', event.target.value)}
+            aria-label={t('account.feedback.form.content')}
+          />
+        </FieldRow>
+        {errorText('content') ? <p className="text-caption text-danger">{errorText('content')}</p> : null}
+
+        <FieldRow
+          label={t('account.feedback.form.contact')}
+          hint={t('account.feedback.form.contactHint')}
+          htmlFor="feedback-contact"
+        >
+          <Input
+            id="feedback-contact"
+            value={form.contact}
+            onChange={(event) => patch('contact', event.target.value)}
+            aria-label={t('account.feedback.form.contact')}
+          />
+        </FieldRow>
+        {errorText('contact') ? <p className="text-caption text-danger">{errorText('contact')}</p> : null}
+
+        <FieldRow
+          label={t('account.feedback.form.attachments')}
+          hint={t('account.feedback.form.attachmentsHint', { max: FEEDBACK_ATTACHMENT_MAX })}
+          htmlFor="feedback-attachments"
+        >
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center gap-2">
+              <input
+                ref={fileInputRef}
+                id="feedback-attachments"
+                type="file"
+                accept="image/*,video/*"
+                multiple
+                className="hidden"
+                onChange={onPickFiles}
+              />
+              <Button
+                type="button"
+                variant="subtle"
+                size="sm"
+                disabled={attachmentBusy || attachmentIds.length >= FEEDBACK_ATTACHMENT_MAX}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                {t('account.feedback.form.uploadAttachment')}
+              </Button>
+              {attachmentBusy ? (
+                <span className="text-caption text-muted">{t('account.feedback.form.attachmentUploading')}</span>
+              ) : null}
+            </div>
+            {attachmentIds.length > 0 ? (
+              <ul className="flex flex-wrap gap-1.5">
+                {attachmentIds.map((id) => (
+                  <li key={id}>
+                    <Tag
+                      tone="default"
+                      closable
+                      closeLabel={t('account.feedback.form.attachmentRemove')}
+                      onClose={() => removeAttachment(id)}
+                    >
+                      {id}
+                    </Tag>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        </FieldRow>
+
+        {notice ? (
+          <Notice tone={notice.tone} radius="lg">
+            {notice.text}
+          </Notice>
+        ) : null}
+
+        <div className="flex items-center justify-end gap-2">
+          <Button variant="outline" size="sm" type="submit" disabled={submitting || attachmentBusy}>
+            {t('account.feedback.submit')}
           </Button>
         </div>
+      </form>
 
-        {status === 'loading' ? (
-          <div role="status" className="rounded-lg border border-dashed border-line-subtle bg-sunken px-4 py-8 text-center text-ui text-muted">
-            {t('account.feedback.loading')}
-          </div>
-        ) : status === 'error' ? (
-          <div className="flex flex-col gap-3">
-            <Notice
-              radius="lg"
-              tone={loadError?.kind === 'unavailable' ? 'warning' : 'danger'}
+      <div className="flex flex-wrap gap-2">
+        {(['all', 'pending', 'processing', 'resolved', 'closed'] as const).map((status) => (
+          <Button
+            key={status}
+            size="sm"
+            variant={filter === status ? 'outline' : 'subtle'}
+            aria-pressed={filter === status}
+            onClick={() => setFilter(status)}
+          >
+            {t(status === 'all' ? 'account.feedback.all' : STATUS_KEY[status])}
+          </Button>
+        ))}
+      </div>
+      {loading ? (
+        <p role="status">{t('account.feedback.loading')}</p>
+      ) : error !== null ? (
+        <Notice tone="danger">
+          {t('account.feedback.loadFailed')} {error}
+          <Button size="sm" variant="subtle" onClick={refresh}>{t('account.feedback.retry')}</Button>
+        </Notice>
+      ) : items.length === 0 ? (
+        <EmptyState title={t('account.feedback.empty')} description={t('account.feedback.emptyHint')} />
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {items.map((item) => (
+            <li
+              key={item.id}
+              className="flex flex-col gap-2 rounded-md border border-line-subtle bg-control-surface px-3 py-2"
             >
-              {t(resolveFeedbackErrorKey(loadError?.kind ?? 'unknown', 'account.feedback.loadFailed'))}
-              {loadError?.message ? `: ${loadError.message}` : ''}
-            </Notice>
-            <div className="flex justify-end">
-              <Button variant="outline" size="sm" onClick={ctrl.reload}>
-                {t('account.feedback.retry')}
-              </Button>
-            </div>
-          </div>
-        ) : items.length === 0 ? (
-          <EmptyState
-            title={t('account.feedback.empty')}
-            description={t('account.feedback.emptyHint')}
-          />
-        ) : (
-          <ul className="flex flex-col gap-3">
-            {items.map((item) => {
-              const createdLabel = formatRecordTime(item.createdAt)
-              const repliedLabel = item.repliedAt ? formatRecordTime(item.repliedAt) : ''
-              return (
-                <li
-                  key={item.id}
-                  className="flex flex-col gap-2 rounded-md border border-line-subtle bg-control-surface px-3 py-3"
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Tag tone={STATUS_TONE[item.status]}>{t(STATUS_LABEL_KEY[item.status])}</Tag>
-                    <Tag tone="default">{categoryLabel(item.category, t)}</Tag>
-                    <span className="min-w-0 flex-1 truncate text-ui font-medium text-fg">
-                      {item.title}
-                    </span>
-                    {createdLabel ? (
-                      <span className="shrink-0 text-caption text-muted">{createdLabel}</span>
-                    ) : null}
-                  </div>
-                  <p className="whitespace-pre-wrap break-words text-ui leading-[var(--lh-body)] text-muted">
-                    {item.content}
-                  </p>
-                  {item.reply.trim().length > 0 ? (
-                    <div className="flex flex-col gap-1 rounded-md border border-line-subtle bg-sunken px-3 py-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-caption font-medium text-fg">
-                          {t('account.feedback.adminReply')}
-                        </span>
-                        {repliedLabel ? (
-                          <span className="text-caption text-muted">{repliedLabel}</span>
-                        ) : null}
-                      </div>
-                      <p className="whitespace-pre-wrap break-words text-ui leading-[var(--lh-body)] text-fg">
-                        {item.reply}
-                      </p>
-                    </div>
-                  ) : null}
-                </li>
-              )
-            })}
-          </ul>
-        )}
-      </SettingsCard>
-    </div>
+              <div className="flex items-center gap-3">
+                <Tag tone={STATUS_TONE[item.status] ?? 'default'}>
+                  {t(STATUS_KEY[item.status] ?? STATUS_KEY.closed)}
+                </Tag>
+                <Tag tone="default">{t(KIND_KEY[item.kind as (typeof FEEDBACK_KINDS)[number]] ?? KIND_KEY.other)}</Tag>
+                <span className="min-w-0 flex-1 truncate text-ui text-fg">{item.title}</span>
+                <span className="shrink-0 text-caption text-muted">{formatRecordTime(item.createdAt)}</span>
+              </div>
+              {item.content ? <p className="whitespace-pre-wrap break-words text-ui">{item.content}</p> : null}
+              {item.reply ? (
+                <p className="text-caption text-muted">
+                  <span className="text-fg">{t('account.feedback.reply')}：</span>
+                  {item.reply}
+                </p>
+              ) : null}
+              {item.attachmentIds.length > 0 ? (
+                <p className="text-caption text-muted">
+                  {t('account.feedback.attachments', { count: item.attachmentIds.length })}
+                  {item.attachmentIds.join('、')}
+                </p>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </SettingsCard>
   )
 }

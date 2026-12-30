@@ -43,10 +43,6 @@ describe('admin 配置对象注册表', () => {
     for (const config of ADMIN_CONFIGS) {
       for (const field of config.fields ?? []) {
         expect(field.labelKey.startsWith('admin.field.')).toBe(true)
-        if (field.hintLink !== undefined) {
-          expect(field.hintLink.to.startsWith('/admin/')).toBe(true)
-          expect(field.hintLink.labelKey.startsWith('admin.')).toBe(true)
-        }
       }
       for (const column of config.columns ?? []) {
         expect(column.labelKey.startsWith('admin.column.')).toBe(true)
@@ -67,16 +63,18 @@ describe('admin 配置对象注册表', () => {
     }
   })
 
-  test('payments 声明导出对账动作并携带 exportPaymentReconciliation intent', () => {
+  test('payments 声明订单导出动作；不再声明按日对账导出 legacy 动作', () => {
     const payments = configById('payments')
     expect(payments).toBeDefined()
     expect(payments?.group).toBe('C')
-    expect(payments?.actions).toContainEqual({
-      key: 'exportReconciliation',
-      labelKey: 'admin.action.exportReconciliation',
-      variant: 'outline',
-      intent: 'exportPaymentReconciliation',
-    })
+    expect(payments?.actions).toEqual([
+      {
+        key: 'exportOrders',
+        labelKey: 'admin.action.exportOrders',
+        variant: 'outline',
+        intent: 'exportPaymentOrders',
+      },
+    ])
   })
 
   test('payments 已接通：移除过时 B-06 缺口，声明查单 / 关单行内动作', () => {
@@ -86,10 +84,17 @@ describe('admin 配置对象注册表', () => {
     expect(payments?.rowActions).toEqual([
       { key: 'queryOrder', labelKey: 'admin.action.queryOrder', variant: 'outline', intent: 'queryPaymentOrder' },
       { key: 'closeOrder', labelKey: 'admin.action.closeOrder', variant: 'danger', intent: 'closePaymentOrder' },
+      {
+        key: 'refundOrder',
+        labelKey: 'admin.action.refund',
+        variant: 'danger',
+        intent: 'refundPaymentOrder',
+        showWhenStatus: ['paid', 'refunding', 'refunded'],
+      },
     ])
   })
 
-  test('payment-reconciliations 声明执行手动对账动作与 legacy 导出的区分 intent', () => {
+  test('payment-reconciliations 声明手动对账动作与批次导出的区分 intent', () => {
     const config = configById('payment-reconciliations')
     expect(config?.gap).toBeUndefined()
     expect(config?.actions?.map((action) => action.key)).toEqual(['runReconciliation', 'exportRuns'])
@@ -115,11 +120,9 @@ describe('admin 配置对象注册表', () => {
       'credit-operations',
       'redemption-codes',
       'referral',
-      'overview',
       'appearance',
       'drawing-engine',
       'features',
-      'agent',
       'access',
       'email',
       'storage',
@@ -131,13 +134,15 @@ describe('admin 配置对象注册表', () => {
       'workbench-tools',
       'billing-auto-refund',
       'referral-settings',
-      'feedbacks',
-      'skills',
-      'skill-edit',
-      'skill-curation',
       'overview',
       'feedbacks',
       'system-performance',
+      'skills',
+      'skill-edit',
+      'skill-curation',
+      'agent',
+      'provider-catalog',
+      'affiliate-policy',
     ]
     for (const id of wired) {
       const config = configById(id)
@@ -363,22 +368,16 @@ describe('admin 配置对象注册表', () => {
     expect(config?.detail?.rowIdKey).toBe('id')
   })
 
-  test('logical-models 声明新建 / 编辑 / 发布修订 / 路由 / SKU / 归档动作', () => {
+  test('logical-models 声明新建与编辑 / 归档行内动作；发布修订 / 线路 / SKU 由面板编辑器闭环承载', () => {
     const config = configById('logical-models')
     expect(config).toBeDefined()
     expect(config?.actions?.map((action) => action.intent)).toEqual(['createLogicalModel'])
     expect(config?.rowActions?.map((action) => action.key)).toEqual([
       'edit',
-      'publish',
-      'routes',
-      'skus',
       'archive',
     ])
     expect(config?.rowActions?.map((action) => action.intent)).toEqual([
       'editLogicalModel',
-      'publishLogicalRevision',
-      'manageLogicalRoutes',
-      'manageLogicalSkus',
       'archiveLogicalModel',
     ])
   })
@@ -420,6 +419,22 @@ describe('admin 配置对象注册表', () => {
     expect(config?.actions).toEqual([
       { key: 'save', labelKey: 'admin.common.save', variant: 'default' },
     ])
+  })
+
+  test('referral 佣金表列对齐行投影七字段（推广人 / 被推广人 / 订单积分 / 倍率 / 金额 / 充值金额 / 时间）', () => {
+    const config = configById('referral')
+    expect(config).toBeDefined()
+    expect(config?.port).toBe('listAffiliateCommissions')
+    expect(config?.columns?.map((column) => column.key)).toEqual([
+      'referrerName',
+      'referredName',
+      'orderCredits',
+      'rate',
+      'amount',
+      'rechargeCents',
+      'time',
+    ])
+    expect(config?.gap).toBeUndefined()
   })
 
   test('referral-settings 表单覆盖 affiliate.enabled / mode / rate_bps 三个策略键', () => {
@@ -470,6 +485,21 @@ describe('admin 配置对象注册表', () => {
     expect(config?.columns?.map((column) => column.labelKey)).toContain('admin.column.stage')
     expect(config?.columns?.map((column) => column.labelKey)).toContain('admin.column.durationMs')
     expect(config?.columns?.map((column) => column.labelKey)).toContain('admin.column.smtpHost')
+  })
+
+  test('credit-operations 订单表声明模型列（复用 admin.column.model 标题）', () => {
+    const config = configById('credit-operations')
+    expect(config?.port).toBe('listBillingOrders')
+    expect(config?.columns?.map((column) => column.key)).toEqual([
+      'order',
+      'user',
+      'kind',
+      'model',
+      'amount',
+      'status',
+      'time',
+    ])
+    expect(config?.columns?.find((column) => column.key === 'model')?.labelKey).toBe('admin.column.model')
   })
 
   test('C 组新增三个支付管理面配置对象：唯一路由 / 前缀 / 端口 / 动作', () => {
@@ -605,5 +635,67 @@ describe('admin 配置对象注册表', () => {
     expect(config?.gapLabelKey).toBeUndefined()
     expect(ADMIN_CONFIGS.filter((item) => item.route === '/admin/model-defaults')).toHaveLength(1)
     expect(ADMIN_CONFIGS.filter((item) => item.id === 'model-defaults')).toHaveLength(1)
+  })
+
+  test('redemption-codes 声明批次禁用行内动作；单码禁用由详情抽屉承载', () => {
+    const config = configById('redemption-codes')
+    expect(config?.rowActions).toEqual([
+      { key: 'disable', labelKey: 'admin.action.disable', variant: 'danger', intent: 'disableRedemptionBatch' },
+    ])
+  })
+
+  test('user-groups 列带出分组四事实（默认 / 覆盖规则 / 用户数 / 渠道），不再出现旧 currency 派生列', () => {
+    const config = configById('user-groups')
+    expect(config?.columns?.map((column) => column.key)).toEqual([
+      'name',
+      'rate',
+      'isDefault',
+      'overrideCount',
+      'userCount',
+      'channelIds',
+    ])
+    expect(config?.columns?.map((column) => column.key)).not.toContain('currency')
+  })
+
+  test('login-logs 声明 actorUserId / keyword / ip 三个文本筛选', () => {
+    const config = configById('login-logs')
+    expect(config?.filters?.map((filter) => filter.key)).toEqual(['actorUserId', 'keyword', 'ip'])
+  })
+
+  test('announcements / banner-announcements 贯通 keyword + status 筛选与默认分页；横幅列面补类型 / 链接 / 排序 / 起止窗口', () => {
+    const announcements = configById('announcements')
+    expect(announcements?.filters?.map((filter) => filter.key)).toEqual(['keyword', 'status'])
+    expect(announcements?.defaultPageSize).toBe(20)
+    expect(announcements?.columns?.map((column) => column.key)).toEqual(['title', 'status', 'time'])
+
+    const banner = configById('banner-announcements')
+    expect(banner?.filters?.map((filter) => filter.key)).toEqual(['keyword', 'status'])
+    expect(banner?.defaultPageSize).toBe(20)
+    expect(banner?.columns?.map((column) => column.key)).toEqual([
+      'noticeType',
+      'title',
+      'link',
+      'sortOrder',
+      'startsAt',
+      'endsAt',
+      'status',
+      'time',
+    ])
+    expect(banner?.columns?.find((column) => column.key === 'noticeType')?.toneKey).toBe('badge')
+  })
+
+  test('provider-catalog 配置对象：B 组 / 三步向导专用面板 / 唯一路由 / 安装后刷新渠道列表', () => {
+    const config = configById('provider-catalog')
+    expect(config).toBeDefined()
+    expect(config?.group).toBe('B')
+    expect(config?.route).toBe('/admin/provider-catalog')
+    expect(config?.titleKey).toBe('admin.config.provider-catalog.title')
+    expect(config?.descriptionKey).toBe('admin.config.provider-catalog.description')
+    expect(config?.kind).toBe('provider-catalog')
+    expect(config?.port).toBe('listChannels')
+    expect(config?.gap).toBeUndefined()
+    expect(config?.gapLabelKey).toBeUndefined()
+    expect(ADMIN_CONFIGS.filter((item) => item.route === '/admin/provider-catalog')).toHaveLength(1)
+    expect(ADMIN_CONFIGS.filter((item) => item.id === 'provider-catalog')).toHaveLength(1)
   })
 })

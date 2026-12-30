@@ -27,11 +27,11 @@ export interface PaymentOrderPorts {
   listPayments(query?: AdminPaymentOrderQuery): Promise<AdminListPage<AdminRow>>
   listPaymentReconciliations(query?: AdminPaymentReconciliationQuery): Promise<AdminListPage<AdminRow>>
   listPaymentReconciliationItems(runId: string, query?: AdminPaymentReconciliationItemQuery): Promise<AdminListPage<AdminRow>>
-  exportPaymentReconciliationCsv(day: string, signal?: AbortSignal): Promise<Blob>
   exportPaymentOrdersCsv(signal?: AbortSignal): Promise<Blob>
   exportPaymentRunsCsv(signal?: AbortSignal): Promise<Blob>
   exportPaymentItemsCsv(runId: string, signal?: AbortSignal): Promise<Blob>
-  runPaymentReconciliation(day: string, signal?: AbortSignal): Promise<AdminPaymentReconcileResult>
+  runPaymentReconciliation(day: string, provider?: string, signal?: AbortSignal): Promise<AdminPaymentReconcileResult>
   queryPaymentOrder(orderId: string, signal?: AbortSignal): Promise<AdminPaymentOrderResult>
   closePaymentOrder(orderId: string, signal?: AbortSignal): Promise<AdminPaymentOrderResult>
+  refundPaymentOrder(orderId: string, reason?: string, signal?: AbortSignal): Promise<AdminPaymentOrderResult>
 }

@@ -1,5 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { useT } from '@/i18n/react'
+import type { MessageKey } from '@/i18n/index'
 import { Button } from '@/shared/ui/button'
 import { Tag, type TagTone } from '@/shared/ui/tag'
 import { useCopyText } from '../hooks/use-copy-text'
@@ -7,19 +8,23 @@ import type { TaskFailure } from '../model/errors'
 import { formatCredits, formatLogTime, formatTaskTime, progressPercent, showsProgress } from '../model/format'
 import { TASK_LABEL_KEYS, TAB_LABEL_KEY } from '../model/labels'
 import type {
+  TaskAssetResolveMode,
   TaskAxisAvailability,
   TaskCancelResult,
+  TaskResolvedAssetURL,
   TaskRetryGateResult,
 } from '../model/ports'
 import {
   cancelGateAllowed,
   isRetryBlocked,
+  rescueGateAvailability,
   retryGateAvailability,
 } from '../model/status'
-import type { TaskItem, TaskLogEntry, TaskLogLevel } from '../model/types'
+import type { TaskItem, TaskLogEntry, TaskLogLevel, TaskRescueResult } from '../model/types'
 import { TaskActionFeedback } from './action-feedback'
 import { TaskErrorBanner } from './error-banner'
 import { KindIcon } from './kind-icon'
+import { TaskMediaResource } from './media-resource'
 import { ProgressBar } from './progress-bar'
 import { TaskStatusBadge } from './task-status-badge'
 
@@ -29,11 +34,28 @@ const LOG_TONE: Record<TaskLogLevel, TagTone> = {
   error: 'danger',
 }
 
+/** 重存后端错误 code → 友好文案键；未命中回落通用分类文案。 */
+const RESCUE_ERROR_KEY: Readonly<Record<string, MessageKey>> = {
+  'task.insufficient_credits': 'tasks.error.insufficient_credits',
+  'task.media_recovery_refunded': 'tasks.error.recovery_refunded',
+  'task.recovery_state_conflict': 'tasks.error.recovery_conflict',
+  'task.recovery_idempotency_conflict': 'tasks.error.recovery_conflict',
+  'task.recovery_unavailable': 'tasks.error.recovery_unavailable',
+}
+
+function rescueErrorKey(code: string): MessageKey | null {
+  return RESCUE_ERROR_KEY[code] ?? null
+}
+
 export interface TaskDetailModalProps {
   task: TaskItem | null
   logs: TaskLogEntry[]
   /** 日志读轴是否有后端端点（false → 显示缺口说明，不伪造日志）。 */
   logsAvailable: boolean
+  /** 日志是否还有下一页；true → 展示“加载更多”追加按钮。 */
+  logsHasNext: boolean
+  logsLoadingMore: boolean
+  onLoadMoreLogs: () => void
   loading: boolean
   availability: TaskAxisAvailability
   busy: boolean
@@ -44,8 +66,15 @@ export interface TaskDetailModalProps {
   /** 重试授权门禁结果（不是重跑成功）。 */
   lastRetry: TaskRetryGateResult | null
   lastCancel: TaskCancelResult | null
+  /** 主人端重存回执（recovered / replayed + 产物资源）；null = 尚未执行。 */
+  lastRescue: TaskRescueResult | null
   /** 最近一次只读上游事实查询结果；null = 尚未查询。 */
   lastProviderQuery: Record<string, string> | null
+  /** 按资源 ID 签出产物读地址（预览 / 播放 / 下载）；未注入时诚实拒绝。 */
+  resolveResource: (
+    resourceId: string,
+    mode: TaskAssetResolveMode,
+  ) => Promise<TaskResolvedAssetURL>
   onClose: () => void
   onRetry: (taskId: string) => void
   onCancel: (taskId: string) => void
@@ -100,6 +129,9 @@ export function TaskDetailModal(props: TaskDetailModalProps) {
     task,
     logs,
     logsAvailable,
+    logsHasNext,
+    logsLoadingMore,
+    onLoadMoreLogs,
     loading,
     availability,
     busy,
@@ -107,7 +139,9 @@ export function TaskDetailModal(props: TaskDetailModalProps) {
     lastError,
     lastRetry,
     lastCancel,
+    lastRescue,
     lastProviderQuery,
+    resolveResource,
     onClose,
     onRetry,
     onCancel,
@@ -138,9 +172,19 @@ export function TaskDetailModal(props: TaskDetailModalProps) {
         ? t('tasks.action.cancelHint')
         : t('tasks.action.cancelBlocked')
 
+  const rescueGate = rescueGateAvailability(task)
+  const rescueDisabled = !availability.recoverMedia || busy || loading || !rescueGate.allowed
+  const rescueTitle = !availability.recoverMedia
+    ? t('tasks.detail.gapAction')
+    : rescueGate.allowed
+      ? t('tasks.action.recoverMediaHint')
+      : t('tasks.action.recoverMediaBlocked')
+
   const progress = progressPercent(task)
   const creditsText = task.credits !== null ? formatCredits(task.credits) : ''
-  const hasFeedback = error !== null || lastError !== null || lastRetry !== null || lastCancel !== null
+  const rescueFallbackKey = lastError !== null ? rescueErrorKey(lastError.code) : null
+  const hasFeedback =
+    error !== null || lastError !== null || lastRetry !== null || lastCancel !== null || lastRescue !== null
 
   return (
     <Dialog.Root open onOpenChange={(next) => (next ? undefined : onClose())}>
@@ -179,6 +223,16 @@ export function TaskDetailModal(props: TaskDetailModalProps) {
                 lastRetry={lastRetry}
                 lastCancel={lastCancel}
               />
+              {lastRescue !== null ? (
+                <p className="text-caption text-fg">
+                  {lastRescue.status === 'replayed'
+                    ? t('tasks.action.rescueReplayed')
+                    : t('tasks.action.rescueRecovered')}
+                </p>
+              ) : null}
+              {rescueFallbackKey !== null ? (
+                <p className="text-caption text-danger">{t(rescueFallbackKey)}</p>
+              ) : null}
               {error !== null ? <TaskErrorBanner failure={error} /> : null}
             </div>
           ) : null}
@@ -188,7 +242,11 @@ export function TaskDetailModal(props: TaskDetailModalProps) {
             logs={logs}
             loading={loading}
             logsAvailable={logsAvailable}
+            logsHasNext={logsHasNext}
+            logsLoadingMore={logsLoadingMore}
+            onLoadMoreLogs={onLoadMoreLogs}
             providerFacts={lastProviderQuery}
+            resolveResource={resolveResource}
           />
 
           <footer className="flex flex-wrap items-center justify-end gap-2 px-4 pb-3">
@@ -225,8 +283,8 @@ export function TaskDetailModal(props: TaskDetailModalProps) {
             <Button
               variant="outline"
               size="sm"
-              disabled={!availability.recoverMedia || busy || loading}
-              title={t('tasks.detail.gapAction')}
+              disabled={rescueDisabled}
+              title={rescueTitle}
               onClick={() => onRecoverMedia(task.id)}
             >
               {t('tasks.detail.recoverMedia')}
@@ -277,12 +335,23 @@ function DetailBody({
   loading,
   logsAvailable,
   providerFacts,
+  logsHasNext,
+  logsLoadingMore,
+  onLoadMoreLogs,
+  resolveResource,
 }: {
   task: TaskItem
   logs: TaskLogEntry[]
   loading: boolean
   logsAvailable: boolean
   providerFacts: Record<string, string> | null
+  logsHasNext: boolean
+  logsLoadingMore: boolean
+  onLoadMoreLogs: () => void
+  resolveResource: (
+    resourceId: string,
+    mode: TaskAssetResolveMode,
+  ) => Promise<TaskResolvedAssetURL>
 }) {
   const t = useT()
   if (loading) {
@@ -322,11 +391,12 @@ function DetailBody({
                   className="flex min-w-0 items-center gap-2 rounded-md bg-sunken p-2"
                 >
                   <KindIcon kind={media.kind} className="size-5 shrink-0 text-muted" />
-                  <div className="min-w-0">
+                  <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <p className="truncate text-caption text-fg">{media.label}</p>
                     <p className="truncate text-caption text-muted">
                       {[media.mediaId, media.role ?? ''].filter((part) => part !== '').join(' · ')}
                     </p>
+                    <TaskMediaResource media={media} resolve={resolveResource} />
                   </div>
                 </li>
               ))}
@@ -343,15 +413,27 @@ function DetailBody({
               {t(logsAvailable ? 'tasks.detail.noLogs' : 'tasks.detail.logsUnavailable')}
             </p>
           ) : (
-            <ul className="flex flex-col gap-1 rounded-md bg-sunken p-3">
-              {logs.map((log, index) => (
-                <li key={index} className="flex items-center gap-2 text-caption">
-                  <span className="shrink-0 font-mono text-muted">{formatLogTime(log.at)}</span>
-                  <Tag tone={LOG_TONE[log.level]}>{log.level}</Tag>
-                  <span className="min-w-0 flex-1 truncate text-fg">{log.message}</span>
-                </li>
-              ))}
-            </ul>
+            <div className="flex flex-col gap-2">
+              <ul className="flex flex-col gap-1 rounded-md bg-sunken p-3">
+                {logs.map((log, index) => (
+                  <li key={index} className="flex items-center gap-2 text-caption">
+                    <span className="shrink-0 font-mono text-muted">{formatLogTime(log.at)}</span>
+                    <Tag tone={LOG_TONE[log.level]}>{log.level}</Tag>
+                    <span className="min-w-0 flex-1 truncate text-fg">{log.message}</span>
+                  </li>
+                ))}
+              </ul>
+              {logsHasNext ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={loading || logsLoadingMore}
+                  onClick={onLoadMoreLogs}
+                >
+                  {logsLoadingMore ? t('tasks.common.loading') : t('tasks.detail.loadMoreLogs')}
+                </Button>
+              ) : null}
+            </div>
           )}
         </section>
       </section>

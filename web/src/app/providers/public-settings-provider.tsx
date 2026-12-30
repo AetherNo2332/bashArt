@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { createContext, useContext, useEffect, useMemo, type ReactNode } from 'react'
-import type { FeaturesProjection, PublicAppearance, PublicFeatures } from '@/capabilities/policysettings'
+import { EMPTY_APPEARANCE_UPDATES, type FeaturesProjection, type PublicAppearance, type PublicFeatures } from '@/capabilities/policysettings'
 
 /**
  * 公开策略快照的单一读取口径：站点外观 + 特性开关投影（`/public/appearance`、`/features`）。
@@ -37,6 +37,7 @@ const EMPTY_APPEARANCE: PublicAppearance = {
   icpEnabled: false,
   icpNumber: '',
   purchaseLink: '',
+  updates: { ...EMPTY_APPEARANCE_UPDATES, releases: [] },
 }
 
 function disabledFlags(): PublicFeatures {

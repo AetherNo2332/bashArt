@@ -26,7 +26,7 @@ type Store interface {
 	// revision is ErrRevisionConflict.
 	Set(ctx context.Context, actorID, key string, rawJSON json.RawMessage, expectedRevision int64) (Setting, error)
 	// Snapshot reads several keys in one round trip.
-	Snapshot(ctx context.Context, keys []string) (Snapshot, error)
+	Snapshot(ctx context.Context, keys []string) (PolicysettingsSnapshot, error)
 }
 
 // Setting is one system_settings row with its JSON left undecoded. Decoding is
@@ -42,11 +42,11 @@ type Setting struct {
 	Revision int64 `json:"revision"`
 }
 
-// Snapshot is the frozen multi-key read. Values holds the raw JSON of every
-// requested key that actually has a row; a requested key missing from Values is
-// a configuration hole, and the typed readers fail closed on it instead of
-// handing back a zero value (false / 0 / nil).
-type Snapshot struct {
+// PolicysettingsSnapshot is the frozen multi-key read. Values holds the raw JSON
+// of every requested key that actually has a row; a requested key missing from
+// Values is a configuration hole, and the typed readers fail closed on it instead
+// of handing back a zero value (false / 0 / nil).
+type PolicysettingsSnapshot struct {
 	Values map[string]json.RawMessage `json:"values"`
 }
 
@@ -59,6 +59,7 @@ const MaxSnapshotKeys = 64
 // The built-in catalogue belongs to the capability; any other key, including a
 // product switch owned by a slice, is passed through Deps.Keys at construction
 // time. There is no runtime registration.
+// seam: policysettings / 装配期键目录声明（含 Validator 函数字段），不出 wire
 type KeySpec struct {
 	// Key is the exact setting key. When Prefix is true it is the namespace
 	// prefix (for example "storage.setting.").
@@ -112,23 +113,6 @@ const (
 	KeyDrawingEngine = "drawing_engine"
 	// KeyResponseInterception holds the response-text replacement rules.
 	KeyResponseInterception = "response_interception"
-	// KeyRequireEmailOnRegister gates whether self-registration requires an email
-	// address on the account.
-	KeyRequireEmailOnRegister = "require_email_on_register"
-	// KeyVerificationCodeEnabled is the single authority for whether the
-	// verification-code system is used on registration: false (the default)
-	// means no verification code is required or issued for registration; true
-	// requires a verify_email code. It projects to
-	// RegistrationPolicy.RequireVerification.
-	KeyVerificationCodeEnabled = "verification_code_enabled"
-	// KeyLoginMode selects how the login entry opens: "modal" or "page".
-	KeyLoginMode = "login_mode"
-	// KeyAgreementTitle is the registration agreement title.
-	KeyAgreementTitle = "agreement_title"
-	// KeyAgreementContent is the registration agreement body.
-	KeyAgreementContent = "agreement_content"
-	// KeyLinuxDOEnabled gates the Linux.do federated login choice.
-	KeyLinuxDOEnabled = "linuxdo_enabled"
 	// KeyLinuxDOConfig holds the Linux.do connection and field-mapping config as one
 	// JSON row. The client secret is stored here but never returned by the public
 	// snapshot or the admin HTTP read: the admin read projects only
@@ -141,27 +125,10 @@ const (
 	KeySiteAppearance = "site_appearance"
 )
 
-// LoginMode constants accepted by the KeyLoginMode key.
-const (
-	LoginModeModal = "modal"
-	LoginModePage  = "page"
-)
-
-// RegistrationPolicy is the fail-closed projection of the access registration
-// facts owned by this capability. Every field is a policy fact read from the
-// KV; an unset or malformed row fails closed instead of projecting a zero value.
-type RegistrationPolicy struct {
-	RequireEmail        bool
-	RequireVerification bool
-	LoginMode           string
-	AgreementTitle      string
-	AgreementContent    string
-	LinuxDOEnabled      bool
-}
-
 // LinuxDOConfig is the administrator-safe projection of the Linux.do connection.
 // ClientSecret never leaves this capability: the snapshot reports only whether a
 // secret is configured.
+// seam: policysettings / 管理员安全投影，管理面 wire 走独立视图族
 type LinuxDOConfig struct {
 	ClientAuthMethod string
 	ClientID         string
@@ -192,6 +159,7 @@ type LinuxDOConnection struct {
 // Platform storage drivers accepted by the storage.system configuration. The
 // local driver serves the local volume; the other five map to the object-storage
 // providers wired in the infrastructure layer.
+// tsdeclgen:vocab: platformStorageDrivers
 const (
 	DriverLocal      = "local"
 	DriverAliyun     = "aliyun"
@@ -202,27 +170,20 @@ const (
 )
 
 // CDN authentication modes accepted on a platform storage configuration.
+// tsdeclgen:vocab: cdnAuthModes
 const (
 	CDNAuthPublic = "public"
 	CDNAuthQiniu  = "qiniu"
 )
 
 // S3-compatible presets accepted on the s3 driver.
+// tsdeclgen:vocab: s3Presets
 const (
 	PresetAWS    = "aws"
 	PresetR2     = "r2"
 	PresetB2     = "b2"
 	PresetRustFS = "rustfs"
 	PresetCustom = "custom"
-)
-
-// Storage probe verdict reasons carried by the admin self-check response. The
-// tokens mirror the assets capability's self-check vocabulary so the admin
-// surface and the runtime probe report the same stable wire values.
-const (
-	StorageProbeOK               = "ok"
-	StorageProbeReadBackMismatch = "read_back_mismatch"
-	StorageProbeSkipped          = "skipped"
 )
 
 // ProviderCredentials is one archived provider's sealed credentials. AccessKeyID
@@ -310,6 +271,7 @@ type MaskedPlatformStorageConfig struct {
 // PlatformStorageRuntime is the composition-root view: the decrypted active
 // credentials, handed only to wiring. It never travels through generic JSON on
 // the admin read axis; the plaintext fields carry json:"-".
+// seam: policysettings / 装配期探针运行时接线视图（含明文凭证），不出 wire
 type PlatformStorageRuntime struct {
 	PlatformStorageConfig
 	AccessKeySecretPlain string `json:"-"`
@@ -321,20 +283,55 @@ type PlatformStorageRuntime struct {
 // media references, SEO, footer and ICP. Administrative-only secrets and
 // internal toggles are never projected onto this DTO.
 type PublicAppearance struct {
-	BrandName        string `json:"brand_name,omitempty"`
-	LoginTitle       string `json:"login_title,omitempty"`
-	LoginDescription string `json:"login_description,omitempty"`
-	LogoLight        string `json:"logo_light,omitempty"`
-	LogoDark         string `json:"logo_dark,omitempty"`
-	LoginVideo       string `json:"login_video,omitempty"`
-	LoginPoster      string `json:"login_poster,omitempty"`
-	LoginAutoplay    bool   `json:"login_autoplay"`
-	SeoTitle         string `json:"seo_title,omitempty"`
-	SeoDescription   string `json:"seo_description,omitempty"`
-	SeoKeywords      string `json:"seo_keywords,omitempty"`
-	FooterCopyright  string `json:"footer_copyright,omitempty"`
-	IcpEnabled       bool   `json:"icp_enabled"`
-	IcpNumber        string `json:"icp_number,omitempty"`
-	PurchaseLink     string `json:"purchase_link,omitempty"`
+	BrandName        string                       `json:"brand_name,omitempty"`
+	LoginTitle       string                       `json:"login_title,omitempty"`
+	LoginDescription string                       `json:"login_description,omitempty"`
+	LogoLight        string                       `json:"logo_light,omitempty"`
+	LogoDark         string                       `json:"logo_dark,omitempty"`
+	LoginVideo       string                       `json:"login_video,omitempty"`
+	LoginPoster      string                       `json:"login_poster,omitempty"`
+	LoginAutoplay    bool                         `json:"login_autoplay"`
+	SeoTitle         string                       `json:"seo_title,omitempty"`
+	SeoDescription   string                       `json:"seo_description,omitempty"`
+	SeoKeywords      string                       `json:"seo_keywords,omitempty"`
+	FooterCopyright  string                       `json:"footer_copyright,omitempty"`
+	IcpEnabled       bool                         `json:"icp_enabled"`
+	IcpNumber        string                       `json:"icp_number,omitempty"`
+	PurchaseLink     string                       `json:"purchase_link,omitempty"`
+	Updates          AppearanceUpdateAnnouncement `json:"updates,omitempty"`
 }
 
+// AppearanceUpdateAnnouncement is the versioned release-notes package an admin
+// edits under the site appearance axis. It carries no read-mark, severity or
+// pin state: the announcements capability owns the system-notification read
+// lifecycle, and this structure never joins that axis.
+type AppearanceUpdateAnnouncement struct {
+	Enabled        bool                      `json:"enabled"`
+	CurrentVersion string                    `json:"current_version,omitempty"`
+	Releases       []AppearanceUpdateRelease `json:"releases,omitempty"`
+}
+
+// AppearanceUpdateRelease is one versioned entry in the release-notes package.
+// The slice order is the display order; there is no separate sort key.
+type AppearanceUpdateRelease struct {
+	ID      string                  `json:"id,omitempty"`
+	Version string                  `json:"version,omitempty"`
+	Title   string                  `json:"title,omitempty"`
+	Date    string                  `json:"date,omitempty"`
+	Blocks  []AppearanceUpdateBlock `json:"blocks,omitempty"`
+}
+
+// AppearanceUpdateBlock is one text, image or video block of a release note.
+// Image and video blocks reference a media URL; text blocks carry the body
+// copy. The asset reference lifecycle belongs to the assets capability; this
+// DTO keeps the appearance URL-string model used by the other media fields.
+// The closed block type and layout vocabularies are enforced by the validator
+// and are not re-exported as api/ constants.
+type AppearanceUpdateBlock struct {
+	ID       string `json:"id,omitempty"`
+	Type     string `json:"type,omitempty"`
+	Text     string `json:"text,omitempty"`
+	MediaURL string `json:"media_url,omitempty"`
+	Caption  string `json:"caption,omitempty"`
+	Layout   string `json:"layout,omitempty"`
+}

@@ -122,11 +122,22 @@ func g4File(p *Project, sf *SourceFile) []Finding {
 		}
 	})
 	forEachCall(sf, func(call *ast.CallExpr, importPath, name string, _ bool) {
-		if importPath == "context" && name == "WithValue" {
+		if importPath == "context" && name == "WithValue" && !inRequestMetaCarrier(sf.Rel) {
 			out = append(out, Finding{Rule: ruleNoGlobalState, Path: sf.Rel, Line: lineOf(sf, call), Detail: detailCtxDep})
 		}
 	})
 	return out
+}
+
+// inRequestMetaCarrier reports whether rel lives in foundation/requestmeta, the
+// sole neutral carrier allowed to bind per-request observation metadata
+// (request id / trace id) into context. This is not dependency transport: the
+// stored values are observation facts read back by audit/observation write lines
+// through From(ctx); services and ports still arrive via New(Deps). Any other
+// package using context.WithValue still fails the G4 dependency-transport gate.
+func inRequestMetaCarrier(rel string) bool {
+	segs := strings.Split(rel, "/")
+	return len(segs) >= 2 && segs[0] == "foundation" && segs[1] == "requestmeta"
 }
 
 // funcFieldWeight counts 1 for a direct func type and for a field whose named

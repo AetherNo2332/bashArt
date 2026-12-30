@@ -23,6 +23,16 @@ export type FeatureKey =
   | 'agent'
   | 'auth'
 
+/**
+ * 路由表 `handle` 的唯一类型声明：`feature` 归域预热，`requirePageLogin` 显式声明
+ * 「未登录必须跳独立 /login 页并回跳本路径」，由 `RequireAuth` 从 `useMatches()` 派生。
+ * 不另建受保护路径清单，避免与 `GUEST_WORKSPACE_PATHS` 形成第二真源。
+ */
+export interface RouteHandle {
+  feature: FeatureKey
+  requirePageLogin?: boolean
+}
+
 const EXACT: Readonly<Record<string, FeatureKey>> = {
   '/': 'creation',
   '/create': 'creation',

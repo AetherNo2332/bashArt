@@ -29,7 +29,7 @@ func ValidatePrincipal(p api.Principal) error {
 // ValidateGrant requires the authorizer to supply a live control grant that is
 // bound to a concrete subject and carries at least one capability. The task
 // scheme persists Subject and Capabilities verbatim, so neither is defaulted.
-func ValidateGrant(g api.Grant, now time.Time) error {
+func ValidateGrant(g api.TaskControlGrant, now time.Time) error {
 	if strings.TrimSpace(g.ID) == "" {
 		return fmt.Errorf("%w: control grant id is required", api.ErrDenied)
 	}
@@ -38,7 +38,7 @@ func ValidateGrant(g api.Grant, now time.Time) error {
 	}
 	capabilities := 0
 	for _, capability := range g.Capabilities {
-		if strings.TrimSpace(capability) != "" {
+		if strings.TrimSpace(string(capability)) != "" {
 			capabilities++
 		}
 	}
@@ -196,17 +196,17 @@ func ProtectText(value string) string {
 
 // ProtectJSON redacts sensitive map keys recursively and scrubs credentials in
 // surviving string values. Invalid JSON falls back to text scrubbing.
-func ProtectJSON(raw string) string {
+func ProtectJSON(raw json.RawMessage) json.RawMessage {
 	var decoded any
-	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
-		return ProtectText(raw)
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return json.RawMessage(ProtectText(string(raw)))
 	}
 	decoded = redactValue(decoded)
 	encoded, err := json.Marshal(decoded)
 	if err != nil {
-		return ProtectText(raw)
+		return json.RawMessage(ProtectText(string(raw)))
 	}
-	return string(encoded)
+	return json.RawMessage(encoded)
 }
 
 func redactValue(value any) any {

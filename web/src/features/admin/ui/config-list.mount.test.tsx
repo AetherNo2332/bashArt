@@ -4,7 +4,11 @@ import type { ReactElement } from 'react'
 import type { FakeDevicePorts } from '@/foundation/device'
 import type { AdminPorts } from '../model/ports'
 import type { AdminConfigData } from '../hooks/use-admin-data'
-import type { AdminConfig } from '../model/types'
+import type {
+  AdminConfig,
+  AdminPaymentOrderView,
+  AdminPaymentReconciliationItemQuery,
+} from '../model/types'
 
 /**
  * 声明驱动列表挂载回归：动作按 `intent` 绑定（缺 intent 禁用）、导出对话框与日期校验、
@@ -18,6 +22,10 @@ scope.document = win.document
 scope.navigator = win.navigator
 scope.HTMLElement = win.HTMLElement
 scope.HTMLInputElement = win.HTMLInputElement
+scope.HTMLFormElement = win.HTMLFormElement
+scope.HTMLButtonElement = win.HTMLButtonElement
+scope.DocumentFragment = win.DocumentFragment
+scope.SVGElement = win.SVGElement
 scope.Element = win.Element
 scope.Node = win.Node
 scope.Event = win.Event
@@ -25,6 +33,8 @@ scope.MouseEvent = win.MouseEvent
 scope.KeyboardEvent = win.KeyboardEvent
 scope.CustomEvent = win.CustomEvent
 scope.NodeFilter = win.NodeFilter
+// Radix 内部经 EventTarget.prototype 取原生监听；对齐到 happy-dom，避免 Select 弹层 aria-hidden 报错。
+scope.EventTarget = win.EventTarget
 scope.getComputedStyle = win.getComputedStyle.bind(win)
 scope.requestAnimationFrame = (callback: (time: number) => void) =>
   setTimeout(() => callback(Date.now()), 0)
@@ -144,6 +154,42 @@ const PENDING_ORDER_ROW = {
   time: '2026-12-18T00:00:00Z',
 }
 
+const PAID_ORDER_ROW = {
+  order: 'order-2',
+  user: 'u1',
+  amount: '1000 CNY',
+  status: 'paid',
+  time: '2026-12-18T00:00:00Z',
+  refundedAt: '',
+  refundedBy: '',
+  refundReason: '',
+}
+
+const PAID_ORDER_VIEW: AdminPaymentOrderView = {
+  id: 'order-2',
+  userId: 'u1',
+  productId: 'credits-100',
+  productName: '积分包',
+  provider: 'testpay',
+  providerOrderId: 'po-1',
+  tradeNo: 'trade-1',
+  amountCents: 1000,
+  paidCents: 1000,
+  currency: 'CNY',
+  status: 'refunded',
+  creditedMicrocredits: 100000000,
+  stockReserved: false,
+  idempotencyKey: 'idem-1',
+  payUrl: '',
+  createdAt: '2026-12-18T00:00:00Z',
+  updatedAt: '2026-12-18T00:01:00Z',
+  paidAt: '2026-12-18T00:01:00Z',
+  creditedAt: '2026-12-18T00:02:00Z',
+  refundedAt: '2026-12-18T00:05:00Z',
+  refundedBy: 'admin-1',
+  refundReason: '重复支付',
+}
+
 describe('ConfigList 声明驱动动作', () => {
   test('未声明 intent 的存量动作保持禁用，点击不打开对话框', async () => {
     const zh = await loadMessages()
@@ -154,115 +200,6 @@ describe('ConfigList 声明驱动动作', () => {
       expect(button?.disabled).toBe(true)
       await view.click(button)
       expect(view.dialog()).toBeNull()
-    } finally {
-      await view.cleanup()
-    }
-  })
-
-  test('payments：有 intent 的动作打开日期对话框，校验非法日期并提示', async () => {
-    const zh = await loadMessages()
-    const calls: string[] = []
-    const view = await mount(configById('payments')!, {
-      exportPaymentReconciliationCsv: async (day) => {
-        calls.push(day)
-        return new Blob(['day,order\n'])
-      },
-    })
-    try {
-      const trigger = view.buttonByText(zh['admin.action.exportReconciliation'])
-      expect(trigger).toBeDefined()
-      expect(trigger?.disabled).toBe(false)
-      await view.click(trigger)
-
-      const dialog = view.dialog()
-      expect(dialog).not.toBeNull()
-      const input = dialog!.querySelector('input') as HTMLInputElement
-      expect(input.value).toBe('2026-12-17')
-
-      const confirm = Array.from(dialog!.querySelectorAll('button')).pop() as HTMLButtonElement
-
-      await view.setInputValue(input, '')
-      await view.click(confirm)
-      expect(dialog!.textContent).toContain(zh['admin.exportReconciliation.error.empty'])
-      expect(calls).toEqual([])
-
-      await view.setInputValue(input, '2026-13-40')
-      await view.click(confirm)
-      expect(dialog!.textContent).toContain(zh['admin.exportReconciliation.error.invalid'])
-      expect(calls).toEqual([])
-    } finally {
-      await view.cleanup()
-    }
-  })
-
-  test('payments：确认合法日期调用端口、经设备端口下载并展示成功 Notice', async () => {
-    const zh = await loadMessages()
-    const calls: Array<{ day: string; hasSignal: boolean }> = []
-    const view = await mount(configById('payments')!, {
-      exportPaymentReconciliationCsv: async (day, signal) => {
-        calls.push({ day, hasSignal: signal !== undefined })
-        return new Blob(['day,order\n2026-12-16,o1\n'], { type: 'text/csv' })
-      },
-    })
-    try {
-      await view.click(view.buttonByText(zh['admin.action.exportReconciliation']))
-      const dialog = view.dialog()!
-      const input = dialog.querySelector('input') as HTMLInputElement
-      await view.setInputValue(input, '2026-12-16')
-      const confirm = Array.from(dialog.querySelectorAll('button')).pop() as HTMLButtonElement
-      await view.click(confirm)
-      await _act(async () => undefined)
-
-      expect(calls).toEqual([{ day: '2026-12-16', hasSignal: true }])
-      expect(view.dialog()).toBeNull()
-      expect(view.device.downloads).toEqual([
-        { url: 'blob:fake-device/1', filename: 'reconciliation-2026-12-16.csv' },
-      ])
-      expect(view.device.activeObjectUrls.size).toBe(0)
-      expect(win.document.body.textContent).toContain(zh['admin.exportReconciliation.notice.done'])
-    } finally {
-      await view.cleanup()
-    }
-  })
-
-  test('payments：端口返回 null 时展示 Notice 且不落假文件', async () => {
-    const zh = await loadMessages()
-    const view = await mount(configById('payments')!, {
-      exportPaymentReconciliationCsv: async () => null as unknown as Blob,
-    })
-    try {
-      await view.click(view.buttonByText(zh['admin.action.exportReconciliation']))
-      const dialog = view.dialog()!
-      const confirm = Array.from(dialog.querySelectorAll('button')).pop() as HTMLButtonElement
-      await view.click(confirm)
-      await _act(async () => undefined)
-
-      expect(view.dialog()).toBeNull()
-      expect(view.device.downloads).toEqual([])
-      expect(win.document.body.textContent).toContain(
-        zh['admin.exportReconciliation.notice.unavailable'],
-      )
-    } finally {
-      await view.cleanup()
-    }
-  })
-
-  test('payments：导出抛 forbidden 时展示真实分类明细，不落假文件', async () => {
-    const zh = await loadMessages()
-    const view = await mount(configById('payments')!, {
-      exportPaymentReconciliationCsv: async () => {
-        throw { kind: 'forbidden', status: 403, code: 'payment.forbidden', message: 'denied' }
-      },
-    })
-    try {
-      await view.click(view.buttonByText(zh['admin.action.exportReconciliation']))
-      const confirm = Array.from(view.dialog()!.querySelectorAll('button')).pop() as HTMLButtonElement
-      await view.click(confirm)
-      await _act(async () => undefined)
-      expect(view.dialog()).toBeNull()
-      expect(view.device.downloads).toEqual([])
-      expect(win.document.body.textContent).toContain(zh['admin.exportReconciliation.notice.failed'])
-      expect(win.document.body.textContent).toContain('forbidden: denied')
     } finally {
       await view.cleanup()
     }
@@ -313,6 +250,73 @@ describe('ConfigList 声明驱动动作', () => {
     }
   })
 
+  test('payment-reconciliations：明细抽屉结果筛选下拉按值透传查询，切换筛选触发重读', async () => {
+    const zh = await loadMessages()
+    const itemCalls: Array<[string, AdminPaymentReconciliationItemQuery | undefined]> = []
+    const view = await mount(
+      configById('payment-reconciliations')!,
+      {
+        listPaymentReconciliationItems: async (runId, query) => {
+          itemCalls.push([runId, query])
+          return {
+            rows: [
+              {
+                order: 'o1',
+                kind: 'amount_mismatch',
+                reference: 'it-1',
+                time: '2026-12-18T01:00:00Z',
+                memo: '金额不一致',
+              },
+            ],
+            total: 1,
+            page: 1,
+          }
+        },
+      },
+      {
+        data: {
+          status: 'ready',
+          rows: [
+            { id: 'run-1', day: '2026-12-17', checked: 12, mismatched: 1, status: 'done', time: '2026-12-18T01:00:00Z' },
+          ],
+          record: null,
+          overview: null,
+          page: 1,
+          total: 1,
+        },
+      },
+    )
+    try {
+      const openDrawer = view.buttonByText(zh['admin.detail.view'])
+      expect(openDrawer).toBeDefined()
+      await view.click(openDrawer!)
+      await _act(async () => undefined)
+      // 首次加载不带结果筛选（undefined 不下发 result）。
+      expect(itemCalls).toEqual([['run-1', undefined]])
+
+      const trigger = win.document.querySelector(
+        `button[aria-label="${zh['admin.reconciliation.result.filterLabel']}"]`,
+      ) as HTMLButtonElement | null
+      expect(trigger).not.toBeNull()
+      await view.click(trigger!)
+      await _act(async () => undefined)
+
+      const option = Array.from(win.document.querySelectorAll('[role="option"]')).find(
+        (el) => el.textContent?.trim() === zh['admin.reconciliation.result.amountMismatch'],
+      ) as HTMLElement | undefined
+      expect(option).toBeDefined()
+      await view.click(option!)
+      await _act(async () => undefined)
+
+      expect(itemCalls).toEqual([
+        ['run-1', undefined],
+        ['run-1', { result: 'amount_mismatch' }],
+      ])
+    } finally {
+      await view.cleanup()
+    }
+  })
+
   test('payments：查单行内动作二次确认后调用真实端口并展示订单状态', async () => {
     const zh = await loadMessages()
     const calls: string[] = []
@@ -327,6 +331,7 @@ describe('ConfigList 声明驱动动作', () => {
               id: orderId,
               userId: 'u1',
               productId: 'credits-100',
+              productName: '积分包',
               provider: 'testpay',
               providerOrderId: 'po-1',
               tradeNo: 'trade-1',
@@ -342,6 +347,9 @@ describe('ConfigList 声明驱动动作', () => {
               updatedAt: '2026-12-18T00:01:00Z',
               paidAt: '2026-12-18T00:01:00Z',
               creditedAt: '2026-12-18T00:02:00Z',
+              refundedAt: '',
+              refundedBy: '',
+              refundReason: '',
             },
           }
         },
@@ -399,6 +407,7 @@ describe('ConfigList 声明驱动动作', () => {
               id: orderId,
               userId: 'u1',
               productId: 'credits-100',
+              productName: '积分包',
               provider: 'testpay',
               providerOrderId: 'po-1',
               tradeNo: '',
@@ -414,6 +423,9 @@ describe('ConfigList 声明驱动动作', () => {
               updatedAt: '2026-12-18T00:01:00Z',
               paidAt: '',
               creditedAt: '',
+              refundedAt: '',
+              refundedBy: '',
+              refundReason: '',
             },
           }
         },
@@ -500,6 +512,98 @@ describe('ConfigList 声明驱动动作', () => {
     }
   })
 
+  test('payments：退款动作仅对可退款状态展示；退款弹窗带可选备注输入并提交', async () => {
+    const zh = await loadMessages()
+
+    // 非可退款状态（pending）不展示退款按钮。
+    const pendingView = await mount(
+      configById('payments')!,
+      {},
+      { data: { status: 'ready', rows: [PENDING_ORDER_ROW], record: null, overview: null, page: 1, total: 1 } },
+    )
+    expect(pendingView.buttonByText(zh['admin.action.refund'])).toBeUndefined()
+    await pendingView.cleanup()
+
+    const calls: Array<[string, string | undefined]> = []
+    const paidView = await mount(
+      configById('payments')!,
+      {
+        refundPaymentOrder: async (orderId, reason) => {
+          calls.push([orderId, reason])
+          return { ok: true, order: PAID_ORDER_VIEW }
+        },
+      },
+      { data: { status: 'ready', rows: [PAID_ORDER_ROW], record: null, overview: null, page: 1, total: 1 } },
+    )
+    try {
+      const refundBtn = paidView.buttonByText(zh['admin.action.refund'])
+      expect(refundBtn).toBeDefined()
+      expect(refundBtn?.disabled).toBe(false)
+      await paidView.click(refundBtn)
+
+      const dialog = paidView.dialog()
+      expect(dialog).not.toBeNull()
+      expect(dialog!.textContent).toContain(zh['admin.payment.refund.confirmTitle'])
+      const reasonInput = dialog!.querySelector('#admin-payment-refund-reason') as HTMLInputElement
+      expect(reasonInput).not.toBeNull()
+      await paidView.setInputValue(reasonInput, '重复支付')
+
+      const confirm = Array.from(dialog!.querySelectorAll('button')).pop() as HTMLButtonElement
+      await paidView.click(confirm)
+      await _act(async () => undefined)
+
+      expect(calls).toEqual([['order-2', '重复支付']])
+      expect(paidView.dialog()).toBeNull()
+    } finally {
+      await paidView.cleanup()
+    }
+  })
+
+  test('redemption-codes：批次禁用二次确认后携带备注调用禁用端口并落成功 Notice', async () => {
+    const zh = await loadMessages()
+    const calls: Array<[string, string | undefined]> = []
+    const view = await mount(
+      configById('redemption-codes')!,
+      {
+        disableRedemptionBatch: async (batchId, note) => {
+          calls.push([batchId, note])
+          return { ok: true, key: 'batch-1', revision: null }
+        },
+      },
+      {
+        data: {
+          status: 'ready',
+          rows: [{ code: 'batch-1', status: 'active', amount: '1000', expiresAt: '' }],
+          record: null,
+          overview: null,
+          page: 1,
+          total: 1,
+        },
+      },
+    )
+    try {
+      const trigger = view.buttonByText(zh['admin.action.disable'])
+      expect(trigger).toBeDefined()
+      await view.click(trigger)
+      const dialog = view.dialog()
+      expect(dialog).not.toBeNull()
+      expect(dialog!.textContent).toContain(zh['admin.redeem.confirm.title'])
+      expect(dialog!.textContent).toContain(zh['admin.redeem.confirm.body'])
+      const noteInput = dialog!.querySelector('input') as HTMLInputElement
+      expect(noteInput.placeholder).toBe(zh['admin.redeem.confirm.notePlaceholder'])
+      await view.setInputValue(noteInput, '过期停用')
+
+      const confirm = Array.from(dialog!.querySelectorAll('button')).pop() as HTMLButtonElement
+      await view.click(confirm)
+      await _act(async () => undefined)
+      expect(calls).toEqual([['batch-1', '过期停用']])
+      expect(view.dialog()).toBeNull()
+      expect(win.document.body.textContent).toContain(zh['admin.redeem.notice.disabled'])
+    } finally {
+      await view.cleanup()
+    }
+  })
+
   test('payment-reconciliations：执行手动对账确认后调用写端口、展示真实摘要并刷新', async () => {
     const zh = await loadMessages()
     const calls: string[] = []
@@ -515,6 +619,7 @@ describe('ConfigList 声明驱动动作', () => {
               runId: 'run-7',
               checked: 4,
               mismatched: 1,
+              provider: 'testpay',
               items: ['mismatched|o1|amount', 'mismatched|o2|missing'],
             },
           }

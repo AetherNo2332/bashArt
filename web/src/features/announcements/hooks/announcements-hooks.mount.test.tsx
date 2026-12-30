@@ -39,6 +39,7 @@ const UNREAD: AnnouncementItem = {
   level: 'warning',
   pinned: true,
   readAt: null,
+  publishedAt: '2026-12-18T00:00:00Z',
 }
 const UNREAD_SECOND: AnnouncementItem = { ...UNREAD, id: 'a2', title: '第二条', pinned: false }
 
@@ -246,8 +247,12 @@ function BannerProbe(props: { port: AnnouncementsBannerPort | undefined; holder:
 const BANNER: AnnouncementBannerItem = {
   id: 'b1',
   title: '双十二活动',
+  titleRuns: [{ text: '双十二活动' }],
   link: 'https://example.com/promo',
   noticeType: 'activity',
+  sortOrder: 0,
+  startsAt: null,
+  endsAt: null,
 }
 
 describe('useAnnouncementBanners', () => {

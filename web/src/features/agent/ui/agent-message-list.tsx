@@ -2,17 +2,18 @@ import type { ReactNode } from 'react'
 import { Check, Copy, CircleDot } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { useCopyText } from '../hooks/use-copy-text'
-import type { AgentMessage, ReplyOption } from '../model/types'
+import { shouldShowActivityBlock } from '../model/activity-summary'
+import type { AgentMessage, ReplyOption, SkillSummary } from '../model/types'
+import type { AgentMediaTaskPort } from '../api/ports'
+import { AgentActivityGroup } from './agent-activity-group'
 import { AgentCompactionNotice } from './agent-compaction-notice'
 import { AgentErrorCard } from './agent-error-card'
 import { AgentMarkdown } from './agent-markdown'
 import { AgentMediaBatchBar } from './agent-media-batch-bar'
 import { AgentMemoryCard } from './agent-memory-card'
 import { AgentMessageAttachments } from './agent-message-attachments'
-import { AgentOperationFeed } from './agent-operation-feed'
 import { AgentPlanBar } from './agent-plan-bar'
 import { AgentQuestionBar } from './agent-question-bar'
-import { AgentReasoningGroup } from './agent-reasoning-group'
 
 /**
  * 消息列表（全应用唯一一份）：用户 / 助手 / 工具 / 错误 / 系统各气泡分型渲染。
@@ -62,15 +63,15 @@ function CopyButton({ text }: { text: string }) {
 
 interface MessageBubbleProps {
   message: AgentMessage
-  expanded: boolean
-  onToggleReasoning: () => void
   onRetry: () => void
   canRetry: boolean
   onFocusNode?: (nodeId: string) => void
   onPickOption?: (text: string) => void
+  skills?: readonly SkillSummary[]
+  mediaTasks?: AgentMediaTaskPort
 }
 
-function MessageBubble({ message, expanded, onToggleReasoning, onRetry, canRetry, onFocusNode, onPickOption }: MessageBubbleProps) {
+function MessageBubble({ message, onRetry, canRetry, onFocusNode, onPickOption, skills, mediaTasks }: MessageBubbleProps) {
   if (message.kind === 'user') {
     return (
       <div className="group/message flex flex-col items-end gap-1 animate-agent-slide-in" data-agent-enter="user">
@@ -118,22 +119,21 @@ function MessageBubble({ message, expanded, onToggleReasoning, onRetry, canRetry
     >
       {message.interjection ? <InterjectionTag status={message.interjection} /> : null}
 
-      {message.reasoning.map((entry) => (
-        <AgentReasoningGroup
-          key={entry.id}
-          entry={entry}
-          expanded={expanded}
-          onToggle={onToggleReasoning}
-          count={message.reasoning.length}
+      {shouldShowActivityBlock(message) ? (
+        <AgentActivityGroup
+          reasoning={message.reasoning}
+          tools={message.toolCalls}
+          live={message.streaming === true}
+          startedAt={message.startedAt}
+          completedAt={message.completedAt}
+          createdAt={message.createdAt}
+          onFocusNode={onFocusNode}
+          skills={skills}
+          mediaTasks={mediaTasks}
         />
-      ))}
-
-      {message.text ? <AgentMarkdown source={message.text} streaming={message.streaming} /> : null}
-      {message.streaming && message.text ? (
-        <span aria-hidden className="animate-agent-caret ml-0.5 inline-block w-[0.42em] h-[1.05em] align-[-0.12em] bg-current opacity-55" />
       ) : null}
 
-      <AgentOperationFeed tools={message.toolCalls} live={message.streaming === true} onFocusNode={onFocusNode} />
+      {message.text ? <AgentMarkdown source={message.text} streaming={message.streaming} /> : null}
 
       <AgentMessageAttachments attachments={message.attachments} />
 
@@ -161,12 +161,12 @@ function MessageBubble({ message, expanded, onToggleReasoning, onRetry, canRetry
 
 export interface AgentMessageListProps {
   messages: readonly AgentMessage[]
-  expandedReasoning: readonly string[]
-  onToggleReasoning: (id: string) => void
   onRetryMessage: (message: AgentMessage) => void
   connected: boolean
   onFocusNode?: (nodeId: string) => void
   onPickOption?: (text: string) => void
+  skills?: readonly SkillSummary[]
+  mediaTasks?: AgentMediaTaskPort
   /** 消息列尾部的附加内容（如审批卡），随消息一起滚动，对齐老面板审批卡位于会话滚动区内。 */
   footer?: ReactNode
 }
@@ -186,18 +186,18 @@ export function AgentMessageList(props: AgentMessageListProps) {
   return (
     // 滚动由外层会话区（[data-agent-conversation]）承担；本组件只负责消息列排版，
     // 不做第二个滚动容器（避免嵌套滚动与高度塌陷）。
-    <div className="flex min-w-0 flex-col px-4 pt-6 pb-4">
+    <div className="flex min-w-0 flex-col px-4 pt-6 pb-8">
       <div className="mx-auto flex w-full min-w-0 max-w-[960px] flex-col gap-5">
         {props.messages.map((message) => (
           <MessageBubble
-            key={message.id}
+            key={message.clientKey ?? message.id}
             message={message}
-            expanded={props.expandedReasoning.includes(message.id)}
-            onToggleReasoning={() => props.onToggleReasoning(message.id)}
             onRetry={() => props.onRetryMessage(message)}
             canRetry={props.connected}
             onFocusNode={props.onFocusNode}
             onPickOption={props.onPickOption}
+            skills={props.skills}
+            mediaTasks={props.mediaTasks}
           />
         ))}
         {props.footer}

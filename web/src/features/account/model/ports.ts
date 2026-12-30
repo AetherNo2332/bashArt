@@ -1,6 +1,8 @@
+import type { AvatarPreset } from './avatar-preset'
 import type { DiagnosticWindow } from './diagnostics'
 import type {
   AccountFeatureFlags,
+  AccountFeedbackDraft,
   AccountPreferences,
   AccountProfile,
   AccountStorageGrantEntry,
@@ -8,9 +10,7 @@ import type {
   AccountUserOSSDraft,
   AccountUserOSSProbe,
   AccountUserOSSSettings,
-  FeedbackDraft,
   FeedbackItem,
-  FeedbackStatus,
   MemoryItem,
   ModelDefaultOption,
   PromptTemplate,
@@ -53,30 +53,7 @@ export interface UserOSSPort {
   testUserOSS(): Promise<AccountUserOSSProbe | null>
 }
 
-/** 本人反馈列表读结果：成功携带分页快照，失败携带分类化 kind 与后端 message。 */
-export type FeedbackListResult =
-  | { ok: true; items: FeedbackItem[]; total: number; page: number; pageSize: number }
-  | { ok: false; kind: string; message: string }
-
-/** 提交反馈写结果：成功携带后端落库条目，失败携带分类化 kind 与后端 message。 */
-export type FeedbackSubmitResult =
-  | { ok: true; item: FeedbackItem }
-  | { ok: false; kind: string; message: string }
-
-/** 本人反馈读写轴：查询本人提交记录与提交新反馈；失败不吞错、不伪造成功。 */
-export interface AccountFeedbackPort {
-  listFeedbacks(
-    query?: { page?: number; pageSize?: number; status?: FeedbackStatus },
-    signal?: AbortSignal,
-  ): Promise<FeedbackListResult>
-  submitFeedback(draft: FeedbackDraft, signal?: AbortSignal): Promise<FeedbackSubmitResult>
-}
-
-export interface AccountPorts
-  extends StorageUsagePort,
-    StorageGrantsPort,
-    UserOSSPort,
-    AccountFeedbackPort {
+export interface AccountPorts extends StorageUsagePort, StorageGrantsPort, UserOSSPort {
   /** 功能开关快照（policysettings）。 */
   getFeatureFlags(): Promise<AccountFeatureFlags>
   /** 当前账号资料；未接入返回 null。 */
@@ -98,10 +75,23 @@ export interface AccountPorts
   getPromptTemplates(): Promise<PromptTemplate[]>
   /** Agent 记忆条目；未接入返回空数组。 */
   getAgentMemory(): Promise<MemoryItem[]>
+  /** 我的反馈；未接入返回空数组。 */
+  getFeedbacks(): Promise<FeedbackItem[]>
+  /** 提交一条反馈；失败返回分类化 kind 与后端 message，不伪造成功回执。 */
+  submitFeedback(draft: AccountFeedbackDraft): Promise<AccountWriteResult>
+  /**
+   * 上传一个反馈附件；成功返回资源 id；失败返回分类化 kind 与 message，
+   * 不伪造成功回执。未接入链路返回不可用回执。
+   */
+  uploadFeedbackAttachment(file: File): Promise<
+    { ok: true; resourceId: string } | { ok: false; kind: string; message: string }
+  >
   /** 钱包余额；未接入返回 null。 */
   getWalletBalance(): Promise<WalletBalance | null>
   /** 钱包流水（按 limit/offset 分页）；未接入返回空数组。 */
   getWalletLedger(query: { limit: number; offset: number }): Promise<WalletLedgerEntry[]>
+  /** 自助兑换码核销；成功后由调用方刷新余额与流水读轴；失败返回分类化 kind 与后端 message。 */
+  redeemWalletCode(code: string): Promise<AccountWriteResult>
   /** 导出诊断包；未接入返回 null，页面禁用导出并提示缺口。 */
   exportDiagnostics(
     description: string,
@@ -125,8 +115,16 @@ export interface AccountPorts
   /** 修改账号邮箱（新邮箱 + 验证码 + 当前密码）。 */
   changeEmail(email: string, code: string, currentPassword: string): Promise<AccountWriteResult>
 
+  /** 读取本人头像 PNG 字节；未存储 / 不可用返回 null（调用方据此回退预设或首字展示）。 */
+  getAvatarBlob(): Promise<ArrayBuffer | null>
   /** 上传头像 PNG 字节；成功返回刷新后的资料投影，未接入返回 null。 */
   updateAvatar(bytes: Uint8Array): Promise<AccountProfile | null>
+
+  /** 选择闭集内预设头像；成功返回刷新后的资料投影，未接入返回 null。 */
+  selectAvatarPreset(preset: AvatarPreset): Promise<AccountProfile | null>
+
+  /** 恢复默认预设头像；成功返回刷新后的资料投影，未接入返回 null。 */
+  resetAvatar(): Promise<AccountProfile | null>
 
   /**
    * 发起第三方重绑定；成功后由装配层跳转提供商授权页。未绑定账号的“首次绑定”流程

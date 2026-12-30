@@ -44,7 +44,7 @@ func TestAdminFacts_RoundTripAndLegacyDegradation(t *testing.T) {
 	}
 	byID := map[string]api.Resource{}
 	for _, r := range page.Items {
-		byID[r.ID] = r
+		byID[r.ID] = r.Resource
 	}
 	got1, ok := byID["r1"]
 	if !ok {

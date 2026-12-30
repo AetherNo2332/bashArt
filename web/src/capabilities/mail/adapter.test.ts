@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { FetchLike } from '@/foundation/http'
 import { createMailAdapter, type MailAdapter } from './adapter'
-import type { MailError, MailErrorCode } from './contracts'
+import type { MailError, MailErrorCode, SendTestEmailResultWire } from './contracts'
 
 interface Call {
   input: string
@@ -109,8 +109,9 @@ describe('capabilities/mail adapter', () => {
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { sent: true }))
     const adapter = makeAdapter(fetchImpl)
 
-    const got = await adapter.sendTestEmail('ops@example.com')
-    expect(got).toEqual({ sent: true })
+    const got: SendTestEmailResultWire = await adapter.sendTestEmail('ops@example.com')
+    const receipt: SendTestEmailResultWire = { sent: true }
+    expect(got).toEqual(receipt)
     expect(calls[0]?.init.method).toBe('POST')
     expect(calls[0]?.input).toBe('/admin/settings/email/test')
     expect(calls[0]?.init.body).toBe(JSON.stringify({ recipient: 'ops@example.com' }))
@@ -162,6 +163,22 @@ describe('capabilities/mail adapter', () => {
     })
     expect(got.last24h).toEqual({ sent: 1 })
     expect(calls[0]?.input).toBe('/admin/email-logs?status=sent&page=1&page_size=20')
+  })
+
+  test('listLogs 省略筛选与分页参数时不拼出 undefined / 空段，URL 无查询串，last_24h 映射为 last24h', async () => {
+    const pageWire = {
+      logs: [],
+      total: 0,
+      page: 1,
+      page_size: 20,
+      last_24h: { skipped: 2 },
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, pageWire))
+    const adapter = makeAdapter(fetchImpl)
+
+    const got = await adapter.listLogs({})
+    expect(got).toEqual({ logs: [], total: 0, page: 1, pageSize: 20, last24h: { skipped: 2 } })
+    expect(calls[0]?.input).toBe('/admin/email-logs')
   })
 
   test('禁止 / 不可用 / 非法请求分别分类，保留 status 与原始 code', async () => {

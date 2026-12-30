@@ -43,23 +43,60 @@ func New(deps Deps) (*T, error) {
 }
 
 // Resolve applies the user -> system -> unset priority.
-func (t *T) Resolve(ctx context.Context, capability, userID string) (api.ModelDefault, bool, error) {
-	return t.inner.Resolve(ctx, capability, userID)
+func (t *T) Resolve(ctx context.Context, capability, userID string) (api.ModelDefaultResolve, bool, error) {
+	row, found, err := t.inner.Resolve(ctx, capability, userID)
+	if err != nil || !found {
+		return api.ModelDefaultResolve{}, found, err
+	}
+	return api.ModelDefaultResolve{
+		ModelID:  row.ModelID,
+		Scope:    row.Scope,
+		Found:    true,
+		Revision: row.Revision,
+	}, true, nil
 }
 
 // Get returns one exact scope/capability row.
-func (t *T) Get(ctx context.Context, scope, scopeID, capability string) (api.ModelDefault, bool, error) {
-	return t.inner.Get(ctx, scope, scopeID, capability)
+func (t *T) Get(ctx context.Context, scope, scopeID, capability string) (api.ModelDefaultRow, bool, error) {
+	row, found, err := t.inner.Get(ctx, scope, scopeID, capability)
+	if err != nil || !found {
+		return api.ModelDefaultRow{}, found, err
+	}
+	return rowWire(row), true, nil
 }
 
 // List returns every row under one scope key.
-func (t *T) List(ctx context.Context, scope, scopeID string) ([]api.ModelDefault, error) {
-	return t.inner.List(ctx, scope, scopeID)
+func (t *T) List(ctx context.Context, scope, scopeID string) ([]api.ModelDefaultRow, error) {
+	rows, err := t.inner.List(ctx, scope, scopeID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.ModelDefaultRow, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, rowWire(row))
+	}
+	return out, nil
 }
 
 // Set validates the model then performs a revision-CAS write.
-func (t *T) Set(ctx context.Context, actor, scope, scopeID, capability, modelID string, expectedRevision int64) (api.ModelDefault, error) {
-	return t.inner.Set(ctx, actor, scope, scopeID, capability, modelID, expectedRevision)
+func (t *T) Set(ctx context.Context, actor, scope, scopeID, capability, modelID string, expectedRevision int64) (api.ModelDefaultRow, error) {
+	row, err := t.inner.Set(ctx, actor, scope, scopeID, capability, modelID, expectedRevision)
+	if err != nil {
+		return api.ModelDefaultRow{}, err
+	}
+	return rowWire(row), nil
+}
+
+// rowWire projects the internal seam row onto the wire DTO. Audit actor and
+// timestamps are internal facts and never ride the wire.
+func rowWire(row api.ModelDefault) api.ModelDefaultRow {
+	return api.ModelDefaultRow{
+		ModelID:    row.ModelID,
+		Scope:      row.Scope,
+		ScopeID:    row.ScopeID,
+		Capability: row.Capability,
+		Revision:   row.Revision,
+	}
 }
 
 var _ api.Defaults = (*T)(nil)

@@ -74,6 +74,8 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		IP:          query.Get("ip"),
 		UserAgent:   query.Get("user_agent"),
 		SessionRef:  query.Get("session_ref"),
+		Method:      query.Get("method"),
+		Keyword:     query.Get("keyword"),
 	}
 	if raw := query.Get("from"); raw != "" {
 		from, err := time.Parse(time.RFC3339Nano, raw)
@@ -112,7 +114,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"entries": entries, "total": total})
+	httpx.WriteJSON(w, http.StatusOK, api.EntryPage{Entries: entries, Total: total})
 }
 
 func (h *Handler) append(w http.ResponseWriter, r *http.Request, actor string) {

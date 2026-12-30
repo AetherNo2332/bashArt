@@ -1,18 +1,56 @@
+import { useState } from 'react'
 import { useT } from '@/i18n/react'
+import { Button } from '@/shared/ui/button'
+import { FieldRow } from '@/shared/ui/field-row'
+import { Input } from '@/shared/ui/input'
+import { Notice } from '@/shared/ui/notice'
 import { Tag } from '@/shared/ui/tag'
 import { formatMoney, formatRecordTime } from '../../model/format'
 import { EmptyState } from '@/shared/ui/empty-state'
+import type { WalletBalance, WalletLedgerEntry } from '../../model/types'
 import { SettingsCard } from '../controls/settings-card'
 import type { PaneProps } from './shared'
 
 /**
- * 钱包：本人余额（可用 / 预留）与近期流水。
- * 数据经 `getWalletBalance` / `getWalletLedger` 端口投影；未接通时落空态外壳，不造假余额。
+ * 钱包：本人余额（可用 / 预留）、自助兑换码核销表单与近期流水。
+ * 数据经 `getWalletBalance` / `getWalletLedger` 端口投影；兑换成功后刷新这两条既有读轴，
+ * 不另起兑换记录页、不预建历史字段；未接通时落空态外壳，不造假余额。
  */
-export function WalletPane({ data }: PaneProps) {
+export function WalletPane({ ports, data }: PaneProps) {
   const t = useT()
-  const wallet = data.wallet
-  const entries = data.walletEntries
+  const [wallet, setWallet] = useState<WalletBalance | null>(data.wallet)
+  const [entries, setEntries] = useState<WalletLedgerEntry[]>(data.walletEntries)
+  const [code, setCode] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [notice, setNotice] = useState<{ tone: 'info' | 'danger'; text: string } | null>(null)
+
+  const refresh = async () => {
+    const [balance, ledger] = await Promise.all([
+      ports.getWalletBalance().catch(() => null),
+      ports.getWalletLedger({ limit: 20, offset: 0 }).catch(() => []),
+    ])
+    setWallet(balance)
+    setEntries(ledger)
+  }
+
+  const submit = async () => {
+    const trimmed = code.trim()
+    if (trimmed === '') {
+      setNotice({ tone: 'danger', text: t('account.wallet.redeemEmpty') })
+      return
+    }
+    setSubmitting(true)
+    setNotice(null)
+    const result = await ports.redeemWalletCode(trimmed)
+    setSubmitting(false)
+    if (result.ok) {
+      setCode('')
+      setNotice({ tone: 'info', text: t('account.wallet.redeemSuccess') })
+      void refresh()
+    } else {
+      setNotice({ tone: 'danger', text: result.message || t('account.wallet.redeemFailed') })
+    }
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -29,6 +67,41 @@ export function WalletPane({ data }: PaneProps) {
             <span className="text-heading font-semibold text-fg">
               {wallet === null ? '—' : formatMoney(wallet.reservedCredits)}
             </span>
+          </div>
+        </div>
+      </SettingsCard>
+
+      <SettingsCard title={t('account.wallet.redeemTitle')} description={t('account.wallet.redeemDescription')}>
+        <div className="flex flex-col gap-3">
+          <FieldRow label={t('account.wallet.redeemLabel')} htmlFor="wallet-redeem-code">
+            <Input
+              id="wallet-redeem-code"
+              value={code}
+              onChange={(event) => {
+                setCode(event.target.value)
+                setNotice(null)
+              }}
+              placeholder={t('account.wallet.redeemPlaceholder')}
+              aria-label={t('account.wallet.redeemLabel')}
+              autoComplete="off"
+            />
+          </FieldRow>
+
+          {notice ? (
+            <Notice tone={notice.tone} radius="lg">
+              {notice.text}
+            </Notice>
+          ) : null}
+
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={submitting || code.trim() === ''}
+              onClick={() => void submit()}
+            >
+              {t('account.wallet.redeemSubmit')}
+            </Button>
           </div>
         </div>
       </SettingsCard>

@@ -7,11 +7,41 @@ import { InputNumber } from '@/shared/ui/input-number'
 import { Select } from '@/shared/ui/select'
 import { Textarea } from '@/shared/ui/textarea'
 import { FieldRow } from '@/shared/ui/field-row'
-import type { AdminRow, BannerWriteInput } from '../../model/types'
+import {
+  ANNOUNCEMENT_TITLE_MAX_RUNES,
+  BANNER_LINK_MAX_RUNES,
+  validateBannerLink,
+  validateBannerRuns,
+} from '../../model/announcement-validation'
+import type { AdminRow, BannerTitleRunWrite, BannerWriteInput } from '../../model/types'
+
+/** 窗口结束时刻不得早于开始时刻；两边都填才比较，空串表示未设置。 */
+function windowValid(startsAt: string, endsAt: string): boolean {
+  const start = Date.parse(startsAt.trim())
+  const end = Date.parse(endsAt.trim())
+  if (Number.isNaN(start) || Number.isNaN(end)) return true
+  return end >= start
+}
+
+/** 读取行内既有标题分段；损坏 / 空值回落空数组。样式字段保留给编辑保存原样回传。 */
+function rowTitleRuns(row: AdminRow | null): BannerTitleRunWrite[] {
+  const raw = row?.titleRuns
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((entry) => {
+    if (typeof entry !== 'object' || entry === null) return []
+    const run = entry as Record<string, unknown>
+    const text = typeof run.text === 'string' ? run.text : ''
+    const font_size = typeof run.font_size === 'number' ? run.font_size : undefined
+    const font_weight = typeof run.font_weight === 'string' ? run.font_weight : undefined
+    const font_family = typeof run.font_family === 'string' ? run.font_family : undefined
+    const color = typeof run.color === 'string' ? run.color : undefined
+    return [{ text, font_size, font_weight, font_family, color }]
+  })
+}
 
 /**
  * 常驻横幅编辑器弹窗（新建 / 编辑共用）。纯展示 + 回调；不直接发 IO，提交态与端口调用由 hook 注入。
- * 标题分段样式编辑（字号 / 字重 / 颜色）不在本弹窗范围，当前按单段标题提交（见 lane 报告后置项）。
+ * 分段样式编辑器（字号 / 字重 / 颜色 / 多段重排）后置；编辑保存时既有分段样式原样保留，不重做分段。
  */
 
 const NOTICE_TYPE_OPTIONS: ReadonlyArray<{ value: string; labelKey: MessageKey }> = [
@@ -61,11 +91,18 @@ export function BannerDialog(props: {
       setError('admin.error.empty')
       return
     }
+    const existingRuns = rowTitleRuns(props.initial)
+    const firstRun: BannerTitleRunWrite = existingRuns[0] ?? { text: title.trim() }
+    firstRun.text = title.trim()
+    const titleRuns = existingRuns.length > 0 ? existingRuns : [firstRun]
+    if (validateBannerLink(link) !== null || validateBannerRuns(titleRuns) !== null || !windowValid(startsAt, endsAt)) {
+      setError('admin.error.invalid')
+      return
+    }
     setError(null)
-    const titleRun = { text: title.trim() }
     props.onSubmit({
       title: title.trim(),
-      titleRuns: [titleRun],
+      titleRuns,
       noticeType,
       link: link.trim(),
       status,
@@ -90,6 +127,7 @@ export function BannerDialog(props: {
           <Textarea
             id="banner-title"
             rows={2}
+            maxLength={ANNOUNCEMENT_TITLE_MAX_RUNES}
             value={title}
             onChange={(event) => setTitle(event.target.value)}
             placeholder={t('admin.field.title.placeholder')}
@@ -121,6 +159,7 @@ export function BannerDialog(props: {
           <Input
             id="banner-link"
             value={link}
+            maxLength={BANNER_LINK_MAX_RUNES}
             onChange={(event) => setLink(event.target.value)}
             placeholder={t('admin.field.link.placeholder')}
           />

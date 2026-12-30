@@ -14,11 +14,12 @@ import (
 	"bashart/backend/capability/payment/manifest"
 	"bashart/backend/capability/payment/manifests"
 	records "bashart/backend/capability/payment/records"
+	"bashart/backend/capability/payment/refund"
 	"bashart/backend/capability/payment/settings"
 )
 
 // Module is the payment aggregate. It implements api.Pay, api.Maintenance,
-// api.AdminRead, api.AdminWrite, api.AdminExport and the channel management
+// api.PaymentAdminRead, api.AdminWrite, api.AdminExport and the channel management
 // contracts; the write/accounting path (including the audited administrator
 // writes) is the checkout facade, the administrator read path is the records
 // facade, and the configuration plane is the channels + settings facades.
@@ -27,19 +28,21 @@ type Module struct {
 	records  *records.T
 	channels *channels.T
 	settings *settings.T
+	refund   *refund.T
 }
 
 // Compile-time alignment: the module root is the single implementation of the
 // public contracts.
 var (
-	_ api.Pay              = (*Module)(nil)
-	_ api.Maintenance      = (*Module)(nil)
-	_ api.AdminRead        = (*Module)(nil)
-	_ api.AdminWrite       = (*Module)(nil)
-	_ api.AdminExport      = (*Module)(nil)
-	_ api.AdminChannelRead = (*Module)(nil)
+	_ api.Pay               = (*Module)(nil)
+	_ api.Maintenance       = (*Module)(nil)
+	_ api.PaymentAdminRead  = (*Module)(nil)
+	_ api.AdminWrite        = (*Module)(nil)
+	_ api.AdminExport       = (*Module)(nil)
+	_ api.AdminChannelRead  = (*Module)(nil)
 	_ api.AdminChannelWrite = (*Module)(nil)
 	_ api.AdminProductWrite = (*Module)(nil)
+	_ api.PrincipalReader   = (*Module)(nil)
 )
 
 // New is the only constructor of the payment capability. It wires the api.Deps
@@ -73,17 +76,29 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, err
 	}
 	t, err := checkout.New(checkout.Deps{
-		Payments:    deps.Payments,
-		Shop:        deps.Shop,
-		Gateway:     deps.Gateway,
-		Patrol:      deps.Patrol,
-		Creditor:    deps.Creditor,
-		Commissions: deps.Commissions,
+		Payments:     deps.Payments,
+		Shop:         deps.Shop,
+		Gateway:      deps.Gateway,
+		Patrol:       deps.Patrol,
+		Creditor:     deps.Creditor,
+		Commissions:  deps.Commissions,
 		StorageGrant: deps.StorageGrant,
-		Audit:       deps.Audit,
-		Now:         deps.Now,
-		NewID:       deps.NewID,
-		Provider:    deps.Provider,
+		Audit:        deps.Audit,
+		Now:          deps.Now,
+		NewID:        deps.NewID,
+		Provider:     deps.Provider,
+	})
+	if err != nil {
+		return nil, err
+	}
+	rf, err := refund.New(refund.Deps{
+		Orders:    deps.Payments,
+		Shop:      deps.Shop,
+		Reclaimer: deps.StorageGrantReclaimer,
+		Reverser:  deps.Reverser,
+		Audit:     deps.Audit,
+		Now:       deps.Now,
+		NewID:     deps.NewID,
 	})
 	if err != nil {
 		return nil, err
@@ -92,7 +107,7 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Module{checkout: t, records: reads, channels: ch, settings: set}, nil
+	return &Module{checkout: t, records: reads, channels: ch, settings: set, refund: rf}, nil
 }
 
 // channelCatalog is the single derivation of channel metadata: it parses the
@@ -162,17 +177,6 @@ func (m *Module) Reconcile(ctx context.Context, day string) (api.ReconcileReport
 	return m.checkout.Reconcile(ctx, day)
 }
 
-// ExportCSV renders the reconciliation rows of one day. The reconciliation
-// rules run in checkout and the CSV rows are rendered by the records facade's
-// one CSV builder, so the capability keeps a single encoder and sanitizer.
-func (m *Module) ExportCSV(ctx context.Context, day string) ([]byte, error) {
-	report, err := m.checkout.Reconcile(ctx, day)
-	if err != nil {
-		return nil, err
-	}
-	return m.records.RenderReportCSV(report), nil
-}
-
 // RetryPaymentNotifications replays the failed provider callbacks that are due
 // at now, at most limit rows.
 func (m *Module) RetryPaymentNotifications(ctx context.Context, now time.Time, limit int) (int, error) {
@@ -186,7 +190,7 @@ func (m *Module) CloseExpiredOrders(ctx context.Context, now time.Time, limit in
 }
 
 // ListOrders returns one page of payment orders for the administrator read.
-func (m *Module) ListOrders(ctx context.Context, query api.OrderQuery) (api.OrderPage, error) {
+func (m *Module) ListOrders(ctx context.Context, query api.PaymentOrderQuery) (api.PaymentOrderPage, error) {
 	return m.records.ListOrders(ctx, query)
 }
 
@@ -206,7 +210,7 @@ func (m *Module) ListProducts(ctx context.Context, query api.ProductQuery) (api.
 }
 
 // ExportOrdersCSV renders the matching payment orders as CSV for export.
-func (m *Module) ExportOrdersCSV(ctx context.Context, query api.OrderQuery) ([]byte, error) {
+func (m *Module) ExportOrdersCSV(ctx context.Context, query api.PaymentOrderQuery) ([]byte, error) {
 	return m.records.ExportOrdersCSV(ctx, query)
 }
 
@@ -221,8 +225,8 @@ func (m *Module) ExportReconciliationItemsCSV(ctx context.Context, query api.Rec
 }
 
 // RunReconciliation is the audited administrator reconciliation of one day.
-func (m *Module) RunReconciliation(ctx context.Context, actorUserID, day string) (api.ReconcileReport, error) {
-	return m.checkout.AdminRunReconciliation(ctx, actorUserID, day)
+func (m *Module) RunReconciliation(ctx context.Context, actorUserID, day, provider string) (api.ReconcileReport, error) {
+	return m.checkout.AdminRunReconciliation(ctx, actorUserID, day, provider)
 }
 
 // QueryOrder asks the provider for one order's current state and applies the
@@ -234,6 +238,12 @@ func (m *Module) QueryOrder(ctx context.Context, actorUserID, orderID string) (a
 // CloseOrder closes one unpaid order after confirming its channel state.
 func (m *Module) CloseOrder(ctx context.Context, actorUserID, orderID string) (api.PaymentOrder, error) {
 	return m.checkout.AdminCloseOrder(ctx, actorUserID, orderID)
+}
+
+// RefundOrder reverses one fully paid order, reclaiming the storage entitlement
+// of a storage product order.
+func (m *Module) RefundOrder(ctx context.Context, actorUserID, orderID string, req api.RefundOrderRequest) (api.PaymentOrder, error) {
+	return m.refund.RefundOrder(ctx, actorUserID, orderID, req)
 }
 
 // ListChannelCatalog returns the manifest-derived channel declarations.
@@ -257,8 +267,8 @@ func (m *Module) GetPaymentSettings(ctx context.Context) (api.PaymentSettings, e
 }
 
 // SaveChannelConfig persists a new immutable, masked channel configuration.
-func (m *Module) SaveChannelConfig(ctx context.Context, actorUserID string, w api.ChannelConfigWrite) (api.ChannelConfigView, error) {
-	return m.channels.SaveChannelConfig(ctx, actorUserID, w)
+func (m *Module) SaveChannelConfig(ctx context.Context, actorUserID, channelID string, w api.ChannelConfigWrite) (api.ChannelConfigView, error) {
+	return m.channels.SaveChannelConfig(ctx, actorUserID, channelID, w)
 }
 
 // EnableChannel flips a channel's enabled flag in a new version.
@@ -289,4 +299,16 @@ func (m *Module) UpdateProduct(ctx context.Context, actorUserID string, p api.Pr
 // ActivateProduct flips a product's on-sale flag.
 func (m *Module) ActivateProduct(ctx context.Context, actorUserID, id string, active bool) (api.Product, error) {
 	return m.channels.ActivateProduct(ctx, actorUserID, id, active)
+}
+
+// OrderPrincipalByUserIDs aggregates the collected principal of paid orders,
+// grouped by buyer, for the affiliate marketing projection.
+func (m *Module) OrderPrincipalByUserIDs(ctx context.Context, userIDs []string) (map[string]int64, error) {
+	return m.records.OrderPrincipalByUserIDs(ctx, userIDs)
+}
+
+// OrderPrincipalByIDs returns the collected principal of paid orders keyed by
+// order id, for the affiliate marketing projection.
+func (m *Module) OrderPrincipalByIDs(ctx context.Context, orderIDs []string) (map[string]int64, error) {
+	return m.records.OrderPrincipalByIDs(ctx, orderIDs)
 }

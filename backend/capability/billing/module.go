@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"math/big"
 	"strconv"
 	"strings"
 	"time"
@@ -50,13 +49,16 @@ type Module struct {
 	newID    func() (string, error)
 }
 
-// The administrator read, credit policy and retry preparer contracts are
-// implemented by forwarding to the invariant subpackages.
+// The administrator read contracts are implemented by forwarding to records
+// and to the dedicated admin account-snapshot subpackage.
 var (
-	_ api.AdminRead           = (*Module)(nil)
-	_ api.AdminAccountsReader = (*Module)(nil)
-	_ api.CreditPolicyManager = (*Module)(nil)
-	_ api.RetryPreparer       = (*Module)(nil)
+	_ api.BillingAdminRead           = (*Module)(nil)
+	_ api.AdminAccountsReader        = (*Module)(nil)
+	_ api.CreditPolicyManager        = (*Module)(nil)
+	_ api.AdminOrderMetricsReader    = (*Module)(nil)
+	_ api.BillingAdminOverviewReader = (*Module)(nil)
+	_ api.RecoveryDecision           = (*Module)(nil)
+	_ api.BonusCreditor              = (*Module)(nil)
 )
 
 // New is the only constructor of the billing capability.
@@ -85,6 +87,7 @@ func New(deps api.Deps) (*Module, error) {
 		Orders:     deps.Orders,
 		Ledger:     deps.Ledger,
 		Inspector:  deps.Patrol,
+		CostSource: deps.CostSource,
 		Now:        deps.Now,
 		NewID:      deps.NewID,
 		Thresholds: deps.Thresholds,
@@ -108,6 +111,7 @@ func New(deps api.Deps) (*Module, error) {
 		Ledger:        deps.Ledger,
 		Shop:          deps.Shop,
 		Orders:        deps.Orders,
+		ModelNames:    deps.ModelNames,
 		ResolveFilter: wallet.ResolveEntryFilter,
 	})
 	if err != nil {
@@ -180,7 +184,7 @@ func (m *Module) auditThen(ctx context.Context, entry auditmodel.Entry) func(tx.
 // Quote is the repository-wide pricing entry point; there is no other. The
 // pricing facade owns capability normalization, the billing-mode default and
 // dispatch across the token, fixed and per_second formulas.
-func (m *Module) Quote(ctx context.Context, req api.QuoteRequest) (api.Quote, error) {
+func (m *Module) Quote(ctx context.Context, req api.QuoteRequest) (api.BillingQuote, error) {
 	return m.pricing.Quote(req)
 }
 
@@ -194,6 +198,13 @@ func reserveCommand(req api.ReserveRequest) order.Command {
 		OrderID:                      req.OrderID,
 		UserID:                       req.UserID,
 		Capability:                   req.Capability,
+		ModelKey:                     req.ModelKey,
+		LogicalModelID:               req.LogicalModelID,
+		ChannelID:                    req.ChannelID,
+		ChannelModelID:               req.ChannelModelID,
+		Quantity:                     req.Quantity,
+		Resolution:                   req.Resolution,
+		VideoSeconds:                 req.VideoSeconds,
 		IdempotencyKey:               req.IdempotencyKey,
 		Microcredits:                 req.Microcredits,
 		ChargeLimitSet:               req.ChargeLimitSet,
@@ -254,13 +265,13 @@ func (m *Module) AdminReserve(ctx context.Context, actorUserID string, req api.R
 		Action:      "billing.admin_reserve",
 		TargetType:  "billing_order",
 		TargetID:    orderID,
-		Summary:     fmt.Sprintf("admin reserve order %s for user %s amount=%s", orderID, req.UserID, req.Microcredits.String()),
+		Summary:     fmt.Sprintf("admin reserve order %s for user %s amount=%d", orderID, req.UserID, req.Microcredits),
 		RequestID:   requestID,
 		TraceID:     requestID,
 		Metadata: map[string]string{
 			"order_id":            orderID,
 			"user_id":             req.UserID,
-			"amount_microcredits": req.Microcredits.String(),
+			"amount_microcredits": strconv.FormatInt(req.Microcredits, 10),
 			"billing_mode":        mode,
 			"capability":          req.Capability,
 		},
@@ -350,6 +361,12 @@ func (m *Module) Order(ctx context.Context, orderID string) (api.Order, error) {
 // Settle charges measured usage against the order's recorded price snapshot.
 // It is the trusted in-process entry and writes no audit entry; AdminSettle is
 // the audited administrator entry.
+// PrepareRetry re-arms an intact hold for a task retry in place without ledger
+// movement.
+func (m *Module) PrepareRetry(ctx context.Context, req api.PrepareRetryRequest) (api.Order, error) {
+	return m.orders.PrepareRetry(ctx, req)
+}
+
 func (m *Module) Settle(ctx context.Context, req api.SettleRequest) (api.Order, error) {
 	return m.orders.Apply(ctx, order.Command{
 		Kind:                 "settle",
@@ -359,6 +376,7 @@ func (m *Module) Settle(ctx context.Context, req api.SettleRequest) (api.Order, 
 		CachedTokens:         req.CachedTokens,
 		CacheWriteTokens:     req.CacheWriteTokens,
 		ActualDurationMillis: req.ActualDurationMillis,
+		ActualQuantity:       req.Quantity,
 	})
 }
 
@@ -406,6 +424,7 @@ func (m *Module) AdminSettle(ctx context.Context, actorUserID string, req api.Se
 		CachedTokens:         req.CachedTokens,
 		CacheWriteTokens:     req.CacheWriteTokens,
 		ActualDurationMillis: req.ActualDurationMillis,
+		ActualQuantity:       req.Quantity,
 		Then:                 m.auditThen(ctx, entry),
 	})
 }
@@ -418,7 +437,7 @@ func (m *Module) AdminSettle(ctx context.Context, actorUserID string, req api.Se
 // refund facade, so a system refund is not an administrator audit action. The
 // command is built here (rather than through order.T.Refund) so the governance
 // callback is carried into CommitTransitionThen.
-func (m *Module) Refund(ctx context.Context, orderID string, amountMicrocredits big.Int, actorUserID, reason, idempotencyKey string) (api.Order, error) {
+func (m *Module) Refund(ctx context.Context, orderID string, amountMicrocredits int64, actorUserID, reason, idempotencyKey string) (api.Order, error) {
 	actor, err := adminActor(actorUserID, "refund")
 	if err != nil {
 		return api.Order{}, err
@@ -433,13 +452,13 @@ func (m *Module) Refund(ctx context.Context, orderID string, amountMicrocredits 
 		Action:      "billing.admin_refund",
 		TargetType:  "billing_order",
 		TargetID:    targetID,
-		Summary:     fmt.Sprintf("admin refund order %s amount=%s", targetID, amountMicrocredits.String()),
+		Summary:     fmt.Sprintf("admin refund order %s amount=%d", targetID, amountMicrocredits),
 		Reason:      reason,
 		RequestID:   requestID,
 		TraceID:     requestID,
 		Metadata: map[string]string{
 			"order_id":            targetID,
-			"amount_microcredits": amountMicrocredits.String(),
+			"amount_microcredits": strconv.FormatInt(amountMicrocredits, 10),
 		},
 	}
 	return m.orders.Apply(ctx, order.Command{
@@ -547,6 +566,162 @@ func (m *Module) Restore(ctx context.Context, actorUserID string, req api.Settle
 	})
 }
 
+// AdminRestoreCharge is the administrator recovery decision "charge the declared
+// amount after a refund" (D-1 / B11). It forwards the declared charge to the
+// order facade: the refunded order is charged directly from available and
+// moves to settled, all inside one order transaction with the audit append. A
+// replay on an already settled order is a no-op handled by the facade. actor,
+// reason and a positive amount are required; the audit entry references the
+// billing_order target and the restore-charge action.
+func (m *Module) AdminRestoreCharge(ctx context.Context, actorUserID, orderID string, amountMicrocredits int64, reason string) (api.Order, error) {
+	actor, err := adminActor(actorUserID, "admin restore-charge")
+	if err != nil {
+		return api.Order{}, err
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return api.Order{}, fmt.Errorf("%w: restore-charge: reason is required", api.ErrInvalidRequest)
+	}
+	if amountMicrocredits <= 0 {
+		return api.Order{}, fmt.Errorf("%w: restore-charge: amount must be positive", api.ErrInvalidRequest)
+	}
+	if err := pricing.CheckNonNegativeMicrocredits(amountMicrocredits); err != nil {
+		return api.Order{}, fmt.Errorf("restore-charge: %w", err)
+	}
+	requestID, err := m.newID()
+	if err != nil {
+		return api.Order{}, err
+	}
+	targetID := strings.TrimSpace(orderID)
+	entry := auditmodel.Entry{
+		ActorUserID: actor,
+		Action:      api.AuditActionAdminRestoreCharge,
+		TargetType:  api.AuditTargetBillingOrder,
+		TargetID:    targetID,
+		Summary:     fmt.Sprintf("admin restore-charge order %s amount=%d", targetID, amountMicrocredits),
+		Reason:      reason,
+		RequestID:   requestID,
+		TraceID:     requestID,
+		Metadata: map[string]string{
+			"order_id":            targetID,
+			"amount_microcredits": strconv.FormatInt(amountMicrocredits, 10),
+		},
+	}
+	return m.orders.Apply(ctx, order.Command{
+		Kind:         "restore-charge",
+		OrderID:      orderID,
+		Microcredits: amountMicrocredits,
+		ActorUserID:  actor,
+		Reason:       reason,
+		Then:         m.auditThen(ctx, entry),
+	})
+}
+
+// AdminWaive is the administrator recovery decision "forgive the order"
+// (D-1 / B11): the refund stands, no ledger movement is written, and the
+// refunded order moves to the terminal waived status in the same transaction
+// as the audit append. A replay on an already waived order is a no-op handled
+// by the facade. actor and reason are required.
+func (m *Module) AdminWaive(ctx context.Context, actorUserID, orderID, reason string) (api.Order, error) {
+	actor, err := adminActor(actorUserID, "admin waive")
+	if err != nil {
+		return api.Order{}, err
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return api.Order{}, fmt.Errorf("%w: waive: reason is required", api.ErrInvalidRequest)
+	}
+	requestID, err := m.newID()
+	if err != nil {
+		return api.Order{}, err
+	}
+	targetID := strings.TrimSpace(orderID)
+	entry := auditmodel.Entry{
+		ActorUserID: actor,
+		Action:      api.AuditActionAdminWaive,
+		TargetType:  api.AuditTargetBillingOrder,
+		TargetID:    targetID,
+		Summary:     fmt.Sprintf("admin waive order %s", targetID),
+		Reason:      reason,
+		RequestID:   requestID,
+		TraceID:     requestID,
+		Metadata: map[string]string{
+			"order_id": targetID,
+		},
+	}
+	return m.orders.Apply(ctx, order.Command{
+		Kind:        "waive",
+		OrderID:     orderID,
+		ActorUserID: actor,
+		Reason:      reason,
+		Then:        m.auditThen(ctx, entry),
+	})
+}
+
+// RestoreChargeByReference is the programmatic recovery seam consumed by
+// capability/task: the declared refunded order is charged directly from
+// available and moves to settled, all inside one order transaction. Unlike
+// AdminRestoreCharge this entry carries the caller's referenceKey, which lands
+// in the ledger restore-charge reference and names the replay boundary; the
+// task recovery record owns the governance audit entry. A replay on an already
+// settled order is a no-op handled by the facade. actor, reason, a positive
+// amount and a non-empty referenceKey are required.
+func (m *Module) RestoreChargeByReference(ctx context.Context, actorUserID, orderID string, amountMicrocredits int64, reason, referenceKey string) (api.Order, error) {
+	actor, err := adminActor(actorUserID, "restore-charge by reference")
+	if err != nil {
+		return api.Order{}, err
+	}
+	reason = strings.TrimSpace(reason)
+	referenceKey = strings.TrimSpace(referenceKey)
+	switch {
+	case reason == "":
+		return api.Order{}, fmt.Errorf("%w: restore-charge: reason is required", api.ErrInvalidRequest)
+	case referenceKey == "":
+		return api.Order{}, fmt.Errorf("%w: restore-charge: reference key is required", api.ErrInvalidRequest)
+	case amountMicrocredits <= 0:
+		return api.Order{}, fmt.Errorf("%w: restore-charge: amount must be positive", api.ErrInvalidRequest)
+	}
+	if err := pricing.CheckNonNegativeMicrocredits(amountMicrocredits); err != nil {
+		return api.Order{}, fmt.Errorf("restore-charge: %w", err)
+	}
+	return m.orders.Apply(ctx, order.Command{
+		Kind:           "restore-charge",
+		OrderID:        orderID,
+		Microcredits:   amountMicrocredits,
+		ActorUserID:    actor,
+		Reason:         reason,
+		IdempotencyKey: referenceKey,
+	})
+}
+
+// WaiveByReference is the programmatic recovery seam consumed by capability/task:
+// the refund stands, no ledger movement is written, and the refunded order moves
+// to the terminal waived status. Unlike AdminWaive this entry carries the
+// caller's referenceKey; the task recovery record owns the governance audit
+// entry. A replay on an already waived order is a no-op handled by the facade.
+// actor, reason and a non-empty referenceKey are required.
+func (m *Module) WaiveByReference(ctx context.Context, actorUserID, orderID, reason, referenceKey string) (api.Order, error) {
+	actor, err := adminActor(actorUserID, "waive by reference")
+	if err != nil {
+		return api.Order{}, err
+	}
+	reason = strings.TrimSpace(reason)
+	referenceKey = strings.TrimSpace(referenceKey)
+	switch {
+	case reason == "":
+		return api.Order{}, fmt.Errorf("%w: waive: reason is required", api.ErrInvalidRequest)
+	case referenceKey == "":
+		return api.Order{}, fmt.Errorf("%w: waive: reference key is required", api.ErrInvalidRequest)
+	}
+	return m.orders.Apply(ctx, order.Command{
+		Kind:           "waive",
+		OrderID:        orderID,
+		ActorUserID:    actor,
+		Reason:         reason,
+		IdempotencyKey: referenceKey,
+	})
+}
+
 // AdminResolve settles or refunds an uncertain order on an operator's behalf.
 // The "settle" action is the explicit operator-declared override: it charges
 // amountMicrocredits as declared (the hold and charge-limit ceilings still
@@ -560,10 +735,13 @@ func (m *Module) Restore(ctx context.Context, actorUserID string, req api.Settle
 // and note): repeating the same request replays the same refund, while a
 // different note or amount is a different key and is refused once refunded.
 // The ledger reference is "order:<id>:refund:admin:...".
-func (m *Module) AdminResolve(ctx context.Context, actorUserID, orderID, action string, amountMicrocredits big.Int, note string) (api.Order, error) {
+func (m *Module) AdminResolve(ctx context.Context, actorUserID, orderID, action string, amountMicrocredits int64, note string) (api.Order, error) {
 	actor, err := adminActor(actorUserID, "admin resolve")
 	if err != nil {
 		return api.Order{}, err
+	}
+	if strings.TrimSpace(note) == "" {
+		return api.Order{}, fmt.Errorf("%w: admin resolve: note is required", api.ErrInvalidRequest)
 	}
 	if action != "settle" && action != "refund" {
 		return api.Order{}, fmt.Errorf("%w: admin action %q is not settle or refund", api.ErrInvalidRequest, action)
@@ -577,13 +755,13 @@ func (m *Module) AdminResolve(ctx context.Context, actorUserID, orderID, action 
 		Action:      "billing.admin_resolve",
 		TargetType:  "billing_order",
 		TargetID:    orderID,
-		Summary:     fmt.Sprintf("admin resolve %s order %s amount=%s", action, orderID, amountMicrocredits.String()),
+		Summary:     fmt.Sprintf("admin resolve %s order %s amount=%d", action, orderID, amountMicrocredits),
 		Reason:      note,
 		RequestID:   requestID,
 		TraceID:     requestID,
 		Metadata: map[string]string{
 			"admin_action":        action,
-			"amount_microcredits": amountMicrocredits.String(),
+			"amount_microcredits": strconv.FormatInt(amountMicrocredits, 10),
 			"order_id":            orderID,
 		},
 	}
@@ -619,9 +797,9 @@ func (m *Module) AdminResolve(ctx context.Context, actorUserID, orderID, action 
 // AdminResolve "refund". The operator request is the caller here: the same
 // actor, order, amount and note always maps to the same key, so a retry of the
 // request is the same refund and a different request cannot reuse the key.
-func adminRefundKey(actorUserID, orderID string, amount big.Int, note string) string {
+func adminRefundKey(actorUserID, orderID string, amount int64, note string) string {
 	digest := sha256.Sum256([]byte(note))
-	return fmt.Sprintf("admin:%s:%s:%s:%x", actorUserID, orderID, amount.String(), digest[:8])
+	return fmt.Sprintf("admin:%s:%s:%d:%x", actorUserID, orderID, amount, digest[:8])
 }
 
 // Account returns one balance snapshot.
@@ -647,7 +825,7 @@ func (m *Module) Redeem(ctx context.Context, userID, code, clientIP string) (api
 // zero time means the batch never expires; a non-zero instant must be in the
 // future. The plaintext codes are returned once in RedeemBatch.Codes and are
 // never stored; expiry is batch-level and enforced by the claim update.
-func (m *Module) CreateRedeemBatch(ctx context.Context, actorUserID string, amountMicrocredits big.Int, count int, note string, expiresAt time.Time) (api.RedeemBatch, error) {
+func (m *Module) CreateRedeemBatch(ctx context.Context, actorUserID string, amountMicrocredits int64, count int, note string, expiresAt time.Time) (api.RedeemBatch, error) {
 	actor, err := adminActor(actorUserID, "create redeem batch")
 	if err != nil {
 		return api.RedeemBatch{}, err
@@ -665,13 +843,13 @@ func (m *Module) CreateRedeemBatch(ctx context.Context, actorUserID string, amou
 		Action:      "billing.redeem_batch_create",
 		TargetType:  "redeem_batch",
 		TargetID:    batchID,
-		Summary:     fmt.Sprintf("create redeem batch %d codes x %s microcredits", count, amountMicrocredits.String()),
+		Summary:     fmt.Sprintf("create redeem batch %d codes x %d microcredits", count, amountMicrocredits),
 		Reason:      note,
 		RequestID:   requestID,
 		TraceID:     requestID,
 		Metadata: map[string]string{
 			"count":               strconv.Itoa(count),
-			"amount_microcredits": amountMicrocredits.String(),
+			"amount_microcredits": strconv.FormatInt(amountMicrocredits, 10),
 			"batch_id":            batchID,
 		},
 	}
@@ -696,10 +874,19 @@ func (m *Module) CreateRedeemBatch(ctx context.Context, actorUserID string, amou
 }
 
 // AdminGrant credits (or docks) an administrator adjustment.
-func (m *Module) AdminGrant(ctx context.Context, actorUserID, userID string, amountMicrocredits big.Int, memo string) (api.Account, error) {
+func (m *Module) AdminGrant(ctx context.Context, actorUserID, userID string, amountMicrocredits int64, memo string) (api.Account, error) {
 	actor, err := adminActor(actorUserID, "admin grant")
 	if err != nil {
 		return api.Account{}, err
+	}
+	if strings.TrimSpace(memo) == "" {
+		return api.Account{}, fmt.Errorf("%w: admin grant: memo is required", api.ErrInvalidRequest)
+	}
+	if strings.TrimSpace(userID) == "" {
+		return api.Account{}, fmt.Errorf("%w: admin grant: user_id is required", api.ErrInvalidRequest)
+	}
+	if err := pricing.CheckSignedMicrocredits(amountMicrocredits); err != nil {
+		return api.Account{}, fmt.Errorf("admin grant: %w", err)
 	}
 	requestID, err := m.newID()
 	if err != nil {
@@ -710,12 +897,12 @@ func (m *Module) AdminGrant(ctx context.Context, actorUserID, userID string, amo
 		Action:      "billing.admin_grant",
 		TargetType:  "billing_user",
 		TargetID:    userID,
-		Summary:     fmt.Sprintf("admin grant %s microcredits to %s", amountMicrocredits.String(), userID),
+		Summary:     fmt.Sprintf("admin grant %d microcredits to %s", amountMicrocredits, userID),
 		Reason:      memo,
 		RequestID:   requestID,
 		TraceID:     requestID,
 		Metadata: map[string]string{
-			"amount_microcredits": amountMicrocredits.String(),
+			"amount_microcredits": strconv.FormatInt(amountMicrocredits, 10),
 			"user_id":             userID,
 		},
 	}
@@ -744,8 +931,8 @@ func (m *Module) CreditTopup(ctx context.Context, entry api.TopupEntry) (api.Top
 	if strings.TrimSpace(entry.UserID) == "" || strings.TrimSpace(entry.ReferenceKey) == "" {
 		return api.TopupResult{}, fmt.Errorf("%w: credit topup: user_id and reference_key are required", api.ErrInvalidRequest)
 	}
-	if entry.AmountMicrocredits.Sign() < 0 {
-		return api.TopupResult{}, fmt.Errorf("%w: credit topup: amount must be non-negative", api.ErrInvalidRequest)
+	if err := pricing.CheckNonNegativeMicrocredits(entry.AmountMicrocredits); err != nil {
+		return api.TopupResult{}, fmt.Errorf("credit topup: %w", err)
 	}
 	id, err := m.newID()
 	if err != nil {
@@ -758,11 +945,10 @@ func (m *Module) CreditTopup(ctx context.Context, entry api.TopupEntry) (api.Top
 		ReferenceKey: entry.ReferenceKey,
 		OrderID:      entry.OrderID,
 		Memo:         entry.Memo,
-		CreatedAt:    time.Now().UTC(),
+		CreatedAt:    m.now().UTC(),
 	}
 	ledgerEntry.AmountMicrocredits = entry.AmountMicrocredits
-	zero := big.Int{}
-	account, applied, err := m.ledger.Apply(ctx, ledgerEntry, ledgerEntry.AmountMicrocredits, zero)
+	account, applied, err := m.ledger.Apply(ctx, ledgerEntry, ledgerEntry.AmountMicrocredits, 0)
 	if err != nil {
 		return api.TopupResult{}, fmt.Errorf("%w: apply topup ledger: %v", api.ErrStoreUnavailable, err)
 	}
@@ -778,6 +964,64 @@ func (m *Module) CreditTopup(ctx context.Context, entry api.TopupEntry) (api.Top
 // referral_commission vocabulary.
 func (m *Module) CreditCommission(ctx context.Context, req api.CommissionCreditRequest) (api.CommissionCreditResult, error) {
 	return m.wallet.CreditCommission(ctx, req)
+}
+
+// CreditBonus applies one signup / check-in marketing grant through the wallet's
+// single ledger landing point. Billing remains the only writer of
+// credit_accounts / credit_ledger_entries; the bonus entry type stays billing's
+// vocabulary, and the bonus row is never counted in the payment_topup recharge
+// total.
+func (m *Module) CreditBonus(ctx context.Context, req api.BonusCreditRequest) (api.BonusCreditResult, error) {
+	return m.wallet.CreditBonus(ctx, req)
+}
+
+// ReverseCredits applies one paid top-up reversal through the wallet facade.
+// The deduction, the ledger row and the audit entry land in the store's single
+// transaction; an insufficient balance refuses the whole write with no ledger
+// or audit residue, and a replay under the same reference key returns the
+// already-reversed snapshot. The payment capability owns the refund decision
+// and the reconciliation; billing owns the fail-closed ledger movement, the
+// audit attribution and the balance invariant.
+func (m *Module) ReverseCredits(ctx context.Context, req api.ReversalEntry) (api.ReversalResult, error) {
+	actor, err := adminActor(req.ActorUserID, "top-up reversal")
+	if err != nil {
+		return api.ReversalResult{}, err
+	}
+	switch {
+	case strings.TrimSpace(req.UserID) == "":
+		return api.ReversalResult{}, fmt.Errorf("%w: reversal: user_id is required", api.ErrInvalidRequest)
+	case strings.TrimSpace(req.OrderID) == "":
+		return api.ReversalResult{}, fmt.Errorf("%w: reversal: order_id is required", api.ErrInvalidRequest)
+	case strings.TrimSpace(req.ReferenceKey) == "":
+		return api.ReversalResult{}, fmt.Errorf("%w: reversal: reference_key is required", api.ErrInvalidRequest)
+	case strings.TrimSpace(req.Reason) == "":
+		return api.ReversalResult{}, fmt.Errorf("%w: reversal: reason is required", api.ErrInvalidRequest)
+	case req.AmountMicrocredits <= 0:
+		return api.ReversalResult{}, fmt.Errorf("%w: reversal: amount must be positive", api.ErrInvalidRequest)
+	}
+	if err := pricing.CheckNonNegativeMicrocredits(req.AmountMicrocredits); err != nil {
+		return api.ReversalResult{}, fmt.Errorf("reversal: %w", err)
+	}
+	requestID, err := m.newID()
+	if err != nil {
+		return api.ReversalResult{}, err
+	}
+	auditEntry := auditmodel.Entry{
+		ActorUserID: actor,
+		Action:      api.AuditActionTopupReversal,
+		TargetType:  "billing_user",
+		TargetID:    strings.TrimSpace(req.UserID),
+		Summary:     fmt.Sprintf("reverse %d microcredits from %s for order %s", req.AmountMicrocredits, req.UserID, req.OrderID),
+		Reason:      strings.TrimSpace(req.Reason),
+		RequestID:   requestID,
+		TraceID:     requestID,
+		Metadata: map[string]string{
+			"order_id":            strings.TrimSpace(req.OrderID),
+			"amount_microcredits": strconv.FormatInt(req.AmountMicrocredits, 10),
+		},
+	}
+	then := func(txn tx.Tx) error { return m.audit.AppendTx(ctx, txn, auditEntry) }
+	return m.wallet.ReverseCredits(ctx, req, then)
 }
 
 // Patrol is the operations entry point: it counts every in-flight order past
@@ -822,8 +1066,20 @@ func (m *Module) GetRedeemCode(ctx context.Context, codeID string) (api.RedeemCo
 }
 
 // ListBillingOrders pages the administrator billing order list.
-func (m *Module) ListBillingOrders(ctx context.Context, query api.OrderQuery) (api.OrderPage, error) {
+func (m *Module) ListBillingOrders(ctx context.Context, query api.BillingOrderQuery) (api.BillingOrderPage, error) {
 	return m.records.ListBillingOrders(ctx, query)
+}
+
+// OrdersByIDs reads the orders for the normalized IDs in one batch. Unknown
+// IDs are omitted; the caller aligns the returned rows to the requested IDs.
+func (m *Module) OrdersByIDs(ctx context.Context, ids []string) ([]api.Order, error) {
+	return m.records.OrdersByIDs(ctx, ids)
+}
+
+// OrderMetrics aggregates the administrator cost/profit overview from the frozen
+// order and cost snapshots; it reads no catalog and builds no totals table.
+func (m *Module) OrderMetrics(ctx context.Context, query api.OrderMetricsQuery) (api.OrderMetricsResult, error) {
+	return m.records.OrderMetrics(ctx, query)
 }
 
 // AdminAccounts projects balance snapshots for a bounded set of user IDs from
@@ -832,35 +1088,16 @@ func (m *Module) AdminAccounts(ctx context.Context, userIDs []string) (map[strin
 	return m.accounts.Snapshots(ctx, userIDs)
 }
 
-// CreditPolicy reads the current credit policy document and its revision.
-func (m *Module) CreditPolicy(ctx context.Context) (api.CreditPolicy, int64, error) {
-	return m.policy.CreditPolicy(ctx)
+// AdminTotalsByUserIDs projects the recharge/consumption totals of a bounded
+// set of user IDs, aggregated from the ledger on read.
+func (m *Module) AdminTotalsByUserIDs(ctx context.Context, userIDs []string) (map[string]api.AdminUserTotals, error) {
+	return m.accounts.Totals(ctx, userIDs)
 }
 
-// SaveCreditPolicy validates, normalizes and persists one credit policy
-// document under CAS. The persistence port (backed by policysettings) owns
-// CAS and audit persistence.
-func (m *Module) SaveCreditPolicy(ctx context.Context, actorUserID string, p api.CreditPolicy, expectedRevision int64) (int64, error) {
-	actor, err := adminActor(actorUserID, "save credit policy")
-	if err != nil {
-		return 0, err
-	}
-	return m.policy.SaveCreditPolicy(ctx, actor, p, expectedRevision)
-}
-
-// ResetCreditPolicy restores the built-in default credit policy under CAS.
-func (m *Module) ResetCreditPolicy(ctx context.Context, actorUserID string, expectedRevision int64) (int64, error) {
-	actor, err := adminActor(actorUserID, "reset credit policy")
-	if err != nil {
-		return 0, err
-	}
-	return m.policy.ResetCreditPolicy(ctx, actor, expectedRevision)
-}
-
-// PrepareRetry re-arms a reserved or running order in place and executes
-// req.Then inside the same billing store transaction without moving the ledger.
-func (m *Module) PrepareRetry(ctx context.Context, req api.PrepareRetryRequest) (api.Order, error) {
-	return m.orders.PrepareRetry(ctx, req)
+// TotalAvailableMicrocredits returns the cross-user aggregate available balance
+// behind the administrator overview balance total.
+func (m *Module) TotalAvailableMicrocredits(ctx context.Context) (int64, error) {
+	return m.accounts.OverviewTotal(ctx)
 }
 
 // DisableRedeemBatch disables one unredeemed batch and its unredeemed codes,
@@ -960,4 +1197,29 @@ func (m *Module) AdminResolveBatch(ctx context.Context, actorUserID string, item
 		result.Outcomes = append(result.Outcomes, outcome)
 	}
 	return result, nil
+}
+
+// CreditPolicy reads the current credit policy document and its revision.
+func (m *Module) CreditPolicy(ctx context.Context) (api.CreditPolicy, int64, error) {
+	return m.policy.CreditPolicy(ctx)
+}
+
+// SaveCreditPolicy validates, normalizes and persists one credit policy
+// document under CAS. The persistence port (backed by policysettings) owns
+// CAS and audit persistence.
+func (m *Module) SaveCreditPolicy(ctx context.Context, actorUserID string, p api.CreditPolicy, expectedRevision int64) (int64, error) {
+	actor, err := adminActor(actorUserID, "save credit policy")
+	if err != nil {
+		return 0, err
+	}
+	return m.policy.SaveCreditPolicy(ctx, actor, p, expectedRevision)
+}
+
+// ResetCreditPolicy restores the built-in default credit policy under CAS.
+func (m *Module) ResetCreditPolicy(ctx context.Context, actorUserID string, expectedRevision int64) (int64, error) {
+	actor, err := adminActor(actorUserID, "reset credit policy")
+	if err != nil {
+		return 0, err
+	}
+	return m.policy.ResetCreditPolicy(ctx, actor, expectedRevision)
 }

@@ -68,6 +68,7 @@ func TestPG_Live_Stage2SubscribeSubmitWriteback(t *testing.T) {
 		Authorizer:   contracttest.AllowAll{},
 		ChangeSink:   sink,
 		ChangeSource: contracttest.NeverWake{},
+		Now:          func() time.Time { return time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC) },
 	})
 	if err != nil {
 		t.Fatal(err)

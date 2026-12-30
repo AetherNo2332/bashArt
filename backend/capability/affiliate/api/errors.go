@@ -16,4 +16,7 @@ var (
 	ErrNotFound = errclass.NewError(errclass.ClassNotFound, "affiliate.not_found", "not found")
 	// ErrStoreUnavailable wraps any persistence, policy or ledger failure.
 	ErrStoreUnavailable = errclass.NewError(errclass.ClassUnavailable, "affiliate.unavailable", "store unavailable")
+	// ErrForbidden means the caller fails the affiliate eligibility gate
+	// (disabled policy, or an unapproved account in assigned mode).
+	ErrForbidden = errclass.NewError(errclass.ClassDenied, "affiliate.forbidden", "affiliate access forbidden")
 )

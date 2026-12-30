@@ -13,6 +13,7 @@ package assembly_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"testing"
@@ -119,7 +120,7 @@ func TestPG_Live_S2AStores(t *testing.T) {
 	channel, err := chStore.CreateChannel(ctx, channeladminapi.ChannelWrite{
 		ID: "pg-ch1", Scope: channeladminapi.ScopeSystem, Enabled: true, Name: "PG Primary",
 		BaseURL: "https://api.example.com", APIKey: "sk-pg", SecretKey: "secret-pg",
-		HeadersJSON: `{"Authorization":"Bearer pg"}`, ModelsJSON: "[]", RetiredModelsJSON: "[]",
+		Headers: map[string]string{"Authorization": "Bearer pg"}, Models: []string{}, RetiredModels: []string{},
 		CreatedAt: now, UpdatedAt: now,
 	})
 	if err != nil {
@@ -129,7 +130,7 @@ func TestPG_Live_S2AStores(t *testing.T) {
 		t.Fatalf("channel = %+v", channel)
 	}
 	creds, err := chStore.Credentials(ctx, "pg-ch1")
-	if err != nil || creds.APIKey != "sk-pg" || creds.SecretKey != "secret-pg" || creds.HeadersJSON == "" {
+	if err != nil || creds.APIKey != "sk-pg" || creds.SecretKey != "secret-pg" || len(creds.Headers) == 0 {
 		t.Fatalf("credentials = %+v err=%v", creds, err)
 	}
 	model, err := chStore.SaveChannelModel(ctx, channeladminapi.ChannelModel{
@@ -146,7 +147,7 @@ func TestPG_Live_S2AStores(t *testing.T) {
 	}
 	tier, err := chStore.SavePriceTier(ctx, channeladminapi.PriceTier{
 		ID: "pg-t1", ChannelModelID: "pg-cm1", SelectorKey: `{"resolution":"1080p"}`,
-		SelectorJSON: `{"resolution":"1080p"}`, Resolution: "1080p", Enabled: true,
+		Selector: channeladminapi.PriceTierSelector{Resolution: "1080p"}, Resolution: "1080p", Enabled: true,
 		PriceConfigured: true, BillingMode: "per_second", UnitPriceMicrocredits: 120,
 		PriceVersion: 1, CreatedAt: now, UpdatedAt: now,
 	})
@@ -166,7 +167,7 @@ func TestPG_Live_S2AStores(t *testing.T) {
 	// statement, so the tier update from the first statement must roll back too.
 	rbChannel, err := chStore.CreateChannel(ctx, channeladminapi.ChannelWrite{
 		ID: "pg-ch-rb", Scope: channeladminapi.ScopeSystem, Enabled: true, Name: "PG Rollback",
-		BaseURL: "https://api.example.com", ModelsJSON: "[]", RetiredModelsJSON: "[]",
+		BaseURL: "https://api.example.com", Models: []string{}, RetiredModels: []string{},
 		CreatedAt: now, UpdatedAt: now,
 	})
 	if err != nil || rbChannel.ID != "pg-ch-rb" {
@@ -180,7 +181,7 @@ func TestPG_Live_S2AStores(t *testing.T) {
 	}
 	if _, err := chStore.SavePriceTier(ctx, channeladminapi.PriceTier{
 		ID: "pg-t-rb", ChannelModelID: "pg-cm-rb", SelectorKey: `{"resolution":"720p"}`,
-		SelectorJSON: `{"resolution":"720p"}`, Resolution: "720p", Enabled: true,
+		Selector: channeladminapi.PriceTierSelector{Resolution: "720p"}, Resolution: "720p", Enabled: true,
 		CreatedAt: now, UpdatedAt: now,
 	}); err != nil {
 		t.Fatalf("save rollback tier: %v", err)
@@ -213,21 +214,21 @@ BEGIN RAISE EXCEPTION 's2a-pg-trigger-fail'; END; $$ LANGUAGE plpgsql`); err != 
 	// --- logicalmodel: immutable revisions, routes/candidates, groups, attempts ---
 	lm, err := lgStore.SaveModel(ctx, logicalmodelapi.LogicalModel{
 		ID: "pg-lm1", Code: "pg-video", Name: "PG Video", Capability: "video", Enabled: true,
-		LegacyModelIDsJSON: `["legacy-pg"]`, CreatedAt: now, UpdatedAt: now,
+		LegacyModelIDs: []string{"legacy-pg"}, CreatedAt: now, UpdatedAt: now,
 	})
 	if err != nil || lm.ID != "pg-lm1" {
 		t.Fatalf("save logical model = %+v err=%v", lm, err)
 	}
-	rev1, err := lgStore.PublishRevision(ctx, "pg-lm1", `{"capability":"video","operations":["text_to_video"]}`, `{}`, "admin", now)
+	rev1, err := lgStore.PublishRevision(ctx, "pg-lm1", json.RawMessage(`{"capability":"video","operations":["text_to_video"]}`), json.RawMessage(`{}`), "admin", now)
 	if err != nil {
 		t.Fatalf("publish revision 1: %v", err)
 	}
-	rev2, err := lgStore.PublishRevision(ctx, "pg-lm1", `{"capability":"video","operations":["reference_to_video"]}`, `{}`, "admin", now.Add(time.Second))
+	rev2, err := lgStore.PublishRevision(ctx, "pg-lm1", json.RawMessage(`{"capability":"video","operations":["reference_to_video"]}`), json.RawMessage(`{}`), "admin", now.Add(time.Second))
 	if err != nil || rev2.Version != 2 || rev1.ID == rev2.ID {
 		t.Fatalf("publish revision 2 = %+v err=%v", rev2, err)
 	}
 	old, err := lgStore.Revision(ctx, rev1.ID)
-	if err != nil || old.CapabilitySpecJSON != rev1.CapabilitySpecJSON {
+	if err != nil || string(old.CapabilitySpec) != string(rev1.CapabilitySpec) {
 		t.Fatalf("old revision was rewritten: %+v err=%v", old, err)
 	}
 	active, err := lgStore.Model(ctx, "pg-lm1")
@@ -255,7 +256,7 @@ BEGIN RAISE EXCEPTION 's2a-pg-trigger-fail'; END; $$ LANGUAGE plpgsql`); err != 
 	}
 	savedSKU, err := lgStore.SavePriceSKU(ctx, logicalmodelapi.PriceSKU{
 		ID: "pg-s1", LogicalModelRevisionID: rev2.ID, Code: "base", Name: "Base",
-		SelectorJSON: "{}", CreatedAt: now, UpdatedAt: now,
+		Selector: json.RawMessage(`{}`), CreatedAt: now, UpdatedAt: now,
 	})
 	if err != nil {
 		t.Fatalf("save price sku: %v", err)
@@ -269,7 +270,7 @@ BEGIN RAISE EXCEPTION 's2a-pg-trigger-fail'; END; $$ LANGUAGE plpgsql`); err != 
 	group, err := lgStore.SaveGroup(ctx, logicalmodelapi.UserGroup{
 		ID: "pg-g1", Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
 		PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: false,
-		ModelOverridesJSON: "[]", CreatedAt: now, UpdatedAt: now,
+		ModelOverrides: []logicalmodelapi.GroupOverride{}, CreatedAt: now, UpdatedAt: now,
 	})
 	if err != nil || group.ID != "pg-g1" {
 		t.Fatalf("save group = %+v err=%v", group, err)
@@ -322,7 +323,7 @@ BEGIN RAISE EXCEPTION 's2a-pg-trigger-fail'; END; $$ LANGUAGE plpgsql`); err != 
 		FOR EACH ROW EXECUTE FUNCTION s2a_pg_fail()`); err != nil {
 		t.Fatalf("create logical revisions fail trigger: %v", err)
 	}
-	if _, err := lgStore.PublishRevision(ctx, "pg-lm1", `{"capability":"video"}`, `{}`, "admin", now.Add(2*time.Second)); err == nil {
+	if _, err := lgStore.PublishRevision(ctx, "pg-lm1", json.RawMessage(`{"capability":"video"}`), json.RawMessage(`{}`), "admin", now.Add(2*time.Second)); err == nil {
 		t.Fatal("PublishRevision succeeded although the revision INSERT trigger raised")
 	}
 	s2aPGDropTrigger(t, db, "s2a_pg_logical_model_revisions_fail", "s2a_pg_fail")
@@ -341,10 +342,10 @@ BEGIN RAISE EXCEPTION 's2a-pg-trigger-fail'; END; $$ LANGUAGE plpgsql`); err != 
 	}
 
 	// --- generation: immutable cache projection upsert (ON CONFLICT) ---
-	if err := genStore.Put(ctx, generationapi.CachedProfile{ID: "pg-p1", Capability: "video", CapabilityVersion: 1, SpecJSON: `{"operations":["text_to_video"]}`, CreatedAt: now}); err != nil {
+	if err := genStore.Put(ctx, generationapi.CachedProfile{ID: "pg-p1", Capability: "video", CapabilityVersion: 1, Spec: generationapi.CapabilitySpec{Capability: "video", Operations: []string{"text_to_video"}}, CreatedAt: now}); err != nil {
 		t.Fatalf("put profile 1: %v", err)
 	}
-	if err := genStore.Put(ctx, generationapi.CachedProfile{ID: "pg-p2", Capability: "video", CapabilityVersion: 2, SpecJSON: `{"operations":["image_to_video"]}`, CreatedAt: now.Add(time.Second)}); err != nil {
+	if err := genStore.Put(ctx, generationapi.CachedProfile{ID: "pg-p2", Capability: "video", CapabilityVersion: 2, Spec: generationapi.CapabilitySpec{Capability: "video", Operations: []string{"image_to_video"}}, CreatedAt: now.Add(time.Second)}); err != nil {
 		t.Fatalf("put profile 2: %v", err)
 	}
 	if got, err := genStore.Get(ctx, "video", 1); err != nil || got.ID != "pg-p1" {
@@ -356,13 +357,13 @@ BEGIN RAISE EXCEPTION 's2a-pg-trigger-fail'; END; $$ LANGUAGE plpgsql`); err != 
 	if _, err := genStore.Get(ctx, "image", 1); !errors.Is(err, generationapi.ErrCacheMiss) {
 		t.Fatalf("missing profile = %v, want ErrCacheMiss", err)
 	}
-	if err := genStore.Put(ctx, generationapi.CachedProfile{ID: "pg-p1-new", Capability: "video", CapabilityVersion: 1, SpecJSON: `{"operations":["reference_to_video"]}`, CreatedAt: now.Add(2 * time.Second)}); err != nil {
+	if err := genStore.Put(ctx, generationapi.CachedProfile{ID: "pg-p1-new", Capability: "video", CapabilityVersion: 1, Spec: generationapi.CapabilitySpec{Capability: "video", Operations: []string{"reference_to_video"}}, CreatedAt: now.Add(2 * time.Second)}); err != nil {
 		t.Fatalf("upsert profile: %v", err)
 	}
 	if got := s2aPGCount(t, db, `SELECT COUNT(*) FROM generation_capability_cache WHERE capability='video' AND capability_version=1`); got != 1 {
 		t.Fatalf("cache rows for one version = %d, want 1", got)
 	}
-	if got, _ := genStore.Get(ctx, "video", 1); got.SpecJSON != `{"operations":["reference_to_video"]}` {
+	if got, _ := genStore.Get(ctx, "video", 1); len(got.Spec.Operations) != 1 || got.Spec.Operations[0] != "reference_to_video" {
 		t.Fatalf("profile upsert did not update projection: %+v", got)
 	}
 

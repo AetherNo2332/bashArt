@@ -14,8 +14,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"math/big"
-	"path/filepath"
+		"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -66,7 +65,7 @@ func seedAtomicGrant(t *testing.T, userID string, amount int64) (*S, *sql.DB) {
 		ID: "seed-grant", UserID: userID, EntryType: "admin_grant",
 		ReferenceKey: "seed:grant", AmountMicrocredits: bigOf(amount), CreatedAt: fixedAt,
 	}
-	if _, applied, err := s.Apply(context.Background(), entry, bigOf(amount), big.Int{}); err != nil || !applied {
+	if _, applied, err := s.Apply(context.Background(), entry, bigOf(amount), 0); err != nil || !applied {
 		t.Fatalf("seed grant applied=%v err=%v", applied, err)
 	}
 	return s, db
@@ -183,7 +182,7 @@ func reserveAtomicOrder(t *testing.T, inner *billingorder.T, key string, amount 
 	}
 	order, err := inner.Apply(context.Background(), cmd)
 	if err != nil {
-		t.Fatalf("reserve %s: %v", key, err)
+		t.Fatalf("reserve %v: %v", key, err)
 	}
 	return order
 }
@@ -201,9 +200,9 @@ func atomicAccount(t *testing.T, s *S, userID string) (int64, int64) {
 	t.Helper()
 	account, err := s.Account(context.Background(), userID)
 	if err != nil {
-		t.Fatalf("account %s: %v", userID, err)
+		t.Fatalf("account %v: %v", userID, err)
 	}
-	return account.AvailableMicrocredits.Int64(), account.ReservedMicrocredits.Int64()
+	return account.AvailableMicrocredits, account.ReservedMicrocredits
 }
 
 // orderStatusRow reads the money/status columns straight from SQLite.
@@ -213,7 +212,7 @@ func orderStatusRow(t *testing.T, db *sql.DB, orderID string) (status string, ac
 		`SELECT status, actual_microcredits, refunded_microcredits, COALESCE(settled_at, ''), COALESCE(refunded_at, '')
 		 FROM billing_orders WHERE id = ?`, orderID,
 	).Scan(&status, &actual, &refunded, &settledAt, &refundedAt); err != nil {
-		t.Fatalf("read order %s: %v", orderID, err)
+		t.Fatalf("read order %v: %v", orderID, err)
 	}
 	return status, actual, refunded, settledAt, refundedAt
 }
@@ -224,7 +223,7 @@ func orderRefundRow(t *testing.T, db *sql.DB, orderID string) (status string, re
 	if err := db.QueryRow(
 		`SELECT status, refunded_microcredits, refund_idempotency_key, COALESCE(refunded_at, '') FROM billing_orders WHERE id = ?`, orderID,
 	).Scan(&status, &refunded, &key, &refundedAt); err != nil {
-		t.Fatalf("read refund columns of %s: %v", orderID, err)
+		t.Fatalf("read refund columns of %v: %v", orderID, err)
 	}
 	return status, refunded, key, refundedAt
 }
@@ -236,7 +235,7 @@ func entryDeltas(t *testing.T, db *sql.DB, referenceKey string) (amount, availab
 		`SELECT amount_microcredits, available_delta_microcredits, reserved_delta_microcredits
 		 FROM credit_ledger_entries WHERE reference_key = ?`, referenceKey,
 	).Scan(&amount, &availableDelta, &reservedDelta); err != nil {
-		t.Fatalf("read ledger row %s: %v", referenceKey, err)
+		t.Fatalf("read ledger row %v: %v", referenceKey, err)
 	}
 	return amount, availableDelta, reservedDelta
 }
@@ -353,9 +352,9 @@ func TestReserve_SameKeyReplayAppliesOnce(t *testing.T) {
 		t.Fatalf("replay reserve: %v", err)
 	}
 	if second.ID != first.ID {
-		t.Fatalf("replay minted a second order: %s vs %s", second.ID, first.ID)
+		t.Fatalf("replay minted a second order: %v vs %v", second.ID, first.ID)
 	}
-	if second.Status != "reserved" || second.ReservedMicrocredits.Int64() != 300 {
+	if second.Status != "reserved" || second.ReservedMicrocredits != 300 {
 		t.Fatalf("replayed order = %+v, want the stored reserved/300 order", second)
 	}
 	if got := countRows(t, db, `SELECT COUNT(*) FROM billing_orders`); got != 1 {
@@ -400,14 +399,14 @@ func TestSettle_OrderWriteFailureLeavesLedgerUntouched(t *testing.T) {
 	}
 	status, actual, refunded, settledAt, _ := orderStatusRow(t, db, order.ID)
 	if status != "reserved" || actual != 0 || refunded != 0 || settledAt != "" {
-		t.Fatalf("order after failed settle = %s/%d/%d/%q, want reserved/0/0/empty", status, actual, refunded, settledAt)
+		t.Fatalf("order after failed settle = %v/%d/%d/%q, want reserved/0/0/empty", status, actual, refunded, settledAt)
 	}
 	if got := countRows(t, db, `SELECT COUNT(*) FROM credit_ledger_entries WHERE order_id = ?`, order.ID); got != 1 {
 		t.Fatalf("order ledger rows after failed settle = %d, want 1 (only the reserve)", got)
 	}
 	for _, reference := range []string{"order:" + order.ID + ":settle", "order:" + order.ID + ":settle-refund"} {
 		if got := countRows(t, db, `SELECT COUNT(*) FROM credit_ledger_entries WHERE reference_key = ?`, reference); got != 0 {
-			t.Fatalf("ledger rows for %s = %d, want 0", reference, got)
+			t.Fatalf("ledger rows for %v = %d, want 0", reference, got)
 		}
 	}
 	if available, reserved := atomicAccount(t, s, "u1"); available != 999_500 || reserved != 500 {
@@ -420,7 +419,7 @@ func TestSettle_OrderWriteFailureLeavesLedgerUntouched(t *testing.T) {
 	if err != nil {
 		t.Fatalf("settle after dropping the trigger: %v", err)
 	}
-	if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 200 || settled.RefundedMicrocredits.Int64() != 300 {
+	if settled.Status != "settled" || settled.ActualMicrocredits != 200 || settled.RefundedMicrocredits != 300 {
 		t.Fatalf("settled order = %+v, want settled 200/300", settled)
 	}
 	if got := countRows(t, db, `SELECT COUNT(*) FROM credit_ledger_entries WHERE order_id = ?`, order.ID); got != 3 {
@@ -453,7 +452,7 @@ func TestSettleRollbackLeavesHoldIntact(t *testing.T) {
 	}
 	status, actual, refunded, settledAt, _ := orderStatusRow(t, db, order.ID)
 	if status != "reserved" || actual != 0 || refunded != 0 || settledAt != "" {
-		t.Fatalf("order after rolled-back settle = %s/%d/%d/%q, want reserved/0/0/empty", status, actual, refunded, settledAt)
+		t.Fatalf("order after rolled-back settle = %v/%d/%d/%q, want reserved/0/0/empty", status, actual, refunded, settledAt)
 	}
 	if got := countRows(t, db, `SELECT COUNT(*) FROM credit_ledger_entries WHERE order_id = ?`, order.ID); got != 1 {
 		t.Fatalf("order ledger rows after rolled-back settle = %d, want 1 (only the reserve)", got)
@@ -475,7 +474,7 @@ func TestSettleRollbackLeavesHoldIntact(t *testing.T) {
 	if err != nil {
 		t.Fatalf("settle after dropping the trigger: %v", err)
 	}
-	if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 200 || settled.RefundedMicrocredits.Int64() != 300 {
+	if settled.Status != "settled" || settled.ActualMicrocredits != 200 || settled.RefundedMicrocredits != 300 {
 		t.Fatalf("settled order = %+v, want settled 200/300", settled)
 	}
 	if got := countRows(t, db, `SELECT COUNT(*) FROM credit_ledger_entries WHERE order_id = ?`, order.ID); got != 3 {
@@ -511,7 +510,7 @@ func TestRefund_OrderWriteFailureLeavesLedgerUntouched(t *testing.T) {
 	}
 	status, refunded, key, refundedAt := orderRefundRow(t, db, order.ID)
 	if status != "reserved" || refunded != 0 || key != "" || refundedAt != "" {
-		t.Fatalf("order after failed refund = %s/%d/%q/%q, want reserved/0/empty/empty", status, refunded, key, refundedAt)
+		t.Fatalf("order after failed refund = %v/%d/%q/%q, want reserved/0/empty/empty", status, refunded, key, refundedAt)
 	}
 	if got := countRows(t, db, `SELECT COUNT(*) FROM credit_ledger_entries WHERE order_id = ?`, order.ID); got != 1 {
 		t.Fatalf("order ledger rows after failed refund = %d, want 1 (only the reserve)", got)
@@ -528,7 +527,7 @@ func TestRefund_OrderWriteFailureLeavesLedgerUntouched(t *testing.T) {
 	if err != nil {
 		t.Fatalf("refund after dropping the trigger: %v", err)
 	}
-	if refundedOrder.Status != "refunded" || refundedOrder.RefundedMicrocredits.Int64() != 300 {
+	if refundedOrder.Status != "refunded" || refundedOrder.RefundedMicrocredits != 300 {
 		t.Fatalf("refunded order = %+v, want refunded 300", refundedOrder)
 	}
 	if got := countRows(t, db, `SELECT COUNT(*) FROM credit_ledger_entries WHERE order_id = ? AND entry_type = 'order_refund'`, order.ID); got != 1 {
@@ -568,7 +567,7 @@ func TestRestore_OrderWriteFailureLeavesLedgerUntouched(t *testing.T) {
 	}
 	status, actual, refunded, settledAt, refundedAt := orderStatusRow(t, db, order.ID)
 	if status != "refunded" || actual != 0 || refunded != 500 || settledAt != "" || refundedAt == "" {
-		t.Fatalf("order after failed restore = %s/%d/%d settled=%q refunded=%q, want refunded/0/500 with refunded_at set",
+		t.Fatalf("order after failed restore = %v/%d/%d settled=%q refunded=%q, want refunded/0/500 with refunded_at set",
 			status, actual, refunded, settledAt, refundedAt)
 	}
 	if _, _, key, _ := orderRefundRow(t, db, order.ID); key != "restore-fail-key" {
@@ -589,7 +588,7 @@ func TestRestore_OrderWriteFailureLeavesLedgerUntouched(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore after dropping the trigger: %v", err)
 	}
-	if restored.Status != "settled" || restored.ActualMicrocredits.Int64() != 200 || restored.RefundedMicrocredits.Int64() != 300 {
+	if restored.Status != "settled" || restored.ActualMicrocredits != 200 || restored.RefundedMicrocredits != 300 {
 		t.Fatalf("restored order = %+v, want settled 200/300", restored)
 	}
 	if got := countRows(t, db, `SELECT COUNT(*) FROM credit_ledger_entries WHERE order_id = ?`, order.ID); got != 3 {
@@ -627,7 +626,7 @@ func assertRefundAppliedOnce(t *testing.T, s *S, db *sql.DB, orderID, otherOrder
 	t.Helper()
 	status, refunded, key, refundedAt := orderRefundRow(t, db, orderID)
 	if status != "refunded" || refunded != 300 || refundedAt == "" {
-		t.Fatalf("order A = %s/%d refundedAt=%q, want refunded/300/set", status, refunded, refundedAt)
+		t.Fatalf("order A = %v/%d refundedAt=%q, want refunded/300/set", status, refunded, refundedAt)
 	}
 	matched := false
 	for _, candidate := range allowedKeys {
@@ -754,7 +753,7 @@ func TestRestore_ConcurrentTwiceChargesOnce(t *testing.T) {
 	status, actual, refunded, settledAt, refundedAt := orderStatusRow(t, db, a.ID)
 	// The restore recomputes Refunded = R - A = 300 - 200 = 100 on the 300 hold.
 	if status != "settled" || actual != 200 || refunded != 100 || settledAt == "" || refundedAt != "" {
-		t.Fatalf("order after concurrent restores = %s/%d/%d settled=%q refunded=%q, want settled/200/100 with settled_at set",
+		t.Fatalf("order after concurrent restores = %v/%d/%d settled=%q refunded=%q, want settled/200/100 with settled_at set",
 			status, actual, refunded, settledAt, refundedAt)
 	}
 	if got := countRows(t, db, `SELECT COUNT(*) FROM credit_ledger_entries WHERE reference_key = ?`, "order:"+a.ID+":restore"); got != 1 {
@@ -806,7 +805,7 @@ func TestSettle_ConcurrentTwiceAppliesOnce(t *testing.T) {
 		}
 		status, actual, refunded, settledAt, _ := orderStatusRow(t, db, order.ID)
 		if status != "settled" || actual != 200 || refunded != 300 || settledAt == "" {
-			t.Fatalf("order after concurrent settles = %s/%d/%d settled=%q, want settled/200/300", status, actual, refunded, settledAt)
+			t.Fatalf("order after concurrent settles = %v/%d/%d settled=%q, want settled/200/300", status, actual, refunded, settledAt)
 		}
 		if got := countRows(t, db, `SELECT COUNT(*) FROM credit_ledger_entries WHERE order_id = ?`, order.ID); got != 3 {
 			t.Fatalf("ledger rows after concurrent settles = %d, want 3", got)
@@ -851,7 +850,7 @@ func TestSettle_ConcurrentTwiceAppliesOnce(t *testing.T) {
 		}
 		status, actual, refunded, _, _ := orderStatusRow(t, db, order.ID)
 		if status != "settled" || (actual != 200 && actual != 250) || refunded != 500-actual {
-			t.Fatalf("order after conflicting settles = %s/%d/%d, want settled at 200 or 250 with the difference refunded", status, actual, refunded)
+			t.Fatalf("order after conflicting settles = %v/%d/%d, want settled at 200 or 250 with the difference refunded", status, actual, refunded)
 		}
 		// Exactly one settle row and at most one difference-refund row: the
 		// loser applied no ledger entry, so the ledger matches the winning actual.

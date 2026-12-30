@@ -5,6 +5,7 @@
 package internal
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -14,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,6 +43,7 @@ const (
 type Profile struct {
 	Subject       string
 	Username      string
+	DisplayName   string
 	Email         string
 	EmailVerified bool
 	AvatarURL     string
@@ -48,11 +51,11 @@ type Profile struct {
 
 // NormalizeProviders trims names, drops empty rows and keeps the first row of a
 // duplicated name.
-func NormalizeProviders(in []api.Provider) []api.Provider {
+func NormalizeProviders(in []api.OAuthProvider) []api.OAuthProvider {
 	if len(in) == 0 {
 		return nil
 	}
-	out := make([]api.Provider, 0, len(in))
+	out := make([]api.OAuthProvider, 0, len(in))
 	seen := map[string]bool{}
 	for _, provider := range in {
 		provider.Name = strings.ToLower(strings.TrimSpace(provider.Name))
@@ -62,6 +65,7 @@ func NormalizeProviders(in []api.Provider) []api.Provider {
 		provider.RedirectURL = strings.TrimSpace(provider.RedirectURL)
 		provider.Issuer = strings.TrimSpace(provider.Issuer)
 		provider.JWKSURL = strings.TrimSpace(provider.JWKSURL)
+		provider.Scopes = NormalizeScopes(provider.Scopes)
 		if provider.Name == "" || seen[provider.Name] {
 			continue
 		}
@@ -71,20 +75,41 @@ func NormalizeProviders(in []api.Provider) []api.Provider {
 	return out
 }
 
+// NormalizeScopes trims, drops empty entries, removes duplicates (the first
+// occurrence wins) and joins the scope list with a single space. It is the
+// pure normalization applied to every provider row on the config read/write
+// path (ruling S7); the raw value may separate scopes with spaces or commas.
+func NormalizeScopes(raw string) string {
+	fields := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ' ' || r == ',' || r == '\t' || r == '\n' || r == '\r'
+	})
+	seen := map[string]bool{}
+	out := make([]string, 0, len(fields))
+	for _, field := range fields {
+		field = strings.TrimSpace(field)
+		if field == "" || seen[field] {
+			continue
+		}
+		seen[field] = true
+		out = append(out, field)
+	}
+	return strings.Join(out, " ")
+}
+
 // FindProvider resolves a provider name (case-insensitive).
-func FindProvider(providers []api.Provider, name string) (api.Provider, bool) {
+func FindProvider(providers []api.OAuthProvider, name string) (api.OAuthProvider, bool) {
 	name = strings.ToLower(strings.TrimSpace(name))
 	for _, provider := range providers {
 		if provider.Name == name {
 			return provider, true
 		}
 	}
-	return api.Provider{}, false
+	return api.OAuthProvider{}, false
 }
 
 // ValidateProvider rejects anything that could downgrade the transport: every
 // endpoint must be an absolute HTTPS URL with a host and no embedded credentials.
-func ValidateProvider(provider api.Provider) error {
+func ValidateProvider(provider api.OAuthProvider) error {
 	if provider.Name == "" {
 		return fmt.Errorf("%w: provider without a name", api.ErrInvalid)
 	}
@@ -127,7 +152,8 @@ func ValidateProvider(provider api.Provider) error {
 		if err != nil || parsed.Host == "" {
 			return fmt.Errorf("%w: provider %q %s url is not absolute", api.ErrInvalid, provider.Name, label)
 		}
-		if parsed.Scheme != "https" {
+		if parsed.Scheme != "https" &&
+			!(label == "redirect" && parsed.Scheme == "http" && isLoopbackHost(parsed.Hostname())) {
 			return fmt.Errorf("%w: provider %q %s url must be https", api.ErrInvalid, provider.Name, label)
 		}
 		if parsed.User != nil {
@@ -135,6 +161,18 @@ func ValidateProvider(provider api.Provider) error {
 		}
 	}
 	return nil
+}
+
+// isLoopbackHost reports whether a parsed URL hostname names a loopback
+// address. The redirect callback is the only endpoint allowed to stay on plain
+// HTTP, and only when it points at a loopback interface (ruling S3); the other
+// three endpoints still force HTTPS.
+func isLoopbackHost(host string) bool {
+	switch strings.ToLower(strings.TrimSpace(host)) {
+	case "127.0.0.1", "localhost", "::1":
+		return true
+	}
+	return false
 }
 
 // NextPath accepts only a local path: no scheme, no protocol-relative form, no
@@ -192,13 +230,13 @@ func Hash(state string) string {
 
 // AuthorizeURL builds the provider redirect, preserving any query the provider
 // endpoint already carries.
-func AuthorizeURL(provider api.Provider, state, challenge string) (string, error) {
+func AuthorizeURL(provider api.OAuthProvider, state, challenge string) (string, error) {
 	return AuthorizeURLWithNonce(provider, state, challenge, "")
 }
 
 // AuthorizeURLWithNonce is AuthorizeURL plus the OIDC nonce parameter. A plain
 // OAuth2 row passes an empty nonce and keeps its query unchanged.
-func AuthorizeURLWithNonce(provider api.Provider, state, challenge, nonce string) (string, error) {
+func AuthorizeURLWithNonce(provider api.OAuthProvider, state, challenge, nonce string) (string, error) {
 	parsed, err := url.Parse(provider.AuthorizeURL)
 	if err != nil {
 		return "", fmt.Errorf("%w: authorize url is unparsable", api.ErrInvalid)
@@ -230,7 +268,7 @@ type TokenSet struct {
 
 // ExchangeCode redeems the authorization code at the token endpoint.
 func ExchangeCode(ctx context.Context, fetch Fetcher,
-	provider api.Provider, code, verifier string) (string, error) {
+	provider api.OAuthProvider, code, verifier string) (string, error) {
 	set, err := ExchangeCodeSet(ctx, fetch, provider, code, verifier)
 	if err != nil {
 		return "", err
@@ -243,7 +281,7 @@ func ExchangeCode(ctx context.Context, fetch Fetcher,
 // access token for userinfo. A token response that carries no access token is
 // still refused uniformly.
 func ExchangeCodeSet(ctx context.Context, fetch Fetcher,
-	provider api.Provider, code, verifier string) (TokenSet, error) {
+	provider api.OAuthProvider, code, verifier string) (TokenSet, error) {
 	if verifier == "" {
 		return TokenSet{}, fmt.Errorf("%w: state carries no PKCE verifier", api.ErrDenied)
 	}
@@ -304,7 +342,7 @@ func ExchangeCodeSet(ctx context.Context, fetch Fetcher,
 // FetchProfile reads the provider profile with the bearer token. The subject is
 // required: a provider answer without one cannot identify anybody.
 func FetchProfile(ctx context.Context, fetch Fetcher,
-	provider api.Provider, token string) (Profile, error) {
+	provider api.OAuthProvider, token string) (Profile, error) {
 	request := api.OutboundRequest{
 		Method: "GET",
 		URL:    provider.UserInfoURL,
@@ -320,58 +358,131 @@ func FetchProfile(ctx context.Context, fetch Fetcher,
 	if err := checkResponse(response); err != nil {
 		return Profile{}, err
 	}
-	var wire userInfo
-	if err := json.Unmarshal(response.Body, &wire); err != nil {
-		return Profile{}, fmt.Errorf("%w: user info is not JSON", api.ErrUnavailable)
+	claims, err := decodeClaims(response.Body)
+	if err != nil {
+		return Profile{}, err
 	}
-	return wire.profile()
-}
-
-// userInfo tolerates the shapes the providers actually return: flat OIDC claims
-// and Discourse's {"current_user": {...}} envelope.
-type userInfo struct {
-	Sub               string          `json:"sub"`
-	ID                json.RawMessage `json:"id"`
-	Username          string          `json:"username"`
-	PreferredUsername string          `json:"preferred_username"`
-	Name              string          `json:"name"`
-	Email             string          `json:"email"`
-	EmailVerified     bool            `json:"email_verified"`
-	Picture           string          `json:"picture"`
-	AvatarURL         string          `json:"avatar_url"`
-	CurrentUser       *userInfo       `json:"current_user"`
-}
-
-func (u userInfo) profile() (Profile, error) {
-	node := u
-	for i := 0; i < 4 && node.CurrentUser != nil && node.Sub == "" && len(node.ID) == 0; i++ {
-		node = *node.CurrentUser
-	}
-	subject := strings.TrimSpace(node.Sub)
-	if subject == "" && len(node.ID) > 0 {
-		subject = strings.Trim(string(node.ID), `"`)
-	}
-	if subject == "" || subject == "0" {
+	node := unwrapCurrentUser(claims)
+	profile := extractProfile(provider, node)
+	profile.EmailVerified = claimBool(node, "email_verified")
+	if profile.Subject == "" || profile.Subject == "0" {
 		return Profile{}, fmt.Errorf("%w: provider profile has no subject", api.ErrDenied)
 	}
-	username := node.PreferredUsername
-	if username == "" {
-		username = node.Username
+	return profile, nil
+}
+
+// decodeClaims parses a JSON claim set into a nested map, keeping numbers as
+// json.Number so a numeric subject / id is stringified instead of dropped.
+func decodeClaims(body []byte) (map[string]any, error) {
+	var claims map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	if err := decoder.Decode(&claims); err != nil {
+		return nil, fmt.Errorf("%w: user info is not JSON", api.ErrUnavailable)
 	}
-	if username == "" {
-		username = node.Name
+	return claims, nil
+}
+
+// unwrapCurrentUser follows the Discourse {"current_user": {...}} envelope up to
+// four levels while the outer node carries no subject of its own.
+func unwrapCurrentUser(node map[string]any) map[string]any {
+	for i := 0; i < 4; i++ {
+		current, ok := node["current_user"].(map[string]any)
+		if !ok {
+			break
+		}
+		if claimValue(node, "sub") != "" || claimValue(node, "id") != "" {
+			break
+		}
+		node = current
 	}
-	avatar := node.AvatarURL
-	if avatar == "" {
-		avatar = node.Picture
-	}
+	return node
+}
+
+// extractProfile resolves the five profile fields against the provider's
+// configured claim paths (ruling S1). An empty configured path falls back to the
+// provider's conventional claim keys; a path supports dot-separated nesting.
+func extractProfile(provider api.OAuthProvider, claims map[string]any) Profile {
 	return Profile{
-		Subject:       subject,
-		Username:      username,
-		Email:         strings.ToLower(strings.TrimSpace(node.Email)),
-		EmailVerified: node.EmailVerified,
-		AvatarURL:     avatar,
-	}, nil
+		Subject:     firstClaim(claims, provider.SubjectField, "sub", "id"),
+		Username:    firstClaim(claims, provider.UsernameField, "preferred_username", "username", "name"),
+		DisplayName: firstClaim(claims, provider.DisplayNameField, "display_name", "name"),
+		Email:       strings.ToLower(firstClaim(claims, provider.EmailField, "email")),
+		AvatarURL:   firstClaim(claims, provider.AvatarField, "avatar_url", "picture"),
+	}
+}
+
+// firstClaim reads the configured path first, then the static fallback keys in
+// order, returning the first non-empty trimmed value.
+func firstClaim(claims map[string]any, configured string, defaults ...string) string {
+	if configured = strings.TrimSpace(configured); configured != "" {
+		if value := claimValue(claims, configured); value != "" {
+			return value
+		}
+	}
+	for _, key := range defaults {
+		if value := claimValue(claims, key); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+// claimValue walks a dot-separated path through nested claim maps and returns
+// the trimmed string form of the leaf. A missing node, a non-map interior or a
+// non-scalar leaf yields "".
+func claimValue(claims map[string]any, path string) string {
+	path = strings.TrimSpace(path)
+	if claims == nil || path == "" {
+		return ""
+	}
+	var node any = claims
+	for _, key := range strings.Split(path, ".") {
+		key = strings.TrimSpace(key)
+		if key == "" {
+			return ""
+		}
+		next, ok := node.(map[string]any)
+		if !ok {
+			return ""
+		}
+		node, ok = next[key]
+		if !ok {
+			return ""
+		}
+	}
+	return claimText(node)
+}
+
+func claimText(value any) string {
+	switch leaf := value.(type) {
+	case string:
+		return strings.TrimSpace(leaf)
+	case json.Number:
+		return strings.TrimSpace(leaf.String())
+	case int:
+		return strconv.Itoa(leaf)
+	case int64:
+		return strconv.FormatInt(leaf, 10)
+	case float64:
+		if leaf == float64(int64(leaf)) {
+			return strconv.FormatInt(int64(leaf), 10)
+		}
+		return strconv.FormatFloat(leaf, 'f', -1, 64)
+	case bool:
+		return ""
+	default:
+		return ""
+	}
+}
+
+func claimBool(node map[string]any, key string) bool {
+	value, ok := node[key]
+	if !ok {
+		return false
+	}
+	verified, ok := value.(bool)
+	return ok && verified
 }
 
 func checkResponse(response *outbound.Response) error {

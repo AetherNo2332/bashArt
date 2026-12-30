@@ -234,16 +234,19 @@ func buildMaintenanceWiringGraph(t *testing.T) (*assembly.Slice1, *sql.DB, *main
 }
 
 // TestStartMaintenance_TriggersJobAfterGraphBuild: after BuildSlice1 the process
-// shell's startMaintenance helper launches the eleven jobs; the mail sweep
-// runs immediately and deletes an old email-log row from the real SQLite file.
-// stop then cancels every job goroutine and waits for Run to return.
+// shell's startMaintenance helper launches the registered maintenance jobs;
+// the mail sweep runs immediately and deletes an old email-log row from the
+// real SQLite file. stop then cancels every job goroutine and waits for Run to
+// return.
 func TestStartMaintenance_TriggersJobAfterGraphBuild(t *testing.T) {
 	graph, db, kv := buildMaintenanceWiringGraph(t)
 	ctx := context.Background()
 
-	// The runtime exposes all eleven real jobs, including the durable
-	// notification retry sweep, the storage migration drain sweep and the
-	// recycle-bin reclaim sweep.
+	// The inspection runtime exposes the registered sweeps, including the
+	// durable notification retry sweep, the storage migration drain sweep, the
+	// recycle-bin reclaim sweep and the unreferenced-asset reclaim sweep. This
+	// pins the job list as a data fact; per-job schedule fields are covered by
+	// the assembly TestMaintenanceRuntime_JobSchedule.
 	inspect, err := assembly.NewMaintenance(graph, assembly.MaintenanceDeps{
 		KV: kv, Now: time.Now, Location: time.UTC,
 		NewID: func() (string, error) { return "wiring-inspect", nil },
@@ -251,17 +254,26 @@ func TestStartMaintenance_TriggersJobAfterGraphBuild(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new maintenance for inspection: %v", err)
 	}
-	if got := len(inspect.Jobs()); got != 11 {
-		t.Fatalf("Jobs() count = %d, want 11", got)
+	registered := inspect.Jobs()
+	if len(registered) == 0 {
+		t.Fatal("inspection runtime registered no maintenance jobs")
 	}
+	seen := make(map[string]bool, len(registered))
 	foundNotifyRetry := false
 	foundReclaimTrash := false
-	for _, name := range inspect.Jobs() {
+	foundReclaimUnreferenced := false
+	for _, name := range registered {
+		if seen[name] {
+			t.Fatalf("duplicate maintenance job name %q", name)
+		}
+		seen[name] = true
 		switch name {
 		case "billing_notify_retry":
 			foundNotifyRetry = true
 		case "assets_reclaim_trash":
 			foundReclaimTrash = true
+		case "assets_reclaim_unreferenced":
+			foundReclaimUnreferenced = true
 		}
 	}
 	if !foundNotifyRetry {
@@ -269,6 +281,9 @@ func TestStartMaintenance_TriggersJobAfterGraphBuild(t *testing.T) {
 	}
 	if !foundReclaimTrash {
 		t.Fatal("assets_reclaim_trash is not registered")
+	}
+	if !foundReclaimUnreferenced {
+		t.Fatal("assets_reclaim_unreferenced is not registered")
 	}
 
 	old := time.Now().UTC().Add(-100 * 24 * time.Hour).Format("2006-01-02T15:04:05.000Z")

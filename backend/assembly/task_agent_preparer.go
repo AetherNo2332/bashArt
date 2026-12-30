@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"strings"
 
 	billingapi "bashart/backend/capability/billing/api"
@@ -45,10 +44,22 @@ func (p *capabilityTaskPreparer) Prepare(ctx context.Context, request taskapi.Pr
 // its execution lease lifetime. The frozen input is the caller's control
 // options plus the Run association so a replay stays byte-identical.
 func (p *capabilityTaskPreparer) prepareRunControlLease(request taskapi.PrepareRequest) (taskapi.Prepared, error) {
+	rawScope, ok := request.Options["scope"]
+	if !ok {
+		return taskapi.Prepared{}, fmt.Errorf("%w: agent.run requires a frozen scope", taskapi.ErrInvalid)
+	}
+	scopeJSON, err := json.Marshal(rawScope)
+	if err != nil {
+		return taskapi.Prepared{}, fmt.Errorf("%w: agent.run scope is not JSON serialisable", taskapi.ErrInvalid)
+	}
+	var scope agentWorkerScopeRef
+	if err := json.Unmarshal(scopeJSON, &scope); err != nil || !agentWorkerScopeUsable(scope) {
+		return taskapi.Prepared{}, fmt.Errorf("%w: agent.run scope is invalid", taskapi.ErrInvalid)
+	}
 	input, err := json.Marshal(struct {
 		RunID   string         `json:"run_id,omitempty"`
-		Options map[string]any `json:"options,omitempty"`
-	}{RunID: request.BusinessRef, Options: cloneOptions(request.Options)})
+		Options map[string]any `json:"options"`
+	}{RunID: request.BusinessRef, Options: map[string]any{"scope": map[string]string{"type": scope.Type, "id": scope.ID}}})
 	if err != nil {
 		return taskapi.Prepared{}, fmt.Errorf("%w: run control lease input cannot be frozen", taskapi.ErrInvalid)
 	}
@@ -65,7 +76,7 @@ func (p *capabilityTaskPreparer) prepareRunControlLease(request taskapi.PrepareR
 	}
 	return taskapi.Prepared{
 		TaskType: task.TypeForCapability("agent.run"), Capability: "agent.run", Operation: operation,
-		InputJSON: string(input), PlanJSON: string(plan), Unbilled: true,
+		InputJSON: input, PlanJSON: plan, Unbilled: true,
 	}, nil
 }
 
@@ -154,7 +165,7 @@ func (p *capabilityTaskPreparer) prepareModelStep(ctx context.Context, request t
 		return taskapi.Prepared{}, fmt.Errorf("%w: routed channel model is disabled or incomplete for text", taskapi.ErrInvalid)
 	}
 	var spec generationapi.CapabilitySpec
-	if err := json.Unmarshal([]byte(resolved.CapabilitySpecJSON), &spec); err != nil {
+	if err := json.Unmarshal(resolved.CapabilitySpec, &spec); err != nil {
 		return taskapi.Prepared{}, fmt.Errorf("%w: text capability profile is malformed", taskapi.ErrInvalid)
 	}
 	if !strings.EqualFold(spec.Capability, "text") {
@@ -196,10 +207,10 @@ func (p *capabilityTaskPreparer) prepareModelStep(ctx context.Context, request t
 	if sku != nil {
 		skuInput, skuOutput, skuCached = sku.InputTokenPriceMicrocredits, sku.OutputTokenPriceMicrocredits, sku.CachedTokenPriceMicrocredits
 	}
-	inputPrice := firstPositivePrice(skuInput, model.InputPriceMicrocredits, model.UnitPriceMicrocredits)
-	outputPrice := firstPositivePrice(skuOutput, model.OutputPriceMicrocredits)
-	cachedPrice := firstPositivePrice(skuCached, model.CachedPriceMicrocredits)
-	cacheWritePrice := model.CacheWritePriceMicrocredits
+	inputPrice := firstPositivePrice(skuInput, model.InputTokenPriceMicrocredits, model.UnitPriceMicrocredits)
+	outputPrice := firstPositivePrice(skuOutput, model.OutputTokenPriceMicrocredits)
+	cachedPrice := firstPositivePrice(skuCached, model.CachedTokenPriceMicrocredits)
+	cacheWritePrice := model.CacheWriteTokenPriceMicrocredits
 	if inputPrice <= 0 || outputPrice <= 0 {
 		return taskapi.Prepared{}, fmt.Errorf("%w: text model has no frozen input/output token price", taskapi.ErrInvalid)
 	}
@@ -214,22 +225,24 @@ func (p *capabilityTaskPreparer) prepareModelStep(ctx context.Context, request t
 	quote, err := p.media.billing.Quote(ctx, billingapi.QuoteRequest{
 		Capability: "text", BillingMode: "token", Text: promptText.String(), MaxOutputTokens: maxOutputTokens,
 		MultiplierBPS: multiplier, PriceCurrency: currency,
-		InputTokenPriceMicrocredits:      bigOfInt64(inputPrice),
-		OutputTokenPriceMicrocredits:     bigOfInt64(outputPrice),
-		CachedTokenPriceMicrocredits:     bigOfInt64(cachedPrice),
-		CacheWriteTokenPriceMicrocredits: bigOfInt64(cacheWritePrice),
+		InputTokenPriceMicrocredits:      inputPrice,
+		OutputTokenPriceMicrocredits:     outputPrice,
+		CachedTokenPriceMicrocredits:     cachedPrice,
+		CacheWriteTokenPriceMicrocredits: cacheWritePrice,
 	})
 	if err != nil {
 		return taskapi.Prepared{}, fmt.Errorf("%w: billing quote failed: %v", taskapi.ErrInvalid, err)
 	}
-	amount, err := bigToInt64(quote.Microcredits)
-	if err != nil || amount <= 0 {
+	amount := quote.Microcredits
+	if amount <= 0 {
 		return taskapi.Prepared{}, fmt.Errorf("%w: quoted amount is not a positive int64", taskapi.ErrInvalid)
 	}
-	rate, err := bigToInt64(quote.CurrencyRateMicrocredits)
-	if err != nil || rate < 0 {
+	rate := quote.CurrencyRateMicrocredits
+	if rate < 0 {
 		return taskapi.Prepared{}, fmt.Errorf("%w: quoted currency rate is invalid", taskapi.ErrInvalid)
 	}
+	// agent.model_step reserves no channel model id, so the billing cost
+	// snapshot stays unknown (all cost legs nil) rather than fabricated.
 	snapshot := taskapi.ReserveSnapshot{
 		Capability: "agent.model_step", BillingMode: quote.BillingMode, Microcredits: amount,
 		ChargeLimitSet: true, ChargeLimitMicrocredits: amount, MultiplierBPS: quote.MultiplierBPS,
@@ -276,13 +289,7 @@ func (p *capabilityTaskPreparer) prepareModelStep(ctx context.Context, request t
 		LogicalModelID: resolved.LogicalModel.ID, LogicalModelRevisionID: resolved.Revision.ID,
 		RouteID: resolved.Route.ID, ChannelModelID: resolved.ChannelModelID, ChannelID: resolved.ChannelID,
 		Model: providerModelKey, Protocol: channelModel.Protocol,
-		InputJSON: string(inputJSON), PlanJSON: string(planJSON),
+		InputJSON: inputJSON, PlanJSON: planJSON,
 		ChargeMicrocredits: amount, MultiplierBPS: quote.MultiplierBPS, Reserve: snapshot,
 	}, nil
-}
-
-func bigOfInt64(value int64) big.Int {
-	var out big.Int
-	out.SetInt64(value)
-	return out
 }

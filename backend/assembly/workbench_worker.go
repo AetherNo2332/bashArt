@@ -343,10 +343,10 @@ func (r *WorkerRuntime) RunOnce(ctx context.Context) (bool, error) {
 	}
 	var input preparedInput
 	var plan preparedPlan
-	if err := json.Unmarshal([]byte(rule.InputJSON), &input); err != nil {
+	if err := json.Unmarshal(rule.InputJSON, &input); err != nil {
 		return true, r.fail(ctx, lease, "stored input snapshot is malformed")
 	}
-	if err := json.Unmarshal([]byte(rule.PlanJSON), &plan); err != nil {
+	if err := json.Unmarshal(rule.PlanJSON, &plan); err != nil {
 		return true, r.fail(ctx, lease, "stored plan snapshot is malformed")
 	}
 	adapter, ok := r.protocol.Resolve(plan.Protocol)
@@ -956,7 +956,7 @@ func (r *WorkerRuntime) completeResult(ctx context.Context, lease taskapi.Lease,
 			return r.failAfterProviderSuccess(ctx, lease, "provider text result snapshot encode failed", true)
 		}
 		return r.tasks.CompleteClaimed(ctx, lease, taskapi.Completion{
-			Status: "succeeded", ResultJSON: string(encoded), Usage: usage,
+			Status: "succeeded", ResultJSON: encoded, Usage: usage,
 		})
 	}
 	resources, outputs, err := r.persistMedia(ctx, lease, result)
@@ -966,20 +966,25 @@ func (r *WorkerRuntime) completeResult(ctx context.Context, lease taskapi.Lease,
 	if len(outputs) == 0 {
 		return r.failAfterProviderSuccess(ctx, lease, "provider returned no media output", false)
 	}
+	// Image orders settle the actual delivered image count. Non-image outputs
+	// keep their usage untouched (Quantity stays whatever the caller supplied).
+	if strings.EqualFold(strings.TrimSpace(capability), "image") {
+		usage.Quantity = int64(len(outputs))
+	}
 	encoded, err := json.Marshal(struct {
 		Outputs   []protocolapi.MediaReference `json:"outputs"`
-		Resources []taskapi.Resource           `json:"resources"`
+		Resources []taskapi.TaskResource           `json:"resources"`
 	}{Outputs: outputs, Resources: resources})
 	if err != nil {
 		return r.failAfterProviderSuccess(ctx, lease, "provider result snapshot encode failed", true)
 	}
 	return r.tasks.CompleteClaimed(ctx, lease, taskapi.Completion{
-		Status: "succeeded", ResultJSON: string(encoded), Resources: resources,
+		Status: "succeeded", ResultJSON: encoded, Resources: resources,
 		Usage: usage,
 	})
 }
 
-func (r *WorkerRuntime) persistMedia(ctx context.Context, lease taskapi.Lease, result *protocolapi.Result) ([]taskapi.Resource, []protocolapi.MediaReference, error) {
+func (r *WorkerRuntime) persistMedia(ctx context.Context, lease taskapi.Lease, result *protocolapi.Result) ([]taskapi.TaskResource, []protocolapi.MediaReference, error) {
 	type item struct {
 		kind  string
 		media protocolapi.MediaReference
@@ -994,7 +999,7 @@ func (r *WorkerRuntime) persistMedia(ctx context.Context, lease taskapi.Lease, r
 	for _, media := range result.Audios {
 		items = append(items, item{kind: "audio", media: media})
 	}
-	resources := make([]taskapi.Resource, 0, len(items))
+	resources := make([]taskapi.TaskResource, 0, len(items))
 	outputs := make([]protocolapi.MediaReference, 0, len(items))
 	for index, entry := range items {
 		body, extension, err := r.mediaBytes(ctx, entry.media)
@@ -1009,7 +1014,7 @@ func (r *WorkerRuntime) persistMedia(ctx context.Context, lease taskapi.Lease, r
 		if err != nil {
 			return nil, nil, err
 		}
-		resources = append(resources, taskapi.Resource{ID: resource.ID, Kind: entry.kind, Role: "output",
+		resources = append(resources, taskapi.TaskResource{ID: resource.ID, Kind: entry.kind, Role: "output",
 			Name: "output-" + strconv.Itoa(index) + extension})
 		output := entry.media
 		outputs = append(outputs, output)

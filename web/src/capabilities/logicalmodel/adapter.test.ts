@@ -3,8 +3,10 @@ import type { FetchLike } from '@/foundation/http'
 import { createLogicalModelAdapter, type LogicalModelAdapter } from './adapter'
 import type {
   AdminModelDTO,
+  AdminLogicalModelDetailDTO,
   LogicalModelError,
   LogicalModelDTO,
+  FrontendModelSummaryDTO,
   LogicalModelDetailDTO,
   LogicalModelPriceSKUDTO,
   LogicalModelRevisionDTO,
@@ -54,7 +56,11 @@ const GROUP_WIRE: UserGroupWire = {
   points_per_usd: 1,
   points_per_cny: 100,
   all_channels: true,
-  model_overrides_json: '',
+  model_overrides: [],
+  channel_ids: ['ch-1'],
+  is_default: true,
+  override_count: 0,
+  user_count: 12,
   created_at: '2026-12-19T00:00:00Z',
   updated_at: '2026-12-19T00:00:00Z',
 }
@@ -74,21 +80,30 @@ const PUBLIC_MODEL: LogicalModelDTO = {
   price_policy: 'channel',
   billing_mode: 'per_call',
   unit_price_microcredits: 120000,
-  input_price_microcredits: 0,
-  output_price_microcredits: 0,
-  cached_price_microcredits: 0,
-  cache_write_price_microcredits: 0,
-  legacy_model_ids_json: '["legacy-hero"]',
+  input_token_price_microcredits: 0,
+  output_token_price_microcredits: 0,
+  cached_token_price_microcredits: 0,
+  cache_write_token_price_microcredits: 0,
+  legacy_model_ids: ['legacy-hero'],
   created_at: '2026-12-14T12:00:00Z',
   updated_at: '2026-12-14T12:30:00Z',
+}
+
+/** 公共目录摘要行（`GET /api/models`）：只携带 summary 字段。 */
+const PUBLIC_SUMMARY: FrontendModelSummaryDTO = {
+  id: 'lm1',
+  code: 'hero-video',
+  name: 'Hero Video',
+  capability: 'video',
+  sort_order: 2,
 }
 
 const PUBLIC_REVISION: LogicalModelRevisionDTO = {
   id: 'rev-1',
   logical_model_id: 'lm1',
   version: 3,
-  capability_spec_json: '{"capability":"video","operations":["text_to_video"]}',
-  default_options_json: '{"duration":5}',
+  capability_spec: { capability: 'video', operations: ['text_to_video'] },
+  default_options: { duration: 5 },
   created_by: 'admin-1',
   created_at: '2026-12-14T12:30:00Z',
 }
@@ -110,7 +125,7 @@ const PRICE_SKU: LogicalModelPriceSKUDTO = {
   code: 'standard',
   name: '标准',
   selector_key: 'duration',
-  selector_json: '{"lte":5}',
+  selector: { lte: 5 },
   billing_mode: 'per_call',
   unit_price_microcredits: 120000,
   input_token_price_microcredits: 1,
@@ -121,6 +136,19 @@ const PRICE_SKU: LogicalModelPriceSKUDTO = {
   version: 1,
   created_at: '2026-12-14T12:31:00Z',
   updated_at: '2026-12-14T12:31:00Z',
+}
+
+const ADMIN_ROUTE: AdminLogicalModelDetailDTO['routes'][number] = {
+  route_id: 'route-1',
+  channel_model_id: 'channel-model-1',
+  channel_id: 'channel-1',
+  enabled: true,
+  priority: 10,
+  weight: 100,
+  channel_enabled: true,
+  channel_model_enabled: true,
+  capability_conflict: false,
+  reason: '',
 }
 
 const MODEL_INPUT: LogicalModelWriteInput = {
@@ -136,14 +164,14 @@ const MODEL_INPUT: LogicalModelWriteInput = {
 }
 
 describe('capabilities/logicalmodel adapter', () => {
-  test('listCatalog 读取公共 /api/models，不经过管理员端点并保留公共 DTO 字段', async () => {
-    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, [PUBLIC_MODEL]))
+  test('listCatalog 读取公共 /api/models，不经过管理员端点并只返回摘要字段', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, [PUBLIC_SUMMARY]))
     const adapter = makeAdapter(fetchImpl)
     const controller = new AbortController()
 
     const got = await adapter.listCatalog(controller.signal)
 
-    expect(got).toEqual([PUBLIC_MODEL])
+    expect(got).toEqual([PUBLIC_SUMMARY])
     expect(calls).toHaveLength(1)
     expect(calls[0]?.input).toBe('/api/models')
     expect(calls[0]?.init.method).toBe('GET')
@@ -162,13 +190,13 @@ describe('capabilities/logicalmodel adapter', () => {
 
   test('baseUrl=/api（能力包默认运行时）时公共目录不重复 /api 前缀，后台轴仍保留 /api/admin', async () => {
     const { fetchImpl, calls } = fakeFetch((input) => {
-      if (input === '/api/models') return jsonResponse(200, [PUBLIC_MODEL])
+      if (input === '/api/models') return jsonResponse(200, [PUBLIC_SUMMARY])
       if (input === '/api/admin/logical-models') return jsonResponse(200, [])
       throw new Error(`unexpected request: ${input}`)
     })
     const adapter = makeAdapter(fetchImpl, '/api')
 
-    await expect(adapter.listCatalog()).resolves.toEqual([PUBLIC_MODEL])
+    await expect(adapter.listCatalog()).resolves.toEqual([PUBLIC_SUMMARY])
     await adapter.listModels()
 
     expect(calls.map((call) => call.input)).toEqual(['/api/models', '/api/admin/logical-models'])
@@ -231,14 +259,20 @@ describe('capabilities/logicalmodel adapter', () => {
     })
   })
 
-  test('listModels 读取后台模型投影并保留 wire 字段', async () => {
+  test('listModels 读取后台模型投影：GET /admin/logical-models 并透传完整 wire 行', async () => {
     const model: AdminModelDTO = {
       id: 'lm1',
       code: 'hero-video',
       name: 'Hero Video',
+      icon: 'sparkles',
+      description: 'cinematic video model',
       capability: 'video',
       enabled: true,
+      sort_order: 2,
       revision_sequence: 3,
+      unit_price_microcredits: 120000,
+      capability_spec: { capability: 'video', operations: ['text_to_video'] },
+      route_available: true,
       updated_at: '2026-12-14T12:00:00Z',
     }
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, [model]))
@@ -249,6 +283,70 @@ describe('capabilities/logicalmodel adapter', () => {
     expect(calls[0]?.init.method).toBe('GET')
     expect(calls[0]?.init.credentials).toBe('include')
     expect(calls[0]?.input).toBe('/admin/logical-models')
+  })
+
+  test('listModels 原样透传 icon/description/sort_order/unit_price_microcredits/capability_spec，不解析 spec、不补降级值', async () => {
+    const spec = { capability: 'video', operations: ['text_to_video'] }
+    const withSpec: AdminModelDTO = {
+      id: 'lm1',
+      code: 'hero-video',
+      name: 'Hero Video',
+      icon: 'sparkles',
+      description: 'cinematic video model',
+      capability: 'video',
+      enabled: true,
+      sort_order: 2,
+      revision_sequence: 3,
+      unit_price_microcredits: 120000,
+      capability_spec: spec,
+      route_available: true,
+      updated_at: '2026-12-14T12:00:00Z',
+    }
+    // 无 active revision：wire 省略 capability_spec 键；适配器不得注入空 spec 或兜底摘要。
+    const noSpecKey: AdminModelDTO = {
+      id: 'lm2',
+      code: 'img-model',
+      name: 'Image Model',
+      capability: 'image',
+      enabled: false,
+      sort_order: 5,
+      revision_sequence: 0,
+      unit_price_microcredits: 0,
+      route_available: false,
+      updated_at: '2026-12-14T12:30:00Z',
+    }
+    // 空对象 spec 形态：原样透传空对象，不解析、不替换。
+    const emptySpec: AdminModelDTO = {
+      ...noSpecKey,
+      id: 'lm3',
+      code: 'audio-model',
+      capability: 'audio',
+      sort_order: 9,
+      capability_spec: {},
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, [withSpec, noSpecKey, emptySpec]))
+    const adapter = makeAdapter(fetchImpl)
+
+    const got = await adapter.listModels()
+
+    expect(got).toHaveLength(3)
+    expect(got[0]).toMatchObject({
+      icon: 'sparkles',
+      description: 'cinematic video model',
+      sort_order: 2,
+      unit_price_microcredits: 120000,
+      capability_spec: spec,
+    })
+    expect(got[1]?.icon).toBeUndefined()
+    expect(got[1]?.description).toBeUndefined()
+    expect(got[1]?.sort_order).toBe(5)
+    expect(got[1]?.unit_price_microcredits).toBe(0)
+    expect(got[1]?.capability_spec).toBeUndefined()
+    expect(got[2]?.sort_order).toBe(9)
+    expect(got[2]?.unit_price_microcredits).toBe(0)
+    expect(got[2]?.capability_spec).toEqual({})
+    expect(calls[0]?.input).toBe('/admin/logical-models')
+    expect(calls[0]?.init.method).toBe('GET')
   })
 
   test('listGroups 请求 /admin/user-groups 并把 wire 投影为 camelCase 分组', async () => {
@@ -312,7 +410,7 @@ describe('capabilities/logicalmodel adapter', () => {
     pointsPerUsd: 2,
     pointsPerCny: 200,
     allChannels: false,
-    modelOverridesJson: '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
+    modelOverrides: [{ model_key: 'video-x', ratio_basis_points: 20000 }],
   }
 
   test('createGroup POST /admin/user-groups 并把 wire 投影回 camelCase', async () => {
@@ -328,7 +426,11 @@ describe('capabilities/logicalmodel adapter', () => {
       points_per_usd: 2,
       points_per_cny: 200,
       all_channels: false,
-      model_overrides_json: '',
+      model_overrides: [],
+      channel_ids: [],
+      is_default: false,
+      override_count: 1,
+      user_count: 3,
       created_at: '',
       updated_at: '',
     }
@@ -350,7 +452,7 @@ describe('capabilities/logicalmodel adapter', () => {
       points_per_usd: 2,
       points_per_cny: 200,
       all_channels: false,
-      model_overrides_json: '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
+      model_overrides: [{ model_key: 'video-x', ratio_basis_points: 20000 }],
     })
   })
 
@@ -437,10 +539,10 @@ describe('capabilities/logicalmodel adapter', () => {
       price_policy: 'channel',
       billing_mode: 'per_call',
       unit_price_microcredits: 0,
-      input_price_microcredits: 0,
-      output_price_microcredits: 0,
-      cached_price_microcredits: 0,
-      cache_write_price_microcredits: 0,
+      input_token_price_microcredits: 0,
+      output_token_price_microcredits: 0,
+      cached_token_price_microcredits: 0,
+      cache_write_token_price_microcredits: 0,
     })
     expect(body).not.toHaveProperty('sortOrder')
     expect(body).not.toHaveProperty('id')
@@ -467,12 +569,12 @@ describe('capabilities/logicalmodel adapter', () => {
     expect(body).not.toHaveProperty('sortOrder')
   })
 
-  test('publishRevision POST .../revisions，body 用 capability_spec_json/default_options_json JSON 对象且空串归一为 {}', async () => {
+  test('publishRevision POST .../revisions，body 用 capability_spec/default_options 对象提交', async () => {
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(201, PUBLIC_REVISION))
     const adapter = makeAdapter(fetchImpl)
     const input: LogicalRevisionPublishInput = {
-      capabilitySpecJson: '{"capability":"video"}',
-      defaultOptionsJson: '',
+      capabilitySpec: { capability: 'video' },
+      defaultOptions: {},
     }
 
     const got = await adapter.publishRevision('lm1', input)
@@ -481,21 +583,9 @@ describe('capabilities/logicalmodel adapter', () => {
     expect(calls[0]?.input).toBe('/admin/logical-models/lm1/revisions')
     expect(calls[0]?.init.method).toBe('POST')
     expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
-      capability_spec_json: { capability: 'video' },
-      default_options_json: {},
+      capability_spec: { capability: 'video' },
+      default_options: {},
     })
-  })
-
-  test('publishRevision 在前端拦截非法或非对象 JSON，不发网络请求', async () => {
-    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(201, PUBLIC_REVISION))
-    const adapter = makeAdapter(fetchImpl)
-    await expect(
-      adapter.publishRevision('lm1', { capabilitySpecJson: '{bad', defaultOptionsJson: '{}' }),
-    ).rejects.toMatchObject({ kind: 'invalid', status: 400 })
-    await expect(
-      adapter.publishRevision('lm1', { capabilitySpecJson: '[1,2]', defaultOptionsJson: '{}' }),
-    ).rejects.toMatchObject({ kind: 'invalid', status: 400 })
-    expect(calls).toHaveLength(0)
   })
 
   test('saveRoute POST /admin/logical-routes，wire 字段 snake_case 且 id 有值才下发', async () => {
@@ -538,7 +628,7 @@ describe('capabilities/logicalmodel adapter', () => {
       code: 'standard',
       name: '标准',
       selectorKey: 'duration',
-      selectorJson: '{"lte":5}',
+      selector: { lte: 5 },
       billingMode: 'per_call',
       unitPriceMicrocredits: 120000,
       inputTokenPriceMicrocredits: 1,
@@ -559,7 +649,7 @@ describe('capabilities/logicalmodel adapter', () => {
       code: 'standard',
       name: '标准',
       selector_key: 'duration',
-      selector_json: '{"lte":5}',
+      selector: { lte: 5 },
       billing_mode: 'per_call',
       unit_price_microcredits: 120000,
       input_token_price_microcredits: 1,
@@ -587,12 +677,15 @@ describe('capabilities/logicalmodel adapter', () => {
     expect(calls.every((c) => c.init.credentials === 'include')).toBe(true)
   })
 
-  test('getAdminModelDetail GET .../detail，routes/price_skus 归一化且 revision 可选', async () => {
-    const full: LogicalModelDetailDTO = {
+  test('getAdminModelDetail GET .../detail，routes/price_skus 归一化、投影字段透传且 revision 可选', async () => {
+    const full: AdminLogicalModelDetailDTO = {
       model: PUBLIC_MODEL,
       revision: PUBLIC_REVISION,
-      routes: [PUBLIC_ROUTE],
+      routes: [ADMIN_ROUTE],
       price_skus: [PRICE_SKU],
+      route_available: true,
+      route_error: '',
+      capability_source_error: '',
     }
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, full))
     const adapter = makeAdapter(fetchImpl, '/api')
@@ -607,12 +700,22 @@ describe('capabilities/logicalmodel adapter', () => {
     expect(calls[0]?.init.signal).toBe(controller.signal)
 
     const nullFetch = fakeFetch(() =>
-      jsonResponse(200, { model: PUBLIC_MODEL, routes: null, price_skus: null }),
+      jsonResponse(200, {
+        model: PUBLIC_MODEL,
+        routes: null,
+        price_skus: null,
+        route_available: false,
+        route_error: 'no route',
+        capability_source_error: 'no source',
+      }),
     )
     const normalized = await makeAdapter(nullFetch.fetchImpl).getAdminModelDetail('lm1')
     expect(normalized.routes).toEqual([])
     expect(normalized.price_skus).toEqual([])
     expect(normalized.revision).toBeUndefined()
+    expect(normalized.route_available).toBe(false)
+    expect(normalized.route_error).toBe('no route')
+    expect(normalized.capability_source_error).toBe('no source')
   })
 
   test('写端点 409 分类为 conflict，不吞错、不假成功', async () => {
@@ -808,5 +911,49 @@ describe('capabilities/logicalmodel 系统默认模型管理端口', () => {
     await expect(adapter.setSystemDefault('  ', 'lm1', 0)).rejects.toMatchObject({ kind: 'invalid' })
     await expect(adapter.setSystemDefault('image', '  ', 0)).rejects.toMatchObject({ kind: 'invalid' })
     expect(calls).toHaveLength(0)
+  })
+})
+
+describe('capabilities/logicalmodel 线路模拟端口', () => {
+  test('simulateModel POST 模拟端点并透传能力 / 操作 / 输入，回传候选结果', async () => {
+    const result = {
+      model_id: 'lm-1',
+      capability: 'image',
+      operation: 'text_to_image',
+      product_match: true,
+      product_match_reasons: ['pool open'],
+      selected_route_id: 'route-1',
+      candidates: [
+        {
+          route_id: 'route-1',
+          channel_model_id: 'cm-1',
+          channel_id: 'c1',
+          enabled: true,
+          priority: 5,
+          weight: 9,
+          channel_enabled: true,
+          channel_model_enabled: true,
+          in_pool: true,
+          matched: true,
+          selected: true,
+          reasons: ['matched'],
+        },
+      ],
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, result))
+    const adapter = makeAdapter(fetchImpl)
+
+    const got = await adapter.simulateModel('lm-1', { capability: 'image', operation: 'text_to_image', input: { size: 1 } })
+
+    expect(got).toEqual(result)
+    expect(calls[0]?.input).toBe('/admin/logical-models/lm-1/simulate')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ capability: 'image', operation: 'text_to_image', input: { size: 1 } })
+  })
+
+  test('simulateModel 403 归一为 forbidden，不吞成成功', async () => {
+    const { fetchImpl } = fakeFetch(() => jsonResponse(403, { code: 'logicalmodel.forbidden', message: 'denied' }))
+    await expect(makeAdapter(fetchImpl).simulateModel('lm-1', { capability: 'image', operation: 'text_to_image' }))
+      .rejects.toMatchObject({ kind: 'forbidden', status: 403 })
   })
 })

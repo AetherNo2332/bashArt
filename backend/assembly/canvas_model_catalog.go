@@ -4,7 +4,7 @@
 // into the canvas domain.
 //
 // Resolution chain: model ref (logical model id or code) -> logicalmodel
-// catalog row -> active revision (capability_spec_json + default_options_json)
+// catalog row -> active revision (capability_spec + default_options)
 // -> canvas ModelCapability options. Any step that cannot be decided fails
 // closed with canvasapi.ErrCapabilityUnavailable.
 //
@@ -102,12 +102,12 @@ func (c *canvasModelCatalog) Capabilities(ctx context.Context, modelRef string) 
 		return canvasapi.ModelCapability{}, fmt.Errorf("%w: revision %q: %v", canvasapi.ErrCapabilityUnavailable, model.ActiveRevisionID, err)
 	}
 	var spec capabilitySpec
-	if err := json.Unmarshal([]byte(rev.CapabilitySpecJSON), &spec); err != nil {
+	if err := json.Unmarshal(rev.CapabilitySpec, &spec); err != nil {
 		return canvasapi.ModelCapability{}, fmt.Errorf("%w: capability spec of %q is malformed: %v", canvasapi.ErrCapabilityUnavailable, modelRef, err)
 	}
 	defaults := map[string]any{}
-	if raw := strings.TrimSpace(rev.DefaultOptionsJSON); raw != "" && raw != "null" {
-		if err := json.Unmarshal([]byte(raw), &defaults); err != nil {
+	if raw := strings.TrimSpace(string(rev.DefaultOptions)); raw != "" && raw != "null" {
+		if err := json.Unmarshal(rev.DefaultOptions, &defaults); err != nil {
 			defaults = map[string]any{}
 		}
 	}

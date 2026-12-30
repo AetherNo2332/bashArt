@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -22,12 +23,15 @@ import (
 // this alias instead.
 type Deps = api.Deps
 
-// Bundle is the surface a consumer tests: the four contracts of the capability.
+// Bundle is the surface a consumer tests: the exposed contracts of the capability.
 type Bundle struct {
 	Accounts   api.Authenticator
 	Principals api.PrincipalIssuer
 	Authorizer api.TargetAuthorizer
 	Grants     api.WorkerGrantManager
+	Directory  api.DirectoryReader
+	Activity   api.ActivityMetricsReader
+	Overview   api.UserOverviewReader
 }
 
 // Run exercises every contract method with one positive and one decisive
@@ -247,6 +251,124 @@ func Run(t *testing.T, newBundle func(Deps) (Bundle, error)) {
 			t.Fatalf("bound projection = %+v", bound)
 		}
 	})
+
+	t.Run("directory_reader_projects_accounts", func(t *testing.T) {
+		bundle, _ := newModule(t, newBundle)
+		if bundle.Directory == nil {
+			t.Skip("directory reader contract not wired")
+		}
+		first, err := bundle.Accounts.Register(ctx, "alice", "alice@example.com", "correct-horse", "Alice")
+		if err != nil {
+			t.Fatalf("register: %v", err)
+		}
+		second, err := bundle.Accounts.Register(ctx, "bob", "bob@example.com", "correct-horse", "Bob")
+		if err != nil {
+			t.Fatalf("register: %v", err)
+		}
+
+		summaries, err := bundle.Directory.BatchByIDs(ctx, []string{second.UserID, first.UserID, "ghost"})
+		if err != nil {
+			t.Fatalf("batch by ids: %v", err)
+		}
+		if len(summaries) != 2 {
+			t.Fatalf("batch = %+v, want 2 (unknown id omitted)", summaries)
+		}
+		if summaries[0].UserID != second.UserID || summaries[1].UserID != first.UserID {
+			t.Fatalf("batch order = %+v, want input order preserved", summaries)
+		}
+		byID := map[string]api.AdminUserSummary{}
+		for _, summary := range summaries {
+			byID[summary.UserID] = summary
+		}
+		if byID[first.UserID].Username != "alice" || byID[first.UserID].DisplayName != "Alice" {
+			t.Fatalf("alice summary = %+v", byID[first.UserID])
+		}
+		if byID[second.UserID].Username != "bob" || byID[second.UserID].Email != "bob@example.com" {
+			t.Fatalf("bob summary = %+v", byID[second.UserID])
+		}
+
+		ids, err := bundle.Directory.SearchIDs(ctx, "bob", 10)
+		if err != nil {
+			t.Fatalf("search: %v", err)
+		}
+		if len(ids) != 1 || ids[0] != second.UserID {
+			t.Fatalf("search ids = %v, want [%s]", ids, second.UserID)
+		}
+
+		names, err := bundle.Directory.DisplayNames(ctx, []string{first.UserID, second.UserID})
+		if err != nil {
+			t.Fatalf("display names: %v", err)
+		}
+		alice, ok := names[first.UserID]
+		if !ok {
+			t.Fatalf("names = %v, missing alice", names)
+		}
+		if alice.UserName != "alice" || alice.DisplayName != "Alice" || alice.Account != "alice@example.com" {
+			t.Fatalf("alice projection = %+v", alice)
+		}
+		masked := alice.Masked()
+		if masked.UserName != "a**" || masked.DisplayName != "A**" || masked.Account != "a**" {
+			t.Fatalf("masked = %+v, want first char redacted", masked)
+		}
+	})
+
+	t.Run("login_activity_metrics_projects", func(t *testing.T) {
+		bundle, fixture := newModule(t, newBundle)
+		if bundle.Activity == nil {
+			t.Skip("activity reader contract not wired")
+		}
+		if _, err := bundle.Accounts.Register(ctx, "alice", "alice@example.com", "correct-horse", "Alice"); err != nil {
+			t.Fatalf("register: %v", err)
+		}
+		if _, err := bundle.Accounts.Register(ctx, "bob", "bob@example.com", "correct-horse", "Bob"); err != nil {
+			t.Fatalf("register: %v", err)
+		}
+		if _, err := bundle.Accounts.Login(ctx, "bob", "correct-horse", api.RequestFingerprint{}); err != nil {
+			t.Fatalf("login: %v", err)
+		}
+
+		result, err := bundle.Activity.UserActivityMetrics(ctx, api.UserActivityQuery{TrendDays: 7})
+		if err != nil {
+			t.Fatalf("metrics: %v", err)
+		}
+		if result.Scope != api.ActivityScopeLoginActive {
+			t.Fatalf("scope = %q, want %q", result.Scope, api.ActivityScopeLoginActive)
+		}
+		if result.AsOf != fixture.day() {
+			t.Fatalf("as_of = %q, want %q", result.AsOf, fixture.day())
+		}
+		if result.DAU.Current != 2 {
+			t.Fatalf("DAU current = %d, want 2", result.DAU.Current)
+		}
+		if len(result.Trend) != 7 {
+			t.Fatalf("trend length = %d, want 7", len(result.Trend))
+		}
+		last := result.Trend[len(result.Trend)-1]
+		if last.Day != fixture.day() || last.ActiveUsers != 2 || last.Logins != 3 {
+			t.Fatalf("today trend day = %+v", last)
+		}
+	})
+
+	t.Run("overview_reader_projects_account_totals", func(t *testing.T) {
+		bundle, _ := newModule(t, newBundle)
+		if bundle.Overview == nil {
+			t.Skip("overview reader contract not wired")
+		}
+		if _, err := bundle.Accounts.Register(ctx, "alice", "alice@example.com", "correct-horse", "Alice"); err != nil {
+			t.Fatalf("register: %v", err)
+		}
+		if _, err := bundle.Accounts.Register(ctx, "bob", "bob@example.com", "correct-horse", "Bob"); err != nil {
+			t.Fatalf("register: %v", err)
+		}
+
+		totals, err := bundle.Overview.UserOverviewTotals(ctx)
+		if err != nil {
+			t.Fatalf("overview totals: %v", err)
+		}
+		if totals.TotalUsers != 2 || totals.ActiveUsers != 2 || totals.DisabledUsers != 0 || totals.Admins != 1 {
+			t.Fatalf("totals = %+v, want total 2 active 2 disabled 0 admins 1", totals)
+		}
+	})
 }
 
 func newModule(t *testing.T, newBundle func(Deps) (Bundle, error)) (Bundle, *fixture) {
@@ -274,8 +396,18 @@ type fixture struct {
 	counters     map[string]int64
 	deliveries   []api.Delivery
 	auditEntries []auditmodel.Entry
+	activity     map[string]activityFixtureRow
 	now          time.Time
 	nextID       int
+}
+
+// activityFixtureRow is one in-memory (user, day) login fact behind the ledger port.
+type activityFixtureRow struct {
+	userID string
+	day    string
+	logins int
+	first  time.Time
+	last   time.Time
 }
 
 func newFixture() *fixture {
@@ -287,9 +419,12 @@ func newFixture() *fixture {
 		states:     map[string]api.OAuthState{},
 		nonces:     map[string]bool{},
 		counters:   map[string]int64{},
+		activity:   map[string]activityFixtureRow{},
 		now:        time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC),
 	}
 }
+
+func (f *fixture) day() string { return f.now.UTC().Format("2006-01-02") }
 
 func (f *fixture) deps() api.Deps {
 	return api.Deps{
@@ -304,13 +439,14 @@ func (f *fixture) deps() api.Deps {
 		Policy:     f,
 		Audit:      f,
 		Admin:      f,
+		Activity:   f,
 		Now:        func() time.Time { return f.now },
 		NewID:      f.id,
 		Fetch: func(context.Context, api.OutboundRequest) (*outbound.Response, error) {
 			return nil, errors.New("contracttest: no HTTP egress expected")
 		},
 		Rand:      &sequenceReader{},
-		Providers: []api.Provider{testProvider()},
+		Providers: []api.OAuthProvider{testProvider()},
 		Scopes:    []string{"run"},
 		GrantKeys: [][]byte{testSecret()},
 	}
@@ -371,6 +507,87 @@ func (f *fixture) UserCount(_ context.Context) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.users), nil
+}
+
+func (f *fixture) CountActiveAdminsExcluding(_ context.Context, excludeID string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	count := 0
+	for _, user := range f.users {
+		if user.Role == "admin" && user.Status == "active" && user.ID != excludeID {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (f *fixture) CountUsersByGroupCode(_ context.Context, code string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	count := 0
+	for _, user := range f.users {
+		if user.UserGroup == code {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (f *fixture) BatchByIDs(_ context.Context, ids []string) ([]api.AdminUserSummary, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []api.AdminUserSummary{}
+	for _, id := range ids {
+		if user, ok := f.users[id]; ok {
+			out = append(out, api.AdminUserSummary{
+				UserID: user.ID, Username: user.Username, Email: user.Email,
+				DisplayName: user.DisplayName, Role: user.Role, Status: user.Status,
+				UserGroup: user.UserGroup, IsPromoter: user.IsPromoter,
+				EmailVerified: !user.EmailVerifiedAt.IsZero(),
+				CreatedAt:     user.CreatedAt, LastLoginAt: user.LastLoginAt,
+			})
+		}
+	}
+	return out, nil
+}
+
+func (f *fixture) SearchIDs(_ context.Context, query string, limit int) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if query == "" || limit <= 0 {
+		return []string{}, nil
+	}
+	out := []string{}
+	for _, user := range f.users {
+		if strings.Contains(user.Username, query) || strings.Contains(user.Email, query) ||
+			strings.Contains(user.Phone, query) || strings.Contains(user.DisplayName, query) {
+			out = append(out, user.ID)
+		}
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+// OverviewTotals aggregates the in-memory account facts for the overview strip.
+func (f *fixture) OverviewTotals(_ context.Context) (api.UserOverviewTotals, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := api.UserOverviewTotals{}
+	for _, user := range f.users {
+		out.TotalUsers++
+		switch user.Status {
+		case "active":
+			out.ActiveUsers++
+		case "disabled":
+			out.DisabledUsers++
+		}
+		if user.Role == "admin" && user.Status == "active" {
+			out.Admins++
+		}
+	}
+	return out, nil
 }
 
 // RegistrationPolicy is the test policy source: contract tests project the zero
@@ -641,6 +858,58 @@ func (f *fixture) Deliver(_ context.Context, delivery api.Delivery) error {
 
 func (f *fixture) EmailAllowed(_ context.Context, _ string) (bool, error) { return true, nil }
 
+// RecordLogin models the idempotent (user, day) ledger upsert.
+func (f *fixture) RecordLogin(_ context.Context, userID, day string, now time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := userID + "|" + day
+	row, ok := f.activity[key]
+	if !ok {
+		f.activity[key] = activityFixtureRow{userID: userID, day: day, logins: 1, first: now, last: now}
+		return nil
+	}
+	row.logins++
+	row.last = now
+	f.activity[key] = row
+	return nil
+}
+
+// CountActiveUsersInWindow models the inclusive distinct-user count.
+func (f *fixture) CountActiveUsersInWindow(_ context.Context, start, end string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	seen := map[string]bool{}
+	for _, r := range f.activity {
+		if r.day >= start && r.day <= end {
+			seen[r.userID] = true
+		}
+	}
+	return len(seen), nil
+}
+
+// DailyActivity models the per-day distinct users and summed login count.
+func (f *fixture) DailyActivity(_ context.Context, start, end string) ([]api.ActivityTrendDay, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	users := map[string]map[string]bool{}
+	logins := map[string]int{}
+	for _, r := range f.activity {
+		if r.day < start || r.day > end {
+			continue
+		}
+		if users[r.day] == nil {
+			users[r.day] = map[string]bool{}
+		}
+		users[r.day][r.userID] = true
+		logins[r.day] += r.logins
+	}
+	out := make([]api.ActivityTrendDay, 0, len(users))
+	for day := range users {
+		out = append(out, api.ActivityTrendDay{Day: day, ActiveUsers: len(users[day]), Logins: logins[day]})
+	}
+	return out, nil
+}
+
 // sequenceReader yields a different byte on every read so consecutive tokens and
 // codes never collide.
 type sequenceReader struct{ next byte }
@@ -653,8 +922,8 @@ func (r *sequenceReader) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func testProvider() api.Provider {
-	return api.Provider{
+func testProvider() api.OAuthProvider {
+	return api.OAuthProvider{
 		Name:         "oidc",
 		AuthorizeURL: "https://idp.example.com/authorize",
 		TokenURL:     "https://idp.example.com/token",

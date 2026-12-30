@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
-import type { FeaturesProjection, PublicAppearance } from '@/capabilities/policysettings'
+import { EMPTY_APPEARANCE_UPDATES, type FeaturesProjection, type PublicAppearance } from '@/capabilities/policysettings'
 
 /**
  * 公开策略快照 provider 窄测：外观 / 特性投影经注入 loader 透传；
@@ -33,6 +33,7 @@ const EMPTY_APPEARANCE: PublicAppearance = {
   icpEnabled: false,
   icpNumber: '',
   purchaseLink: '',
+  updates: { ...EMPTY_APPEARANCE_UPDATES, releases: [] },
 }
 
 function disabledFeatures(): FeaturesProjection['features'] {

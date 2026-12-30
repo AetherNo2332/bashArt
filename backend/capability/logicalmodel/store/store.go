@@ -14,6 +14,7 @@ import (
 
 	"bashart/backend/capability/logicalmodel/api"
 	"bashart/backend/foundation/sqldb"
+	"bashart/backend/foundation/sqltext"
 	"bashart/backend/foundation/tx"
 )
 
@@ -82,26 +83,59 @@ type rowScanner interface {
 
 const modelColumns = `id, code, name, icon, description, capability, enabled, sort_order,
 	revision_sequence, active_revision_id, source_channel_model_id, price_policy, billing_mode,
-	unit_price_microcredits, input_price_microcredits, output_price_microcredits, cached_price_microcredits,
-	cache_write_price_microcredits, legacy_model_ids_json, archived_at, created_at, updated_at`
+	unit_price_microcredits, input_token_price_microcredits, output_token_price_microcredits, cached_token_price_microcredits,
+	cache_write_token_price_microcredits, legacy_model_ids_json, archived_at, created_at, updated_at`
 
 func scanModel(row rowScanner) (api.LogicalModel, error) {
 	var m api.LogicalModel
 	var archived sqldb.NullString
 	var created, updated string
 	var enabledRaw any
+	var legacyIDs string
 	var err error
 	if err := row.Scan(&m.ID, &m.Code, &m.Name, &m.Icon, &m.Description, &m.Capability, &enabledRaw, &m.SortOrder,
 		&m.RevisionSequence, &m.ActiveRevisionID, &m.SourceChannelModelID, &m.PricePolicy, &m.BillingMode,
-		&m.UnitPriceMicrocredits, &m.InputPriceMicrocredits, &m.OutputPriceMicrocredits, &m.CachedPriceMicrocredits,
-		&m.CacheWritePriceMicrocredits, &m.LegacyModelIDsJSON, &archived, &created, &updated); err != nil {
+		&m.UnitPriceMicrocredits, &m.InputTokenPriceMicrocredits, &m.OutputTokenPriceMicrocredits, &m.CachedTokenPriceMicrocredits,
+		&m.CacheWriteTokenPriceMicrocredits, &legacyIDs, &archived, &created, &updated); err != nil {
 		return api.LogicalModel{}, err
 	}
 	if m.Enabled, err = sqldb.BoolDecode(enabledRaw); err != nil {
 		return api.LogicalModel{}, err
 	}
+	if m.LegacyModelIDs, err = parseLegacyIDs(legacyIDs); err != nil {
+		return api.LogicalModel{}, err
+	}
 	m.ArchivedAt, m.CreatedAt, m.UpdatedAt = parseNullTS(archived), parseTS(created), parseTS(updated)
 	return m, nil
+}
+
+func parseLegacyIDs(raw string) ([]string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return []string{}, nil
+	}
+	var ids []string
+	if err := json.Unmarshal([]byte(raw), &ids); err != nil {
+		return nil, fmt.Errorf("%w: legacy_model_ids_json: %v", api.ErrInvalid, err)
+	}
+	return ids, nil
+}
+
+func marshalLegacyIDs(ids []string) string {
+	if len(ids) == 0 {
+		return "[]"
+	}
+	b, err := json.Marshal(ids)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
+func marshalSelector(selector json.RawMessage) string {
+	if len(selector) == 0 {
+		return "{}"
+	}
+	return string(selector)
 }
 
 // Model returns one model row by id, including an archived row.
@@ -145,11 +179,7 @@ func (s *S) ModelByLegacyID(ctx context.Context, legacyID string) (api.LogicalMo
 		return api.LogicalModel{}, err
 	}
 	for _, model := range models {
-		var ids []string
-		if err := json.Unmarshal([]byte(model.LegacyModelIDsJSON), &ids); err != nil {
-			continue
-		}
-		for _, id := range ids {
+		for _, id := range model.LegacyModelIDs {
 			if strings.TrimSpace(id) == legacyID {
 				return model, nil
 			}
@@ -181,6 +211,33 @@ func (s *S) Models(ctx context.Context, includeArchived bool) ([]api.LogicalMode
 	return out, rows.Err()
 }
 
+// ModelsByIDs returns every model row matching the given ids, including
+// archived rows. Missing ids stay absent from the result; an empty input
+// short-circuits to an empty slice without touching the database.
+func (s *S) ModelsByIDs(ctx context.Context, ids []string) ([]api.LogicalModel, error) {
+	out := []api.LogicalModel{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := s.query(ctx, `SELECT `+modelColumns+` FROM logical_models WHERE id IN (`+sqltext.Placeholders(len(ids))+`) ORDER BY sort_order, code, id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		model, err := scanModel(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, model)
+	}
+	return out, rows.Err()
+}
+
 // SaveModel inserts or updates one logical model without touching revision
 // pointers on update.
 func (s *S) SaveModel(ctx context.Context, model api.LogicalModel) (api.LogicalModel, error) {
@@ -195,13 +252,13 @@ func (s *S) SaveModel(ctx context.Context, model api.LogicalModel) (api.LogicalM
 		_, err = s.exec(ctx, `UPDATE logical_models SET
 			code=?, name=?, icon=?, description=?, capability=?, enabled=?, sort_order=?,
 			source_channel_model_id=?, price_policy=?, billing_mode=?, unit_price_microcredits=?,
-			input_price_microcredits=?, output_price_microcredits=?, cached_price_microcredits=?,
-			cache_write_price_microcredits=?, legacy_model_ids_json=?, updated_at=?
+			input_token_price_microcredits=?, output_token_price_microcredits=?, cached_token_price_microcredits=?,
+			cache_write_token_price_microcredits=?, legacy_model_ids_json=?, updated_at=?
 			WHERE id=?`,
 			model.Code, model.Name, model.Icon, model.Description, model.Capability, s.boolArg(model.Enabled), model.SortOrder,
 			model.SourceChannelModelID, model.PricePolicy, model.BillingMode, model.UnitPriceMicrocredits,
-			model.InputPriceMicrocredits, model.OutputPriceMicrocredits, model.CachedPriceMicrocredits,
-			model.CacheWritePriceMicrocredits, model.LegacyModelIDsJSON, ts(model.UpdatedAt), model.ID)
+			model.InputTokenPriceMicrocredits, model.OutputTokenPriceMicrocredits, model.CachedTokenPriceMicrocredits,
+			model.CacheWriteTokenPriceMicrocredits, marshalLegacyIDs(model.LegacyModelIDs), ts(model.UpdatedAt), model.ID)
 	} else if errors.Is(err, api.ErrNotFound) {
 		if model.CreatedAt.IsZero() {
 			model.CreatedAt = time.Now().UTC()
@@ -212,14 +269,14 @@ func (s *S) SaveModel(ctx context.Context, model api.LogicalModel) (api.LogicalM
 		_, err = s.exec(ctx, `INSERT INTO logical_models
 			(id, code, name, icon, description, capability, enabled, sort_order, revision_sequence,
 			 active_revision_id, source_channel_model_id, price_policy, billing_mode, unit_price_microcredits,
-			 input_price_microcredits, output_price_microcredits, cached_price_microcredits,
-			 cache_write_price_microcredits, legacy_model_ids_json, archived_at, created_at, updated_at)
+			 input_token_price_microcredits, output_token_price_microcredits, cached_token_price_microcredits,
+			 cache_write_token_price_microcredits, legacy_model_ids_json, archived_at, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
 			model.ID, model.Code, model.Name, model.Icon, model.Description, model.Capability, s.boolArg(model.Enabled),
 			model.SortOrder, model.RevisionSequence, model.ActiveRevisionID, model.SourceChannelModelID,
-			model.PricePolicy, model.BillingMode, model.UnitPriceMicrocredits, model.InputPriceMicrocredits,
-			model.OutputPriceMicrocredits, model.CachedPriceMicrocredits, model.CacheWritePriceMicrocredits,
-			model.LegacyModelIDsJSON, ts(model.CreatedAt), ts(model.UpdatedAt))
+			model.PricePolicy, model.BillingMode, model.UnitPriceMicrocredits, model.InputTokenPriceMicrocredits,
+			model.OutputTokenPriceMicrocredits, model.CachedTokenPriceMicrocredits, model.CacheWriteTokenPriceMicrocredits,
+			marshalLegacyIDs(model.LegacyModelIDs), ts(model.CreatedAt), ts(model.UpdatedAt))
 	} else {
 		return api.LogicalModel{}, err
 	}
@@ -246,9 +303,12 @@ const revisionColumns = `id, logical_model_id, version, capability_spec_json, de
 func scanRevision(row rowScanner) (api.Revision, error) {
 	var r api.Revision
 	var created string
-	if err := row.Scan(&r.ID, &r.LogicalModelID, &r.Version, &r.CapabilitySpecJSON, &r.DefaultOptionsJSON, &r.CreatedBy, &created); err != nil {
+	var specStr, defaultsStr string
+	if err := row.Scan(&r.ID, &r.LogicalModelID, &r.Version, &specStr, &defaultsStr, &r.CreatedBy, &created); err != nil {
 		return api.Revision{}, err
 	}
+	r.CapabilitySpec = json.RawMessage(specStr)
+	r.DefaultOptions = json.RawMessage(defaultsStr)
 	r.CreatedAt = parseTS(created)
 	return r, nil
 }
@@ -266,9 +326,37 @@ func (s *S) Revision(ctx context.Context, id string) (api.Revision, error) {
 	return scanRevision(rows)
 }
 
+// RevisionsByIDs returns the revision rows matching the given ids, keyed by
+// revision id, in one batch read. Missing ids are simply absent from the map;
+// the caller treats a pinned active revision with no matching row as a read
+// failure. An empty input yields an empty map without touching the database.
+func (s *S) RevisionsByIDs(ctx context.Context, ids []string) (map[string]api.Revision, error) {
+	out := make(map[string]api.Revision, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := s.query(ctx, `SELECT `+revisionColumns+` FROM logical_model_revisions WHERE id IN (`+sqltext.Placeholders(len(ids))+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		revision, err := scanRevision(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[revision.ID] = revision
+	}
+	return out, rows.Err()
+}
+
 // PublishRevision atomically appends a new revision and advances the model's
 // active revision pointer and sequence. Existing revision rows are never updated.
-func (s *S) PublishRevision(ctx context.Context, modelID, specJSON, defaultsJSON, actor string, now time.Time) (api.Revision, error) {
+func (s *S) PublishRevision(ctx context.Context, modelID string, spec, defaults json.RawMessage, actor string, now time.Time) (api.Revision, error) {
 	var revision api.Revision
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
 		var sequence int64
@@ -282,13 +370,13 @@ func (s *S) PublishRevision(ctx context.Context, modelID, specJSON, defaultsJSON
 		version := sequence + 1
 		revision = api.Revision{
 			ID: modelID + ":r" + fmt.Sprintf("%d", version), LogicalModelID: modelID, Version: version,
-			CapabilitySpecJSON: specJSON, DefaultOptionsJSON: defaultsJSON, CreatedBy: actor, CreatedAt: now,
+			CapabilitySpec: spec, DefaultOptions: defaults, CreatedBy: actor, CreatedAt: now,
 		}
 		if _, err := txn.Exec(ctx, `INSERT INTO logical_model_revisions
 			(id, logical_model_id, version, capability_spec_json, default_options_json, created_by, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			revision.ID, revision.LogicalModelID, revision.Version, revision.CapabilitySpecJSON,
-			revision.DefaultOptionsJSON, revision.CreatedBy, ts(revision.CreatedAt)); err != nil {
+			revision.ID, revision.LogicalModelID, revision.Version, string(revision.CapabilitySpec),
+			string(revision.DefaultOptions), revision.CreatedBy, ts(revision.CreatedAt)); err != nil {
 			return err
 		}
 		if _, err := txn.Exec(ctx, `UPDATE logical_models SET revision_sequence=?, active_revision_id=?, updated_at=? WHERE id=?`,
@@ -402,8 +490,9 @@ func scanSKU(row rowScanner) (api.PriceSKU, error) {
 	var k api.PriceSKU
 	var created, updated string
 	var enabledRaw any
+	var selector string
 	var err error
-	if err := row.Scan(&k.ID, &k.LogicalModelRevisionID, &k.Code, &k.Name, &k.SelectorKey, &k.SelectorJSON,
+	if err := row.Scan(&k.ID, &k.LogicalModelRevisionID, &k.Code, &k.Name, &k.SelectorKey, &selector,
 		&k.BillingMode, &k.UnitPriceMicrocredits, &k.InputTokenPriceMicrocredits, &k.OutputTokenPriceMicrocredits,
 		&k.CachedTokenPriceMicrocredits, &k.Priority, &enabledRaw, &k.Version, &created, &updated); err != nil {
 		return api.PriceSKU{}, err
@@ -411,6 +500,7 @@ func scanSKU(row rowScanner) (api.PriceSKU, error) {
 	if k.Enabled, err = sqldb.BoolDecode(enabledRaw); err != nil {
 		return api.PriceSKU{}, err
 	}
+	k.Selector = json.RawMessage(selector)
 	k.CreatedAt, k.UpdatedAt = parseTS(created), parseTS(updated)
 	return k, nil
 }
@@ -458,7 +548,7 @@ func (s *S) SavePriceSKU(ctx context.Context, sku api.PriceSKU) (api.PriceSKU, e
 		_, err = s.exec(ctx, `UPDATE logical_model_price_skus SET name=?, selector_key=?, selector_json=?, billing_mode=?,
 			unit_price_microcredits=?, input_token_price_microcredits=?, output_token_price_microcredits=?,
 			cached_token_price_microcredits=?, priority=?, enabled=?, version=?, updated_at=? WHERE id=? AND deleted_at IS NULL`,
-			sku.Name, sku.SelectorKey, sku.SelectorJSON, sku.BillingMode, sku.UnitPriceMicrocredits,
+			sku.Name, sku.SelectorKey, marshalSelector(sku.Selector), sku.BillingMode, sku.UnitPriceMicrocredits,
 			sku.InputTokenPriceMicrocredits, sku.OutputTokenPriceMicrocredits, sku.CachedTokenPriceMicrocredits,
 			sku.Priority, s.boolArg(sku.Enabled), sku.Version, ts(sku.UpdatedAt), sku.ID)
 	} else {
@@ -476,7 +566,7 @@ func (s *S) SavePriceSKU(ctx context.Context, sku api.PriceSKU) (api.PriceSKU, e
 			 unit_price_microcredits, input_token_price_microcredits, output_token_price_microcredits,
 			 cached_token_price_microcredits, priority, enabled, version, created_at, updated_at, deleted_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-			sku.ID, sku.LogicalModelRevisionID, sku.Code, sku.Name, sku.SelectorKey, sku.SelectorJSON,
+			sku.ID, sku.LogicalModelRevisionID, sku.Code, sku.Name, sku.SelectorKey, marshalSelector(sku.Selector),
 			sku.BillingMode, sku.UnitPriceMicrocredits, sku.InputTokenPriceMicrocredits, sku.OutputTokenPriceMicrocredits,
 			sku.CachedTokenPriceMicrocredits, sku.Priority, s.boolArg(sku.Enabled), sku.Version, ts(sku.CreatedAt), ts(sku.UpdatedAt))
 	}
@@ -505,16 +595,42 @@ func scanGroup(row rowScanner) (api.UserGroup, error) {
 	var g api.UserGroup
 	var created, updated string
 	var allChannelsRaw any
+	var overrides string
 	var err error
 	if err := row.Scan(&g.ID, &g.Code, &g.Name, &g.Description, &g.BadgeLabel, &g.BadgeStyle, &g.SortOrder,
-		&g.RatioBasisPoints, &g.PointsPerUSD, &g.PointsPerCNY, &allChannelsRaw, &g.ModelOverridesJSON, &created, &updated); err != nil {
+		&g.RatioBasisPoints, &g.PointsPerUSD, &g.PointsPerCNY, &allChannelsRaw, &overrides, &created, &updated); err != nil {
 		return api.UserGroup{}, err
 	}
 	if g.AllChannels, err = sqldb.BoolDecode(allChannelsRaw); err != nil {
 		return api.UserGroup{}, err
 	}
+	if g.ModelOverrides, err = parseGroupOverrides(overrides); err != nil {
+		return api.UserGroup{}, err
+	}
 	g.CreatedAt, g.UpdatedAt = parseTS(created), parseTS(updated)
 	return g, nil
+}
+
+func parseGroupOverrides(raw string) ([]api.GroupOverride, error) {
+	if strings.TrimSpace(raw) == "" {
+		return []api.GroupOverride{}, nil
+	}
+	var overrides []api.GroupOverride
+	if err := json.Unmarshal([]byte(raw), &overrides); err != nil {
+		return nil, fmt.Errorf("%w: model_overrides_json: %v", api.ErrInvalid, err)
+	}
+	return overrides, nil
+}
+
+func marshalGroupOverrides(overrides []api.GroupOverride) string {
+	if len(overrides) == 0 {
+		return "[]"
+	}
+	b, err := json.Marshal(overrides)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
 }
 
 // Group returns one user group by code.
@@ -579,7 +695,7 @@ func (s *S) SaveGroup(ctx context.Context, g api.UserGroup) (api.UserGroup, erro
 			sort_order=?, ratio_basis_points=?, points_per_usd=?, points_per_cny=?, all_channels=?,
 			model_overrides_json=?, updated_at=? WHERE id=?`,
 			g.Code, g.Name, g.Description, g.BadgeLabel, g.BadgeStyle, g.SortOrder, g.RatioBasisPoints,
-			g.PointsPerUSD, g.PointsPerCNY, s.boolArg(g.AllChannels), g.ModelOverridesJSON, ts(g.UpdatedAt), g.ID)
+			g.PointsPerUSD, g.PointsPerCNY, s.boolArg(g.AllChannels), marshalGroupOverrides(g.ModelOverrides), ts(g.UpdatedAt), g.ID)
 	} else if errors.Is(err, api.ErrGroupNotFound) {
 		if g.CreatedAt.IsZero() {
 			g.CreatedAt = time.Now().UTC()
@@ -592,7 +708,7 @@ func (s *S) SaveGroup(ctx context.Context, g api.UserGroup) (api.UserGroup, erro
 			 points_per_usd, points_per_cny, all_channels, model_overrides_json, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			g.ID, g.Code, g.Name, g.Description, g.BadgeLabel, g.BadgeStyle, g.SortOrder, g.RatioBasisPoints,
-			g.PointsPerUSD, g.PointsPerCNY, s.boolArg(g.AllChannels), g.ModelOverridesJSON, ts(g.CreatedAt), ts(g.UpdatedAt))
+			g.PointsPerUSD, g.PointsPerCNY, s.boolArg(g.AllChannels), marshalGroupOverrides(g.ModelOverrides), ts(g.CreatedAt), ts(g.UpdatedAt))
 	} else {
 		return api.UserGroup{}, err
 	}
@@ -797,7 +913,7 @@ func (s *S) Candidates(ctx context.Context, modelID string) ([]api.RouteCandidat
 		}
 		out = append(out, api.RouteCandidate{
 			Route: route, LogicalModel: model, Revision: revision, ChannelModelID: route.ChannelModelID,
-			CapabilitySpecJSON: revision.CapabilitySpecJSON,
+			CapabilitySpec: revision.CapabilitySpec,
 		})
 	}
 	return out, nil

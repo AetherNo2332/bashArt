@@ -210,12 +210,38 @@ function leaseField(o: Obj): Obj {
   return validateLease(o["lease"]);
 }
 
-function validateUsage(v: unknown): void {
-  const u = objOf(v, "usage");
+function validateUsage(v: unknown, label = "usage"): void {
+  const u = objOf(v, label);
   verifyKeys(u, ["input_tokens", "output_tokens"], ["cached_tokens", "cache_write_tokens"]);
   for (const k of ["input_tokens", "output_tokens", "cached_tokens", "cache_write_tokens"]) {
     if (k in u) int(u, k, 0, 2 ** 40);
   }
+}
+
+function validateUsageBucket(v: unknown, label: string): void {
+  const b = objOf(v, label);
+  verifyKeys(
+    b,
+    ["steps", "input_tokens", "output_tokens", "cache_countable_input_tokens"],
+    ["cached_tokens", "cache_write_tokens"],
+  );
+  for (const k of [
+    "steps",
+    "input_tokens",
+    "output_tokens",
+    "cached_tokens",
+    "cache_write_tokens",
+    "cache_countable_input_tokens",
+  ]) {
+    if (k in b) int(b, k, 0, 2 ** 40);
+  }
+}
+
+function validateUsageBreakdown(v: unknown): void {
+  const b = objOf(v, "usage_breakdown");
+  verifyKeys(b, ["chat", "compaction"]);
+  validateUsageBucket(b["chat"], "usage_breakdown.chat");
+  validateUsageBucket(b["compaction"], "usage_breakdown.compaction");
 }
 
 function validateToolSpec(v: unknown): void {
@@ -588,7 +614,7 @@ function validateFrameObject(m: Obj): void {
       int(m, "next_index", 0);
       for (const item of arr(m, "results")) {
         const r = objOf(item, "results[]");
-        verifyKeys(r, ["call_id", "status"], ["content", "error", "cost"]);
+        verifyKeys(r, ["call_id", "status"], ["content", "error", "cost", "calls"]);
         id(r, "call_id");
         enumOf(r, "status", ["ok", "error", "denied", "pending_approval"]);
         if ("content" in r) {
@@ -616,6 +642,7 @@ function validateFrameObject(m: Obj): void {
             str(c, "ledger");
           }
         }
+        if ("calls" in r) str(r, "calls");
       }
       if ("approval" in m) {
         const ap = objOf(m["approval"], "approval");
@@ -660,7 +687,14 @@ function validateFrameObject(m: Obj): void {
       int(m, "latest_seq", 0);
       return;
     case "terminal.request": {
-      verifyKeys(m, ["type", "protocol", "lease", "status"], ["final_text", "error", "usage"]);
+      verifyKeys(m, ["type", "protocol", "lease", "status"], [
+        "final_text",
+        "error",
+        "usage",
+        "last_usage",
+        "last_chat_usage",
+        "usage_breakdown",
+      ]);
       leaseField(m);
       enumOf(m, "status", ["succeeded", "failed", "canceled"]);
       optStr(m, "final_text");
@@ -672,7 +706,10 @@ function validateFrameObject(m: Obj): void {
         str(e, "message");
         if ("retryable" in e && typeof e["retryable"] !== "boolean") fail("invalid_type", "retryable must be a boolean");
       }
-      if ("usage" in m) validateUsage(m["usage"]);
+      if ("usage" in m) validateUsage(m["usage"], "usage");
+      if ("last_usage" in m) validateUsage(m["last_usage"], "last_usage");
+      if ("last_chat_usage" in m) validateUsage(m["last_chat_usage"], "last_chat_usage");
+      if ("usage_breakdown" in m) validateUsageBreakdown(m["usage_breakdown"]);
       return;
     }
     case "terminal.result":

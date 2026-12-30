@@ -47,7 +47,7 @@ func New(d api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	lc, err := lifecycle.New(lifecycle.Deps{Directory: d.Directory, Authorizer: d.Authorizer})
+	lc, err := lifecycle.New(lifecycle.Deps{Directory: d.Directory, Authorizer: d.Authorizer, Now: d.Now})
 	if err != nil {
 		return nil, err
 	}

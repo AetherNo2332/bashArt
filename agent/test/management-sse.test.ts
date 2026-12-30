@@ -1,15 +1,27 @@
 /**
- * B07 Run SSE contract tests over the real B03 SQLite store.
+ * B07 SSE contract tests over the real B03 SQLite store: Run SSE (stored-seq
+ * replay) and Session SSE (queue + active-run full-state stream).
  *
  * Verifies snapshot framing, strict seq>after resume precedence, public-only
  * event visibility (internal/unknown kinds never leak), terminal-last close,
- * already-terminal close without hanging, live streaming, and client abort.
- * Run on VM3/main with `node --test dist/test/management-sse.test.js`.
+ * already-terminal close without hanging, live streaming, client abort, and
+ * the Session SSE snapshot/state fingerprint, 15s heartbeat, pending-approval
+ * projection, 404/405 fail-closed errors, clean closure on delete and wake-hub
+ * cleanup. Run on VM3/main with `node --test dist/test/management-sse.test.js`.
  */
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Server } from 'node:http';
-import { createManagementHandler } from '../src/management/index.js';
+import {
+  DEFAULT_SESSION_EVENTS_FALLBACK_POLL_MS,
+  DEFAULT_SESSION_EVENTS_HEARTBEAT_MS,
+  createManagementHandler,
+  matchPublicRoute,
+  resolveManagementConfig,
+  sessionEventsFingerprint,
+  type SessionEventsState,
+} from '../src/management/index.js';
+import { RunEvents } from '../src/worker/event-scheduler.js';
 import { createTestEnv, seedRunningRun, type TestEnv } from './store-helpers.js';
 import {
   TEST_DELEGATION_KEY,
@@ -28,10 +40,29 @@ interface Harness {
   env: TestEnv;
   server: Server;
   port: number;
+  events: RunEvents;
+  wakeKeys: string[];
 }
 
-async function createHarness(t: TestContext, options: { ssePollIntervalMs?: number } = {}): Promise<Harness> {
+async function createHarness(
+  t: TestContext,
+  options: {
+    ssePollIntervalMs?: number;
+    sessionEventsHeartbeatMs?: number;
+    sessionEventsFallbackPollMs?: number;
+    /** false -> construct the handler without a wake hub (fallback poll only). */
+    withHub?: boolean;
+  } = {},
+): Promise<Harness> {
   const env = await createTestEnv();
+  const events = new RunEvents();
+  const wakeKeys: string[] = [];
+  const originalWake = events.wake.bind(events);
+  events.wake = (key: string) => {
+    wakeKeys.push(key);
+    originalWake(key);
+  };
+  const withHub = options.withHub !== false;
   const handler = createManagementHandler({
     store: env.store,
     config: {
@@ -39,7 +70,14 @@ async function createHarness(t: TestContext, options: { ssePollIntervalMs?: numb
       clockSkewMs: 5000,
       now: () => env.clock.value,
       ssePollIntervalMs: options.ssePollIntervalMs ?? 10,
+      ...(options.sessionEventsHeartbeatMs !== undefined
+        ? { sessionEventsHeartbeatMs: options.sessionEventsHeartbeatMs }
+        : {}),
+      ...(options.sessionEventsFallbackPollMs !== undefined
+        ? { sessionEventsFallbackPollMs: options.sessionEventsFallbackPollMs }
+        : {}),
     },
+    ...(withHub ? { sessionEvents: events } : {}),
   });
   const server = handler.createServer();
   const port = await listen(server);
@@ -47,7 +85,7 @@ async function createHarness(t: TestContext, options: { ssePollIntervalMs?: numb
     await closeServer(server);
     await env.close();
   });
-  return { env, server, port };
+  return { env, server, port, events, wakeKeys };
 }
 
 function alice(): Record<string, string> {
@@ -86,6 +124,64 @@ async function waitUntil(predicate: () => Promise<boolean> | boolean, timeoutMs 
     if (Date.now() >= deadline) return false;
     await sleep(intervalMs);
   }
+}
+
+const SESSION_FRAME_KEYS = ['kind', 'session_id', 'revision', 'at', 'queue', 'active_run'];
+
+/** Parsed SSE frames carrying a Session snapshot/state payload (heartbeats skipped). */
+function sessionFrames(raw: string): SseFrame[] {
+  return parseSseFrames(raw).filter((frame) => frame.event === 'snapshot' || frame.event === 'state');
+}
+
+function stateFrames(raw: string): SseFrame[] {
+  return sessionFrames(raw).filter((frame) => frame.event === 'state');
+}
+
+async function sendMessage(
+  h: Harness,
+  body: Record<string, unknown>,
+  headers: Record<string, string> = alice(),
+): Promise<{ session_id: string; message_id: string; revision: number; replayed: boolean }> {
+  const res = await httpCall(h.port, {
+    method: 'POST',
+    path: '/agent/conversations/messages',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  assert.equal(res.status, 200, res.body);
+  return JSON.parse(res.body);
+}
+
+async function getQueue(h: Harness, sid: string, headers: Record<string, string> = alice()): Promise<any> {
+  const res = await httpCall(h.port, { path: `/agent/sessions/${sid}/queue`, headers });
+  assert.equal(res.status, 200, res.body);
+  return JSON.parse(res.body);
+}
+
+async function openSessionStream(h: Harness, sid: string, headers: Record<string, string> = alice()): Promise<OpenStream> {
+  const stream = await openStream(h.port, { path: `/agent/sessions/${sid}/events`, headers });
+  assert.equal(stream.status, 200);
+  await stream.waitFor((text) => text.includes('event: snapshot') && text.includes('\n\n'), 3000);
+  return stream;
+}
+
+async function waitForStateRevision(stream: OpenStream, revision: number, timeoutMs = 3000): Promise<SseFrame> {
+  const raw = await stream.waitFor(
+    (text) => stateFrames(text).some((frame) => (frame.data as any).revision === revision),
+    timeoutMs,
+  );
+  const frame = stateFrames(raw).find((candidate) => (candidate.data as any).revision === revision);
+  assert.ok(frame, `state frame for revision ${revision} not found in ${raw.slice(-500)}`);
+  return frame!;
+}
+
+async function assertSession404JSON(res: { status: number; headers: Record<string, unknown>; body: string }): Promise<void> {
+  assert.equal(res.status, 404);
+  // The JSON error is written before any SSE header is committed.
+  assert.equal(res.headers['content-type'], 'application/json');
+  assert.equal(res.headers['cache-control'], undefined);
+  assert.equal(res.headers['x-accel-buffering'], undefined);
+  assert.deepEqual(JSON.parse(res.body), { error: 'session_not_found' });
 }
 
 test('SSE replay: snapshot then public events only, terminal last closes; strict resume precedence', async (t) => {
@@ -390,4 +486,557 @@ test('SSE sends snapshot only for a live run with no events and then waits until
   assert.equal(raw.includes('event: text_delta'), false);
   assert.equal(stream.read().includes('event: terminal'), false);
   stream.abort();
+});
+
+// ---------------------------------------------------------------------------
+// Session SSE: GET /agent/sessions/{sid}/events
+// ---------------------------------------------------------------------------
+
+test('Session SSE snapshot: SSE headers, id/revision, full QueueDTO + null active_run; 15s default heartbeat with idle ping', async (t) => {
+  // The contract defaults are 15000ms heartbeat / 5000ms fallback poll.
+  assert.equal(DEFAULT_SESSION_EVENTS_HEARTBEAT_MS, 15000);
+  assert.equal(DEFAULT_SESSION_EVENTS_FALLBACK_POLL_MS, 5000);
+  const defaults = resolveManagementConfig({ delegationKey: TEST_DELEGATION_KEY });
+  assert.equal(defaults.sessionEventsHeartbeatMs, 15000);
+  assert.equal(defaults.sessionEventsFallbackPollMs, 5000);
+
+  // Test seam: tiny intervals through the resolved config for a fast real-HTTP check.
+  const h = await createHarness(t, { sessionEventsHeartbeatMs: 40, sessionEventsFallbackPollMs: 25 });
+  const sent = await sendMessage(h, {
+    scope: { type: 'drama', id: 'work_1' },
+    idempotency_key: 'session-sse-snapshot-1',
+    text: 'hello session',
+  });
+  const sid = sent.session_id;
+  const queue = await getQueue(h, sid);
+  const stream = await openSessionStream(h, sid);
+  try {
+    assert.equal(stream.status, 200);
+    assert.equal(stream.headers['content-type'], 'text/event-stream');
+    assert.equal(stream.headers['cache-control'], 'no-cache');
+    assert.equal(stream.headers['connection'], 'keep-alive');
+    assert.equal(stream.headers['x-accel-buffering'], 'no');
+
+    const raw = stream.read();
+    assert.ok(raw.startsWith(`id: ${queue.revision}\nevent: snapshot\ndata: `), raw.slice(0, 120));
+    const frames = sessionFrames(raw);
+    assert.equal(frames.length, 1);
+    const frame = frames[0]!;
+    assert.equal(frame.event, 'snapshot');
+    assert.equal(frame.id, String(queue.revision));
+    const data = frame.data as any;
+    // Strict field order/shape: kind, session_id, revision, at, queue, active_run.
+    assert.deepEqual(Object.keys(data), SESSION_FRAME_KEYS);
+    assert.equal(data.kind, 'snapshot');
+    assert.equal(data.session_id, sid);
+    assert.equal(data.revision, queue.revision);
+    assert.equal(data.at, '2026-12-17T12:00:00Z');
+    assert.deepEqual(data.queue, queue);
+    assert.equal(data.queue.paused, false);
+    assert.equal(data.queue.items.length, 1);
+    assert.equal(data.queue.items[0].id, sent.message_id);
+    assert.equal(data.queue.items[0].text, 'hello session');
+    assert.equal(data.active_run, null);
+
+    // Idle: a heartbeat `: ping` frame is written on the timer, with no state frame.
+    const withPing = await stream.waitFor((text) => text.includes(': ping\n\n'), 3000);
+    assert.ok(withPing.includes(': ping\n\n'));
+    assert.equal(stateFrames(withPing).length, 0, 'unchanged fingerprint never produces a state frame');
+    // After the ping, writing another frame restarts the timer; still no duplicate snapshot/state.
+    await sleep(60);
+    assert.equal(sessionFrames(stream.read()).length, 1);
+    assert.equal(stateFrames(stream.read()).length, 0);
+  } finally {
+    stream.abort();
+  }
+});
+
+test('Session SSE state: send/updateQueue(including revision-only)/edit/withdraw wake the hub and push exactly one state per fingerprint change', async (t) => {
+  // Keep the contract defaults (5000ms fallback, 15000ms heartbeat): prompt
+  // state frames below must come from the wake hub, not from polling.
+  const h = await createHarness(t);
+  const sent = await sendMessage(h, {
+    scope: { type: 'drama', id: 'work_1' },
+    idempotency_key: 'session-sse-state-1',
+    text: 'first',
+  });
+  const sid = sent.session_id;
+  const mid1 = sent.message_id;
+  h.wakeKeys.length = 0;
+  const stream = await openSessionStream(h, sid);
+  try {
+    assert.equal(sessionFrames(stream.read())[0]!.id, '1');
+    const wakesFor = (): number => h.wakeKeys.filter((key) => key === sid).length;
+
+    // send continuation -> queue revision 2, second item.
+    h.env.clock.advance(1000);
+    const second = await sendMessage(h, {
+      session_id: sid,
+      scope: { type: 'drama', id: 'work_1' },
+      idempotency_key: 'session-sse-state-2',
+      text: 'second',
+    });
+    const mid2 = second.message_id;
+    assert.equal(second.revision, 2);
+    assert.equal(wakesFor(), 1, 'send wakes the session key');
+    const s2 = await waitForStateRevision(stream, 2);
+    assert.equal(s2.id, '2');
+    assert.equal(s2.event, 'state');
+    assert.deepEqual(Object.keys(s2.data as object), SESSION_FRAME_KEYS);
+    const d2 = s2.data as any;
+    assert.equal(d2.kind, 'state');
+    assert.equal(d2.session_id, sid);
+    assert.equal(d2.revision, 2);
+    assert.equal(d2.at, '2026-12-17T12:00:01Z');
+    assert.equal(d2.queue.paused, false);
+    assert.deepEqual(d2.queue.items.map((item: any) => item.id), [mid1, mid2]);
+    assert.deepEqual(d2.queue.items.map((item: any) => item.text), ['first', 'second']);
+    assert.equal(d2.active_run, null);
+    await sleep(60);
+    assert.equal(stateFrames(stream.read()).length, 1, 'identical fingerprint is not re-pushed');
+
+    // Pause -> revision 3.
+    let queue = await getQueue(h, sid);
+    let res = await httpCall(h.port, {
+      method: 'POST',
+      path: `/agent/sessions/${sid}/queue`,
+      headers: alice(),
+      body: JSON.stringify({ revision: queue.revision, paused: true }),
+    });
+    assert.equal(res.status, 200, res.body);
+    assert.equal(wakesFor(), 2, 'updateQueue wakes the session key');
+    let state = await waitForStateRevision(stream, 3);
+    assert.equal((state.data as any).queue.paused, true);
+    assert.deepEqual((state.data as any).queue.items.map((item: any) => item.id), [mid1, mid2]);
+
+    // Edit message -> revision 4 (item revision + text change).
+    queue = await getQueue(h, sid);
+    res = await httpCall(h.port, {
+      method: 'PATCH',
+      path: `/agent/sessions/${sid}/messages/${mid2}`,
+      headers: alice(),
+      body: JSON.stringify({ revision: queue.revision, text: 'second edited' }),
+    });
+    assert.equal(res.status, 200, res.body);
+    assert.equal(wakesFor(), 3, 'editMessage wakes the session key');
+    state = await waitForStateRevision(stream, 4);
+    assert.equal((state.data as any).queue.items[1].text, 'second edited');
+    assert.equal((state.data as any).queue.items[1].revision, 4);
+
+    // Revision-only updateQueue (neither paused nor promote): bumps revision, keeps paused.
+    queue = await getQueue(h, sid);
+    res = await httpCall(h.port, {
+      method: 'POST',
+      path: `/agent/sessions/${sid}/queue`,
+      headers: alice(),
+      body: JSON.stringify({ revision: queue.revision }),
+    });
+    assert.equal(res.status, 200, res.body);
+    assert.equal(JSON.parse(res.body).revision, 5);
+    assert.equal(wakesFor(), 4, 'revision-only updateQueue wakes the session key');
+    state = await waitForStateRevision(stream, 5);
+    assert.equal((state.data as any).queue.paused, true, 'revision-only keeps paused');
+    assert.deepEqual((state.data as any).queue.items.map((item: any) => item.id), [mid1, mid2]);
+
+    // Withdraw -> revision 6, item removed.
+    queue = await getQueue(h, sid);
+    res = await httpCall(h.port, {
+      method: 'POST',
+      path: `/agent/sessions/${sid}/messages/${mid2}/withdraw`,
+      headers: alice(),
+      body: JSON.stringify({ revision: queue.revision }),
+    });
+    assert.equal(res.status, 200, res.body);
+    assert.equal(wakesFor(), 5, 'withdrawMessage wakes the session key');
+    state = await waitForStateRevision(stream, 6);
+    assert.deepEqual((state.data as any).queue.items.map((item: any) => item.id), [mid1]);
+
+    // Exactly one state per changed fingerprint; no repeats while nothing changes.
+    await sleep(80);
+    assert.deepEqual(
+      stateFrames(stream.read()).map((frame) => frame.id),
+      ['2', '3', '4', '5', '6'],
+    );
+    assert.equal(wakesFor(), 5);
+  } finally {
+    stream.abort();
+  }
+});
+
+test('Session SSE active_run: carries RunDTO (message_id/status), cancel wakes and clears it; pending approval projects pending_approval -> running at the same revision', async (t) => {
+  // Small fallback so a direct (unwoken) store write is observed via polling;
+  // hub wakes still drive the decide path.
+  const h = await createHarness(t, { sessionEventsFallbackPollMs: 25 });
+
+  // -- cancel clears the active run and pushes state -------------------------
+  const seed = await seedRunningRun(h.env);
+  h.wakeKeys.length = 0;
+  const stream = await openSessionStream(h, seed.sessionId);
+  try {
+    const queueBefore = await getQueue(h, seed.sessionId);
+    const snap = sessionFrames(stream.read())[0]!;
+    const snapData = snap.data as any;
+    assert.equal(snap.event, 'snapshot');
+    assert.equal(snap.id, String(queueBefore.revision));
+    assert.deepEqual(snapData.queue, queueBefore);
+    assert.equal(snapData.queue.active_run_id, seed.runId);
+    assert.equal(snapData.queue.active_run_message_id, seed.messageId);
+    assert.equal(snapData.active_run.id, seed.runId);
+    assert.equal(snapData.active_run.session_id, seed.sessionId);
+    assert.equal(snapData.active_run.message_id, seed.messageId);
+    assert.equal(snapData.active_run.status, 'running');
+    assert.deepEqual(snapData.active_run.scope, { type: 'asset', id: 'asset-1' });
+    assert.equal(snapData.active_run.cleanup_pending, false);
+
+    const canceled = await httpCall(h.port, {
+      method: 'POST',
+      path: `/agent/runs/${seed.runId}/cancel`,
+      headers: alice(),
+      body: JSON.stringify({ reason: 'stop from session stream test' }),
+    });
+    assert.equal(canceled.status, 200, canceled.body);
+    assert.deepEqual(JSON.parse(canceled.body), { run_id: seed.runId, status: 'canceled' });
+    assert.ok(h.wakeKeys.includes(seed.sessionId), 'cancelRun wakes the run session');
+
+    const raw = await stream.waitFor(
+      (text) => stateFrames(text).some((frame) => (frame.data as any).active_run === null),
+      2500,
+    );
+    const frame = stateFrames(raw).find((candidate) => (candidate.data as any).active_run === null)!;
+    const data = frame.data as any;
+    assert.equal(frame.event, 'state');
+    assert.equal(frame.id, String(queueBefore.revision), 'active_run release does not bump queue.revision');
+    assert.equal(data.kind, 'state');
+    assert.equal(data.revision, queueBefore.revision);
+    assert.equal('active_run_id' in data.queue, false);
+    assert.equal(data.active_run, null);
+    await sleep(80);
+    assert.equal(stateFrames(stream.read()).length, 1, 'the active-run change is pushed once');
+  } finally {
+    stream.abort();
+  }
+
+  // -- pending approval projection at an unchanged queue revision ------------
+  const seed2 = await seedRunningRun(h.env);
+  h.wakeKeys.length = 0;
+  const stream2 = await openSessionStream(h, seed2.sessionId);
+  try {
+    const snap2 = sessionFrames(stream2.read())[0]!;
+    const snapData2 = snap2.data as any;
+    const revision = snapData2.revision as number;
+    assert.equal(snapData2.active_run.status, 'running');
+
+    const approvalId = 'apr_session_sse_pending_1';
+    h.env.clock.advance(1000);
+    await h.env.store.approvals.createApproval(seed2.guard, {
+      id: approvalId,
+      ownerUserId: 'alice',
+      runId: seed2.runId,
+      operationId: 'tb:0',
+      targetKind: 'asset',
+      targetId: 'asset-1',
+      definitionId: 'definition-1',
+      definitionVersion: 1,
+      toolName: 'critique.review.cancel',
+      toolVersion: 1,
+      callDigest: 'call-digest',
+      bindingDigest: 'binding-digest',
+      summary: 'cancel a review',
+      expiresAt: new Date(h.env.clock.value.getTime() + 600_000),
+    });
+    const wakesBeforePoll = h.wakeKeys.length;
+    // Direct store write has no wake hint: the fallback poll must still converge.
+    const rawPending = await stream2.waitFor(
+      (text) => stateFrames(text).some((frame) => (frame.data as any).active_run?.status === 'pending_approval'),
+      2500,
+    );
+    assert.equal(h.wakeKeys.length, wakesBeforePoll, 'pending approval row written directly to the store emits no hub wake');
+    const pendingFrame = stateFrames(rawPending).find(
+      (frame) => (frame.data as any).active_run?.status === 'pending_approval',
+    )!;
+    const pending = pendingFrame.data as any;
+    assert.equal(pendingFrame.id, String(revision), 'projection changes under the same queue.revision');
+    assert.equal(pending.revision, revision);
+    assert.equal(pending.kind, 'state');
+    assert.deepEqual(pending.queue, snapData2.queue, 'queue payload is unchanged');
+    assert.equal(pending.active_run.id, seed2.runId);
+    assert.equal(pending.active_run.message_id, seed2.messageId, 'RunDTO.message_id is preserved');
+    assert.equal(pending.active_run.status, 'pending_approval');
+    assert.equal(pending.at, '2026-12-17T12:00:01Z');
+
+    // Deciding the approval commits + wakes; with no pending approval left the
+    // projection returns to the stored `running` at the same revision.
+    const decided = await httpCall(h.port, {
+      method: 'POST',
+      path: `/agent/approvals/${approvalId}/decide`,
+      headers: gatewayHeaders({ sub: 'alice', credential: 'opaque-approval-credential' }),
+      body: JSON.stringify({ decision: 'approve', idempotency_key: 'session-sse-decide-1' }),
+    });
+    assert.equal(decided.status, 200, decided.body);
+    assert.equal(JSON.parse(decided.body).status, 'approved');
+    assert.ok(h.wakeKeys.includes(seed2.sessionId), 'decideApproval wakes the approval run session');
+    const rawRunning = await stream2.waitFor(
+      (text) =>
+        stateFrames(text).some(
+          (frame) =>
+            (frame.data as any).active_run?.status === 'running' &&
+            (frame.data as any).active_run?.id === seed2.runId,
+        ),
+      2500,
+    );
+    const states = stateFrames(rawRunning);
+    assert.deepEqual(
+      states.map((frame) => (frame.data as any).active_run.status),
+      ['pending_approval', 'running'],
+    );
+    assert.deepEqual(
+      states.map((frame) => frame.id),
+      [String(revision), String(revision)],
+    );
+    const back = states[1]!.data as any;
+    assert.equal(back.active_run.message_id, seed2.messageId);
+    assert.equal(back.active_run.status, 'running');
+    await sleep(80);
+    assert.deepEqual(
+      stateFrames(stream2.read()).map((frame) => (frame.data as any).active_run.status),
+      ['pending_approval', 'running'],
+      'the projection transitions are each pushed exactly once',
+    );
+  } finally {
+    stream2.abort();
+  }
+});
+
+test('Session SSE fail-closed: missing/foreign sessions are 404 JSON before SSE headers; wrong method is 405; auth precedes the route', async (t) => {
+  const h = await createHarness(t);
+  await assertSession404JSON(
+    await httpCall(h.port, { path: '/agent/sessions/missing-session/events', headers: alice() }),
+  );
+  const sent = await sendMessage(h, {
+    scope: { type: 'drama', id: 'work_1' },
+    idempotency_key: 'session-sse-404-1',
+    text: 'owned by alice',
+  });
+  const sid = sent.session_id;
+  await assertSession404JSON(await httpCall(h.port, { path: `/agent/sessions/${sid}/events`, headers: bob() }));
+
+  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+    const res = await httpCall(h.port, {
+      method,
+      path: `/agent/sessions/${sid}/events`,
+      headers: alice(),
+      body: '{}',
+    });
+    assert.equal(res.status, 405, `${method} /events`);
+    assert.equal(res.headers['content-type'], 'application/json');
+    assert.deepEqual(JSON.parse(res.body), { error: 'method_not_allowed' });
+  }
+
+  const noContract = await httpCall(h.port, {
+    path: `/agent/sessions/${sid}/events`,
+    headers: { 'X-Bashart-Agent-User-ID': 'alice' },
+  });
+  assert.equal(noContract.status, 426);
+  assert.equal(noContract.headers['content-type'], 'application/json');
+  assert.deepEqual(JSON.parse(noContract.body), { error: 'contract_version_unsupported' });
+
+  const noDelegation = await httpCall(h.port, {
+    path: `/agent/sessions/${sid}/events`,
+    headers: gatewayHeaders({ token: null }),
+  });
+  assert.equal(noDelegation.status, 401);
+  assert.equal(noDelegation.headers['content-type'], 'application/json');
+  assert.deepEqual(JSON.parse(noDelegation.body), { error: 'unauthorized' });
+
+  assert.deepEqual(matchPublicRoute('GET', '/agent/sessions/s1/events'), { kind: 'sessionEvents', sessionId: 's1' });
+  assert.deepEqual(matchPublicRoute('POST', '/agent/sessions/s1/events'), { kind: 'methodNotAllowed' });
+  assert.deepEqual(matchPublicRoute('DELETE', '/agent/sessions/s1/events'), { kind: 'methodNotAllowed' });
+  assert.deepEqual(matchPublicRoute('GET', '/agent/sessions/s1/events/extra'), { kind: 'notFound' });
+  // Single-segment `/agent/sessions/events` stays the session read for id "events".
+  assert.deepEqual(matchPublicRoute('GET', '/agent/sessions/events'), { kind: 'getSession', sessionId: 'events' });
+});
+
+test('Session SSE closes cleanly on session delete (purged or soft-deleted) with no fabricated event', async (t) => {
+  const h = await createHarness(t, { sessionEventsFallbackPollMs: 40 });
+
+  // No runs: delete soft-deletes, then cleanup purges the session row.
+  const sent = await sendMessage(h, {
+    scope: { type: 'drama', id: 'work_1' },
+    idempotency_key: 'session-sse-delete-1',
+    text: 'delete me',
+  });
+  const sid = sent.session_id;
+  h.wakeKeys.length = 0;
+  const stream = await openSessionStream(h, sid);
+  await sleep(60); // at least one idle fallback poll while the session is alive
+  assert.equal(stateFrames(stream.read()).length, 0);
+  const deleted = await httpCall(h.port, { method: 'DELETE', path: `/agent/sessions/${sid}`, headers: alice() });
+  assert.equal(deleted.status, 200, deleted.body);
+  assert.deepEqual(JSON.parse(deleted.body), { session_id: sid, deleted: true, cleanup_pending: false });
+  assert.ok(h.wakeKeys.includes(sid), 'delete wakes the session key so subscribers close promptly');
+  const raw = await stream.waitEnd(3000);
+  const frames = sessionFrames(raw);
+  assert.equal(frames.length, 1, 'only the pre-delete snapshot was written');
+  assert.equal(frames[0]!.event, 'snapshot');
+  assert.equal((frames[0]!.data as any).session_id, sid);
+  assert.equal(raw.includes('event: state'), false);
+  assert.equal(raw.includes('session_not_found'), false);
+  await assertSession404JSON(await httpCall(h.port, { path: `/agent/sessions/${sid}/events`, headers: alice() }));
+
+  // With a live run: cleanup retains evidence, the session is soft-deleted
+  // (deleted_at set) and the stream still ends without emitting the row.
+  const seed = await seedRunningRun(h.env);
+  const stream2 = await openSessionStream(h, seed.sessionId);
+  const deletedSoft = await httpCall(h.port, {
+    method: 'DELETE',
+    path: `/agent/sessions/${seed.sessionId}`,
+    headers: alice(),
+  });
+  assert.equal(deletedSoft.status, 200, deletedSoft.body);
+  const parsedSoft = JSON.parse(deletedSoft.body);
+  assert.equal(parsedSoft.deleted, true);
+  const raw2 = await stream2.waitEnd(3000);
+  assert.equal(stateFrames(raw2).length, 0);
+  assert.equal(sessionFrames(raw2).length, 1);
+  assert.equal(raw2.includes('event: state'), false);
+  await assertSession404JSON(
+    await httpCall(h.port, { path: `/agent/sessions/${seed.sessionId}/events`, headers: alice() }),
+  );
+});
+
+test('Session SSE client disconnect releases the wake listener/timer and leaves the server healthy', async (t) => {
+  // Keep long default intervals: a leaked wait listener or timer would keep
+  // RunEvents.size > 0 and hold the connection open.
+  const h = await createHarness(t);
+  const sent = await sendMessage(h, {
+    scope: { type: 'drama', id: 'work_1' },
+    idempotency_key: 'session-sse-abort-1',
+    text: 'abort me',
+  });
+  const sid = sent.session_id;
+  const stream = await openSessionStream(h, sid);
+  assert.equal(await waitUntil(() => h.events.size === 1, 2000), true, 'stream subscribed to the session wake hub');
+  stream.abort();
+  assert.equal(await waitUntil(() => h.events.size === 0, 2000), true, 'wake listener/timer released after disconnect');
+  assert.equal(
+    await waitUntil(async () => (await connectionCount(h.server)) === 0, 2000),
+    true,
+    'connection released after client abort',
+  );
+  // The server still serves ordinary requests and new streams after the abort.
+  const queue = await getQueue(h, sid);
+  assert.equal(queue.session_id, sid);
+  const second = await openSessionStream(h, sid);
+  assert.equal(sessionFrames(second.read())[0]!.event, 'snapshot');
+  second.abort();
+  assert.equal(await waitUntil(() => h.events.size === 0, 2000), true);
+});
+
+test('Session SSE without a wake hub still converges through the fallback poll', async (t) => {
+  const h = await createHarness(t, { withHub: false, sessionEventsFallbackPollMs: 25 });
+  const sent = await sendMessage(h, {
+    scope: { type: 'drama', id: 'work_1' },
+    idempotency_key: 'session-sse-fallback-1',
+    text: 'original',
+  });
+  const sid = sent.session_id;
+  const stream = await openSessionStream(h, sid);
+  try {
+    // Direct store write: no hub exists for this handler at all.
+    await h.env.store.sessions.editQueuedMessage({
+      ownerUserId: 'alice',
+      sessionId: sid,
+      messageId: sent.message_id,
+      expectedRevision: 1,
+      text: 'fallback edited',
+    });
+    const raw = await stream.waitFor(
+      (text) => stateFrames(text).some((frame) => (frame.data as any).revision === 2),
+      2500,
+    );
+    const frame = stateFrames(raw).find((candidate) => (candidate.data as any).revision === 2)!;
+    const data = frame.data as any;
+    assert.equal(data.kind, 'state');
+    assert.equal(data.queue.items[0].text, 'fallback edited');
+    assert.equal(h.wakeKeys.length, 0, 'no hub was wired or woken');
+  } finally {
+    stream.abort();
+  }
+});
+
+test('Session fingerprint covers revision, paused, active_run_id, active_run.status and ordered items[id:revision]', () => {
+  const base: SessionEventsState = {
+    queue: {
+      session_id: 's1',
+      paused: false,
+      revision: 3,
+      active_run_id: 'r1',
+      active_run_message_id: 'm1',
+      items: [
+        { id: 'm1', session_id: 's1', text: 'a', status: 'queued', revision: 3, created_at: '2026-12-17T12:00:00Z' },
+        { id: 'm2', session_id: 's1', text: 'b', status: 'queued', revision: 3, created_at: '2026-12-17T12:00:00Z' },
+      ],
+    },
+    activeRun: {
+      id: 'r1',
+      session_id: 's1',
+      message_id: 'm1',
+      scope: { type: 'asset', id: 'asset-1' },
+      status: 'running',
+      latest_seq: 0,
+      event_count: 0,
+      cleanup_pending: false,
+      created_at: '2026-12-17T12:00:00Z',
+      updated_at: '2026-12-17T12:00:00Z',
+    },
+  };
+  const clone = (): SessionEventsState => JSON.parse(JSON.stringify(base)) as SessionEventsState;
+  const fingerprint = sessionEventsFingerprint(base);
+  assert.equal(sessionEventsFingerprint(clone()), fingerprint, 'stable for identical state');
+
+  // Payload-only fields (text, latest_seq, updated_at, ...) do not change it.
+  const cosmetic = clone();
+  cosmetic.queue.items[0]!.text = 'changed text';
+  cosmetic.activeRun!.latest_seq = 9;
+  cosmetic.activeRun!.updated_at = '2026-12-17T12:00:09Z';
+  assert.equal(sessionEventsFingerprint(cosmetic), fingerprint);
+
+  const changed: Array<[string, SessionEventsState]> = [];
+  let next = clone();
+  next.queue.revision += 1;
+  changed.push(['queue.revision', next]);
+  next = clone();
+  next.queue.paused = true;
+  changed.push(['queue.paused', next]);
+  next = clone();
+  next.queue.active_run_id = 'r2';
+  changed.push(['queue.active_run_id', next]);
+  next = clone();
+  next.activeRun = null;
+  changed.push(['active_run removed', next]);
+  next = clone();
+  next.activeRun!.status = 'pending_approval';
+  changed.push(['active_run.status', next]);
+  next = clone();
+  next.queue.items[0]!.revision += 1;
+  changed.push(['item revision', next]);
+  next = clone();
+  next.queue.items.reverse();
+  changed.push(['item order', next]);
+  next = clone();
+  next.queue.items.push({
+    id: 'm3',
+    session_id: 's1',
+    text: 'c',
+    status: 'queued',
+    revision: 3,
+    created_at: '2026-12-17T12:00:00Z',
+  });
+  changed.push(['item added', next]);
+  next = clone();
+  next.queue.items = [];
+  changed.push(['items cleared', next]);
+  for (const [label, state] of changed) {
+    assert.notEqual(sessionEventsFingerprint(state), fingerprint, `${label} must change the fingerprint`);
+  }
 });

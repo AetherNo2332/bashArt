@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -72,7 +71,7 @@ func newWorkerPlatformGraph(t *testing.T) *workerPlatformGraph {
 			DB: db, SQLDialect: "sqlite", KV: newMemKV(), Now: clock.Now, NewID: slice2ASeqIDs(),
 			Assets: assembly.AssetsDeps{Objects: objects, Local: objects, SealKey: bytes.Repeat([]byte("s"), 32)},
 			Identity: assembly.IdentityDeps{
-				Providers: []identityapi.Provider{{
+				Providers: []identityapi.OAuthProvider{{
 					Name: "test-oidc", AuthorizeURL: "https://id.example.com/authorize",
 					TokenURL: "https://id.example.com/token", UserInfoURL: "https://id.example.com/userinfo",
 					RedirectURL: "https://app.example.com/callback", ClientID: "cid", ClientSecret: "csecret", Scopes: "openid",
@@ -251,18 +250,18 @@ func TestAgentWorkerBoundaryApprovedToolContinuation(t *testing.T) {
 	adminID, userID := g.admin.UserID, g.user.UserID
 	channel, err := g.graph.ChannelAdmin.CreateChannel(ctx, adminID, channeladminapi.ChannelWrite{
 		Name: "V1 Agent Text Upstream", BaseURL: strings.Replace(upstream.URL, "127.0.0.1", "localhost", 1), APIKey: "test-key", Enabled: true,
-		ModelsJSON: "[]", RetiredModelsJSON: "[]",
+		Models: []string{}, RetiredModels: []string{},
 	})
 	if err != nil {
 		t.Fatalf("create channel: %v", err)
 	}
 	if _, err := g.graph.LogicalModel.Create(ctx, adminID, logicalmodelapi.UserGroup{
 		Code: "default", Name: "Default", RatioBasisPoints: 10000, PointsPerUSD: 7000000,
-		PointsPerCNY: 1000000, AllChannels: true, ModelOverridesJSON: "[]",
+		PointsPerCNY: 1000000, AllChannels: true, ModelOverrides: []logicalmodelapi.GroupOverride{},
 	}); err != nil {
 		t.Fatalf("create default group: %v", err)
 	}
-	channelModel, err := g.graph.ChannelAdmin.SaveChannelModel(ctx, adminID, channeladminapi.ChannelModel{
+	channelModel, err := g.graph.ChannelAdmin.SaveChannelModel(ctx, adminID, channeladminapi.ChannelModelWrite{
 		ChannelID: channel.ID, ModelKey: "v1-agent-chat", ProviderModelKey: "v1-agent-chat",
 		Capability: "text", Protocol: "chat-completion", Enabled: true, PriceConfigured: true,
 	})
@@ -272,18 +271,18 @@ func TestAgentWorkerBoundaryApprovedToolContinuation(t *testing.T) {
 	textSpec, _ := json.Marshal(map[string]any{"version": 1, "capability": "text", "operations": []string{"text"}})
 	textModel, err := g.graph.LogicalModel.CreateModel(ctx, adminID, logicalmodelapi.LogicalModel{
 		Code: "agent-text", Name: "V1 Agent Text", Capability: "text", Enabled: true,
-		BillingMode: "token", CacheWritePriceMicrocredits: 1,
+		BillingMode: "token", CacheWriteTokenPriceMicrocredits: 1,
 	})
 	if err != nil {
 		t.Fatalf("create text model: %v", err)
 	}
-	revision, err := g.graph.LogicalModel.PublishRevision(ctx, adminID, textModel.ID, string(textSpec), "{}")
+	revision, err := g.graph.LogicalModel.PublishRevision(ctx, adminID, textModel.ID, json.RawMessage(textSpec), json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatalf("publish text revision: %v", err)
 	}
 	if _, err := g.graph.LogicalModel.SavePriceSKU(ctx, adminID, logicalmodelapi.PriceSKU{
 		LogicalModelRevisionID: revision.ID, Code: "v1-agent-default", Name: "default",
-		SelectorKey: "{}", SelectorJSON: "{}", BillingMode: "token", Enabled: true,
+		SelectorKey: "{}", Selector: json.RawMessage(`{}`), BillingMode: "token", Enabled: true,
 		InputTokenPriceMicrocredits: 1, OutputTokenPriceMicrocredits: 1, CachedTokenPriceMicrocredits: 1,
 	}); err != nil {
 		t.Fatalf("save text SKU: %v", err)
@@ -293,7 +292,7 @@ func TestAgentWorkerBoundaryApprovedToolContinuation(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("save text route: %v", err)
 	}
-	if _, err := g.graph.Slice1.Billing.AdminGrant(ctx, adminID, userID, *big.NewInt(100_000_000), "V1 agent run"); err != nil {
+	if _, err := g.graph.Slice1.Billing.AdminGrant(ctx, adminID, userID, 100_000_000, "V1 agent run"); err != nil {
 		t.Fatalf("grant credits: %v", err)
 	}
 	imageBytes := miniPNG(t)
@@ -391,8 +390,8 @@ func TestAgentWorkerBoundaryApprovedToolContinuation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("account before: %v", err)
 	}
-	beforeAvailable := accountBefore.AvailableMicrocredits.Int64()
-	beforeReserved := accountBefore.ReservedMicrocredits.Int64()
+	beforeAvailable := accountBefore.AvailableMicrocredits
+	beforeReserved := accountBefore.ReservedMicrocredits
 	if beforeReserved != 0 {
 		t.Fatalf("account before run has existing reserved hold: %d", beforeReserved)
 	}
@@ -666,8 +665,8 @@ func TestAgentWorkerBoundaryApprovedToolContinuation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("account after: %v", err)
 	}
-	afterAvailable := accountAfter.AvailableMicrocredits.Int64()
-	afterReserved := accountAfter.ReservedMicrocredits.Int64()
+	afterAvailable := accountAfter.AvailableMicrocredits
+	afterReserved := accountAfter.ReservedMicrocredits
 	if beforeAvailable-afterAvailable != totalActual || afterReserved != 0 {
 		t.Fatalf("balance delta = %d (before=%d after=%d reserved=%d), want exactly settled actual %d and zero hold",
 			beforeAvailable-afterAvailable, beforeAvailable, afterAvailable, afterReserved, totalActual)
@@ -761,14 +760,8 @@ func TestAgentWorkerBoundaryApprovedToolContinuation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("identity principal for E3 probe: %v", err)
 	}
-	caps := make([]string, 0, len(ip.Capabilities))
-	for _, capability := range ip.Capabilities {
-		caps = append(caps, string(capability))
-	}
-	taskPrincipal := taskapi.Principal{
-		UserID: ip.UserID, SessionID: ip.SessionID, OwnerKind: ip.OwnerKind, Actor: ip.Actor,
-		Role: ip.Role, Status: ip.Status, Capabilities: caps, IssuedAt: ip.IssuedAt, ExpiresAt: ip.ExpiresAt,
-	}
+	// taskapi.Principal is foundation/identity.Principal: same type as ip.
+	taskPrincipal := ip
 	probeHandle, err := g.graph.Workbench.Task.SubmitControlLease(ctx, taskPrincipal, taskapi.Submission{
 		Target: taskapi.Target{Kind: "agent", ID: userID}, ConsumerKind: "agent",
 		BusinessRef: runID, OperationID: "e3-cleanup-probe", IdempotencyKey: "agent.run:e3-cleanup-probe:" + runID,

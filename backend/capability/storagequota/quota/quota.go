@@ -240,7 +240,7 @@ func (t *T) CanWrite(ctx context.Context, userID string, size int64) error {
 // idempotent on (user_id, upload_key): a live reservation of the same size is
 // returned unchanged; a live reservation of another size is refused; an
 // expired one is released and replaced.
-func (t *T) ReserveUpload(ctx context.Context, req api.ReserveRequest) (api.Reservation, error) {
+func (t *T) ReserveUpload(ctx context.Context, req api.UploadReserveRequest) (api.Reservation, error) {
 	if req.UserID == "" || req.UploadKey == "" {
 		return api.Reservation{}, api.ErrInvalidInput
 	}

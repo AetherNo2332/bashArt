@@ -1,11 +1,11 @@
 // Package http is the HTTP surface of the payment capability: the provider
 // callback, the administrator read routes (orders, reconciliation runs, items
 // and the product catalogue), the administrator export routes (orders,
-// reconciliation runs, reconciliation items and the legacy daily reconciliation
-// export), the administrator write routes (manual reconciliation, order query,
-// order close), the channel configuration management routes (catalog, masked
-// config, enable, probe), the singleton settings routes, the product write
-// routes and their error mapping. It owns no business rule of its own.
+// reconciliation runs, reconciliation items), the administrator write routes
+// (manual reconciliation, order query, order close), the channel configuration
+// management routes (catalog, masked config, enable, probe), the singleton
+// settings routes, the product write routes and their error mapping. It owns
+// no business rule of its own.
 //
 // Canonical routes:
 //
@@ -14,12 +14,12 @@
 //	GET  /payment/admin/orders/export.csv
 //	POST /payment/admin/orders/{id}/query
 //	POST /payment/admin/orders/{id}/close
+//	POST /payment/admin/orders/{id}/refund
 //	GET  /payment/admin/reconciliations
 //	POST /payment/admin/reconciliations
 //	GET  /payment/admin/reconciliations/{run_id}/items
 //	GET  /payment/admin/reconciliations/{run_id}/items/export.csv
 //	GET  /payment/admin/reconciliations/export.csv
-//	GET  /payment/admin/reconciliations/export?day=YYYY-MM-DD
 //	GET  /payment/admin/channels/catalog
 //	GET  /payment/admin/channels
 //	GET  /payment/admin/channels/{id}
@@ -63,7 +63,7 @@ type Deps struct {
 	Pay api.Pay
 	// Admin is the administrator read model. Every /payment/admin/* GET route
 	// requires it; New refuses a nil port.
-	Admin api.AdminRead
+	Admin api.PaymentAdminRead
 	// AdminWrite is the audited administrator write axis: the manual
 	// reconciliation, the order query and the order close. New refuses a nil
 	// port, so a write route can never be mounted without its audited
@@ -95,7 +95,7 @@ type Deps struct {
 // Handler serves the payment endpoints.
 type Handler struct {
 	pay               api.Pay
-	admin             api.AdminRead
+	admin             api.PaymentAdminRead
 	adminWrite        api.AdminWrite
 	adminExport       api.AdminExport
 	adminChannelRead  api.AdminChannelRead
@@ -153,9 +153,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/payment/admin/reconciliations/export.csv":
 		h.exportReconciliations(w, r)
 		return
-	case "/payment/admin/reconciliations/export":
-		h.export(w, r)
-		return
 	case "/payment/admin/channels/catalog":
 		h.listChannelCatalog(w, r)
 		return
@@ -173,6 +170,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch action {
 		case orderActionQuery:
 			h.queryOrder(w, r, orderID)
+		case orderActionRefund:
+			h.refundOrder(w, r, orderID)
 		default:
 			h.closeOrder(w, r, orderID)
 		}
@@ -267,10 +266,11 @@ func validPathID(id string) bool {
 	return id != "" && !strings.ContainsAny(id, "/\"\\") && !hasControl(id)
 }
 
-// The two administrator order actions carried by the path.
+// The administrator order actions carried by the path.
 const (
 	orderActionQuery = "query"
 	orderActionClose = "close"
+	orderActionRefund = "refund"
 )
 
 // orderActionPath extracts {id} and the action segment of
@@ -286,7 +286,7 @@ func orderActionPath(path string) (orderID, action string, ok bool) {
 		return "", "", false
 	}
 	switch parts[1] {
-	case orderActionQuery, orderActionClose:
+	case orderActionQuery, orderActionClose, orderActionRefund:
 		return parts[0], parts[1], true
 	default:
 		return "", "", false
@@ -375,7 +375,7 @@ func (h *Handler) listOrders(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	pageResult, err := h.admin.ListOrders(r.Context(), api.OrderQuery{
+	pageResult, err := h.admin.ListOrders(r.Context(), api.PaymentOrderQuery{
 		Status:    query.Get("status"),
 		Keyword:   query.Get("keyword"),
 		Provider:  query.Get("provider"),
@@ -388,6 +388,11 @@ func (h *Handler) listOrders(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeClassified(w, err)
 		return
+	}
+	// Wire lists are always arrays, never null: a nil page slice serializes as
+	// [] at the surface boundary.
+	if pageResult.Orders == nil {
+		pageResult.Orders = []api.PaymentOrder{}
 	}
 	writeJSON(w, http.StatusOK, pageResult)
 }
@@ -426,6 +431,7 @@ func (h *Handler) listReconciliations(w http.ResponseWriter, r *http.Request) {
 	}
 	pageResult, err := h.admin.ListReconciliations(r.Context(), api.ReconciliationQuery{
 		Status:   query.Get("status"),
+		Provider: query.Get("provider"),
 		From:     query.Get("from"),
 		To:       query.Get("to"),
 		Page:     page,
@@ -434,6 +440,9 @@ func (h *Handler) listReconciliations(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeClassified(w, err)
 		return
+	}
+	if pageResult.Runs == nil {
+		pageResult.Runs = []api.ReconciliationRun{}
 	}
 	writeJSON(w, http.StatusOK, pageResult)
 }
@@ -466,21 +475,27 @@ func (h *Handler) listItems(w http.ResponseWriter, r *http.Request, runID string
 		writeClassified(w, err)
 		return
 	}
+	if pageResult.Items == nil {
+		pageResult.Items = []api.ReconciliationItem{}
+	}
 	writeJSON(w, http.StatusOK, pageResult)
 }
 
 // runReconciliation serves POST /payment/admin/reconciliations. The body names
-// the business day only: the actor comes from the live session, never from the
-// request.
+// the business day and optionally the provider; the actor comes from the live
+// session, never from the request.
 func (h *Handler) runReconciliation(w http.ResponseWriter, r *http.Request, actor string) {
-	day, ok := decodeDayBody(w, r)
+	day, provider, ok := decodeReconciliationBody(w, r)
 	if !ok {
 		return
 	}
-	report, err := h.adminWrite.RunReconciliation(r.Context(), actor, day)
+	report, err := h.adminWrite.RunReconciliation(r.Context(), actor, day, provider)
 	if err != nil {
 		writeClassified(w, err)
 		return
+	}
+	if report.Items == nil {
+		report.Items = []string{}
 	}
 	writeJSON(w, http.StatusOK, &report)
 }
@@ -521,31 +536,68 @@ func (h *Handler) closeOrder(w http.ResponseWriter, r *http.Request, orderID str
 	writeJSON(w, http.StatusOK, &order)
 }
 
-// dayBody is the whole request body of the manual reconciliation.
-type dayBody struct {
-	Day string `json:"day"`
+// refundOrder serves POST /payment/admin/orders/{id}/refund.
+func (h *Handler) refundOrder(w http.ResponseWriter, r *http.Request, orderID string) {
+	actor, ok := h.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, "POST")
+		return
+	}
+	body, ok := decodeRefundBody(w, r)
+	if !ok {
+		return
+	}
+	order, err := h.adminWrite.RefundOrder(r.Context(), actor, orderID, body)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, &order)
 }
 
-// decodeDayBody reads the one business day of a manual reconciliation. An
-// unreadable, oversized, non-JSON, unknown-field or second-value body is
-// refused here; the day's calendar shape is the capability's own check, so a
-// syntactically fine but impossible day still reaches ValidateDay.
-func decodeDayBody(w http.ResponseWriter, r *http.Request) (string, bool) {
-	var body dayBody
+// decodeRefundBody reads the optional refund body: only a free-form reason, so an
+// empty body is acceptable. A non-JSON, trailing-data or unknown-field body is
+// refused here; the reason's business validation stays in the capability.
+func decodeRefundBody(w http.ResponseWriter, r *http.Request) (api.RefundOrderRequest, bool) {
+	var body api.RefundOrderRequest
+	if err := httpx.DecodeJSON(w, r, &body, maxAdminWriteBodyBytes); err != nil {
+		if errors.Is(err, io.EOF) {
+			return api.RefundOrderRequest{}, true
+		}
+		if errors.Is(err, httpx.ErrTrailingData) {
+			writeError(w, http.StatusBadRequest, "payment.body", "body must carry exactly one JSON value")
+		} else {
+			writeError(w, http.StatusBadRequest, "payment.body", `body must be JSON {"reason":""} or empty`)
+		}
+		return api.RefundOrderRequest{}, false
+	}
+	return body, true
+}
+
+// decodeReconciliationBody reads the business day of a manual reconciliation
+// and its optional provider. An unreadable, oversized, non-JSON, unknown-field
+// or second-value body is refused here; the day's calendar shape is the
+// capability's own check, so a syntactically fine but impossible day still
+// reaches ValidateDay. An empty provider falls back to the configured channel.
+func decodeReconciliationBody(w http.ResponseWriter, r *http.Request) (string, string, bool) {
+	var body api.ReconciliationRunRequest
 	if err := httpx.DecodeJSON(w, r, &body, maxAdminWriteBodyBytes); err != nil {
 		if errors.Is(err, httpx.ErrTrailingData) {
 			writeError(w, http.StatusBadRequest, "payment.body", "body must carry exactly one JSON value")
 		} else {
-			writeError(w, http.StatusBadRequest, "payment.body", `body must be JSON {"day":"YYYY-MM-DD"}`)
+			writeError(w, http.StatusBadRequest, "payment.body", `body must be JSON {"day":"YYYY-MM-DD","provider":""}`)
 		}
-		return "", false
+		return "", "", false
 	}
 	day := strings.TrimSpace(body.Day)
 	if day == "" {
 		writeError(w, http.StatusBadRequest, "payment.body", "day is required")
-		return "", false
+		return "", "", false
 	}
-	return day, true
+	return day, strings.TrimSpace(body.Provider), true
 }
 
 // queryInt parses one optional integer query parameter; absent means 0 (the
@@ -563,29 +615,6 @@ func queryInt(w http.ResponseWriter, raw, name string) (int, bool) {
 	return value, true
 }
 
-// export streams the reconciliation CSV of one day. It is an administrator
-// read: both an anonymous request and a signed-in non-admin are refused.
-func (h *Handler) export(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.requireAdmin(w, r); !ok {
-		return
-	}
-	if r.Method != http.MethodGet {
-		methodNotAllowed(w, "GET")
-		return
-	}
-	day := strings.TrimSpace(r.URL.Query().Get("day"))
-	if day == "" {
-		writeError(w, http.StatusBadRequest, "payment.day", "day is required")
-		return
-	}
-	body, err := h.pay.ExportCSV(r.Context(), day)
-	if err != nil {
-		writeClassified(w, err)
-		return
-	}
-	writeCSV(w, "reconciliation-"+day+".csv", body)
-}
-
 // exportOrders streams the matching payment orders as CSV. Filters mirror the
 // paged order list; page/page_size are ignored and the row bound is the
 // capability's MaxExportRows.
@@ -598,7 +627,7 @@ func (h *Handler) exportOrders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query := r.URL.Query()
-	body, err := h.adminExport.ExportOrdersCSV(r.Context(), api.OrderQuery{
+	body, err := h.adminExport.ExportOrdersCSV(r.Context(), api.PaymentOrderQuery{
 		Status:    query.Get("status"),
 		Keyword:   query.Get("keyword"),
 		Provider:  query.Get("provider"),
@@ -613,9 +642,7 @@ func (h *Handler) exportOrders(w http.ResponseWriter, r *http.Request) {
 	writeCSV(w, "payment-orders.csv", body)
 }
 
-// exportReconciliations streams the matching reconciliation runs as CSV. The
-// dedicated .csv path keeps the legacy /reconciliations/export?day= route
-// (which recomputes one day) distinct from the stored-run export.
+// exportReconciliations streams the matching stored reconciliation runs as CSV.
 func (h *Handler) exportReconciliations(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.requireAdmin(w, r); !ok {
 		return
@@ -626,9 +653,10 @@ func (h *Handler) exportReconciliations(w http.ResponseWriter, r *http.Request) 
 	}
 	query := r.URL.Query()
 	body, err := h.adminExport.ExportReconciliationsCSV(r.Context(), api.ReconciliationQuery{
-		Status: query.Get("status"),
-		From:   query.Get("from"),
-		To:     query.Get("to"),
+		Status:   query.Get("status"),
+		Provider: query.Get("provider"),
+		From:     query.Get("from"),
+		To:       query.Get("to"),
 	})
 	if err != nil {
 		writeClassified(w, err)
@@ -679,6 +707,9 @@ func (h *Handler) listChannelCatalog(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
+	if catalog == nil {
+		catalog = []api.ChannelCatalogView{}
+	}
 	writeJSON(w, http.StatusOK, catalog)
 }
 
@@ -699,6 +730,9 @@ func (h *Handler) listChannelConfigs(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeClassified(w, err)
 		return
+	}
+	if configs == nil {
+		configs = []api.ChannelConfigView{}
 	}
 	writeJSON(w, http.StatusOK, configs)
 }
@@ -725,8 +759,8 @@ func (h *Handler) getChannelConfig(w http.ResponseWriter, r *http.Request, chann
 }
 
 // saveChannelConfig serves PUT /payment/admin/channels/{id}/config. The channel
-// id comes from the path, never from the body; a body id that disagrees is
-// ignored so a caller cannot retarget a write by editing the payload.
+// id comes only from the path segment; the body never carries a channel id, so
+// a caller cannot retarget a write by editing the payload.
 func (h *Handler) saveChannelConfig(w http.ResponseWriter, r *http.Request, channelID string) {
 	actor, ok := h.requireAdmin(w, r)
 	if !ok {
@@ -744,8 +778,7 @@ func (h *Handler) saveChannelConfig(w http.ResponseWriter, r *http.Request, chan
 	if !ok {
 		return
 	}
-	body.ChannelID = channelID
-	view, err := h.adminChannelWrite.SaveChannelConfig(r.Context(), actor, body)
+	view, err := h.adminChannelWrite.SaveChannelConfig(r.Context(), actor, channelID, body)
 	if err != nil {
 		writeClassified(w, err)
 		return
@@ -891,6 +924,9 @@ func (h *Handler) listProducts(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
+	if pageResult.Products == nil {
+		pageResult.Products = []api.Product{}
+	}
 	writeJSON(w, http.StatusOK, pageResult)
 }
 
@@ -966,22 +1002,12 @@ func (h *Handler) setProductActive(w http.ResponseWriter, r *http.Request, produ
 	writeJSON(w, http.StatusOK, &product)
 }
 
-// configWriteBody is the JSON shape of a channel config write. Values is a
-// string map so a select/tags value and a secret both arrive verbatim.
-type configWriteBody struct {
-	Enabled           bool              `json:"enabled"`
-	CloseAfterMinutes int               `json:"close_after_minutes"`
-	Values            map[string]string `json:"values"`
-}
-
 func decodeConfigBody(w http.ResponseWriter, r *http.Request) (api.ChannelConfigWrite, bool) {
-	var body configWriteBody
+	var body api.ChannelConfigWrite
 	if !decodeManagementJSON(w, r, &body, `body must be a JSON channel config`) {
 		return api.ChannelConfigWrite{}, false
 	}
-	return api.ChannelConfigWrite{
-		Enabled: body.Enabled, CloseAfterMinutes: body.CloseAfterMinutes, Values: body.Values,
-	}, true
+	return body, true
 }
 
 func decodeSettingsBody(w http.ResponseWriter, r *http.Request) (api.PaymentSettingsWrite, bool) {
@@ -1000,14 +1026,10 @@ func decodeProductBody(w http.ResponseWriter, r *http.Request) (api.Product, boo
 	return body, true
 }
 
-type activeBody struct {
-	Active bool `json:"active"`
-}
-
-func decodeActiveBody(w http.ResponseWriter, r *http.Request) (activeBody, bool) {
-	var body activeBody
+func decodeActiveBody(w http.ResponseWriter, r *http.Request) (api.ProductActiveRequest, bool) {
+	var body api.ProductActiveRequest
 	if !decodeManagementJSON(w, r, &body, `body must be JSON {"active":true}`) {
-		return activeBody{}, false
+		return api.ProductActiveRequest{}, false
 	}
 	return body, true
 }

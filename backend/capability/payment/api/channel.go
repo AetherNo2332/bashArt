@@ -46,19 +46,19 @@ type ChannelExpiryPolicy struct {
 // manifest. Fields carry declarations only (Value/Configured are empty); the
 // capability never keeps a second hand-written channel list.
 type ChannelCatalogView struct {
-	ID                    string                           `json:"id"`
-	Label                 string                           `json:"label"`
-	Icon                  string                           `json:"icon"`
-	CheckoutMode          string                           `json:"checkout_mode"`
-	CheckoutModeOptions   []string                         `json:"checkout_mode_options"`
-	Capabilities          ChannelCapabilities              `json:"capabilities"`
-	CapabilitiesByVersion map[string]ChannelCapabilities    `json:"capabilities_by_version"`
-	SettlementCurrencies  []string                         `json:"settlement_currencies"`
-	IdentityFields        []string                         `json:"identity_fields"`
-	ExpiryPolicy          ChannelExpiryPolicy              `json:"expiry_policy"`
-	Fields                []ChannelConfigField             `json:"fields"`
-	PaymentMethods        map[string]string                `json:"payment_methods"`
-	MethodsField          string                           `json:"methods_field"`
+	ID                    string                         `json:"id"`
+	Label                 string                         `json:"label"`
+	Icon                  string                         `json:"icon"`
+	CheckoutMode          string                         `json:"checkout_mode"`
+	CheckoutModeOptions   []string                       `json:"checkout_mode_options"`
+	Capabilities          ChannelCapabilities            `json:"capabilities"`
+	CapabilitiesByVersion map[string]ChannelCapabilities `json:"capabilities_by_version"`
+	SettlementCurrencies  []string                       `json:"settlement_currencies"`
+	IdentityFields        []string                       `json:"identity_fields"`
+	ExpiryPolicy          ChannelExpiryPolicy            `json:"expiry_policy"`
+	Fields                []ChannelConfigField           `json:"fields"`
+	PaymentMethods        map[string]string              `json:"payment_methods"`
+	MethodsField          string                         `json:"methods_field"`
 }
 
 // ChannelConfigView is one channel's persisted configuration, masked for
@@ -79,8 +79,9 @@ type ChannelConfigView struct {
 // ChannelConfigWrite is an administrator's configuration write. Values is the
 // field-name -> value map; a secret field with an empty string keeps its
 // previously sealed value. CloseAfterMinutes<=0 takes the manifest default.
+// The channel id arrives as the route path segment, not in this body; the
+// caller passes it as the SaveChannelConfig port argument.
 type ChannelConfigWrite struct {
-	ChannelID         string            `json:"channel_id"`
 	Enabled           bool              `json:"enabled"`
 	CloseAfterMinutes int               `json:"close_after_minutes"`
 	Values            map[string]string `json:"values"`
@@ -117,6 +118,7 @@ type PaymentSettingsWrite struct {
 // It is a DTO (declared here rather than api/deps.go) so the store adapter can
 // name it without violating G3; the ChannelConfigs port in deps.go references
 // it by this package-local name.
+// seam: payment/channel / 不可变版本落库行（密封配置仅 store 可见），不出 wire
 type ChannelConfigRecord struct {
 	ChannelID         string
 	Version           int

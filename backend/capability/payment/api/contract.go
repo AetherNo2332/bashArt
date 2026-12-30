@@ -5,18 +5,27 @@
 // reached through the assembly-injected Creditor and CommissionSink ports.
 //
 // Money never appears as float64 in this capability. Every amount is an
-// integer number of microcredits carried in math/big.Int; CreditScale =
-// 1_000_000 microcredits is one credit.
+// integer number of microcredits carried in int64; 1_000_000 microcredits is
+// one credit.
 package api
 
 import (
 	"context"
-	"math/big"
 	"time"
 )
 
 // MaxActiveOrdersPerUser is the per-user in-flight checkout cap.
 const MaxActiveOrdersPerUser = 5
+
+// Order reversal lifecycle statuses. The paid -> refunding -> refunded axis is
+// the administrator refund; the other checkout lifecycle states live with the
+// checkout invariant. refunding is the intermediate state while the issued
+// entitlement is being reclaimed: a reclaim failure leaves the order there so
+// a later retry resumes the reversal instead of starting over.
+const (
+	OrderStatusRefunding = "refunding"
+	OrderStatusRefunded  = "refunded"
+)
 
 // MaxNotifyBodyBytes is the callback body cap: anything above it is refused
 // before a signature is even checked.
@@ -46,18 +55,15 @@ type Pay interface {
 	HandleNotify(ctx context.Context, notification Notification) (PaymentOrder, error)
 	// Reconcile compares one day of provider settlements with the ledger.
 	Reconcile(ctx context.Context, day string) (ReconcileReport, error)
-	// ExportCSV renders the reconciliation rows as CSV: formula-injection safe
-	// and bounded by MaxExportRows.
-	ExportCSV(ctx context.Context, day string) ([]byte, error)
 }
 
-// AdminRead is the administrator read model of the payment capability: the
+// PaymentAdminRead is the administrator read model of the payment capability: the
 // paginated order list, the reconciliation run list, the item rows of one run
 // and the paginated top-up product catalogue. It is a separate capability axis
 // from Pay (which owns the write and callback path); the module root implements
 // both.
-type AdminRead interface {
-	ListOrders(ctx context.Context, query OrderQuery) (OrderPage, error)
+type PaymentAdminRead interface {
+	ListOrders(ctx context.Context, query PaymentOrderQuery) (PaymentOrderPage, error)
 	ListReconciliations(ctx context.Context, query ReconciliationQuery) (ReconciliationPage, error)
 	ListReconciliationItems(ctx context.Context, query ReconciliationItemQuery) (ReconciliationItemPage, error)
 	// ListProducts returns one page of the stored top-up products. It is the
@@ -66,13 +72,13 @@ type AdminRead interface {
 }
 
 // AdminExport is the administrator CSV export axis: the unpaged order, run and
-// item rows behind the same filters as the paged AdminRead, capped at
+// item rows behind the same filters as the paged PaymentAdminRead, capped at
 // MaxExportRows and rendered formula-injection safe. Page and page_size are
 // ignored. The export is a read-only projection: it changes no order and writes
 // no audit entry.
 type AdminExport interface {
 	// ExportOrdersCSV renders the matching payment orders for CSV export.
-	ExportOrdersCSV(ctx context.Context, query OrderQuery) ([]byte, error)
+	ExportOrdersCSV(ctx context.Context, query PaymentOrderQuery) ([]byte, error)
 	// ExportReconciliationsCSV renders the matching reconciliation runs for CSV export.
 	ExportReconciliationsCSV(ctx context.Context, query ReconciliationQuery) ([]byte, error)
 	// ExportReconciliationItemsCSV renders the matching reconciliation item rows
@@ -83,7 +89,7 @@ type AdminExport interface {
 
 // AdminWrite is the administrator write axis of the payment capability: run the
 // reconciliation of one day by hand, ask the provider for the current state of
-// one order, and close one unpaid order. It is a separate axis from AdminRead
+// one order, and close one unpaid order. It is a separate axis from PaymentAdminRead
 // (paged control plane) and from Pay (trusted in-process checkout/callback
 // path): every method takes the live administrator actor resolved by the
 // surface, re-validates it, reuses the one set of checkout rules (evidence
@@ -95,11 +101,18 @@ type AdminExport interface {
 // construction (day-keyed upsert, payment:<orderID> ledger key, conditional
 // status update).
 type AdminWrite interface {
-	// RunReconciliation compares one day of provider settlements against the
-	// stored orders and replaces the day's stored run. It applies the same
-	// classification and MaxExportRows bound as Pay.Reconcile; the actor is
-	// audited in the same transaction as the run header and its items.
-	RunReconciliation(ctx context.Context, actorUserID, day string) (ReconcileReport, error)
+	// RunReconciliation compares one day of the settlements of one provider
+	// against the stored orders and replaces the day's stored run. The provider
+	// selects which channel's settlements are pulled; an empty provider falls
+	// back to the configured active provider. It applies the same classification
+	// and MaxExportRows bound as Pay.Reconcile; the actor is audited in the same
+	// transaction as the run header and its items. The run is claim/finish in
+	// two committed transactions: the claim is the committed slot reservation;
+	// a finish whose audit callback fails rolls back only the finish's done
+	// header, counts and items, leaves the running claim in place (bumped
+	// attempt, no restored previous batch), and the row is retaken after the
+	// lease expires.
+	RunReconciliation(ctx context.Context, actorUserID, day, provider string) (ReconcileReport, error)
 	// QueryOrder asks the provider for the current state of one order and
 	// applies the same evidence, credit and close rules as the callback. A
 	// terminal order is returned unchanged without asking the provider. A
@@ -112,12 +125,20 @@ type AdminWrite interface {
 	// refuses the close (fail-closed) instead of dropping a payment. A terminal
 	// order is returned unchanged.
 	CloseOrder(ctx context.Context, actorUserID, orderID string) (PaymentOrder, error)
+	// RefundOrder reverses one fully paid order. A storage product order has its
+	// issued entitlement reclaimed through the storage seam; a credits product
+	// order is refused until the billing top-up reversal port exists. The paid ->
+	// refunding -> refunded state machine is idempotent: a refunded order replays
+	// as the original receipt without a second reclaim or audit entry; a retry of
+	// a failed reclaim resumes the order already in refunding. The whole order is
+	// refunded; no partial amount is accepted.
+	RefundOrder(ctx context.Context, actorUserID, orderID string, req RefundOrderRequest) (PaymentOrder, error)
 }
 
 // AdminChannelRead is the channel-configuration read axis: the manifest-derived
 // catalog, the masked current configuration of every channel and of one
 // channel, and the singleton currency/rate settings. It is a separate axis
-// from the order/reconciliation reads (AdminRead) because it owns a different
+// from the order/reconciliation reads (PaymentAdminRead) because it owns a different
 // invariant: declarations come only from manifests and secrets never leave the
 // capability in plaintext.
 type AdminChannelRead interface {
@@ -141,9 +162,10 @@ type AdminChannelRead interface {
 // governance audit entry inside the same transaction as the state change.
 type AdminChannelWrite interface {
 	// SaveChannelConfig persists a new immutable version of one channel's
-	// configuration. Secret fields are sealed with a per-field association; an
+	// configuration. channelID is the route path segment (the body never
+	// carries it). Secret fields are sealed with a per-field association; an
 	// empty secret value keeps the previous version's sealed value.
-	SaveChannelConfig(ctx context.Context, actorUserID string, w ChannelConfigWrite) (ChannelConfigView, error)
+	SaveChannelConfig(ctx context.Context, actorUserID, channelID string, w ChannelConfigWrite) (ChannelConfigView, error)
 	// EnableChannel flips a channel's enabled flag in a new version. A
 	// channel whose required fields are not configured cannot be enabled.
 	EnableChannel(ctx context.Context, actorUserID, channelID string, enabled bool) (ChannelConfigView, error)
@@ -163,83 +185,111 @@ type AdminProductWrite interface {
 	ActivateProduct(ctx context.Context, actorUserID, id string, active bool) (Product, error)
 }
 
-// OrderQuery filters the administrator payment orders list. Status and
+// MaxPrincipalLookupIDs bounds one principal read's IN lookup: a batch above the
+// cap is refused instead of building an unbounded statement.
+const MaxPrincipalLookupIDs = 1000
+
+// PrincipalReader is the read-only projection of collected order principal
+// (money actually collected, in cents) for the affiliate marketing projection.
+// It exposes no write surface and no ledger row; the marketing domain projects
+// these facts at read time and keeps no principal column of its own.
+type PrincipalReader interface {
+	// OrderPrincipalByUserIDs aggregates the collected principal of paid orders,
+	// grouped by buyer. A user with no paid order has no entry.
+	OrderPrincipalByUserIDs(ctx context.Context, userIDs []string) (map[string]int64, error)
+	// OrderPrincipalByIDs returns the collected principal of one paid order
+	// each, keyed by order id. An unknown or unpaid order has no entry.
+	OrderPrincipalByIDs(ctx context.Context, orderIDs []string) (map[string]int64, error)
+}
+
+// PaymentOrderQuery filters the administrator payment orders list. Status and
 // Provider are exact matches; Keyword is a substring match on id, trade_no,
 // provider_order_id or user_id; TimeField selects the timestamp range column
 // ("created" | "paid" | "credited", empty means "created"); From and To are
 // inclusive YYYY-MM-DD business-day bounds.
-type OrderQuery struct {
-	Status    string
-	Keyword   string
-	Provider  string
-	TimeField string
-	From      string
-	To        string
-	Page      int
-	PageSize  int
+type PaymentOrderQuery struct {
+	Status    string `json:"status,omitempty"`
+	Keyword   string `json:"keyword,omitempty"`
+	Provider  string `json:"provider,omitempty"`
+	TimeField string `json:"time_field,omitempty"`
+	From      string `json:"from,omitempty"`
+	To        string `json:"to,omitempty"`
+	Page      int    `json:"page,omitempty"`
+	PageSize  int    `json:"page_size,omitempty"`
 }
 
-// OrderPage is one page of payment orders.
-type OrderPage struct {
-	Orders   []PaymentOrder
-	Total    int64
-	Page     int
-	PageSize int
+// PaymentOrderPage is one page of payment orders.
+type PaymentOrderPage struct {
+	Orders   []PaymentOrder `json:"orders"`
+	Total    int64          `json:"total"`
+	Page     int            `json:"page"`
+	PageSize int            `json:"page_size"`
 }
 
-// ReconciliationQuery filters the reconciliation runs list. Status is an exact
-// match; From and To are inclusive YYYY-MM-DD bounds on the run day.
+// ReconciliationQuery filters the reconciliation runs list. Status and Provider
+// are exact matches; From and To are inclusive YYYY-MM-DD bounds on the run day.
 type ReconciliationQuery struct {
-	Status   string
-	From     string
-	To       string
-	Page     int
-	PageSize int
+	Status   string `json:"status,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	From     string `json:"from,omitempty"`
+	To       string `json:"to,omitempty"`
+	Page     int    `json:"page,omitempty"`
+	PageSize int    `json:"page_size,omitempty"`
 }
 
-// ReconciliationRun is one stored reconciliation run header.
+// ReconciliationRun is one stored reconciliation run header. The day owns at
+// most one row; AttemptCount counts how many claims that row has absorbed, and
+// the lease/terminal/failure fields describe the current attempt.
 type ReconciliationRun struct {
-	ID         string
-	Day        string
-	Status     string
-	Checked    int64
-	Mismatched int64
-	CreatedAt  time.Time
+	ID             string    `json:"id"`
+	Day            string    `json:"day"`
+	Provider       string    `json:"provider"`
+	Status         string    `json:"status"`
+	Checked        int64     `json:"checked"`
+	Mismatched     int64     `json:"mismatched"`
+	AttemptCount   int64     `json:"attempt_count"`
+	StartedAt      time.Time `json:"started_at"`
+	LeaseExpiresAt time.Time `json:"lease_expires_at"`
+	FinishedAt     time.Time `json:"finished_at"`
+	FailureCode    string    `json:"failure_code"`
+	FailureSummary string    `json:"failure_summary"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 // ReconciliationPage is one page of reconciliation runs.
 type ReconciliationPage struct {
-	Runs     []ReconciliationRun
-	Total    int64
-	Page     int
-	PageSize int
+	Runs     []ReconciliationRun `json:"runs"`
+	Total    int64               `json:"total"`
+	Page     int                 `json:"page"`
+	PageSize int                 `json:"page_size"`
 }
 
-// ReconciliationItem is one stored reconciliation item row.
+// ReconciliationItem is one stored reconciliation item row. Kind is one of
+// the api.ResultKind closed vocabulary.
 type ReconciliationItem struct {
-	ID             string
-	RunID          string
-	PaymentOrderID string
-	Kind           string
-	Detail         string
-	CreatedAt      time.Time
+	ID             string    `json:"id"`
+	RunID          string    `json:"run_id"`
+	PaymentOrderID string    `json:"payment_order_id"`
+	Kind           string    `json:"kind"`
+	Detail         string    `json:"detail"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 // ReconciliationItemQuery filters the item rows of one run. RunID is required;
-// Result is an exact kind filter (empty means every kind).
+// Result is an exact kind filter (empty means every kind), one of api.ResultKind.
 type ReconciliationItemQuery struct {
-	RunID    string
-	Result   string
-	Page     int
-	PageSize int
+	RunID    string `json:"run_id,omitempty"`
+	Result   string `json:"result,omitempty"`
+	Page     int    `json:"page,omitempty"`
+	PageSize int    `json:"page_size,omitempty"`
 }
 
 // ReconciliationItemPage is one page of reconciliation items.
 type ReconciliationItemPage struct {
-	Items    []ReconciliationItem
-	Total    int64
-	Page     int
-	PageSize int
+	Items    []ReconciliationItem `json:"items"`
+	Total    int64                `json:"total"`
+	Page     int                  `json:"page"`
+	PageSize int                  `json:"page_size"`
 }
 
 // Maintenance is the narrow operational surface the scheduler reaches. The
@@ -257,52 +307,75 @@ type Maintenance interface {
 
 // PaymentOrder is one top-up checkout.
 type PaymentOrder struct {
-	ID              string
-	UserID          string
-	ProductID       string
-	Provider        string
-	ProviderOrderID string
+	ID        string `json:"id"`
+	UserID    string `json:"user_id"`
+	ProductID string `json:"product_id"`
+	// ProductName is the catalogue product name copied onto the order line at
+	// checkout. It is a snapshot: a later catalogue rename never rewrites an
+	// existing order, so the order always shows the name the buyer saw.
+	ProductName     string `json:"product_name"`
+	Provider        string `json:"provider"`
+	ProviderOrderID string `json:"provider_order_id"`
 	// TradeNo is the provider-side transaction number of a paid top-up. It is
 	// required for a paid callback and unique per provider while non-empty.
-	TradeNo string
+	TradeNo string `json:"trade_no"`
 	// AmountCents is the order price in cents. PaidCents is what the provider
 	// actually collected; a paid callback must report exactly AmountCents.
-	AmountCents int64
-	PaidCents   int64
-	Currency    string
-	Status      string
+	AmountCents int64  `json:"amount_cents"`
+	PaidCents   int64  `json:"paid_cents"`
+	Currency    string `json:"currency"`
+	Status      string `json:"status"`
 	// CreditedMicrocredits is the microcredit value granted on this product.
-	CreditedMicrocredits big.Int
-	StockReserved        bool
-	IdempotencyKey       string
-	PayURL               string
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
+	CreditedMicrocredits int64     `json:"credited_microcredits"`
+	StockReserved        bool      `json:"stock_reserved"`
+	IdempotencyKey       string    `json:"idempotency_key"`
+	PayURL               string    `json:"pay_url"`
+	CreatedAt            time.Time `json:"created_at"`
+	UpdatedAt            time.Time `json:"updated_at"`
 	// PaidAt is when the order reached the paid state. Zero on rows written
 	// before the column existed; the reconciliation PaidOn selector falls back
 	// to UpdatedAt for those rows.
-	PaidAt time.Time
+	PaidAt time.Time `json:"paid_at"`
 	// CreditedAt is when the top-up credit landed in the ledger. It stays zero
 	// for a paid product that carries no credits.
-	CreditedAt time.Time
+	CreditedAt time.Time `json:"credited_at"`
+	// RefundedAt is when the order reached the refunded terminal state; zero on a
+	// non-refunded order. RefundedBy records the administrator actor that ran the
+	// refund; RefundReason is the optional free-form audit note carried on the
+	// reversal. They stay empty while the order is refunding.
+	RefundedAt   time.Time `json:"refunded_at"`
+	RefundedBy   string    `json:"refunded_by"`
+	RefundReason string    `json:"refund_reason"`
 }
+
+// Product entitlement duration modes. The vocabulary lives here so the
+// catalogue, the product write validation and the read DTO share one source.
+const (
+	// DurationModeDays grants the storage entitlement for StorageDays days. It is
+	// the legacy shape: positive bytes and positive days.
+	DurationModeDays = "days"
+	// DurationModePermanent grants the storage entitlement with no expiry:
+	// positive bytes and StorageDays = 0.
+	DurationModePermanent = "permanent"
+)
 
 // Product is one top-up product. Kind is "credits" (empty means credits for
 // rows written before the column existed) or "storage"; storage products carry
 // the entitlement bytes, duration in days and the per-user purchase cap.
 // PerUserLimit 0 means no extra per-user cap beyond the stock.
 type Product struct {
-	ID           string
-	Name         string
-	Kind         string
-	Microcredits big.Int
-	PriceCents   int64
-	Currency     string
-	Stock        int64
-	Active       bool
-	StorageBytes int64
-	StorageDays  int64
-	PerUserLimit int64
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Kind         string `json:"kind"`
+	DurationMode string `json:"duration_mode"`
+	Microcredits int64  `json:"microcredits"`
+	PriceCents   int64  `json:"price_cents"`
+	Currency     string `json:"currency"`
+	Stock        int64  `json:"stock"`
+	Active       bool   `json:"active"`
+	StorageBytes int64  `json:"storage_bytes"`
+	StorageDays  int64  `json:"storage_days"`
+	PerUserLimit int64  `json:"per_user_limit"`
 }
 
 // ProductQuery filters the administrator product list. Keyword is a literal
@@ -310,18 +383,18 @@ type Product struct {
 // means both the active and the inactive products. Page and PageSize follow the
 // shared admin pagination bounds.
 type ProductQuery struct {
-	Keyword  string
-	Active   *bool
-	Page     int
-	PageSize int
+	Keyword  string `json:"keyword,omitempty"`
+	Active   *bool  `json:"active,omitempty"`
+	Page     int    `json:"page,omitempty"`
+	PageSize int    `json:"page_size,omitempty"`
 }
 
 // ProductPage is one page of top-up products.
 type ProductPage struct {
-	Products []Product
-	Total    int64
-	Page     int
-	PageSize int
+	Products []Product `json:"products"`
+	Total    int64     `json:"total"`
+	Page     int       `json:"page"`
+	PageSize int       `json:"page_size"`
 }
 
 // Notification is a provider callback. Raw is the untouched body; Signature is
@@ -332,6 +405,7 @@ type ProductPage struct {
 // back from payment_notifications. They are zero on a notification as it
 // arrives from the provider; the maintenance retry reads a failed inbox row
 // into a Notification to replay the same callback body.
+// seam: payment/callback-inbox / provider 回调收件箱与重试状态，不出 wire
 type Notification struct {
 	Provider        string
 	EventID         string
@@ -355,69 +429,43 @@ type Notification struct {
 }
 
 // ReconcileReport is the T+1 result. Items are "kind|payment_order_id|detail"
-// rows, already classified for the operator.
+// rows, already classified for the operator. Provider is the channel the run
+// compared; it is stored on the run header alongside the report.
 type ReconcileReport struct {
-	Day        string
-	RunID      string
-	Checked    int64
-	Mismatched int64
-	Items      []string
+	Day        string   `json:"day"`
+	Provider   string   `json:"provider"`
+	RunID      string   `json:"run_id"`
+	Checked    int64    `json:"checked"`
+	Mismatched int64    `json:"mismatched"`
+	Items      []string `json:"items"`
 }
 
-// TopupCredit is the idempotent ledger landing point a paid top-up calls
-// through. The reference key is "payment:<orderID>": a repeat call with the
-// same key returns the already-credited result and never writes a second row.
-//
-// This DTO is payment-owned: the billing adapter translates it onto the
-// billing ledger entry. Payment does not reference billing api types.
-type TopupCredit struct {
-	UserID       string
-	OrderID      string
-	ReferenceKey string
-	// AmountMicrocredits is the credited microcredit value (product value).
-	AmountMicrocredits big.Int
-	Memo               string
+// ReconciliationRunRequest is the administrator body that runs one manual
+// reconciliation: the business day and an optional provider. The actor comes
+// from the live session, never from the request body. An empty provider falls
+// back to the configured active channel.
+type ReconciliationRunRequest struct {
+	Day      string `json:"day"`
+	Provider string `json:"provider,omitempty"`
 }
 
-// CreditResult is the outcome of a top-up credit. AlreadyCredited is true when
-// the reference key was recorded by an earlier call.
-type CreditResult struct {
-	AvailableMicrocredits big.Int
-	AlreadyCredited       bool
+// ProductActiveRequest is the administrator body that flips one product's
+// active flag. The product id comes from the path, never from the body.
+type ProductActiveRequest struct {
+	Active bool `json:"active"`
 }
 
-// CommissionRequest is one affiliate commission to record after a paid credits
-// order. The seam is injected by assembly, which adapts this port onto the
-// affiliate capability; payment never imports affiliate, and the affiliate
-// rule (binding lookup, rate, idempotency) stays there.
-type CommissionRequest struct {
-	ReferredUserID   string
-	OrderID          string
-	BaseMicrocredits big.Int
-}
-
-// StorageGrantRequest is one storage-capacity entitlement to land after a paid
-// storage product order. Its field vocabulary mirrors the storagequota
-// IssueGrantRequest contract; the assembly seam maps it onto the storagequota
-// grant ledger (payment does not import storagequota api types). The reference
-// key is "payment:<orderID>": a repeat call with the same key finds the
-// already issued grant and writes nothing a second time, so a callback retry or
-// a reconciliation repair cannot double-issue capacity.
-type StorageGrantRequest struct {
-	UserID         string
-	Source         string
-	PaymentOrderID string
-	ProductID      string
-	ProductName    string
-	Bytes          int64
-	DurationDays   int64
-	Note           string
-	ReferenceKey   string
-	CreatedBy      string
+// RefundOrderRequest is the administrator body that reverses one fully paid
+// order. The actor and the order id come from the live session and the route,
+// never from the body. Reason is an optional free-form audit note; the whole
+// order is refunded, so no amount field exists.
+type RefundOrderRequest struct {
+	Reason string `json:"reason,omitempty"`
 }
 
 // StorageGrantResult reports whether the entitlement was already issued under
 // the same reference key.
+// seam: payment/storage-grant / 权益发放结果端口形状，不出 wire
 type StorageGrantResult struct {
 	AlreadyIssued bool
 }
@@ -426,11 +474,10 @@ type StorageGrantResult struct {
 // after a refund or order reversal. The reference key mirrors the issuance key
 // ("payment:<orderID>"); RevokedBy and Reason record the reclaim actor. This
 // DTO is payment-owned: the assembly adapter translates it onto the
-// storagequota by-reference revoke contract; payment does not import
-// storagequota api types.
+// storagequota by-reference revoke contract.
+// seam: payment/storage-grant / 跨域 storagequota 撤销请求 seam，映射在 assembly
 type StorageGrantReclaimRequest struct {
 	ReferenceKey string
 	RevokedBy    string
 	Reason       string
 }
-

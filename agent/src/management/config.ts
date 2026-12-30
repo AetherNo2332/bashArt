@@ -9,6 +9,11 @@
 import { DEFAULT_CLOCK_SKEW_MS, parseClockSkewMsEnv } from '../auth/tokens.js';
 import type { AgentStore } from '../store/index.js';
 import type { PlatformPort } from '../platform/index.js';
+import {
+  DEFAULT_SESSION_EVENTS_FALLBACK_POLL_MS,
+  DEFAULT_SESSION_EVENTS_HEARTBEAT_MS,
+  type SessionEventsHub,
+} from './sse.js';
 
 /** B02 §3.1: Node's internal static default profile binding for a first send. */
 export const DEFAULT_DEFINITION_ID = 'platform.agent';
@@ -27,6 +32,10 @@ export interface ManagementConfig {
   ssePollIntervalMs?: number;
   /** Max stored events read per SSE poll; default 100 (clamped to 1..500). */
   sseBatchLimit?: number;
+  /** Session SSE idle heartbeat interval in ms; default 15000 (below the gateway 30s write timeout). */
+  sessionEventsHeartbeatMs?: number;
+  /** Session SSE fallback truth re-read interval in ms when no wake hint arrives; default 5000. */
+  sessionEventsFallbackPollMs?: number;
   /** Internal default definition frozen onto a first send until profile resolution is wired. */
   defaultDefinitionId?: string;
   defaultDefinitionVersion?: number;
@@ -37,6 +46,8 @@ export interface ManagementHandlerOptions {
   config: ManagementConfig;
   /** Go platform port used to resolve allowed model/budget/skills for new sends. */
   platform?: PlatformPort;
+  /** Optional session wake hub; shared with the scheduler so committed writes wake open streams. */
+  sessionEvents?: SessionEventsHub;
 }
 
 export interface ResolvedManagementConfig {
@@ -45,6 +56,8 @@ export interface ResolvedManagementConfig {
   now: () => Date;
   ssePollIntervalMs: number;
   sseBatchLimit: number;
+  sessionEventsHeartbeatMs: number;
+  sessionEventsFallbackPollMs: number;
   defaultDefinitionId: string;
   defaultDefinitionVersion: number;
 }
@@ -117,6 +130,22 @@ export function resolveManagementConfig(config: ManagementConfig | undefined): R
     throw new Error('management config: sseBatchLimit must be a positive integer');
   }
   sseBatchLimit = Math.min(500, Math.floor(sseBatchLimit));
+  const sessionEventsHeartbeatMs = config.sessionEventsHeartbeatMs ?? DEFAULT_SESSION_EVENTS_HEARTBEAT_MS;
+  if (
+    typeof sessionEventsHeartbeatMs !== 'number' ||
+    !Number.isFinite(sessionEventsHeartbeatMs) ||
+    sessionEventsHeartbeatMs <= 0
+  ) {
+    throw new Error('management config: sessionEventsHeartbeatMs must be a positive finite number');
+  }
+  const sessionEventsFallbackPollMs = config.sessionEventsFallbackPollMs ?? DEFAULT_SESSION_EVENTS_FALLBACK_POLL_MS;
+  if (
+    typeof sessionEventsFallbackPollMs !== 'number' ||
+    !Number.isFinite(sessionEventsFallbackPollMs) ||
+    sessionEventsFallbackPollMs <= 0
+  ) {
+    throw new Error('management config: sessionEventsFallbackPollMs must be a positive finite number');
+  }
   const defaultDefinitionId = config.defaultDefinitionId ?? DEFAULT_DEFINITION_ID;
   if (typeof defaultDefinitionId !== 'string' || defaultDefinitionId.trim() === '') {
     throw new Error('management config: defaultDefinitionId must be a non-empty string');
@@ -135,6 +164,8 @@ export function resolveManagementConfig(config: ManagementConfig | undefined): R
     now,
     ssePollIntervalMs,
     sseBatchLimit,
+    sessionEventsHeartbeatMs,
+    sessionEventsFallbackPollMs,
     defaultDefinitionId: defaultDefinitionId.trim(),
     defaultDefinitionVersion,
   };

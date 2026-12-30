@@ -55,7 +55,7 @@ type remoteFetcher interface {
 }
 
 type packageExtractor interface {
-	ExtractZIP(archive []byte, filename, subdir string) (api.RemoteSkillPackage, error)
+	ExtractZIP(archive []byte, opts api.ZIPExtractOptions) (api.RemoteSkillPackage, error)
 	ExtractZIPBundle(archive []byte, filename, subdir string) ([]api.ZipBundlePackage, error)
 }
 
@@ -315,7 +315,11 @@ func (t *T) Install(ctx context.Context, principal identity.Principal, in api.In
 	if err != nil {
 		return api.SkillDetail{}, err
 	}
-	return t.createWithFiles(ctx, principal, api.SkillScopeUser, api.StatusDraft, slug, validName, validSummary, normTags, in.IconResourceID, in.CategoryID, versionLabel, filesIn, "skills.install")
+	detail, err := t.createWithFiles(ctx, principal, api.SkillScopeUser, api.StatusDraft, slug, validName, validSummary, normTags, in.IconResourceID, in.CategoryID, versionLabel, filesIn, "skills.install")
+	if err != nil {
+		return api.SkillDetail{}, err
+	}
+	return t.markInstalledByOwner(ctx, principal, detail)
 }
 
 // InstallZip creates a user skill from an uploaded local ZIP archive using the
@@ -333,7 +337,11 @@ func (t *T) InstallZip(ctx context.Context, principal identity.Principal, in api
 	if int64(len(in.Archive)) > api.MaxUploadedZipBytes {
 		return api.SkillDetail{}, internal.Invalid("zip archive exceeds %d bytes", api.MaxUploadedZipBytes)
 	}
-	pkg, err := t.extractor.ExtractZIP(in.Archive, strings.TrimSpace(in.Filename), strings.TrimSpace(in.Path))
+	pkg, err := t.extractor.ExtractZIP(in.Archive, api.ZIPExtractOptions{
+		Filename:   strings.TrimSpace(in.Filename),
+		Subdir:     strings.TrimSpace(in.Path),
+		Collection: in.Collection,
+	})
 	if err != nil {
 		if errors.Is(err, api.ErrUnsupported) || errors.Is(err, api.ErrInvalidRequest) || errors.Is(err, api.ErrNotFound) {
 			return api.SkillDetail{}, err
@@ -368,7 +376,11 @@ func (t *T) InstallZip(ctx context.Context, principal identity.Principal, in api
 	if err != nil {
 		return api.SkillDetail{}, err
 	}
-	return t.createWithFiles(ctx, principal, api.SkillScopeUser, api.StatusDraft, slug, validName, validSummary, normTags, "", in.CategoryID, pkg.VersionLabel, pkg.Files, "skills.install.zip")
+	detail, err := t.createWithFiles(ctx, principal, api.SkillScopeUser, api.StatusDraft, slug, validName, validSummary, normTags, "", in.CategoryID, pkg.VersionLabel, pkg.Files, "skills.install.zip")
+	if err != nil {
+		return api.SkillDetail{}, err
+	}
+	return t.markInstalledByOwner(ctx, principal, detail)
 }
 
 // InspectZipBundle discovers the skill roots of an uploaded ZIP archive and
@@ -465,6 +477,11 @@ func (t *T) InstallZipBundle(ctx context.Context, principal identity.Principal, 
 				"", categoryID, pkg.Package.VersionLabel, pkg.Package.Files,
 				"skills.install.zip.bundle",
 			)
+			if installErr != nil {
+				item.Error = installErr.Error()
+				break
+			}
+			detail, installErr = t.markInstalledByOwner(ctx, principal, detail)
 			if installErr != nil {
 				item.Error = installErr.Error()
 				break
@@ -1260,6 +1277,17 @@ func (t *T) createWithFiles(
 	return detail, nil
 }
 
+// markInstalledByOwner adds a newly installed user skill to the installer's
+// library so it is immediately selectable by the Agent without manual toggling.
+func (t *T) markInstalledByOwner(ctx context.Context, principal identity.Principal, detail api.SkillDetail) (api.SkillDetail, error) {
+	added := true
+	if _, err := t.store.UpsertUserState(ctx, principal.UserID, detail.ID, nil, &added, t.nowUTC()); err != nil {
+		return api.SkillDetail{}, mapStoreErr(err)
+	}
+	detail.IsAdded = true
+	return detail, nil
+}
+
 func (t *T) applyMetadataUpdate(ctx context.Context, principal identity.Principal, existing api.SkillSummary, in api.UpdateSkillInput, auditAction string) (api.SkillDetail, error) {
 	expected := in.ExpectedRevision
 	if expected == 0 {
@@ -1443,7 +1471,7 @@ func (t *T) auditFn(ctx context.Context, actor, action, targetID, summary string
 		return t.audit.AppendTx(ctx, txn, audit.Entry{
 			ActorUserID: actor,
 			Action:      action,
-			TargetType:  "skill",
+			TargetType:  api.AuditTargetSkill,
 			TargetID:    targetID,
 			Summary:     summary,
 		})

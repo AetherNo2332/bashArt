@@ -9,6 +9,7 @@ package api
 // are the non-secret placement facts the bound snapshot recorded; CDNBaseURL is
 // empty when the bound snapshot no longer matches the active platform placement
 // (the read falls back to the origin).
+// seam: assets/location / 解析后的对象存储后端与端口集合，内部形状
 type LocationBackend struct {
 	Objects    Objects
 	Bucket     string

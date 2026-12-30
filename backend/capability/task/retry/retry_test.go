@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/task/api"
 	"bashart/backend/foundation/tx"
 )
@@ -130,12 +131,12 @@ func (w *fakeWake) Wake(_ context.Context, taskID string) error {
 }
 
 type fakeBilling struct {
-	order api.Order
+	order billingapi.Order
 	err   error
 	calls int
 }
 
-func (b *fakeBilling) Order(context.Context, string) (api.Order, error) {
+func (b *fakeBilling) Order(context.Context, string) (billingapi.Order, error) {
 	b.calls++
 	return b.order, b.err
 }
@@ -195,7 +196,7 @@ func retryGateSnapshot(status, billingStatus string, unbilled, retryEnabled bool
 
 func retryGateFixture() (*T, *fakeStore, *fakeBilling, *fakeSnapshots, *fakeAuthorizer) {
 	store := &fakeStore{max: 1000, set: true, orderID: "order-1", found: true}
-	billing := &fakeBilling{order: api.Order{ID: "order-1", UserID: "user-1", Status: "reserved",
+	billing := &fakeBilling{order: billingapi.Order{ID: "order-1", UserID: "user-1", Status: "reserved",
 		ReservedMicrocredits: 1000, ChargeLimitSet: true, ChargeLimitMicrocredits: 1000}}
 	snapshots := &fakeSnapshots{snapshot: retryGateSnapshot("failed", "reserved", false, true, "")}
 	authorizer := &fakeAuthorizer{}

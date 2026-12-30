@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"bashart/backend/foundation/tx"
@@ -14,12 +15,22 @@ type Store interface {
 	ModelByCode(ctx context.Context, code string) (LogicalModel, error)
 	ModelByLegacyID(ctx context.Context, legacyID string) (LogicalModel, error)
 	Models(ctx context.Context, includeArchived bool) ([]LogicalModel, error)
+	// ModelsByIDs returns the catalog rows matching the given ids in one batch
+	// read. Archived rows are included, mirroring the point read Model. A caller
+	// id with no matching row is simply absent from the slice; the caller never
+	// treats a missing id as ErrNotFound unless its own rule requires that. An
+	// empty input returns an empty slice without touching the database.
+	ModelsByIDs(ctx context.Context, ids []string) ([]LogicalModel, error)
 	SaveModel(ctx context.Context, model LogicalModel) (LogicalModel, error)
 	ArchiveModel(ctx context.Context, id string, now time.Time) error
 	Revision(ctx context.Context, id string) (Revision, error)
+	// RevisionsByIDs returns revisions keyed by revision id in one batch read.
+	// A caller-provided id with no matching row is simply absent from the map;
+	// callers that pin an active revision treat a missing row as a read failure.
+	RevisionsByIDs(ctx context.Context, ids []string) (map[string]Revision, error)
 	Routes(ctx context.Context, revisionID string) ([]Route, error)
 	PriceSKUs(ctx context.Context, revisionID string) ([]PriceSKU, error)
-	PublishRevision(ctx context.Context, modelID, specJSON, defaultsJSON, actor string, now time.Time) (Revision, error)
+	PublishRevision(ctx context.Context, modelID string, spec, defaults json.RawMessage, actor string, now time.Time) (Revision, error)
 	SaveRoute(ctx context.Context, route Route) (Route, error)
 	DeleteRoute(ctx context.Context, id string) error
 	SavePriceSKU(ctx context.Context, sku PriceSKU) (PriceSKU, error)
@@ -46,6 +57,16 @@ type Store interface {
 // the adapter; logicalmodel reads no channel-admin table.
 type ChannelDirectory interface {
 	ChannelAccess(ctx context.Context, channelModelID string) (ChannelAccess, error)
+}
+
+// GroupUserCounter is the read-only identity port that reports how many
+// accounts hold a user-group code. Group deletion reads it to refuse a group
+// that still holds accounts; logicalmodel never reads the identity account
+// table itself or joins users in SQL. Assembly supplies the identity-backed
+// adapter; a missing account for the code counts as zero users, while any
+// other read failure fails the delete closed rather than releasing the group.
+type GroupUserCounter interface {
+	CountUsersByGroupCode(ctx context.Context, code string) (int, error)
 }
 
 // DefaultStore is the persistence port for the logicalmodel-owned
@@ -75,6 +96,16 @@ type Deps struct {
 	Channels ChannelDirectory
 	Now      func() time.Time
 	NewID    func() (string, error)
+
+	// GroupUsers is the identity account-count port used to protect a group
+	// deletion from removing a group that still holds accounts. When nil, a
+	// delete fails closed instead of proceeding without the occupancy check.
+	GroupUsers GroupUserCounter
+
+	// FrontendModelsGate is the site-level switch gating the public /api/models
+	// catalog. When nil the public read fails closed (disabled); any read
+	// failure propagates instead of being downgraded to the full model list.
+	FrontendModelsGate FrontendModelsGate
 
 	// DefaultStore is the model_defaults persistence port.
 	DefaultStore DefaultStore

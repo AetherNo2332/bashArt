@@ -259,3 +259,32 @@ func TestQueryBadResponseSignatureAndNotExist(t *testing.T) {
 		t.Fatalf("unknown query = %+v, %v", settled, err)
 	}
 }
+
+func TestCloseCancelsUpstream(t *testing.T) {
+	_, privPEM, _ := testkit.Keys(t)
+	var rt testkit.RoundTripFunc = func(req *http.Request) (*http.Response, error) {
+		if req.FormValue("method") != "alipay.trade.close" {
+			return nil, errors.New("unexpected request " + req.URL.String())
+		}
+		node := []byte(`{"code":"10000","out_trade_no":"order-7"}`)
+		return testkit.Response(req, 200, signedEnvelope(t, "alipay_trade_close_response", node, privPEM), nil), nil
+	}
+	g := newGateway(t, nil, rt)
+	if err := g.Close(context.Background(), api.PaymentOrder{ProviderOrderID: "order-7"}); err != nil {
+		t.Fatalf("Close = %v", err)
+	}
+	// An order unknown to the provider is treated as already closed.
+	notExistRT := testkit.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		body := []byte(`{"code":"40004","sub_code":"ACQ.TRADE_NOT_EXIST"}`)
+		return testkit.Response(req, 200, signedEnvelope(t, "alipay_trade_close_response", body, privPEM), nil), nil
+	})
+	if err := newGateway(t, nil, notExistRT).Close(context.Background(), api.PaymentOrder{ProviderOrderID: "order-missing"}); err != nil {
+		t.Fatalf("Close not-exist = %v", err)
+	}
+	failRT := testkit.RoundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("boom")
+	})
+	if err := newGateway(t, nil, failRT).Close(context.Background(), api.PaymentOrder{ProviderOrderID: "order-8"}); !errors.Is(err, api.ErrGatewayUnavailable) {
+		t.Fatalf("Close transport err = %v", err)
+	}
+}

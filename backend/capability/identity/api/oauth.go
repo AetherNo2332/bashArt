@@ -1,4 +1,4 @@
-// axis: identity.api.oauth | root: Provider
+// axis: identity.api.oauth | root: OAuthProvider
 
 package api
 
@@ -21,9 +21,9 @@ const (
 	ClientAuthMethodBasic = "client_secret_basic"
 )
 
-// Provider is the injected OAuth/OIDC provider table. Linux.do is one row in
+// OAuthProvider is the injected OAuth/OIDC provider table. Linux.do is one row in
 // this table, not a branch in the code.
-type Provider struct {
+type OAuthProvider struct {
 	Name         string `json:"name"`
 	AuthorizeURL string `json:"authorize_url"`
 	TokenURL     string `json:"token_url"`
@@ -45,9 +45,19 @@ type Provider struct {
 	// unexpectedly carries one.
 	Issuer  string `json:"issuer"`
 	JWKSURL string `json:"jwks_url"`
+
+	// Claim field paths (ruling S1) select the profile fields from the provider
+	// claims / userinfo JSON. A path supports dot-separated nesting; an empty
+	// field falls back to the provider's conventional claim keys.
+	SubjectField       string `json:"subject_field,omitempty"`
+	UsernameField      string `json:"username_field,omitempty"`
+	DisplayNameField   string `json:"display_name_field,omitempty"`
+	EmailField         string `json:"email_field,omitempty"`
+	AvatarField        string `json:"avatar_field,omitempty"`
 }
 
 // OAuthBegin starts a federated login.
+// seam: identity/oauth / 联邦登录发起端口入参（handler 构造），不出 wire
 type OAuthBegin struct {
 	Provider        string
 	ReauthUserID    string
@@ -65,9 +75,16 @@ type AuthURL struct {
 
 // OAuthComplete finishes a federated login. Fingerprint is the request evidence
 // recorded on the resulting OAuth login event.
+//
+// CurrentPassword carries the account's current password for the rebind branch:
+// an already-signed-in caller attaching another provider identity. It is ignored
+// by plain login and registration flows. A password account must present it; a
+// passwordless account is gated by the session re-authentication window instead.
+// seam: identity/oauth / 联邦登录完成端口入参（handler 构造），不出 wire
 type OAuthComplete struct {
-	Provider    string
-	Code        string
-	State       string
-	Fingerprint RequestFingerprint
+	Provider        string
+	Code            string
+	State           string
+	Fingerprint     RequestFingerprint
+	CurrentPassword string
 }

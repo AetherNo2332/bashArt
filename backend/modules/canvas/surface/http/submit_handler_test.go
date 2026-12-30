@@ -39,8 +39,8 @@ func (f *fakeTasks) SubmitForPrincipal(_ context.Context, _ taskapi.Principal, s
 func (f *fakeTasks) SubmitControlLease(context.Context, taskapi.Principal, taskapi.Submission) (taskapi.Handle, error) {
 	return taskapi.Handle{}, errors.New("unused")
 }
-func (f *fakeTasks) QuoteTask(context.Context, taskapi.Principal, taskapi.Target, taskapi.Intent) (taskapi.Quote, error) {
-	return taskapi.Quote{}, errors.New("unused")
+func (f *fakeTasks) QuoteTask(context.Context, taskapi.Principal, taskapi.Target, taskapi.Intent) (taskapi.TaskQuote, error) {
+	return taskapi.TaskQuote{}, errors.New("unused")
 }
 func (f *fakeTasks) Snapshot(context.Context, taskapi.Principal, string) (taskapi.TaskSnapshot, error) {
 	return taskapi.TaskSnapshot{}, errors.New("unused")
@@ -53,6 +53,9 @@ func (f *fakeTasks) CancelTask(context.Context, taskapi.Principal, string, strin
 }
 func (f *fakeTasks) RetryTask(context.Context, taskapi.Principal, string) (taskapi.RetryAuthorization, error) {
 	return taskapi.RetryAuthorization{}, errors.New("unused")
+}
+func (f *fakeTasks) RescueMedia(context.Context, taskapi.Principal, string) (taskapi.TaskRescueResult, error) {
+	return taskapi.TaskRescueResult{}, errors.New("unused")
 }
 func (f *fakeTasks) TypeForCapability(string) string { return "" }
 

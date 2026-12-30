@@ -7,9 +7,11 @@ import type {
   TaskListPageDTO,
   TaskListQueryDTO,
   TaskProviderQueryDTO,
+  TaskRescueResultDTO,
   TaskSnapshotDTO,
   TaskWireStatus,
 } from '@/capabilities/task'
+import type { AssetsAdapter, AssetsResolvedURL } from '@/capabilities/assets'
 import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/http'
 import {
   TASK_LOG_PAGE_SIZE,
@@ -21,6 +23,7 @@ import {
   type CanvasOption,
   type ModelOption,
   type TaskActionHint,
+  type TaskAssetResolveMode,
   type TaskBilling,
   type TaskCancelResult,
   type TaskFailureKind,
@@ -29,8 +32,12 @@ import {
   type TaskKind,
   type TaskLogEntry,
   type TaskLogLevel,
+  type TaskLogPage,
   type TaskListPage,
   type TaskMedia,
+  type TaskRescueResource,
+  type TaskRescueResult,
+  type TaskResolvedAssetURL,
   type TaskRetryGateResult,
   type TaskStatus,
   type TasksPorts,
@@ -40,33 +47,38 @@ import {
  * task 能力包 + 公共目录接口 → tasks 域端口翻译（装配层）。
  *
  * 真实接通的轴：
- * - `catalog.list` ← `GET /api/tasks`（owner-scoped 分页 + 精确筛选）；
+ * - `catalog.list` ← `GET /api/tasks`（owner-scoped 分页 + 精确筛选 + 关键词服务端检索）；
  * - `catalog.get` ← `GET /api/tasks/{id}`（统一快照）；
- * - `catalog.logs` ← `GET /api/tasks/{id}/logs?page=1&page_size=100`（owner-scoped，最新在前；
- *   取第一页最多 100 条，不翻页）；
+ * - `catalog.logs` ← `GET /api/tasks/{id}/logs?page=&page_size=`（owner-scoped，最新在前；
+ *   按请求页读取，前端在详情内追加翻页）；
  * - `actions.queryProvider` ← `GET /api/tasks/{id}/provider-query`（**只读本地任务快照**里的
  *   provider_request_id / provider_cancel_status / 取消请求等事实，不向上游发请求、不改状态）；
  * - `actions.cancel` ← `POST /api/tasks/{id}/cancel`（可选 `{reason}`；回执区分已取消 / 已请求取消）；
  * - `actions.retry` ← `POST /api/tasks/{id}/retry`（**只调用重试授权门禁**，返回最高可扣授权额，
  *   不返回重排队任务、不刷新为“已重跑”；UI 只展示授权结果与“门禁不改状态”说明）；
+ * - `actions.recoverMedia` ← `POST /api/tasks/{id}/recover-media`（主人端重存已出片但落库失败的
+ *   产物；资格闸门、打捞源与尝试计数由后端裁决；回执只含 recovered / replayed + 产物资源）；
+ * - `access.resolve` ← assets 访问轴 `resolve`（按资源 ID 签出预览 / 播放 / 下载读地址，按需调用）；
  * - `meta.listModels` ← 公共 `GET /api/models`（不是 admin-only `/admin/logical-models`）；
  * - `meta.listCanvases` ← `GET /api/canvases`（Cookie 会话下的 owner-scoped 画布目录）。
  *
  * 状态映射：域 `cancelled` ↔ wire `canceled`（列表筛选入参、列表项、快照、取消回执、重试门禁）。
  * 诚实降级：
  * - `filters.status = 'active'` 后端不支持单值：分别以 `queued` / `running` 精确查询并合并当页；
- * - `filters.keyword` 后端不支持：不发送任何关键词参数，由 hook 仅对当前页本地过滤并提示；
- * - `catalog.logs` 只读第一页（最多 100 条）；超过部分当前不提供翻页；
- * - `actions.recoverMedia` / `exportDiagnostics` / `sync` 无端点：沿用 fallback
- *   的诚实拒绝 / 空态（availability 对应轴 false，UI 禁用并说明）；`available` 仅为真实接入的
- *   任务目录轴置 true，不会把缺口动作伪装成成功。
+ * - `catalog.logs` 按请求页读取（最多 200 条/页）；详情内“加载更多”追加下一页；
+ * - `exportDiagnostics` / `sync` 无端点：沿用 fallback 的诚实拒绝 / 空态（availability 对应轴
+ *   false，UI 禁用并说明）；`available` 仅为真实接入的任务目录轴置 true，不会把缺口动作伪装成成功。
+ * - 未注入 assets 访问能力时 `access.resolve` 走 fallback 诚实拒绝，不伪造直链。
  * - 无 `accountScope`（未登录 / profile 未就绪）：直接返回不可用端口，不发任何请求。
  */
 
 export type TaskCapability = Pick<
   TaskAdapter,
-  'listTasks' | 'snapshot' | 'logs' | 'queryProvider' | 'cancel' | 'retry'
+  'listTasks' | 'snapshot' | 'logs' | 'queryProvider' | 'cancel' | 'retry' | 'rescueMedia'
 >
+
+/** assets 访问轴：按资源 ID 签出产物读地址（预览 / 播放 / 下载）。 */
+export type TaskAssetResolveCapability = Pick<AssetsAdapter, 'resolve'>
 
 export interface TasksCapabilityPortsOptions {
   /** 当前 profile 的真实 user_id；空串表示未登录，返回诚实 unavailable 且不发请求。 */
@@ -75,6 +87,8 @@ export interface TasksCapabilityPortsOptions {
   baseUrl?: string
   fetchImpl: FetchLike
   fallback?: TasksPorts
+  /** 产物资源 URL 签出能力；未注入时 access 轴诚实拒绝。 */
+  assets?: TaskAssetResolveCapability
 }
 
 /** `/api/models` 公共目录行的最小 wire 形状（对齐 backend logicalmodel.LogicalModel）。 */
@@ -517,6 +531,36 @@ function mapRetryGateResult(authorization: {
   }
 }
 
+function mapRescueResource(resource: TaskRescueResultDTO['resource']): TaskRescueResource | null {
+  if (!resource) return null
+  return {
+    id: textOrEmpty(resource.id),
+    kind: resourceKind(resource.kind),
+    role: trimmedOrNull(resource.role),
+    name: textOrEmpty(resource.name),
+  }
+}
+
+function mapRescueResult(dto: TaskRescueResultDTO): TaskRescueResult {
+  return {
+    taskId: textOrEmpty(dto.task_id),
+    status: dto.status === 'replayed' ? 'replayed' : 'recovered',
+    replayed: dto.replayed === true,
+    resource: mapRescueResource(dto.resource),
+  }
+}
+
+/** 签名有效期 → epoch；非法 / 空串 fail-safe 归 null（不回落 0 / 负 epoch）。 */
+function parseExpiresAt(expiresAt: AssetsResolvedURL['expires_at']): number | null {
+  if (expiresAt === null || expiresAt === '') return null
+  const epoch = Date.parse(expiresAt)
+  return Number.isNaN(epoch) ? null : epoch
+}
+
+function mapResolvedURL(dto: AssetsResolvedURL): TaskResolvedAssetURL {
+  return { url: textOrEmpty(dto.url), expiresAt: parseExpiresAt(dto.expires_at) }
+}
+
 /** 后端日志级别词汇 → 域三级；未知值归 info，不伪造级别。 */
 function mapLogLevel(raw: unknown): TaskLogLevel {
   const value = textOrEmpty(typeof raw === 'string' ? raw : undefined).toLowerCase()
@@ -533,23 +577,30 @@ function mapLogLevel(raw: unknown): TaskLogLevel {
 }
 
 /**
- * 日志页 → 域日志条目。后端已按最新在前排序；空 message 或畸形条目跳过，
+ * 日志页 → 域日志页。后端已按最新在前排序；空 message 或畸形条目跳过，
  * 载荷 / id 等额外字段不属于域读模型（详情只展示时间 / 级别 / 消息）。
+ * `hasNext` 以已加载条数与服务端 total 比较得出；缺省字段按空页诚实降级。
  */
-function mapTaskLogs(page: TaskLogPageDTO | null | undefined): TaskLogEntry[] {
+function mapTaskLogs(page: TaskLogPageDTO | null | undefined): TaskLogPage {
   const rows: TaskLogEntryDTO[] = Array.isArray(page?.items) ? page.items : []
-  const out: TaskLogEntry[] = []
+  const items: TaskLogEntry[] = []
   for (const row of rows) {
     if (typeof row !== 'object' || row === null) continue
     const message = typeof row.message === 'string' ? row.message.trim() : ''
     if (message === '') continue
-    out.push({
+    items.push({
       at: parseTime(row.created_at),
       level: mapLogLevel(row.level),
       message,
     })
   }
-  return out
+  const total = typeof page?.total === 'number' && Number.isFinite(page.total) ? page.total : items.length
+  const pageNo = typeof page?.page === 'number' && Number.isFinite(page.page) ? page.page : 1
+  const pageSize =
+    typeof page?.page_size === 'number' && Number.isFinite(page.page_size)
+      ? page.page_size
+      : TASK_LOG_PAGE_SIZE
+  return { items, total, page: pageNo, pageSize, hasNext: items.length < total }
 }
 
 /**
@@ -641,7 +692,9 @@ function listQueryFor(
       // `active` 不是合法 wire 单值：由调用方分别查 queued / running 后合并。
       break
   }
-  // keyword 不发送：后端无关键词过滤；hook 对当前页本地过滤并提示。
+  // keyword 服务端检索：trim 后为空则不传参数，避免空串参与过滤。
+  const keyword = textOrEmpty(filters.keyword)
+  if (keyword !== '') query.keyword = keyword
   return query
 }
 
@@ -661,6 +714,7 @@ export function createTasksCapabilityPorts(
   const baseUrl = options.baseUrl ?? ''
   const fetchImpl = options.fetchImpl
   const fallback = options.fallback ?? createUnavailableTasksPorts(accountScope)
+  const assets = options.assets
 
   const fetchMeta = async <T>(path: string, signal?: AbortSignal): Promise<T> => {
     try {
@@ -773,15 +827,22 @@ export function createTasksCapabilityPorts(
     available: true,
     unavailable: null,
     accountScope,
-    availability: wiredTaskAxes(),
+    availability: {
+      ...wiredTaskAxes(),
+      assetsAccess: typeof assets?.resolve === 'function',
+    },
     catalog: {
       list,
       get: (taskId, signal) =>
         callPort(async () => mapSnapshot(await task.snapshot(taskId, signal))),
-      logs: (taskId, signal) =>
+      logs: (taskId, request, signal) =>
         callPort(async () =>
           mapTaskLogs(
-            await task.logs(taskId, { page: 1, page_size: TASK_LOG_PAGE_SIZE }, signal),
+            await task.logs(
+              taskId,
+              { page: request?.page ?? 1, page_size: request?.pageSize ?? TASK_LOG_PAGE_SIZE },
+              signal,
+            ),
           ),
         ),
     },
@@ -790,10 +851,21 @@ export function createTasksCapabilityPorts(
         callPort(async () => mapRetryGateResult(await task.retry(taskId, signal))),
       cancel: (taskId, req, signal) =>
         callPort(async () => mapCancelResult(await task.cancel(taskId, req, signal))),
-      recoverMedia: (taskId, signal) => fallback.actions.recoverMedia(taskId, signal),
+      recoverMedia: (taskId, signal) =>
+        callPort(async () => mapRescueResult(await task.rescueMedia(taskId, signal))),
       queryProvider: (taskId, signal) =>
         callPort(async () => mapProviderQueryFacts(await task.queryProvider(taskId, signal))),
       exportDiagnostics: (taskId, signal) => fallback.actions.exportDiagnostics(taskId, signal),
+    },
+    access: {
+      resolve: (resourceId: string, mode: TaskAssetResolveMode, signal?: AbortSignal) => {
+        if (typeof assets?.resolve !== 'function') {
+          return fallback.access.resolve(resourceId, mode, signal)
+        }
+        return callPort(async () =>
+          mapResolvedURL(await assets.resolve(resourceId, mode, signal)),
+        )
+      },
     },
     // 同步轴后端不存在：沿用 fallback 的不可用空态 / 拒绝。
     sync: fallback.sync,

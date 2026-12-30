@@ -19,6 +19,7 @@ import (
 	"bashart/backend/capability/assets/store/internal/query"
 	"bashart/backend/foundation/id"
 	"bashart/backend/foundation/sqldb"
+	"bashart/backend/foundation/sqltext"
 	"bashart/backend/foundation/tx"
 )
 
@@ -48,26 +49,28 @@ type S struct {
 // ErrMissingDB is returned when the store is built without a database port.
 var ErrMissingDB = errors.New("assets/store: Deps.DB is required")
 
-// New validates the port. The dialect is frozen by the injected sqldb handle
+// ErrMissingClock is returned when the store is built without a clock.
+var ErrMissingClock = errors.New("assets/store: Deps.Now is required")
+
+// New validates the ports. The dialect is frozen by the injected sqldb handle
 // (foundation/sqldb.Open), not stored here. NewID mints row identities; a nil
 // generator falls back to a UUIDv7 generator over crypto/rand bound to Now.
 func New(deps Deps) (*S, error) {
 	if deps.DB == nil {
 		return nil, ErrMissingDB
 	}
-	now := deps.Now
-	if now == nil {
-		now = func() time.Time { return time.Now().UTC() }
+	if deps.Now == nil {
+		return nil, ErrMissingClock
 	}
 	newID := deps.NewID
 	if newID == nil {
-		gen, err := id.New(id.Deps{Now: now, Rand: rand.Reader})
+		gen, err := id.New(id.Deps{Now: deps.Now, Rand: rand.Reader})
 		if err != nil {
 			return nil, err
 		}
 		newID = gen.UUIDv7
 	}
-	return &S{db: deps.DB, now: now, newID: newID}, nil
+	return &S{db: deps.DB, now: deps.Now, newID: newID}, nil
 }
 
 func (s *S) exec(ctx context.Context, statement string, args ...any) (int64, error) {
@@ -188,13 +191,13 @@ func (s *S) ListResourcesAdmin(ctx context.Context, filter api.AdminResourceFilt
 		return api.AdminResourcePage{}, err
 	}
 	defer rows.Close()
-	items := make([]api.Resource, 0)
+	items := make([]api.AdminResourceItem, 0)
 	for rows.Next() {
 		r, err := scanResource(rows)
 		if err != nil {
 			return api.AdminResourcePage{}, err
 		}
-		items = append(items, r)
+		items = append(items, api.AdminResourceItem{Resource: r})
 	}
 	if err := rows.Err(); err != nil {
 		return api.AdminResourcePage{}, err
@@ -417,6 +420,47 @@ func (s *S) AdminStorageStats(ctx context.Context) (api.AdminStorageStats, error
 	return stats, nil
 }
 
+// AdminStorageUsageByUserIDs aggregates the active resource count and persisted /
+// logical bytes per owner for the overview read model. Empty or duplicate ids are
+// trimmed; ids without an active resource contribute no entry.
+func (s *S) AdminStorageUsageByUserIDs(ctx context.Context, userIDs []string) (map[string]api.AdminUserStorageUsage, error) {
+	ids := make([]string, 0, len(userIDs))
+	seen := make(map[string]struct{}, len(userIDs))
+	for _, raw := range userIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	out := make(map[string]api.AdminUserStorageUsage, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	statement := adminUserStorageUsagePrefix + sqltext.Placeholders(len(ids)) + ") GROUP BY user_id"
+	rows, err := s.rows(ctx, statement, anySlice(ids)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var userID string
+		var usage api.AdminUserStorageUsage
+		if err := rows.Scan(&userID, &usage.ResourceCount, &usage.StoredBytes, &usage.LogicalBytes); err != nil {
+			return nil, err
+		}
+		out[userID] = usage
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // singleCount returns the first COUNT/SUM aggregate of a one-row query, applying
 // any args. A zero row reports 0.
 func (s *S) singleCount(ctx context.Context, statement string, args ...any) (int64, error) {
@@ -529,36 +573,40 @@ func normalizeAdminPage(page, pageSize int) (int, int) {
 func adminResourceWhere(filter api.AdminResourceFilter) (string, []any, error) {
 	var clauses []string
 	var args []any
-	if filter.UserID != "" {
-		clauses = append(clauses, "user_id = ?")
+	switch {
+	case filter.UserID != "":
+		clauses = append(clauses, "r.user_id = ?")
 		args = append(args, filter.UserID)
+	case len(filter.UserIDs) > 0:
+		clauses = append(clauses, "r.user_id IN ("+sqltext.Placeholders(len(filter.UserIDs))+")")
+		args = append(args, anySlice(filter.UserIDs)...)
 	}
 	if filter.Kind != "" {
-		clauses = append(clauses, "kind = ?")
+		clauses = append(clauses, "r.kind = ?")
 		args = append(args, filter.Kind)
 	}
 	if filter.Location != "" {
-		clauses = append(clauses, "storage_location = ?")
+		clauses = append(clauses, "r.storage_location = ?")
 		args = append(args, filter.Location)
 	}
 	if filter.Provider != "" {
-		clauses = append(clauses, "provider = ?")
+		clauses = append(clauses, adminProviderExpr+" = ?")
 		args = append(args, filter.Provider)
 	}
 	if filter.Bucket != "" {
-		clauses = append(clauses, "bucket = ?")
+		clauses = append(clauses, adminBucketExpr+" = ?")
 		args = append(args, filter.Bucket)
 	}
 	if filter.Status != "" {
-		clauses = append(clauses, "status = ?")
+		clauses = append(clauses, "r.status = ?")
 		args = append(args, filter.Status)
 	}
 	switch filter.State {
 	case "":
 	case api.ResourceStateActive:
-		clauses = append(clauses, "delete_sealed_at = ''")
+		clauses = append(clauses, "r.delete_sealed_at = ''")
 	case api.ResourceStateTrashed:
-		clauses = append(clauses, "delete_sealed_at <> ''")
+		clauses = append(clauses, "r.delete_sealed_at <> ''")
 	default:
 		return "", nil, fmt.Errorf("%w: unknown resource state %q", api.ErrInvalidInput, filter.State)
 	}
@@ -568,11 +616,11 @@ func adminResourceWhere(filter api.AdminResourceFilter) (string, []any, error) {
 			return "", nil, err
 		}
 		clauses = append(clauses, `EXISTS (SELECT 1 FROM asset_references ar
-	WHERE ar.resource_id = resources.id AND ar.owner_user_id = resources.user_id AND ar.kind = ?)`)
+	WHERE ar.resource_id = r.id AND ar.owner_user_id = r.user_id AND ar.kind = ?)`)
 		args = append(args, scopeKindFor(scope))
 	}
 	if filter.Keyword != "" {
-		clauses = append(clauses, "(id LIKE ? ESCAPE '\\' OR object_key LIKE ? ESCAPE '\\')")
+		clauses = append(clauses, "(r.id LIKE ? ESCAPE '\\' OR r.object_key LIKE ? ESCAPE '\\')")
 		like := "%" + sqldb.EscapeLike(filter.Keyword) + "%"
 		args = append(args, like, like)
 	}
@@ -1075,6 +1123,34 @@ func (s *S) ListReclaimCandidates(ctx context.Context, cutoff time.Time, limit i
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// ListUnreferencedCandidates returns up to limit active, reference-free rows
+// committed at or before cutoff, oldest created first.
+func (s *S) ListUnreferencedCandidates(ctx context.Context, cutoff time.Time, limit int) ([]api.Resource, error) {
+	rows, err := s.rows(ctx, selectUnreferencedCandidatesSQL, query.Timestamp(cutoff), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []api.Resource
+	for rows.Next() {
+		r, err := scanResource(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// anySlice converts a string slice to the []any the statement port accepts.
+func anySlice(in []string) []any {
+	out := make([]any, len(in))
+	for i, v := range in {
+		out[i] = v
+	}
+	return out
 }
 
 // BindResourceScope records one opaque ownership scope binding of an owned,
@@ -2083,8 +2159,8 @@ type locationValueDoc struct {
 // is assembled from those fields.
 func encodeLocationValue(req api.UpsertLocationRequest) (string, error) {
 	var doc locationValueDoc
-	if strings.TrimSpace(req.ValueJSON) != "" {
-		if err := json.Unmarshal([]byte(req.ValueJSON), &doc); err != nil {
+	if len(req.ValueJSON) != 0 {
+		if err := json.Unmarshal(req.ValueJSON, &doc); err != nil {
 			return "", fmt.Errorf("%w: value_json is not a JSON snapshot", api.ErrInvalidInput)
 		}
 	}
@@ -2139,21 +2215,27 @@ func decodeLocationValue(raw string) locationValueDoc {
 type locationRow struct {
 	loc       api.StorageLocation
 	valueJSON string
+	// bucketRaw is the typed bucket column (migration 00096); an empty value
+	// degrades to the bucket decoded from value_json for legacy rows.
+	bucketRaw string
 }
 
 func scanLocationRow(rows Rows) (locationRow, error) {
 	var (
 		row                         locationRow
 		valueJSON, testedDigest     string
+		locationDigest, bucketRaw   string
 		testedAtText, createdAtText string
 		updatedAtText               string
 		active                      int64
 	)
-	if err := rows.Scan(&row.loc.ID, &row.loc.Scope, &row.loc.OwnerID, &row.loc.Provider, &row.loc.LocationDigest,
+	if err := rows.Scan(&row.loc.ID, &row.loc.Scope, &row.loc.OwnerID, &row.loc.Provider, &bucketRaw, &locationDigest,
 		&valueJSON, &testedDigest, &testedAtText, &active, &createdAtText, &updatedAtText); err != nil {
 		return locationRow{}, err
 	}
 	row.valueJSON = valueJSON
+	row.loc.LocationDigest = locationDigest
+	row.bucketRaw = strings.TrimSpace(bucketRaw)
 	row.loc.TestedDigest = testedDigest
 	row.loc.Active = active != 0
 	created, err := query.ParseTimestamp(createdAtText)
@@ -2224,10 +2306,11 @@ func (s *S) UpsertLocation(ctx context.Context, req api.UpsertLocationRequest) (
 	existing, err := s.oneLocation(ctx, selectLocationByDigestSQL, req.Scope, req.OwnerID, req.Provider, req.LocationDigest)
 	switch {
 	case err == nil:
-		if _, err := s.exec(ctx, refreshLocationSnapshotSQL, valueJSON, query.Timestamp(now), existing.ID); err != nil {
+		if _, err := s.exec(ctx, refreshLocationSnapshotSQL, valueJSON, req.Bucket, query.Timestamp(now), existing.ID); err != nil {
 			return api.StorageLocation{}, err
 		}
 		existing.UpdatedAt = now
+		existing.Bucket = req.Bucket
 		return existing, nil
 	case !errors.Is(err, api.ErrNotFound):
 		return api.StorageLocation{}, err
@@ -2241,14 +2324,14 @@ func (s *S) UpsertLocation(ctx context.Context, req api.UpsertLocationRequest) (
 		return api.StorageLocation{}, err
 	}
 	_, err = s.exec(ctx, insertLocationSQL,
-		id, req.Scope, req.OwnerID, req.Provider, req.LocationDigest, valueJSON,
+		id, req.Scope, req.OwnerID, req.Provider, req.Bucket, req.LocationDigest, valueJSON,
 		"", "", 1, query.Timestamp(now), query.Timestamp(now))
 	if err != nil {
 		return api.StorageLocation{}, err
 	}
 	return api.StorageLocation{
 		ID: id, Scope: req.Scope, OwnerID: req.OwnerID, Provider: req.Provider,
-		LocationDigest: req.LocationDigest, Active: true, CreatedAt: now, UpdatedAt: now,
+		LocationDigest: req.LocationDigest, Bucket: req.Bucket, Active: true, CreatedAt: now, UpdatedAt: now,
 	}, nil
 }
 
@@ -2425,7 +2508,7 @@ func (s *S) FindLegacyLocationByPlacement(ctx context.Context, provider, endpoin
 			return api.StorageLocation{}, err
 		}
 		doc := decodeLocationValue(row.valueJSON)
-		if bucket != "" && doc.Bucket != bucket {
+		if bucket != "" && locationBucket(row, doc) != bucket {
 			continue
 		}
 		if endpoint != "" && doc.Endpoint != endpoint {
@@ -2459,7 +2542,7 @@ func (s *S) ActivePlatformLocation(ctx context.Context) (api.LocationPlacement, 
 	return api.LocationPlacement{
 		LocationID:    row.loc.ID,
 		Provider:      row.loc.Provider,
-		Bucket:        doc.Bucket,
+		Bucket:        locationBucket(row, doc),
 		Endpoint:      doc.Endpoint,
 		PublicBaseURL: doc.PublicBaseURL,
 		Region:        doc.Region,
@@ -2471,13 +2554,25 @@ func (s *S) ActivePlatformLocation(ctx context.Context) (api.LocationPlacement, 
 
 // snapshotFromRow converts one scanned location row into the public snapshot
 // facts plus the sealed credential copy. A missing fact stays empty, never fabricated.
+// locationBucket resolves the bucket fact of one scanned row: the typed
+// migration 00096 column wins; an empty column degrades to the value_json
+// document for legacy rows, never fabricating an unknown bucket.
+func locationBucket(row locationRow, doc locationValueDoc) string {
+	if row.bucketRaw != "" {
+		return row.bucketRaw
+	}
+	return doc.Bucket
+}
+
+// snapshotFromRow converts one scanned location row into the public snapshot
+// facts plus the sealed credential copy. A missing fact stays empty, never fabricated.
 func snapshotFromRow(row locationRow) api.LocationSnapshot {
 	doc := decodeLocationValue(row.valueJSON)
 	return api.LocationSnapshot{
 		LocationID:        row.loc.ID,
 		Provider:          row.loc.Provider,
 		Active:            row.loc.Active,
-		Bucket:            doc.Bucket,
+		Bucket:            locationBucket(row, doc),
 		Endpoint:          doc.Endpoint,
 		PublicBaseURL:     doc.PublicBaseURL,
 		CDNBaseURL:        doc.CDNBaseURL,
@@ -2534,7 +2629,7 @@ func (s *S) FindLegacySnapshotByPlacement(ctx context.Context, provider, endpoin
 			return api.LocationSnapshot{}, err
 		}
 		doc := decodeLocationValue(row.valueJSON)
-		if bucket != "" && doc.Bucket != bucket {
+		if bucket != "" && locationBucket(row, doc) != bucket {
 			continue
 		}
 		if endpoint != "" && doc.Endpoint != endpoint {

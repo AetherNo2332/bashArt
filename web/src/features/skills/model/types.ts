@@ -89,6 +89,7 @@ export interface SkillInstallDraft {
   markdown: string
   zipFile: File | null
   zipSubdir: string
+  splitZip?: boolean
   githubUrl: string
   githubRef: string
   githubSubdir: string

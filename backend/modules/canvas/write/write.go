@@ -215,7 +215,7 @@ func checkShape(cmd api.Command) error {
 
 // plan 把命令规划成一次事务 + 一帧变更通知。它是纯函数式的：只读快照、不改外部状态。
 // caps 以 nodeID 为键：切模型节点用于校验/保留设定值，普通写 A 类字段的节点用于校验显式值。
-func plan(snap api.Snapshot, cmd api.Command, body string, caps map[string]*node.Capability) (api.Tx, api.Change, error) {
+func plan(snap api.CanvasSnapshot, cmd api.Command, body string, caps map[string]*node.Capability) (api.Tx, api.Change, error) {
 	rev := snap.Canvas.Revision + 1
 
 	nodes := make(map[string]api.NodeRecord, len(snap.Nodes))
@@ -766,7 +766,7 @@ func sortedKeys(m map[string]json.RawMessage) []string {
 //   - 普通写 A 类字段的节点：按节点当前已保存的 model 解析（显式值校验）；无 model 则跳过。
 //
 // 同一模型引用只调用一次目录；目录不可用 / 查不到 / 规格损坏时 fail-closed 返回 capability_unavailable。
-func (a *Applier) resolveCapabilities(ctx context.Context, snap api.Snapshot, cmd api.Command) (map[string]*node.Capability, error) {
+func (a *Applier) resolveCapabilities(ctx context.Context, snap api.CanvasSnapshot, cmd api.Command) (map[string]*node.Capability, error) {
 	aKeys := node.CapabilitySettingKeys()
 	isA := func(k string) bool {
 		for _, x := range aKeys {

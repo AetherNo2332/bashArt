@@ -37,17 +37,24 @@ type CatalogReader interface {
 	KeyCatalog() []api.KeyDescriptor
 }
 
+// AppearanceResetter is the optional reset axis the capability exposes for the
+// site appearance package only: DELETE /admin/settings/site_appearance.
+type AppearanceResetter interface {
+	ResetAppearance(ctx context.Context, actorID string) error
+}
+
 // Deps is the surface's complete dependency statement.
 type Deps struct {
 	Store     api.Store
 	Authorize func(context.Context, *http.Request) (string, error)
 }
 
-// Handler serves GET and PUT on /admin/settings.
+// Handler serves GET, PUT and DELETE on /admin/settings.
 type Handler struct {
 	store     api.Store
 	authorize func(context.Context, *http.Request) (string, error)
 	catalog   CatalogReader
+	reset     AppearanceResetter
 }
 
 // New validates the ports.
@@ -58,10 +65,11 @@ func New(deps Deps) (*Handler, error) {
 	if deps.Authorize == nil {
 		return nil, errors.New("policysettings/http: Deps.Authorize is required")
 	}
-	// The capability Module implements CatalogReader; wiring needs no extra
-	// dependency for the read-only catalogue endpoint.
+	// The capability Module implements CatalogReader and AppearanceResetter;
+	// wiring needs no extra dependency for these optional endpoints.
 	catalog, _ := deps.Store.(CatalogReader)
-	return &Handler{store: deps.Store, authorize: deps.Authorize, catalog: catalog}, nil
+	reset, _ := deps.Store.(AppearanceResetter)
+	return &Handler{store: deps.Store, authorize: deps.Authorize, catalog: catalog, reset: reset}, nil
 }
 
 // ServeHTTP routes the two supported verbs.
@@ -77,6 +85,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.read(w, r)
 	case http.MethodPut:
 		h.write(w, r, actor)
+	case http.MethodDelete:
+		h.resetAppearance(w, r, actor)
 	default:
 		w.Header().Set("Allow", h.allowFor(r.URL.Path))
 		writeError(w, http.StatusMethodNotAllowed, "policysettings.method", "method not allowed")
@@ -84,10 +94,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // allowFor reports the verbs the path accepts: the catalogue endpoint is
-// read-only, every other path keeps the GET, PUT surface.
+// read-only, the appearance endpoint also accepts DELETE, and every other path
+// keeps the GET, PUT surface.
 func (h *Handler) allowFor(path string) string {
 	if h.catalogActive(path) {
 		return "GET"
+	}
+	if keyFromPath(path) == api.KeySiteAppearance {
+		return "GET, PUT, DELETE"
 	}
 	return "GET, PUT"
 }
@@ -178,6 +192,28 @@ func keyFromPath(path string) string {
 		return ""
 	}
 	return strings.TrimSpace(strings.TrimPrefix(trimmed, prefix))
+}
+
+// resetAppearance serves DELETE /admin/settings/site_appearance: it removes the
+// appearance row so the public projection fails closed to the empty default.
+// The reset axis exists for the appearance key only; any other DELETE path is
+// method-not-allowed.
+func (h *Handler) resetAppearance(w http.ResponseWriter, r *http.Request, actor string) {
+	key := keyFromPath(r.URL.Path)
+	if key != api.KeySiteAppearance {
+		w.Header().Set("Allow", h.allowFor(r.URL.Path))
+		writeError(w, http.StatusMethodNotAllowed, "policysettings.method", "method not allowed")
+		return
+	}
+	if h.reset == nil {
+		writeClassified(w, api.ErrStoreUnavailable)
+		return
+	}
+	if err := h.reset.ResetAppearance(r.Context(), actor); err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "reset", "key": key})
 }
 
 // settingBody is the wire projection of one row. Every value stays raw so an

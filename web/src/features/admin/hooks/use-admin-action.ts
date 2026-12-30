@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { MessageKey } from '@/i18n'
-import type { ProtocolCapabilitySpecDTO, ProtocolMetadataDTO } from '@/capabilities/protocol'
 import { useDevice } from '@/shared/device/device-context'
 import {
-  exportReconciliationFilename,
   failureOf,
   formatFailure,
   previousBusinessDay,
@@ -27,7 +25,6 @@ import type {
   AdminUserGroupDraft,
   AnnouncementWriteInput,
   BannerWriteInput,
-ChannelModelWriteInput,
   ChannelWriteInput,
   BillingBulkResolveResult,
   BillingResolveDraft,
@@ -35,11 +32,6 @@ ChannelModelWriteInput,
   ConfigRowAction,
   AdminPaymentOrderResult,
   AdminPaymentReconcileResult,
-  LogicalModelDraft,
-  LogicalModelDetailView,
-  LogicalPriceSKUDraft,
-  LogicalRevisionDraft,
-  LogicalRouteDraft,
   RedeemBatchCreateResult,
   RedeemBatchDraft,
 } from '../model/types'
@@ -48,16 +40,12 @@ ChannelModelWriteInput,
  * admin 声明驱动动作的唯一 intent → 处理逻辑策略表。
  *
  * - 消费方（`ui/config-list.tsx`）只按声明的 `intent` 触发；不按 `action.key` 分发文案或控件。
- * - `exportPaymentReconciliation`：打开日期对话框（默认昨天 T+1）→ 校验 `YYYY-MM-DD` →
- *   带 `AbortSignal` 调 `ports.exportPaymentReconciliationCsv(day, signal)` → 非空 Blob 经
- *   `foundation/device` 的 DownloadPort 触发下载；失败抛出分类化错误时保留 kind / message
- *   落 Notice 明细，无真实 Blob 不落假文件、不伪造成功。
  * - `runPaymentReconciliation`：打开手动对账日期对话框 → 校验 → 调
  *   `ports.runPaymentReconciliation(day)` → 成功用真实 ReconcileReport 摘要落 Notice 并刷新列表；
  *   失败保留分类原因，不伪造对账结果。
- * - `queryPaymentOrder` / `closePaymentOrder`：行内订单动作先二次确认（关单 danger），
- *   确认后调真实查单 / 关单端口；成功展示后端返回的真实订单状态并刷新列表，失败保持
- *   对话框错误与 Notice 明细，不伪造成功。
+ * - `queryPaymentOrder` / `closePaymentOrder` / `refundPaymentOrder`：行内订单动作先二次确认
+ *   （关单 / 退款 danger），确认后调真实查单 / 关单 / 退款端口；成功展示后端返回的真实订单
+ *   状态并刷新列表，失败保持对话框错误与 Notice 明细，不伪造成功。
  * - 渠道 / 模型写轴：启停、排序、上游拉取 / 导入、探测；结果经分类化写回执落 Notice，
  *   成功后回调 `onReload` 重读列表；失败保留后端 reason，不造假成功。
  * - 公告 / 横幅写链路：表单弹窗提交 → 调对应写端口 → 分类结果（成功 / 不可用 / 失败）落 Notice，
@@ -65,34 +53,35 @@ ChannelModelWriteInput,
  * - 重复确认与组件卸载都会 abort 上一次未完成请求；提示以消息 key 返回，译文在渲染期求值。
  */
 
-export interface ExportReconciliationDialogState {
+export interface AdminActionDialogState {
   intent:
-    | 'exportPaymentReconciliation'
     | 'sendTestEmail'
     | 'exportPaymentOrders'
     | 'exportPaymentRuns'
     | 'exportPaymentItems'
-  day: string
-  dayError: ExportDayError | null
   recipient: string
   recipientError: TestRecipientError | null
   submitting: boolean
 }
 
-/** 手动对账日期对话框态（与 legacy 导出对话框分开：执行对账会写入对账批次）。 */
+/** 手动对账日期对话框态（与测试邮件 / 直接导出对话框分开：执行对账会写入对账批次）。 */
 export interface ReconcileDialogState {
   day: string
+  // 可选渠道标识；空串 = 后端回退到已启用渠道（P4）。
+  provider: string
   dayError: ExportDayError | null
   submitting: boolean
   error: string | null
 }
 
-/** 查单 / 关单二次确认对话框态；错误保留在对话框内直到重试或取消。 */
+/** 查单 / 关单 / 退款二次确认对话框态；错误保留在对话框内直到重试或取消。 */
 export interface PaymentOrderDialogState {
-  intent: 'queryPaymentOrder' | 'closePaymentOrder'
+  intent: 'queryPaymentOrder' | 'closePaymentOrder' | 'refundPaymentOrder'
   row: AdminRow
   submitting: boolean
   error: string | null
+  /** 退款审计备注（可选）；查单 / 关单态不使用。 */
+  reason: string
 }
 
 /** 公告编辑器弹窗态（创建 / 编辑共用；row 为编辑时的预填行）。 */
@@ -123,56 +112,7 @@ export interface ChannelDialogState {
   submitting: boolean
 }
 
-/** 渠道模型编辑器弹窗态（创建 / 编辑共用；row 为编辑时的预填行）。 */
-export interface ChannelModelDialogState {
-  intent: 'createChannelModel' | 'editChannelModel'
-  row: AdminRow | null
-  submitting: boolean
-}
-
-/** 逻辑模型编辑器弹窗态（创建 / 编辑共用；row 为编辑时的预填行）。 */
-export interface LogicalModelDialogState {
-  intent: 'createLogicalModel' | 'editLogicalModel'
-  row: AdminRow | null
-  submitting: boolean
-}
-
-/** 发布逻辑模型修订弹窗态（capability spec + defaults JSON）。 */
-export interface PublishDialogState {
-  modelId: string
-  code: string
-  /** 发布目标渠道模型的协议 id（由 source_channel_model_id 解析）；无来源时省略，能力编辑器走 Textarea 降级。 */
-  protocolId?: string
-  submitting: boolean
-}
-
-/**
- * 纯查表：按协议 id 从目录取能力规格。
- * 不按 id 硬编码分支，找不到 / 无声明一律 undefined（由弹窗降级为 Textarea）。
- */
-export function capabilityOf(
-  protocols: readonly ProtocolMetadataDTO[],
-  protocolId: string | undefined,
-): ProtocolCapabilitySpecDTO | undefined {
-  if (protocolId === undefined || protocolId === '') return undefined
-  return protocols.find((protocol) => protocol.id === protocolId)?.capabilities
-}
-
-/**
- * 逻辑模型路由 / 价格 SKU 详情弹窗态。
- * `revisionId` 来自 detail.revision.id（冻结修订），未发布修订时为 null 并禁止写入。
- */
-export interface LogicDetailDialogState {
-  mode: 'routes' | 'skus'
-  modelId: string
-  code: string
-  revisionId: string | null
-  detail: LogicalModelDetailView | null
-  loading: boolean
-  submitting: boolean
-}
-
-/** 直接行内确认态（关闭公告 / 删除横幅 / 删除用户分组 / 删除渠道或模型 / 归档逻辑模型）。 */
+/** 直接行内确认态（关闭公告 / 删除横幅 / 删除用户分组 / 删除渠道或模型 / 归档逻辑模型 / 禁用兑换码）。 */
 export interface ConfirmState {
   intent:
     | 'closeAnnouncement'
@@ -181,8 +121,12 @@ export interface ConfirmState {
     | 'deleteChannel'
     | 'deleteChannelModel'
     | 'archiveLogicalModel'
+    | 'disableRedemptionBatch'
+    | 'disableRedemptionCode'
   row: AdminRow
   submitting: boolean
+  /** 兑换码禁用原因（可选）；其余确认态不携带。 */
+  note?: string
 }
 
 /** 新建兑换码批次弹窗态：提交中 / 一次性明文码回执（成功后仅本次展示）。 */
@@ -234,20 +178,12 @@ export interface AdminActionNotice {
 }
 
 export interface AdminActionController {
-  dialog: ExportReconciliationDialogState | null
+  dialog: AdminActionDialogState | null
   importDialog: ImportDialogState | null
   announcementDialog: AnnouncementDialogState | null
   bannerDialog: BannerDialogState | null
 groupDialog: GroupDialogState | null
   channelDialog: ChannelDialogState | null
-  channelModelDialog: ChannelModelDialogState | null
-  logicalModelDialog: LogicalModelDialogState | null
-  publishDialog: PublishDialogState | null
-  /** 按需加载并缓存的协议目录；未加载 / 读取失败为空数组。 */
-  protocols: readonly ProtocolMetadataDTO[]
-  /** 当前发布目标协议的能力规格；无协议 id / 无声明时为 undefined。 */
-  publishCapabilitySpec: ProtocolCapabilitySpecDTO | undefined
-  logicDetailDialog: LogicDetailDialogState | null
   confirmState: ConfirmState | null
   createBatchDialog: CreateBatchDialogState | null
   reconcileDialog: ReconcileDialogState | null
@@ -258,12 +194,14 @@ groupDialog: GroupDialogState | null
   notice: AdminActionNotice | null
   triggerAction: (action: ConfigAction | ConfigRowAction, row?: AdminRow | null) => void
   triggerRowAction: (action: ConfigAction, row: AdminRow, rows: AdminRow[], target: 'channel' | 'model') => void
-  setDialogDay: (day: string) => void
   setDialogRecipient: (recipient: string) => void
   setReconcileDay: (day: string) => void
+  setReconcileProvider: (provider: string) => void
   confirmDialog: () => void
   confirmReconcile: () => void
   confirmOrderAction: () => void
+  /** 回写退款审计备注（可选）；仅退款确认态使用。 */
+  setOrderReason: (reason: string) => void
   cancelDialog: () => void
   toggleCandidate: (modelKey: string) => void
   confirmImport: () => void
@@ -272,20 +210,9 @@ groupDialog: GroupDialogState | null
   submitBanner: (input: BannerWriteInput) => Promise<void>
 submitGroup: (input: AdminUserGroupDraft) => Promise<void>
   submitChannel: (input: ChannelWriteInput) => Promise<void>
-  submitChannelModel: (input: ChannelModelWriteInput) => Promise<void>
-  /** 新建 / 编辑逻辑模型：按 dialog.intent 调 create / update，成功关弹窗并刷新列表。 */
-  submitLogicalModel: (input: LogicalModelDraft) => Promise<void>
-  /** 发布逻辑模型修订：把 capability spec + defaults JSON 写到冻结修订。 */
-  submitLogicalRevision: (input: LogicalRevisionDraft) => Promise<void>
-  /** 打开路由 / SKU 管理详情：拉取 detail，revisionId 取 revision.id（未发布为 null）。 */
-  openLogicDetail: (mode: 'routes' | 'skus', row: AdminRow) => Promise<void>
-  saveLogicRoute: (input: LogicalRouteDraft) => Promise<void>
-  deleteLogicRoute: (id: string) => Promise<void>
-  saveLogicSku: (input: LogicalPriceSKUDraft) => Promise<void>
-  deleteLogicSku: (id: string) => Promise<void>
-  /** 清空逻辑模型相关三个弹窗。 */
-  cancelLogicDialog: () => void
   confirmRowAction: () => Promise<void>
+  /** 回写兑换码禁用原因（可选备注）；仅禁用兑换码确认态使用。 */
+  setConfirmNote: (note: string) => void
   dismissNotice: () => void
   /** 导出指定批次的对账明细 CSV（抽屉上下文携带 runId）。 */
   exportItems: (runId: string) => void
@@ -340,8 +267,9 @@ function doneKeyForIntent(intent: AdminActionIntent): MessageKey {
       return 'admin.logicalModel.notice.created'
     case 'editLogicalModel':
       return 'admin.logicalModel.notice.updated'
-    case 'publishLogicalRevision':
-      return 'admin.logicalModel.notice.published'
+    case 'disableRedemptionBatch':
+    case 'disableRedemptionCode':
+      return 'admin.redeem.notice.disabled'
     default:
       return ANNOUNCEMENT_DONE_KEY
   }
@@ -354,14 +282,14 @@ function exportFailureNotice(error: unknown): AdminActionNotice {
     return failure.message.trim().length > 0
       ? {
           tone: 'warning',
-          messageKey: 'admin.exportReconciliation.notice.unavailable',
+          messageKey: 'admin.export.notice.unavailable',
           detail: formatFailure(failure),
         }
-      : { tone: 'warning', messageKey: 'admin.exportReconciliation.notice.unavailable' }
+      : { tone: 'warning', messageKey: 'admin.export.notice.unavailable' }
   }
   return {
     tone: 'danger',
-    messageKey: 'admin.exportReconciliation.notice.failed',
+    messageKey: 'admin.export.notice.failed',
     detail: formatFailure(failure),
   }
 }
@@ -381,16 +309,12 @@ export function useAdminAction(
   const device = useDevice()
   const now = options.now ?? Date.now
   const onReload = options.onReload
-  const [dialog, setDialog] = useState<ExportReconciliationDialogState | null>(null)
+  const [dialog, setDialog] = useState<AdminActionDialogState | null>(null)
   const [importDialog, setImportDialog] = useState<ImportDialogState | null>(null)
   const [announcementDialog, setAnnouncementDialog] = useState<AnnouncementDialogState | null>(null)
   const [bannerDialog, setBannerDialog] = useState<BannerDialogState | null>(null)
 const [groupDialog, setGroupDialog] = useState<GroupDialogState | null>(null)
   const [channelDialog, setChannelDialog] = useState<ChannelDialogState | null>(null)
-  const [channelModelDialog, setChannelModelDialog] = useState<ChannelModelDialogState | null>(null)
-  const [logicalModelDialog, setLogicalModelDialog] = useState<LogicalModelDialogState | null>(null)
-  const [publishDialog, setPublishDialog] = useState<PublishDialogState | null>(null)
-  const [logicDetailDialog, setLogicDetailDialog] = useState<LogicDetailDialogState | null>(null)
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null)
   const [createBatchDialog, setCreateBatchDialog] = useState<CreateBatchDialogState | null>(null)
   const [reconcileDialog, setReconcileDialog] = useState<ReconcileDialogState | null>(null)
@@ -400,34 +324,6 @@ const [groupDialog, setGroupDialog] = useState<GroupDialogState | null>(null)
   const [grantDialog, setGrantDialog] = useState<GrantDialogState | null>(null)
   const [notice, setNotice] = useState<AdminActionNotice | null>(null)
   const abortRef = useRef<AbortController | null>(null)
-
-  // 协议目录：首次打开渠道模型 / 发布修订弹窗时读一次并缓存；不轮询，失败静默降级为空目录。
-  const [protocols, setProtocols] = useState<readonly ProtocolMetadataDTO[]>([])
-  const protocolsLoadRef = useRef<Promise<readonly ProtocolMetadataDTO[]> | null>(null)
-  const protocolsAliveRef = useRef(true)
-
-  useEffect(() => {
-    protocolsAliveRef.current = true
-    return () => {
-      protocolsAliveRef.current = false
-    }
-  }, [])
-
-  const loadProtocols = useCallback(() => {
-    if (protocolsLoadRef.current !== null) return protocolsLoadRef.current
-    const pending = ports
-      .listProtocols()
-      .then((rows) => {
-        if (protocolsAliveRef.current) setProtocols(rows)
-        return rows
-      })
-      .catch(() => {
-        if (protocolsAliveRef.current) setProtocols([])
-        return [] as readonly ProtocolMetadataDTO[]
-      })
-    protocolsLoadRef.current = pending
-    return pending
-  }, [ports])
 
   // 卸载时中止在途导出；结果回调据 signal.aborted 直接退出，不再写状态。
   useEffect(
@@ -447,10 +343,6 @@ const [groupDialog, setGroupDialog] = useState<GroupDialogState | null>(null)
     setBannerDialog(null)
 setGroupDialog(null)
     setChannelDialog(null)
-    setChannelModelDialog(null)
-    setLogicalModelDialog(null)
-    setPublishDialog(null)
-    setLogicDetailDialog(null)
     setConfirmState(null)
     setCreateBatchDialog(null)
     setReconcileDialog(null)
@@ -482,7 +374,7 @@ setGroupDialog(null)
       if (controller.signal.aborted) return
       if (abortRef.current === controller) abortRef.current = null
       if (!(blob instanceof Blob)) {
-        setNotice({ tone: 'warning', messageKey: 'admin.exportReconciliation.notice.unavailable' })
+        setNotice({ tone: 'warning', messageKey: 'admin.export.notice.unavailable' })
         return
       }
       const url = device.download.createObjectUrl(blob)
@@ -491,7 +383,7 @@ setGroupDialog(null)
       } finally {
         device.download.revokeObjectUrl(url)
       }
-      setNotice({ tone: 'info', messageKey: 'admin.exportReconciliation.notice.done' })
+      setNotice({ tone: 'info', messageKey: 'admin.export.notice.done' })
     },
     [device],
   )
@@ -546,28 +438,12 @@ setGroupDialog(null)
       const intent = action.intent
       if (intent === undefined) return
       switch (intent) {
-        case 'exportPaymentReconciliation': {
-          abortRef.current?.abort()
-          abortRef.current = null
-          setNotice(null)
-          setDialog({
-            intent,
-            day: previousBusinessDay(now()),
-            dayError: null,
-            recipient: '',
-            recipientError: null,
-            submitting: false,
-          })
-          return
-        }
         case 'sendTestEmail': {
           abortRef.current?.abort()
           abortRef.current = null
           setNotice(null)
           setDialog({
             intent,
-            day: '',
-            dayError: null,
             recipient: '',
             recipientError: null,
             submitting: false,
@@ -584,7 +460,7 @@ setGroupDialog(null)
         }
         case 'exportPaymentItems': {
           // 明细导出需要选定批次 runId；页面级动作尚无行选择上下文，回退不可用提示。
-          setNotice({ tone: 'warning', messageKey: 'admin.exportReconciliation.notice.unavailable' })
+          setNotice({ tone: 'warning', messageKey: 'admin.export.notice.unavailable' })
           return
         }
         case 'exportChannelsConfig': {
@@ -602,6 +478,7 @@ setGroupDialog(null)
           setNotice(null)
           setReconcileDialog({
             day: previousBusinessDay(now()),
+            provider: '',
             dayError: null,
             submitting: false,
             error: null,
@@ -609,10 +486,11 @@ setGroupDialog(null)
           return
         }
         case 'queryPaymentOrder':
-        case 'closePaymentOrder': {
+        case 'closePaymentOrder':
+        case 'refundPaymentOrder': {
           if (row === null) return
           clearTransient()
-          setOrderDialog({ intent, row, submitting: false, error: null })
+          setOrderDialog({ intent, row, submitting: false, error: null, reason: '' })
           return
         }
         case 'createAnnouncement':
@@ -635,40 +513,17 @@ case 'createUserGroup':
           clearTransient()
           setChannelDialog({ intent, row, submitting: false })
           return
-        case 'createChannelModel':
-        case 'editChannelModel':
-          clearTransient()
-          void loadProtocols()
-          setChannelModelDialog({ intent, row, submitting: false })
-          return
-        case 'createLogicalModel':
-        case 'editLogicalModel':
-          clearTransient()
-          setLogicalModelDialog({ intent, row, submitting: false })
-          return
-        case 'publishLogicalRevision': {
-          if (row === null) return
-          clearTransient()
-          void loadProtocols()
-          setPublishDialog({
-            modelId: String(row.id),
-            code: String(row.code ?? row.name ?? ''),
-            // 协议 id 由装配层按 source_channel_model_id 从渠道模型目录解析后随行携带；
-            // 无来源（渠道模型未关联 / 目录不可读）时省略，能力编辑器降级为 Textarea。
-            ...(typeof row.protocolId === 'string' ? { protocolId: row.protocolId } : {}),
-            submitting: false,
-          })
-          return
-        }
         case 'closeAnnouncement':
         case 'deleteBanner':
         case 'deleteUserGroup':
         case 'deleteChannel':
         case 'deleteChannelModel':
         case 'archiveLogicalModel':
+        case 'disableRedemptionBatch':
+        case 'disableRedemptionCode':
           if (row === null) return
           clearTransient()
-          setConfirmState({ intent, row, submitting: false })
+          setConfirmState({ intent, row, submitting: false, note: '' })
           return
         case 'createRedeemBatch':
           clearTransient()
@@ -697,7 +552,7 @@ case 'createUserGroup':
           return
       }
     },
-    [clearTransient, device, loadProtocols, now, ports, runConfigExport, runDirectExport],
+    [clearTransient, device, now, ports, runConfigExport, runDirectExport],
   )
 
   const triggerAction = useCallback(
@@ -707,12 +562,6 @@ case 'createUserGroup':
     },
     [openIntent],
   )
-
-  const setDialogDay = useCallback((day: string) => {
-    setDialog((current) =>
-      current === null ? current : { ...current, day, dayError: null },
-    )
-  }, [])
 
   const setDialogRecipient = useCallback((recipient: string) => {
     setDialog((current) =>
@@ -726,6 +575,14 @@ case 'createUserGroup':
     )
   }, [])
 
+  const setReconcileProvider = useCallback((provider: string) => {
+    setReconcileDialog((current) => (current === null ? current : { ...current, provider }))
+  }, [])
+
+  const setOrderReason = useCallback((reason: string) => {
+    setOrderDialog((current) => (current === null ? current : { ...current, reason }))
+  }, [])
+
   const cancelDialog = useCallback(() => {
     abortRef.current?.abort()
     abortRef.current = null
@@ -735,10 +592,6 @@ case 'createUserGroup':
     setBannerDialog(null)
 setGroupDialog(null)
     setChannelDialog(null)
-    setChannelModelDialog(null)
-    setLogicalModelDialog(null)
-    setPublishDialog(null)
-    setLogicDetailDialog(null)
     setConfirmState(null)
     setCreateBatchDialog(null)
     setReconcileDialog(null)
@@ -851,147 +704,6 @@ setGroupDialog(null)
     [ports],
   )
 
-  // ── 逻辑模型目录：路由 / 价格 SKU 冻结修订保护 ─────────────────────────────
-
-  /**
-   * 取当前详情弹窗的冻结 revision。路由 / SKU 只能挂在已发布修订上；
-   * 未发布（revision 为 null）一律落 noRevision 提示且不发写请求。
-   */
-  const frozenRevisionId = useCallback((): string | null => {
-    const revisionId = logicDetailDialog?.revisionId ?? null
-    if (logicDetailDialog === null || revisionId === null) {
-      setNotice({ tone: 'warning', messageKey: 'admin.logicalModel.notice.noRevision' })
-      return null
-    }
-    return revisionId
-  }, [logicDetailDialog])
-
-  /** 打开路由 / SKU 详情：真实拉取 detail，revisionId 取 revision.id（冻结）。 */
-  const openLogicDetail = useCallback(
-    async (mode: 'routes' | 'skus', row: AdminRow): Promise<void> => {
-      const modelId = String(row.id)
-      const code = String(row.code ?? row.name ?? '')
-      clearTransient()
-      setNotice(null)
-      setLogicDetailDialog({
-        mode,
-        modelId,
-        code,
-        revisionId: null,
-        detail: null,
-        loading: true,
-        submitting: false,
-      })
-      let detail: LogicalModelDetailView | null
-      try {
-        detail = await ports.getLogicalModelDetail(modelId)
-      } catch (err) {
-        setLogicDetailDialog(null)
-        setNotice({
-          tone: 'danger',
-          messageKey: 'admin.action.notice.failed',
-          detail: formatFailure(failureOf(err)),
-        })
-        return
-      }
-      if (detail === null) {
-        setLogicDetailDialog(null)
-        setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed' })
-        return
-      }
-      setLogicDetailDialog({
-        mode,
-        modelId,
-        code,
-        revisionId: detail.revision?.id ?? null,
-        detail,
-        loading: false,
-        submitting: false,
-      })
-    },
-    [clearTransient, ports],
-  )
-
-  /**
-   * 路由 / SKU 写动作共用：revisionId 由冻结 revision 覆盖入参，避免视图传入过期 id；
-   * 成功后重读 detail 刷新弹窗（revision 不变），失败保留弹窗 submitting:false。
-   */
-  const runLogicWrite = useCallback(
-    async (
-      fn: (revisionId: string) => Promise<AdminWriteResult>,
-      doneKey: MessageKey,
-    ): Promise<void> => {
-      const revisionId = frozenRevisionId()
-      if (revisionId === null || logicDetailDialog === null) return
-      const current = logicDetailDialog
-      setLogicDetailDialog({ ...current, submitting: true })
-      let result: AdminWriteResult
-      try {
-        result = await fn(revisionId)
-      } catch (err) {
-        setLogicDetailDialog({ ...current, submitting: false })
-        setNotice({
-          tone: 'danger',
-          messageKey: 'admin.action.notice.failed',
-          detail: formatFailure(failureOf(err)),
-        })
-        return
-      }
-      if (!result.ok) {
-        setLogicDetailDialog({ ...current, submitting: false })
-        setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed', detail: result.message })
-        return
-      }
-      setNotice({ tone: 'info', messageKey: doneKey })
-      let detail: LogicalModelDetailView | null = null
-      try {
-        detail = await ports.getLogicalModelDetail(current.modelId)
-      } catch {
-        // 写已成功；刷新失败保留当前 detail，不伪造新数据。
-      }
-      setLogicDetailDialog({
-        ...current,
-        revisionId: detail === null ? current.revisionId : (detail.revision?.id ?? null),
-        detail: detail ?? current.detail,
-        loading: false,
-        submitting: false,
-      })
-      onReload?.()
-    },
-    [frozenRevisionId, logicDetailDialog, ports, onReload],
-  )
-
-  const saveLogicRoute = useCallback(
-    (input: LogicalRouteDraft) =>
-      runLogicWrite(
-        (revisionId) => ports.saveLogicalRoute({ ...input, logicalModelRevisionId: revisionId }),
-        'admin.logicalModel.notice.saved',
-      ),
-    [ports, runLogicWrite],
-  )
-
-  const deleteLogicRoute = useCallback(
-    (id: string) =>
-      runLogicWrite(() => ports.deleteLogicalRoute(id), 'admin.logicalModel.notice.deleted'),
-    [ports, runLogicWrite],
-  )
-
-  const saveLogicSku = useCallback(
-    (input: LogicalPriceSKUDraft) =>
-      runLogicWrite(
-        (revisionId) =>
-          ports.saveLogicalPriceSKU({ ...input, logicalModelRevisionId: revisionId }),
-        'admin.logicalModel.notice.saved',
-      ),
-    [ports, runLogicWrite],
-  )
-
-  const deleteLogicSku = useCallback(
-    (id: string) =>
-      runLogicWrite(() => ports.deleteLogicalPriceSKU(id), 'admin.logicalModel.notice.deleted'),
-    [ports, runLogicWrite],
-  )
-
   const triggerRowAction = useCallback(
     (action: ConfigAction, row: AdminRow, rows: AdminRow[], target: 'channel' | 'model') => {
       if (('disabled' in action && action.disabled === true) || action.intent === undefined) return
@@ -1017,21 +729,14 @@ case 'editChannel':
         case 'deleteChannelModel':
         case 'editLogicalModel':
         case 'archiveLogicalModel':
-        case 'publishLogicalRevision':
         case 'resolveBillingOrder':
           openIntent(action, row)
-          return
-        case 'manageLogicalRoutes':
-          void openLogicDetail('routes', row)
-          return
-        case 'manageLogicalSkus':
-          void openLogicDetail('skus', row)
           return
         default:
           return
       }
     },
-    [runToggle, runProbe, runReorder, runFetch, openIntent, openLogicDetail],
+    [runToggle, runProbe, runReorder, runFetch, openIntent],
   )
 
   const confirmImport = useCallback(async () => {
@@ -1122,63 +827,6 @@ case 'editChannel':
     },
     [onReload],
   )
-
-  // ── 逻辑模型目录：新建 / 编辑 / 发布修订 ────────────────────────────────────
-
-  const submitLogicalModel = useCallback(
-    async (input: LogicalModelDraft) => {
-      if (logicalModelDialog === null) return
-      const { intent, row } = logicalModelDialog
-      setLogicalModelDialog({ ...logicalModelDialog, submitting: true })
-      let result: AdminWriteResult
-      try {
-        result =
-          row === null
-            ? await ports.createLogicalModel(input)
-            : await ports.updateLogicalModel(String(row.id), input)
-      } catch (err) {
-        setLogicalModelDialog({ ...logicalModelDialog, submitting: false })
-        setNotice({
-          tone: 'danger',
-          messageKey: 'admin.action.notice.failed',
-          detail: formatFailure(failureOf(err)),
-        })
-        return
-      }
-      if (!result.ok) setLogicalModelDialog({ ...logicalModelDialog, submitting: false })
-      resolveWriteResult(intent, result, () => setLogicalModelDialog(null))
-    },
-    [logicalModelDialog, ports, resolveWriteResult],
-  )
-
-  const submitLogicalRevision = useCallback(
-    async (input: LogicalRevisionDraft) => {
-      if (publishDialog === null) return
-      const { modelId } = publishDialog
-      setPublishDialog({ ...publishDialog, submitting: true })
-      let result: AdminWriteResult
-      try {
-        result = await ports.publishLogicalRevision(modelId, input)
-      } catch (err) {
-        setPublishDialog({ ...publishDialog, submitting: false })
-        setNotice({
-          tone: 'danger',
-          messageKey: 'admin.action.notice.failed',
-          detail: formatFailure(failureOf(err)),
-        })
-        return
-      }
-      if (!result.ok) setPublishDialog({ ...publishDialog, submitting: false })
-      resolveWriteResult('publishLogicalRevision', result, () => setPublishDialog(null))
-    },
-    [publishDialog, ports, resolveWriteResult],
-  )
-
-  const cancelLogicDialog = useCallback(() => {
-    setLogicalModelDialog(null)
-    setPublishDialog(null)
-    setLogicDetailDialog(null)
-  }, [])
 
   const submitAnnouncement = useCallback(
     async (input: AnnouncementWriteInput) => {
@@ -1290,27 +938,6 @@ const submitGroup = useCallback(
     [channelDialog, ports, resolveWriteResult],
   )
 
-  const submitChannelModel = useCallback(
-    async (input: ChannelModelWriteInput) => {
-      if (channelModelDialog === null) return
-      const { intent, row } = channelModelDialog
-      setChannelModelDialog({ ...channelModelDialog, submitting: true })
-      let result: AdminWriteResult
-      try {
-        result =
-          row === null
-            ? await ports.createChannelModel(input)
-            : await ports.updateChannelModel(String(row.id), input)
-      } catch {
-        setChannelModelDialog({ ...channelModelDialog, submitting: false })
-        setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed' })
-        return
-      }
-      resolveWriteResult(intent, result, () => setChannelModelDialog(null))
-    },
-    [channelModelDialog, ports, resolveWriteResult],
-  )
-
   const confirmRowAction = useCallback(async () => {
     if (confirmState === null) return
     const { intent, row } = confirmState
@@ -1332,6 +959,22 @@ const submitGroup = useCallback(
       }
       setConfirmState({ ...confirmState, submitting: false })
       setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed', detail: result.message })
+      return
+    }
+    if (intent === 'disableRedemptionBatch' || intent === 'disableRedemptionCode') {
+      const id = String(row.code ?? row.id ?? '')
+      let result: AdminWriteResult
+      try {
+        result =
+          intent === 'disableRedemptionBatch'
+            ? await ports.disableRedemptionBatch(id, confirmState.note)
+            : await ports.disableRedemptionCode(id, confirmState.note)
+      } catch {
+        setConfirmState({ ...confirmState, submitting: false })
+        setNotice({ tone: 'danger', messageKey: 'admin.redeem.notice.failed' })
+        return
+      }
+      resolveWriteResult(intent, result, () => setConfirmState(null))
       return
     }
     if (intent === 'archiveLogicalModel') {
@@ -1381,12 +1024,19 @@ const submitGroup = useCallback(
     resolveWriteResult(intent, result, () => setConfirmState(null))
   }, [confirmState, ports, resolveWriteResult, onReload])
 
+  const setConfirmNote = useCallback(
+    (note: string) =>
+      setConfirmState((prev) => (prev === null ? prev : { ...prev, note })),
+    [],
+  )
+
   // ── 手动对账 / 查单 / 关单写轴 ───────────────────────────────────────────
 
   const confirmReconcile = useCallback(async () => {
     if (reconcileDialog === null) return
     const rawDay = reconcileDialog.day
     const day = rawDay.trim()
+    const provider = reconcileDialog.provider.trim()
     const dayError = validateExportDay(day)
     if (dayError !== null) {
       setReconcileDialog((current) =>
@@ -1406,7 +1056,7 @@ const submitGroup = useCallback(
 
     let result: AdminPaymentReconcileResult
     try {
-      result = await ports.runPaymentReconciliation(day)
+      result = await ports.runPaymentReconciliation(day, provider || undefined)
     } catch (err) {
       const notice = writeFailureNotice('admin.reconcile.notice.failed', failureOf(err))
       setReconcileDialog((current) =>
@@ -1469,7 +1119,9 @@ const submitGroup = useCallback(
       result =
         intent === 'queryPaymentOrder'
           ? await ports.queryPaymentOrder(orderId)
-          : await ports.closePaymentOrder(orderId)
+          : intent === 'closePaymentOrder'
+            ? await ports.closePaymentOrder(orderId)
+            : await ports.refundPaymentOrder(orderId, orderDialog.reason)
     } catch (err) {
       const failure = failureOf(err)
       const notice = writeFailureNotice('admin.payment.notice.failed', failure)
@@ -1505,73 +1157,21 @@ const submitGroup = useCallback(
           paid: `${order.paidCents} ${order.currency}`.trim(),
         },
       })
-    } else {
+    } else if (intent === 'closePaymentOrder') {
       setNotice({
         tone: 'info',
         messageKey: 'admin.payment.notice.closeDone',
         params: { order: order.id, status: order.status },
       })
+    } else {
+      setNotice({
+        tone: 'info',
+        messageKey: 'admin.payment.notice.refundDone',
+        params: { order: order.id, status: order.status },
+      })
     }
     onReload?.()
   }, [onReload, orderDialog, ports])
-
-  const confirmExportReconciliation = useCallback(
-    async (dayInput: string) => {
-      // 重复确认：先中止上一次在途请求，再按本次输入继续。
-      abortRef.current?.abort()
-      abortRef.current = null
-
-      const day = dayInput.trim()
-      const dayError = validateExportDay(day)
-      if (dayError !== null) {
-        setDialog((current) =>
-          current === null ? current : { ...current, day: dayInput, dayError, submitting: false },
-        )
-        return
-      }
-
-      setNotice(null)
-      setDialog((current) =>
-        current === null ? current : { ...current, day, dayError: null, submitting: true },
-      )
-
-      const controller = new AbortController()
-      abortRef.current = controller
-
-      let blob: Blob
-      try {
-        blob = await ports.exportPaymentReconciliationCsv(day, controller.signal)
-      } catch (err) {
-        if (controller.signal.aborted) return
-        if (abortRef.current === controller) abortRef.current = null
-        setDialog(null)
-        setNotice(exportFailureNotice(err))
-        return
-      }
-      if (controller.signal.aborted) return
-      if (abortRef.current === controller) abortRef.current = null
-
-      if (!(blob instanceof Blob)) {
-        setDialog(null)
-        setNotice({
-          tone: 'warning',
-          messageKey: 'admin.exportReconciliation.notice.unavailable',
-        })
-        return
-      }
-
-      // 对象 URL 生命周期留在 hook（与 use-debug-export 同一约定）：触发下载后立即 revoke。
-      const url = device.download.createObjectUrl(blob)
-      try {
-        device.download.triggerDownload(url, exportReconciliationFilename(day))
-      } finally {
-        device.download.revokeObjectUrl(url)
-      }
-      setDialog(null)
-      setNotice({ tone: 'info', messageKey: 'admin.exportReconciliation.notice.done' })
-    },
-    [device, ports],
-  )
 
   const confirmTestEmail = useCallback(
     async (recipientInput: string) => {
@@ -1622,9 +1222,6 @@ const submitGroup = useCallback(
   const confirmDialog = useCallback(() => {
     if (dialog === null) return
     switch (dialog.intent) {
-      case 'exportPaymentReconciliation':
-        void confirmExportReconciliation(dialog.day)
-        return
       case 'sendTestEmail':
         void confirmTestEmail(dialog.recipient)
         return
@@ -1638,12 +1235,12 @@ const submitGroup = useCallback(
         return exhaustive
       }
     }
-  }, [confirmExportReconciliation, confirmTestEmail, dialog])
+  }, [confirmTestEmail, dialog])
 
   const exportItems = useCallback(
     (runId: string) => {
       if (!runId) {
-        setNotice({ tone: 'warning', messageKey: 'admin.exportReconciliation.notice.unavailable' })
+        setNotice({ tone: 'warning', messageKey: 'admin.export.notice.unavailable' })
         return
       }
       void runDirectExport(
@@ -1805,9 +1402,6 @@ const submitGroup = useCallback(
     [ports, onReload],
   )
 
-  // 发布目标能力规格纯查表；渲染期求值，无 t() 模块级调用。
-  const publishCapabilitySpec = capabilityOf(protocols, publishDialog?.protocolId)
-
   return {
     dialog,
     importDialog,
@@ -1815,12 +1409,6 @@ const submitGroup = useCallback(
     bannerDialog,
 groupDialog,
     channelDialog,
-    channelModelDialog,
-    logicalModelDialog,
-    publishDialog,
-    protocols,
-    publishCapabilitySpec,
-    logicDetailDialog,
     confirmState,
     createBatchDialog,
     reconcileDialog,
@@ -1831,12 +1419,13 @@ groupDialog,
     notice,
     triggerAction,
     triggerRowAction,
-    setDialogDay,
     setDialogRecipient,
     setReconcileDay,
+    setReconcileProvider,
     confirmDialog,
     confirmReconcile,
     confirmOrderAction,
+    setOrderReason,
     cancelDialog,
     toggleCandidate,
     confirmImport,
@@ -1845,16 +1434,8 @@ groupDialog,
     submitBanner,
 submitGroup,
     submitChannel,
-    submitChannelModel,
-    submitLogicalModel,
-    submitLogicalRevision,
-    openLogicDetail,
-    saveLogicRoute,
-    deleteLogicRoute,
-    saveLogicSku,
-    deleteLogicSku,
-    cancelLogicDialog,
     confirmRowAction,
+    setConfirmNote,
     dismissNotice,
     exportItems,
     importChannelsConfigFile,

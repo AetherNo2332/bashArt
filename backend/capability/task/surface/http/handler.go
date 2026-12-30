@@ -36,9 +36,9 @@ const maxJSONBody = 1 << 20
 //	GET  /api/tasks/{id}/logs    owner-scoped paged run log (newest first)
 //	GET  /api/tasks/{id}/provider-query  read-only local provider facts (no upstream request)
 //	POST /api/tasks/{id}/cancel  authorized cancellation, optional {"reason": "..."}
-//	POST /api/tasks/{id}/retry    authorized retry gate (no state mutation)
-//	POST /api/tasks/{id}/requeue  idempotent requeue of a failed/canceled task
-//	GET  /api/tasks/{id}/attempts owner-scoped execution attempt history
+//	POST /api/tasks/{id}/retry   authorized retry gate (no state mutation)
+//	POST /api/tasks/{id}/recover-media  owner self-service resave of a produced
+//	media that failed to persist (no billing decision, no regeneration)
 const BasePath = "/api/tasks"
 
 // adminTasksPath is the administrator read route. It is mounted by assembly
@@ -53,6 +53,25 @@ const (
 	adminPolicyResetPath = "/admin/policy/reset"
 )
 
+// adminRecoverBatchPath and adminRecoverSegment are the administrator recovery
+// write routes: one terminal task re-run (/admin/tasks/{id}/recover), or a
+// partial-success batch (/admin/tasks/recover-batch).
+const (
+	adminRecoverBatchPath     = "/admin/tasks/recover-batch"
+	adminRecoverSegment       = "recover"
+	adminRecoverURLSegment    = "recover-url"
+	adminQueryUpstreamSegment = "query-upstream"
+)
+
+// adminOverviewSegments are the platform-wide read routes mounted under the
+// /admin/tasks subtree: status buckets (/admin/tasks/counts) and the
+// non-terminal snapshot page (/admin/tasks/queue). They are global, unlike the
+// per-user list served by the exact /admin/tasks route.
+const (
+	adminOverviewCountsSegment = "counts"
+	adminOverviewQueueSegment  = "queue"
+)
+
 // Tasks is the task capability contract the surface projects. *task.Module
 // implements it; the surface never reaches a store or a state rule directly.
 type Tasks interface {
@@ -62,8 +81,7 @@ type Tasks interface {
 	ProviderQuery(ctx context.Context, principal api.Principal, taskID string) (api.ProviderQuery, error)
 	CancelTask(ctx context.Context, principal api.Principal, taskID, reason string) (api.Handle, error)
 	RetryTask(ctx context.Context, principal api.Principal, taskID string) (api.RetryAuthorization, error)
-	RequeueTask(ctx context.Context, principal api.Principal, req api.RequeueRequest) (api.RequeueResult, error)
-	ListAttempts(ctx context.Context, principal api.Principal, taskID string) ([]api.AttemptRecord, error)
+	RescueMedia(ctx context.Context, principal api.Principal, taskID string) (api.TaskRescueResult, error)
 }
 
 // Compile-time wiring check: the task capability module is the direct service
@@ -86,17 +104,27 @@ type Deps struct {
 	// Policy is the administrator read/write port of the task runtime policy
 	// document. A nil port fails closed on the /admin/policy routes instead of
 	// serving a fabricated document.
-	Policy api.PolicyAdmin
+	Policy api.TaskPolicyAdmin
+	// Recovery is the administrator manual recovery write axis. A nil port
+	// fails closed on the recovery routes instead of serving a fabricated result.
+	Recovery api.MediaRecoveryAdmin
+	// Overview is the platform-wide administrator read axis (status buckets and
+	// the non-terminal snapshot). It is an optional port: a nil port fails
+	// closed on the /admin/tasks/counts and /admin/tasks/queue routes instead
+	// of serving a fabricated snapshot.
+	Overview api.TaskAdminOverviewReader
 }
 
 // Handler serves the user-facing /api/tasks routes and the administrator
-// /admin/tasks read route plus the /admin/policy routes.
+// /admin/tasks read route plus the /admin/policy, overview and recovery routes.
 type Handler struct {
 	tasks       Tasks
 	userID      func(*http.Request) (string, bool)
 	adminReader api.AdminUserTaskReader
 	adminActor  func(*http.Request) (string, error)
-	policy      api.PolicyAdmin
+	policy      api.TaskPolicyAdmin
+	recovery    api.MediaRecoveryAdmin
+	overview    api.TaskAdminOverviewReader
 }
 
 // New validates the surface dependencies.
@@ -114,7 +142,7 @@ func New(deps Deps) (*Handler, error) {
 		return nil, errors.New("task/http: Deps.AdminActor is required")
 	}
 	return &Handler{tasks: deps.Tasks, userID: deps.UserID, adminReader: deps.AdminTasks,
-		adminActor: deps.AdminActor, policy: deps.Policy}, nil
+		adminActor: deps.AdminActor, policy: deps.Policy, recovery: deps.Recovery, overview: deps.Overview}, nil
 }
 
 // ServeHTTP routes the user-facing task endpoints. A trailing slash is ignored
@@ -134,6 +162,28 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if path == adminPolicyResetPath {
 		h.adminPolicyReset(w, r)
+		return
+	}
+	if path == adminRecoverBatchPath {
+		h.adminRecoverBatch(w, r)
+		return
+	}
+	if strings.HasPrefix(path, adminTasksPath+"/") {
+		rest := strings.TrimPrefix(path, adminTasksPath+"/")
+		parts := strings.Split(rest, "/")
+		switch parts[0] {
+		case adminOverviewCountsSegment:
+			h.adminOverviewCounts(w, r)
+			return
+		case adminOverviewQueueSegment:
+			h.adminOverviewQueue(w, r)
+			return
+		}
+		if len(parts) == 2 && (parts[1] == adminRecoverSegment || parts[1] == adminRecoverURLSegment || parts[1] == adminQueryUpstreamSegment) {
+			h.adminRecover(w, r, parts[0], parts[1])
+			return
+		}
+		h.routeNotFound(w)
 		return
 	}
 	if path == BasePath {
@@ -164,10 +214,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.serveCancel(w, r, taskID)
 		case "retry":
 			h.serveRetry(w, r, taskID)
-		case "requeue":
-			h.serveRequeue(w, r, taskID)
-		case "attempts":
-			h.serveAttempts(w, r, taskID)
+		case "recover-media":
+			h.serveRescue(w, r, taskID)
 		default:
 			h.routeNotFound(w)
 		}
@@ -220,6 +268,77 @@ func (h *Handler) adminTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+// adminOverviewCounts serves GET /admin/tasks/counts: the platform-wide status
+// buckets of generation tasks. The admin actor gate runs first (403 before any
+// capability call); the overview reader is optional and fails closed 503 when
+// not wired. The response is the read-only AdminTaskCounts snapshot, no body or
+// query parameter names an owner or widens the exclusion.
+func (h *Handler) adminOverviewCounts(w http.ResponseWriter, r *http.Request) {
+	actor, err := h.adminActor(r)
+	if err != nil || strings.TrimSpace(actor) == "" {
+		writeError(w, http.StatusForbidden, "task.forbidden", "administrator access is required")
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, http.MethodGet)
+		return
+	}
+	if !h.overviewReady(w) {
+		return
+	}
+	counts, err := h.overview.TaskCounts(r.Context())
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, counts)
+}
+
+// adminOverviewQueue serves GET /admin/tasks/queue: one page of the global
+// non-terminal (queued/running) task snapshot, oldest first. The admin gate
+// precedes the method check and the optional-port check; pagination is parsed
+// here and forwarded as AdminQueueQuery, with no owner or status filter.
+func (h *Handler) adminOverviewQueue(w http.ResponseWriter, r *http.Request) {
+	actor, err := h.adminActor(r)
+	if err != nil || strings.TrimSpace(actor) == "" {
+		writeError(w, http.StatusForbidden, "task.forbidden", "administrator access is required")
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, http.MethodGet)
+		return
+	}
+	if !h.overviewReady(w) {
+		return
+	}
+	values := r.URL.Query()
+	page, pageSize, ok := httpx.ParsePageParams(values.Get("page"), values.Get("page_size"), 0, 0)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "task.invalid_request", "page and page_size must be integers")
+		return
+	}
+	if page < 0 || pageSize < 0 || pageSize > api.MaxTaskPageSize {
+		writeError(w, http.StatusBadRequest, "task.invalid_request", "page or page_size is out of range")
+		return
+	}
+	result, err := h.overview.QueuedTasks(r.Context(), api.AdminQueueQuery{Page: page, PageSize: pageSize})
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// overviewReady reports whether the overview read port is wired. A missing port
+// fails closed as unavailable rather than serving a fabricated snapshot.
+func (h *Handler) overviewReady(w http.ResponseWriter) bool {
+	if h.overview == nil {
+		writeClassified(w, api.ErrOverviewUnavailable)
+		return false
+	}
+	return true
 }
 
 // adminPolicyActor enforces the auth-first admin gate shared by the
@@ -341,6 +460,110 @@ func (h *Handler) policyReady(w http.ResponseWriter) bool {
 	return true
 }
 
+// recoveryReady reports whether the recovery write port is wired. A missing
+// port fails closed as unavailable rather than serving a fabricated result.
+func (h *Handler) recoveryReady(w http.ResponseWriter) bool {
+	if h.recovery == nil {
+		writeClassified(w, api.ErrRecoveryUnavailable)
+		return false
+	}
+	return true
+}
+
+// adminRecover runs one administrator recovery action on a terminal task. The
+// actor resolves from the shared auth-first admin gate; the body never names an
+// actor. The task id comes from the path; the body carries only the decision,
+// optional amount, reason and optional idempotency key. The recover-url segment
+// additionally carries the pasted upstream source URL.
+func (h *Handler) adminRecover(w http.ResponseWriter, r *http.Request, taskID, segment string) {
+	actor, ok := h.adminPolicyActor(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, http.MethodPost)
+		return
+	}
+	if !h.recoveryReady(w) {
+		return
+	}
+	switch segment {
+	case adminRecoverURLSegment:
+		var body api.MediaRecoverByURLRequest
+		if !decodeJSON(w, r, &body) {
+			return
+		}
+		body.TaskID = strings.TrimSpace(taskID)
+		result, err := h.recovery.AdminRecoverMediaByURL(r.Context(), actor, body)
+		if err != nil {
+			writeClassified(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+	case adminQueryUpstreamSegment:
+		var body api.MediaQueryUpstreamRequest
+		if !decodeJSON(w, r, &body) {
+			return
+		}
+		body.TaskID = strings.TrimSpace(taskID)
+		result, err := h.recovery.AdminQueryUpstreamTask(r.Context(), actor, body)
+		if err != nil {
+			writeClassified(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+	default:
+		var body struct {
+			Decision           string `json:"decision"`
+			AmountMicrocredits int64  `json:"amount_microcredits"`
+			Reason             string `json:"reason"`
+			IdempotencyKey     string `json:"idempotency_key"`
+		}
+		if !decodeJSON(w, r, &body) {
+			return
+		}
+		result, err := h.recovery.AdminRecoverMedia(r.Context(), actor, api.MediaRecoveryRequest{
+			TaskID:             strings.TrimSpace(taskID),
+			Decision:           body.Decision,
+			AmountMicrocredits: body.AmountMicrocredits,
+			Reason:             body.Reason,
+			IdempotencyKey:     body.IdempotencyKey,
+		})
+		if err != nil {
+			writeClassified(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+	}
+}
+
+// adminRecoverBatch runs one batch of recovery actions with partial success.
+// The batch answers 200 with one receipt per item; a failing item never aborts
+// the rest.
+func (h *Handler) adminRecoverBatch(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.adminPolicyActor(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, http.MethodPost)
+		return
+	}
+	if !h.recoveryReady(w) {
+		return
+	}
+	var body api.MediaRecoveryBatchRequest
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	result, err := h.recovery.RecoverMediaBatch(r.Context(), actor, body)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 // adminPolicyWire pins the snake_case envelope the administrator web adapter
 // consumes: {"policy": {...}, "revision": N}.
 func adminPolicyWire(policy api.TaskPolicy, revision int64) map[string]any {
@@ -374,6 +597,7 @@ func (h *Handler) serveList(w http.ResponseWriter, r *http.Request) {
 		Capability:     values.Get("capability"),
 		LogicalModelID: values.Get("logical_model_id"),
 		Model:          values.Get("model"),
+		Keyword:        values.Get("keyword"),
 		Page:           page,
 		PageSize:       pageSize,
 	})
@@ -508,10 +732,10 @@ func (h *Handler) serveRetry(w http.ResponseWriter, r *http.Request, taskID stri
 	writeJSON(w, http.StatusOK, result)
 }
 
-// serveRequeue performs an idempotent owner-authorized requeue. The request
-// body requires idempotency_key and accepts an optional reason; actor_user_id
-// is always taken from the live session, never from the wire body.
-func (h *Handler) serveRequeue(w http.ResponseWriter, r *http.Request, taskID string) {
+// serveRescue re-persists the already-produced media for one of the caller's own
+// failed, result-persistence-failed tasks. It takes no body: the salvage source,
+// eligibility and attempt gate all come from the durable task facts.
+func (h *Handler) serveRescue(w http.ResponseWriter, r *http.Request, taskID string) {
 	principal, ok := h.authenticate(w, r)
 	if !ok {
 		return
@@ -520,54 +744,12 @@ func (h *Handler) serveRequeue(w http.ResponseWriter, r *http.Request, taskID st
 		methodNotAllowed(w, http.MethodPost)
 		return
 	}
-	var body struct {
-		IdempotencyKey string `json:"idempotency_key"`
-		Reason         string `json:"reason"`
-	}
-	if !decodeOptionalJSON(w, r, &body) {
-		return
-	}
-	if strings.TrimSpace(body.IdempotencyKey) == "" {
-		writeError(w, http.StatusBadRequest, "task.invalid", "idempotency_key is required")
-		return
-	}
-	result, err := h.tasks.RequeueTask(r.Context(), principal, api.RequeueRequest{
-		TaskID:         taskID,
-		IdempotencyKey: body.IdempotencyKey,
-		ActorUserID:    principal.UserID,
-		Reason:         body.Reason,
-	})
+	result, err := h.tasks.RescueMedia(r.Context(), principal, taskID)
 	if err != nil {
 		writeClassified(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
-}
-
-// serveAttempts returns the owner-scoped execution attempt history of one task.
-// ErrNotFound and ErrDenied share the same 404 body so existence never leaks.
-func (h *Handler) serveAttempts(w http.ResponseWriter, r *http.Request, taskID string) {
-	principal, ok := h.authenticate(w, r)
-	if !ok {
-		return
-	}
-	if r.Method != http.MethodGet {
-		methodNotAllowed(w, http.MethodGet)
-		return
-	}
-	attempts, err := h.tasks.ListAttempts(r.Context(), principal, taskID)
-	if err != nil {
-		if errors.Is(err, api.ErrNotFound) || errors.Is(err, api.ErrDenied) {
-			writeNotFound(w)
-			return
-		}
-		writeClassified(w, err)
-		return
-	}
-	if attempts == nil {
-		attempts = []api.AttemptRecord{}
-	}
-	writeJSON(w, http.StatusOK, attempts)
 }
 
 // authenticate resolves the live session caller. The capability principal is
@@ -679,12 +861,22 @@ func classify(err error) (int, string, string) {
 		return http.StatusConflict, "task.fingerprint_mismatch", "task idempotency key was used with a different request"
 	case errors.Is(err, api.ErrChargeLimitExceeded):
 		return http.StatusConflict, "task.charge_limit_exceeded", "task charge exceeds the authorized limit"
+	case errors.Is(err, api.ErrInsufficientCredits):
+		return http.StatusForbidden, "task.insufficient_credits", "account balance is insufficient"
 	case errors.Is(err, api.ErrActiveTaskLimitExceeded):
 		return http.StatusConflict, "task.active_task_limit_exceeded", "too many tasks are queued or running for this account"
 	case errors.Is(err, api.ErrRetryCapUnavailable):
 		return http.StatusConflict, "task.retry_cap_unavailable", "retry is not available for this task"
 	case errors.Is(err, api.ErrMediaRecoveryRefunded):
-		return http.StatusConflict, "task.media_recovery_refunded", "refunded media recovery requires a new authorized submission"
+		return http.StatusConflict, "task.media_recovery_refunded", "refunded task must be recovered through the administrator recovery axis with an explicit billing decision"
+	case errors.Is(err, api.ErrRecoveryInvalidRequest):
+		return http.StatusBadRequest, "task.invalid_request", "recovery request is invalid"
+	case errors.Is(err, api.ErrRecoveryStateConflict):
+		return http.StatusConflict, "task.recovery_state_conflict", "task state does not allow recovery"
+	case errors.Is(err, api.ErrRecoveryIdempotencyConflict):
+		return http.StatusConflict, "task.recovery_idempotency_conflict", "recovery idempotency key was used with a different request"
+	case errors.Is(err, api.ErrRecoveryUnavailable):
+		return http.StatusServiceUnavailable, "task.recovery_unavailable", "recovery dependency is unavailable"
 	case errors.Is(err, api.ErrBillingUnavailable):
 		return http.StatusServiceUnavailable, "task.billing_unavailable", "task billing evidence is unavailable"
 	case errors.Is(err, api.ErrInvalidPolicy):
@@ -693,6 +885,8 @@ func classify(err error) (int, string, string) {
 		return http.StatusConflict, "task.revision_conflict", "task policy revision conflict"
 	case errors.Is(err, api.ErrPolicyStoreUnavailable):
 		return http.StatusServiceUnavailable, "task.unavailable", "task policy store is unavailable"
+	case errors.Is(err, api.ErrOverviewUnavailable):
+		return http.StatusServiceUnavailable, "task.unavailable", "task overview is unavailable"
 	case errclass.Is(err, errclass.ClassUnavailable):
 		return http.StatusServiceUnavailable, "task.unavailable", "task store is unavailable"
 	default:

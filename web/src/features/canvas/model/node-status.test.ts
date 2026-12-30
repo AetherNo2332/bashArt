@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BADGE_CONFIG, BADGE_MOTION, emptyLabelKeyFor, inferNodeStatusKind } from './node-status'
-import type { CanvasNode } from './types'
+import type { CanvasNode, NodeType } from './types'
 
 /**
  * 节点状态轴（模型层）：判定分支 + 文案键 + 角标形态声明。
@@ -88,7 +88,7 @@ describe('emptyLabelKeyFor 空态占位文案（按节点类型）', () => {
 
   test('未知类型走类型显示名，未登记类型兜底空态文案', () => {
     expect(emptyLabelKeyFor('unknown')).toBe('canvas.node.unknown')
-    expect(emptyLabelKeyFor('convert')).toBe('canvas.node.empty.text')
+    expect(emptyLabelKeyFor('convert' as NodeType)).toBe('canvas.node.empty.text')
   })
 })
 

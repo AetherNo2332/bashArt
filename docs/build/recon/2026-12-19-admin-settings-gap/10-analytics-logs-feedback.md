@@ -267,7 +267,7 @@
 | 子包 | `analytics/analytics.go` + `internal/`（聚合拼装/环比/趋势纯规则） | 聚合口径对齐旧 `analytics.go`/`analytics_finance.go`；趋势按自然日；失败项按类型+模型归并 |
 | store | `analytics/store/store.go` | 跨域只读投影：聚合 `api_call_logs`、`tasks`、活动计数、`billing` 账本；**跨域只经各域 api 端口**，不直连他域表 |
 | surface/http | `analytics/surface/http/handler.go` | `GET /admin/analytics/overview`、`/models`、`/users`、`/export.csv`；管理员鉴权 |
-| 迁移 | 原则上不新建分析快照表（旧仓亦无）；如需日活/趋势物化，再按域前缀立项并登记 `ownership.txt` | 旧仓 `user_daily_activities` 活动计数来源需在新架构重新归属（identity 或 analytics），**待裁决** |
+| 迁移 | 原则上不新建分析快照表（旧仓亦无）；如需日活/趋势物化，再按域前缀立项并登记 `ownership.txt`。**2026-12-26 列口径**：必要统计辅助列 / 索引或领域模型明确时的物化 / 结构化列按 §11.3 与模块解耦口径评审；不建 analytics 包与活动业务事件 KPI 不补裁定不变。 | 旧仓 `user_daily_activities` 活动计数来源需在新架构重新归属（identity 或 analytics），**待裁决** |
 | 依赖装配 | 注入 channeladmin 日志读口、task 快照、billing 账本、audit | 跨域引用在 `scripts/arch/dag.txt` 登记 |
 
 ### 4.4 建议新增 `capability/diagnostics`（诊断包预览/导出，B-06）
@@ -276,7 +276,7 @@
 | --- | --- | --- |
 | api 合同 | `capability/diagnostics/api/contract.go` | 端口：`Preview(ctx, principal, req DiagnosticRequest) (DiagnosticPreview,error)`、`Export(ctx, principal, req) (DiagnosticBundle,error)`；请求：时间窗/任务 ID/项目 ID/描述/runtime/客户端事件；预览：事件上限/任务数/日志数/API 调用数/预估字节/截断；导出：zip + bundleID + schemaVersion |
 | 子包 | `diagnostics/diagnostics.go` + `internal/`（采集拼装/截断/脱敏纯规则） | 对齐旧 `diagnostics.go:124-208` 记录形状与 manifest；客户端事件 ≤500、描述 ≤1000；脱敏复用 `foundation/redact` 与 channeladmin 日志脱敏口径 |
-| store | `diagnostics/store/store.go`（只读投影，不建诊断持久化表） | 经 task / task_logs / api_call_logs 各域 api 端口读取任务、日志、上游调用；不在 diagnostics 内直连他域表 |
+| store | `diagnostics/store/store.go`（只读投影，不建诊断持久化表）。**2026-12-26 列口径**：若诊断包立项，bundleID / 申请人 / 时间窗 / 计数等结构化列或留存表按 §11.3 边界评审；现状不落表。 | 经 task / task_logs / api_call_logs 各域 api 端口读取任务、日志、上游调用；不在 diagnostics 内直连他域表 |
 | surface/http | `diagnostics/surface/http/handler.go` | `POST /diagnostics/preview`、`POST /diagnostics/export`；响应头 `X-Diagnostic-Bundle-ID`、`X-Diagnostic-Schema-Version`；请求体大小限制（旧 4MB） |
 | 端口/装配 | 注入 task 快照、日志读口、audit、Now、NewID、Redact | 任务级诊断（旧 taskId 上下文）由同一合同按 taskId 过滤 |
 
@@ -284,7 +284,7 @@
 
 - **不新建 `capability/observability`**：当前仓无此包；日志/审计/诊断分别归 channeladmin / audit / diagnostics，避免第四个并列流水包。
 - **旧仓 `model_pricings` 定价 CRUD**：归渠道/定价域（channeladmin/logicalmodel 方向），不在本域重建。
-- **诊断包是否持久化**：旧仓按需聚合不落表；新架构是否留存 bundle 元数据（bundleID/申请人/时间窗/计数）供审计追溯，**待裁决**。
+- **诊断包是否持久化**：旧仓按需聚合不落表；新架构是否留存 bundle 元数据（bundleID/申请人/时间窗/计数）供审计追溯，**待裁决**。**2026-12-26 列口径**：若诊断包立项，bundleID / 申请人 / 时间窗 / 计数等结构化列或留存表按 §11.3 边界评审；现状不落表。
 - **活动计数表归属**：旧 `user_daily_activities` 在新架构归 identity 还是 analytics，**待裁决**。
 
 ---

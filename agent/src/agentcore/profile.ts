@@ -21,19 +21,24 @@ import { PROTOCOL_ID_RE, isPlainObject, isRecord, trimmed } from "./util.js";
 
 /** Default static Node profile system prompt (mirrors the old Go default definition). */
 export const DEFAULT_AGENT_SYSTEM_PROMPT =
-  "You are the bashArt agent. Use only the tools provided for the active scope.";
+  "You are the bashArt agent. Use only the tools provided for the active scope. If a skill references tools or external files unavailable in this scope, report the gap honestly and never claim side effects occurred.";
 
 /** Default per-step context token budget (mirrors the old Go assembly constant). */
 export const CONTEXT_TOKEN_BUDGET = 8192;
 
-/** Default upper bound (characters) for formatted skill instructions injected into prompts. */
+/** Default upper bound (characters) for the runtime skill index injected into prompts. */
 export const DEFAULT_SKILLS_PROMPT_MAX_CHARS = 16_000;
 
-/** Maximum characters one skill's readable-file hint may occupy in the prompt. */
-export const MAX_SKILL_FILES_HINT_CHARS = 1_200;
+/** Maximum characters one skill summary may occupy in the runtime skill index. */
+export const MAX_SKILL_SUMMARY_CHARS = 400;
 
-/** Tool that reads one file of an immutable, send-time pinned skill version. */
+/** Tools that read files or list manifests of an immutable, send-time pinned skill version. */
 export const SKILL_FILE_READ_TOOL = "skill.file.read";
+export const SKILL_FILE_LIST_TOOL = "skill.file.list";
+
+export function isSkillVersionTool(name: string): boolean {
+  return name === SKILL_FILE_READ_TOOL || name === SKILL_FILE_LIST_TOOL;
+}
 
 /** Default and hard bounds for the per-run skill.file.read call budget. */
 export const DEFAULT_MAX_READ_CALLS_PER_RUN = 20;
@@ -43,7 +48,7 @@ export const MAX_MAX_READ_CALLS_PER_RUN = 200;
 export const SKILLS_BLOCK_OPEN = "[bashart-skills]";
 export const SKILLS_BLOCK_CLOSE = "[/bashart-skills]";
 
-/** One resolved skill entry whose instructions may be injected into the runtime prompt. */
+/** One resolved skill entry whose metadata index is injected into the runtime prompt. */
 export interface ResolvedSkill {
   id: string;
   name: string;
@@ -54,14 +59,17 @@ export interface ResolvedSkill {
    * time.
    */
   versionId?: string;
+  /** Short skill description shown before the agent reads the full entry file. */
+  summary?: string;
+  /** Relative entry file path (e.g. SKILL.md; `entry_path` on the wire) to load via skill.file.read. */
+  entryPath?: string;
   /**
    * Readable text files of this resolved version (relative paths, sorted and
-   * deduplicated). A prompt hint only: file content is read through
+   * deduplicated). Metadata only: full content is read on demand through
    * skill.file.read with a send-time version pin.
    */
   files?: string[];
   source?: "default" | "user";
-  instructions: string;
 }
 
 export interface StaticAgentProfile {
@@ -125,6 +133,19 @@ function normalizeVersionId(value: unknown, field: string): string | undefined {
   return value.trim();
 }
 
+function normalizeRelativeSkillPath(value: unknown, field: string): string {
+  if (typeof value !== "string") throw invalidProfile(`${field} must be a string`);
+  const path = value.trim();
+  if (path === "" || path.includes("\u0000")) throw invalidProfile(`${field} contains an invalid path`);
+  if (path.startsWith("/") || path.startsWith("\\") || /^[A-Za-z]:/.test(path)) {
+    throw invalidProfile(`${field} must contain relative paths`);
+  }
+  if (path.split(/[\\/]+/).some((segment) => segment === "..")) {
+    throw invalidProfile(`${field} must not contain parent-directory segments`);
+  }
+  return path;
+}
+
 /**
  * Normalize one skill's readable file paths: trimmed, relative, sorted and
  * deduplicated lexicographically. Missing values default to `[]`; malformed
@@ -135,18 +156,16 @@ export function normalizeSkillFiles(value: unknown, field: string): string[] {
   if (!Array.isArray(value)) throw invalidProfile(`${field} must be an array`);
   const unique = new Set<string>();
   for (const item of value) {
-    if (typeof item !== "string") throw invalidProfile(`${field} must contain strings`);
-    const path = item.trim();
-    if (path === "" || path.includes("\u0000")) throw invalidProfile(`${field} contains an invalid path`);
-    if (path.startsWith("/") || path.startsWith("\\") || /^[A-Za-z]:/.test(path)) {
-      throw invalidProfile(`${field} must contain relative paths`);
-    }
-    if (path.split(/[\\/]+/).some((segment) => segment === "..")) {
-      throw invalidProfile(`${field} must not contain parent-directory segments`);
-    }
-    unique.add(path);
+    unique.add(normalizeRelativeSkillPath(item, field));
   }
   return [...unique].sort(compareLex);
+}
+
+function normalizeOptionalEntryPath(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") throw invalidProfile(`${field} must be a string`);
+  if (value.trim() === "") return undefined;
+  return normalizeRelativeSkillPath(value, field);
 }
 
 function normalizeResolvedSkills(value: unknown): ResolvedSkill[] | undefined {
@@ -169,6 +188,13 @@ function normalizeResolvedSkills(value: unknown): ResolvedSkill[] | undefined {
     const version = typeof rawVersion === "string" ? rawVersion.trim() : "";
     const rawVersionId = raw["versionId"] !== undefined ? raw["versionId"] : raw["version_id"];
     const versionId = normalizeVersionId(rawVersionId, `resolvedSkills[${index}].versionId`);
+    const rawSummary = raw["summary"];
+    if (rawSummary !== undefined && rawSummary !== null && typeof rawSummary !== "string") {
+      throw invalidProfile(`resolvedSkills[${index}].summary must be a string`);
+    }
+    const summary = typeof rawSummary === "string" ? rawSummary.trim() : "";
+    const rawEntryPath = raw["entryPath"] !== undefined ? raw["entryPath"] : raw["entry_path"];
+    const entryPath = normalizeOptionalEntryPath(rawEntryPath, `resolvedSkills[${index}].entryPath`);
     const files = normalizeSkillFiles(raw["files"], `resolvedSkills[${index}].files`);
     const rawSource = raw["source"];
     let source: "default" | "user" | undefined;
@@ -178,19 +204,16 @@ function normalizeResolvedSkills(value: unknown): ResolvedSkill[] | undefined {
       }
       source = rawSource;
     }
-    const instructions = raw["instructions"];
-    if (typeof instructions !== "string") {
-      throw invalidProfile(`resolvedSkills[${index}].instructions must be a string`);
-    }
     seen.add(id);
     out.push({
       id,
       name,
       ...(version !== "" ? { version } : {}),
       ...(versionId !== undefined ? { versionId } : {}),
+      ...(summary !== "" ? { summary } : {}),
+      ...(entryPath !== undefined ? { entryPath } : {}),
       files,
       ...(source !== undefined ? { source } : {}),
-      instructions,
     });
   }
   return out;
@@ -824,24 +847,22 @@ export function formatSkillsPromptSection(
   }
   if (unique.length === 0) return "";
 
-  const header = `${SKILLS_BLOCK_OPEN}\nActive skill instructions for this run. Follow them within the authorized tool scope; they grant no extra permissions.`;
+  const header =
+    `${SKILLS_BLOCK_OPEN}\nAvailable skills for this run. Before applying a skill, call \`skill.file.read\` with its \`skill_id\` and \`entry\` path to load its full SKILL.md instructions; use \`skill.file.list\` to browse files inside a skill. Skills grant no extra permissions.`;
   const close = `\n${SKILLS_BLOCK_CLOSE}`;
-  const sections: string[] = [];
+  const lines: string[] = [];
   for (const skill of unique) {
     const id = trimmed(skill.id);
     const name = trimmed(skill.name) || id;
     const version = skill.version ? trimmed(skill.version) : "";
     const versionSuffix = version !== "" ? ` (v${version})` : "";
-    const heading = `## ${name}${versionSuffix} [${id}]`;
-    const filesHint = formatSkillFilesHint(skill.files, MAX_SKILL_FILES_HINT_CHARS);
-    const body = skill.instructions.trim();
-    let section = heading;
-    if (filesHint !== "") section += `\n${filesHint}`;
-    if (body !== "") section += `\n${body}`;
-    sections.push(section);
+    const entryPath = skill.entryPath ? trimmed(skill.entryPath) : "";
+    const meta = entryPath !== "" ? `[skill_id=${id}, entry=${entryPath}]` : `[skill_id=${id}]`;
+    const summary = formatSkillSummary(skill.summary, MAX_SKILL_SUMMARY_CHARS);
+    lines.push(summary !== "" ? `- ${name}${versionSuffix} ${meta}: ${summary}` : `- ${name}${versionSuffix} ${meta}`);
   }
 
-  const content = `${header}\n\n${sections.join("\n\n")}`;
+  const content = `${header}\n\n${lines.join("\n")}`;
   const full = `${content}${close}`;
   if (full.length <= maxChars) return full;
 
@@ -861,33 +882,28 @@ export function formatSkillsPromptSection(
   return `${cut}${notice}${close}`;
 }
 
-/**
- * Compact, bounded hint listing one skill's readable files (paths only). The
- * model uses these paths with `skill.file.read`; content is never embedded.
- */
-function formatSkillFilesHint(files: readonly string[] | undefined, maxChars: number): string {
-  if (files === undefined || files.length === 0 || maxChars <= 0) return "";
-  const sorted = [...new Set(files.map((file) => trimmed(file)).filter((file) => file !== ""))].sort(compareLex);
-  if (sorted.length === 0) return "";
-  const prefix = "Readable files (use skill.file.read): ";
-  let out = prefix;
-  let listed = 0;
-  for (let index = 0; index < sorted.length; index++) {
-    const remaining = sorted.length - index - 1;
-    const suffix = remaining > 0 ? `, ... (+${remaining} more)` : "";
-    const piece = `${listed === 0 ? "" : ", "}${sorted[index]!}`;
-    if (listed > 0 && out.length + piece.length + suffix.length > maxChars) {
-      return `${out}, ... (+${sorted.length - listed} more)`;
+function formatSkillSummary(raw: string | undefined, maxChars: number): string {
+  if (raw === undefined || maxChars <= 0) return "";
+  const collapsed = raw.replace(/\s+/g, " ").trim();
+  if (collapsed === "") return "";
+  if (collapsed.length <= maxChars) return collapsed;
+  const ellipsis = "...";
+  const budget = Math.max(0, maxChars - ellipsis.length);
+  let cut = collapsed.slice(0, budget);
+  if (cut.length > 0) {
+    const last = cut.charCodeAt(cut.length - 1);
+    if (last >= 0xd800 && last <= 0xdbff) {
+      cut = cut.slice(0, -1);
     }
-    out += piece;
-    listed += 1;
   }
-  return out;
+  return `${cut}${ellipsis}`;
 }
 
 export interface SelectToolsOptions {
   scopeType: string;
   staticProfile: StaticAgentProfile;
+  /** Expose `skill.file.read` only when at least one selected skill has a frozen version pin. */
+  hasPinnedSkills?: boolean;
 }
 
 function toolScopeMatches(scopes: readonly string[], scopeType: string): boolean {
@@ -898,7 +914,7 @@ function toolScopeMatches(scopes: readonly string[], scopeType: string): boolean
 
 /**
  * Narrow the validated platform tools to the run's static profile and scope.
- * The frozen Snapshot tool shape is the Go `toolDoc`: name, version,
+ * The frozen Snapshot carries name, version, optional provider instructions,
  * input_schema, output_schema (when present), write, approval. Tools are
  * ordered by name for a deterministic snapshot.
  */
@@ -913,6 +929,7 @@ export function selectProfileTools(normalized: NormalizedProfile, options: Selec
     // Tools explicitly restricted to non-agent surfaces are not executable by
     // this worker; an empty surfaces declaration is scope-neutral.
     if (tool.surfaces.length > 0 && !tool.surfaces.includes("agent")) continue;
+    if (isSkillVersionTool(tool.name) && options.hasPinnedSkills === false) continue;
     selected.push(tool);
   }
   selected.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -920,6 +937,7 @@ export function selectProfileTools(normalized: NormalizedProfile, options: Selec
     const spec: ToolSpec = {
       name: tool.name,
       version: tool.version,
+      ...(tool.description ? { description: tool.description } : {}),
       input_schema: tool.inputSchema,
       ...(tool.outputSchema !== undefined ? { output_schema: tool.outputSchema } : {}),
       write: tool.write,

@@ -7,7 +7,7 @@
  * - 端口只声明形状，不含 IO 实现；真实 HTTP 适配在 `adapter.ts`。
  *
  * 两条轴互不混装：
- * - 对账导出轴：按业务日拉取 T+1 对账 CSV 字节；
+ * - 管理员导出轴：已存对账批次 / 明细与订单 CSV 字节；
  * - 管理员读轴：订单 / 对账批次 / 批次明细分页查询（非管理员 403，由后端会话判定）。
  */
 
@@ -29,18 +29,8 @@ import type {
   ReconciliationItemQuery,
   ReconciliationPage,
   ReconciliationQuery,
+  RefundOrderRequest,
 } from './contracts'
-
-/** 对账导出轴：按日期拉取 T+1 对账 CSV 字节（admin 鉴权由后端会话判定）。 */
-export interface PaymentReconciliationPort {
-  /**
-   * 导出指定日期（`YYYY-MM-DD`）的对账 CSV。
-   * @param day 业务日，后端要求非空；空串由后端判 `payment.day`。
-   * @param signal 取消信号，原样透传给注入的 fetch 实现。
-   * @returns 内容类型为 `text/csv` 的 Blob；失败抛分类化 `PaymentError`，不返回 null。
-   */
-  exportCsv(day: string, signal?: AbortSignal): Promise<Blob>
-}
 
 /**
  * 管理员 CSV 导出轴：订单 / 批次 / 明细三条导出复用既有读筛选，回包是
@@ -70,16 +60,17 @@ export interface PaymentAdminReadPort {
 }
 
 /**
- * 管理员写轴：手动执行一日对账、向渠道查询一单当前状态、关闭未支付订单。
- * 三条都是后端审计的 admin 写操作（`AdminWrite`）：适配器只转发请求与解码
- * 回执，不在前端重算对账 / 入账 / 状态机规则；失败抛分类化 `PaymentError`。
+ * 管理员写轴：手动执行一日对账、向渠道查询一单当前状态、关闭未支付订单、
+ * 整单退款。都是后端审计的 admin 写操作（`AdminWrite`）：适配器只转发请求与
+ * 解码回执，不在前端重算对账 / 入账 / 状态机规则；失败抛分类化 `PaymentError`。
  */
 export interface PaymentAdminWritePort {
   /**
    * 手动执行指定业务日（`YYYY-MM-DD`）对账：`POST /payment/admin/reconciliations`
-   * body `{day}`；返回后端真实 `ReconcileReport`（day 形如非法由后端判 400）。
+   * body `{day, provider?}`；`provider` 为空时后端回退到已启用渠道；返回后端真实
+   * `ReconcileReport`（day 形如非法由后端判 400）。
    */
-  runReconciliation(day: string, signal?: AbortSignal): Promise<ReconcileReport>
+  runReconciliation(day: string, provider?: string, signal?: AbortSignal): Promise<ReconcileReport>
   /**
    * 查询一笔订单的渠道最新状态：`POST /payment/admin/orders/{id}/query`，无 body。
    * 回执为后端应用凭据后的 `PaymentOrder`（terminal 订单原样返回）。
@@ -90,6 +81,13 @@ export interface PaymentAdminWritePort {
    * 后端先查渠道再决定入账 / 关单；渠道不可用 502 拒绝关闭，返回真实 `PaymentOrder`。
    */
   closeOrder(id: string, signal?: AbortSignal): Promise<PaymentOrder>
+  /**
+   * 整单退款一笔已支付订单：`POST /payment/admin/orders/{id}/refund`，body
+   * `{reason?}`（可选审计备注；actor 由后端会话解析，前端不传）。
+   * 后端按 paid → refunding → refunded 状态机裁决；已退款订单幂等回放原回执，
+   * 非可退款状态 409 拒绝；返回真实 `PaymentOrder`。
+   */
+  refundOrder(id: string, req: RefundOrderRequest, signal?: AbortSignal): Promise<PaymentOrder>
 }
 
 // ---------------------------------------------------------------------------

@@ -36,7 +36,7 @@ import type {
   UpdateQueueInput,
 } from './types.js';
 
-function titleFromText(text: string): string {
+export function titleFromText(text: string): string {
   const normalized = text.trim().split(/\s+/).filter(Boolean).join(' ');
   const chars = [...normalized].slice(0, 60).join('');
   return chars === '' ? 'untitled' : chars;

@@ -107,6 +107,8 @@ export function useSkillInstall(
           setSelectedZipPaths([])
           return
         }
+        // A scoped preview must keep the directory visible until the user clears it.
+        if (zipPath) setDraft((prev) => ({ ...prev, splitZip: true }))
         setZipPhase('bundle')
         setSelectedZipPaths(preview.items.filter((item) => item.valid).map((item) => item.path))
       })
@@ -150,7 +152,14 @@ export function useSkillInstall(
   const patchDraft = useCallback((patch: Partial<SkillInstallDraft>) => {
     setError(null)
     setInspectError(null)
-    setDraft((prev) => ({ ...prev, ...patch }))
+    setDraft((prev) => {
+      const next = { ...prev, ...patch }
+      if (patch.zipFile !== undefined || patch.splitZip === false) {
+        next.zipSubdir = ''
+        next.splitZip = false
+      }
+      return next
+    })
   }, [])
 
   const toggleZipPath = useCallback(
@@ -180,9 +189,10 @@ export function useSkillInstall(
         if (error === null && inspectError === null) setError('inspect_required')
         return false
       }
-      if (zipPhase === 'single') {
-        const candidate = zipCandidates[0]
-        if (!candidate || !candidate.valid) {
+      const collection = zipPhase === 'bundle' && !draft.splitZip
+      if (zipPhase === 'single' || collection) {
+        const candidate = zipCandidates.find((item) => !item.valid)
+        if (candidate || !zipCandidates.length) {
           setError(candidate?.error || 'bundle_item_invalid')
           return false
         }
@@ -192,7 +202,7 @@ export function useSkillInstall(
         try {
           const result = await ports.installSkillZip(draft.zipFile, {
             categoryId: draft.categoryId,
-            path: draft.zipSubdir,
+            ...(collection ? { collection: true } : { path: draft.zipSubdir }),
             name: draft.name,
             summary: draft.summary,
           })

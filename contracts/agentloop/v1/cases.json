@@ -221,6 +221,18 @@
       }
     },
     {
+      "name": "compaction model turn input stays inside the host with explicit purpose and summary instructions",
+      "type": "ModelTurnInput",
+      "value": {
+        "messages": [
+          { "role": "user", "parts": [{ "type": "text", "text": "summarize this conversation" }] }
+        ],
+        "tools": [],
+        "purpose": "compaction",
+        "system_prompt": "You summarize conversations for a compaction checkpoint."
+      }
+    },
+    {
       "name": "loop run input carries neutral recovery context and injected marker",
       "type": "LoopRunInput",
       "value": {
@@ -772,6 +784,16 @@
         "messages": [],
         "tools": [],
         "max_output_tokens": 0
+      }
+    },
+    {
+      "name": "model turn input rejects unknown purpose",
+      "type": "ModelTurnInput",
+      "reason": "purpose must be a declared model turn purpose",
+      "value": {
+        "messages": [],
+        "tools": [],
+        "purpose": "title"
       }
     },
     {

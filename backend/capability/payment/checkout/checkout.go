@@ -14,8 +14,11 @@ import (
 	"strings"
 	"time"
 
+	affiliateapi "bashart/backend/capability/affiliate/api"
+	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/payment/api"
 	"bashart/backend/capability/payment/checkout/internal"
+	storagequotaapi "bashart/backend/capability/storagequota/api"
 	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/tx"
 )
@@ -49,30 +52,33 @@ type gateway interface {
 	Parse(ctx context.Context, notification api.Notification) (api.Notification, error)
 	Settlements(ctx context.Context, day string) ([]api.PaymentOrder, error)
 	Query(ctx context.Context, order api.PaymentOrder) (api.PaymentOrder, error)
+	Close(ctx context.Context, order api.PaymentOrder) error
 }
 
-// patrol answers the per-user in-flight count and records the reconciliation.
+// patrol answers the per-user in-flight count and owns the reconciliation run
+// claim/lease/finish/fail state machine.
 type patrol interface {
 	ActivePayments(ctx context.Context, userID string) (int64, error)
-	RecordReconciliation(ctx context.Context, report api.ReconcileReport) error
-	RecordReconciliationThen(ctx context.Context, report api.ReconcileReport, then func(tx.Tx) error) error
+	ClaimReconciliation(ctx context.Context, day, provider, runID string) (api.ReconciliationClaim, error)
+	FinishReconciliation(ctx context.Context, claim api.ReconciliationClaim, report api.ReconcileReport, then func(tx.Tx) error) error
+	FailReconciliation(ctx context.Context, claim api.ReconciliationClaim, failureCode, failureSummary string) error
 }
 
 // creditor is the idempotent ledger landing point owned by billing.
 type creditor interface {
-	CreditTopup(ctx context.Context, credit api.TopupCredit) (api.CreditResult, error)
+	CreditTopup(ctx context.Context, credit billingapi.TopupEntry) (billingapi.TopupResult, error)
 }
 
 // commissions records the affiliate commission after a paid credits order.
 type commissions interface {
-	RecordCommission(ctx context.Context, request api.CommissionRequest) error
+	RecordCommission(ctx context.Context, request affiliateapi.CommissionForOrderRequest) error
 }
 
 // storageGrant is the idempotent storage-capacity ledger seam owned by
 // capability/storagequota. A nil seam means storage products stay refused at
 // checkout.
 type storageGrant interface {
-	IssueStorageGrant(ctx context.Context, grant api.StorageGrantRequest) (api.StorageGrantResult, error)
+	IssueStorageGrant(ctx context.Context, grant storagequotaapi.IssueGrantRequest) (api.StorageGrantResult, error)
 }
 
 // Deps is the checkout facade's dependency statement: six narrow ports plus
@@ -190,6 +196,7 @@ func (t *T) CreateOrder(ctx context.Context, userID, productID, idempotencyKey s
 		ID:             id,
 		UserID:         userID,
 		ProductID:      productID,
+		ProductName:    product.Name,
 		Provider:       t.provider,
 		AmountCents:    product.PriceCents,
 		Currency:       product.Currency,
@@ -297,25 +304,64 @@ func (t *T) handleNotify(ctx context.Context, notification api.Notification) (ap
 }
 
 // Reconcile compares one day of provider settlements with the stored orders.
+// It takes the day's claim, compares, and closes the claim through the shared
+// finish/fail state machine; a concurrent live run refuses up front instead of
+// computing a competing batch.
 func (t *T) Reconcile(ctx context.Context, day string) (api.ReconcileReport, error) {
-	report, err := t.compare(ctx, day)
+	claim, err := t.claimReconciliation(ctx, day, "")
 	if err != nil {
 		return api.ReconcileReport{}, err
 	}
-	if err := t.patrol.RecordReconciliation(ctx, report); err != nil {
+	report, err := t.compare(ctx, claim.Day, claim.Provider, claim.RunID)
+	if err != nil {
+		t.failReconciliation(ctx, claim, err)
+		return api.ReconcileReport{}, err
+	}
+	if err := t.patrol.FinishReconciliation(ctx, claim, report, nil); err != nil {
 		return api.ReconcileReport{}, internal.StoreError(err)
 	}
 	return report, nil
 }
 
-// compare is the classification half of a reconciliation: validate the day,
-// pull the provider settlements, classify them against the local orders and
-// mint the run identity. It writes nothing, so the scheduled Reconcile and the
-// audited administrator run share exactly one set of rules.
-func (t *T) compare(ctx context.Context, day string) (api.ReconcileReport, error) {
+// claimReconciliation validates the day, resolves the provider, mints the run
+// identity and atomically takes the day's single run slot. The returned claim
+// is what the finish/fail terminal writes must present.
+func (t *T) claimReconciliation(ctx context.Context, day, provider string) (api.ReconciliationClaim, error) {
 	day = strings.TrimSpace(day)
 	if err := internal.ValidateDay(day); err != nil {
-		return api.ReconcileReport{}, err
+		return api.ReconciliationClaim{}, err
+	}
+	provider = strings.TrimSpace(provider)
+	if provider == "" {
+		provider = t.provider
+	}
+	runID, err := t.newID()
+	if err != nil {
+		return api.ReconciliationClaim{}, err
+	}
+	return t.patrol.ClaimReconciliation(ctx, day, provider, runID)
+}
+
+// failReconciliation best-effort records the held claim as failed. If the
+// failure-state write itself fails, the original classified cause stays the
+// reported error: the lease lapses on its own and a later claim may retake the
+// day, and the caller must not be shown a second masking error.
+func (t *T) failReconciliation(ctx context.Context, claim api.ReconciliationClaim, cause error) {
+	code, summary := internal.ReconciliationFailureClass(cause)
+	_ = t.patrol.FailReconciliation(ctx, claim, code, summary)
+}
+
+// compare is the classification half of a reconciliation: pull the provider
+// settlements, classify them against the local orders and attach the claim's
+// run identity. It writes nothing, so the scheduled Reconcile and the audited
+// administrator run share exactly one set of rules. provider selects which
+// channel's settlements are pulled; the stored report carries it on the run
+// header.
+func (t *T) compare(ctx context.Context, day, provider, runID string) (api.ReconcileReport, error) {
+	day = strings.TrimSpace(day)
+	provider = strings.TrimSpace(provider)
+	if provider == "" {
+		provider = t.provider
 	}
 	settlements, err := t.gateway.Settlements(ctx, day)
 	if err != nil {
@@ -324,18 +370,15 @@ func (t *T) compare(ctx context.Context, day string) (api.ReconcileReport, error
 	if len(settlements) > api.MaxExportRows {
 		return api.ReconcileReport{}, internal.LimitExceeded("payment: %d provider settlements exceed the %d-row cap; narrow the day window", len(settlements), api.MaxExportRows)
 	}
-	runID, err := t.newID()
-	if err != nil {
-		return api.ReconcileReport{}, err
-	}
 	report := api.ReconcileReport{
-		Day:   day,
-		RunID: runID,
-		Items: make([]string, 0, len(settlements)),
+		Day:      day,
+		Provider: provider,
+		RunID:    runID,
+		Items:    make([]string, 0, len(settlements)),
 	}
 	seenProviderOrders := make(map[string]bool, len(settlements))
 	for _, settlement := range settlements {
-		order, findErr := t.payments.Find(ctx, t.provider, settlement.ProviderOrderID)
+		order, findErr := t.payments.Find(ctx, provider, settlement.ProviderOrderID)
 		if findErr != nil && !errors.Is(findErr, api.ErrNotFound) {
 			// A store failure must abort the run: continuing would mark the
 			// provider row missing_order and also let the local-to-provider
@@ -356,6 +399,9 @@ func (t *T) compare(ctx context.Context, day string) (api.ReconcileReport, error
 		return api.ReconcileReport{}, internal.StoreError(err)
 	}
 	for _, local := range paidLocals {
+		if local.Provider != "" && local.Provider != provider {
+			continue
+		}
 		if seenProviderOrders[strings.TrimSpace(local.ProviderOrderID)] {
 			continue
 		}
@@ -368,18 +414,24 @@ func (t *T) compare(ctx context.Context, day string) (api.ReconcileReport, error
 }
 
 // AdminRunReconciliation is the audited administrator reconciliation of one
-// day. It reuses the scheduled comparison unchanged and records the run header,
-// its items and the governance entry in one transaction: an audit append
-// failure rolls the whole run back, and a re-run of the same day replaces the
-// day's stored run (there is no second batch and therefore no second audit of
-// the same day beyond the run that replaced the first).
-func (t *T) AdminRunReconciliation(ctx context.Context, actorUserID, day string) (api.ReconcileReport, error) {
+// day. It takes the same claim as the scheduled run, reuses the comparison
+// unchanged, and records the run header, its items and the governance entry in
+// one transaction: an audit append failure rolls the whole run back. A rerun of
+// the same day starts a new attempt on the day's single row (latest attempt per
+// day), so there is no second batch and no second audit beyond the attempt that
+// replaced the first.
+func (t *T) AdminRunReconciliation(ctx context.Context, actorUserID, day, provider string) (api.ReconcileReport, error) {
 	actor, err := internal.ValidateActor(actorUserID)
 	if err != nil {
 		return api.ReconcileReport{}, err
 	}
-	report, err := t.compare(ctx, day)
+	claim, err := t.claimReconciliation(ctx, day, provider)
 	if err != nil {
+		return api.ReconcileReport{}, err
+	}
+	report, err := t.compare(ctx, claim.Day, claim.Provider, claim.RunID)
+	if err != nil {
+		t.failReconciliation(ctx, claim, err)
 		return api.ReconcileReport{}, err
 	}
 	entry, err := internal.AuditEntry(actor, internal.ActionAdminReconciliationRun,
@@ -389,12 +441,13 @@ func (t *T) AdminRunReconciliation(ctx context.Context, actorUserID, day string)
 			"day":        report.Day,
 			"checked":    strconv.FormatInt(report.Checked, 10),
 			"mismatched": strconv.FormatInt(report.Mismatched, 10),
-			"provider":   t.provider,
+			"provider":   report.Provider,
 		}, t.now(), t.newID)
 	if err != nil {
+		t.failReconciliation(ctx, claim, err)
 		return api.ReconcileReport{}, err
 	}
-	if err := t.patrol.RecordReconciliationThen(ctx, report, t.auditThen(ctx, entry)); err != nil {
+	if err := t.patrol.FinishReconciliation(ctx, claim, report, t.auditThen(ctx, entry)); err != nil {
 		return api.ReconcileReport{}, internal.StoreError(err)
 	}
 	return report, nil
@@ -463,14 +516,34 @@ func (t *T) AdminCloseOrder(ctx context.Context, actorUserID, orderID string) (a
 			t.orderAuditThen(ctx, actor, internal.ActionAdminOrderClose, order, internal.StatusPaid, settled.TradeNo))
 	default:
 		// Either the channel closed/failed the order or it explicitly does not
-		// know it: both are "no payment was collected", so the local close and its
-		// stock release are safe, and the audit row rides the same transaction as
-		// the status change. A still-pending channel answer lands here too: the
-		// locally closed order can no longer be credited by a later callback,
-		// which is exactly what the operator asked for.
+		// know it: both are "no payment was collected". Cancel the provider-side
+		// checkout before the local close releases the reserved stock. A channel
+		// that has no cancel endpoint (ErrUnsupportedOperation) is treated as
+		// "cannot cancel upstream" and the local close proceeds; any other Close
+		// failure fails closed so an order the channel may have collected stays
+		// pending with its stock reserved.
+		if err := t.closeUpstream(ctx, order); err != nil {
+			return api.PaymentOrder{}, err
+		}
+		// A still-pending channel answer lands here too: the locally closed order
+		// can no longer be credited by a later callback, which is exactly what
+		// the operator asked for.
 		return t.close(ctx, order,
 			t.orderAuditThen(ctx, actor, internal.ActionAdminOrderClose, order, internal.StatusClosed, ""))
 	}
+}
+
+// closeUpstream cancels the provider-side checkout before the local close. A
+// channel that does not offer a cancel endpoint reports ErrUnsupportedOperation,
+// which the local close proceeds past; a transport/upstream failure fails closed.
+func (t *T) closeUpstream(ctx context.Context, order api.PaymentOrder) error {
+	if err := t.gateway.Close(ctx, order); err != nil {
+		if errors.Is(err, api.ErrUnsupportedOperation) {
+			return nil
+		}
+		return internal.GatewayUnavailable(err)
+	}
+	return nil
 }
 
 // adminOrder resolves the actor and the target order of an administrator write.
@@ -641,7 +714,11 @@ func (t *T) credit(ctx context.Context, order api.PaymentOrder, parsed api.Notif
 		if order.TradeNo != "" && order.TradeNo != tradeNo {
 			return api.PaymentOrder{}, internal.Invalid("payment: order %s is already paid under trade_no %q, refusing trade_no %q", order.ID, order.TradeNo, tradeNo)
 		}
-		if err := t.commission(ctx, order); err != nil {
+		product, err := t.productForCommission(ctx, order)
+		if err != nil {
+			return api.PaymentOrder{}, err
+		}
+		if err := t.commission(ctx, order, product.Kind); err != nil {
 			return api.PaymentOrder{}, err
 		}
 		return order, nil
@@ -662,7 +739,7 @@ func (t *T) credit(ctx context.Context, order api.PaymentOrder, parsed api.Notif
 			return api.PaymentOrder{}, err
 		}
 	} else {
-		credit := api.TopupCredit{
+		credit := billingapi.TopupEntry{
 			UserID:             order.UserID,
 			OrderID:            order.ID,
 			ReferenceKey:       internal.ReferencePayment + order.ID,
@@ -686,7 +763,7 @@ func (t *T) credit(ctx context.Context, order api.PaymentOrder, parsed api.Notif
 	// credited_at is stamped in the same advance; a product with no credits
 	// leaves credited_at empty.
 	updated.PaidAt = now
-	if order.CreditedMicrocredits.Sign() > 0 {
+	if order.CreditedMicrocredits > 0 {
 		updated.CreditedAt = now
 	}
 	stored, err := t.payments.AdvanceThen(ctx, updated, internal.StatusPending, then)
@@ -697,8 +774,11 @@ func (t *T) credit(ctx context.Context, order api.PaymentOrder, parsed api.Notif
 		if errors.Is(err, api.ErrIllegalTransition) {
 			current, findErr := t.payments.Find(ctx, updated.Provider, updated.ProviderOrderID)
 			if findErr == nil && current.ID != "" && current.Status == internal.StatusPaid && current.TradeNo == tradeNo {
-				if commissionErr := t.commission(ctx, current); commissionErr != nil {
-					return api.PaymentOrder{}, commissionErr
+				currentProduct, productErr := t.productForCommission(ctx, current)
+				if productErr == nil {
+					if commissionErr := t.commission(ctx, current, currentProduct.Kind); commissionErr != nil {
+						return api.PaymentOrder{}, commissionErr
+					}
 				}
 				return current, nil
 			}
@@ -706,17 +786,34 @@ func (t *T) credit(ctx context.Context, order api.PaymentOrder, parsed api.Notif
 		}
 		return api.PaymentOrder{}, internal.StoreError(err)
 	}
-	if err := t.commission(ctx, stored); err != nil {
+	if err := t.commission(ctx, stored, product.Kind); err != nil {
 		return api.PaymentOrder{}, err
 	}
 	return stored, nil
 }
 
+// productForCommission resolves the catalogue product behind an already-paid
+// order so the commission gate can read its kind. A missing product is reported
+// as the zero Product; the commission caller treats an unknown kind as a
+// non-storage credits order rather than dropping a paid order's replay.
+func (t *T) productForCommission(ctx context.Context, order api.PaymentOrder) (api.Product, error) {
+	product, err := t.shop.Product(ctx, order.ProductID)
+	if err != nil {
+		return api.Product{}, internal.StoreError(err)
+	}
+	return product, nil
+}
+
 // commission hands one paid credits order to the commission seam. It runs after
 // the paid state and the top-up credit are committed, so a commission failure
 // never un-credits the top-up; the callback retry re-runs this idempotent step.
-func (t *T) commission(ctx context.Context, order api.PaymentOrder) error {
-	req := api.CommissionRequest{
+// A storage entitlement product earns no commission, so the call is skipped
+// here; the seam itself stays kind-neutral and receives no Kind field.
+func (t *T) commission(ctx context.Context, order api.PaymentOrder, kind string) error {
+	if kind == internal.ProductKindStorage {
+		return nil
+	}
+	req := affiliateapi.CommissionForOrderRequest{
 		ReferredUserID:   order.UserID,
 		OrderID:          order.ID,
 		BaseMicrocredits: order.CreditedMicrocredits,
@@ -737,9 +834,9 @@ func (t *T) commission(ctx context.Context, order api.PaymentOrder) error {
 // ledger rule (validity window, idempotency) stays in storagequota; this seam
 // only carries the payment-owned facts.
 func (t *T) issueStorageGrant(ctx context.Context, order api.PaymentOrder, product api.Product) error {
-	req := api.StorageGrantRequest{
+	req := storagequotaapi.IssueGrantRequest{
 		UserID:         order.UserID,
-		Source:         internal.GrantSourcePayment,
+		Source:         storagequotaapi.GrantSourcePayment,
 		PaymentOrderID: order.ID,
 		ProductID:      product.ID,
 		ProductName:    product.Name,

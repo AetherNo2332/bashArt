@@ -17,15 +17,16 @@ import (
 )
 
 type fakeCallLogReader struct {
-	items   []api.ApiCallLog
-	stats   api.CallLogStats
-	byID    map[string]api.ApiCallLog
-	listErr error
-	calls   []api.CallLogFilter
-	onCall  func(api.CallLogFilter)
+	items    []api.ApiCallLog
+	stats    api.CallLogStats
+	byID     map[string]api.ApiCallLog
+	listErr  error
+	statsErr error
+	calls    []api.CallLogQuery
+	onCall   func(api.CallLogQuery)
 }
 
-func (f *fakeCallLogReader) CallLogs(_ context.Context, filter api.CallLogFilter) (api.CallLogPage, error) {
+func (f *fakeCallLogReader) CallLogs(_ context.Context, filter api.CallLogQuery) (api.CallLogPage, error) {
 	f.calls = append(f.calls, filter)
 	if f.onCall != nil {
 		f.onCall(filter)
@@ -61,7 +62,7 @@ func (f *fakeCallLogReader) CallLogs(_ context.Context, filter api.CallLogFilter
 
 // callLogMatchesFakeFilter mirrors the store's equality, time-window and
 // keyword predicates closely enough for the export surface tests.
-func callLogMatchesFakeFilter(entry api.ApiCallLog, filter api.CallLogFilter) bool {
+func callLogMatchesFakeFilter(entry api.ApiCallLog, filter api.CallLogQuery) bool {
 	switch {
 	case filter.UserID != "" && entry.UserID != filter.UserID:
 		return false
@@ -72,6 +73,8 @@ func callLogMatchesFakeFilter(entry api.ApiCallLog, filter api.CallLogFilter) bo
 	case filter.Capability != "" && entry.Capability != filter.Capability:
 		return false
 	case filter.Status != "" && entry.Status != filter.Status:
+		return false
+	case filter.Operation != "" && entry.Operation != filter.Operation:
 		return false
 	case !filter.From.IsZero() && entry.CreatedAt.Before(filter.From):
 		return false
@@ -95,7 +98,10 @@ func (f *fakeCallLogReader) CallLogByID(_ context.Context, id string) (api.ApiCa
 	}
 	return api.ApiCallLog{}, api.ErrNotFound
 }
-func (f *fakeCallLogReader) CallLogStats(_ context.Context, _ api.CallLogFilter) (api.CallLogStats, error) {
+func (f *fakeCallLogReader) CallLogStats(_ context.Context, _ api.CallLogQuery) (api.CallLogStats, error) {
+	if f.statsErr != nil {
+		return api.CallLogStats{}, f.statsErr
+	}
 	return f.stats, nil
 }
 
@@ -194,6 +200,95 @@ func TestCallLogListDetailStatsCSV(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "model-a") {
 		t.Fatalf("csv body=%s", rec.Body.String())
+	}
+}
+
+// TestCallLogListDetailWireModelProjection pins the P8 read-time catalog
+// projection fields onto the list and detail wire shape.
+func TestCallLogListDetailWireModelProjection(t *testing.T) {
+	entry := api.ApiCallLog{
+		ID: "cl1", Model: "model-a", ModelName: "Alpha", ModelCode: "code-a",
+		Capability: "image", Operation: "create", Status: "succeeded", HTTPStatus: 200, LatencyMS: 120,
+		CreatedAt: time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC),
+	}
+	reader := &fakeCallLogReader{items: []api.ApiCallLog{entry}, byID: map[string]api.ApiCallLog{"cl1": entry}}
+	h, err := newCallLogTestHandler(reader, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api-logs", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"model_name":"Alpha"`) || !strings.Contains(rec.Body.String(), `"model_code":"code-a"`) {
+		t.Fatalf("list wire missing model projection: %s", rec.Body.String())
+	}
+	var page api.CallLogPage
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 1 || page.Items[0].ModelName != "Alpha" || page.Items[0].ModelCode != "code-a" {
+		t.Fatalf("page = %+v", page.Items)
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api-logs/cl1", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("detail status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"model_name":"Alpha"`) || !strings.Contains(rec.Body.String(), `"model_code":"code-a"`) {
+		t.Fatalf("detail wire missing model projection: %s", rec.Body.String())
+	}
+	var detail api.ApiCallLog
+	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.ModelName != "Alpha" || detail.ModelCode != "code-a" {
+		t.Fatalf("detail = %+v", detail)
+	}
+}
+
+func TestCallLogOperationFilterParsed(t *testing.T) {
+	entries := []api.ApiCallLog{
+		{ID: "c1", Operation: "create", Status: "succeeded", CreatedAt: time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)},
+		{ID: "p1", Operation: "poll", Status: "failed", CreatedAt: time.Date(2026, 12, 19, 10, 1, 0, 0, time.UTC)},
+	}
+	reader := &fakeCallLogReader{items: entries}
+	h, err := newCallLogTestHandler(reader, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api-logs?operation=create", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if len(reader.calls) != 1 || reader.calls[0].Operation != "create" {
+		t.Fatalf("filter = %+v", reader.calls)
+	}
+	var page api.CallLogPage
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 1 || page.Items[0].ID != "c1" {
+		t.Fatalf("page = %+v", page.Items)
+	}
+}
+
+func TestCallLogInvalidWindowReturns400(t *testing.T) {
+	reader := &fakeCallLogReader{listErr: api.ErrInvalidCallLog, statsErr: api.ErrInvalidCallLog}
+	h, err := newCallLogTestHandler(reader, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/admin/api-logs", "/admin/api-logs/stats"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s status=%d body=%s", path, rec.Code, rec.Body.String())
+		}
 	}
 }
 
@@ -376,7 +471,7 @@ func TestCallLogCSVExportStopsWhenContextCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	reader := &fakeCallLogReader{
 		items: seedCallLogs("cl", 450, "model-a"),
-		onCall: func(filter api.CallLogFilter) {
+		onCall: func(filter api.CallLogQuery) {
 			if filter.Page == 1 {
 				cancel()
 			}

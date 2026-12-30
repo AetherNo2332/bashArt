@@ -206,3 +206,37 @@ func TestAvatarStore_LoadProfileFailureAndZeroVersion(t *testing.T) {
 		t.Fatalf("object reads with zero avatar version = %d, want 0", objects.reads)
 	}
 }
+
+// Delete removes the versioned avatar object: a stored round-trip deletes the
+// blob, and deleting a missing object again is the idempotent already-deleted
+// state, not an error.
+func TestAvatarStore_DeleteRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	objects := &memoryObjects{blobs: map[string][]byte{}}
+	store := avatarStore{objects: objects}
+	if err := store.Put(ctx, "u1", 7, []byte("png-bytes")); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	if _, ok := objects.blobs["avatars/u1/7.png"]; !ok {
+		t.Fatalf("avatar key missing before delete: %v", objects.blobs)
+	}
+	if err := store.Delete(ctx, "u1", 7); err != nil {
+		t.Fatalf("delete stored avatar: %v", err)
+	}
+	if _, ok := objects.blobs["avatars/u1/7.png"]; ok {
+		t.Fatalf("avatar blob survived delete: %v", objects.blobs)
+	}
+	// A second delete of the already-missing object is idempotent.
+	if err := store.Delete(ctx, "u1", 7); err != nil {
+		t.Fatalf("delete missing avatar must be idempotent: %v", err)
+	}
+}
+
+// Delete without an object store is the same unavailable failure as Put, not a
+// silent success.
+func TestAvatarStore_DeleteWithoutObjectStoreIsUnavailable(t *testing.T) {
+	store := avatarStore{}
+	if err := store.Delete(context.Background(), "u1", 1); err == nil {
+		t.Fatal("delete without an object store succeeded")
+	}
+}

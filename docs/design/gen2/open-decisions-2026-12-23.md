@@ -8,7 +8,7 @@
 ## 0. 本清单的读法
 
 - **编号**：`OD-2026-12-23-nn`。`OD` = open decision；日期固定为本轮盘点日，编号不复用、不回收。
-- **状态词**：**待裁定** = 缺陷/缺口已坐实，修法或归属需责任人先拍板；**已结项** = 实现与文档口径均已落地，本条不再跟踪；**待施工** = 口径已定、施工未开始；**观察项** = 已登记的形态事实，**不单方面裁定**，仅供后续评审取用。（原「已落地·守卫侧未清理」一词随 OD-2026-12-23-02 结项而**不再有使用者**，按「无使用者即移除」的约定已从本词表删除；该形态若再次出现，须在新增使用者时一并补回该词。）
+- **状态词**：**待裁定** = 缺陷/缺口已坐实，修法或归属需责任人先拍板；**已结项** = 实现与文档口径均已落地，本条不再跟踪；**待施工** = 口径已定、施工未开始；**观察项** = 已登记的形态事实，**不单方面裁定**，仅供后续评审取用。（原「已落地·守卫侧未清理」一词随 OD-2026-12-23-02 结项而**不再有使用者**，按「无使用者即移除」的约定已从本词表删除；该形态若再次出现，须在新增使用者时一并补回该词。）**2026-12-24 回填词**：**已落盘待接线** = 后端实现 / 契约已落盘，assembly 接线、前端消费或回归待收口；**已落盘待前端** = 后端已落、前端波次待派；**移交 channel 专项** = 归属 channel / 上游专项会话，本批不派写；**维持默认** = 经用户确认沿用集成者默认口径，不再上抛。
 - **证据纪律**：每条证据都带 `文件:行`，**逐条实读核对**（2026-12-23 核对）；行号以核对时的仓库状态为准，行号漂移即失效，需重新核对。
 - **不按数量判**：条目只描述**性质**（两份清单 / 归属散居 / 守卫缺位 / 形态事实），不描述行数、文件数、符号数。
 
@@ -222,6 +222,8 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 
 无（纯口径项，尚未施工）。
 
+- **状态（2026-12-24 回填）**：暂缓（不动 drama / workbench 面；`stores/` 归属随同批前端判据收口），本轮不施工，随 drama / workbench 面重设计批次再裁定。
+
 ---
 
 ## OD-2026-12-23-05 · 前端 `capabilities/{drama,project,workbench}` 三个包无后端 capability 对应物——待裁定
@@ -268,6 +270,8 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 ### 关联提交
 
 无（纯口径项，尚未施工）。
+
+- **状态（2026-12-24 回填）**：暂缓（不动 drama / workbench 面），本轮不施工；随 drama / workbench 面重设计批次再裁定。
 
 ---
 
@@ -342,6 +346,8 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 
 无（纯口径项，尚未施工）。
 
+- **状态（2026-12-24 回填）**：暂缓（不动 drama / workbench 面），本轮不施工；随 drama / workbench 面重设计批次再裁定。
+
 ---
 
 ## OD-2026-12-23-07 · `capabilities/drama/ports.ts` 的 `DramaApiPort` 全仓无引用——待裁定
@@ -379,6 +385,8 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 ### 关联提交
 
 无（纯口径项，尚未施工）。
+
+- **状态（2026-12-24 回填）**：暂缓（不动 drama / workbench 面），本轮不施工；随 drama / workbench 面重设计批次再裁定。
 
 ---
 
@@ -421,6 +429,8 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 ### 关联提交
 
 - `21ff52d41` — `fix(gitattributes): 跨端声明镜像 - 固定生成物行尾为 LF，使逐字节陈旧检查在全新 Windows clone 上恒绿`（其注释记录了「闸门只在作者机器上绿」的风险）。
+
+- **状态（2026-12-24 回填）**：按既有 `guards.yml` 销项——CI 已落地，两侧陈旧检查经 `.github/workflows/guards.yml` 执行；本 OD 不再待裁定。
 
 ---
 
@@ -648,6 +658,116 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 - 前端 assets 策略页：`c06daab68` — `feat(admin-web): assets.policy 管理员策略页`。
 - 前端测试去竞态：`cf26062f4` — `test(drama): 消除全量并发下 use-drama-studio 用例的固定 sleep 竞态`。
 - B5/B6 施工提交：待完成后回填。
+
+---
+
+## OD-2026-12-23-14 · 管理员手动恢复 / 救援媒体写轴是否上线前必须——后端已提交·assembly 已收口；api-logs 部分移交 channel 专项（2026-12-24 二次回填）
+
+- **事项**：老仓日志台账提供「补扣 / 免除后重新保存媒体 + 重查上游任务」的管理员救援动作；本仓是否需要在重新上线前具备同等能力。
+- **现象 / 证据**：本仓 `task` 不变量：退款后的媒体恢复任务不可重跑（`backend/capability/task/api/errors.go` `ErrMediaRecoveryRefunded`、`task/retry/retry.go:126`）；greenfield 未上线、无存量待救；`channeladmin` 只持只读日志台账（`channeladmin/api/analytics.go:63-74`）。恢复写涉及 task 重入队 + billing 补扣 / 免除 + assets 重新登记 + provider 重查四件事。
+- **裁定（2026-12-24）**：**要做，对齐老项目**（不关闭）。三端点手动恢复 + 批量恢复 + 媒体恢复与老项目产品形态对齐。
+- **落地范围**：落在 `channeladmin`（api-logs 路由 / 投影 / 查询 / UI）的部分移交 channel 专项会话；本轮做——
+  - `task`：退款任务重跑语义改为「可重跑但必须带 billing 决策（补扣 / 免除）且幂等」，并提供 `AdminRecoverMedia` / 批量恢复 admin 写面；
+  - `billing`：`AdminRestoreCharge` 补扣 / `AdminWaive` 免除，账本唯一写者仍在 billing；
+  - `assets`：管理员媒体救援 `AdminSalvage`（转存 / 重新封存 + 登记 + 幂等）。
+  - `generation` / `provider` / `channel` / `logicalmodel` / `model-defaults` 不动；「重查上游任务」移交 channel / 上游专项会话。
+- **2026-12-24 状态回填（二次回填）**：后端写面已落盘·已提交（波次 1；task `AdminRecoverMedia` / `RecoverMediaBatch`、billing `AdminRestoreCharge` / `AdminWaive`、assets `AdminSalvage`，迁移 `00088_task.sql`；`00089` 复用既有列未建）；assembly 接线随 `5f8a87513` 收口，回归验收由集成者完成。channeladmin 侧（api-logs 路由 / 投影 / 查询 / 恢复动作 UI / 日志详情抽屉动作 / Operation 词表）与「重查上游任务」**移交 channel 专项**会话收口。
+- **移交指针（2026-12-24）**：api-logs 侧移交条目逐条现状 / 证据 / 验收 / 状态见 `docs/design/gen2/admin-handoff-2026-12-24.md` H-CHANNEL 组。
+- **结项条件**：后端写面回归验收（assembly 接线已收口）；专项会话收口 api-logs 侧。
+
+## OD-2026-12-23-15 · 活动类 KPI（DAU/WAU/MAU、活跃天数、Agent 消息数、画布活跃天数）事实源归属——维持默认（2026-12-24）
+
+- **事项**：greenfield 无活动事件台账；`identity` 仅落 `last_login_at`。概览 / 用户活动表的活跃类指标是否要建、归谁建。
+- **现象 / 证据**：`migrations/00003_identity.sql` 无按日 / 事件表；`channeladmin` 只有 `api_call_logs`；用 calllog 按日 distinct 冒充「登录活跃」属假值。
+- **裁定（2026-12-24）**：**维持默认口径（2026-12-24 用户确认）**：本批不补、登记缺口，活动类 KPI 不渲染。仍可另立项。
+- **2026-12-24 状态回填**：**维持默认**，已确认；无后端 / 前端施工。退出：活动事件台账另立项建设后回填。
+- **结项条件**：维持默认，已确认。
+
+## OD-2026-12-23-16 · 外观品牌素材是否开放「本仓上传 + 匿名公开投递边」——维持默认（2026-12-24）
+
+- **事项**：`site_appearance` 的 logo / 登录视频 / 封面当前只有 URL 字符串；是否要同老仓那样支持本仓上传并由 assets 提供公开投递。
+- **现象 / 证据**：`policysettings` 无上传 / 投递端点；`assets` 全部 auth-first（匿名 401 有既有测试锁定），无匿名公开投递边；老仓可上传。
+- **裁定（2026-12-24）**：**维持默认口径（2026-12-24 用户确认）**：维持 URL 字符串模型，不建匿名公开投递边。
+- **2026-12-24 状态回填**：**维持默认**，已确认；无后端 / 前端施工。若将来开放上传与匿名投递边，另立 OD 裁定。
+- **结项条件**：维持默认，已确认。
+
+## OD-2026-12-23-17 · 注册赠送 / 签到赠送激励是否要做——后端已提交·assembly 已收口；前端波次 2 施工中（2026-12-24 二次回填）
+
+- **事项**：老仓有注册赠送积分、签到赠送积分与倍率表；本仓是否补。
+- **现象 / 证据**：gen2 无注册 / 签到赠送定稿；`identity` 注册链路无 grant seam；`billing` ledger 词汇保留 `signup_bonus` / `checkin_bonus` 枚举但无写入入口；旧「全局默认倍率 + 模型独立倍率表」已被 `logicalmodel` 用户组 `RatioBasisPoints` + `ModelOverridesJSON` 取代（明确不迁）。
+- **裁定（2026-12-24）**：**要做，归营销。**
+  - 唯一写域 = 营销能力包 `backend/capability/affiliate/**`（不新建第二个营销包）；新不变量子包 `affiliate/bonus/`（注册赠送 + 每日签到赠送）。
+  - 策略键 `affiliate.signup_bonus` / `affiliate.checkin_bonus`：affiliate 自持 `api/policy.go` + policy 子包，admin `GET/PUT /affiliate/admin/policy` + reset。
+  - 用户侧：`POST /affiliate/checkin`（同日幂等，唯一约束 user_id+date）+ `GET /affiliate/bonus`。
+  - 注册赠送经 identity 注册链路的 `SignupHook` 窄端口触发（assembly 注入 affiliate，失败不阻塞注册，幂等 reference_key `signup:<userId>`）。
+  - 账本写入一律经 billing（affiliate 不算钱、不写账本表）；迁移 `00087_affiliate.sql`。
+  - 旧「全局默认倍率表 + 模型独立倍率表不迁」口径保留。**2026-12-26 列口径修订**：旧倍率表仍不迁，不因列许可复活。
+- **2026-12-24 状态回填（二次回填）**：**后端已落盘·已提交（波次 1）**——affiliate/bonus（`bonus/` 子包、两策略键、签到 / 注册赠送、迁移 `00087_affiliate.sql`）已落盘；`SignupHook` 与 billing 账本端口、bonus KeySpec 已随 assembly 接线收口（`5f8a87513`）；前端消费波次 2 施工中（营销面 / 用户与分组面；用户侧签到 / 奖励入口归 account 面，见 handoff H-ACCOUNT-03）。
+- **结项条件**：前端波次 2 落地并回归；专项会话收口 channeladmin 侧（本条不阻塞）。
+
+## OD-2026-12-23-18 · 推广中心「邀请充值金额 / 后台充值金额列」是否展示——后端已提交；前端波次 2 施工中（2026-12-24 二次回填）
+
+- **事项**：概览「邀请充值金额」卡片与后台佣金列表「充值金额」列是否要；当前 `rechargeAmount` 为硬编码 0 假值。
+- **现象 / 证据**：本金是 `payment` / `billing` 事实，`affiliate` 只持返佣事实（`affiliate/api/referral.go:14-15` 注释口径）；当前硬编码 0（`features/affiliate/model/types.ts:14`、`affiliate-feature-ports.ts:37-38`）。
+- **裁定（2026-12-24）**：**要做，归营销。**
+  - 本金事实仍归 payment/billing，affiliate 不落本金账本列。**2026-12-26 列口径修订**：本金 owner 仍归 payment/billing，只读端口 / 无第二写者边界不变；是否落时点快照列按 §11.3 与模块解耦口径裁决。
+  - payment/billing 暴露只读按 referrer 聚合端口（如 `TotalsByReferrer(userID) (cents)` 与 `OrderPrincipalByIDs(orderIDs) map[orderID]cents`）；affiliate `api/deps.go` 声明窄端口、assembly 注入。
+  - 组合投影到用户概览 stats（`recharge_amount_cents`）与后台佣金行（`recharge_cents`，读时批量，不落库）。
+  - 到账积分 `order_credits_microcredits` 与比例 `rate_bps` 仍落 affiliate 行快照（`00082_affiliate.sql`）。
+  - 脱敏名称沿用 identity 只读目录端口（用户面 `首字符+**`，后台全名）。
+- **2026-12-24 状态回填（二次回填）**：**后端已落盘·已提交（波次 1）**——payment 只读按 referrer 聚合端口（`OrderPrincipalByIDs` / `OrderPrincipalByUserIDs`）与 affiliate 读时投影后端已落盘，assembly 注入已收口；前端波次 2 投影列随营销面施工中。
+- **结项条件**：前端波次 2 展示列落地并回归（assembly 接线已收口）。
+
+> **范围硬约束（OD-14 ~ OD-18 共同）**：agent/skills 系列不碰；model/logicalmodel/channel/provider-catalog/model-defaults 及 channeladmin、api-logs/analytics 写域整块移交 channel 专项会话；总裁定表见 `docs/design/gen2/admin-rulings-2026-12-24.md`。
+
+---
+
+## OD-2026-12-23-19 · 波 1 施工回报：billing 金额边界校验 helper 的归属与去重（pricing / wallet 各一份；是否上移 `foundation/`）——已裁定（2026-12-27）· 已销·已关闭（口径 C，波 2 `a8c34bc73` + `b189c5a31`）
+
+- **事项**：A5-04 金额 `int64` 上限与边界校验的落点。§7.2 选项 A 字面写「金额语义（非负 + 上限）由 billing 能力包在 `api/` 收口」，但波 1 施工中 `G1` 禁 `api/` 导出函数、`G5 DAG` 仅登记 `order→pricing` 边（无 `wallet→pricing` 边），校验最终落在 `billing/pricing` 与 `billing/wallet/internal` 两处各一份。需裁定 helper 的唯一归属。
+- **现象 / 证据（逐条实读，2026-12-27）**：
+  - `backend/capability/billing/api/money.go:18` — `const MaxMicrocredits = math.MaxInt64`（上限常量落 `api/`，无导出函数，符合 G1）。
+  - `backend/capability/billing/pricing/pricing.go:98,103` — `CheckNonNegativeMicrocredits` / `CheckSignedMicrocredits` 门面转发，实现 `billing/pricing/internal/logic.go:118,132`。
+  - `backend/capability/billing/wallet/internal/logic.go:282,295` — 同名语义另一份 `ValidateNonNegativeMicrocredits` / `ValidateSignedMicrocredits`。
+  - 施工偏离来源：`adapter-contract-alignment-2026-12-25.md` §7.2（L95、L103）；提交 `f59bed513`（波 1 billing 槽回报）。
+- **候选口径（并列，不预设）**：
+  - A 维持两轴各一份：边界校验贴各自入口（pricing 计价结果 / wallet 入账），不改 DAG、不动 `api/`。
+  - B 上移 `foundation/` 纯值包（如 `foundation/money`）：单份 checked 算术 + 边界校验，billing 各轴共享；需新增 `foundation` 包并评审「纯值词汇可下沉」边界（§3.3 / §5）。
+  - C 登记 `billing wallet → pricing` 边（`backend/scripts/arch/dag.txt`），wallet 复用 `pricing` 已导出校验，删本包重复实现。
+- **倾向**：倾向 C（同包内已有公开校验，登记一条 DAG 边即可去重，不新增 `foundation` 包、不在 `api/` 导出函数）；须 billing owner 与集成面拍板人确认。
+- **当前阻塞了哪批施工**：无施工阻塞；仅重复实现 / 债务消项待口径。移交登记见 `admin-handoff-2026-12-24.md` H-FOLLOW-13。
+- **结项条件**：拍板后按口径收敛为单份实现，`go test ./capability/billing/... -count=1` 与 `go run ./scripts/arch --quiet` 绿；本条移入拍板文档。
+- **关联提交**：`f59bed513`（billing 契约 + 上限常量 + 边界校验）。
+- **裁定（2026-12-27，用户拍板）**：**C** —— 登记 `billing wallet → pricing` 的 DAG 边（`backend/scripts/arch/dag.txt`），wallet 复用 `pricing` 已导出的边界校验（`CheckNonNegativeMicrocredits` / `CheckSignedMicrocredits`），删本包重复实现；不在 `api/` 导出函数、不新建 `foundation` 包。裁定正文见 `debt-rulings-2026-12-21.md` §7（2026-12-27 拍板段）；施工见波 2 槽 3（wallet 侧去重）与槽 4（DAG 边）；`admin-handoff-2026-12-24.md` H-FOLLOW-13 状态随裁定移交施工。
+- **结项条件（裁定后）**：DAG 边登记 + wallet 重复校验删除 + `go test ./capability/billing/... -count=1` 与 `go run ./scripts/arch --quiet` 绿。
+- **施工收口（2026-12-27 波 2）**：槽 3 `a8c34bc73` 删 wallet 重复校验改调 `pricing.CheckNonNegativeMicrocredits` / `CheckSignedMicrocredits`（`billing/wallet/internal/logic.go:282-283,297`）；槽 4 `b189c5a31` 加 `dag.txt:30` `billing wallet pricing`；`go test ./capability/billing/... -count=1`、`go run ./scripts/arch --quiet`（0 findings）、`--decl` 全绿。本条结项。
+
+## OD-2026-12-23-20 · 波 1 施工回报：`runtime_policy` 退场后策略键「只登记不执行」的残余口径（R-06）——已裁定（2026-12-27）· 已销·已关闭（口径 C，波 2 复核收口）
+
+- **事项**：OD-13 收口（`runtime_policy` 聚合键退场、`runtime-policy-allowlist.txt` 为空，`7ce653664`）之后，哪些策略键保留为正式策略并须有执行点、哪些属「只登记不执行」，尚无书面口径。销项核对记 R-06「待确认」。
+- **现象 / 证据（逐条实读，2026-12-27）**：
+  - `backend/capability/identity/rate_policy_test.go:117,189` — `email_code_per_hour` / `login_ip_per_ten_minutes` 已有执行点与专项测试（`identity/module.go:59,592,701` 引用）；已有消费与测试。
+  - `backend/capability/task/api/policy.go:50` — `ActiveTaskLimit int json:"active_task_limit"`（常量 `:24-26`）；执行点消费待复核。
+  - `backend/capability/assets/**` 内未搜到 policy reader / 策略消费引用（2026-12-27 实读；assets 运行时消费待核）。
+- **候选口径（并列，不预设）**：
+  - A 三处均保留为正式策略并确认 / 补齐执行点（identity 转「已收口」，task、assets 补执行点或补证）。
+  - B 只登记不执行者在策略目录 / 注释显式标注「只登记不执行」，不删除、不补执行点。
+  - C 逐键裁决：identity 两键按证据转已收口；task `active_task_limit` 与 assets 运行时消费先复核后分别定。
+- **倾向**：倾向 C（identity 两键已有执行点测试，不重复开施工；task / assets 待 owner 复核后裁定）；须用户 / 对应 owner 确认。
+- **当前阻塞了哪批施工**：无施工阻塞（R-06 为待确认清理项）。移交登记见 `admin-handoff-2026-12-24.md` H-FOLLOW-12。
+- **结项条件**：每个保留键有执行点或书面标注「只登记不执行」，或键被删除；OD-13 台账同步。
+- **关联提交**：`7ce653664`（`runtime-policy-allowlist.txt` 清空）；`open-decisions-2026-12-23.md` OD-13 已结项记录。
+- **裁定（2026-12-27，用户拍板）**：**C 逐键裁** —— identity `email_code_per_hour` / `login_ip_per_ten_minutes` 按已有执行点测试转已收口（`backend/capability/identity/rate_policy_test.go:117,189`）；task `active_task_limit` 与 assets 运行时消费先复核执行点后分别定；只登记不执行者在目录 / 注释显式标注「只登记不执行」。裁定正文见 `debt-rulings-2026-12-21.md` §7；施工见波 2 槽 1（identity 证据）/ 槽 2（task 复核）+ 集成面（assets 复核）。
+- **结项条件（裁定后）**：identity 两键记录已收口；task / assets 执行点复核结论落账；只登记不执行项获标注。
+- **施工 / 复核收口（2026-12-27 波 2）**：三键逐键复核完毕，均有真实执行点，无「只登记不执行」项——identity `email_code_per_hour`（`identity/module.go:599,634`）、`login_ip_per_ten_minutes`（`module.go:520,715`），测试 `rate_policy_test.go:122,161,193,229`；task `active_task_limit`（`task/intake/intake.go:147,299-313`，`store/store.go:868` `ActiveCount`，测试 `intake_test.go:499,519,556,599`）；assets 运行时消费（`assembly/slice1.go:846,878-913` `StorageTuning`、`assembly/maintenance.go:405-423` recycle-bin retention、`assets/access/access.go:76-81,114` TTL 默认回落）。状态回写 `admin-handoff-2026-12-24.md` H-FOLLOW-12；本条结项。
+
+## OD-2026-12-23-21 · OPT-I-06 声明式路由表 + assembly 薄包装（R-01）——已裁定（2026-12-27）· 不立项，只登记债务（维持债务登记，不销项）
+
+- **事项**：`opt-ledger-2026-12-25/02-implicit-invariants-structural.md:41-45` 的 OPT-I-06（四条未决点：声明表位置、78 处 `Routes.Handle` 迁移、`G5-ROUTE-AUTH` 改派生、73 个 assembly 测试夹具跟随）。
+- **裁定（2026-12-27，用户拍板 A）**：**不立项，只登记债务**；`G5-ROUTE-AUTH` 维持现状硬判（`backend/scripts/arch/rule.go` 注册表不变），route 注册继续在 `backend/assembly/*.go`。
+- **2026-12-28 更新注记**：用户裁定 `G5-ROUTE-AUTH` 降回 advisory，仅保留 `G5-OBS-ROUTE-AUTH` 观测通道与 `backend/scripts/arch/route-auth-public.txt` 公共路由理由台账；理由为守卫自维护成本偏高（1471 行 AST 扫描需跟随路由写法演进）；DAG / route 注册不立项的债务裁定本身不变。
+- **债务登记**：本条即债务登记行（开放项：收益小、扩散大，无排期；如未来重新评估，须重新走裁定）。裁定正文见 `debt-rulings-2026-12-21.md` §7。
+- **关联证据**：`docs/design/gen2/opt-ledger-2026-12-25/02-implicit-invariants-structural.md:41-45`、`README.md:41`。
 
 ---
 

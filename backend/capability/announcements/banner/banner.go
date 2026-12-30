@@ -63,6 +63,14 @@ func (t *T) Create(ctx context.Context, actor string, in api.CreateBannerInput) 
 	if err := internal.ValidateCreate(in); err != nil {
 		return api.BannerAnnouncement{}, err
 	}
+	noticeType, err := internal.ValidateNoticeType(in.NoticeType)
+	if err != nil {
+		return api.BannerAnnouncement{}, err
+	}
+	status, err := internal.ValidateStatus(in.Status)
+	if err != nil {
+		return api.BannerAnnouncement{}, err
+	}
 	id, err := t.newID()
 	if err != nil {
 		return api.BannerAnnouncement{}, err
@@ -72,9 +80,9 @@ func (t *T) Create(ctx context.Context, actor string, in api.CreateBannerInput) 
 		ID:         id,
 		Title:      strings.TrimSpace(in.Title),
 		TitleRuns:  normalizeRuns(in.TitleRuns),
-		NoticeType: internal.NormalizeNoticeType(in.NoticeType),
+		NoticeType: noticeType,
 		Link:       strings.TrimSpace(in.Link),
-		Status:     internal.NormalizeStatus(in.Status),
+		Status:     status,
 		SortOrder:  in.SortOrder,
 		StartsAt:   in.StartsAt,
 		EndsAt:     in.EndsAt,
@@ -123,13 +131,21 @@ func (t *T) Update(ctx context.Context, actor, id string, in api.UpdateBannerInp
 		existing.TitleRuns = normalizeRuns(in.TitleRuns)
 	}
 	if in.NoticeType != nil {
-		existing.NoticeType = internal.NormalizeNoticeType(*in.NoticeType)
+		noticeType, ntErr := internal.ValidateNoticeType(*in.NoticeType)
+		if ntErr != nil {
+			return api.BannerAnnouncement{}, ntErr
+		}
+		existing.NoticeType = noticeType
 	}
 	if in.Link != nil {
 		existing.Link = strings.TrimSpace(*in.Link)
 	}
 	if in.Status != nil {
-		existing.Status = internal.NormalizeStatus(*in.Status)
+		status, stErr := internal.ValidateStatus(*in.Status)
+		if stErr != nil {
+			return api.BannerAnnouncement{}, stErr
+		}
+		existing.Status = status
 	}
 	if in.SortOrder != nil {
 		existing.SortOrder = *in.SortOrder

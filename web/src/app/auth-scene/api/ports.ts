@@ -85,8 +85,16 @@ export interface AuthPorts {
   resetPassword(input: ResetPasswordInput): Promise<ResetPasswordOutcome>
   /** 第三方登录：发起联邦流程，返回跳转 URL 与一次性 state（pending 由装配层落会话存储）。 */
   beginOAuth(provider: string, nextPath: string, acceptedTerms: boolean): Promise<OAuthBeginOutcome>
-  /** 第三方登录：凭回调 code 与 state 完成会话。 */
-  completeOAuth(provider: string, code: string, state: string): Promise<LoginOutcome>
+  /**
+   * 第三方登录：凭回调 code 与 state 完成会话。
+   * 重绑当前账号时按需带当前密码（`currentPassword`）；匿名登录 / 注册流程省略。
+   */
+  completeOAuth(
+    provider: string,
+    code: string,
+    state: string,
+    currentPassword?: string,
+  ): Promise<LoginOutcome>
   /** 公开分享页：按 token 读取只读画布摘要。 */
   loadSharedCanvas(token: string): Promise<SharedCanvasOutcome>
 }

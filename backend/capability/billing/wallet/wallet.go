@@ -8,7 +8,7 @@ package wallet
 
 import (
 	"context"
-	"math/big"
+	"strings"
 	"time"
 
 	"bashart/backend/capability/billing/api"
@@ -30,8 +30,9 @@ const (
 // every invariant subpackage declares the shape it needs and assembly passes
 // the same implementation in.
 type ledger interface {
-	Apply(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta big.Int) (api.Account, bool, error)
-	ApplyThen(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta big.Int, then func(tx.Tx) error) (api.Account, bool, error)
+	Apply(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta int64) (api.Account, bool, error)
+	ApplyThen(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta int64, then func(tx.Tx) error) (api.Account, bool, error)
+	ReverseThen(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta int64, then func(tx.Tx) error) (api.Account, bool, error)
 	Account(ctx context.Context, userID string) (api.Account, error)
 	Entries(ctx context.Context, userID string, entryTypes []string, limit, offset int) ([]api.LedgerEntry, int64, error)
 }
@@ -147,12 +148,79 @@ func (t *T) CreditCommission(ctx context.Context, req api.CommissionCreditReques
 		CreatedAt:    now.UTC(),
 	}
 	entry.AmountMicrocredits = req.AmountMicrocredits
-	zero := big.Int{}
-	_, applied, err := t.ledger.Apply(ctx, entry, req.AmountMicrocredits, zero)
+	_, applied, err := t.ledger.Apply(ctx, entry, req.AmountMicrocredits, 0)
 	if err != nil {
 		return api.CommissionCreditResult{}, internal.StoreError(err)
 	}
 	return api.CommissionCreditResult{Applied: applied}, nil
+}
+
+// CreditBonus credits one signup / check-in marketing grant into the ledger
+// under the bonus entry type selected by the reference-key prefix. It is the
+// billing public contract used by capability/affiliate: the ledger landing
+// point stays here, the reference key makes a replay a no-op (Applied=false),
+// and the bonus row is never counted in the payment_topup recharge total.
+func (t *T) CreditBonus(ctx context.Context, req api.BonusCreditRequest) (api.BonusCreditResult, error) {
+	if err := internal.ValidateBonusCredit(req); err != nil {
+		return api.BonusCreditResult{}, err
+	}
+	entryType, err := internal.BonusEntryType(req.ReferenceKey)
+	if err != nil {
+		return api.BonusCreditResult{}, err
+	}
+	now := req.CreatedAt
+	if now.IsZero() {
+		now = t.now().UTC()
+	}
+	entry := api.LedgerEntry{
+		ID:           req.EntryID,
+		UserID:       req.UserID,
+		EntryType:    entryType,
+		ReferenceKey: req.ReferenceKey,
+		ActorUserID:  req.ActorUserID,
+		Memo:         req.Memo,
+		CreatedAt:    now.UTC(),
+	}
+	entry.AmountMicrocredits = req.AmountMicrocredits
+	_, applied, err := t.ledger.Apply(ctx, entry, req.AmountMicrocredits, 0)
+	if err != nil {
+		return api.BonusCreditResult{}, internal.StoreError(err)
+	}
+	return api.BonusCreditResult{Applied: applied}, nil
+}
+
+// ReverseCredits deducts one fully reversed paid top-up from the available
+// balance. The audit callback rides the store's transaction; the persistence
+// port refuses an insufficient balance without touching any ledger or audit row,
+// and probes the reference key inside the same transaction for a same-body
+// replay or a different-body conflict.
+func (t *T) ReverseCredits(ctx context.Context, req api.ReversalEntry, then func(tx.Tx) error) (api.ReversalResult, error) {
+	if err := internal.ValidateReversalEntry(req); err != nil {
+		return api.ReversalResult{}, err
+	}
+	entryID, err := t.newID()
+	if err != nil {
+		return api.ReversalResult{}, err
+	}
+	entry := api.LedgerEntry{
+		ID:           entryID,
+		UserID:       strings.TrimSpace(req.UserID),
+		OrderID:      strings.TrimSpace(req.OrderID),
+		EntryType:    api.EntryTypePaymentTopupReversal,
+		ReferenceKey: strings.TrimSpace(req.ReferenceKey),
+		ActorUserID:  strings.TrimSpace(req.ActorUserID),
+		AmountMicrocredits: req.AmountMicrocredits,
+		Memo:         strings.TrimSpace(req.Memo),
+		CreatedAt:    t.now().UTC(),
+	}
+	account, applied, err := t.ledger.ReverseThen(ctx, entry, -req.AmountMicrocredits, 0, then)
+	if err != nil {
+		return api.ReversalResult{}, internal.StoreError(err)
+	}
+	return api.ReversalResult{
+		AvailableMicrocredits: account.AvailableMicrocredits,
+		AlreadyReversed:       !applied,
+	}, nil
 }
 
 // Apply runs the wallet's single write path: redeem a code, grant credits or
@@ -199,8 +267,7 @@ func (t *T) redeem(ctx context.Context, cmd api.WalletCommand) (Result, error) {
 		return Result{}, err
 	}
 	entry.ID = id
-	zero := big.Int{}
-	account, _, err := t.ledger.Apply(ctx, entry, claim.AmountMicrocredits, zero)
+	account, _, err := t.ledger.Apply(ctx, entry, claim.AmountMicrocredits, 0)
 	if err != nil {
 		return Result{}, internal.StoreError(err)
 	}
@@ -215,11 +282,14 @@ func (t *T) grant(ctx context.Context, cmd api.WalletCommand) (Result, error) {
 	if cmd.ActorUserID == "" {
 		return Result{}, internal.Invalid("wallet: actor_user_id is required for a grant")
 	}
-	if cmd.Microcredits.Sign() == 0 {
+	if cmd.Microcredits == 0 {
 		return Result{}, internal.Invalid("wallet: grant amount must not be zero")
 	}
+	if err := internal.ValidateGrantMicrocredits(cmd.Microcredits); err != nil {
+		return Result{}, internal.Invalid("wallet: grant amount: %v", err)
+	}
 	entryType := internal.EntryTypeAdminGrant
-	if cmd.Microcredits.Sign() < 0 {
+	if cmd.Microcredits < 0 {
 		entryType = internal.EntryTypeAdminAdjustment
 	}
 	referenceKey := cmd.ReferenceKey
@@ -244,8 +314,7 @@ func (t *T) grant(ctx context.Context, cmd api.WalletCommand) (Result, error) {
 		return Result{}, err
 	}
 	entry.ID = id
-	zero := big.Int{}
-	account, _, err := t.ledger.ApplyThen(ctx, entry, cmd.Microcredits, zero, cmd.Then)
+	account, _, err := t.ledger.ApplyThen(ctx, entry, cmd.Microcredits, 0, cmd.Then)
 	if err != nil {
 		return Result{}, internal.StoreError(err)
 	}

@@ -578,6 +578,19 @@ export const LOOP_SCHEMA = {
           },
           "type": "array"
         },
+        "purpose": {
+          "description": "Why the host is calling the model. Omitted/chat is a normal conversation turn; compaction is an explicit Pi summary call that must not publish events or register tool calls.",
+          "enum": [
+            "chat",
+            "compaction"
+          ],
+          "type": "string"
+        },
+        "system_prompt": {
+          "description": "Optional per-call system prompt (used for the provider's compaction summary instruction); omitted keeps the run system prompt.",
+          "minLength": 1,
+          "type": "string"
+        },
         "tools": {
           "items": {
             "minLength": 1,
@@ -1256,6 +1269,8 @@ export interface ModelTurnFrame {
 export interface ModelTurnInput {
   "max_output_tokens"?: number;
   "messages": TranscriptMessage[];
+  "purpose"?: "chat" | "compaction";
+  "system_prompt"?: string;
   "tools": string[];
 }
 

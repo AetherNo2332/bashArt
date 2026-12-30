@@ -454,11 +454,64 @@ var _ store.S
 	wantFinding(t, got, "api/ contract package")
 }
 
+// 契约边（AGENTS §3.3「消费端口直接引用提供方 api DTO」/ §5）：api/ 可以
+// import 另一域（capability 或 modules）的 api/ 子树；仍禁 import 另一域非
+// api/ 实现包，capability 的 api/ 仍不 import modules/。
+func TestG2_APIMayImportAnotherDomainsAPI(t *testing.T) {
+	clean := runRule(t, "G2", map[string]string{
+		"capability/billing/api/contract.go": "package api\n\ntype CommissionCreditRequest struct{}\n",
+		"capability/affiliate/api/credit.go": `package api
+
+import billingapi "example.test/backend/capability/billing/api"
+
+type CreditRequest = billingapi.CommissionCreditRequest
+`,
+	})
+	wantClean(t, clean)
+
+	otherImpl := runRule(t, "G2", map[string]string{
+		"capability/billing/api/contract.go":  "package api\n\ntype CommissionCreditRequest struct{}\n",
+		"capability/billing/wallet/wallet.go": "package wallet\n\ntype Ledger struct{}\n",
+		"capability/affiliate/api/credit.go": `package api
+
+import "example.test/backend/capability/billing/wallet"
+
+var _ wallet.Ledger
+`,
+	})
+	wantFinding(t, otherImpl, "api/ contract package")
+
+	capToModule := runRule(t, "G2", map[string]string{
+		"modules/canvas/api/contract.go":     "package api\n\ntype Doc struct{}\n",
+		"capability/affiliate/api/credit.go": "package api\n\nimport \"example.test/backend/modules/canvas/api\"\n\nvar _ api.Doc\n",
+	})
+	wantFinding(t, capToModule, "capability/ may not import")
+}
+
 func TestG2_APICannotImportAssembly(t *testing.T) {
 	got := runRule(t, "G2", map[string]string{
 		"capability/audit/api/contract.go": "package api\n\ntype Recorder interface{ Append() error }\n",
 		"capability/audit/api/wire.go":     "package api\n\nimport \"example.test/backend/assembly\"\n\nvar _ = assembly.Wire\n",
 		"assembly/wire.go":                 "package assembly\n\nfunc Wire() {}\n",
+	})
+	wantFinding(t, got, "api/ contract package")
+}
+
+func TestG2_APITestMayImportScriptsTooling(t *testing.T) {
+	// A _test.go file in api/ may import build-time codegen tooling under
+	// scripts/; that edge is test-only, not a production dependency.
+	clean := runRule(t, "G2", map[string]string{
+		"capability/audit/api/contract.go":      "package api\n\ntype Recorder interface{ Append() error }\n",
+		"capability/audit/api/declgen_test.go":  "package api\n\nimport \"example.test/backend/scripts/tsdeclgen\"\n\nvar _ = tsdeclgen.Generate\n",
+		"scripts/tsdeclgen/tsdeclgen.go":        "package tsdeclgen\n\nfunc Generate() {}\n",
+	})
+	wantClean(t, clean)
+
+	// Production api/ code importing the same scripts tooling stays red.
+	got := runRule(t, "G2", map[string]string{
+		"capability/audit/api/contract.go": "package api\n\ntype Recorder interface{ Append() error }\n",
+		"capability/audit/api/leak.go":     "package api\n\nimport \"example.test/backend/scripts/tsdeclgen\"\n\nvar _ = tsdeclgen.Generate\n",
+		"scripts/tsdeclgen/tsdeclgen.go":   "package tsdeclgen\n\nfunc Generate() {}\n",
 	})
 	wantFinding(t, got, "api/ contract package")
 }
@@ -609,6 +662,23 @@ func TestG4_HardPropertyStillFails(t *testing.T) {
 func TestG4_RejectsDependencyInContext(t *testing.T) {
 	got := runRule(t, "G4", map[string]string{
 		"capability/audit/journal/journal.go": "package journal\n\nimport \"context\"\n\nfunc carry(ctx context.Context, v any) context.Context {\n\treturn context.WithValue(ctx, \"k\", v)\n}\n",
+	})
+	wantFinding(t, got, "context.WithValue")
+}
+
+func TestG4_RequestMetaCarrierMayBindContext(t *testing.T) {
+	// The neutral requestmeta carrier is the only package allowed to bind
+	// per-request observation metadata into context; services still arrive via
+	// New(Deps), and every other package still fails the WithValue gate.
+	got := runRule(t, "G4", map[string]string{
+		"foundation/requestmeta/requestmeta.go": "package requestmeta\n\nimport \"context\"\n\nfunc Bind(ctx context.Context, req, trace string) context.Context {\n\treturn context.WithValue(ctx, \"k\", req)\n}\n",
+	})
+	wantClean(t, got)
+}
+
+func TestG4_OtherFoundationCtxCarryStillFails(t *testing.T) {
+	got := runRule(t, "G4", map[string]string{
+		"foundation/audit/entry.go": "package audit\n\nimport \"context\"\n\nfunc carry(ctx context.Context, v any) context.Context {\n\treturn context.WithValue(ctx, \"k\", v)\n}\n",
 	})
 	wantFinding(t, got, "context.WithValue")
 }

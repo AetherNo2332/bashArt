@@ -12,6 +12,9 @@ type (
 	CommissionReader    = api.CommissionReader
 	OverviewReader      = api.OverviewReader
 	AdminPromoterReader = api.AdminPromoterReader
+	EligibilityReader   = api.EligibilityReader
+	BonusReader         = api.BonusReader
+	BonusAdmin          = api.BonusAdmin
 
 	Settings                  = api.Settings
 	BindRequest               = api.BindRequest
@@ -27,6 +30,13 @@ type (
 	ReferralInviteeQuery      = api.ReferralInviteeQuery
 	ReferralInviteePage       = api.ReferralInviteePage
 	AdminPromoterSummary      = api.AdminPromoterSummary
+
+	EligibilityView   = api.EligibilityView
+	BonusPolicy       = api.BonusPolicy
+	BonusStatus       = api.BonusStatus
+	CheckinGrant      = api.CheckinGrant
+	BonusCreditRequest = api.BonusCreditRequest
+	BonusGrantRecord  = api.BonusGrantRecord
 )
 
 const (
@@ -40,4 +50,18 @@ const (
 	DefaultPageSize   = api.DefaultPageSize
 	MaxPageSize       = api.MaxPageSize
 	ReferencePrefix   = api.ReferencePrefix
+
+	SettingKeySignupBonus  = api.SettingKeySignupBonus
+	SettingKeyCheckinBonus = api.SettingKeyCheckinBonus
+	DefaultSignupBonusMicrocredits  = api.DefaultSignupBonusMicrocredits
+	DefaultCheckinBonusMicrocredits = api.DefaultCheckinBonusMicrocredits
+	MaxBonusMicrocredits            = api.MaxBonusMicrocredits
+
+	GrantTypeSignup    = api.GrantTypeSignup
+	GrantTypeCheckin   = api.GrantTypeCheckin
+	TargetTypeAffiliateBonus = api.TargetTypeAffiliateBonus
+
+	CodeCharset   = api.CodeCharset
+	CodeLength     = api.CodeLength
+	MaxCodeRetries = api.MaxCodeRetries
 )

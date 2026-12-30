@@ -13,11 +13,17 @@ import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/ht
 import type {
   EmailLog,
   EmailLogPage,
+  EmailLogPageWire,
   EmailLogQuery,
+  EmailLogWire,
   MailConfig,
   MailConfigDraft,
+  MailConfigRequestWire,
+  MailConfigWire,
   MailError,
   MailErrorCode,
+  SendTestEmailInputWire,
+  SendTestEmailResultWire,
 } from './contracts'
 import type { MailAdminPort } from './ports'
 
@@ -29,48 +35,6 @@ export interface MailAdapterDeps {
 
 /** 适配器即管理面轴端口；app 可直接注入。 */
 export type MailAdapter = MailAdminPort
-
-/** GET 配置响应 wire（snake_case 键，与后端 `configWire` 写出的一致）。 */
-interface MailConfigWire {
-  enabled: boolean
-  host: string
-  port: number
-  username: string
-  encryption: string
-  from_email: string
-  from_name: string
-  has_password: boolean
-  updated_by: string
-  revision: number
-  created_at: string
-  updated_at: string
-}
-
-/** 日志行 wire。 */
-interface EmailLogWire {
-  id: string
-  user_id: string
-  to_address: string
-  template: string
-  purpose: string
-  subject: string
-  status: string
-  error: string
-  stage: string
-  reason: string
-  duration_ms: number
-  smtp_host: string
-  created_at: string
-}
-
-/** 日志页 wire。 */
-interface EmailLogPageWire {
-  logs: EmailLogWire[]
-  total: number
-  page: number
-  page_size: number
-  last_24h: Record<string, number>
-}
 
 /** wire code + HTTP status → 分类 kind；未知归 unknown，原始 code 保留。 */
 function classify(code: string, status: number, message: string): MailError {
@@ -149,7 +113,7 @@ function isMissing(err: unknown): boolean {
   return err instanceof HttpError && (err.code === 'mail.not_found' || err.status === 404)
 }
 
-function draftToWire(draft: MailConfigDraft): Record<string, unknown> {
+function draftToWire(draft: MailConfigDraft): MailConfigRequestWire {
   return {
     enabled: draft.enabled,
     host: draft.host,
@@ -245,13 +209,14 @@ export function createMailAdapter(deps: MailAdapterDeps): MailAdapter {
     },
 
     async sendTestEmail(recipient, signal) {
-      await requestJson<{ sent: boolean }>(
+      const req: SendTestEmailInputWire = { recipient }
+      await requestJson<SendTestEmailResultWire>(
         joinUrl(baseUrl, '/admin/settings/email/test'),
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
-          body: JSON.stringify({ recipient }),
+          body: JSON.stringify(req),
           signal,
         },
         fetchImpl,

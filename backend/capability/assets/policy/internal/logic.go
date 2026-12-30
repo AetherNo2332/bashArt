@@ -11,7 +11,7 @@ import (
 )
 
 // DefaultPolicy returns the built-in fail-safe policy document. It mirrors the
-// legacy runtime_policy storage/resource defaults so an unpinned deployment
+// legacy storage/resource policy defaults so an unpinned deployment
 // behaves as before.
 func DefaultPolicy() api.AssetsPolicy {
 	days := api.DefaultRecycleBinRetentionDays

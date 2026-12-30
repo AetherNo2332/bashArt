@@ -2,6 +2,7 @@ package routing
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -35,7 +36,7 @@ func candidate(routeID, channelID string, priority, weight int) api.RouteCandida
 	return api.RouteCandidate{
 		Route:          api.Route{ID: routeID, Enabled: true, Priority: priority, Weight: weight},
 		ChannelModelID: "cm-" + routeID, ChannelID: channelID, ChannelModelEnabled: true, ChannelEnabled: true,
-		CapabilitySpecJSON: `{"capability":"video"}`,
+		CapabilitySpec:  json.RawMessage(`{"capability":"video"}`),
 		LogicalModel:       api.LogicalModel{ID: "lm", ActiveRevisionID: "r1"},
 		Revision:           api.Revision{ID: "r1"},
 	}
@@ -109,7 +110,7 @@ func TestResolve_ReturnsPublishedRevisionSnapshot(t *testing.T) {
 		return api.GroupPolicy{AllChannels: true}, nil
 	}, Covers: capabilityguard.Covers})
 	got, err := g.Resolve(context.Background(), "lm", "default", 1)
-	if err != nil || got.LogicalModel.ID != "lm" || got.Revision.ID != "r1" || got.ChannelID != "c" || got.CapabilitySpecJSON == "" {
+	if err != nil || got.LogicalModel.ID != "lm" || got.Revision.ID != "r1" || got.ChannelID != "c" || len(got.CapabilitySpec) == 0 {
 		t.Fatalf("resolved = %+v err=%v", got, err)
 	}
 }
@@ -153,13 +154,13 @@ func TestCandidates_UsesChannelAccessAndPropagatesReadFailures(t *testing.T) {
 func TestCandidates_FiltersInsufficientCapability(t *testing.T) {
 	items := []api.RouteCandidate{candidate("ok", "ch-ok", 10, 100), candidate("weak", "ch-weak", 20, 100)}
 	for i := range items {
-		items[i].CapabilitySpecJSON = `{"version":1,"capability":"video","resolutions":[{"name":"1080p","width":1920,"height":1080}]}`
+		items[i].CapabilitySpec = json.RawMessage(`{"version":1,"capability":"video","resolutions":[{"name":"1080p","width":1920,"height":1080}]}`)
 	}
 	channels := channelsFor(items...)
 	channels["cm-ok"] = api.ChannelAccess{ChannelID: "ch-ok", ChannelEnabled: true, ChannelModelEnabled: true,
-		CapabilityConfigJSON: `{"version":1,"capability":"video","resolutions":[{"name":"720p","width":1280,"height":720},{"name":"1080p","width":1920,"height":1080}]}`}
+		CapabilityConfig: json.RawMessage(`{"version":1,"capability":"video","resolutions":[{"name":"720p","width":1280,"height":720},{"name":"1080p","width":1920,"height":1080}]}`)}
 	channels["cm-weak"] = api.ChannelAccess{ChannelID: "ch-weak", ChannelEnabled: true, ChannelModelEnabled: true,
-		CapabilityConfigJSON: `{"version":1,"capability":"video","resolutions":[{"name":"720p","width":1280,"height":720}]}`}
+		CapabilityConfig: json.RawMessage(`{"version":1,"capability":"video","resolutions":[{"name":"720p","width":1280,"height":720}]}`)}
 	g, err := New(Deps{Source: fixedSource{candidates: items}, Channels: channels,
 		Policy: func(context.Context, string) (api.GroupPolicy, error) { return api.GroupPolicy{AllChannels: true}, nil },
 		Covers: capabilityguard.Covers})
@@ -190,5 +191,44 @@ func TestNew_RejectsMissingChannelsPort(t *testing.T) {
 		return api.GroupPolicy{}, nil
 	}, Covers: capabilityguard.Covers}); err == nil {
 		t.Fatal("nil Channels port accepted")
+	}
+}
+
+func TestEvaluate_ReportsExclusionReasonsAndDerivesCandidates(t *testing.T) {
+	ok := candidate("ok", "ch-ok", 10, 100)
+	disabled := candidate("off", "ch-off", 20, 100)
+	disabled.Route.Enabled = false
+	missing := candidate("missing", "ch-missing", 15, 100)
+	disabledChannel := candidate("ch-down", "ch-down", 5, 100)
+	channels := channelsFor(ok, disabledChannel)
+	channels["cm-ch-down"] = api.ChannelAccess{ChannelID: "ch-down", ChannelEnabled: false, ChannelModelEnabled: true}
+	g, err := New(Deps{Source: fixedSource{candidates: []api.RouteCandidate{ok, disabled, missing, disabledChannel}},
+		Channels: channels,
+		Policy:   func(context.Context, string) (api.GroupPolicy, error) { return api.GroupPolicy{AllChannels: true}, nil },
+		Covers:   capabilityguard.Covers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evaluations, err := g.Evaluate(context.Background(), "lm", "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(evaluations) != 4 || evaluations[0].Candidate.Route.ID != "off" ||
+		evaluations[1].Candidate.Route.ID != "missing" || evaluations[2].Candidate.Route.ID != "ok" ||
+		!evaluations[2].InPool {
+		t.Fatalf("evaluations = %+v", evaluations)
+	}
+	reasons := map[string][]string{}
+	for _, ev := range evaluations {
+		reasons[ev.Candidate.Route.ID] = ev.Reasons
+	}
+	if len(reasons["off"]) != 1 || reasons["off"][0] != api.RouteReasonRouteDisabled ||
+		len(reasons["missing"]) != 1 || reasons["missing"][0] != api.RouteReasonChannelModelMissing ||
+		len(reasons["ch-down"]) != 1 || reasons["ch-down"][0] != api.RouteReasonChannelDisabled {
+		t.Fatalf("reasons = %+v", reasons)
+	}
+	candidates, err := g.Candidates(context.Background(), "lm", "default")
+	if err != nil || len(candidates) != 1 || candidates[0].Route.ID != "ok" {
+		t.Fatalf("candidates = %+v err=%v", candidates, err)
 	}
 }

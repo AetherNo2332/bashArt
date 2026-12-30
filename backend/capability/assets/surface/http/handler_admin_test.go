@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"bashart/backend/capability/assets/access"
 	"bashart/backend/capability/assets/api"
@@ -27,6 +28,7 @@ type fakeAdminServices struct {
 	fileResource api.Resource
 	fileData     []byte
 	fileErr      error
+	resolvedURL  api.ResolvedURL
 	listCalls    []api.AdminResourceFilter
 	deleteCalls  [][]string
 	offloadJobs  api.OffloadJobPage
@@ -107,6 +109,13 @@ func (f *fakeAdminServices) ReadResourceAsAdmin(_ context.Context, resourceID st
 	return f.fileResource, f.fileData, nil
 }
 
+func (f *fakeAdminServices) AdminSalvage(_ context.Context, _ string, req api.SalvageRequest) (api.SalvageResult, error) {
+	if f.err != nil {
+		return api.SalvageResult{}, f.err
+	}
+	return api.SalvageResult{Resource: f.fileResource}, nil
+}
+
 func (f *fakeAdminServices) ReadResourceStreamAsAdmin(_ context.Context, resourceID, _ string, start, length int64) (api.Resource, io.ReadCloser, int64, error) {
 	if f.err != nil {
 		return api.Resource{}, nil, 0, f.err
@@ -156,7 +165,7 @@ func (f *fakeAdminServices) ListDeletionJobs(_ context.Context, filter api.JobFi
 	return f.deletionJobs, nil
 }
 
-// PolicyAdmin.
+// AssetsPolicyAdmin.
 
 func (f *fakeAdminServices) GetPolicy(_ context.Context) (api.AssetsPolicy, int64, error) {
 	if f.policyErr != nil {
@@ -209,7 +218,7 @@ func (f *fakeAdminServices) DeleteResources(context.Context, string, []string) (
 	return api.DeleteResult{}, nil
 }
 func (f *fakeAdminServices) ResolveURL(context.Context, string, string, string) (api.ResolvedURL, error) {
-	return api.ResolvedURL{}, nil
+	return f.resolvedURL, nil
 }
 func (f *fakeAdminServices) TrashResources(context.Context, string, []string) (api.TrashResult, error) {
 	return api.TrashResult{}, nil
@@ -341,7 +350,7 @@ func TestAdmin_RejectsUnauthenticatedAndNonAdmin(t *testing.T) {
 func TestAdmin_ListResourcesForwardsFilterAndPagination(t *testing.T) {
 	services := &fakeAdminServices{
 		page: api.AdminResourcePage{
-			Items: []api.Resource{{ID: "r1", UserID: "u1"}},
+			Items: []api.AdminResourceItem{{Resource: api.Resource{ID: "r1", UserID: "u1"}}},
 			Total: 1, Page: 1, PageSize: 20,
 		},
 	}
@@ -643,5 +652,47 @@ func TestAdmin_DeleteReferencesCappedAndTotaled(t *testing.T) {
 	}
 	if parsed.Result.ReferenceTotal != 6 {
 		t.Fatalf("reference total = %d, want 6", parsed.Result.ReferenceTotal)
+	}
+}
+
+// TestResolveURL_WireExpiresAt pins the serialize shape: the legacy direct
+// link carries ExpiresAt null (a stored permanent address, never a zero time),
+// while a signed URL carries the non-nil RFC3339 expiry timestamp.
+func TestResolveURL_WireExpiresAt(t *testing.T) {
+	now := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
+
+	// Permanent direct link: nil expiry encodes as null, not 0001-01-01T00:00:00Z.
+	services := &fakeAdminServices{resolvedURL: api.ResolvedURL{URL: "https://cdn.example.com/permanent/r1"}}
+	handler := newAdminHandler(t, services)
+	req := httptest.NewRequest(http.MethodGet, "/assets/resolve?resource_id=r1", nil)
+	req.Header.Set("X-User-ID", "u1")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("code = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"expires_at":null`) {
+		t.Fatalf("body = %s, want expires_at null", rec.Body.String())
+	}
+
+	// Signed URL: non-nil expiry encodes as its RFC3339 timestamp.
+	expires := now.Add(time.Hour)
+	services.resolvedURL = api.ResolvedURL{URL: "https://oss.example.com/objects/u1/r1?d=tok", ExpiresAt: &expires}
+	req = httptest.NewRequest(http.MethodGet, "/assets/resolve?resource_id=r1", nil)
+	req.Header.Set("X-User-ID", "u1")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("code = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var decoded api.ResolvedURL
+	if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if decoded.ExpiresAt == nil {
+		t.Fatal("signed expiry = nil, want non-nil")
+	}
+	if !decoded.ExpiresAt.Equal(expires) {
+		t.Fatalf("expiry = %v, want %v", decoded.ExpiresAt, expires)
 	}
 }

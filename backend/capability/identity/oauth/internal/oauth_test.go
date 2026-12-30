@@ -13,8 +13,8 @@ import (
 	"bashart/backend/foundation/outbound"
 )
 
-func provider() api.Provider {
-	return api.Provider{
+func provider() api.OAuthProvider {
+	return api.OAuthProvider{
 		Name:         "oidc",
 		AuthorizeURL: "https://idp.example.com/authorize?audience=bashart",
 		TokenURL:     "https://idp.example.com/token",
@@ -32,14 +32,14 @@ func TestValidateProvider_RequiresHTTPSAndClientID(t *testing.T) {
 	}
 	cases := []struct {
 		name   string
-		mutate func(*api.Provider)
+		mutate func(*api.OAuthProvider)
 	}{
-		{"http_authorize", func(p *api.Provider) { p.AuthorizeURL = "http://idp.example.com/authorize" }},
-		{"http_token", func(p *api.Provider) { p.TokenURL = "http://idp.example.com/token" }},
-		{"relative_user_info", func(p *api.Provider) { p.UserInfoURL = "/userinfo" }},
-		{"no_client_id", func(p *api.Provider) { p.ClientID = "" }},
-		{"credentials_in_url", func(p *api.Provider) { p.TokenURL = "https://user:pass@idp.example.com/token" }},
-		{"unknown_client_auth_method", func(p *api.Provider) { p.ClientAuthMethod = "private_key_jwt" }},
+		{"http_authorize", func(p *api.OAuthProvider) { p.AuthorizeURL = "http://idp.example.com/authorize" }},
+		{"http_token", func(p *api.OAuthProvider) { p.TokenURL = "http://idp.example.com/token" }},
+		{"relative_user_info", func(p *api.OAuthProvider) { p.UserInfoURL = "/userinfo" }},
+		{"no_client_id", func(p *api.OAuthProvider) { p.ClientID = "" }},
+		{"credentials_in_url", func(p *api.OAuthProvider) { p.TokenURL = "https://user:pass@idp.example.com/token" }},
+		{"unknown_client_auth_method", func(p *api.OAuthProvider) { p.ClientAuthMethod = "private_key_jwt" }},
 	}
 	for _, tc := range cases {
 		p := provider()

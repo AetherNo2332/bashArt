@@ -23,6 +23,14 @@ type Values interface {
 	Snapshot(ctx context.Context, keys []string) (map[string]Setting, error)
 }
 
+// RowRemover deletes one system_settings row and runs the audit callback in
+// the same transaction. It backs the appearance reset axis only: the general
+// Values port stays read / write-set, and the public Store contract never
+// exposes a delete verb on the dynamic switches.
+type RowRemover interface {
+	Delete(ctx context.Context, key string, then func(tx.Tx) error) error
+}
+
 // CredentialCodec seals and opens one platform credential at rest. The
 // composition root wires it over foundation/credential (enc:v1: AES-GCM); the
 // capability never implements the cipher itself. A nil codec means no plaintext
@@ -58,4 +66,8 @@ type Deps struct {
 	// Keys are extra key definitions merged with the built-in catalogue at
 	// construction. They cannot override a built-in key.
 	Keys []KeySpec
+	// Reset is the optional reset persistence port. When nil the appearance
+	// reset axis fails closed with ErrStoreUnavailable instead of deleting a
+	// row through a half-wired store.
+	Reset RowRemover
 }

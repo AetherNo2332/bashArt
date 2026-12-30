@@ -70,7 +70,7 @@ export function InspirationDetailDialog({
 
               <div className="min-h-0 flex-1 overflow-y-auto">
                 <div
-                  className="relative aspect-[16/9] w-full overflow-hidden border-b border-line-subtle bg-surface"
+                  className="relative w-full overflow-hidden border-b border-line-subtle bg-surface"
                   style={
                     showCover
                       ? undefined
@@ -84,10 +84,11 @@ export function InspirationDetailDialog({
                       src={item.coverUrl}
                       alt={item.title}
                       onError={() => setImgFailed(true)}
-                      className="h-full w-full object-cover"
+                      referrerPolicy="no-referrer"
+                      className="block h-auto max-h-[65dvh] w-full object-contain"
                     />
                   ) : (
-                    <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-6 text-center">
+                    <div className="flex w-full flex-col items-center justify-center gap-2 px-6 pb-6 pt-14 text-center">
                       <Icon className="size-9 text-faint" aria-hidden="true" />
                       <p className="max-w-md text-caption text-muted">{item.summary}</p>
                     </div>

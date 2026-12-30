@@ -7,11 +7,11 @@
   "checkout_mode_options": ["redirect", "qr_code"],
   "capabilities": {
     "query_order": true,
-    "close_order": true,
+    "close_order": false,
     "trade_bill": false
   },
   "capabilities_by_version": {
-    "0": {"query_order": true, "close_order": true, "trade_bill": false},
+    "0": {"query_order": true, "close_order": false, "trade_bill": false},
     "1": {"query_order": false, "close_order": false, "trade_bill": false}
   },
   "settlement_currencies": ["CNY", "USD"],

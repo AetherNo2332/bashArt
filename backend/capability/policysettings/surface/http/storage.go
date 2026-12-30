@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"bashart/backend/capability/policysettings/api"
 	"bashart/backend/foundation/errclass"
@@ -23,6 +24,12 @@ const (
 	StorageRoute = "/admin/settings/storage"
 	// StorageTestRoute is the draft connectivity self-check mount point.
 	StorageTestRoute = "/admin/settings/storage/test"
+
+	// testLimitPerWindow bounds one administrator's storage self-checks per
+	// window. The limiter is in-process only: a clustered rollout needs a
+	// shared KV/Redis counter (DEBT-ADMIN-LIMIT-01).
+	testLimitPerWindow = 6
+	testWindow         = time.Minute
 )
 
 // StorageService is the narrow contract the platform storage admin axis calls.
@@ -72,6 +79,11 @@ type StorageDeps struct {
 	Reconcile func(context.Context) error
 	// NewID mints the probe object key. Optional: a constant key is used when nil.
 	NewID func() (string, error)
+	// Now is the clock for the in-process self-check rate window. Optional: nil
+	// falls back to time.Now().UTC(). The counter is in-process only and the
+	// window is not persisted; the injected clock keeps the limit judgment
+	// deterministic in tests.
+	Now func() time.Time
 }
 
 // StorageHandler serves the platform storage configuration admin axis.
@@ -81,6 +93,8 @@ type StorageHandler struct {
 	probeBuilder ProbeBuilder
 	reconcile    func(context.Context) error
 	newID        func() (string, error)
+	now          func() time.Time
+	limiter      *limiter
 
 	// mu serializes saves and self-checks so two concurrent admin writes cannot
 	// race the snapshot reconcile; the row's own revision CAS still rejects a
@@ -96,12 +110,18 @@ func NewStorageHandler(deps StorageDeps) (*StorageHandler, error) {
 	if deps.Authorize == nil {
 		return nil, errors.New("policysettings/http: StorageDeps.Authorize is required")
 	}
+	now := deps.Now
+	if now == nil {
+		now = func() time.Time { return time.Now().UTC() }
+	}
 	return &StorageHandler{
 		service:      deps.Service,
 		authorize:    deps.Authorize,
 		probeBuilder: deps.ProbeBuilder,
 		reconcile:    deps.Reconcile,
 		newID:        deps.NewID,
+		now:          now,
+		limiter:      newLimiter(),
 	}, nil
 }
 
@@ -180,6 +200,10 @@ func (h *StorageHandler) test(w http.ResponseWriter, r *http.Request, actor stri
 	if err := decodeStorageBody(w, r, &in); err != nil {
 		return
 	}
+	if !h.limiter.allow(actor, h.now()) {
+		writeError(w, http.StatusTooManyRequests, "policysettings.rate_limited", "too many storage probes, try again later")
+		return
+	}
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -195,7 +219,7 @@ func (h *StorageHandler) test(w http.ResponseWriter, r *http.Request, actor stri
 	if runtime.Driver == api.DriverLocal {
 		writeJSON(w, http.StatusOK, probeVerdict{
 			OK:      false,
-			Reason:  api.StorageProbeSkipped,
+			Reason:  "skipped",
 			Message: "local backend: no remote backing store to self-check",
 		})
 		return
@@ -229,7 +253,7 @@ func (h *StorageHandler) test(w http.ResponseWriter, r *http.Request, actor stri
 	if !ok {
 		writeJSON(w, http.StatusBadRequest, probeVerdict{
 			OK:      false,
-			Reason:  api.StorageProbeReadBackMismatch,
+			Reason:  "read_back_mismatch",
 			Message: "read-back mismatch: probe object bytes did not match the sample",
 		})
 		return
@@ -253,7 +277,7 @@ func (h *StorageHandler) test(w http.ResponseWriter, r *http.Request, actor stri
 	}
 	writeJSON(w, http.StatusOK, probeVerdict{
 		OK:       true,
-		Reason:   api.StorageProbeOK,
+		Reason:   "ok",
 		Digest:   digest,
 		Bytes:    size,
 		TestedAt: after.TestedAt,
@@ -308,4 +332,36 @@ func (h *StorageHandler) probeKey() (string, error) {
 		return "self-check", nil
 	}
 	return h.newID()
+}
+
+// limiter is the in-process per-actor storage self-check rate guard. It is
+// deliberately single-instance: a clustered rollout needs a shared KV/Redis
+// counter (DEBT-ADMIN-LIMIT-01).
+type limiter struct {
+	mu     sync.Mutex
+	hits   map[string][]time.Time
+	window time.Duration
+}
+
+func newLimiter() *limiter {
+	return &limiter{hits: map[string][]time.Time{}, window: testWindow}
+}
+
+func (l *limiter) allow(actor string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	cutoff := now.Add(-l.window)
+	kept := l.hits[actor][:0]
+	for _, at := range l.hits[actor] {
+		if at.After(cutoff) {
+			kept = append(kept, at)
+		}
+	}
+	if len(kept) >= testLimitPerWindow {
+		l.hits[actor] = kept
+		return false
+	}
+	kept = append(kept, now)
+	l.hits[actor] = kept
+	return true
 }

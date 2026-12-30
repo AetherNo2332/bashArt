@@ -25,6 +25,8 @@ export interface SelectProps {
   placeholder?: string
   disabled?: boolean
   className?: string
+  /** 关联 label 的 id（透传到 Trigger）。 */
+  id?: string
   'aria-label'?: string
   /** React 19 ref 作为普通 prop。 */
   ref?: Ref<HTMLButtonElement>
@@ -38,6 +40,7 @@ export function Select({
   placeholder,
   disabled,
   className,
+  id,
   ref,
   ...rest
 }: SelectProps) {
@@ -55,6 +58,7 @@ export function Select({
     >
       <SelectPrimitive.Trigger
         ref={ref}
+        id={id}
         className={cn(
           'inline-flex h-control w-full items-center justify-between gap-2 rounded-md bc-field border bg-control-surface px-3 text-ui text-fg',
           'hover:bg-control-surface-hover data-[state=open]:bg-control-surface-active',

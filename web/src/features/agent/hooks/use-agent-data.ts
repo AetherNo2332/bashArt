@@ -1,8 +1,9 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 import { isUnavailableTransport } from '../api/unavailable-ports'
 import type { AgentPorts } from '../api/ports'
 import { resolveReasoningLevel } from '@/lib/reasoning-levels'
+import { subscribeSkillsChanged } from '@/lib/skills-events'
 import { applySessionSnapshot } from '../model/session-snapshot'
 import { useAgentStore, type AgentStoreApi } from '../model/store'
 import type { AgentPanelDeclaration } from '../model/types'
@@ -136,6 +137,31 @@ export function useAgentData(args: {
     setSessions,
   ])
 
+  const [skillsVersion, setSkillsVersion] = useState(0)
+
+  useEffect(() => {
+    if (!connected || !declaration || !shouldLoadSkills) return
+    return subscribeSkillsChanged(() => setSkillsVersion((version) => version + 1))
+  }, [connected, declaration, shouldLoadSkills])
+
+  useEffect(() => {
+    if (!connected || !declaration || !shouldLoadSkills || skillsVersion === 0) return
+    let cancelled = false
+    const controller = new AbortController()
+    transport
+      .listSkills(declaration.scope, controller.signal)
+      .then((list) => {
+        if (!cancelled) setSkills(list)
+      })
+      .catch(() => {
+        if (!cancelled && !controller.signal.aborted) setSkills([])
+      })
+    return () => {
+      cancelled = true
+      controller.abort()
+    }
+  }, [connected, declaration, shouldLoadSkills, skillsVersion, transport, setSkills])
+
   useEffect(() => {
     if (!connected || !declaration) return
     if (mode === 'blank') return
@@ -149,6 +175,13 @@ export function useAgentData(args: {
       .openSession(declaration, controller.signal)
       .then((snapshot) => {
         if (cancelled) return
+        // 恢复最近会话是异步读：若用户在这期间已经首发新消息 / 切到别的会话，迟到快照
+        // 不得覆盖当前的会话、消息或 active run（新发送自己的追踪优先）。
+        const live = dataStore.getState()
+        if (live.sessionId !== snapshot.sessionId) {
+          if (live.sessionId !== '') return
+          if (live.messages.length > 0 || live.runId !== null || live.approval !== null) return
+        }
         setDataLoading(false)
         applySessionSnapshot(dataStore, snapshot)
       })

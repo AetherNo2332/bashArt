@@ -5,7 +5,9 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 
 	"bashart/backend/capability/generation/api"
 	"bashart/backend/foundation/sqldb"
@@ -33,12 +35,16 @@ func New(deps Deps) (*S, error) {
 
 // Put stores one immutable capability profile projection.
 func (s *S) Put(ctx context.Context, profile api.CachedProfile) error {
-	_, err := s.db.Exec(ctx, `INSERT INTO generation_capability_cache
+	spec, err := json.Marshal(profile.Spec)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(ctx, `INSERT INTO generation_capability_cache
 		(id, capability, capability_version, spec_json, created_at)
 		VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT (capability, capability_version) DO UPDATE SET
 		spec_json=excluded.spec_json, created_at=excluded.created_at`,
-		profile.ID, profile.Capability, profile.CapabilityVersion, profile.SpecJSON, sqldb.TimeText(profile.CreatedAt))
+		profile.ID, profile.Capability, profile.CapabilityVersion, string(spec), sqldb.TimeText(profile.CreatedAt))
 	return err
 }
 
@@ -79,9 +85,14 @@ func (s *S) Latest(ctx context.Context, capability string) (api.CachedProfile, e
 
 func scanProfile(rows tx.Rows) (api.CachedProfile, error) {
 	var profile api.CachedProfile
-	var created string
-	if err := rows.Scan(&profile.ID, &profile.Capability, &profile.CapabilityVersion, &profile.SpecJSON, &created); err != nil {
+	var specRaw, created string
+	if err := rows.Scan(&profile.ID, &profile.Capability, &profile.CapabilityVersion, &specRaw, &created); err != nil {
 		return api.CachedProfile{}, err
+	}
+	if trimmed := strings.TrimSpace(specRaw); trimmed != "" {
+		if err := json.Unmarshal([]byte(trimmed), &profile.Spec); err != nil {
+			return api.CachedProfile{}, err
+		}
 	}
 	parsed, err := sqldb.ParseTimeText(created)
 	if err != nil {
